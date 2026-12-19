@@ -152,6 +152,21 @@ export const PRESET_COLORS = [
   { name: 'Yellow', value: '#eab308' },
 ];
 
+/**
+ * The accent presets: the same hues, dark enough to read on white (WCAG AA 4.5:1), which
+ * the API asks of a new accent (`lib/accent-contrast.ts`).
+ */
+export const ACCENT_PRESET_COLORS = [
+  { name: 'Green', value: '#15803d' },
+  { name: 'Blue', value: '#2563eb' },
+  { name: 'Purple', value: '#9333ea' },
+  { name: 'Pink', value: '#db2777' },
+  { name: 'Orange', value: '#c2410c' },
+  { name: 'Red', value: '#dc2626' },
+  { name: 'Cyan', value: '#0e7490' },
+  { name: 'Yellow', value: '#a16207' },
+];
+
 export interface Workspace {
   id: string;
   name: string;
@@ -288,6 +303,12 @@ interface WorkspaceState {
   contextPanelOpen: boolean;
   toggleContextPanel: () => void;
   setContextPanelOpen: (open: boolean) => void;
+  /** The left column the chat pane closed to free the screen, given back when the
+   *  pane closes (null: none to give back). Not persisted. */
+  panelSectionBeforePane: SidebarSection | null;
+  /** While the chat pane holds the left column closed, keep `section` (the column of
+   *  the page just reached) for the pane to give back, and say so; else false. */
+  deferPanelToPane: (section: SidebarSection) => boolean;
   /** The Activity panel (recent changes), beside the Abi pane. Not persisted. */
   activityPanelOpen: boolean;
   toggleActivityPanel: () => void;
@@ -577,6 +598,47 @@ const mapApiConversation = (conversation: ApiConversation): Conversation => ({
   archived: Boolean(conversation.archived),
 });
 
+/**
+ * Opening the chat pane closes the left column to free the screen; closing the pane
+ * gives it back, unless a column was opened meanwhile. The Workspaces picker (left of
+ * the dock) stays as it is.
+ */
+function chatPaneChange(state: WorkspaceState, open: boolean): Partial<WorkspaceState> {
+  if (open === state.contextPanelOpen) return {};
+  if (open) {
+    const column = state.activePanelSection;
+    if (!column || isTransientPanelSection(column)) {
+      return { contextPanelOpen: true, panelSectionBeforePane: null };
+    }
+    return { contextPanelOpen: true, activePanelSection: null, panelSectionBeforePane: column };
+  }
+  const back = state.activePanelSection === null ? state.panelSectionBeforePane : null;
+  return { contextPanelOpen: false, panelSectionBeforePane: null, ...(back ? { activePanelSection: back } : {}) };
+}
+
+/** What a workspace change drops from the Abi pane: it closes, and forgets the
+ *  previous workspace's threads and agent. It reopens on an agent of the new
+ *  workspace (agents sync binds its default, or Abi), never one kept in memory:
+ *  messages sent from it ran with the old workspace's agent (#1967). */
+function paneResetOnWorkspaceChange(): Pick<
+  WorkspaceState,
+  | 'contextPanelOpen'
+  | 'panelSectionBeforePane'
+  | 'paneConversationId'
+  | 'paneOpenTabIds'
+  | 'paneAgent'
+  | 'paneAgentExplicitlySelected'
+> {
+  return {
+    contextPanelOpen: false,
+    panelSectionBeforePane: null,
+    paneConversationId: null,
+    paneOpenTabIds: [],
+    paneAgent: '',
+    paneAgentExplicitlySelected: false,
+  };
+}
+
 /** In-flight GET /api/workspaces, shared by concurrent fetchWorkspaces() callers. */
 let inFlightWorkspacesFetch: Promise<void> | null = null;
 
@@ -608,6 +670,10 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       section === 'workspaces' && state.activePanelSection !== 'workspaces'
         ? state.activePanelSection
         : state.panelSectionBeforeWorkspaces,
+    // A column the user picks or closes while the chat pane is open replaces the one the
+    // pane holds: closing the pane then gives nothing back. A look at the Workspaces picker keeps it.
+    panelSectionBeforePane:
+      section && isTransientPanelSection(section) ? state.panelSectionBeforePane : null,
   })),
   lastActivePanelSection: null,
   panelSectionBeforeWorkspaces: null,
@@ -629,8 +695,15 @@ export const useWorkspaceStore = create<WorkspaceState>()(
 
   // Context panel (right AI / compare surface)
   contextPanelOpen: false,
-  toggleContextPanel: () => set((state) => ({ contextPanelOpen: !state.contextPanelOpen })),
-  setContextPanelOpen: (open) => set({ contextPanelOpen: open }),
+  toggleContextPanel: () => set((state) => chatPaneChange(state, !state.contextPanelOpen)),
+  setContextPanelOpen: (open) => set((state) => chatPaneChange(state, open)),
+  panelSectionBeforePane: null,
+  deferPanelToPane: (section) => {
+    const state = get();
+    const held = state.contextPanelOpen && state.activePanelSection === null && state.panelSectionBeforePane !== null;
+    if (held) set({ panelSectionBeforePane: section });
+    return held;
+  },
   activityPanelOpen: false,
   toggleActivityPanel: () => set((state) => ({ activityPanelOpen: !state.activityPanelOpen })),
   setActivityPanelOpen: (open) => set({ activityPanelOpen: open }),
@@ -1120,12 +1193,11 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         id,
       ),
       activeConversationId: null,
-      // Pane tabs are workspace-scoped. Leaving paneConversationId on a thread
-      // from the previous workspace made send update a hidden conversation while
-      // the right pane stayed empty (composer cleared, nothing visible).
-      ...(state.currentWorkspaceId !== id
-        ? { paneConversationId: null, paneOpenTabIds: [] as string[] }
-        : {}),
+      // The pane is workspace-scoped: its tabs, and its agent. Leaving
+      // paneConversationId on a thread from the previous workspace made send
+      // update a hidden conversation while the right pane stayed empty; leaving
+      // paneAgent sent with the previous workspace's agent.
+      ...(state.currentWorkspaceId !== id ? paneResetOnWorkspaceChange() : {}),
     }));
     if (previousId !== id) {
       // Selected slugs are not workspace-keyed. A leftover deck/doc from the
@@ -1333,6 +1405,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         state.currentWorkspaceId,
         workspace.id,
       ),
+      ...paneResetOnWorkspaceChange(),
     }));
 
     return workspace;
@@ -1343,6 +1416,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       workspaces: state.workspaces.filter((w) => w.id !== id),
       currentWorkspaceId: state.currentWorkspaceId === id ? null : state.currentWorkspaceId,
       recentWorkspaceIds: state.recentWorkspaceIds.filter((recentId) => recentId !== id),
+      ...(state.currentWorkspaceId === id ? paneResetOnWorkspaceChange() : {}),
     }));
   },
 
@@ -1354,6 +1428,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         state.currentWorkspaceId,
         id,
       ),
+      ...(state.currentWorkspaceId !== id ? paneResetOnWorkspaceChange() : {}),
     }));
   },
 
@@ -1469,7 +1544,8 @@ export const useWorkspaceStore = create<WorkspaceState>()(
             || normalize(ws.organization_logo_rectangle_url),
           logoEmoji: ws.logo_emoji,
           primaryColor: ws.primary_color || DEFAULT_THEME.primaryColor,
-          accentColor: ws.accent_color || DEFAULT_THEME.accentColor,
+          // None of its own: unset, so the workspace primary stands in (shellBrandColors).
+          accentColor: ws.accent_color?.trim() || undefined,
           backgroundColor: ws.background_color || DEFAULT_THEME.backgroundColor,
           backgroundImageUrl: normalize(ws.background_image_url),
           sidebarColor: ws.sidebar_color || DEFAULT_THEME.sidebarColor,
@@ -1499,7 +1575,10 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       const { currentWorkspaceId } = get();
       if (!currentWorkspaceId || !workspaces.find(w => w.id === currentWorkspaceId)) {
         if (workspaces.length > 0) {
-          set({ currentWorkspaceId: workspaces[0].id });
+          set({
+            currentWorkspaceId: workspaces[0].id,
+            ...(currentWorkspaceId ? paneResetOnWorkspaceChange() : {}),
+          });
         }
       }
     } catch (error) {
@@ -1910,7 +1989,9 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         slidesPaneConversationByKey: state.slidesPaneConversationByKey,
         documentsPaneConversationByKey: state.documentsPaneConversationByKey,
         sheetsPaneConversationByKey: state.sheetsPaneConversationByKey,
-        activePanelSection: state.activePanelSection,
+        // The column the chat pane closed for now is the one to show after a reload
+        // (the pane is not kept open across one).
+        activePanelSection: state.activePanelSection ?? state.panelSectionBeforePane,
         dockWidth: state.dockWidth,
         sectionPanelWidth: state.sectionPanelWidth,
         aiPaneWidth: state.aiPaneWidth,

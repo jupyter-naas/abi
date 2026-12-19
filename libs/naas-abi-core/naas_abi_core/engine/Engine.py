@@ -134,6 +134,7 @@ class Engine(IEngine):
         self.__nats_runtime_started = False
         self.__job_loader = None
         self.__ownership = None
+        self.__action_log: Any = None
         self.__serving_lock = threading.RLock()
         self.__job_loader_lock = threading.Lock()
 
@@ -271,6 +272,7 @@ class Engine(IEngine):
             set_default_event_service(self.services.events)
         else:
             set_default_event_service(None)
+        self.__configure_action_log()
 
         if self.__services.model_registry_available():
             set_default_model_registry(self.services.model_registry)
@@ -756,6 +758,9 @@ class Engine(IEngine):
                     iam=self.__services.iam
                     if self.__services.iam_available()
                     else None,
+                    events=self.__services.events
+                    if self.__services.events_available()
+                    else None,
                     credentials=self.__engine_credentials()
                     if self.__configuration.nats is not None
                     else None,
@@ -855,6 +860,19 @@ class Engine(IEngine):
             )
 
             owners[DATASET_JOBS_OWNER] = DatasetMaintenanceJobs(self.__services.dataset)
+        if self.__services.triple_store_snapshot_available():
+            from naas_abi_core.services.triple_store_snapshot.TripleStoreSnapshotJobs import (
+                TRIPLE_STORE_SNAPSHOT_JOBS_OWNER,
+                TripleStoreSnapshotJobs,
+            )
+
+            snapshots = self.__configuration.services.triple_store.snapshots
+            owners[TRIPLE_STORE_SNAPSHOT_JOBS_OWNER] = TripleStoreSnapshotJobs(
+                self.__services.triple_store_snapshot,
+                schedule=snapshots.schedule,
+                time_zone=snapshots.time_zone,
+                retention=snapshots.retention,
+            )
         if self.__agent_checkpointer is not None:
             # Set only to the Document Service saver (__bind_agent_memory).
             from naas_abi_core.services.agent.AgentMemoryJobs import (
@@ -899,6 +917,26 @@ class Engine(IEngine):
                     [*self.__services.all, *self.__modules.values()],
                 )
 
+    def __configure_action_log(self) -> None:
+        """IAM's action log (#1865), sent to this engine's event log: the owner's
+        in a serving engine, the serving engine's over NATS in a client one."""
+        from naas_abi_core.services.iam import action_log
+
+        if not self.__services.events_available():
+            self.__action_log = None
+            return
+        events = self.services.events
+
+        def send(batch: list[Any]) -> None:
+            # Appended as the engine (a NATS facade sends its process's own
+            # credentials): each event names the call it was noted in.
+            with as_service_account("engine"):
+                events.publish_many(batch)
+
+        self.__action_log = action_log.configure(
+            self.__configuration.services.iam.action_log.policy(), send
+        )
+
     def shutdown(self) -> None:
         """Gracefully tear down everything ``load()`` started over NATS.
 
@@ -921,6 +959,13 @@ class Engine(IEngine):
             job_loader, self.__job_loader = self.__job_loader, None
         if job_loader is not None:
             job_loader.stop()
+        # What IAM's action log still holds goes out while the event log is up.
+        log, self.__action_log = self.__action_log, None
+        if log is not None:
+            from naas_abi_core.services.iam import action_log
+
+            if action_log.current() is log:
+                action_log.close(timeout=5.0)
         # Agents built from now on must not reach storage this engine releases.
         memory, self.__agent_checkpointer = self.__agent_checkpointer, None
         if memory is not None and get_default_agent_checkpointer() is memory:

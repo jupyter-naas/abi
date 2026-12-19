@@ -2,11 +2,13 @@
 
 /**
  * Settings › Access › Features: which features a policy of the workspace allows, "<W> access" (its
- * offer) by default, laid out as Settings › Users. The policy edited is picked in the Settings column and kept in the URL (`?policy=`).
+ * offer) by default, laid out as Settings › Users. The policy edited is picked atop the page and
+ * kept in the URL (`?policy=`), the one every page of Features and Access sets.
  * Files are Settings › Files.
  */
 import { Suspense } from 'react';
-import { useParams, useSearchParams } from 'next/navigation';
+import { useParams } from 'next/navigation';
+import { usePagePolicy } from '@/components/settings/settings-policy-picker';
 import { Loading } from '@/components/ui/spinner';
 import { FeatureAccess } from './feature-access';
 // The choices and notes of a row.
@@ -16,14 +18,14 @@ import '@/app/organizations/[orgId]/settings/users/users.css';
 
 function Features() {
   const workspaceId = useParams().workspaceId as string;
-  const policy = useSearchParams().get('policy');
+  const { policyId: policy, pick } = usePagePolicy(workspaceId);
   return (
     <FeatureAccess
-      // The policy is picked in the Settings column (`?policy=`): another one opens the page afresh.
+      // The policy is the URL's (`?policy=`): another one opens the page afresh.
       key={`${workspaceId}:${policy ?? ''}`}
       workspaceId={workspaceId}
-      policyPicker={false}
       initialPolicy={policy}
+      onPolicyChange={pick}
     />
   );
 }

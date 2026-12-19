@@ -653,6 +653,40 @@ def test_grantable_offers_the_scope(h):
     assert "triple_store:Query" not in offered(org_admin)
 
 
+def test_grantable_at_every_container_gives_each_action_a_budget(h, monkeypatch):
+    """One action too costly to prove leaves out its own patterns, not those of
+    every action listed after it (#1995)."""
+    from naas_abi_core.services.iam import grants
+
+    _register_world(h)
+    platform_admin = h.user("root")
+    h.attach(roles.PLATFORM_ADMIN, platform_admin.id)
+
+    def offered() -> dict[str, tuple[str, ...]]:
+        with h.as_(platform_admin):
+            found = h.iam.grantable(MY_CONTAINERS_SCOPE)
+        return {a.action: a.resources for c in found for a in c.actions}
+
+    everything = offered()
+    first_uncovered = grants.Holdings.first_uncovered
+
+    def spending(self, statements, scope, *, parents=()):
+        # Each pattern costs a third of the budget; Query more than all of it.
+        costly = any("triple_store:Query" in s.actions for s in statements)
+        for _ in range(150 if costly else 30):
+            try:
+                grants._spend()
+            except grants.Exhausted:
+                return grants.Uncovered(0, None, "", "", grants.TOO_COSTLY)
+        return first_uncovered(self, statements, scope, parents=parents)
+
+    monkeypatch.setattr(grants.Holdings, "first_uncovered", spending)
+    monkeypatch.setattr(grants, "CALL_BUDGET", 100)
+    found = offered()
+    everything.pop("triple_store:Query")
+    assert found == everything
+
+
 # -- bounds: what a membership group holds at its container ----------------------------
 
 

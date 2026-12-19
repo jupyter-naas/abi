@@ -16,6 +16,7 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from naas_abi.apps.nexus.apps.api.app.core.database import get_db
 from naas_abi.apps.nexus.apps.api.app.models import (
+    InferenceServerModel,
     OrganizationModel,
     UserModel,
     WorkspaceModel,
@@ -193,6 +194,36 @@ async def test_a_viewer_reads_a_workspace_and_changes_nothing(api) -> None:
         ):
             sent = await http.request(method.upper(), path, json=body)
             assert sent.status_code == 403, (method, path, sent.text)
+
+
+@pytest.mark.asyncio
+async def test_a_server_of_the_type_abi_is_refused_and_a_saved_one_still_lists(
+    api, nexus_db
+) -> None:
+    """The ABI server path is removed (#1458): no new ``abi`` server, but a row
+    saved before still lists, so Settings, Servers still loads."""
+    async with api("admin") as http:
+        refused = await http.post(
+            "/api/workspaces/ws-1/servers",
+            json={"name": "ABI", "type": "abi", "endpoint": "https://abi.example.com"},
+        )
+        assert refused.status_code == 422
+    async with nexus_db() as db:
+        db.add(
+            InferenceServerModel(
+                id="srv-abi",
+                workspace_id="ws-1",
+                name="Old ABI server",
+                type="abi",
+                endpoint="https://abi.example.com",
+                enabled=True,
+            )
+        )
+        await db.commit()
+    async with api("admin") as http:
+        listed = await http.get("/api/workspaces/ws-1/servers")
+        assert listed.status_code == 200
+        assert [(s["id"], s["type"]) for s in listed.json()] == [("srv-abi", "abi")]
 
 
 @pytest.mark.asyncio

@@ -27,6 +27,8 @@ This file covers `services/oidc/` (the sign-in and the session) and `services/au
 | `oidc/adapters/secondary/engine.py` | The engine's identity and IAM, in process (`EngineIdentityGateway`; `EngineIAMPrincipals` caches "is the principal active" for 5 s) |
 | `oidc/adapters/secondary/postgres.py` | `users`, `auth_sessions`, `oidc_login_requests`, `organization_domains` |
 | `oidc/migration.py` | `migrate_users`: what `abi user migrate` runs (see "Accounts of the old login") |
+| `oidc/sign_in_log.py` | The sign-ins Nexus refuses on its own and the sign-outs, in the event log (`identity:SignIn`, `identity:SignOut`), batched and best effort (see "What is recorded") |
+| `oidc/auth_logs_migration.py` | `auth_events_v1`: the sign-ins, sign-outs and token revocations of the former `audit_logs` table, copied once into the event log |
 | `auth/credentials.py` | Which credential kinds exist and where Nexus honours them (`accepted_kinds`, `bearer_credential`, `revoke_user_credentials`) |
 | `auth/` (rest) | The signed-in user's account: `GET\|PATCH /api/auth/me`, the avatar. Nothing else of `/api/auth` |
 | `identity_events/middleware.py` | `RequestIdentityMiddleware`: resolves the credential into the request's `CallContext` (`api` acting on behalf of the user) and leaves the session on `request.state.nexus_session` |
@@ -57,6 +59,33 @@ This file covers `services/oidc/` (the sign-in and the session) and `services/au
 - After the session exists, `on_signed_in` runs `invites.runtime.claimer`: the user's
   invitations are claimed (`services/invites/AGENTS.md`). Its failure never fails the
   sign-in.
+
+### What is recorded (#1941)
+
+Every sign-in, sign-out and token revocation is an event of the event log; nothing
+writes the former `audit_logs` table (a test reads the code for it).
+
+- **A sign-in** is core's `identity:SignIn`, published by the engine's identity service
+  in the code exchange (`IdentityService.exchange_code`): signed in, failed (its OAuth or
+  token-check code) or refused to a suspended user. Nexus does not record it again.
+  Nexus records an `identity:SignIn` (`failed`, method `code`, the login page's code as
+  `reason`) only for a refusal the identity service never saw: `expired_request` and
+  `browser_mismatch` (before the exchange), `email_in_use` and the linked account's
+  `suspended` (after it: the identity service recorded a sign-in that Nexus then
+  refused), an unknown provider, an IAM refusal, an identity service that is not loaded
+  (`OidcLoginError.recorded` says which). A provider's error on the redirect itself
+  (`?error=`) is not recorded, as before.
+- **A sign-out** (`POST /logout` with a session) is an `identity:SignOut`: the provider,
+  the user's principal id, method `session`. A session that expires or that a refresh
+  ends is not a sign-out.
+- **A revocation of every token** (sign out everywhere, an account suspended or deleted)
+  is IAM's `iam:TokenRevocation`, published by `IAMService.revoke_tokens`: Nexus records
+  nothing more.
+- `sign_in_log` queues each record in the request (stamped there: time, actor, trace) and
+  a flusher thread appends them in batches as `api` (`EventService.publish_many`); an
+  event log that is missing or failing never blocks, slows or fails a sign-in or a
+  sign-out (the batch is logged and dropped). The app's shutdown sends what is left.
+  Never a token, an email or an error's message.
 
 ## Users: one Nexus row per `(issuer, sub)`
 
@@ -99,7 +128,8 @@ This file covers `services/oidc/` (the sign-in and the session) and `services/au
   the session within 5 s, and the kernel denies the user's calls at once.
 - **Logout** (`POST /api/auth/oidc/logout`, CSRF-checked) ends the session, revokes its
   refresh token at the provider, ends the user's remote-app grants, ends the session's view
-  (below, recorded "sign-out"), and returns the provider's `end_session_url` when it has one.
+  (below, recorded "sign-out"), records an `identity:SignOut` (above), and returns the
+  provider's `end_session_url` when it has one.
 - **A view on the session** ([`view_as/AGENTS.md`](../view_as/AGENTS.md)): an administrator's cookie
   session can carry a read-only view of another person in one workspace, 15 minutes at most
   (`view_as_views`, one row per session). While it runs, `RequestIdentityMiddleware` makes the request's
@@ -151,13 +181,14 @@ a session: all it says is who its user is. The web side is `apps/web/src/lib/web
 ## Credentials: which kind goes where
 
 Every credential has a kind, derived from its audience, and Nexus honours it only where it
-belongs (`auth/credentials.py`, `accepted_kinds(path)`):
+belongs (`auth/credentials.py`, `accepted_kinds(path, method)`):
 
 | Kind | Credential | Accepted by |
 |---|---|---|
 | `session` | the cookie of an identity-provider login, or a session token the engine issued (`abi:session`, ES256) | every route, and the WebSocket |
 | `api-key` | a personal API key (`abi_pk_...`), or the `abi:delegated:api-key` token it is exchanged for | `/api/*` except the session-only prefixes `/api/auth/` and `/api/iam/` |
 | `coding` | a coding environment's key (`abi_pk_...`, audience `abi:delegated:coding`) | the OpenAI gateway only, `/api/v1/*`, which also takes a session and an API key |
+| `relying-app` | a person's token for a registered third-party app (`abi:delegated:relying-app`, #2046) | the OpenAI gateway, `/api/v1/*`, and the file reads `GET /api/files/` (list) and `GET /api/files/raw/*` (download); nothing else, not the WebSocket |
 
 - `RequestIdentityMiddleware` resolves the credential and leaves it on
   `request.state.nexus_credential`. A real credential of a kind the route does not take is
@@ -193,8 +224,28 @@ belongs (`auth/credentials.py`, `accepted_kinds(path)`):
   policies. Scripts present it as the bearer, or exchange it at `POST /api/iam/token`
   (`client_credentials`, ten-minute token). A key carries no IdP groups (it is not a session), so
   what a user holds only through a group claim does not reach their keys until it is a stored
-  membership. Keys are not accepted on the engine's own HTTP routes (`/agents`, `/pipelines`,
-  `/workflows`, `/tools`), which take `ABI_API_KEY`.
+  membership. A key replaces the shared deployment key, which Nexus neither reads nor
+  accepts: a script calls agents at `/api/v1/chat/completions` and workflows at
+  `/api/workflows` or `/api/workspaces/{id}/workflows` with its key, and opens a remote app
+  (`/app-html/remote/...`) with an `abi_gk_` link that a full-access key makes at
+  `POST /api/apps/access-token`; a request to a remote app with no user is refused (403). Keys
+  are not accepted on the engine's own HTTP routes (`/agents`, `/pipelines`, `/workflows`,
+  `/tools`), which the engine removes.
+- **Relying apps** (`relying_apps/`, #2046, ADR `docs/adr/20261217_third_party_app_tokens.md`):
+  a third-party web app registered in the settings (`relying_apps`: id, provider, client_id,
+  redirect_uris, service_account, scope, admits) signs a person in at one of the engine's
+  providers with its own client there (code + PKCE), then exchanges the person's **ID token**
+  at `POST /api/iam/token` (RFC 8693 `token-exchange`, `subject_token_type=...:id_token`),
+  authenticated by its service key (`abi_sk_`, as `client_secret` or HTTP Basic). Nexus
+  verifies the ID token for the app's client (identity service, no side effect), finds the
+  account by `(idp_issuer, idp_subject)` (never creates one: unknown, invited, deleted or
+  suspended gets `invalid_grant`), checks the person may one of the app's admissions within
+  its scope, and has IAM issue the person's token: audience `abi:delegated:relying-app`,
+  `resource` the app's id, `abi_scope` the app's scope, until the ID token expires and ten
+  minutes at most. The app renews with a fresh ID token. Disabling or removing the app ends its
+  tokens at once; failed exchanges count against the caller like the key exchange; the activity
+  log names the app (`relying_app`) beside the person (the actor). The built-in IdP's route
+  (`/idp`) lets the app's redirect URIs sign in, exactly those for its client.
 - **Revocation.** `revoke_all_user_tokens` calls `revoke_user_credentials` (IAM's
   `revoke_tokens`): every token of the user issued so far is refused, their grants and coding
   keys are revoked, their personal API keys stay (`include_keys` removes them too).

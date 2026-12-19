@@ -25,6 +25,9 @@ The engine's authorization model (principals, policies, evaluation, tokens) is c
   engine can refuse a call that sets it (`INVALID_ARGUMENT`); clients leave it empty.
 - **Other fields that look like identity are not.** `HttpRequest.user_id` and
   `principal_*` (app) are replaced by the app host from verified credentials;
+  `HttpRequest.platform_files` and `org_files` (app) are Nexus's decision for that
+  user in `workspace_id`; the app host clears them unless the verified actor is
+  Nexus's service account (`api`).
   `user_id` in `source_control` and `coding_environment` requests is ignored, and so
   is any `X-User-*` header: the service derives the user from the call's context.
   `discovery.v1` reserves `caller_on_behalf_of` for the same reason.
@@ -49,7 +52,8 @@ The engine's authorization model (principals, policies, evaluation, tokens) is c
   grammar are reserved, and `Scope`, `PutScope*` and `DeleteScope*` are gone.
   `ResourceType.id_prefix` (4) is the field once named `container`;
   `ResourceType.container` (9) marks a container type, `platform_companions` (10)
-  and `ActionSpec.deletes` (8) go with it.
+  and `ActionSpec.deletes` (8) go with it. `ActionSpec.events` (9): the event types (IRIs
+  of `LogProcess` classes) a run of the action records.
 - **Errors.** `CallError.code` is the stable code a client matches on, and a denial is
   `PERMISSION_DENIED` (or the service's own not-found where a resource must not be
   revealed). Never put a backend's exception text in `message`.

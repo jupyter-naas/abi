@@ -801,7 +801,10 @@ async def _before_1585(nexus, nexus_db) -> None:
                     )
             old.append(
                 container_defaults.DefaultsRecord(
-                    container, record.access_policy_id, str(members.id), record.admins_group_id
+                    container,
+                    record.access_policy_id,
+                    str(members.id),
+                    record.admins_group_id,
                 )
             )
     async with nexus_db() as db:
@@ -984,3 +987,33 @@ async def test_the_org_member_role_of_who_only_reached_it_through_a_workspace_go
         with as_service_account("engine"):
             org_people = records[org_container("org-1")].members_group_id
             assert bob not in nexus.iam.list_group_members(org_people)
+
+
+@pytest.mark.asyncio
+async def test_an_external_viewer_keeps_their_level_and_a_default_admin_leaves_it(nexus_db):
+    """#2047: the move knows External viewers. One stays in "External viewers" (their
+    level, not a redundant group); a default admin who was one becomes a Member and
+    leaves it (one level)."""
+    nexus = previous._world()
+    with nexus.installed():
+        await _policy_tree_world_installed(nexus, nexus_db)
+        async with nexus_db() as db:
+            db.add(UserModel(id="ivan", email="ivan@example.com", name="Ivan"))
+            await db.commit()
+        nexus.user("portal-client")
+        ivan, erin = nexus.principal("ivan"), nexus.principal("portal-client")
+        with as_service_account("engine"):
+            levels = LEVELS.get(nexus.iam)
+        for person in (ivan, erin):
+            nexus.iam.store.add_group_member(levels.external_viewers, person)
+        nexus.iam.invalidate()
+        report = await _move(nexus_db, nexus, settings=_settings("Ivan@Example.com"))
+        assert report is not None
+
+        def members(group_id) -> set:
+            with as_service_account("engine"):
+                return set(nexus.iam.list_group_members(group_id))
+
+        assert erin in members(levels.external_viewers)
+        assert ivan in members(levels.members)
+        assert ivan not in members(levels.external_viewers)

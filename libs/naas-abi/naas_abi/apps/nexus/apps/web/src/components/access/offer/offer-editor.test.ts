@@ -438,6 +438,30 @@ describe('WorkspaceOfferEditor: models', () => {
     await render(setup(OFFER));
     expect(document.querySelector('[data-offer-section="models"]')).toBeNull();
   });
+
+  it('shows closed a model a policy above closes, never picked, still taken back (#1913)', async () => {
+    const offer = withModels(['gpt-x', 'qwen-3.8'], 'qwen-3.8', ['gpt-x', 'mistral', 'qwen-3.8']);
+    const parts = setup({
+      ...offer,
+      models: {
+        ...offer.models!,
+        ceiling: ['gpt-x', 'qwen-3.8'],
+        every_closed_by: 'Acme access',
+        closed: { mistral: 'Acme access' },
+      },
+    });
+    const saveModels = vi.fn().mockResolvedValue(withModels(['gpt-x'], 'gpt-x'));
+    Object.assign(parts.offerApi, { saveModels });
+    await render(parts);
+    expect(switchOf('[data-offer-model="mistral"]')?.disabled).toBe(true);
+    expect(document.querySelector('[data-offer-model="mistral"]')?.textContent).toContain('Not offered by Acme access');
+    // Every model is beyond a limit naming some only.
+    expect(switchOf('[data-offer-models-every]')?.disabled).toBe(true);
+    expect(document.querySelector('[data-offer-models-every]')?.textContent).toContain('Acme access names some models only');
+    await mounted!.click(switchOf('[data-offer-model="qwen-3.8"]'));
+    await mounted!.flush();
+    expect(saveModels).toHaveBeenLastCalledWith('ws-1', ['gpt-x'], 'gpt-x');
+  });
 });
 
 describe('WorkspaceOfferEditor: maps', () => {
@@ -559,6 +583,41 @@ describe('WorkspaceOfferEditor: ontologies', () => {
     await mounted.click(ontologySwitch('gone:Old.ttl'));
     await mounted.flush();
     expect(saveOntologies).toHaveBeenLastCalledWith('ws-1', { 'gone:Old.ttl': false });
+  });
+
+  it('offers every ontology as one change, closed while a policy above names some (#2016)', async () => {
+    const after: OfferState = {
+      ...ONTOLOGIES,
+      ontologies: {
+        ...ONTOLOGIES.ontologies!,
+        offered: ['*'],
+        every: true,
+        rows: ONTOLOGIES.ontologies!.rows.map((r) => ({ ...r, offered: true })),
+      },
+    };
+    const parts = setup(ONTOLOGIES);
+    const saveOntologies = vi.fn().mockResolvedValue(after);
+    Object.assign(parts.offerApi, { saveOntologies });
+    await render(parts);
+    const every = () =>
+      document.querySelector<HTMLButtonElement>('[data-offer-ontologies-every] [role="switch"]');
+    expect(every()?.getAttribute('aria-checked')).toBe('false');
+    await mounted!.click(every());
+    await mounted!.flush();
+    expect(saveOntologies).toHaveBeenCalledWith('ws-1', { '*': true });
+    expect(every()?.getAttribute('aria-checked')).toBe('true');
+    expect(ontologySwitch('core:agent.ttl')?.getAttribute('aria-checked')).toBe('true');
+    await mounted!.unmount();
+
+    const closed = setup({
+      ...ONTOLOGIES,
+      ontologies: { ...ONTOLOGIES.ontologies!, every_closed_by: 'Acme access' },
+    });
+    await render(closed);
+    expect(every()?.disabled).toBe(true);
+    expect(document.querySelector('[data-offer-ontologies-every]')?.textContent).toContain(
+      'Acme access names some ontologies only',
+    );
   });
 
   it('says a refusal and keeps the switch as it was', async () => {

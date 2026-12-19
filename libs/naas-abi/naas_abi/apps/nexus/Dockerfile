@@ -1,10 +1,11 @@
-# Development image (`pnpm dev`): never a deployment's. Node 24 LTS, pinned by
-# digest, and the pnpm version package.json names.
-FROM node:24.22.3-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5
+# Development image (`pnpm dev`): never a deployment's. A Node LTS, pinned by
+# digest, and the pnpm version package.json names (installed with npm: Node 25
+# and later ship without Corepack).
+FROM node:26.14.0-alpine@sha256:454d0b047f8c94058fee4e5c4c05c6ff84eb61989321c334cbb6f343f295a9eb
 
 WORKDIR /app
 
-RUN corepack enable && corepack prepare pnpm@8.15.0 --activate
+RUN npm install -g pnpm@8.15.0
 RUN apk add --no-cache inotify-tools
 
 COPY pnpm-lock.yaml pnpm-workspace.yaml package.json turbo.json ./

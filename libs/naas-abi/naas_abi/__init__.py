@@ -1,7 +1,10 @@
+from datetime import timedelta
+from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import FastAPI
 from naas_abi_core import logger
+from naas_abi_core.module.jobs import JobContext, job
 from naas_abi_core.module.Module import (
     BaseModule,
     ModuleConfiguration,
@@ -23,13 +26,43 @@ from naas_abi_core.services.object_storage.ObjectStorageService import (
 from naas_abi_core.services.secret.Secret import Secret
 from naas_abi_core.services.triple_store.TripleStoreService import TripleStoreService
 from naas_abi_core.services.vector_store.VectorStoreService import VectorStoreService
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 from naas_abi.apps.nexus.access_config import NexusMigrationConfig, NexusModelsConfig
 from naas_abi.apps.nexus.files_config import FilesConfig
 from naas_abi.apps.nexus.graph_policy_config import WorkspaceGraphPolicyConfig
 from naas_abi.apps.nexus.maps_seed_config import WorkspaceMapsSeedConfig
+from naas_abi.apps.nexus.ontology_iri import normalize_domain, ontology_namespace
 from naas_abi.apps.nexus.user_seed_config import UserSeedConfig
+
+# Generated from the nexus catalog (``...services/iam/action_types.py``); named here,
+# not imported, so loading the module does not load the Nexus API.
+NEXUS_ACTION_TYPES_FILE = (
+    Path(__file__).resolve().parent
+    / "apps/nexus/apps/api/app/services/iam/ontologies/modules/NexusActionTypes.ttl"
+)
+# The event types of Nexus's own administration changes (#1866) and its other events
+# (#1868: identity events, settings, organizations, app projects), which realize nexus
+# actions, and the links of the engine's event types to the nexus actions they record.
+NEXUS_EVENT_ONTOLOGY_FILES = tuple(
+    Path(__file__).resolve().parent / f"apps/nexus/apps/api/app/services/{path}"
+    for path in (
+        "accounts/ontologies/modules/AccountEventOntology.ttl",
+        "apps/ontologies/modules/AppProjectEventOntology.ttl",
+        "iam/ontologies/modules/NexusActionEventOntology.ttl",
+        "identity_events/ontologies/modules/IdentityEventOntology.ttl",
+        "organizations/ontologies/modules/OrganizationEventOntology.ttl",
+        "settings/ontologies/modules/SettingsEventOntology.ttl",
+        "sysadmin/ontologies/modules/SysadminEventOntology.ttl",
+    )
+)
 
 
 def _initialize_nexus_service_registry() -> None:
@@ -151,6 +184,9 @@ class TenantConfig(BaseModel):
 
     # The site's name (Nexus Platform Settings > General); the tab title stands in.
     name: str | None = None
+    # The platform's domain (a host name, ``example.org``). The ontology namespace
+    # is ``https://ontology.<domain>/`` unless ``ontology_base_uri`` names one.
+    domain: str | None = None
     tab_title: str = "ABI Nexus | naas.ai"
     favicon_url: str | None = None
     logo_url: str | None = None
@@ -174,7 +210,16 @@ class TenantConfig(BaseModel):
     show_terms_footer: bool = False
     show_powered_by: bool = True
     login_footer_text: str | None = None
+    # The theme of a browser that has none yet, on the pages outside a workspace
+    # (sign-in landing, account, organization): a workspace applies its
+    # organization's. Unset keeps the web app's own default (dark).
+    default_theme: Literal["light", "dark", "system"] | None = None
     apps: list["ExternalAppConfig"] = Field(default_factory=list)
+
+    @field_validator("domain")
+    @classmethod
+    def _domain_is_a_host_name(cls, value: str | None) -> str | None:
+        return normalize_domain(value)
 
 
 class ExternalAppConfig(BaseModel):
@@ -451,7 +496,8 @@ class NexusConfig(BaseModel):
         loads: those keys are ignored, with a note saying why; ``secret_key`` and
         two renamed settings keep their value. ``pages_sso_secret``, the secret
         every portal shared, is ignored too: each portal app has its own in
-        ``pages_sso_secrets``."""
+        ``pages_sso_secrets``. So is ``abi_api_key``, the shared deployment key:
+        each caller has its own credential."""
         if not isinstance(data, dict):
             return data
         data = dict(data)
@@ -468,6 +514,13 @@ class NexusConfig(BaseModel):
                 "any more: move the secret under the portal's app id in pages_sso_secrets "
                 '({"<module_path>:<app_dir>": "{{ secret.X }}"}, or the PAGES_SSO_SECRETS '
                 "JSON), and give each portal its own secret."
+            )
+        if "abi_api_key" in data and str(data.pop("abi_api_key") or "").strip():
+            # The shared deployment key (#1354). Empty (old templates): dropped silently.
+            logger.warning(
+                "nexus_config: abi_api_key is ignored. Nexus has no shared deployment "
+                "key any more: each caller uses its own credential (a personal API key "
+                "abi_pk_, an app link abi_gk_). Remove it from the configuration."
             )
         dropped = sorted(k for k in NEXUS_REMOVED_LOGIN_SETTINGS if k in data)
         for key in dropped:
@@ -493,7 +546,14 @@ class NexusConfig(BaseModel):
 
     database_url: str = "postgresql+asyncpg://nexus:nexus@localhost:5432/nexus"
 
+    # The ontology namespace new graphs and ontologies are named in. Unset, it is
+    # ``https://ontology.<tenant.domain>/``, or ``http://ontology.naas.ai/`` without
+    # a domain (``_resolve_the_ontology_namespace``). Existing IRIs never move.
     ontology_base_uri: str = "http://ontology.naas.ai/"
+
+    # Where the graph read model is kept: Nexus's tables (``sql``) or memory
+    # (``memory``, local development). The triple store stays the source of truth.
+    graph_read_model: Literal["sql", "memory"] = "sql"
 
     # Nexus has no login of its own: people sign in at an identity provider
     # (``identity.providers``). ``secrets_encryption_key`` encrypts workspace
@@ -525,12 +585,16 @@ class NexusConfig(BaseModel):
     # IdP (/idp): a login page's forms may redirect there, and /idp/authorize
     # refuses any redirect_uri on another origin. Nexus's own are implied.
     idp_client_origins: list[str] = Field(default_factory=list)
+    # Third-party web apps that sign a person in at an identity provider and call
+    # the OpenAI gateway as them (#2046): id, provider, client_id, redirect_uris,
+    # service_account, scope, admits. Checked when Nexus's settings load
+    # (services/relying_apps/registry.py).
+    relying_apps: list[dict[str, Any]] = Field(default_factory=list)
 
     enable_security_headers: bool = True
     content_security_policy: str | None = None
 
     abi_api_url: str = "http://localhost:9879"
-    abi_api_key: str | None = None
     # Origins (``host:port`` or a URL) of model servers on the deployment's own
     # network: a workspace's ABI server, a model gateway. Chat providers reach
     # public addresses only, plus these origins and, for Ollama calls, the
@@ -575,6 +639,19 @@ class NexusConfig(BaseModel):
     shared_dataset_namespaces: list[str] = Field(default_factory=list)
     dataset_namespaces: list[str | dict[str, Any]] = Field(default_factory=list)
     dataset_namespace_registries: list[dict[str, Any]] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _resolve_the_ontology_namespace(self) -> "NexusConfig":
+        """The one place the namespace is decided: an explicit ``ontology_base_uri``
+        wins, else the tenant's domain gives ``https://ontology.<domain>/``, else the
+        default stays. The Nexus settings get the resolved value."""
+        explicit = (
+            self.ontology_base_uri
+            if "ontology_base_uri" in self.model_fields_set
+            else None
+        )
+        self.ontology_base_uri = ontology_namespace(self.tenant.domain, explicit)
+        return self
 
 
 # Settings the Nexus ``Settings`` also reads from the environment. Passing
@@ -689,9 +766,17 @@ class ABIModule(BaseModule):
                 api_url: "http://localhost:9879"
                 frontend_url: "http://localhost:3042"
                 websocket_path: "/ws/socket.io"
+                # Where new graphs and ontologies are named. Leave it unset to
+                # derive it from tenant.domain (https://ontology.<domain>/); with
+                # neither it is "http://ontology.naas.ai/". Existing IRIs never move.
+                # ontology_base_uri: "https://ontology.example.com/"
                 tenant:
                     tab_title: "My Portal"
                     favicon_url: "https://example.com/favicon.ico"
+                    # The platform's domain (a host name): shown in Platform
+                    # Settings > General, and the ontology namespace
+                    # https://ontology.example.com/ unless ontology_base_uri is set.
+                    domain: "example.com"
                 # Extra Slides seed trees. Additive: ABI's own seeds are
                 # always served, under the reserved "abi" namespace.
                 slides_template_sources:
@@ -883,8 +968,33 @@ class ABIModule(BaseModule):
         #             f"Failed to convert {ttl_file} to Python: {e}", exc_info=True
         #         )
 
+    @job(
+        "graph_read_model_rebuild",
+        timeout=timedelta(hours=2),
+        skip_if_running=True,
+    )
+    async def graph_read_model_rebuild(self, ctx: JobContext) -> dict[str, Any]:
+        """Reconcile Nexus's graph read model with the triple store (#1737): the
+        catalog of knowledge graphs and ontologies, their stats and the term index.
+        On no schedule: a write through the triple store counts its graph itself
+        (#2023); Platform Settings' Rebuild starts this. ``{"full": true}`` counts
+        every graph again, not only those with no stats."""
+        from naas_abi.apps.nexus.apps.api.app.services.graph_read_model.jobs import (
+            run_rebuild_job,
+        )
+
+        return await run_rebuild_job(
+            ctx.payload if isinstance(ctx.payload, dict) else None
+        )
+
     def on_load(self):
         super().on_load()
+        # The nexus catalog's actions as process types (NexusActionTypes, #1863):
+        # loaded into the schema graph beside the engine's own (#1865).
+        # Its own event types (#1866), named by those actions' events.
+        for path in (NEXUS_ACTION_TYPES_FILE, *NEXUS_EVENT_ONTOLOGY_FILES):
+            if str(path) not in self.ontologies:
+                self.ontologies.append(str(path))
         # from naas_abi_core.services.triple_store.TripleStorePorts import OntologyEvent
         # from rdflib import URIRef
 

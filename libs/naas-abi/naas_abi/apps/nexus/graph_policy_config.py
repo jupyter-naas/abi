@@ -26,12 +26,18 @@ class WorkspaceGraphPolicyConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     read_all: bool = False
+    # Write every graph ``read_all`` reads (the schema graph excepted), the ones made
+    # later too: needs ``read_all``.
+    write_all: bool = False
     read: list[str] = Field(default_factory=list)
     write: list[str] = Field(default_factory=list)
+    # The graphs the workspace's organization shares with every one of its workspaces
+    # (read only): written by an organization admin, never by the workspace's own editor.
+    organization: list[str] = Field(default_factory=list)
     include_owned: bool = True
     allow_create: bool = True
 
-    @field_validator("read", "write")
+    @field_validator("read", "write", "organization")
     @classmethod
     def validate_graph_iris(cls, values: list[str]) -> list[str]:
         for value in values:
@@ -51,4 +57,6 @@ class WorkspaceGraphPolicyConfig(BaseModel):
     def protect_schema(self) -> WorkspaceGraphPolicyConfig:
         if SCHEMA_GRAPH in self.write:
             raise ValueError("The schema graph can only be granted read access")
+        if self.write_all and not self.read_all:
+            raise ValueError("Writing every graph needs reading every graph (read_all)")
         return self

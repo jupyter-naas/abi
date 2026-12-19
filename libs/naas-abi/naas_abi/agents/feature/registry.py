@@ -70,7 +70,7 @@ FEATURE_AGENTS: tuple[FeatureAgentSpec, ...] = (
         "Knowledge Graph",
         "KnowledgeGraphAgent",
         ("graph",),
-        "knowledge graphs (NodeGraph): graphs, KPIs, individuals, saved views, import/export",
+        "knowledge graphs: graphs, KPIs, individuals, saved views, import/export",
     ),
     FeatureAgentSpec(
         "Files",

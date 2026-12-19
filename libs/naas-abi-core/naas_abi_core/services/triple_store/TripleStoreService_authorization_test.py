@@ -608,6 +608,105 @@ def test_over_nats_the_caller_of_a_load_is_the_verified_token(tmp_path):
     assert _schema_classes(owner) == {"Own"}
 
 
+# --- removing a schema (RemoveSchema, #1868) ---------------------------------------
+
+SCHEMA_ADMIN = "schema-admin"
+
+
+class _Events:
+    def __init__(self) -> None:
+        self.published: list = []
+
+    def emit(self, event) -> None:
+        self.published.append(event)
+
+
+def _schema_remover(tmp_path):
+    """The schema owner of ``_schema_owner``, with an event log, and an account
+    allowed to remove the schemas of module ``foo`` (and nothing else)."""
+    from naas_abi_core.engine.call_context import as_service_account
+    from naas_abi_core.engine.IEngine import IEngine
+    from naas_abi_core.services.iam.enforcement import internal_call
+    from naas_abi_core.services.iam.tests.iam_harness import document, statement
+
+    owner = _schema_owner(tmp_path)
+    iam = owner.services.iam
+    events = _Events()
+    owner.set_services(IEngine.Services(iam=iam, bus=_Bus(), events=events))  # type: ignore[arg-type]
+    with internal_call():
+        admin = iam.create_service_account(SCHEMA_ADMIN)
+        remove = iam.create_policy(
+            "foo-schema-removal",
+            document(
+                statement(
+                    "Allow",
+                    ["triple_store:RemoveSchema"],
+                    ["abi:triple_store:schema/module/foo/*"],
+                )
+            ),
+        )
+        iam.attach_policy(remove.id, admin.id)
+    with as_service_account("engine"):
+        owner.load_schema_content("module/foo/A.ttl", _ontology("Own"))
+        owner.load_schema_content("module/bar/B.ttl", _ontology("Bar"))
+    events.published.clear()
+    return owner, events
+
+
+def test_removing_a_schema_needs_remove_schema_on_its_source(tmp_path):
+    from naas_abi_core.engine.call_context import use_call_context
+    from naas_abi_core.services.iam.IAMPorts import (
+        PermissionDeniedError,
+        ResourceNotFoundError,
+    )
+    from naas_abi_core.services.iam.tests.data_service_contract import caller
+    from naas_abi_core.services.triple_store.ontologies.modules.TripleStoreEventOntology import (
+        SchemaRemoved,
+    )
+
+    owner, events = _schema_remover(tmp_path)
+    # Loading a source is not removing it; nobody may do either.
+    for account in (MODULE_ACCOUNT, "nobody"):
+        with (
+            use_call_context(caller(account)),
+            pytest.raises((PermissionDeniedError, ResourceNotFoundError)),
+        ):
+            owner.remove_schema("module/foo/A.ttl")
+    # RemoveSchema on module foo's sources does not reach module bar's.
+    with (
+        use_call_context(caller(SCHEMA_ADMIN)),
+        pytest.raises((PermissionDeniedError, ResourceNotFoundError)),
+    ):
+        owner.remove_schema("module/bar/B.ttl")
+    assert _schema_classes(owner) == {"Own", "Bar"}
+    assert events.published == []
+
+    # Granted, it removes the source though it may not write the schema graph.
+    with use_call_context(caller(SCHEMA_ADMIN)):
+        owner.remove_schema("module/foo/A.ttl")
+
+    assert _schema_classes(owner) == {"Bar"}
+    (removed,) = [e for e in events.published if isinstance(e, SchemaRemoved)]
+    assert removed.filepath == "module/foo/A.ttl"
+
+
+def test_a_removed_source_is_matched_as_a_literal_never_as_sparql(tmp_path):
+    from naas_abi_core.engine.call_context import use_call_context
+    from naas_abi_core.services.iam.tests.data_service_contract import caller
+
+    owner, _ = _schema_remover(tmp_path)
+    # Under module foo's sources by its path, but it would close the SPARQL
+    # string and name module bar's schema.
+    forged = (
+        'module/foo/x" ; internal:content ?content . } UNION '
+        '{ ?s a internal:Schema ; internal:filePath "module/bar/B.ttl'
+    )
+    with use_call_context(caller(SCHEMA_ADMIN)):
+        owner.remove_schema(forged)
+
+    assert _schema_classes(owner) == {"Own", "Bar"}
+
+
 # --- the schema graph is written only through LoadSchema ------------------------
 
 

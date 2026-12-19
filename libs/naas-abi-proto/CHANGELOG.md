@@ -2,6 +2,66 @@
 
 <!-- version list -->
 
+## v0.14.0 (2026-12-17)
+
+### Features
+
+- **nexus**: A third-party app signs a person in through the IdP and calls /api/v1 as them
+  ([#2051](https://github.com/jupyter-naas/abi/pull/2051),
+  [`d669e6e`](https://github.com/jupyter-naas/abi/commit/d669e6e9093f92d0c8714bfeb7b2b64694f64061))
+
+
+## v0.13.1 (2026-12-15)
+
+### Bug Fixes
+
+- **iam**: Resolve_user over NATS, so the importers run beside a serving engine
+  ([#2011](https://github.com/jupyter-naas/abi/pull/2011),
+  [`5988a5d`](https://github.com/jupyter-naas/abi/commit/5988a5de91a6a3563652eb9990fb5704c59c2afb))
+
+
+## v0.13.0 (2026-12-15)
+
+### Features
+
+- **core**: Event log append_many, and IAM's action event types
+  ([#1865](https://github.com/jupyter-naas/abi/pull/1865),
+  [`133d097`](https://github.com/jupyter-naas/abi/commit/133d0971abb8190ae193ec14cc0a11470d563dfb))
+
+- **core**: Every IAM action an ontology process type, linked to its event types
+  ([#1863](https://github.com/jupyter-naas/abi/pull/1863),
+  [`595963d`](https://github.com/jupyter-naas/abi/commit/595963d46ff905ab5058862c5a278f5f44e9b99d))
+
+- **iam**: Log actions at enforcement, load core ontologies at start
+  ([#1865](https://github.com/jupyter-naas/abi/pull/1865),
+  [`31cebaa`](https://github.com/jupyter-naas/abi/commit/31cebaa3f9032aa8fb37fe5c03f87c5324c87e44))
+
+
+## v0.12.0 (2026-12-14)
+
+### Features
+
+- **proto**: Carry Nexus's drives decision with app requests
+  ([`93f908f`](https://github.com/jupyter-naas/abi/commit/93f908f0c919a3ccdfaf00b37873efff19ca63ff))
+
+
+## v0.11.0 (2026-12-11)
+
+### Features
+
+- **proto**: Maps digest in ModuleDescriptor, MapsManifests request
+  ([`19609bb`](https://github.com/jupyter-naas/abi/commit/19609bbd86aeac8a15dac824c944c95cb933e8b7))
+
+
+## v0.10.1 (2026-12-09)
+
+### Bug Fixes
+
+- **core**: Query_across over NATS is one transfer session
+  ([#1916](https://github.com/jupyter-naas/abi/pull/1916),
+  [`30a1329`](https://github.com/jupyter-naas/abi/commit/30a13294e5d3d5625845b37616bb8b8d939718c2))
+
+
 ## v0.10.0 (2026-12-08)
 
 ### Features

@@ -24,7 +24,6 @@ from naas_abi.apps.nexus.apps.api.app.services.maps.basemaps.adapters.primary.ma
     basemap_seeds,
     get_maps_basemap_service,
 )
-from naas_abi.apps.nexus.apps.api.app.services.maps.basemaps.builtin import DEFAULT_BASEMAP_ID
 from naas_abi.apps.nexus.apps.api.app.services.maps.basemaps.service import MapsBasemapService
 from naas_abi.apps.nexus.apps.api.app.services.maps.feed_layers.adapters.primary.maps_feed_layers__primary_adapter__FastAPI import (  # noqa: E501
     feed_layer_seed_revisions,
@@ -93,6 +92,8 @@ async def get_catalog(
         "layer_colors": listed_layouts.colors,
         "basemaps": [basemap.to_dict() for basemap in listed_basemaps.basemaps],
         "hidden_basemaps": sorted(listed_basemaps.hidden),
-        "default_basemap_id": DEFAULT_BASEMAP_ID,
+        # The workspace's default while listed and shown, else the deployment's.
+        "default_basemap_id": listed_basemaps.default_id,
+        "workspace_default_basemap_id": listed_basemaps.workspace_default,
         "can_edit": can_edit,
     }

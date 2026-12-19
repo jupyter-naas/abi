@@ -736,7 +736,9 @@ graph = Graph().parse(data=out["data"], format="turtle")   # out["triples"] is t
   schema.
 - Like any job, a workflow is started by publishing its trigger: any module of the
   project may start it. There is no per-caller authorization.
-- The kernel REST API does not mount remote workflows and pipelines.
+- The kernel REST API mounts no workflow or pipeline route, remote or in-engine. Start
+  them through Nexus (`/api/workflows` for platform admins, `/api/workspaces/{id}/workflows`
+  with `module:RunWorkflow` or `module:RunPipeline`; NATS mode).
 
 ### Workflows and pipelines on a schedule
 
@@ -810,11 +812,33 @@ acts for, empty for a caller acting for nobody), `principal` (`id`, `kind`, `nam
 whoever holds the credential, which may act for that user), `container` (the name
 of the container the user opened the app from, `abi:...`, the one its calls for the
 user are made in; empty without a `user_id`) and `workspace_id` (the Nexus workspace
-id of that container, kept for the apps that read it; empty without a `user_id`). The app host takes the user and the principal from
+id of that container, kept for the apps that read it; empty without a `user_id`) and `files`
+(what that user may do in that workspace with the drives outside it, `{"platform_files": mode,
+"org_files": mode}`, each `off`, `read` or `write`). The app host takes the user and the principal from
 discovery's verification of the caller's token, never from the request, so
 another module can call an app, but never on behalf of a user it does not act
 for. Keep each container's data apart with `container`. A lifespan's state (`yield {...}`) reaches each request
 (`request.state`).
+
+Platform Files and Organization Files are not the workspace's own: a user may use them in a
+workspace only when IAM lets them **and** the workspace's offer gives them (Workspace
+settings > Files). IAM alone cannot tell the second, so do not ask it
+`explain(nexus:ListPlatformFiles, ...)` for the user: read the decision Nexus sends with the
+request. The app host keeps `files` only when the verified actor is Nexus's own service
+account; anything else, and an older Nexus that says nothing, reads `off`:
+
+```python
+from naas_abi_sdk import drives
+
+@api.get("/api/gallery")
+async def gallery(request: Request):
+    if not drives.may_use_platform_files(request):  # write=True for a change
+        raise HTTPException(403, "Platform Files are not available in this workspace")
+    ...
+```
+
+`drives.drive_mode(request, "org_files")` gives the mode itself. The decision is the
+request's: pass what a job needs as its input, from the request that starts it.
 
 The page runs sandboxed, in an opaque origin, apart from the Nexus session. The
 grant in its URL is its only credential:

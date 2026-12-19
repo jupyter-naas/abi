@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable
+from itertools import islice
+from typing import Any
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Response, status
 from fastapi import File as FastAPIFile
@@ -43,6 +45,10 @@ from naas_abi.apps.nexus.apps.api.app.services.files.adapters.primary.files__pri
 from naas_abi.apps.nexus.apps.api.app.services.files.adapters.primary.files__primary_adapter__stats import (  # noqa: E501
     folder_stats_router,
 )
+from naas_abi.apps.nexus.apps.api.app.services.files.drive_access import (
+    offered,
+    require_offered,
+)
 from naas_abi.apps.nexus.apps.api.app.services.files.drives.scripts.legacy_storage_migration import (
     LegacyStorageMigrator,
 )
@@ -56,6 +62,7 @@ from naas_abi.apps.nexus.apps.api.app.services.files.drives.utils.drive_roots im
     SCOPE_WORKSPACE,
     SYSTEM_DRIVE_ROOT,
     WORKSPACE_DRIVE_ROOT,
+    drive_scope_of,
     my_drive_root,
     organization_drive_root,
     workspace_drive_root,
@@ -64,15 +71,27 @@ from naas_abi.apps.nexus.apps.api.app.services.files.files__schema import (
     FileContentData,
     FileInfoData,
     FileListResponseData,
+    InvalidPathError,
 )
 from naas_abi.apps.nexus.apps.api.app.services.files.placement import (
     ensure_organization_drive_placed,
     ensure_workspace_drive_placed,
 )
+from naas_abi.apps.nexus.apps.api.app.services.files.recents import (
+    MAX_RECENTS,
+    RecentFile,
+    recent_files,
+)
 from naas_abi.apps.nexus.apps.api.app.services.files.service import FilesService
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz
+from naas_abi.apps.nexus.apps.api.app.services.iam.catalog import TYPE_OF
+from naas_abi.apps.nexus.apps.api.app.services.iam.given_files import (
+    OFF,
+    ORG_FILES,
+    PLATFORM_FILES,
+)
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares
-from naas_abi.apps.nexus.apps.api.app.services.iam.names import org_of
+from naas_abi.apps.nexus.apps.api.app.services.iam.names import nexus_resource, org_of
 from naas_abi.apps.nexus.apps.api.app.services.view_as.active import viewing
 from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.recorder import (
     record_activity,
@@ -385,7 +404,9 @@ async def _authorize_organization_drive_path(
     one in no organization has none. The workspace's ``files`` feature is checked
     there; who may list, read or change them is decided at the organization's container
     (``ListOrgFiles``, ``GetOrgFile``, ``PutOrgFile``, ``DeleteOrgFile``): its roles
-    by level, then the policies attached there.
+    by level, then the policies attached there. And the workspace's offer must give
+    them (``GivenOrgFiles``; ``write`` for a write, ``drive_access``, #1988), for an
+    organization's admin and the platform admin too.
     """
     if not workspace_id:
         raise HTTPException(
@@ -413,21 +434,28 @@ async def _authorize_organization_drive_path(
         org=organization_id,
         id=("organization", *_below(scoped, organization_drive_root(organization_id))),
     )
+    await require_offered(normalized_workspace, ORG_FILES, op)
     if not viewing():  # placing a drive is a write
         await ensure_organization_drive_placed(organization_id)
     return scoped
 
 
-async def _authorize_platform_drive_path(current_user: User, path: str, op: str) -> str:
+async def _authorize_platform_drive_path(
+    current_user: User, path: str, op: str, workspace_id: str | None = None
+) -> str:
     """Platform Files, decided at the platform (``platform_file/platform/<path>``):
-    no role holds it, a policy at the platform grants it, whatever workspace the
-    request comes from."""
+    no role holds it, a policy at the platform grants it (a workspace's offer gives it
+    to its people). From a workspace, its offer must give them too (``GivenPlatformFiles``;
+    ``write`` for a write, ``drive_access``, #1988), for the platform admin as well.
+    Without a workspace, IAM's decision alone."""
     scoped = _resolve_platform_drive_scoped_path(path)
     await authz.require(
         _ACTIONS[op][SCOPE_PLATFORM_DRIVE],
         user=current_user,
         id=(_PLATFORM_FILES_ROOT_ID, *_below(scoped, PLATFORM_DRIVE_ROOT)),
     )
+    if workspace_id:
+        await require_offered(_normalize_workspace_id(workspace_id), PLATFORM_FILES, op)
     return scoped
 
 
@@ -472,7 +500,9 @@ async def _authorize_path(
             op=op,
         )
     if scope == SCOPE_PLATFORM_DRIVE:
-        return await _authorize_platform_drive_path(current_user=current_user, path=path, op=op)
+        return await _authorize_platform_drive_path(
+            current_user=current_user, path=path, op=op, workspace_id=workspace_id
+        )
     if scope == SCOPE_SYSTEM_DRIVE:
         return await _authorize_system_drive_path(current_user=current_user, path=path, op=op)
     return await _authorize_workspace_path(
@@ -484,14 +514,39 @@ async def _authorize_path(
     )
 
 
+async def authorize_storage_read(current_user: User, key: str, workspace_id: str) -> None:
+    """Authorize ``current_user`` to read the object at the storage key ``key`` from
+    ``workspace_id``, as the files routes decide a read of it.
+
+    For a key a record names rather than a path a person browses to (a graph's logo_path,
+    checked when it is set; an instance's, when it is served). The drive the key lies in
+    decides (``drive_scope_of``): a key in no drive is System Files, the platform admin's.
+    Raises the files routes' ``HTTPException`` (403), or 404 for a key in a drive the
+    caller has none of (another person's My Files, another organization's Files)."""
+    try:
+        normalized = FilesService.normalize_relative_path(key)
+    except InvalidPathError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Not a storage path."
+        ) from exc
+    scope = drive_scope_of(normalized)
+    # A workspace drive's key names its workspace; the others are reached from this one.
+    named = None if scope == SCOPE_WORKSPACE else workspace_id
+    resolved = await _authorize_path(current_user, normalized, named, scope, "read")
+    if resolved != normalized:  # re-anchored in the caller's own drive: not this key
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+
+
 # The drive every view is of: the object storage, the platform's file system.
 _FILE_SYSTEM = "file_system"
 
 
 async def _organization_files_view(current_user: User, workspace_id: str) -> FileView | None:
     """Organization Files, as ``_authorize_organization_drive_path`` decides it: the
-    organization IAM registered the workspace in, the workspace's ``files`` feature,
-    then ``ListOrgFiles`` at the organization."""
+    workspace's offer gives them, the organization IAM registered the workspace in, the
+    workspace's ``files`` feature, then ``ListOrgFiles`` at the organization."""
+    if await offered(workspace_id, ORG_FILES) == OFF:
+        return None
     container = await authz.AUTHZ.container_of(workspace_id)
     organization_id = org_of(container) if container is not None else None
     if organization_id is None:
@@ -508,6 +563,24 @@ async def _organization_files_view(current_user: User, workspace_id: str) -> Fil
         drive=_FILE_SYSTEM,
         scope=SCOPE_ORGANIZATION_DRIVE,
         root=organization_drive_root(organization_id),
+    )
+
+
+async def _platform_files_view(current_user: User, workspace_id: str | None) -> FileView | None:
+    """Platform Files, as ``_authorize_platform_drive_path`` decides it: from a
+    workspace, its offer gives them; then ``ListPlatformFiles`` at the platform."""
+    if workspace_id and await offered(workspace_id, PLATFORM_FILES) == OFF:
+        return None
+    if not await authz.allowed(
+        _ACTIONS["list"][SCOPE_PLATFORM_DRIVE], user=current_user, id=(_PLATFORM_FILES_ROOT_ID,)
+    ):
+        return None
+    return FileView(
+        id="platform_files",
+        label="Platform Files",
+        drive=_FILE_SYSTEM,
+        scope=SCOPE_PLATFORM_DRIVE,
+        root=PLATFORM_DRIVE_ROOT,
     )
 
 
@@ -536,10 +609,13 @@ async def list_file_views(
     """The views of the file system the caller may open, from ``workspace_id``: IAM's
     ``List*`` on each view's root, decided as the files routes decide them. Without a
     workspace, the views that belong to none (My Files, Platform Files, System Files).
+    From a workspace, Platform Files and Organization Files also need its offer to give
+    them (``drive_access``, #1988): a platform admin sees them only where it does.
     In a view of someone's workspace (``view_as``), My Files and System Files are not
     listed, as the files routes refuse them there."""
     user_id = current_user.id
     in_view = viewing()
+    workspace = _normalize_workspace_id(workspace_id) if workspace_id else None
     checks: list[Awaitable[FileView | None]] = []
     if not in_view:
         checks.append(
@@ -554,8 +630,7 @@ async def list_file_views(
                 ),
             )
         )
-    if workspace_id:
-        workspace = _normalize_workspace_id(workspace_id)
+    if workspace:
         checks.append(
             _view_if(
                 authz.allowed(
@@ -574,22 +649,7 @@ async def list_file_views(
             )
         )
         checks.append(_organization_files_view(current_user, workspace))
-    checks.append(
-        _view_if(
-            authz.allowed(
-                _ACTIONS["list"][SCOPE_PLATFORM_DRIVE],
-                user=current_user,
-                id=(_PLATFORM_FILES_ROOT_ID,),
-            ),
-            FileView(
-                id="platform_files",
-                label="Platform Files",
-                drive=_FILE_SYSTEM,
-                scope=SCOPE_PLATFORM_DRIVE,
-                root=PLATFORM_DRIVE_ROOT,
-            ),
-        )
-    )
+    checks.append(_platform_files_view(current_user, workspace))
     if not in_view:
         checks.append(
             _view_if(
@@ -609,6 +669,86 @@ async def list_file_views(
         )
     found = await asyncio.gather(*checks)
     return FileViewsResponse(views=[view for view in found if view is not None])
+
+
+def _parent_folder(path: str) -> str:
+    return path.rsplit("/", 1)[0] if "/" in path else ""
+
+
+def _events_log() -> Any | None:
+    """The engine's event log, None when this deployment keeps none."""
+    try:
+        from naas_abi import ABIModule
+
+        services = ABIModule.get_instance().engine.services
+        return services.events if services.events_available() else None
+    except Exception:  # noqa: BLE001 - no engine (tests, a bare API): no recents
+        return None
+
+
+@_user_router.get("/recents", response_model=FileListResponse, dependencies=_declares("list"))
+async def list_recent_files(
+    workspace_id: str = Query(max_length=100),
+    limit: int = Query(default=MAX_RECENTS, ge=1, le=MAX_RECENTS),
+    current_user: User = Depends(get_current_user_required),
+    files_service: FilesService = Depends(get_files_service),
+    events: Any = Depends(_events_log),
+) -> FileListResponse:
+    """The workspace's recently changed Workspace Files (the sidebar's Recents), newest
+    first, at most ``MAX_RECENTS``: read from the object storage's log of writes and
+    deletions (``files/recents.py``), never from a listing of the storage.
+
+    Listing the drive's root is checked as a folder listing is; then each file is kept
+    only when the caller may list the folder it is in (``ListFiles`` there, one IAM
+    filter over the folders), so a closed folder stays closed at any depth. The log is
+    read as Nexus (``api``), which holds ``event:*``, never as the caller."""
+    root = await _authorize_path(
+        current_user, "", workspace_id, SCOPE_WORKSPACE, "list", files_service=files_service
+    )
+    root = root.strip("/")
+    if events is None:
+        return FileListResponse(files=[], path=root, total=0)
+    workspace = _normalize_workspace_id(workspace_id)
+    container = await authz.AUTHZ.where(workspace=workspace)
+    if container is None:
+        return FileListResponse(files=[], path=root, total=0)
+    drive_root = workspace_drive_root(workspace)
+    action = _ACTIONS["list"][SCOPE_WORKSPACE]
+    type_name = TYPE_OF[action]
+
+    def resource(folder: str) -> str:
+        return nexus_resource(
+            type_name, container=container, id=("workspace", *_below(folder, drive_root))
+        )
+
+    def candidates() -> list[RecentFile]:
+        # A few more than asked, for the ones IAM keeps from the caller.
+        with as_service_account("api"):
+            return list(islice(recent_files(events, root), limit * 3))
+
+    found = await run_in_threadpool(candidates)
+    folders = sorted({_parent_folder(item.path) for item in found})
+    open_folders = (
+        set(await authz.AUTHZ.filter(action, folders, user=current_user, resource_of=resource))
+        if folders
+        else set()
+    )
+    kept = [item for item in found if _parent_folder(item.path) in open_folders][:limit]
+    return FileListResponse(
+        files=[
+            FileInfo(
+                name=item.path.rsplit("/", 1)[-1],
+                path=item.path,
+                type="file",
+                size=item.size,
+                modified=item.modified,
+                content_type=files_service.content_type_of(item.path),
+            )
+            for item in kept
+        ],
+        path=root,
+        total=len(kept),
+    )
 
 
 @_user_router.get("/", response_model=FileListResponse, dependencies=_declares("list"))

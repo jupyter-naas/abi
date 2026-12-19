@@ -116,7 +116,7 @@ workspace showed in every workspace whose people the kernel let read it. Now:
   person alone), always, whatever the offer closes; the namespaces the deployment **shares**; and those W's offer
   **gives**; less what W or its organization closes. Nothing else: a namespace no one placed, declared, shared or
   gave is used nowhere. A namespace placed in another workspace is never W's, even to a member of both.
-- **Catalog version 25.** The default `dataset/*` viewer grant goes. `PLATFORM_ACCESS` keeps `dataset/-` (the
+- **Catalog version 27.** The default `dataset/*` viewer grant goes. `PLATFORM_ACCESS` keeps `dataset/-` (the
   workspace's own: its feature, the caller's membership and level), on which the routes' guards and the own
   namespaces are decided. `shared_repo_grants` gives the shared namespaces' Nexus names with their kernel names.
 - **Section `GivenDatasets`** (parts past `MAX_PATTERNS`): an Allow of the four read actions on absolute names,

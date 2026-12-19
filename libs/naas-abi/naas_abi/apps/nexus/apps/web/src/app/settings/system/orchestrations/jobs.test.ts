@@ -231,7 +231,7 @@ describe('JobsTab', () => {
     expect(panel()?.querySelectorAll('[role="treeitem"]')).toHaveLength(4);
     expect(panel()?.querySelector('.trace-header a')?.getAttribute('href')).toBe(`http://jaeger/trace/${TRACE_ID}`);
     await mounted!.click(button('Open in Traces', panel() ?? document));
-    expect(push).toHaveBeenCalledWith(`/settings/activity/traces?trace=${TRACE_ID}`);
+    expect(push).toHaveBeenCalledWith(`/settings/system/traces?trace=${TRACE_ID}`);
   });
 
   it('runs a job now and follows the run from queued to started', async () => {
@@ -807,6 +807,46 @@ describe('JobsTab in a workspace', () => {
     await mounted.flush();
     expect(api.pause).toHaveBeenCalledWith('ops.reports', 'digest', true);
     expect(mine.getAttribute('aria-checked')).toBe('false');
+  });
+
+  it('shows a schedule paused automatically as one badge, with why on hover, and resumes it from its switch', async () => {
+    const api = workspaceApi();
+    const overview = await api.overview();
+    if (overview.ok) {
+      overview.data.jobs[0] = {
+        ...overview.data.jobs[0],
+        can_pause: true,
+        paused: true,
+        pause: {
+          automatic: true,
+          at: '2026-12-11T10:00:00Z',
+          reason: 'RuntimeError: 402 Payment Required',
+          failures: 5,
+          since: '2026-12-11T09:00:00Z',
+          probe_at: null,
+        },
+      };
+    }
+    api.overview = vi.fn(() => ok(overview.ok ? overview.data : { project: 'zen', jobs: [], sources: {} }));
+    api.pause = vi.fn(() => ok({ paused: false }));
+    mounted = await mount(JobsTab, { api, tracesApi, pickers: false, dashboard: true });
+    await mounted.flush();
+    await mounted.flush();
+
+    const row = q('[data-job="ops.reports/digest"]') as HTMLElement;
+    const badge = row.querySelector('[data-auto-paused]') as HTMLElement;
+    expect(badge.textContent).toBe('Paused automatically');
+    expect(badgeVariant(badge.querySelector('.data-pill') as HTMLElement)).toBe('warning');
+    // A person's pause stays a plain label.
+    expect(q('[data-job="ops.billing/sync"] [data-auto-paused]')).toBeNull();
+
+    const toggle = q('[data-schedule-switch="ops.reports/digest"]') as HTMLButtonElement;
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    await mounted.click(toggle);
+    await mounted.flush();
+    expect(api.pause).toHaveBeenCalledWith('ops.reports', 'digest', false);
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+    expect(row.querySelector('[data-auto-paused]')).toBeNull();
   });
 
   it('offers Run now only on what the person may start, and says a restricted run is not theirs to read', async () => {

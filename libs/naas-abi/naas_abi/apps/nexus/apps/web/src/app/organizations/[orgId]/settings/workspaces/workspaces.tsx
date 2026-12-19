@@ -5,7 +5,6 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import {
-  AlertCircle,
   ChevronDown,
   ChevronUp,
   Download,
@@ -37,6 +36,8 @@ import '../components/org-settings-components.css';
 import '../users/users.css';
 import './workspaces.css';
 import { SearchBox } from '@/components/ui/search-box';
+import { LoadError } from '@/components/ui/notice';
+import { countBadge, listStatus } from '@/lib/list-status';
 
 interface OrgWorkspace {
   id: string;
@@ -157,11 +158,15 @@ export default function OrganizationWorkspacesPage() {
   );
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkOpen, setBulkOpen] = useState(false);
+  // Try again after a failed read: the effect below reads again.
+  const [retry, setRetry] = useState(0);
   const canManage = isOrgAdminRole(viewerRole);
 
   useEffect(() => {
     if (!orgId) return;
     let cancelled = false;
+    setLoading(true);
+    setLoadError('');
     (async () => {
       try {
         const [wsRes, orgRes] = await Promise.all([
@@ -176,16 +181,23 @@ export default function OrganizationWorkspacesPage() {
         setWorkspaces(await wsRes.json());
         const role = orgRes.ok ? ((await orgRes.json()).current_user_role ?? null) : null;
         setViewerRole(role);
+        // The table shows once the workspaces are read; members' counts follow ("—" until then).
+        setLoading(false);
         if (isOrgAdminRole(role)) {
           void fetchMembers(orgId);
-          const membersRes = await authFetch(`/api/organizations/${orgId}/member-workspaces`);
-          if (membersRes.ok && !cancelled) {
-            const data: { memberships: { workspace_id: string }[] } = await membersRes.json();
-            const counts: Record<string, number> = {};
-            for (const row of data.memberships) {
-              counts[row.workspace_id] = (counts[row.workspace_id] || 0) + 1;
+          // The list is read and shown: a failed member count leaves its column at "—" (#2064).
+          try {
+            const membersRes = await authFetch(`/api/organizations/${orgId}/member-workspaces`);
+            if (membersRes.ok && !cancelled) {
+              const data: { memberships: { workspace_id: string }[] } = await membersRes.json();
+              const counts: Record<string, number> = {};
+              for (const row of data.memberships) {
+                counts[row.workspace_id] = (counts[row.workspace_id] || 0) + 1;
+              }
+              setMemberCounts(counts);
             }
-            setMemberCounts(counts);
+          } catch {
+            // Counts stay unknown.
           }
         }
       } catch {
@@ -197,7 +209,9 @@ export default function OrganizationWorkspacesPage() {
     return () => {
       cancelled = true;
     };
-  }, [orgId, fetchMembers]);
+  }, [orgId, fetchMembers, retry]);
+  // Never "No workspaces yet" while reading or after a failed read, nor a count before the list (#2064).
+  const status = listStatus({ loading, error: loadError, count: workspaces.length });
 
   const ownerNames = useMemo(() => {
     const names: Record<string, string> = {};
@@ -365,7 +379,7 @@ export default function OrganizationWorkspacesPage() {
       <div className="org-settings-users-main">
         <OrgSettingsPageHeader
           title="Workspaces"
-          badge={`${workspaces.length} ${workspaces.length === 1 ? 'workspace' : 'workspaces'}`}
+          badge={countBadge(status, workspaces.length, 'workspace')}
           subtitle="Workspaces of this organization. Click a row to open its settings."
           actions={
             <>
@@ -429,12 +443,7 @@ export default function OrganizationWorkspacesPage() {
           }
         />
 
-        {loadError && (
-          <div className="org-settings-users-alert" role="alert">
-            <AlertCircle size={16} />
-            <span>{loadError}</span>
-          </div>
-        )}
+        {status === 'error' && <LoadError onRetry={() => setRetry((n) => n + 1)}>{loadError}</LoadError>}
 
         <SearchBox
           value={search}
@@ -461,9 +470,9 @@ export default function OrganizationWorkspacesPage() {
         )}
 
         <div className="org-settings-users-table-wrap">
-          {loading ? (
+          {status === 'error' ? null : status === 'loading' ? (
             <div className="org-settings-loading">Loading workspaces...</div>
-          ) : workspaces.length === 0 ? (
+          ) : status === 'empty' ? (
             <div className="org-settings-empty">
               <div className="org-settings-empty-icon">
                 <FolderKanban size={24} />
@@ -565,6 +574,8 @@ export default function OrganizationWorkspacesPage() {
                 )}
                 {visibleWorkspaces.map((workspace) => {
                   const features = featuresOf(workspace);
+                  const homePath = getWorkspaceHomePath(workspace.id);
+                  const prefetchHome = () => router.prefetch(homePath);
                   return (
                     <tr
                       key={workspace.id}
@@ -637,15 +648,20 @@ export default function OrganizationWorkspacesPage() {
                       </td>
                       <td>
                         <div className="org-workspaces-actions">
+                          {/* On intent only (#2066): a long table must not warm every workspace it lists. */}
                           <Link
-                            href={getWorkspaceHomePath(workspace.id)}
+                            href={homePath}
+                            prefetch={false}
+                            onMouseEnter={prefetchHome}
+                            onFocus={prefetchHome}
+                            onTouchStart={prefetchHome}
                             className="org-settings-users-secondary-button org-workspaces-open"
                             data-action="open"
                             onClick={(event) => {
                               // A new tab (Cmd/Ctrl/Shift, middle click) reads the workspace from its URL.
                               if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
                               event.preventDefault();
-                              void openWorkspace(workspace.id, getWorkspaceHomePath(workspace.id));
+                              void openWorkspace(workspace.id, homePath);
                             }}
                           >
                             <ExternalLink size={14} />

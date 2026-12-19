@@ -246,6 +246,44 @@ class TestData:
 
         fails(tmp_path, mutate, "data.tables is missing: languages")
 
+    def test_no_registry_by_default(self) -> None:
+        assert load_config()["data"]["registry_namespace"] is None
+
+    def test_registry_namespace_is_kept(self, tmp_path: Path) -> None:
+        def mutate(raw: dict[str, Any]) -> None:
+            raw["data"]["registry_namespace"] = "people_registry"
+
+        config = load_config(write_config(tmp_path, mutate))
+        assert config["data"]["registry_namespace"] == "people_registry"
+
+    def test_registry_namespace_must_be_an_identifier(self, tmp_path: Path) -> None:
+        def mutate(raw: dict[str, Any]) -> None:
+            raw["data"]["registry_namespace"] = "people registry"
+
+        fails(tmp_path, mutate, "data.registry_namespace must be a SQL identifier")
+
+    def test_registry_namespace_is_not_the_data_namespace(self, tmp_path: Path) -> None:
+        def mutate(raw: dict[str, Any]) -> None:
+            raw["data"]["registry_namespace"] = raw["data"]["namespace"]
+
+        fails(tmp_path, mutate, "data.registry_namespace must differ")
+
+    def test_registry_namespace_is_lower_case(self, tmp_path: Path) -> None:
+        """The adapter folds names: an upper-case registry would dodge the guards."""
+
+        def mutate(raw: dict[str, Any]) -> None:
+            raw["data"]["registry_namespace"] = "People_Registry"
+
+        fails(tmp_path, mutate, "data.registry_namespace must be a lower-case")
+
+    def test_registry_namespace_is_not_a_default_graph_name(
+        self, tmp_path: Path
+    ) -> None:
+        def mutate(raw: dict[str, Any]) -> None:
+            raw["data"]["registry_namespace"] = f"{raw['data']['namespace']}__registry"
+
+        fails(tmp_path, mutate, "default name")
+
 
 class TestBrandAssets:
     def test_missing_asset_file_is_reported(self, tmp_path: Path) -> None:

@@ -38,6 +38,10 @@ The workspace is the ``/workspaces/{id}`` path segment, else a
 Handlers that learn the workspace from the body (chat) set ``agent_container``
 themselves — a view of the same context.
 
+The context's ``trace_id`` is the request's trace (``correlation.request_trace_id``):
+the server span's, else the ``traceparent`` header's, else a new one. Every event the
+request causes, its activity log row and the NATS calls it makes carry it (#1864).
+
 **A view** (``services/view_as``): a cookie session with a running view makes the
 request the person's, in the viewed workspace. The credential and the context become
 the person's together (user id, ``on_behalf_of``, and the identity provider groups
@@ -73,6 +77,7 @@ from naas_abi_core.engine.call_context import (
     service_account,
     use_call_context,
 )
+from naas_abi_core.engine.correlation import request_trace_id
 from naas_abi_core.services.iam.names import UNRESOLVED
 from starlette.datastructures import Headers
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -92,7 +97,7 @@ def _bearer(headers: Headers) -> str | None:
 
 
 async def verified_credential(
-    headers: Headers, path: str
+    headers: Headers, path: str, method: str | None = None
 ) -> tuple[Credential | None, CredentialKind | None]:
     """The credential of a request's bearer token, checked as IAM checks a key
     or an engine token: ``(credential, None)``; or
@@ -104,7 +109,7 @@ async def verified_credential(
     credential = await bearer_credential(token)
     if credential is None:
         return None, None
-    if credential.kind not in accepted_kinds(path):
+    if credential.kind not in accepted_kinds(path, method):
         return None, credential.kind
     return credential, None
 
@@ -163,7 +168,9 @@ async def request_call_context(scope: Scope) -> CallContext:
     request's workspace and trigger)."""
     headers = Headers(scope=scope)
     state = scope.setdefault("state", {})
-    credential, refused = await verified_credential(headers, scope.get("path", ""))
+    # A WebSocket has no method: it takes no kind a method lets in.
+    method = scope.get("method") if scope["type"] == "http" else None
+    credential, refused = await verified_credential(headers, scope.get("path", ""), method)
     if credential is not None:
         state["nexus_credential"] = credential
     elif refused is not None:
@@ -232,6 +239,9 @@ async def request_call_context(scope: Scope) -> CallContext:
             workspace_id_from_request(scope.get("path", ""), scope.get("query_string", b""))
         ),
         triggered_via="api",
+        # The request's correlation key (#1864): its events, its activity log row
+        # and the NATS calls it makes (their envelope) carry it.
+        trace_id=request_trace_id(headers.get("traceparent")),
     )
 
 

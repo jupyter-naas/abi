@@ -77,7 +77,10 @@ class LocalGitAdapter(ISourceControlAdapter):
 
     @staticmethod
     def _ref(ref: str) -> str:
-        """A ref as git reads it: never an option, a range or an expression."""
+        """A ref as git reads it: never an option, a range or an expression.
+
+        A leading ``-`` is refused here, so a ref is never read as an option
+        even where git cannot take ``--end-of-options`` (``checkout``)."""
         if not ref_ok(ref):
             raise ValidationError(f"Invalid ref: {ref!r}")
         return ref
@@ -162,9 +165,10 @@ class LocalGitAdapter(ISourceControlAdapter):
         )
 
     def _checkout(self, repo_path: Path, branch: str, env: dict[str, str]) -> None:
-        self._run(
-            "checkout", "--end-of-options", self._ref(branch), "--", cwd=repo_path, env=env
-        )
+        # No ``--end-of-options``: git 2.43 then counts ``--`` as a second ref
+        # ("only one reference expected, 2 given"). ``_ref`` refuses a leading
+        # ``-``, so the branch is never read as an option.
+        self._run("checkout", self._ref(branch), "--", cwd=repo_path, env=env)
 
     def _unsupported(self, feature: str) -> NoReturn:
         raise NotImplementedError(f"{feature} is not supported by the local_git adapter")

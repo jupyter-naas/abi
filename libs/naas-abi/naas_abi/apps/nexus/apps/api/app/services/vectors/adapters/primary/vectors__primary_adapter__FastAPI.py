@@ -2,7 +2,9 @@
 
 Every route names the workspace (``?workspace_id=``), which carries the ``vectors``
 feature and the caller's membership; what it shows is ``access.py``'s (its own
-collections, and those its offer does not close). Reads are every workspace role's.
+collections, and those its offer does not close). A conversation's file index
+(``chat_<conversation>``) is shown only to the conversation's owner (and the platform
+admin): conversations are personal. Other reads are every workspace role's.
 Creating a collection and deleting vectors are the workspace's owners' and admins'
 (``vector_collection_write``); deleting a collection is the platform admin's. Every call then
 goes through the engine's ``VectorStoreService`` as the caller, so the kernel decides it
@@ -265,7 +267,12 @@ async def create_collection(
     vectors: VectorsService = Depends(get_vectors_service),
 ):
     """A new, empty collection, placed in the workspace (the kernel's create rule), with
-    the embedding model given (its dimension, then)."""
+    the embedding model given (its dimension, then). A ``chat_`` name is refused (400): it
+    names a conversation's file index, which only the conversation's owner sees."""
+    if access.conversation_of(payload.name) is not None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=access.CONVERSATION_INDEX
+        )
     await AUTHZ.require(
         "CreateVectorCollection",
         user=current_user,
@@ -320,6 +327,7 @@ async def set_collection_model(
     collection: str,
     payload: SetCollectionModelRequest,
     workspace_id: str = WORKSPACE,
+    current_user: User = Depends(get_current_user_required),
     vectors: VectorsService = Depends(get_vectors_service),
 ):
     """Set (or, with null, clear) the collection's embedding model, through the vector
@@ -327,7 +335,7 @@ async def set_collection_model(
     platform's). Only a model of the collection's dimension; a recorded model changes or
     clears only while the collection holds no vector (409 otherwise, with the store's
     reason)."""
-    placed = await access.require_shown(collection, workspace_id=workspace_id)
+    placed = await access.require_shown(collection, workspace_id=workspace_id, user=current_user)
     if placed != workspace_id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=MODEL_NOT_HERE)
     after = await _awaited(
@@ -398,11 +406,12 @@ async def delete_vectors(
     collection: str,
     payload: DeleteVectorsRequest,
     workspace_id: str = WORKSPACE,
+    current_user: User = Depends(get_current_user_required),
     vectors: VectorsService = Depends(get_vectors_service),
 ):
     """Delete vectors by id; answers the collection after. A collection the workspace
     only reads (the platform's) is refused by the kernel (403)."""
-    placed = await access.require_shown(collection, workspace_id=workspace_id)
+    placed = await access.require_shown(collection, workspace_id=workspace_id, user=current_user)
     after = await _run(vectors.delete_vectors, collection, payload.ids)
     return _to_collection(replace(after, workspace_id=placed))
 
@@ -417,10 +426,11 @@ async def delete_vectors(
 async def delete_collection(
     collection: str,
     workspace_id: str = WORKSPACE,
+    current_user: User = Depends(get_current_user_required),
     vectors: VectorsService = Depends(get_vectors_service),
 ) -> Response:
     """Drop the collection with every vector in it: the platform admin's."""
-    await access.require_shown(collection, workspace_id=workspace_id)
+    await access.require_shown(collection, workspace_id=workspace_id, user=current_user)
     await _awaited(vectors.delete(collection), refused=access.DELETE_REFUSED)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -490,7 +500,12 @@ async def platform_create_collection(
     vectors: VectorsService = Depends(get_vectors_service),
     names: WorkspaceNames = Depends(get_workspace_names),
 ):
-    """A new, empty collection placed in no workspace: the platform's."""
+    """A new, empty collection placed in no workspace: the platform's. A ``chat_`` name
+    is refused (400): it is always a conversation's file index."""
+    if access.conversation_of(payload.name) is not None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=access.CONVERSATION_INDEX
+        )
     at_platform = replace(current_call_context(), container=None)
     with use_call_context(at_platform):
         created = await _awaited(_create(vectors, payload))

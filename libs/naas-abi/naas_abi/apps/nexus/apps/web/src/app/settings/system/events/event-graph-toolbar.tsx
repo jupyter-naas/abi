@@ -192,12 +192,16 @@ export function TemporalSlicer({
   start,
   end,
   onChange,
+  placement = 'bottom',
 }: {
   range: { start: string; end: string } | null;
   start: string | null;
   end: string | null;
   onChange: (start: string | null, end: string | null) => void;
+  /** Over the canvas's bottom, or above the canvas, in the flow (`top`). */
+  placement?: 'top' | 'bottom';
 }) {
+  const edge = placement === 'top' ? 'relative flex-shrink-0' : 'pointer-events-auto absolute inset-x-3 bottom-3';
   const bounds = useMemo(() => {
     if (!range) return null;
     const min = new Date(range.start).getTime();
@@ -207,7 +211,7 @@ export function TemporalSlicer({
 
   if (!bounds) {
     return (
-      <div className="pointer-events-auto absolute inset-x-3 bottom-3 z-20 flex items-center gap-2 rounded-lg border bg-background/90 px-3 py-2 backdrop-blur">
+      <div className={`${edge} z-20 flex items-center gap-2 rounded-lg border bg-background/90 px-3 py-2 backdrop-blur`}>
         <span className="text-[10px] uppercase tracking-wide text-muted-foreground">Temporal</span>
         <span className="text-[11px] text-muted-foreground">No range</span>
       </div>
@@ -221,7 +225,7 @@ export function TemporalSlicer({
   const sliced = Boolean(start || end);
 
   return (
-    <div className="pointer-events-auto absolute inset-x-3 bottom-3 z-20 flex items-center gap-3 rounded-lg border bg-background/90 px-3 py-2 backdrop-blur">
+    <div className={`${edge} z-20 flex items-center gap-3 rounded-lg border bg-background/90 px-3 py-2 backdrop-blur`}>
       <span className="flex-shrink-0 text-[10px] uppercase tracking-wide text-muted-foreground">
         Temporal
       </span>

@@ -37,6 +37,7 @@ class IActivityLogAdapter:
     def record_many(events: list[ActivityEvent]) -> None   # a batch, in order
     def query(actor_id: str, query: ActivityLogQuery | None = None) -> list[ActivityEvent]
     def query_stream(actor_id, query=None)  # context manager -> Iterator[ActivityEvent]
+    def query_across(query=None, actors=None)  # every actor, by time (default: actors read in turn)
     def list_actors() -> list[str]
     def shutdown() -> None
 
@@ -51,6 +52,7 @@ record(event)                            # swallows exceptions, logs warning
 record_many(events)                      # a batch, each event under its own actor
 query(actor_id, query=None) -> list[ActivityEvent]
 query_stream(actor_id, query=None)       # with ... as events: same filters, lazily
+query_across(query=None, actors=None)    # with ... as events: every actor, by time
 list_actors() -> list[str]
 shutdown()                               # close adapter resources
 ```
@@ -89,6 +91,32 @@ sessions on `abi.svc.activity_log.v1.transfer` (operation `query`, metadata a
 `adapters/activity_log_stream_codec.py`); the core client and the SDK facade
 pin the snapshot before opening and have no unary fallback.
 
+### Across actors
+
+`query_across(query, actors)` reads the events of every actor (or of `actors`)
+in one stream ordered by `timestamp`, then actor, then `seq` (newest first with
+`newest_first`), inside the `with`; `limit` bounds the whole stream. It pages by
+time (`since` / `until`): `before_seq` and `after_seq`, one actor's cursor, are
+refused. The port's default reads each actor's `query_stream` in turn, one
+open at a time (a remote store bounds the transfer sessions a caller holds:
+a quarter of a host's), then orders them by time, taking an actor's `seq`
+order to follow its timestamps; it holds the `limit` newest (or oldest) events,
+or every match without a `limit`. The document adapter reads one
+query of the `events` collection ordered by its `timestamp` index, a page at a
+time: a frame is a range of that index, not a read of each actor's log, and
+the order is the events' time even where an actor's `seq` is not (a slow
+request is recorded after quicker ones that arrived later). Nexus's Requests
+page reads its frames this way (#1916). Wired with IAM, the stream keeps the
+actors the caller may `QueryStream` and leaves the others out.
+
+Over NATS, `query_across` is ONE transfer session (operation `query_across`,
+metadata a `QueryAcross`: the filter, and the actors when `some_actors` is
+set): the engine runs its service's `query_across`, so the store's own read and
+the IAM filter happen there, and streams the same `ActivityEvents` frames. The
+client pins `until` to now when the query leaves it open. A list of actors too
+long for a transfer's metadata (16 KiB) is not sent: the engine reads every
+actor the caller may read and the client keeps the ones named.
+
 ## Authorization
 
 `ActivityLogService` checks every operation with IAM when it is wired with it
@@ -107,6 +135,7 @@ Levels: `ListActors` list; `Query`, `QueryStream` read; `Record` write;
 | `record_many` | `activity_log:Record` | `actor/<each event's actor_id>`, once per actor |
 | `query` | `activity_log:Query` | `actor/<actor_id>` |
 | `query_stream` | `activity_log:QueryStream` | `actor/<actor_id>` |
+| `query_across` | `activity_log:QueryStream` | each actor read (the others left out) |
 | `list_actors` | `activity_log:ListActors` | each actor listed |
 | `shutdown` | `activity_log:Shutdown` | `service/-` |
 
@@ -133,7 +162,13 @@ Levels: `ListActors` list; `Query`, `QueryStream` read; `Record` write;
   user), so it is the user's id; the batch is then recorded as `api`
   (`record_many`). A request with no signed-in user is recorded as `api`, with
   `anonymous: true`. Logs written earlier name actors `user:<id>` and
-  `anonymous`.
+  `anonymous`. The actor is the IAM principal id, the `actor_id` of the
+  `LogProcess` events the request causes (the mapping of the other forms is in
+  `services/event/AGENTS.md`, "Actor and trace").
+- Its correlation key is its trace (#1864): the attributes `trace_id` (and
+  `span_id`, the server span's), the `trace_id` of its spans and of the events
+  it causes (`engine/correlation.py`). The client's `x-request-id` stays the
+  event's `correlation_id`. Rows recorded before have no `trace_id`.
 
 ## Available Adapters
 
@@ -149,7 +184,10 @@ newest event, written create-only. A batch is one `put_batch` transaction:
 its events, then each actor document by compare-and-set, all stored or none.
 On a conflict (another engine wrote first) nothing is stored: the adapter
 reads the batch's actors again by key and retries, so two engines recording
-for one actor lose nothing and reuse no seq. The module docstring of
+for one actor lose nothing and reuse no seq. Before each retry it waits a
+random time that doubles at each conflict (2 ms, at most 100 ms): the writer
+that won writes again at once, and without the pause the one that lost can
+lose all `MAX_ATTEMPTS` (20) tries. The module docstring of
 `ActivityLogDocumentAdapter.py` has the rules.
 
 ## Copying the SQLite logs into documents

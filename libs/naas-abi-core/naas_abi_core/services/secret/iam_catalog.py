@@ -10,6 +10,7 @@ from __future__ import annotations
 from naas_abi_core.services.iam.catalog import (
     ActionCatalog,
     ResourceType,
+    event_types,
     service_action,
 )
 from naas_abi_core.services.iam.IAMPorts import Seal
@@ -17,6 +18,9 @@ from naas_abi_core.services.iam.names import anywhere
 
 SERVICE = "secret"
 SUBJECT_PREFIX = "abi.svc.secret.v1"
+# The namespace of its event types (``ActionSpec.events``); each names the actions
+# it realizes (``abi:realizesAction``) in ``ontologies/modules/*EventOntology.ttl``.
+EVENTS = "http://ontology.naas.ai/abi/secret/"
 SECRET = "secret"
 
 
@@ -31,8 +35,20 @@ CATALOG = ActionCatalog(
     actions=(
         service_action("List", "list", (SECRET,), _subject("list")),
         service_action("Get", "read", (SECRET,), _subject("get")),
-        service_action("Set", "write", (SECRET,), _subject("set")),
-        service_action("Remove", "write", (SECRET,), _subject("remove")),
+        service_action(
+            "Set",
+            "write",
+            (SECRET,),
+            _subject("set"),
+            events=event_types(EVENTS, "SecretSet", "SecretError"),
+        ),
+        service_action(
+            "Remove",
+            "write",
+            (SECRET,),
+            _subject("remove"),
+            events=event_types(EVENTS, "SecretRemoved", "SecretError"),
+        ),
     ),
 )
 

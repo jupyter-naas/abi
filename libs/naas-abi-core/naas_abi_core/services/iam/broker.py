@@ -154,6 +154,7 @@ IAM_OPERATIONS = (
     "register_container",
     "reject_manifest",
     "remove_group_member",
+    "resolve_user",
     "resume_principal",
     "revoke_key",
     "revoke_pending_grant",
@@ -808,6 +809,7 @@ def _discovery_subjects(action: str | None, project: str) -> list[str]:
         "CancelAgentRun": [f"abi.agent.{project}.*.*.*.v1.*"],
         "ChatModel": [f"abi.mod.{project}.*.*.model.*.chat"],
         "OpenApp": [f"abi.mod.{project}.*.*.app.*.http"],
+        "GetModuleMaps": [f"abi.mod.{project}.*.*.maps.manifests"],
     }
     if action is None:
         for extra in reach.values():

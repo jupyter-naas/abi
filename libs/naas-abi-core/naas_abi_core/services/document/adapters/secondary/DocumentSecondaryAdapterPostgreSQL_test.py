@@ -148,6 +148,65 @@ class TestDocumentSecondaryAdapterPostgreSQL(DocumentSecondaryAdapterContract):
         finally:
             limited.close()
 
+    def test_a_range_and_a_page_of_a_datetime_order_scan_its_index(
+        self, docs, monkeypatch
+    ):
+        """The index holds the text's prefix: a range and a page's cursor bound it, so the
+        index scans from where the page starts, not every entry of the field (#1916)."""
+        from contextlib import contextmanager
+        from datetime import UTC, datetime, timedelta
+
+        spec = CollectionSpec(
+            name="events",
+            fields=(FieldSpec(name="at", type="datetime", indexed=True),),
+        )
+        docs.ensure_collection("module", spec)
+        base = datetime(2026, 12, 8, tzinfo=UTC)
+        for n in range(40):
+            docs.put(
+                "module",
+                "events",
+                f"e{n:02d}",
+                {"at": base + timedelta(minutes=n)},
+                None,
+            )
+
+        statements: list[tuple[str, list]] = []
+        opened = docs.transaction
+
+        @contextmanager
+        def recording(*, write=False):
+            with opened(write=write) as connection:
+
+                class Recorder:
+                    def execute(self, query, params=()):
+                        statements.append((query, list(params)))
+                        return connection.execute(query, params)
+
+                yield Recorder()
+
+        monkeypatch.setattr(docs, "transaction", recording)
+        where = [("at", "gte", base + timedelta(minutes=10))]
+        first = docs.find("module", "events", where, ("at", "desc"), 5, None)
+        second = docs.find("module", "events", where, ("at", "desc"), 5, first.cursor)
+        monkeypatch.undo()
+        assert [d.id for d in first.items + second.items] == [
+            f"e{n:02d}" for n in range(39, 29, -1)
+        ]
+
+        query, params = [s for s in statements if "ORDER BY" in s[0]][-1]
+        with docs.transaction() as connection:
+            connection.execute("SET LOCAL enable_seqscan = off")
+            connection.execute("SET LOCAL enable_bitmapscan = off")
+            plan = "\n".join(
+                row[0] for row in connection.execute("EXPLAIN " + query, params)
+            )
+        # The bounds the index scan starts and stops at: the range's and the cursor's, on
+        # the text's prefix (PostgreSQL prints the function quoted: "left").
+        bounds = plan.split("Index Cond:", 1)[1].split("\n", 1)[0]
+        assert '"left"(' in bounds, plan
+        assert "ROW(" in bounds, plan
+
     @pytest.fixture
     def connection_options(self):
         dsn = os.environ.get("DOCUMENT_TEST_POSTGRES_DSN")

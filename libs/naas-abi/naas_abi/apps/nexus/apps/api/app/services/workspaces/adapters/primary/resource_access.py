@@ -5,7 +5,14 @@ kernel) enforce, and the ontologies it offers, read by the ontology APIs. Each e
 offers only what the caller may assign, plus what the workspace already holds: a graph
 they may drop, an ontology they may assign there (``AssignOntology`` in the workspace's
 organization, ``services/ontology/ontology_access.py``). IAM refuses a graph given that
-the caller does not hold (grant only what you hold)."""
+the caller does not hold (grant only what you hold).
+
+The graphs the workspace's organization shares with all its workspaces
+(``organization``, ``GivenGraphsOrg``) show here and stay as they are: an organization
+admin shares them, when a graph is created (``graph/sharing.py``).
+
+``GET .../resource-access/{kind}/targets`` answers what a create form's Access section
+offers the caller (``workspaces/access_targets``)."""
 
 from __future__ import annotations
 
@@ -19,6 +26,8 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException
 from naas_abi.apps.nexus.apps.api.app.core.database import get_db
 from naas_abi.apps.nexus.apps.api.app.core.workspace_catalog_seed import (
+    EVERY_ONTOLOGY,
+    is_created_ontology,
     normalize_ontology_ref,
     ontology_matches_seed,
 )
@@ -46,6 +55,10 @@ from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology_access import a
 from naas_abi.apps.nexus.apps.api.app.services.registry import (
     ServiceRegistry,
     get_service_registry,
+)
+from naas_abi.apps.nexus.apps.api.app.services.workspaces.access_targets import (
+    Candidate,
+    offered_targets,
 )
 from naas_abi.apps.nexus.apps.api.app.services.workspaces.adapters.secondary.resource_access_postgres import (
     ResourcePolicyPostgres,
@@ -122,7 +135,7 @@ def _graph_catalog(service: Any, workspace_id: str, user_id: str, held: set[str]
     ]
 
 
-async def _ontology_entries(ontologies: Any) -> list[dict]:
+async def ontology_entries(ontologies: Any) -> list[dict]:
     """Every ontology file of the deployment, as the editor names it."""
     items = await ontologies.list_ontology_files()
     identifiers = [
@@ -137,6 +150,8 @@ async def _ontology_entries(ontologies: Any) -> list[dict]:
             "name": item.name,
             "description": item.module_name,
             "module": item.module_name,
+            # ``workspace`` for an ontology created in a workspace (``is_created_ontology``).
+            "source": getattr(item, "source", None),
             "available": True,
         }
         for item, identifier in zip(items, identifiers, strict=True)
@@ -156,11 +171,11 @@ async def assignment_catalog(
 ) -> list[dict]:
     """What ``user_id`` may assign to the workspace, plus what it holds already:
     ``held`` graphs, the ``enabled`` ontology refs. ``entries``: every ontology file,
-    when the caller listed them already (``_ontology_entries``)."""
+    when the caller listed them already (``ontology_entries``)."""
     if kind == "graphs":
         return await asyncio.to_thread(_graph_catalog, graphs, workspace_id, user_id, held)
     if entries is None:
-        entries = await _ontology_entries(ontologies)
+        entries = await ontology_entries(ontologies)
     assignable = await assignable_paths(user_id, workspace_id, [e["path"] for e in entries])
     return [
         entry
@@ -180,7 +195,7 @@ def offer_ontology_catalog(
     async def listing(user: Any, workspace_id: str) -> tuple[list[dict], set[str]] | None:
         if not feature_exists(ONTOLOGY_FEATURE):
             return None
-        entries = await _ontology_entries(ontologies_of())
+        entries = await ontology_entries(ontologies_of())
         user_id = getattr(user, "id", user)
         paths = await assignable_paths(user_id, workspace_id, [e["path"] for e in entries])
         return entries, {entry["id"] for entry in entries if entry["path"] in paths}
@@ -259,12 +274,15 @@ def editor_payload(kind: Kind, saved, catalog: list[dict]) -> dict:
         missing = [
             ref
             for ref in refs
-            if not any(
+            if ref != EVERY_ONTOLOGY
+            and not any(
                 ontology_matches_seed(item.get("path", item["id"]), item["module"], [ref])
                 for item in catalog
             )
         ]
         data["enabled"] = enabled + missing
+        # Every file, the ones added later too (#2016): each row above reads enabled.
+        data["every"] = EVERY_ONTOLOGY in refs
     else:
         missing = sorted(
             (set(data["read"]) | set(data["write"])) - {item["id"] for item in catalog}
@@ -290,10 +308,15 @@ async def _require_graph_rights(user: Any, current: dict, data: dict) -> None:
     if data["read_all"] and not current["read_all"]:
         if not await authz.allowed("ManageSystem", user=user):
             raise HTTPException(403, "Sharing every graph is for platform administrators.")
+    if data.get("write_all") and not current.get("write_all"):
+        if not await authz.allowed("ManageSystem", user=user):
+            raise HTTPException(403, "Writing every graph is for platform administrators.")
 
 
 def _held(kind: Kind, data: dict) -> set[str]:
-    return set(data["read"]) | set(data["write"]) if kind == "graphs" else set()
+    if kind != "graphs":
+        return set()
+    return set(data["read"]) | set(data["write"]) | set(data.get("organization") or ())
 
 
 def _enabled(kind: Kind, data: dict) -> list[str]:
@@ -327,6 +350,38 @@ async def get_assignments(
     return editor_payload(kind, saved, catalog)
 
 
+def _every_ontology(
+    data: dict, current: list[str], entries: list[dict], known: set[str]
+) -> set[str]:
+    """Settings › Ontologies' ``every`` (#2016) into ``data["enabled"]``; the refs it
+    makes known. On: ``*`` (every file of the catalog, the ones added later too) for whoever
+    may assign each file (403), beside what it does not cover. Off from every file with
+    nothing taken back: no file of the catalog named, since naming each may not fit the
+    policy (IAM's 32 KB); the workspace enables the ones it uses. What ``*`` does not cover
+    stays either way: a created ontology's IRI (#1718), a ref no file answers to."""
+    every = data.pop("every", False)
+    had_every = EVERY_ONTOLOGY in current
+    files = [entry for entry in entries if not is_created_ontology(entry)]
+    beside = [
+        ref
+        for ref in current
+        if ref != EVERY_ONTOLOGY
+        and not any(ontology_matches_seed(e["path"], e["module"], [ref]) for e in files)
+    ]
+    if every:
+        if not had_every and {entry["id"] for entry in files} - known:
+            raise HTTPException(
+                403,
+                "You may not offer every ontology file to this workspace: "
+                "an administrator of its organization may (nexus:AssignOntology).",
+            )
+        data["enabled"] = [EVERY_ONTOLOGY, *beside]
+        return {EVERY_ONTOLOGY, *beside}
+    if had_every and {entry["id"] for entry in files} <= set(data["enabled"]):
+        data["enabled"] = beside
+    return set(beside)
+
+
 @router.put(
     "/{workspace_id}/resource-access/{kind}",
     dependencies=[guard("UpdateResourceAccess", id="kind")],
@@ -343,7 +398,7 @@ async def save_assignments(
     offered = await _offered(workspace_id, kind)
     current = offered or await load_resource_policy(db, workspace_id, kind)
     # Every ontology file, listed once: the catalog, and the words of a refusal.
-    entries = await _ontology_entries(ontologies) if kind == "ontologies" else None
+    entries = await ontology_entries(ontologies) if kind == "ontologies" else None
     catalog = await assignment_catalog(
         kind,
         workspace_id,
@@ -356,7 +411,12 @@ async def save_assignments(
     )
     try:
         data = validate_policy(kind, body.policy)
+        if kind == "graphs":
+            # The organization's grants are its admins', changed when they share a graph.
+            data["organization"] = list(current.data.get("organization") or [])
         known = {item["id"] for item in catalog}
+        if kind == "ontologies":
+            known |= _every_ontology(data, current.data["enabled"], entries or [], known)
         if kind == "ontologies":
             added = set(data["enabled"]) - set(current.data["enabled"])
         else:
@@ -375,6 +435,11 @@ async def save_assignments(
             raise ValueError("Select resources from the available catalog.")
         if kind == "graphs":
             await _require_graph_rights(user, current.data, data)
+        if kind == "ontologies":
+            # A created ontology by its IRI, as its workspace gave it (#1718), not by the
+            # id the editor lists it under.
+            iris = {e["id"]: e["path"] for e in entries or [] if is_created_ontology(e)}
+            data["enabled"] = [iris.get(ref, ref) for ref in data["enabled"]]
         if offered is not None and kind == "graphs":
             # The workspace's offer: written as the caller, IAM's rules applying.
             saved = await _save_graphs(user, workspace_id, data)
@@ -406,3 +471,29 @@ async def save_assignments(
     except (ValueError, ValidationError) as exc:
         raise HTTPException(422, str(exc)) from exc
     return editor_payload(kind, saved, catalog)
+
+
+# The Access section of a create form (a graph; an ontology next): what the caller may
+# give a new resource to. Whoever works in the workspace asks it; each answer is the
+# decision the create route makes again (``authorize_targets``).
+@router.get(
+    "/{workspace_id}/resource-access/{kind}/targets",
+    dependencies=[guard("GetWorkspace")],
+)
+async def get_access_targets(
+    workspace_id: str,
+    kind: Kind,
+    user=Depends(get_current_user_required),
+    registry: ServiceRegistry = Depends(get_service_registry),
+):
+    workspaces = await registry.workspaces.list_workspaces(user.id)
+    candidates = [
+        Candidate(
+            id=w.id,
+            name=w.name,
+            organization_id=w.organization_id,
+            organization_name=w.organization_name,
+        )
+        for w in workspaces
+    ]
+    return await offered_targets(user, workspace_id, kind, candidates)

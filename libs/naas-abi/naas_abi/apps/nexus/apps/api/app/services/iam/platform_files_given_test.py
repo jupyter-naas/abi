@@ -150,7 +150,11 @@ async def test_a_bad_mode_or_an_unknown_workspace_is_refused(client):
     unknown = client.put(
         "/api/workspaces/ws-404/offer/files", json={"platform_files": "read"}, headers=_as("root")
     )
-    assert unknown.status_code == 404
+    # The save asks the read guard of its page first (#1342): an unknown workspace is
+    # answered as its GET answers it.
+    read = client.get("/api/workspaces/ws-404/offer", headers=_as("root"))
+    assert unknown.status_code == read.status_code == 403
+    assert unknown.json() == read.json()
 
 
 def _views(client, user: str) -> list[str]:

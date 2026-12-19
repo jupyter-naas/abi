@@ -112,10 +112,10 @@ async def test_a_turns_models_are_those_it_was_given_else_its_containers(monkeyp
 
 def test_the_model_a_turn_runs_on_by_provider():
     """In-process agents switch (picked: that model; none picked: the default when the
-    agent's own is not offered); a remote module is the engine's to switch; an ABI
-    server's agent or a provider of its own cannot switch: refused when not offered."""
+    agent's own is not offered); a remote module is the engine's to switch; a provider
+    of its own cannot switch: refused when not offered."""
     turn = workspace_models.turn_llm_model
-    inprocess = {"provider_type": "abi", "endpoint": "inprocess://abi", "provider_model": "A"}
+    inprocess = {"provider_type": "abi", "provider_model": "A"}
     assert turn(UNRESTRICTED, llm_model="gpt-x", **inprocess) == "gpt-x"
     assert turn(ONLY_QWEN, llm_model="gpt-x", **inprocess) == "qwen-3.8"
     assert turn(ONLY_QWEN, llm_model=None, agent_models=lambda: {"gpt-x"}, **inprocess) == (
@@ -123,17 +123,9 @@ def test_the_model_a_turn_runs_on_by_provider():
     )
     assert turn(ONLY_QWEN, llm_model=None, agent_models=lambda: set(), **inprocess) == "qwen-3.8"
     assert turn(ONLY_QWEN, llm_model=None, agent_models=lambda: {"qwen-3.8"}, **inprocess) is None
-    remote = {"provider_type": "remote", "endpoint": None, "provider_model": "mod/Agent"}
+    remote = {"provider_type": "remote", "provider_model": "mod/Agent"}
     assert turn(ONLY_QWEN, llm_model=None, **remote) is None
-    with pytest.raises(ModelNotOfferedError):
-        turn(
-            ONLY_QWEN,
-            llm_model=None,
-            provider_type="abi",
-            endpoint="https://abi.example",
-            provider_model="Agent",
-        )
-    own = {"provider_type": "openai", "endpoint": None}
+    own = {"provider_type": "openai"}
     assert turn(ONLY_QWEN, llm_model=None, provider_model="qwen-3.8", **own) is None
     with pytest.raises(ModelNotOfferedError):
         turn(ONLY_QWEN, llm_model=None, provider_model="gpt-x", **own)

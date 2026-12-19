@@ -1,9 +1,11 @@
 'use client';
 
+import { StatusLine } from '@/components/ui/status-line';
 import { WORKSPACE_PAGE_DESCRIPTIONS } from '@/components/settings/settings-page-descriptions';
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useParams, useSearchParams } from 'next/navigation';
 import { policyOfSearch } from '@/components/settings/settings-policy';
+import { WorkspacePolicyPicker } from '@/components/settings/settings-policy-picker';
 import { authFetch } from '@/stores/auth';
 import { getApiUrl } from '@/lib/config';
 import { invalidateGraphExplorer } from '@/stores/graph-explorer';
@@ -82,6 +84,7 @@ function ResourceAccessRoute({ kind }: { kind: Kind }) {
       workspaceId={workspaceId}
       kind={kind}
       policyPicked={!!policy}
+      picker={<WorkspacePolicyPicker workspaceId={workspaceId} row />}
     />
   );
 }
@@ -95,12 +98,15 @@ export function ResourceAccessEditor({
   workspaceId,
   kind,
   policyPicked = false,
+  picker,
 }: {
   workspaceId: string;
   kind: Kind;
-  /** Another policy than "<W> access" is picked in the Settings column: these assignments are
+  /** Another policy than "<W> access" is picked atop the page: these assignments are
    *  the workspace's own (no policy of it holds them), which the page says. */
   policyPicked?: boolean;
+  /** Under the page's words: the Policy picker of the workspace's Features pages. */
+  picker?: ReactNode;
 }) {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [loading, setLoading] = useState(true);
@@ -262,11 +268,12 @@ export function ResourceAccessEditor({
         }
         actions={<UsersExportMenu onExport={exportShown} disabled={shown.length === 0} />}
       />
+      {picker}
       {policyPicked && (
         <Notice tone="info">
           <span data-policy-note="">
             {title} are given to the workspace as a whole: this page sets them for everyone in it, whatever policy
-            is picked in the column.
+            is picked above.
           </span>
         </Notice>
       )}
@@ -275,25 +282,51 @@ export function ResourceAccessEditor({
           <span role="alert">{error}</span>
         </Notice>
       )}
-      {notice && (
-        <p className="text-xs text-muted-foreground" role="status" data-resource-notice="">
-          {notice}
-        </p>
-      )}
+      <StatusLine marker="resource-notice">{notice}</StatusLine>
       {loading ? (
         <Loading label={`Loading ${title.toLowerCase()}…`} />
       ) : (
         snapshot && (
           <>
+            {kind === 'ontologies' && (
+              <Card title="Options">
+                <fieldset className="flex flex-col gap-2.5" disabled={saving}>
+                  <Checkbox
+                    checked={!!policy.every}
+                    onCheckedChange={(checked) =>
+                      changeOption(
+                        { every: checked },
+                        checked
+                          ? 'Every ontology is enabled, including future ontologies.'
+                          : 'Every ontology is off: enable the ones this workspace uses.',
+                      )
+                    }
+                    label="Every ontology, including future ontologies"
+                  />
+                </fieldset>
+              </Card>
+            )}
             {kind === 'graphs' && (
               <Card title="Options">
                 <fieldset className="flex flex-col gap-2.5" disabled={saving}>
                   <Checkbox
                     checked={!!policy.read_all}
                     onCheckedChange={(checked) =>
-                      changeOption({ read_all: checked }, `Read all graphs: ${checked ? 'on' : 'off'}.`)
+                      changeOption(
+                        { read_all: checked, write_all: checked && !!policy.write_all },
+                        `Read all graphs: ${checked ? 'on' : 'off'}.`,
+                      )
                     }
                     label="Read all graphs, including future graphs"
+                  />
+                  <Checkbox
+                    checked={!!policy.read_all && !!policy.write_all}
+                    disabled={!policy.read_all}
+                    onCheckedChange={(checked) =>
+                      changeOption({ write_all: checked }, `Edit all graphs: ${checked ? 'on' : 'off'}.`)
+                    }
+                    label="Edit all graphs, including future graphs (the schema graph excepted)"
+                    data-graphs-write-all=""
                   />
                   <Checkbox
                     checked={!!policy.include_owned}
@@ -364,6 +397,11 @@ export function ResourceAccessEditor({
                         <td>
                           <p className="break-words font-medium">{item.name}</p>
                           <p className="break-words text-xs text-muted-foreground">{item.description}</p>
+                          {item.organizationShared && (
+                            <p className="text-xs text-muted-foreground" data-organization-shared="">
+                              Shared by the organization with all its workspaces
+                            </p>
+                          )}
                           {!item.available && (
                             <p className="text-xs text-amber-600 dark:text-amber-400">
                               Unavailable · remove the assignment if no longer needed
@@ -389,10 +427,12 @@ export function ResourceAccessEditor({
                                     ? 'Included by Read all graphs'
                                     : owned
                                       ? 'Included as a workspace-owned graph'
-                                      : undefined
+                                      : item.organizationShared
+                                        ? 'Shared by the organization: its admins change it'
+                                        : undefined
                                 }
                                 checked={item.readable}
-                                disabled={saving || !!policy.read_all || owned}
+                                disabled={saving || !!policy.read_all || owned || item.organizationShared}
                                 onCheckedChange={(checked) => toggleGraph(item.id, 'read', checked)}
                               />
                             </td>
@@ -404,10 +444,12 @@ export function ResourceAccessEditor({
                                     ? 'The schema graph is read-only'
                                     : owned
                                       ? 'Included as a workspace-owned graph'
-                                      : undefined
+                                      : policy.read_all && policy.write_all
+                                        ? 'Included by Edit all graphs'
+                                        : undefined
                                 }
                                 checked={item.editable}
-                                disabled={saving || item.read_only || owned}
+                                disabled={saving || item.read_only || owned || (!!policy.read_all && !!policy.write_all)}
                                 onCheckedChange={(checked) => toggleGraph(item.id, 'write', checked)}
                               />
                             </td>

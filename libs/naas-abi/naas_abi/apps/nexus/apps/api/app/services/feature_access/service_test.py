@@ -35,7 +35,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
     org_container,
     workspace_container,
 )
-from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
+from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam, widen_above
 from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
     Offer,
     offer_document,
@@ -57,7 +57,11 @@ from naas_abi.apps.nexus.apps.api.app.services.workspaces.port import WorkspaceC
 from naas_abi.apps.nexus.apps.api.app.services.workspaces.service import WorkspaceService
 from naas_abi_core.engine.call_context import as_service_account, use_call_context
 from naas_abi_core.services.iam import module_scopes
-from naas_abi_core.services.iam.IAMPorts import IAMNotFoundError, PermissionDeniedError
+from naas_abi_core.services.iam.IAMPorts import (
+    GrantNotHeldError,
+    IAMNotFoundError,
+    PermissionDeniedError,
+)
 
 NOW = datetime(2026, 1, 1)
 FEATURES = ["chat", "files", "marketplace"]
@@ -134,10 +138,11 @@ async def acme(nexus, nexus_db):
         await MEMBERSHIPS.grant(user_id, "member", ALPHA)
     nexus.platform_admin("root")
     with use_call_context(NexusIam.context("root")):
+        # Acme and its workspaces may use them ("<O> access").
+        acme_offers = offer_document(Offer.of(modules=["acme.sales"], features=["chat", "files"]))
+        layer = org_record.access_policy_id
         nexus.iam.update_policy(
-            org_record.access_policy_id,
-            expected_revision=1,
-            document=offer_document(Offer.of(modules=["acme.sales"], features=["chat", "files"])),
+            layer, expected_revision=nexus.iam.get_policy(layer).revision, document=acme_offers
         )
         access = nexus.iam.get_policy(record.access_policy_id)
         nexus.iam.update_policy(
@@ -223,15 +228,47 @@ async def test_a_feature_given_brings_its_naas_abi_agent_and_takes_it_back(nexus
     offer = offer_of(_access(nexus, acme).document)
     assert "files" in offer.features and files_agent not in offer.agents
 
-    # Offered by the organization (naas_abi whole): it comes and goes with the feature.
-    await service.save_offer(
-        "root", org_container("acme"), [OfferChange("agents", "naas_abi", "*", True)]
-    )
+    # Offered by the organization (naas_abi whole): it comes and goes with the feature. The
+    # platform admin widens "<O> access": the organization's admins hold it, and grant only
+    # what they hold.
+    naas_abi = [OfferChange("agents", "naas_abi", "*", True)]
+    with pytest.raises(GrantNotHeldError):
+        await service.save_offer("olivia", org_container("acme"), naas_abi)
+    await service.save_offer("root", org_container("acme"), naas_abi)
     await service.save("olivia", "alpha", [FeatureChange("files", "nobody")])
     assert files_agent not in offer_of(_access(nexus, acme).document).agents
     state = await service.save("olivia", "alpha", [FeatureChange("files", "everyone")])
     assert state["errors"] == {}
     assert files_agent in offer_of(_access(nexus, acme).document).agents
+
+
+@pytest.mark.asyncio
+async def test_a_cap_keeps_the_workspace_within_its_offer(nexus, acme, service, nexus_db):
+    """Issue #1974: a level capped in "<W> access" is written beside the offer; the
+    offer is still read, so what the workspace shows stays within it, the platform admin's
+    view included, and the cap still denies what is above its level."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam.user_features import user_feature_flags
+
+    state = await service.save_levels(
+        "olivia", "alpha", "service", {"service:triple_store": "read"}
+    )
+    assert {row["key"]: row["level"] for row in state["rows"]}["service:triple_store"] == "read"
+    document = _access(nexus, acme).document
+    assert offer_of(document).features == {"chat", "files"}
+
+    CONTAINER_DEFAULTS.session_factory = nexus_db
+    AUTHZ.forget_offers()
+    try:
+        offer = await AUTHZ.offer_of(ALPHA)
+        assert offer is not None and offer.features == {"chat", "files"}
+        flags = await user_feature_flags("root", [("acme", "alpha")], FEATURES)
+        assert {key for key, on in flags["alpha"].items() if on} <= {"chat", "files", "settings"}
+    finally:
+        AUTHZ.forget_offers()
+    with use_call_context(NexusIam.context("bob")):
+        assert not nexus.iam.authorize(
+            "triple_store:Insert", f"{ALPHA}/triple_store:graph/g"
+        ).allowed
 
 
 @pytest.mark.asyncio
@@ -413,13 +450,12 @@ async def test_search_sources_are_offered_in_the_workspaces_access_policy(
     """Settings › Search writes the sources into "<W> access", as the caller: within
     the organization's offer, the other sections kept."""
     with use_call_context(NexusIam.context("root")):
-        org = nexus.iam.get_policy(_access(nexus, acme).parent_id)
-        nexus.iam.update_policy(
-            org.id,
-            expected_revision=org.revision,
-            document=with_offer(
-                org.document,
-                offer_of(org.document).merged(Offer.of(search_sources=["chat", "web.wikipedia"])),
+        widen_above(
+            nexus.iam,
+            acme.access_policy_id,
+            lambda document: with_offer(
+                document,
+                offer_of(document).merged(Offer.of(search_sources=["chat", "web.wikipedia"])),
             ),
         )
     assert not _uses_source(nexus, "dave", "web.wikipedia")
@@ -452,12 +488,11 @@ async def test_the_models_a_workspace_uses_are_its_offers(nexus, acme, service, 
     written into "<W> access" as the caller, within the organization's offer. A list
     needs its default; the other sections are kept."""
     with use_call_context(NexusIam.context("root")):
-        org = nexus.iam.get_policy(_access(nexus, acme).parent_id)
-        nexus.iam.update_policy(
-            org.id,
-            expected_revision=org.revision,
-            document=with_offer(
-                org.document, offer_of(org.document).merged(Offer.of(models=["*"]))
+        widen_above(
+            nexus.iam,
+            acme.access_policy_id,
+            lambda document: with_offer(
+                document, offer_of(document).merged(Offer.of(models=["*"]))
             ),
         )
     state = await service.set_models("olivia", "alpha", ["qwen-3.8"], "qwen-3.8")
@@ -466,6 +501,10 @@ async def test_the_models_a_workspace_uses_are_its_offers(nexus, acme, service, 
         "default": "qwen-3.8",
         "every": False,
         "available": [],
+        # Its organization's access names every model (#1913).
+        "ceiling": None,
+        "every_closed_by": None,
+        "closed": {},
     }
     assert audit.phases("workspace-offer.models") == ["requested", "succeeded"]
     assert _uses_model(nexus, "dave", "qwen-3.8")
@@ -508,13 +547,12 @@ def ontologies(nexus, acme, nexus_db, audit) -> FeatureAccessService:
     from naas_abi.apps.nexus.apps.api.app.services.iam import ontologies_offer
 
     with use_call_context(NexusIam.context("root")):
-        access = nexus.iam.get_policy(acme.access_policy_id)
-        org = nexus.iam.get_policy(access.parent_id)
-        nexus.iam.update_policy(
-            org.id,
-            expected_revision=org.revision,
-            document=ontologies_offer.with_ontologies(org.document, org_container("acme"), []),
+        widen_above(
+            nexus.iam,
+            acme.access_policy_id,
+            lambda document: ontologies_offer.with_ontologies(document, org_container("acme"), []),
         )
+        access = nexus.iam.get_policy(acme.access_policy_id)
         nexus.iam.update_policy(
             access.id,
             expected_revision=access.revision,
@@ -619,6 +657,112 @@ class TestOntologies:
         # Taking back what is not offered changes nothing.
         state = await ontologies.save_ontologies("olivia", "alpha", {"core:agent.ttl": False})
         assert state["ontologies"]["offered"] == ["Core:BFO.ttl"]
+
+    @pytest.mark.asyncio
+    async def test_every_ontology_file_is_one_ref_and_taking_one_back_names_the_others(
+        self, nexus, acme, ontologies
+    ):
+        """Every file, the ones added later too, as one ref (#2016)."""
+        state = await ontologies.save_ontologies("olivia", "alpha", {"*": True})
+        assert state["ontologies"]["every"] and state["ontologies"]["offered"] == ["*"]
+        assert state["ontologies"]["every_closed_by"] is None
+        assert offer_of(_access(nexus, acme).document).ontologies == {"*"}
+        rows = _ontology_rows(state)
+        assert set(rows) == {f["id"] for f in ONTOLOGY_FILES}
+        assert all(row["offered"] and row["editable"] for row in rows.values())
+        # Giving a file changes nothing; taking one back names the others.
+        state = await ontologies.save_ontologies("olivia", "alpha", {"core:agent.ttl": True})
+        assert state["ontologies"]["offered"] == ["*"]
+        state = await ontologies.save_ontologies("olivia", "alpha", {"core:agent.ttl": False})
+        assert not state["ontologies"]["every"]
+        assert state["ontologies"]["offered"] == ["acme.sales:sales.ttl", "core:bfo.ttl"]
+        # Every file off: no file named (naming each may not fit the policy).
+        await ontologies.save_ontologies("olivia", "alpha", {"*": True})
+        state = await ontologies.save_ontologies("olivia", "alpha", {"*": False})
+        assert not state["ontologies"]["every"] and state["ontologies"]["offered"] == []
+
+    @pytest.mark.asyncio
+    async def test_every_ontology_file_keeps_a_created_ontology_beside_it(
+        self, nexus, acme, ontologies
+    ):
+        """Every file is every file of the catalog: an ontology created in a workspace
+        (#1718) stays given by its IRI, every file on, a file taken back, or off."""
+        deals = "http://ontology.naas.ai/Deals"
+        created = {
+            "id": "workspace:deals",
+            "path": deals,
+            "name": "Deals",
+            "module": "Workspace",
+            "source": "workspace",
+        }
+
+        async def catalog(user, workspace_id: str):
+            entries, assignable = await ontology_catalog(user, workspace_id)
+            return [*entries, created], assignable | ({created["id"]} if assignable else set())
+
+        ontologies._ontology_catalog = catalog
+
+        def offered() -> frozenset[str]:
+            return offer_of(_access(nexus, acme).document).ontologies
+
+        await ontologies.set_ontologies("olivia", "alpha", ["Core:BFO.ttl", deals])
+        state = await ontologies.save_ontologies("olivia", "alpha", {"*": True})
+        assert offered() == {"*", deals}
+        assert _ontology_rows(state)["workspace:deals"]["offered"]
+        # A file of the catalog taken back names the others; the created one stays.
+        await ontologies.save_ontologies("olivia", "alpha", {"core:agent.ttl": False})
+        assert offered() == {"core:bfo.ttl", "acme.sales:sales.ttl", deals}
+        # The created one taken back and given again, every file staying: by its IRI.
+        await ontologies.save_ontologies("olivia", "alpha", {"*": True})
+        await ontologies.save_ontologies("olivia", "alpha", {"workspace:deals": False})
+        assert offered() == {"*"}
+        state = await ontologies.save_ontologies("olivia", "alpha", {"workspace:deals": True})
+        assert offered() == {"*", deals}
+        # Every file off: no file of the catalog named, the created one kept.
+        await ontologies.save_ontologies("olivia", "alpha", {"*": False})
+        assert offered() == {deals}
+
+    @pytest.mark.asyncio
+    async def test_files_beyond_the_policy_limit_are_refused_with_the_reason(
+        self, nexus, acme, ontologies
+    ):
+        """Naming each file may not fit IAM's 32 KB policy: said before writing (#2016)."""
+        many = [f"acme.sales:{'x' * 80}{i}.ttl" for i in range(400)]
+        with pytest.raises(ValueError, match="policy limit"):
+            await ontologies.set_ontologies("olivia", "alpha", many)
+        assert offer_of(_access(nexus, acme).document).ontologies == {"Core:BFO.ttl"}
+
+    @pytest.mark.asyncio
+    async def test_every_ontology_file_is_for_whoever_may_assign_each(
+        self, nexus, acme, ontologies
+    ):
+        await MEMBERSHIPS.grant("frank", "admin", ALPHA)
+        with pytest.raises(PermissionDeniedError, match="every ontology file"):
+            await ontologies.save_ontologies("frank", "alpha", {"*": True})
+        assert offer_of(_access(nexus, acme).document).ontologies == {"Core:BFO.ttl"}
+
+    @pytest.mark.asyncio
+    async def test_every_ontology_file_is_refused_below_an_organization_naming_some(
+        self, nexus, acme, ontologies
+    ):
+        from dataclasses import replace
+
+        from naas_abi.apps.nexus.apps.api.app.services.iam import ontologies_offer
+
+        def name_some(document):
+            rest = ontologies_offer.with_every_file(document, False)
+            return with_offer(
+                rest,
+                replace(offer_of(rest), ontologies=frozenset({"core:bfo.ttl", "Core:BFO.ttl"})),
+            )
+
+        with use_call_context(NexusIam.context("root")):
+            widen_above(nexus.iam, acme.access_policy_id, name_some)
+        state = await ontologies.read_offer("olivia", "alpha")
+        assert state["ontologies"]["every_closed_by"] is not None
+        with pytest.raises(ValueError):
+            await ontologies.save_ontologies("olivia", "alpha", {"*": True})
+        assert offer_of(_access(nexus, acme).document).ontologies == {"Core:BFO.ttl"}
 
     @pytest.mark.asyncio
     async def test_a_member_cannot_change_the_ontologies(self, nexus, acme, ontologies):
@@ -750,7 +894,7 @@ class TestDatasets:
 
     @pytest.mark.asyncio
     async def test_what_the_organization_closes_no_workspace_reopens(self, nexus, acme, datasets):
-        # "<O> access" is the platform's: its admin closes a namespace for every workspace.
+        # The platform admin closes a namespace in "<O> access", for every workspace.
         org = org_container("acme")
         state = await datasets.set_datasets("root", org, {"timesheets": False})
         assert not _dataset_rows(state)["timesheets"]["offered"]
@@ -1025,12 +1169,17 @@ async def test_search_sources_models_and_files_save_another_policy_of_the_worksp
     "<W> access" left as it was."""
     widened = Offer.of(search_sources=["chat"], models=["*"])
     with use_call_context(NexusIam.context("root")):
-        for policy in (nexus.iam.get_policy(_access(nexus, acme).parent_id), _access(nexus, acme)):
-            nexus.iam.update_policy(
-                policy.id,
-                expected_revision=policy.revision,
-                document=with_offer(policy.document, offer_of(policy.document).merged(widened)),
-            )
+        widen_above(
+            nexus.iam,
+            acme.access_policy_id,
+            lambda document: with_offer(document, offer_of(document).merged(widened)),
+        )
+        policy = _access(nexus, acme)
+        nexus.iam.update_policy(
+            policy.id,
+            expected_revision=policy.revision,
+            document=with_offer(policy.document, offer_of(policy.document).merged(widened)),
+        )
     before = offer_of(_access(nexus, acme).document)
     grants = _grants(nexus)
 
@@ -1064,6 +1213,59 @@ async def test_a_policy_of_another_scope_is_not_edited_here(nexus, acme, service
         )
     with pytest.raises(IAMNotFoundError):
         await service.set_files("olivia", "alpha", {"system_files": "off"}, elsewhere.id)
+
+
+# -- a save answers no state to a caller who may not change the policy (#1342) -----------
+
+
+async def _edited(nexus: NexusIam, acme, target: str) -> object:
+    """The policy a save on ``target`` edits: "Alpha access" or "Acme access"."""
+    record = acme if target == "alpha" else await CONTAINER_DEFAULTS.record_of(target)
+    with as_service_account("api"):
+        return nexus.iam.get_policy(record.access_policy_id)
+
+
+def _names_nothing(refused: pytest.ExceptionInfo, policy) -> None:
+    text = str(refused.value)
+    assert policy.name not in text and policy.id not in text, text
+    assert "access" not in text.lower(), text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("target", ["alpha", org_container("acme")])
+async def test_a_save_by_a_caller_who_may_not_change_the_policy_is_refused_first(
+    nexus, acme, service, audit, target
+):
+    """Dave, a member of Alpha (not its admin) and of no organization role, may not change
+    "Alpha access" or "Acme access": a save that changes nothing, or that its rows refuse
+    before IAM is asked, is 403 too, and answers nothing of the policy."""
+    policy = await _edited(nexus, acme, target)
+    for change in (
+        FeatureChange("marketplace", "nobody"),
+        FeatureChange("chat", "only", (nexus.principal("bob"),)),
+        FeatureChange("chat", "nobody"),
+    ):
+        with pytest.raises(PermissionDeniedError) as refused:
+            await service.save("dave", target, [change])
+        _names_nothing(refused, policy)
+    assert (await _edited(nexus, acme, target)).revision == policy.revision
+    assert audit.records == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("target", ["alpha", org_container("acme")])
+async def test_an_ontologies_save_by_a_caller_who_may_not_change_the_policy_is_refused_first(
+    nexus, acme, ontologies, audit, target
+):
+    """The same for the ontology files: a file the workspace does not offer, taken back (a
+    no-op), or one of no file of the deployment, is 403 before the catalog is read."""
+    policy = await _edited(nexus, acme, target)
+    for changes in ({"nope": False}, {"nope": True}, {"core:bfo.ttl": False}):
+        with pytest.raises(PermissionDeniedError) as refused:
+            await ontologies.save_ontologies("dave", target, changes)
+        _names_nothing(refused, policy)
+    assert (await _edited(nexus, acme, target)).revision == policy.revision
+    assert audit.records == []
 
 
 # -- access levels: a cap in "<W> access", a grant in another policy ---------------------

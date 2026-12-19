@@ -130,10 +130,10 @@ export function IndividualsTable({
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       <ConfirmDialog
         open={showDialog}
-        title={`Remove ${checkedCount} individual${checkedCount !== 1 ? 's' : ''}?`}
-        description={`This will permanently remove ${checkedCount} individual${checkedCount !== 1 ? 's' : ''} and all their triples from the graph. This action cannot be undone.`}
+        title={`Remove ${checkedCount} instance${checkedCount !== 1 ? 's' : ''}?`}
+        description={`This will permanently remove ${checkedCount} instance${checkedCount !== 1 ? 's' : ''} and all their triples from the graph. This action cannot be undone.`}
         confirmText={String(checkedCount)}
-        confirmLabel={`Remove ${checkedCount} individual${checkedCount !== 1 ? 's' : ''}`}
+        confirmLabel={`Remove ${checkedCount} instance${checkedCount !== 1 ? 's' : ''}`}
         onConfirm={() => void handleBatchDelete()}
         onCancel={() => setShowDialog(false)}
       />

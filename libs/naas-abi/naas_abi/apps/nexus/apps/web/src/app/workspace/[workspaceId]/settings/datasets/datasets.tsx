@@ -1,5 +1,6 @@
 'use client';
 
+import { StatusLine } from '@/components/ui/status-line';
 import Link from 'next/link';
 import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AlertCircle, ChevronDown, ChevronRight } from 'lucide-react';
@@ -69,10 +70,11 @@ export function DatasetsOffer({
   pickerPrefix,
 }: {
   target: string;
-  /** The policy picked in the Settings column (`?policy=`); "<W> access" when null. */
+  /** The policy picked atop the page (`?policy=`); "<W> access" when null. */
   policyId?: string | null;
   api?: DatasetsOfferApi;
-  /** Platform settings › Access: the Organization picker (an organization, or New organizations). */
+  /** Platform settings › Access: the Organization picker (an organization, or New organizations).; a
+   *  workspace's Settings: its Policy picker (`WorkspacePolicyPicker`). */
   pickerPrefix?: ReactNode;
 }) {
   const [state, setState] = useState<DatasetsState | null>(null);
@@ -109,7 +111,7 @@ export function DatasetsOffer({
     initialSort: 'namespace',
   });
   const shown = table.shown;
-  // The policy set here: the one picked in the column, else "<W> access".
+  // The policy set here: the one picked atop the page, else "<W> access".
   const access = state?.policy ?? state?.access_policy ?? null;
   const accessHref = access ? ownerHref(access.owner_scope, access.id) : null;
   // The namespaces checked for a batch change (the rows shown: select all takes them).
@@ -209,7 +211,8 @@ export function DatasetsOffer({
         }
       />
 
-      {/* The Organization picker of Platform settings › Access, under the page's words, at its left. */}
+      {/* The Organization picker of Platform settings › Access, or a workspace's Policy picker, under
+          the page's words, at its left. */}
       {pickerPrefix ? (
         <div className="-mt-3 flex flex-wrap items-center justify-start gap-4" data-policy-picker="">
           {pickerPrefix}
@@ -221,11 +224,7 @@ export function DatasetsOffer({
           {error}
         </Notice>
       )}
-      {notice && (
-        <p className="text-xs text-muted-foreground" role="status" data-datasets-notice="">
-          {notice}
-        </p>
-      )}
+      <StatusLine marker="datasets-notice">{notice}</StatusLine>
       {state?.error && (
         <Notice tone="error" icon={<AlertCircle size={14} />}>
           {state.error}

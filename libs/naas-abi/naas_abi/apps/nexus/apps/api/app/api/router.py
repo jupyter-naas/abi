@@ -4,7 +4,6 @@ Main API router that aggregates all endpoint routers.
 
 from fastapi import APIRouter
 from naas_abi.apps.nexus.apps.api.app.api.endpoints import (
-    abi,
     admin,
     analytics,
     graph,
@@ -13,7 +12,6 @@ from naas_abi.apps.nexus.apps.api.app.api.endpoints import (
     search,
     secrets,
     speech,
-    tenant,
     transcribe,
     view,
     websocket,
@@ -50,6 +48,9 @@ from naas_abi.apps.nexus.apps.api.app.services.feature_access.handlers import (
     router as feature_access_router,
 )
 from naas_abi.apps.nexus.apps.api.app.services.files.handlers import router as files_router
+from naas_abi.apps.nexus.apps.api.app.services.home_widgets.handlers import (
+    router as home_widgets_router,
+)
 from naas_abi.apps.nexus.apps.api.app.services.iam_admin.handlers import (
     router as iam_admin_router,
 )
@@ -91,6 +92,7 @@ from naas_abi.apps.nexus.apps.api.app.services.skills.handlers import router as 
 from naas_abi.apps.nexus.apps.api.app.services.slides.handlers import router as slides_router
 from naas_abi.apps.nexus.apps.api.app.services.sysadmin.handlers import router as sysadmin_router
 from naas_abi.apps.nexus.apps.api.app.services.tasks.handlers import router as tasks_router
+from naas_abi.apps.nexus.apps.api.app.services.tenant.handlers import router as tenant_router
 from naas_abi.apps.nexus.apps.api.app.services.vectors.handlers import (
     router as vectors_router,
 )
@@ -132,6 +134,7 @@ api_router.include_router(
 api_router.include_router(workspaces_router, prefix="/workspaces", tags=["workspaces"])
 # The workspace's recent changes (the Activity panel), each shown to who may read it.
 api_router.include_router(workspace_activity_router, prefix="/workspaces", tags=["workspaces"])
+api_router.include_router(home_widgets_router, prefix="/workspaces", tags=["workspaces"])
 # A workspace's move to another organization: the plan, then the move (#1859).
 api_router.include_router(workspace_move_router, prefix="/workspaces", tags=["workspaces"])
 # Workspace settings › Features and › Files, and the offer ("<W> access") of the policy page.
@@ -179,8 +182,7 @@ api_router.include_router(vectors_router, prefix="/vectors", tags=["vectors"])
 api_router.include_router(secrets.router, prefix="/secrets", tags=["secrets"])
 api_router.include_router(providers_router, prefix="/providers", tags=["providers"])
 api_router.include_router(websocket.router, prefix="/websocket", tags=["websocket"])
-api_router.include_router(abi.router, prefix="/abi", tags=["abi"])
-api_router.include_router(tenant.router, prefix="/tenant", tags=["tenant"])
+api_router.include_router(tenant_router, prefix="/tenant", tags=["tenant"])
 api_router.include_router(transcribe.router, prefix="/transcribe", tags=["transcribe"])
 api_router.include_router(speech.router, prefix="/speech", tags=["speech"])
 api_router.include_router(analytics.router, prefix="/analytics", tags=["analytics"])

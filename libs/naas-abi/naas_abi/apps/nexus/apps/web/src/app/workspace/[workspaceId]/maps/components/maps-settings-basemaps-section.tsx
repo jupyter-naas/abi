@@ -1,7 +1,8 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Loader2, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { useConfirm } from '@/components/ui/dialogs';
@@ -33,6 +34,9 @@ function errorText(error: unknown, fallback: string): string {
 /**
  * Settings → Maps basemaps: the workspace catalog from `/api/maps/basemaps`.
  * Seeded basemaps can be edited and hidden; custom ones can also be deleted.
+ * One shown basemap can be the workspace default: the map opens on it for every
+ * member who has not picked one in this workspace. Changes save at once, like
+ * the Enabled checkboxes.
  */
 export function MapsSettingsBasemapsSection({
   workspaceId,
@@ -57,6 +61,28 @@ export function MapsSettingsBasemapsSection({
   const hidden = useMemo(() => new Set(catalog.hiddenBasemaps), [catalog.hiddenBasemaps]);
   const shownCount = rows.filter((row) => !hidden.has(row.id)).length;
   const takenIds = useMemo(() => new Set(rows.map((row) => row.id)), [rows]);
+  const defaultId = catalog.defaultBasemapId;
+  const storedDefault = catalog.workspaceDefaultBasemapId;
+  const storedDefaultRow = rows.find((row) => row.id === storedDefault);
+  const defaultTitle = rows.find((row) => row.id === defaultId)?.title ?? defaultId;
+  // Set, but its basemap is hidden or gone: the deployment default applies.
+  const storedDefaultIdle = storedDefault !== null && storedDefault !== defaultId;
+
+  const setDefault = async (id: string | null) => {
+    setBusyId(id ?? 'default');
+    setError(null);
+    try {
+      const result = await basemapsApi.setDefault(workspaceId, id);
+      applyLayouts(workspaceId, {
+        defaultBasemapId: result.default_basemap_id,
+        workspaceDefaultBasemapId: result.workspace_default_basemap_id,
+      });
+    } catch (e) {
+      setError(errorText(e, 'Could not change the default basemap'));
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   const toggleShown = async (row: WorkspaceBasemap) => {
     setBusyId(row.id);
@@ -64,6 +90,8 @@ export function MapsSettingsBasemapsSection({
     try {
       const result = await basemapsApi.setHidden(workspaceId, row.id, !hidden.has(row.id));
       applyLayouts(workspaceId, { hiddenBasemaps: result.hidden });
+      // Hiding or showing the workspace default changes which basemap maps open on.
+      if (row.id === storedDefault) await loadLayouts(workspaceId, true);
     } catch (e) {
       setError(errorText(e, 'Could not change the basemap'));
     } finally {
@@ -123,6 +151,29 @@ export function MapsSettingsBasemapsSection({
           {countLabel(shownCount, rows.length, 'basemap')} shown in the map type picker.
         </p>
 
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm">
+          <span className="text-muted-foreground">
+            Maps open on <span className="font-medium text-foreground">{defaultTitle}</span>
+            {storedDefault !== null && !storedDefaultIdle ? ', the workspace default' : ', the deployment default'}
+            , unless a member picks another basemap in this workspace.
+            {storedDefaultIdle
+              ? ` The workspace default “${storedDefaultRow?.title ?? storedDefault}” is hidden or no longer available.`
+              : ''}
+          </span>
+          {canEdit && storedDefault !== null ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={busyId !== null}
+              onClick={() => void setDefault(null)}
+              title="Open maps on the deployment default basemap"
+            >
+              {busyId === 'default' ? <Loader2 size={14} className="animate-spin" /> : <RotateCcw size={14} />}
+              Reset to deployment default
+            </Button>
+          ) : null}
+        </div>
+
         <div className="overflow-x-hidden border border-border bg-card">
           <table className={cn(settingsTable.table, 'table-fixed')}>
             <thead>
@@ -132,13 +183,14 @@ export function MapsSettingsBasemapsSection({
                 <th className={cn(settingsTable.th, 'w-28')}>Style</th>
                 {showAccess ? <th className={cn(settingsTable.th, 'w-44')}>Access</th> : null}
                 <th className={cn(settingsTable.th, 'w-24')}>Enabled</th>
+                <th className={cn(settingsTable.th, 'w-32')}>Default</th>
                 <th className={cn(settingsTable.th, 'w-24')} aria-label="Actions" />
               </tr>
             </thead>
             <tbody>
               {rows.length === 0 ? (
                 <tr>
-                  <td colSpan={showAccess ? 6 : 5} className={cn(settingsTable.td, 'text-muted-foreground')}>
+                  <td colSpan={showAccess ? 7 : 6} className={cn(settingsTable.td, 'text-muted-foreground')}>
                     <Loader2 size={14} className="mr-2 inline animate-spin" />
                     Loading…
                   </td>
@@ -195,6 +247,26 @@ export function MapsSettingsBasemapsSection({
                         />
                         {busy ? <Loader2 size={12} className="animate-spin text-muted-foreground" /> : null}
                       </span>
+                    </td>
+                    <td className={settingsTable.td}>
+                      {row.id === defaultId ? (
+                        <Badge
+                          variant="primary"
+                          title={storedDefault === defaultId ? 'Workspace default' : 'Deployment default'}
+                        >
+                          Default
+                        </Badge>
+                      ) : canEdit && shown ? (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={busyId !== null}
+                          onClick={() => void setDefault(row.id)}
+                          aria-label={`Make ${row.title} the workspace default`}
+                        >
+                          Make default
+                        </Button>
+                      ) : null}
                     </td>
                     <td className={settingsTable.td}>
                       {canEdit && !row.shared_from ? (

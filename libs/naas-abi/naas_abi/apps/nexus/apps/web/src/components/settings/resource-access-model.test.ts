@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  graphLevelFits,
   resourceCellValues,
   resourceColumns,
   resourceExportHeaders,
   resourceExportRow,
   resourceRows,
   resourceSearchTexts,
+  withOntologies,
   type ResourceEntry,
 } from './resource-access-model';
 
@@ -29,6 +31,14 @@ describe('what the draft gives each resource', () => {
     expect(resourceCellValues(off!, 'availability')).toEqual(['Unavailable']);
   });
 
+  it('ontologies: every file enables each row; taking one back names the others (#2016)', () => {
+    const every = { every: true, enabled: ['people', 'gone'] };
+    expect(resourceRows('ontologies', [people, gone], every).map((row) => row.enabled)).toEqual([true, true]);
+    expect(resourceRows('ontologies', [people], { every: true }).map((row) => row.enabled)).toEqual([true]);
+    expect(withOntologies(every, ['gone'], false)).toEqual({ every: false, enabled: ['people'] });
+    expect(withOntologies(every, ['gone'], true)).toEqual({ every: true, enabled: ['people', 'gone'] });
+  });
+
   it('graphs: edit, read or none; a read-only graph is never editable; owned graphs when included', () => {
     const rows = resourceRows('graphs', [people, schema, mine, gone], {
       read: ['gone', 'schema'],
@@ -41,6 +51,19 @@ describe('what the draft gives each resource', () => {
     expect(resourceCellValues(readOnly!, 'edit')).toEqual(['No']);
     expect(resourceRows('graphs', [mine], {})[0]!.access).toBe('none');
     expect(resourceRows('graphs', [people], { read_all: true })[0]!.access).toBe('read');
+  });
+
+  it('graphs: one the organization shares is read, said so, and not taken back here', () => {
+    const [shared, also] = resourceRows('graphs', [people, mine], {
+      organization: ['people', 'mine'],
+      write: ['mine'],
+    });
+    expect([shared!.access, shared!.organizationShared, shared!.readable]).toEqual(['read', true, true]);
+    // Written here too: edit wins, the organization's read stays.
+    expect([also!.access, also!.organizationShared]).toEqual(['edit', true]);
+    expect(graphLevelFits(shared!, 'read', {})).toBe(false);
+    expect(graphLevelFits(shared!, 'edit', {})).toBe(true);
+    expect(resourceRows('graphs', [people], {})[0]!.organizationShared).toBe(false);
   });
 });
 

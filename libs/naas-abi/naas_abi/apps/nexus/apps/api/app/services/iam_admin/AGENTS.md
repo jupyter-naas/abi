@@ -16,7 +16,7 @@ Nexus adds no role check of its own.
 | `service.py` | `IamAdminService`: the use cases, audit (`run_audited`), the `access` view, the empty-list-is-a-refusal rule, `publishers` and `resources` (what the caller may grant, by publisher; what they may list) |
 | `narrowing.py` | What narrowing a manifest means: Allow patterns may be removed, never added; Deny stays |
 | `views.py` | IAM records as the JSON the pages read; a key's value only in `created_key` |
-| `runtime.py` | Builds the service (engine IAM + `SqlAdminAuditLog(prefix="iam.")`); tests `configure` another |
+| `runtime.py` | Builds the service (engine IAM + `default_audit_log("iam.")`, the event log, #1866); tests `configure` another |
 | `adapters/secondary/engine.py` | `EngineIamGateway`: the engine's IAM in process, acting as the user from the verified session |
 | `adapters/primary/iam_admin__primary_adapter__FastAPI.py` | `/api/iam/admin/*`; each route `declares` the `iam:*` action it performs |
 | `testing.py` | `MemoryAudit` (remembers records; `broken` makes every write fail) |
@@ -88,7 +88,7 @@ Nexus adds no role check of its own.
 - `GET|POST /service-accounts`, `DELETE /service-accounts/{id}`, `GET|POST /service-accounts/{id}/keys`,
   `DELETE …/keys/{key}`, `POST …/keys/{key}/rotate`
 - `GET /manifests?status=`, `POST /manifests/{principal}/{sha256}/approve` (optional narrowed `document`) and `/reject`
-- `POST /simulate` (`principal_id`, `action`, `resource`); `GET /audit` (`require_superadmin`)
+- `POST /simulate` (`principal_id`, `action`, `resource`); `GET /audit` (`require_superadmin`; IAM's and the System app's changes, `type`)
 - No set route: `/sets` and `/sets/{org}[/workspaces/{ws}]` are gone with the sets (what an org or a workspace
   uses is its access policy, edited as any policy here)
 
@@ -162,15 +162,20 @@ below a container, `<container>/*`. Nexus builds them with `services/iam/names.p
   `iam:ListPolicies`, `iam:CreatePolicy` or `iam:ListAttachments`; Groups: `iam:ListGroups`; and so on), and the
   tables and System only with `nexus:ReadSystem`: a delegated IAM admin without it sees those pages alone, a
   stranger a 403; Organization and Workspace settings show their Policies and Groups on the same rule at their scope.
-- **Every change is audited, fail-closed.** The System app's `run_audited` and `audit_logs` table are reused: a
+- **Every change is audited, fail-closed.** The System app's `run_audited` and audit adapter are reused: a
   `requested` record is written first and nothing changes if it cannot be (503); `succeeded` or `failed` (the
-  exception type only) follows. IAM's records are the rows `iam.<operation>` (`SqlAdminAuditLog` takes the action
-  prefix), with the actor, the operation, the resource and a short detail (a name, a scope), never a key's value
-  or a policy's text. A refused attempt is a record too. Membership changes made from the Users page
-  (`MEMBERSHIPS`) and invitations are audited by their own routes, not by this log; the platform's accounts
+  exception type only) follows. IAM's records are events of the IAM change types (`abi:iam/PolicyChange`,
+  `PolicyAttachmentChange`... by operation, `event_audit_log.py`, #1866), with the actor, the operation, the resource and a short detail (a name, a scope), never a key's value
+  or a policy's text. A refused attempt is a record too. The joins and leaves made for someone
+  (`MEMBERSHIPS`, `audit.audit_group_change`) are recorded once made, as `GroupMembershipChange` events, and
+  show here too; invitations are audited by their own routes; the platform's accounts
   (`services/accounts`: inviting, renaming, superadmin, suspending, resuming, deleting a user) write theirs here,
   so the Audit section shows them beside IAM's. The start, stop and refused starts of a view as another person (`services/view_as`: `iam.view_as_start`,
-  `iam.view_as_stop`) are in the same log and show there too.
+  `iam.view_as_stop`) are in the same log and show there too. The Audit section also shows the System app's changes
+  (`abi:sysadmin/ResourceChange`, `ResourceReveal`, `JobChange`, `AgentRunChange`) and the "Other change"
+  (`abi:AdminChange`) of an earlier release's operation copied from `audit_logs`, as that table held them all:
+  `GET /audit` lists the types it answers (`audit_labels`), filters on one (`type`, a 422 for any other) and says
+  each change's `type` and `service`.
 - **Policies are edited visually or as text, and IAM validates both.** The editor autocompletes actions from the
   registered catalogs and resources from the name grammar; the text view takes YAML or JSON. `POST
   /policies/validate` returns every error IAM lists (and the normalized document), so the editor shows them as the

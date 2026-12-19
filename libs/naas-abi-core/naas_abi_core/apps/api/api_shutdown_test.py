@@ -95,23 +95,51 @@ class _BrokenAgent:
         raise ImportError("an agent's tools failed to import")
 
 
-def test_a_failed_route_build_shuts_the_loaded_engine_down(monkeypatch):
-    """get_app() loads the engine (lease, kernel subjects, jobs) before it builds
-    the agents' routes. If that fails, the process is going down: the engine must
-    give up the lease and its subjects instead of answering with a dead app."""
+def test_a_broken_agent_stops_the_start_and_shuts_the_engine_down(monkeypatch):
+    """The kernel mounts no agent route, but it still builds every agent at
+    start: an agent that cannot be built stops the start, and the engine gives
+    up its lease and subjects, instead of failing at the agent's first chat."""
+    from fastapi import FastAPI
+
     fake_engine = MagicMock()
     fake_engine.modules = {"broken": MagicMock(agents=[_BrokenAgent])}
+    fresh = FastAPI()
+    monkeypatch.setattr(api_module, "app", fresh)
     monkeypatch.setattr(api_module.engine, "_engine", fake_engine)
-    monkeypatch.setattr(
-        api_module.app.state, "runtime_routes_loaded", False, raising=False
-    )
 
     with pytest.raises(ImportError):
         api_module.get_app()
 
     fake_engine.shutdown.assert_called_once()
     assert api_module.engine._engine is None
-    assert api_module.app.state.runtime_routes_loaded is False
+    assert getattr(fresh.state, "runtime_routes_loaded", False) is False
+
+
+class _BrokenModule:
+    module_root_path = "/nonexistent"
+
+    def api(self, app) -> None:
+        raise ImportError("a module's routes failed to import")
+
+
+def test_a_failed_route_build_shuts_the_loaded_engine_down(monkeypatch):
+    """get_app() loads the engine (lease, kernel subjects, jobs) before it builds
+    the modules' routes. If that fails, the process is going down: the engine must
+    give up the lease and its subjects instead of answering with a dead app."""
+    from fastapi import FastAPI
+
+    fake_engine = MagicMock()
+    fake_engine.modules = {"broken": _BrokenModule()}
+    fresh = FastAPI()
+    monkeypatch.setattr(api_module, "app", fresh)
+    monkeypatch.setattr(api_module.engine, "_engine", fake_engine)
+
+    with pytest.raises(ImportError):
+        api_module.get_app()
+
+    fake_engine.shutdown.assert_called_once()
+    assert api_module.engine._engine is None
+    assert getattr(fresh.state, "runtime_routes_loaded", False) is False
 
 
 def test_a_failed_startup_handler_shuts_the_engine_down(monkeypatch):

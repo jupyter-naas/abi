@@ -19,6 +19,7 @@
       - `login_text_color`, `login_input_color`, `login_border_radius`
       - `login_bg_image_url`
       - `show_terms_footer`, `show_powered_by`, `login_footer_text`
+      - `default_theme` (`light` | `dark` | `system`, or null): the theme a browser with none stored starts in, outside a workspace
       - `apps` iterable where each item has: `name`, `url`, `description`, `icon_emoji`
   - `TenantResponse` from `naas_abi.apps.nexus.apps.api.app.services.tenant.tenant__schema`
     - Must provide `ExternalAppResponse` for app entries.

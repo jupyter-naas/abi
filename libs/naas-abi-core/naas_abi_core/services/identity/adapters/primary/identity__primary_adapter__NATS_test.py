@@ -85,6 +85,19 @@ def test_a_client_engine_signs_users_in_through_the_serving_engine(broker):  # n
                 with pytest.raises(TokenRejectedError) as refused:
                     await asyncio.to_thread(api.verify_token, other)
                 assert refused.value.reason == "wrong_audience"
+                # Named, the client of a third-party app is checked instead (#2046).
+                portal = idp.issue_id_token(user.subject, audience="portal")
+                verified = await asyncio.to_thread(
+                    lambda: api.verify_token(portal, client_id="portal")
+                )
+                assert verified.subject == user.subject
+                assert verified.audience == ("portal",)
+                with pytest.raises(TokenRejectedError):
+                    await asyncio.to_thread(
+                        lambda: api.verify_token(
+                            signed_in.tokens.id_token or "", client_id="portal"
+                        )
+                    )
 
                 # A module with no identity grant sees no provider at all.
                 assert await asyncio.to_thread(module.list_providers) == []

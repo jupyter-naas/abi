@@ -8,6 +8,10 @@
 //   abi.svc.activity_log.v1.query
 //   abi.svc.activity_log.v1.list_actors
 //   abi.svc.activity_log.v1.shutdown
+//
+// Streamed reads are transfer/v1 sessions on abi.svc.activity_log.v1.transfer:
+// operation `query` (metadata a QueryRequest: one actor's log) and operation
+// `query_across` (metadata a QueryAcross: every actor's log, by time).
 syntax = "proto3";
 
 package abi.activity_log.v1;
@@ -78,6 +82,17 @@ message QueryResponse {
     ActivityEvents events = 1;
     abi.common.v1.CallError error = 2;
   }
+}
+
+// The metadata of a `query_across` transfer: the events of every actor the
+// caller may read (or of `actors`, when `some_actors` is set), in one stream
+// ordered by timestamp, then actor, then seq. `filter.before_seq` and
+// `filter.after_seq` page one actor's log and are refused here. Not a
+// `...Request`: it has no request/reply subject.
+message QueryAcross {
+  optional ActivityLogQueryFilter filter = 1;
+  bool some_actors = 2;
+  repeated string actors = 3;
 }
 
 message ActivityEvents {

@@ -3,6 +3,7 @@ image serves as the `node` user."""
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -26,6 +27,17 @@ def test_nexus_image_keeps_a_supported_node_pinned_by_digest(name: str) -> None:
     assert "pnpm@latest" not in text
 
 
+@pytest.mark.parametrize("name", ["Dockerfile", "Dockerfile.release"])
+def test_nexus_image_installs_the_pnpm_package_json_names(name: str) -> None:
+    # Node 25 and later ship without Corepack: the image installs pnpm itself,
+    # at the version package.json names, so a Node bump keeps it building.
+    text = (HERE / name).read_text()
+    package_manager = json.loads((HERE / "package.json").read_text())["packageManager"]
+    assert package_manager.startswith("pnpm@")
+    assert f"RUN npm install -g {package_manager}\n" in text
+    assert "corepack" not in text
+
+
 def test_nexus_release_image_keeps_its_server_off_root() -> None:
     text = (HERE / "Dockerfile.release").read_text()
     users = re.findall(r"^USER (\S+)$", text, re.MULTILINE)
@@ -35,3 +47,9 @@ def test_nexus_release_image_keeps_its_server_off_root() -> None:
     assert text.index("USER node") < text.index("ENTRYPOINT")
     # The entrypoint writes the runtime config: the one file `node` owns there.
     assert "chown node:node public/runtime-config.js .next/cache" in text
+
+
+def test_nexus_entrypoint_merges_runtime_config() -> None:
+    text = (HERE / "docker-entrypoint.sh").read_text()
+    assert "...(window.__NEXUS_RUNTIME_CONFIG__ || {})" in text
+    assert "NEXUS_DEV_APP_URLS" in text and "devAppUrls" in text

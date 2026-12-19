@@ -2,6 +2,71 @@
 
 <!-- version list -->
 
+## v6.2.0 (2026-12-17)
+
+### Features
+
+- **nexus**: The platform has a domain; the ontology namespace follows it
+  ([#1715](https://github.com/jupyter-naas/abi/pull/1715),
+  [`0d4bd53`](https://github.com/jupyter-naas/abi/commit/0d4bd537ec39c746037395530fe8def3164339c6))
+
+
+## v6.1.0 (2026-12-17)
+
+### Bug Fixes
+
+- **cli**: Abi dev keeps Jaeger traces on disk for 7 days
+  ([`72ebe89`](https://github.com/jupyter-naas/abi/commit/72ebe891b1b038cdbe3f3f1bd392ffdcce53ebe4))
+
+- **cli**: Keep Jaeger store paths readable outside the BMP
+  ([`a2dac6d`](https://github.com/jupyter-naas/abi/commit/a2dac6deda2baf866b408a84440b1270498df145))
+
+- **stack**: Keep Jaeger on a network of its own, check ui_url on Dokploy
+  ([`fe3f35e`](https://github.com/jupyter-naas/abi/commit/fe3f35e6d183408f3207078ec0aa4847ee26e7ab))
+
+- **stack**: Put Dagster on the tracing network
+  ([`49f7bb9`](https://github.com/jupyter-naas/abi/commit/49f7bb9c5dbef18fe63e27b14add53dc81b9968b))
+
+### Features
+
+- **stack**: Jaeger service with traces on disk in the Docker stacks
+  ([`80a8bf4`](https://github.com/jupyter-naas/abi/commit/80a8bf4e3be90a83b53b065f08853802b4f346cd))
+
+
+## v6.0.0 (2026-12-16)
+
+### Features
+
+- **cli**: Stop generating ABI_API_KEY and remove it from configs and CI
+  ([`2c74b1b`](https://github.com/jupyter-naas/abi/commit/2c74b1b5e60b779d76700d87e73b175aa87841bb))
+
+- **core, nexus**: Remove the engine invocation routes and ABI_API_KEY
+  ([`c742e75`](https://github.com/jupyter-naas/abi/commit/c742e75321dff7da03c594da489cc8da6d19723f))
+
+### Breaking Changes
+
+- **core, nexus**: The engine routes /agents, /pipelines, /workflows and /tools are removed (404),
+  and the engine ignores ABI_API_KEY (one warning at start). Replacements: for /agents, Nexus
+  /api/v1/chat/completions with a personal key abi_pk_ (module:UseAgent in a workspace); for
+  /workflows and /pipelines, Nexus /api/workflows (platform admins) or
+  /api/workspaces/{id}/workflows (module:RunWorkflow, module:RunPipeline) with a personal key,
+  through the workflow.<slug> / pipeline.<slug> bridge (NATS mode only); for /tools, none until the
+  rework (follow-up proposal 259). Guarded module routes and /app-html/ accept only a registered
+  validator (an abi_gk_ link and its cookie on /app-html/); the old key gets 401. /openapi.json is
+  not mounted when the docs are off. Code that imports naas_abi_core.apps.api.abi_api_key_auth,
+  oauth2_scheme, api_key_scheme or is_token_valid must change: app_html_auth has routed_path,
+  extract_app_html_token, require_app_html_token, AppHtmlAuthMiddleware and
+  register_app_html_token_validator.
+
+
+## v5.3.0 (2026-12-14)
+
+### Features
+
+- **sdk**: Read the workspace drives decision Nexus sends with an app request
+  ([`95be30d`](https://github.com/jupyter-naas/abi/commit/95be30d0657a850546eaa05d5bdaa3a3082286a7))
+
+
 ## v5.2.2 (2026-11-27)
 
 ### Bug Fixes

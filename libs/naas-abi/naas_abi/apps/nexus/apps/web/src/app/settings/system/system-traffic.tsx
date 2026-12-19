@@ -1,12 +1,16 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
+import { Pause, Play, Square, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Card } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
+import { EmptyState } from '@/components/ui/empty-state';
 import { Select } from '@/components/ui/input';
 import { SearchBox } from '@/components/ui/search-box';
+import { Toolbar, ToolbarGroup, ToolbarSeparator } from '@/components/ui/toolbar';
+import { settingsTable } from '@/components/settings/settings-ui';
+import { cn } from '@/lib/utils';
 import { formatBytes, formatMs } from './system-format';
 import type { Tone } from './system-model';
 import {
@@ -57,6 +61,8 @@ function TraceCell({
       data-trace
       href={href}
       onClick={(event) => {
+        // The link, not its row, handles the click (a modified click opens a new tab).
+        event.stopPropagation();
         if (!onOpen || event.metaKey || event.ctrlKey) return;
         event.preventDefault();
         onOpen(traceId);
@@ -67,124 +73,165 @@ function TraceCell({
   );
 }
 
-/** Filters, per-service summary and the recent calls (presentational). */
+/** A section of the Live pane: a title line, then its table. */
+function LiveSection({ title, description, children }: { title: string; description: string; children: ReactNode }) {
+  return (
+    <section className="flex flex-col gap-2" aria-label={title}>
+      <div>
+        <h3 className="text-sm font-medium text-foreground">{title}</h3>
+        <p className="text-xs text-muted-foreground">{description}</p>
+      </div>
+      {children}
+    </section>
+  );
+}
+
+/**
+ * Filters, per-service summary and the recent calls (presentational). `controls` and
+ * `status` (the stream's) share the filters' toolbar. A row with a trace opens it when
+ * tracing is on (`onOpenTrace`).
+ */
 export function TrafficView({
   events,
   filters,
   onFilters,
   tracing = false,
   onOpenTrace,
+  controls,
+  status,
+  children,
 }: {
   events: TrafficEvent[];
   filters: TrafficFilters;
   onFilters: (filters: TrafficFilters) => void;
   tracing?: boolean;
   onOpenTrace?: (traceId: string) => void;
+  controls?: ReactNode;
+  status?: ReactNode;
+  /** Shown above the tables (the footnote, a stream failure). */
+  children?: ReactNode;
 }) {
   const shown = filterTraffic(events, filters);
   const summary = summarizeTraffic(shown);
+  const opens = (traceId: string) => Boolean(onOpenTrace && traceLink(tracing, traceId));
 
   return (
     <>
-      <div className="system-traffic-filters">
-        <Select
-          className="w-auto"
-          value={filters.kind}
-          aria-label="Kind"
-          onChange={(e) => onFilters({ ...filters, kind: e.target.value })}
-        >
-          {KINDS.map((kind) => (
-            <option key={kind} value={kind}>{kind === 'all' ? 'All kinds' : kind}</option>
-          ))}
-        </Select>
-        <SearchBox
-          className="flex-1"
-          placeholder="Filter by subject, service, caller, error, trace…"
-          value={filters.text}
-          onChange={(text) => onFilters({ ...filters, text })}
-        />
-        <Checkbox
-          label="Errors only"
-          checked={filters.errorsOnly}
-          onCheckedChange={(errorsOnly) => onFilters({ ...filters, errorsOnly })}
-        />
+      <Toolbar label="Live traffic" end={status}>
+        {controls ? (
+          <>
+            <ToolbarGroup>{controls}</ToolbarGroup>
+            <ToolbarSeparator />
+          </>
+        ) : null}
+        <ToolbarGroup className="flex-1">
+          <Select
+            className="h-8 w-auto text-xs"
+            value={filters.kind}
+            aria-label="Kind"
+            onChange={(e) => onFilters({ ...filters, kind: e.target.value })}
+          >
+            {KINDS.map((kind) => (
+              <option key={kind} value={kind}>{kind === 'all' ? 'All kinds' : kind}</option>
+            ))}
+          </Select>
+          <SearchBox
+            className="flex-1"
+            placeholder="Filter by subject, service, caller, error, trace…"
+            value={filters.text}
+            onChange={(text) => onFilters({ ...filters, text })}
+          />
+          <Checkbox
+            label="Errors only"
+            checked={filters.errorsOnly}
+            onCheckedChange={(errorsOnly) => onFilters({ ...filters, errorsOnly })}
+          />
+        </ToolbarGroup>
+      </Toolbar>
+
+      <div className="flex flex-col gap-6 p-6">
+        {children}
+        <LiveSection title="By service" description={`${shown.length} calls in view`}>
+          {summary.length === 0 ? (
+            <EmptyState framed title="Nothing yet" description="Start live traffic to see calls per service." />
+          ) : (
+            <div className={settingsTable.wrapper}>
+              <table className={settingsTable.table}>
+                <thead>
+                  <tr className={settingsTable.headRow}>
+                    <th className={settingsTable.th}>Kind</th>
+                    <th className={settingsTable.th}>Service.method</th>
+                    <th className={cn(settingsTable.th, 'text-right')}>Calls</th>
+                    <th className={cn(settingsTable.th, 'text-right')}>Errors</th>
+                    <th className={cn(settingsTable.th, 'text-right')}>Avg latency</th>
+                    <th className={cn(settingsTable.th, 'text-right')}>Bytes</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {summary.map((row) => (
+                    <tr key={row.key} className={settingsTable.row} data-traffic-summary={row.key}>
+                      <td className={settingsTable.td}>{row.kind}</td>
+                      <td className={cn(settingsTable.td, 'font-mono text-xs')}>{row.service}.{row.method}</td>
+                      <td className={cn(settingsTable.td, 'text-right tabular-nums')}>{row.calls}</td>
+                      <td className={cn(settingsTable.td, 'text-right tabular-nums')}>{row.errors}</td>
+                      <td className={cn(settingsTable.td, 'text-right tabular-nums')}>{formatMs(row.averageMs)}</td>
+                      <td className={cn(settingsTable.td, 'text-right tabular-nums')}>{formatBytes(row.bytes)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </LiveSection>
+
+        <LiveSection title="Recent calls" description="Newest first. A call with a trace opens it.">
+          {shown.length === 0 ? (
+            <EmptyState framed title="No calls match" description="Clear the filters, or wait for calls." />
+          ) : (
+            <div className={settingsTable.wrapper}>
+              <table className={settingsTable.table}>
+                <thead>
+                  <tr className={settingsTable.headRow}>
+                    <th className={settingsTable.th}>Time</th>
+                    <th className={settingsTable.th}>Kind</th>
+                    <th className={settingsTable.th}>Service.method</th>
+                    <th className={settingsTable.th}>Caller</th>
+                    <th className={cn(settingsTable.th, 'text-right')}>Request</th>
+                    <th className={cn(settingsTable.th, 'text-right')}>Reply</th>
+                    <th className={cn(settingsTable.th, 'text-right')}>Latency</th>
+                    <th className={settingsTable.th}>Status</th>
+                    <th className={settingsTable.th}>Trace</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {shown.map((e, index) => (
+                    <tr
+                      key={`${e.at}-${e.subject}-${index}`}
+                      className={cn(settingsTable.row, opens(e.trace_id) && 'cursor-pointer')}
+                      data-traffic-row
+                      onClick={opens(e.trace_id) ? () => onOpenTrace?.(e.trace_id) : undefined}
+                    >
+                      <td className={cn(settingsTable.td, 'font-mono text-xs')}>{clock(e.at)}</td>
+                      <td className={settingsTable.td}>{e.kind}</td>
+                      <td className={cn(settingsTable.td, 'font-mono text-xs')} title={e.subject}>{e.service}.{e.method}</td>
+                      <td className={cn(settingsTable.td, e.caller ? 'font-mono text-xs' : 'text-muted-foreground')}>{e.caller || '–'}</td>
+                      <td className={cn(settingsTable.td, 'text-right tabular-nums')}>{formatBytes(e.request_bytes)}</td>
+                      <td className={cn(settingsTable.td, 'text-right tabular-nums')}>{e.reply_bytes === null ? '–' : formatBytes(e.reply_bytes)}</td>
+                      <td className={cn(settingsTable.td, 'text-right tabular-nums')}>{e.latency_ms === null ? '–' : formatMs(e.latency_ms)}</td>
+                      <td className={settingsTable.td}>
+                        <Status tone={statusTone(e.status)} label={e.error_code ? `${e.status} ${e.error_code}` : e.status} />
+                      </td>
+                      <td className={cn(settingsTable.td, 'font-mono text-xs')} title={e.trace_id || undefined}>
+                        <TraceCell traceId={e.trace_id} tracing={tracing} onOpen={onOpenTrace} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </LiveSection>
       </div>
-
-      <Card title="By service" description={`${shown.length} calls in view`}>
-        {summary.length === 0 ? (
-          <p className="system-empty">Nothing yet.</p>
-        ) : (
-          <div className="system-table-wrap">
-            <table className="system-table">
-              <thead>
-                <tr>
-                  <th>Kind</th>
-                  <th>Service.method</th>
-                  <th className="system-num">Calls</th>
-                  <th className="system-num">Errors</th>
-                  <th className="system-num">Avg latency</th>
-                  <th className="system-num">Bytes</th>
-                </tr>
-              </thead>
-              <tbody>
-                {summary.map((row) => (
-                  <tr key={row.key} className="system-table-row" data-traffic-summary={row.key}>
-                    <td>{row.kind}</td>
-                    <td className="system-mono">{row.service}.{row.method}</td>
-                    <td className="system-num">{row.calls}</td>
-                    <td className="system-num">{row.errors}</td>
-                    <td className="system-num">{formatMs(row.averageMs)}</td>
-                    <td className="system-num">{formatBytes(row.bytes)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Card>
-
-      <Card title="Recent calls" description="Newest first.">
-        {shown.length === 0 ? (
-          <p className="system-empty">No calls match.</p>
-        ) : (
-          <div className="system-table-wrap">
-            <table className="system-table">
-              <thead>
-                <tr>
-                  <th>Time</th>
-                  <th>Kind</th>
-                  <th>Service.method</th>
-                  <th>Caller</th>
-                  <th className="system-num">Request</th>
-                  <th className="system-num">Reply</th>
-                  <th className="system-num">Latency</th>
-                  <th>Status</th>
-                  <th>Trace</th>
-                </tr>
-              </thead>
-              <tbody>
-                {shown.map((e, index) => (
-                  <tr key={`${e.at}-${e.subject}-${index}`} className="system-table-row" data-traffic-row>
-                    <td className="system-mono">{clock(e.at)}</td>
-                    <td>{e.kind}</td>
-                    <td className="system-mono" title={e.subject}>{e.service}.{e.method}</td>
-                    <td className={e.caller ? 'system-mono' : 'system-empty-cell'}>{e.caller || '–'}</td>
-                    <td className="system-num">{formatBytes(e.request_bytes)}</td>
-                    <td className="system-num">{e.reply_bytes === null ? '–' : formatBytes(e.reply_bytes)}</td>
-                    <td className="system-num">{e.latency_ms === null ? '–' : formatMs(e.latency_ms)}</td>
-                    <td>
-                      <Status tone={statusTone(e.status)} label={e.error_code ? `${e.status} ${e.error_code}` : e.status} />
-                    </td>
-                    <td className="system-mono" title={e.trace_id || undefined}>
-                      <TraceCell traceId={e.trace_id} tracing={tracing} onOpen={onOpenTrace} />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Card>
     </>
   );
 }
@@ -197,8 +244,12 @@ type StreamState =
   | { state: 'ended'; reason: string }
   | { state: 'unavailable'; source?: string; reason: string };
 
-/** Live NATS traffic: runs a tap on the API only while this tab streams. */
-export function SystemTraffic() {
+/**
+ * Live NATS traffic, the Live mode of Traces: runs a tap on the API only while it streams,
+ * and stops it when the mode is left (unmount). `onOpenTrace`: where a call's trace opens
+ * (Traces' Search mode by default).
+ */
+export function SystemTraffic({ onOpenTrace }: { onOpenTrace?: (traceId: string) => void } = {}) {
   const router = useRouter();
   const [stream, setStream] = useState<StreamState>({ state: 'idle' });
   const [events, setEvents] = useState<TrafficEvent[]>([]);
@@ -260,17 +311,36 @@ export function SystemTraffic() {
   const running = stream.state === 'live' || stream.state === 'connecting';
 
   return (
-    <div className="system-tab-body">
-      <div className="system-traffic-bar">
-        {running ? (
-          <Button variant="secondary" size="sm" onClick={stop}>Stop</Button>
-        ) : (
-          <Button size="sm" onClick={start}>Start live traffic</Button>
-        )}
-        <Button variant="secondary" size="sm" disabled={!running} onClick={() => setPaused((p) => !p)}>
-          {paused ? 'Resume' : 'Pause'}
-        </Button>
-        <Button variant="secondary" size="sm" onClick={() => setEvents([])}>Clear</Button>
+    <TrafficView
+      events={events}
+      filters={filters}
+      onFilters={setFilters}
+      tracing={tracing}
+      onOpenTrace={onOpenTrace ?? ((traceId) => router.push(systemTracePath(traceId)))}
+      controls={
+        <>
+          {running ? (
+            <Button variant="secondary" size="sm" onClick={stop}>
+              <Square size={14} aria-hidden="true" />
+              Stop
+            </Button>
+          ) : (
+            <Button size="sm" onClick={start}>
+              <Play size={14} aria-hidden="true" />
+              Start live traffic
+            </Button>
+          )}
+          <Button variant="secondary" size="sm" disabled={!running} onClick={() => setPaused((p) => !p)}>
+            <Pause size={14} aria-hidden="true" />
+            {paused ? 'Resume' : 'Pause'}
+          </Button>
+          <Button variant="secondary" size="sm" onClick={() => setEvents([])}>
+            <Trash2 size={14} aria-hidden="true" />
+            Clear
+          </Button>
+        </>
+      }
+      status={
         <span className="system-traffic-state">
           {stream.state === 'live' && <Status tone="ok" label={paused ? `${stream.label} (paused)` : stream.label} />}
           {stream.state === 'connecting' && <Status tone="warn" label="Connecting…" />}
@@ -278,20 +348,14 @@ export function SystemTraffic() {
           {stream.state === 'ended' && <Status tone="muted" label={`Ended: ${stream.reason}`} />}
           {dropped > 0 && <span className="system-traffic-dropped">{dropped} dropped (viewer too slow)</span>}
         </span>
-      </div>
+      }
+    >
       <p className="system-footnote">
         Metadata only: payloads and tokens are never read. From traces, each call is its span (the
         caller is the process that made it; a file transfer is one row with its total size). From the
         NATS bus (fallback), the API receives every reply while this runs; stop it when you are done.
       </p>
       {stream.state === 'unavailable' && <SourceNote label="Live traffic" reason={stream.reason} />}
-      <TrafficView
-        events={events}
-        filters={filters}
-        onFilters={setFilters}
-        tracing={tracing}
-        onOpenTrace={(traceId) => router.push(systemTracePath(traceId))}
-      />
-    </div>
+    </TrafficView>
   );
 }

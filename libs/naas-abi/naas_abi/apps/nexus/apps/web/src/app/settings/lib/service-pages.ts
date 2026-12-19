@@ -28,8 +28,6 @@ export const SECTION_PATHS: Record<ServicePageSection, string> = {
 export const SERVICE_PAGES: readonly ServicePage[] = [
   { service: 'discovery', section: 'system', slug: 'discovery', label: 'Discovery' },
   { service: 'bus', section: 'system', slug: 'bus', label: 'Bus' },
-  { service: 'event', section: 'activity', slug: 'event-store', label: 'Event store' },
-  { service: 'activity_log', section: 'activity', slug: 'log', label: 'Activity log' },
   { service: 'model_registry', section: 'resources', slug: 'models', label: 'Models' },
   { service: 'secret', section: 'resources', slug: 'secrets', label: 'Secrets' },
   { service: 'email', section: 'resources', slug: 'email', label: 'Email' },
@@ -49,6 +47,17 @@ export const SERVICE_PAGES: readonly ServicePage[] = [
   { service: 'cache', section: 'data', slug: 'cache', label: 'Cache' },
 ];
 
+/**
+ * Services read by a page of their own rather than the generic browser: the event log is the
+ * Activity page's (#1871), its Types listing what the Event store browsed; the activity log is
+ * the Requests page's (#1873), what the Activity log page browsed. They never open under Data
+ * by name.
+ */
+export const SERVICE_HOMES: Readonly<Record<string, string>> = {
+  event: `${SECTION_PATHS.activity}?view=types`,
+  activity_log: `${SECTION_PATHS.activity}/requests`,
+};
+
 export function servicePagesIn(section: ServicePageSection): ServicePage[] {
   return SERVICE_PAGES.filter((page) => page.section === section);
 }
@@ -58,6 +67,7 @@ export function servicePagesIn(section: ServicePageSection): ServicePage[] {
  * know yet) opens under Data by its API name, so its data stays reachable.
  */
 export function servicePagePath(service: string): string {
+  if (Object.hasOwn(SERVICE_HOMES, service)) return SERVICE_HOMES[service];
   const page = SERVICE_PAGES.find((p) => p.service === service);
   return page
     ? `${SECTION_PATHS[page.section]}/${page.slug}`
@@ -72,6 +82,7 @@ export function serviceForPage(section: ServicePageSection, slug: string): strin
   const name = safeDecode(slug);
   const page = SERVICE_PAGES.find((p) => p.section === section && p.slug === name);
   if (page) return page.service;
-  const known = SERVICE_PAGES.some((p) => p.slug === name || p.service === name);
+  const known =
+    Object.hasOwn(SERVICE_HOMES, name) || SERVICE_PAGES.some((p) => p.slug === name || p.service === name);
   return section === 'data' && name && !known ? name : null;
 }

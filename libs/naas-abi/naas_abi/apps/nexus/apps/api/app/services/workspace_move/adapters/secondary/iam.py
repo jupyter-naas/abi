@@ -93,6 +93,7 @@ class WorkspaceMoveAccessIam(MoveAccessPort):
         if known is None:
             return None
         record = await self.defaults.record_of(org_container(organization_id))
+        # "<O2> access": a moved workspace goes under it.
         return getattr(record, "access_policy_id", None) or None
 
     async def access_change(

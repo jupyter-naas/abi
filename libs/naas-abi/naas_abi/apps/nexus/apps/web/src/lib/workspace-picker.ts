@@ -112,6 +112,41 @@ export function groupByOrganization<T extends NamedWorkspace>(
     );
 }
 
+/** The key a folded organization is remembered by, for the workspaces in none ("Personal"). */
+export const PERSONAL_ORGANIZATION_KEY = 'personal';
+
+/** The key an organization's fold is remembered by: its id, or ``PERSONAL_ORGANIZATION_KEY``. */
+export function organizationKey(section: Pick<OrganizationSection<unknown>, 'organizationId'>): string {
+  return section.organizationId ?? PERSONAL_ORGANIZATION_KEY;
+}
+
+export interface OrganizationView<T> {
+  /** Whether its workspaces show (the heading's ``aria-expanded``). */
+  open: boolean;
+  /** The groups it shows. */
+  groups: WorkspaceGroup<T>[];
+}
+
+/**
+ * What an organization shows in the list. Open unless folded (``organizationKey`` in
+ * ``collapsedOrganizations``), new organizations too; a search opens every organization
+ * it finds workspaces in. A folded organization shows none of its workspaces but the
+ * current one, alone (an "Others" group, which lists without a subheading).
+ */
+export function organizationView<T extends NamedWorkspace>(
+  section: OrganizationSection<T>,
+  collapsedOrganizations: readonly string[],
+  { searching, currentWorkspaceId }: { searching: boolean; currentWorkspaceId: string | null },
+): OrganizationView<T> {
+  if (searching || !collapsedOrganizations.includes(organizationKey(section))) {
+    return { open: true, groups: section.groups };
+  }
+  const current = section.groups
+    .flatMap((group) => group.workspaces)
+    .find((workspace) => workspace.id === currentWorkspaceId);
+  return { open: false, groups: current ? [{ group: OTHERS_GROUP, workspaces: [current] }] : [] };
+}
+
 export function pushRecentWorkspaceId(
   recentIds: readonly string[],
   previousId: string | null,

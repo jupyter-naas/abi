@@ -24,6 +24,7 @@ import { EnableBulkBar, EnabledCell, ModuleItemsStatus } from '@/components/sett
 import { moduleItemKey } from '@/components/settings/module-items-model';
 import { policyOfSearch } from '@/components/settings/settings-policy';
 import { useModuleItems } from '@/components/settings/use-module-items';
+import { WorkspacePolicyPicker } from '@/components/settings/settings-policy-picker';
 import type { OfferKind } from '@/lib/access-model/workspace-offer';
 import {
   APP_COLUMNS,
@@ -72,7 +73,7 @@ function AppLogo({ app }: { app: AppItem }) {
 /**
  * Settings › Apps, laid out as Settings › Users: a search, columns that sort and filter (the
  * category from its column), 20 rows a page, an export of the rows shown. Every app the
- * workspace's modules bring is listed, enabled or not by the policy picked in the Settings column
+ * workspace's modules bring is listed, enabled or not by the policy picked atop the page
  * (`?policy=`): a table of switches, each change saved at once and said, the apps selected
  * enabled or disabled together.
  */
@@ -136,6 +137,8 @@ export default function AppsSettingsPage() {
         description={WORKSPACE_PAGE_DESCRIPTIONS['/settings/apps']}
         actions={<UsersExportMenu onExport={exportShown} disabled={shown.length === 0} />}
       />
+      {/* The policy the page sets, under its words, as on every page of Features and Access. */}
+      {workspaceId && <WorkspacePolicyPicker workspaceId={workspaceId} row />}
 
       <ModuleItemsStatus state={catalog} />
 

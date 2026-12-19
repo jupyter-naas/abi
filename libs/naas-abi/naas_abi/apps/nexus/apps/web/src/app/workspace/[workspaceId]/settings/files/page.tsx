@@ -1,11 +1,12 @@
 'use client';
 
 /** Settings › Files: every kind of files the people of the workspace open (``WorkspaceFiles``), on
- *  "<W> access" or the policy picked in the Settings column (`?policy=`). */
+ *  "<W> access" or the policy picked atop the page (`?policy=`). */
 import { Suspense } from 'react';
 import { useParams, useSearchParams } from 'next/navigation';
 import { WORKSPACE_PAGE_DESCRIPTIONS } from '@/components/settings/settings-page-descriptions';
 import { policyOfSearch } from '@/components/settings/settings-policy';
+import { WorkspacePolicyPicker } from '@/components/settings/settings-policy-picker';
 import { Loading } from '@/components/ui/spinner';
 import { WorkspaceFiles } from './workspace-files';
 import '../general/general.css';
@@ -20,6 +21,7 @@ function Files() {
         key={`${workspaceId}:${policy ?? ''}`}
         workspaceId={workspaceId}
         policyId={policy}
+        pickerPrefix={<WorkspacePolicyPicker workspaceId={workspaceId} />}
         description={WORKSPACE_PAGE_DESCRIPTIONS['/settings/files']}
       />
     </div>

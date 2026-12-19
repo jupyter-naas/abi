@@ -2,6 +2,86 @@
 
 <!-- version list -->
 
+## v6.1.1 (2026-12-16)
+
+### Performance Improvements
+
+- **people**: No request waits for the curation graph
+  ([`6f09e79`](https://github.com/jupyter-naas/abi/commit/6f09e79ea3d924c3217f9e19cac3d237d1d86046))
+
+- **people**: Search a directory in memory through a word index
+  ([`e319efe`](https://github.com/jupyter-naas/abi/commit/e319efec0e49579d778be0ee28af3cf90b8fcac5))
+
+
+## v6.1.0 (2026-12-16)
+
+### Bug Fixes
+
+- **people**: A chosen source name finds the person kept, and only them
+  ([`3c41ddc`](https://github.com/jupyter-naas/abi/commit/3c41ddce41fb186a1c48510b7601ea5780962861))
+
+### Features
+
+- **people**: Keep LinkedIn names apart from edited labels, merge duplicates
+  ([`62d9fdc`](https://github.com/jupyter-naas/abi/commit/62d9fdc6b0c3bc1f22f9d7b5d6cabfead330a3a1))
+
+
+## v6.0.0 (2026-12-16)
+
+### Documentation
+
+- **core, sdk, marketplace**: Remove the engine invocation routes from the text
+  ([`b022054`](https://github.com/jupyter-naas/abi/commit/b0220540ee2af3d9e50f1ed54e8d54f5b1d2eb57))
+
+### Features
+
+- **core, nexus**: Remove the engine invocation routes and ABI_API_KEY
+  ([`c742e75`](https://github.com/jupyter-naas/abi/commit/c742e75321dff7da03c594da489cc8da6d19723f))
+
+- **nexus, marketplace**: Stop reading and accepting ABI_API_KEY
+  ([`df3e2e8`](https://github.com/jupyter-naas/abi/commit/df3e2e860535bff1f2f8176570e71055903c1d99))
+
+### Breaking Changes
+
+- **core, nexus**: The engine routes /agents, /pipelines, /workflows and /tools are removed (404),
+  and the engine ignores ABI_API_KEY (one warning at start). Replacements: for /agents, Nexus
+  /api/v1/chat/completions with a personal key abi_pk_ (module:UseAgent in a workspace); for
+  /workflows and /pipelines, Nexus /api/workflows (platform admins) or
+  /api/workspaces/{id}/workflows (module:RunWorkflow, module:RunPipeline) with a personal key,
+  through the workflow.<slug> / pipeline.<slug> bridge (NATS mode only); for /tools, none until the
+  rework (follow-up proposal 259). Guarded module routes and /app-html/ accept only a registered
+  validator (an abi_gk_ link and its cookie on /app-html/); the old key gets 401. /openapi.json is
+  not mounted when the docs are off. Code that imports naas_abi_core.apps.api.abi_api_key_auth,
+  oauth2_scheme, api_key_scheme or is_token_valid must change: app_html_auth has routed_path,
+  extract_app_html_token, require_app_html_token, AppHtmlAuthMiddleware and
+  register_app_html_token_validator.
+
+
+## v5.2.0 (2026-12-09)
+
+### Bug Fixes
+
+- **people**: Guard chosen names, drops and renames against other graphs' datasets
+  ([#1940](https://github.com/jupyter-naas/abi/pull/1940),
+  [`6954d99`](https://github.com/jupyter-naas/abi/commit/6954d994142a32a9b697659e49566529e063f44c))
+
+- **people**: Keep the registry's rows, re-run a failed switch, lower-case registry
+  ([#1940](https://github.com/jupyter-naas/abi/pull/1940),
+  [`2a3db9a`](https://github.com/jupyter-naas/abi/commit/2a3db9ad4bba3742cc8e5e3b7a5e615aa7eedb7f))
+
+### Features
+
+- **people**: Dataset names chosen by the instance, with a description
+  ([#1940](https://github.com/jupyter-naas/abi/pull/1940),
+  [`e650d75`](https://github.com/jupyter-naas/abi/commit/e650d759a6a568154ca7e8df44d740715fbe5b2e))
+
+### Testing
+
+- **people**: Neutral names in the registry resolver tests
+  ([#1940](https://github.com/jupyter-naas/abi/pull/1940),
+  [`e31e06a`](https://github.com/jupyter-naas/abi/commit/e31e06a9bf38680ad320969dbc98e350fa5b314f))
+
+
 ## v5.1.1 (2026-12-09)
 
 ### Bug Fixes

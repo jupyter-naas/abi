@@ -56,6 +56,18 @@ nats:
   # reachable on the Compose network and on 127.0.0.1 only.
   monitoring_url: "http://nats-monitor:8222"
 
+# Q: Where do the traces of a request go?
+# A: To the `jaeger` service of docker-compose.yml (OpenTelemetry over OTLP/HTTP).
+#    The engine and the Nexus API send their spans there; Jaeger keeps them on
+#    disk (jaeger_data volume) for 7 days. The Nexus System app (Traces tab)
+#    reads them through the API at query_url.
+telemetry:
+  enabled: true
+  otlp_endpoint: "http://jaeger:4318"
+  query_url: "http://jaeger:16686"
+  # The Jaeger UI, a secondary link: published on this machine only.
+  ui_url: "http://localhost:16686"
+
 # 2. MODULES: what the system does
 # Q: Which modules do you want to load at startup?
 # A: Set enabled: true to turn one on, false to turn it off without deleting its config.
@@ -72,8 +84,10 @@ modules:
         database_url: "postgresql+asyncpg://{{ secret.POSTGRES_USER }}:{{ secret.POSTGRES_PASSWORD }}@postgres:5432/nexus"
 
         # Q: What URL namespace should the knowledge graph use?
-        # A: Every entity and relationship in the graph is prefixed with this URI.
-        ontology_base_uri: "http://ontology.naas.ai/"
+        # A: New graphs and ontologies are named under it. Leave it unset to derive it
+        #    from tenant.domain (https://ontology.<domain>/); with neither it is
+        #    "http://ontology.naas.ai/". A value here wins over the domain.
+        # ontology_base_uri: "https://ontology.example.org/"
 
         # Q: Which features are on, and who gets access to each?
         # A: List the features this deployment has. No role brings one: a policy
@@ -104,6 +118,9 @@ modules:
         # Q: What name, colors, and logo should the UI show?
         # A: Set the brand identity here -- workspaces can override these defaults.
         tenant:
+          # The platform's domain (a host name), shown in Platform Settings > General;
+          # it gives the ontology namespace https://ontology.<domain>/.
+          # domain: "example.org"
           tab_title: "ABI AI Platform | Naas.ai"
           favicon_url: "https://raw.githubusercontent.com/jupyter-naas/awesome-notebooks/refs/heads/master/.github/assets/logos/Naas.png"
           logo_url: "https://raw.githubusercontent.com/jupyter-naas/awesome-notebooks/refs/heads/master/.github/assets/logos/Naas.png"
@@ -366,4 +383,3 @@ deploy:
   env:
     NAAS_API_KEY: "{{ secret.NAAS_API_KEY }}"
     OPENAI_API_KEY: "{{ secret.OPENAI_API_KEY }}"
-    ABI_API_KEY: "{{ secret.ABI_API_KEY }}"

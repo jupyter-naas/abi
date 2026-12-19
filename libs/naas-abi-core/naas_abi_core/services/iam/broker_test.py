@@ -85,6 +85,17 @@ def test_invoking_agents_reaches_their_subjects_in_the_project():
     assert "abi.mod.acme.*.*.app.*.http" not in permissions.publish
 
 
+def test_reading_module_maps_reaches_their_maps_subject_only():
+    permissions = derive(allow(["discovery:GetModuleMaps"]))
+    assert "abi.mod.acme.*.*.maps.manifests" in permissions.publish
+    assert "abi.mod.acme.*.*.app.*.http" not in permissions.publish
+    assert "abi.mod.acme.*.*.maps.manifests" in derive(allow(["discovery:*"])).publish
+    assert (
+        "abi.mod.acme.*.*.maps.manifests"
+        not in derive(allow(["discovery:OpenApp"])).publish
+    )
+
+
 def test_another_account_reaches_the_projects_its_resources_name():
     permissions = derive(
         allow(["discovery:InvokeAgent"], ["abi:discovery:agent/beta/research/*"]),

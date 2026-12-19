@@ -8,8 +8,8 @@ HTTP entry point.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from collections.abc import AsyncIterator, Mapping
+from dataclasses import dataclass, field
 from typing import Protocol
 
 ROUTE_PREFIX = "/app-html/remote"
@@ -92,6 +92,10 @@ class AppRequest:
     workspace_id: str = ""
     # The workspace's container name: the container the app's calls are made in.
     container: str = ""
+    # What the user may do in the workspace with the drives outside it, Nexus's
+    # decision (``files/drive_access.py``): ``{"platform_files": mode, "org_files":
+    # mode}``, each ``off``, ``read`` or ``write``; empty without a user or a workspace.
+    drives: Mapping[str, str] = field(default_factory=dict)
     # A large body, read as the module pulls it (after ``body``).
     body_stream: AsyncIterator[bytes] | None = None
     max_body_bytes: int = 0

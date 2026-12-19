@@ -11,7 +11,8 @@ import { ModuleLink } from '@/components/settings/module-link';
 import { SettingsPageHeader, SettingsTableToolbar } from '@/components/settings/settings-ui';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Loading } from '@/components/ui/spinner';
-import { Notice } from '@/components/ui/notice';
+import { LoadError, Notice } from '@/components/ui/notice';
+import { countBadge, listStatus } from '@/lib/list-status';
 import {
   SettingsTableClear,
   SettingsTableHead,
@@ -26,6 +27,7 @@ import { EnableBulkBar, EnabledCell, ModuleItemsStatus } from '@/components/sett
 import { moduleItemKey } from '@/components/settings/module-items-model';
 import { policyOfSearch } from '@/components/settings/settings-policy';
 import { useModuleItems } from '@/components/settings/use-module-items';
+import { WorkspacePolicyPicker } from '@/components/settings/settings-policy-picker';
 import type { OfferKind } from '@/lib/access-model/workspace-offer';
 import {
   WORKFLOW_COLUMNS,
@@ -47,7 +49,7 @@ const WORKFLOW_KINDS: OfferKind[] = ['workflows', 'pipelines', 'jobs'];
 /**
  * Workspace settings › Workflows: the workflows and pipelines of the workspace's modules, laid out
  * as Settings › Users (a search, columns that sort and filter, pages, an export). Every one the
- * modules bring is listed, enabled or not by the policy picked in the Settings column
+ * modules bring is listed, enabled or not by the policy picked atop the page
  * (`?policy=`): a table of switches, each change saved at once and said, the rows selected
  * enabled or disabled together.
  */
@@ -63,7 +65,7 @@ export default function WorkflowsSettingsPage() {
     try {
       setItems(await fetchWorkflowSettings(workspaceId));
     } catch (err) {
-      setItems([]);
+      // What was read stays (a read again after a save); a first read that failed is said, not empty.
       setError(err instanceof Error ? err.message : 'Could not load the workflows.');
     }
   }, [workspaceId]);
@@ -91,6 +93,12 @@ export default function WorkflowsSettingsPage() {
     [every, modules, catalog.offer],
   );
   const hidden = every.length - all.length;
+  // Until the offer is read, the modules it offers are not known: no partial count (#2064).
+  const status = listStatus({
+    loading: (items === null && !error) || !catalog.ready,
+    error: items === null ? error : null,
+    count: all.length,
+  });
   const table = useSettingsTable({
     rows: all,
     columns: WORKFLOW_COLUMNS,
@@ -123,12 +131,14 @@ export default function WorkflowsSettingsPage() {
       <SettingsPageHeader
         title="Orchestrations"
         // One total: jobs, workflows and pipelines alike, of the modules offered.
-        badge={items ? `${all.length} orchestration${all.length === 1 ? '' : 's'}` : undefined}
+        badge={countBadge(status, all.length, 'orchestration')}
         description={WORKSPACE_PAGE_DESCRIPTIONS['/settings/orchestrations']}
         actions={<UsersExportMenu onExport={exportShown} disabled={shown.length === 0} />}
       />
+      {/* The policy the page sets, under its words, as on every page of Features and Access. */}
+      {workspaceId && <WorkspacePolicyPicker workspaceId={workspaceId} row />}
 
-      {error && <Notice tone="error">{error}</Notice>}
+      {error && items !== null && <Notice tone="error">{error}</Notice>}
       <ModuleItemsStatus state={catalog} />
       {hidden > 0 && (
         <p className="text-xs text-muted-foreground" data-hidden-modules={hidden}>
@@ -141,9 +151,11 @@ export default function WorkflowsSettingsPage() {
       )}
 
       {/* Until the offer is read, the modules it offers are not known: nothing to filter by. */}
-      {items === null || !catalog.ready ? (
+      {status === 'error' ? (
+        <LoadError onRetry={() => void load()}>{error}</LoadError>
+      ) : status === 'loading' ? (
         <Loading label="Loading orchestrations…" />
-      ) : all.length === 0 ? (
+      ) : status === 'empty' ? (
         <EmptyState framed
           icon={<Workflow size={40} className="opacity-40" />}
           title="No orchestrations in this workspace"

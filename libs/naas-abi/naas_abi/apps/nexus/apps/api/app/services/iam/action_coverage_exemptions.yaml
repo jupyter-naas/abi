@@ -1,0 +1,143 @@
+# The coverage gate's exemptions (#1867): the one reviewed list of what may stay
+# uncovered, each with its reason. Decision: docs/adr/20261209_activity_permissions_bridge.md, S5.
+#
+# The gate (action_coverage_test.py, beside this file) fails when:
+# - a write or admin action names no domain event type in its ActionSpec.events
+#   (abi:ActionPerformed / abi:ActionDenied do not count) and is not listed under
+#   actions;
+# - an abi:LogProcess class, or an event type published from code only, declares
+#   no abi:realizesAction and is not listed under events;
+# - an entry here is stale (unknown, a read or list action, covered or linked now)
+#   or gives no reason.
+#
+# Format: actions by service, `<Action>: <reason>`; event types by abi: or nexus:
+# name (or full IRI), `<type>: <reason>`. Keep both sorted.
+#
+# Every reason is a lasting exemption, reviewed with the entry.
+# Report: python -m naas_abi.apps.nexus.apps.api.app.services.iam.action_coverage
+
+actions:
+  activity_log:
+    Record: "the event log's own write: recording it would log itself without end (ADR decision 6)"
+    Shutdown: "service lifecycle: the engine starts or stops the service, no domain change"
+  cache:
+    Describe: "flagged: a read levelled admin, it changes nothing (no event to record; ActionPerformed records its runs)"
+  coding_environment:
+    EnsureUser: "idempotent provisioning: makes sure the person's account exists on the coding host before Provision, whose WorkspaceProvisioned records the change"
+    ListAllEnvironments: "flagged: a read levelled admin, it changes nothing (no event to record; ActionPerformed records its runs)"
+  dataset:
+    QueryUnchecked: "the engine's own catalog maintenance SQL (DESCRIBE, ALTER, CALL ducklake_*), which builtin.api denies: no dataset's rows change through it (ActionPerformed records its runs)"
+  discovery:
+    Renew: "a lease heartbeat, every few seconds per module instance: ModuleRegistered and ModuleUnregistered record the membership"
+  event:
+    Append: "the event log's own write: recording it would log itself without end (ADR decision 6)"
+    SetCursor: "the event log's own bookkeeping: a consumer's read position, not a change to what is recorded"
+  iam:
+    ClaimPendingGrants: "bookkeeping at sign-in: the grants an invitation recorded (audited as AttachPolicy) move to the user who signed in"
+    DeletePlacement: "bookkeeping: where a created resource is placed, written by the guards with each create or delete"
+    DeleteScope: "deprecated (catalog 8): authorizes nothing but the reading of the legacy sets"
+    ExchangeToken: "per request: a token exchanged for a short-lived one, no stored change (ActionPerformed records its runs)"
+    PutPlacement: "bookkeeping: where a created resource is placed, written by the guards with each create or delete"
+    PutScope: "deprecated (catalog 8): authorizes nothing but the reading of the legacy sets"
+    RegisterCatalog: "boot registration: the engine registers each service's and module's catalog at start, a same version replaced"
+    RewriteNames: "a one-time migration of the stored names to container paths, run by the engine at start"
+  identity:
+    DeleteProvisionedUser: "called as api inside an audited AccountChange (Nexus records delete_user before and after)"
+    ProvisionUser: "called as api inside an audited AccountChange (Nexus records invite_user before and after)"
+    UpdateProvisionedUser: "called as api inside an audited AccountChange (Nexus records rename_user, suspend_user, resume_user before and after)"
+  nexus:
+    ApplyProjectTemplate: "content authoring: what a member writes in the workspace (its record is the content itself); the generic ActionPerformed records each run"
+    Broadcast: "ephemeral: a cache refreshed, presence broadcast, or a project runtime started or evaluated, no stored change; the generic ActionPerformed records each run"
+    CreateAppProject: "content authoring: what a member writes in the workspace (its record is the content itself); the generic ActionPerformed records each run"
+    CreateConversation: "content authoring: what a member writes in the workspace (its record is the content itself); the generic ActionPerformed records each run"
+    CreateDatasetTable: "content authoring: what a member writes in the workspace (its record is the content itself); the generic ActionPerformed records each run"
+    CreateOntologyEntity: "content authoring: what a member writes in the workspace (its record is the content itself); the generic ActionPerformed records each run"
+    CreateProject: "content authoring: what a member writes in the workspace (its record is the content itself); the generic ActionPerformed records each run"
+    CreateSkill: "content authoring: what a member writes in the workspace (its record is the content itself); the generic ActionPerformed records each run"
+    CreateView: "content authoring: what a member writes in the workspace (its record is the content itself); the generic ActionPerformed records each run"
+    DeleteAppProject: "content authoring: what a member writes in the workspace (its record is the content itself); the generic ActionPerformed records each run"
+    DeleteBasemap: "content authoring: what a member writes in the workspace (its record is the content itself); the generic ActionPerformed records each run"
+    DeleteConversation: "content authoring: what a member writes in the workspace (its record is the content itself); the generic ActionPerformed records each run"
+    DeleteFeedLayer: "content authoring: what a member writes in the workspace (its record is the content itself); the generic ActionPerformed records each run"
+    DeleteLayout: "content authoring: what a member writes in the workspace (its record is the content itself); the generic ActionPerformed records each run"
+    DeleteOntologyEntity: "content authoring: what a member writes in the workspace (its record is the content itself); the generic ActionPerformed records each run"
+    DeleteOrganization: "deprecated: authorizes nothing, so it never runs"
+    DeleteSkill: "content authoring: what a member writes in the workspace (its record is the content itself); the generic ActionPerformed records each run"
+    DeleteSystemFile: "deprecated: authorizes nothing, so it never runs"
+    DeleteTopic: "content authoring: what a member writes in the workspace (its record is the content itself); the generic ActionPerformed records each run"
+    DeleteView: "content authoring: what a member writes in the workspace (its record is the content itself); the generic ActionPerformed records each run"
+    DropDatasetTable: "content authoring: what a member writes in the workspace (its record is the content itself); the generic ActionPerformed records each run"
+    EditProject: "content authoring: what a member writes in the workspace (its record is the content itself); the generic ActionPerformed records each run"
+    EnsureProjectRuntime: "ephemeral: a cache refreshed, presence broadcast, or a project runtime started or evaluated, no stored change; the generic ActionPerformed records each run"
+    EvaluateProject: "ephemeral: a cache refreshed, presence broadcast, or a project runtime started or evaluated, no stored change; the generic ActionPerformed records each run"
+    GetBilling: "flagged: a read levelled admin, it changes nothing (no event to record; ActionPerformed records its runs)"
+    GetMapsAccess: "flagged: a read levelled admin, it changes nothing (no event to record; ActionPerformed records its runs)"
+    GetResourceAccess: "flagged: a read levelled admin, it changes nothing (no event to record; ActionPerformed records its runs)"
+    GetRoleFeatures: "flagged: a read levelled admin, it changes nothing (no event to record; ActionPerformed records its runs)"
+    GetSystemFile: "deprecated: authorizes nothing, so it never runs"
+    GetWorkspaceConfiguration: "flagged: a read levelled admin, it changes nothing (no event to record; ActionPerformed records its runs)"
+    ImportOntology: "content authoring: what a member writes in the workspace (its record is the content itself); the generic ActionPerformed records each run"
+    IngestConversationFile: "high volume: chat traffic (each message, model call, file read into a conversation or skill marked used); the generic ActionPerformed records each run"
+    InstallApp: "deprecated: authorizes nothing, so it never runs"
+    ListModuleScopes: "flagged: a read levelled admin, it changes nothing (no event to record; ActionPerformed records its runs)"
+    ListOrganizationCatalog: "flagged: a read levelled admin, it changes nothing (no event to record; ActionPerformed records its runs)"
+    ListOrganizationDomains: "flagged: a read levelled admin, it changes nothing (no event to record; ActionPerformed records its runs)"
+    ListOrganizationMembers: "flagged: a read levelled admin, it changes nothing (no event to record; ActionPerformed records its runs)"
+    ListSystemFiles: "deprecated: authorizes nothing, so it never runs"
+    ListWorkflowSettings: "flagged: a read levelled admin, it changes nothing (no event to record; ActionPerformed records its runs)"
+    ManageTasks: "content authoring: what a member writes in the workspace (its record is the content itself); the generic ActionPerformed records each run"
+    MarkSkillUsed: "high volume: chat traffic (each message, model call, file read into a conversation or skill marked used); the generic ActionPerformed records each run"
+    PreviewLayout: "flagged: a read levelled admin, it changes nothing (no event to record; ActionPerformed records its runs)"
+    PreviewTopic: "flagged: a read levelled admin, it changes nothing (no event to record; ActionPerformed records its runs)"
+    PutSystemFile: "deprecated: authorizes nothing, so it never runs"
+    ReadOrganizationAnalytics: "flagged: a read levelled admin, it changes nothing (no event to record; ActionPerformed records its runs)"
+    ReadWorkspaceAnalytics: "flagged: a read levelled admin, it changes nothing (no event to record; ActionPerformed records its runs)"
+    RefreshGraphCache: "ephemeral: a cache refreshed, presence broadcast, or a project runtime started or evaluated, no stored change; the generic ActionPerformed records each run"
+    RefreshOntologyCache: "ephemeral: a cache refreshed, presence broadcast, or a project runtime started or evaluated, no stored change; the generic ActionPerformed records each run"
+    RefreshTopics: "ephemeral: a cache refreshed, presence broadcast, or a project runtime started or evaluated, no stored change; the generic ActionPerformed records each run"
+    SaveProject: "content authoring: what a member writes in the workspace (its record is the content itself); the generic ActionPerformed records each run"
+    SendMessage: "high volume: chat traffic (each message, model call, file read into a conversation or skill marked used); the generic ActionPerformed records each run"
+    SetBasemapVisibility: "content authoring: what a member writes in the workspace (its record is the content itself); the generic ActionPerformed records each run"
+    SetLayoutVisibility: "content authoring: what a member writes in the workspace (its record is the content itself); the generic ActionPerformed records each run"
+    SetSearchScope: "gone: its route answers 410; the search sources are the workspace's offer (iam:UpdatePolicy, recorded as iam/PolicyChange)"
+    SetVectorCollectionModel: "the collection's embedding model, a property the vector store records with the collection (vector_store:CreateCollection names no event for it); the generic ActionPerformed records each run"
+    SyncAgents: "content authoring: what a member writes in the workspace (its record is the content itself); the generic ActionPerformed records each run"
+    UninstallApp: "deprecated: authorizes nothing, so it never runs"
+    UpdateApp: "deprecated: authorizes nothing, so it never runs"
+    UpdateAppProject: "content authoring: what a member writes in the workspace (its record is the content itself); the generic ActionPerformed records each run"
+    UpdateBasemap: "content authoring: what a member writes in the workspace (its record is the content itself); the generic ActionPerformed records each run"
+    UpdateBilling: "not implemented: its routes answer 501 and change nothing; billing gets its AdminChange type when it is built"
+    UpdateConversation: "content authoring: what a member writes in the workspace (its record is the content itself); the generic ActionPerformed records each run"
+    UpdateFeedLayer: "content authoring: what a member writes in the workspace (its record is the content itself); the generic ActionPerformed records each run"
+    UpdateIcons: "content authoring: what a member writes in the workspace (its record is the content itself); the generic ActionPerformed records each run"
+    UpdateLayout: "content authoring: what a member writes in the workspace (its record is the content itself); the generic ActionPerformed records each run"
+    UpdateProject: "content authoring: what a member writes in the workspace (its record is the content itself); the generic ActionPerformed records each run"
+    UpdateRoleFeatures: "deprecated: authorizes nothing, so it never runs"
+    UpdateSkill: "content authoring: what a member writes in the workspace (its record is the content itself); the generic ActionPerformed records each run"
+    UpdateTasks: "content authoring: what a member writes in the workspace (its record is the content itself); the generic ActionPerformed records each run"
+    UpdateTopic: "content authoring: what a member writes in the workspace (its record is the content itself); the generic ActionPerformed records each run"
+    UpdateView: "content authoring: what a member writes in the workspace (its record is the content itself); the generic ActionPerformed records each run"
+    UpdateWorkflow: "deprecated: authorizes nothing, so it never runs"
+    UseModel: "high volume: chat traffic (each message, model call, file read into a conversation or skill marked used); the generic ActionPerformed records each run"
+    WriteAnalytics: "deprecated: authorizes nothing, so it never runs"
+    WriteCode: "content authoring: what a member writes in the workspace (its record is the content itself); the generic ActionPerformed records each run"
+    WriteDatasetTable: "content authoring: what a member writes in the workspace (its record is the content itself); the generic ActionPerformed records each run"
+  source_control:
+    EnsureUser: "idempotent provisioning: makes sure the person's account exists on the git host before the change it serves (RepoChange, FilesCommitted...)"
+  triple_store:
+    HandleViewEvent: "the engine's view-maintenance hook: it applies to a materialized view an event whose change was already recorded"
+  vector_store:
+    Close: "service lifecycle: the engine starts or stops the service, no domain change"
+    Initialize: "service lifecycle: the engine starts or stops the service, no domain change"
+events:
+  abi:ActionDenied: "S3's generic record of a refusal: it names the refused action as data (abi:actionClass), and realizes none"
+  abi:ActionPerformed: "S3's generic record of enforcement: it names its action as data (abi:actionClass), and realizes none"
+  abi:AdminChange: "S4's Other change: an audit_logs row of an earlier release whose operation no type names, copied once; realizes no action"
+  abi:bus/BusError: "the bus has no IAM catalog: an internal transport, not enforced"
+  abi:bus/BusMessageEnqueued: "the bus has no IAM catalog: an internal transport, not enforced"
+  abi:bus/BusMessagePublished: "the bus has no IAM catalog: an internal transport, not enforced"
+  abi:nexus/analytics/AnalyticsEventRecorded: "frontend usage telemetry: any signed-in user's tracker sends it, no IAM action authorizes it"
+  nexus:AddUserToWorkspace: "never published since the memberships moved to IAM (#1583): no code writes a workspace membership row; iam/GroupMembershipChange records the joins and leaves"
+  nexus:ChangeOrganizationMemberRole: "never published since the memberships moved to IAM (#1583): an organization profile row keeps the role its person held when it was made, no code changes it; iam/GroupMembershipChange records the joins and leaves"
+  nexus:ChangeWorkspaceMemberRole: "never published since the memberships moved to IAM (#1583): no code writes a workspace membership row; iam/GroupMembershipChange records the joins and leaves"
+  nexus:ConfigureOrganizationRoleFeatures: "never published: no row of Nexus holds the role features any more (IAM policies, recorded as iam/PolicyChange)"

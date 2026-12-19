@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
@@ -10,6 +10,7 @@ from naas_abi_core.services.activity_log.ActivityLogPort import (
     ActivityLogQuery,
     IActivityLogAdapter,
     IActivityLogDomain,
+    across_filters,
 )
 from naas_abi_core.services.activity_log.iam_catalog import CATALOG
 from naas_abi_core.services.iam.guard import ServiceGuard
@@ -135,6 +136,29 @@ class ActivityLogService(ServiceBase, IActivityLogDomain):
     ) -> Iterator[Iterator[ActivityEvent]]:
         self._guard.require("QueryStream", "actor", actor_id)
         with self.__adapter.query_stream(actor_id, query) as events:
+            yield events
+
+    @contextmanager
+    def query_across(
+        self,
+        query: ActivityLogQuery | None = None,
+        actors: Collection[str] | None = None,
+    ) -> Iterator[Iterator[ActivityEvent]]:
+        """The events of every actor (or of ``actors``) in one stream ordered
+        by time (``IActivityLogAdapter.query_across``). Wired with IAM, only
+        the actors the caller may ``QueryStream``: the others are left out,
+        as ``list_actors`` leaves out those it may not list."""
+        query = across_filters(query)
+        if self._guard.enforcing:
+            candidates = (
+                self.__adapter.list_actors() if actors is None else list(actors)
+            )
+            allowed = self._guard.filter(
+                "QueryStream", "actor", candidates, lambda actor: actor
+            )
+            if actors is not None or len(allowed) < len(candidates):
+                actors = allowed
+        with self.__adapter.query_across(query, actors) as events:
             yield events
 
     def list_actors(self) -> list[str]:

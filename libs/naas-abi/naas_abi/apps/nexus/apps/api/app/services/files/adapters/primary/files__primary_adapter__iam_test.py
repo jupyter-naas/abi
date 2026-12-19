@@ -56,7 +56,9 @@ def storage(tmp_path) -> ObjectStorageService:
     return storage
 
 
-def _client_factory(storage: ObjectStorageService, limits: ArchiveLimits | None = None):
+def _client_factory(
+    storage: ObjectStorageService, limits: ArchiveLimits | None = None, events=None
+):
     app = FastAPI()
     register_service_exception_handlers(app)
     app.include_router(files_api.router, prefix="/api/files")
@@ -72,6 +74,8 @@ def _client_factory(storage: ObjectStorageService, limits: ArchiveLimits | None 
     app.dependency_overrides[get_files_service] = lambda: FilesService(
         storage=storage, archive_limits=limits
     )
+    # The engine's event log (Recents): none unless a test gives one.
+    app.dependency_overrides[files_api._events_log] = lambda: events
 
     def as_(user_id: str) -> AsyncClient:
         user["id"] = user_id
@@ -322,6 +326,41 @@ async def test_a_role_without_the_files_feature_is_refused(storage) -> None:
             assert (await http.get("/api/files/readme.md", params=ws())).status_code == 200
 
 
+@pytest.mark.asyncio
+async def test_an_external_viewer_on_a_portal_reads_the_workspace_drive_alone(storage) -> None:
+    """#2047: through their portal group, an External viewer lists and reads Workspace
+    Files, writes nothing there, and reads no other drive."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import MEMBERSHIPS
+    from naas_abi.apps.nexus.apps.api.app.services.iam.portals import PORTALS
+    from naas_abi.apps.nexus.apps.api.app.services.iam.testing import widen_org
+    from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import Offer
+
+    offer = Offer.of(agents=[("naas_abi", "Aia")], features=["chat", "files", "apps"])
+    nexus = NexusIam(features_with_roles=False)
+    with nexus.installed():
+        org = nexus.grouped_org("org-1", "Acme")
+        with as_service_account("api"):
+            widen_org(nexus.iam, org, offer)
+        alpha = nexus.grouped_workspace("org-1", "ws-1", "Alpha", offer=offer)
+        nexus.grouped_workspace("org-1", "ws-2", "Beta", offer=offer)
+        for person in ("client", "wadmin"):
+            nexus.user(person)
+        await MEMBERSHIPS.grant("wadmin", "admin", alpha.container)
+        portal = await PORTALS.create("ws-1", name="Client", agent="naas_abi/Aia")
+        await PORTALS.add("ws-1", portal.group_id, "client", by=SimpleNamespace(id="wadmin"))
+        client = _client_factory(storage)
+        async with client("client") as http:
+            assert (await http.get("/api/files/", params=ws())).status_code == 200
+            read = await http.get("/api/files/readme.md", params=ws())
+            assert read.status_code == 200, read.text
+            assert read.json()["content"] == "# one"
+            body = {"path": "new.md", "content": "x", "workspace_id": "ws-1"}
+            assert (await http.post("/api/files/", json=body)).status_code == 403
+            other = await http.get("/api/files/secret.md", params={"workspace_id": "ws-2"})
+            assert other.status_code in (403, 404)
+    assert storage.get_object(WS1, "readme.md") == b"# one"
+
+
 # -- Organization Files ----------------------------------------------------------
 
 ORG1 = "naas_abi/organization-drive/org-1"
@@ -452,3 +491,84 @@ async def test_a_deny_at_the_organization_hides_a_folder(client, team, org_stora
 async def test_the_organization_drive_keeps_its_system_files_read_only(client, org_storage) -> None:
     async with client("owner") as http:
         assert (await http.post("/api/files/", json=org_body(".manifest.json"))).status_code == 403
+
+
+@pytest.fixture
+def event_log(tmp_path):
+    from naas_abi.apps.nexus.apps.api.app.services.files.recents_test import EventLog
+
+    return EventLog(str(tmp_path / "events.db"))
+
+
+@pytest.mark.asyncio
+async def test_recents_come_from_the_object_storage_log_newest_first(
+    team, storage, event_log
+) -> None:
+    event_log.put(WS1, "readme.md")
+    event_log.put(f"{WS1}/docs", "a.txt", size=3)
+    event_log.put(f"{WS1}/docs", ".nexus_folder")
+    event_log.put(WS2, "secret.md")
+    async with _client_factory(storage, events=event_log)("viewer") as http:
+        response = await http.get("/api/files/recents", params=ws())
+    assert response.status_code == 200
+    body = response.json()
+    assert [f["path"] for f in body["files"]] == [f"{WS1}/docs/a.txt", f"{WS1}/readme.md"]
+    assert body["files"][0]["size"] == 3 and body["files"][0]["type"] == "file"
+    assert body["files"][0]["content_type"] == "text/plain"
+    assert body["total"] == 2
+
+
+@pytest.mark.asyncio
+async def test_recents_are_twenty_at_most(team, storage, event_log) -> None:
+    for i in range(30):
+        event_log.put(WS1, f"f{i:02d}.txt")
+    async with _client_factory(storage, events=event_log)("member") as http:
+        assert len((await http.get("/api/files/recents", params=ws())).json()["files"]) == 20
+        few = await http.get("/api/files/recents", params=ws(limit="3"))
+        assert [f["name"] for f in few.json()["files"]] == ["f29.txt", "f28.txt", "f27.txt"]
+        assert (await http.get("/api/files/recents", params=ws(limit="21"))).status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_a_stranger_has_no_recents(team, storage, event_log) -> None:
+    event_log.put(WS1, "readme.md")
+    async with _client_factory(storage, events=event_log)("stranger") as http:
+        assert (await http.get("/api/files/recents", params=ws())).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_without_an_event_log_there_are_no_recents(client) -> None:
+    async with client("member") as http:
+        response = await http.get("/api/files/recents", params=ws())
+    assert response.status_code == 200 and response.json()["files"] == []
+
+
+@pytest.mark.asyncio
+async def test_recents_keep_out_the_folders_the_caller_may_not_list(
+    team, storage, event_log, monkeypatch
+) -> None:
+    """Each file is kept only when its folder may be listed: a policy that closes
+    ``docs`` keeps ``docs/a.txt`` out."""
+    event_log.put(WS1, "readme.md")
+    event_log.put(f"{WS1}/docs", "a.txt")
+    real_filter = files_api.authz.AUTHZ.filter
+    asked: list[str] = []
+
+    async def closed_docs(action, items, *, user=None, resource_of):
+        folders = list(items)
+        asked.extend(folders)
+        allowed = await real_filter(action, folders, user=user, resource_of=resource_of)
+        return [folder for folder in allowed if not folder.endswith("/docs")]
+
+    monkeypatch.setattr(files_api.authz.AUTHZ, "filter", closed_docs)
+    async with _client_factory(storage, events=event_log)("member") as http:
+        response = await http.get("/api/files/recents", params=ws())
+    assert [f["path"] for f in response.json()["files"]] == [f"{WS1}/readme.md"]
+    assert sorted(asked) == [WS1, f"{WS1}/docs"]
+
+
+@pytest.mark.asyncio
+async def test_a_file_named_recents_is_still_read_through_raw(client, storage) -> None:
+    storage.put_object(WS1, "recents", b"mine")
+    async with client("member") as http:
+        assert (await http.get("/api/files/raw/recents", params=ws())).content == b"mine"

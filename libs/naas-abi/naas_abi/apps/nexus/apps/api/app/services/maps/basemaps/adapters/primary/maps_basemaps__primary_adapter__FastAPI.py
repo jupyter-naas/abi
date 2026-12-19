@@ -1,9 +1,9 @@
 """HTTP routes for workspace Maps basemaps, mounted under ``/api/maps/basemaps``.
 
 Reading (list, preview) is for everybody who sees the workspace's maps;
-creating, editing, deleting, hiding and uploading previews is for its admins
-(the IAM actions of the ``basemap`` type say so) — the same model as
-``/api/maps/layouts``.
+creating, editing, deleting, hiding, uploading previews and choosing the
+workspace's default basemap is for its admins (the IAM actions of the
+``basemap`` type say so) — the same model as ``/api/maps/layouts``.
 """
 
 from __future__ import annotations
@@ -81,6 +81,11 @@ class VisibilityIn(BaseModel):
     hidden: bool
 
 
+class DefaultIn(BaseModel):
+    # None resets the workspace to the deployment default.
+    basemap_id: str | None
+
+
 def _http_error(exc: Exception) -> HTTPException:
     if isinstance(exc, HTTPException):
         return exc
@@ -116,7 +121,37 @@ async def list_basemaps(
     return {
         "basemaps": [basemap.to_dict() for basemap in listed.basemaps],
         "hidden": sorted(listed.hidden),
+        "default_basemap_id": listed.default_id,
+        "workspace_default_basemap_id": listed.workspace_default,
         "can_edit": can_edit,
+    }
+
+
+@router.post("/default", dependencies=[guard("SetBasemapVisibility", literal="-")])
+async def set_default_basemap(
+    body: DefaultIn,
+    request: Request,
+    workspace_id: str = Query(..., min_length=1),
+    current_user=Depends(get_current_user_required),
+    service: MapsBasemapService = Depends(get_maps_basemap_service),
+    defaults: WorkspaceMapsDefaults = Depends(maps_workspace_defaults),
+) -> dict[str, Any]:
+    """The workspace's default basemap (Settings → Maps): ``{"basemap_id": id}`` sets it,
+    ``{"basemap_id": null}`` resets it to the deployment default. A ``POST`` on the
+    collection: ``/{basemap_id}`` routes take any basemap id, ``default`` included."""
+    try:
+        await service.set_default(workspace_id, body.basemap_id, user_id=current_user.id)
+    except Exception as exc:
+        raise _http_error(exc) from exc
+    listed = await service.list(
+        workspace_id,
+        seeds=basemap_seeds(request),
+        revisions=basemap_seed_revisions(request),
+        enabled_custom=defaults.custom_basemaps,
+    )
+    return {
+        "default_basemap_id": listed.default_id,
+        "workspace_default_basemap_id": listed.workspace_default,
     }
 
 

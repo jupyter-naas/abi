@@ -79,6 +79,23 @@ def has_ontologies(document: Any) -> bool:
     )
 
 
+def has_every_file(document: Any) -> bool:
+    """Whether ``document`` allows every ontology file (``EVERY_FILE``): an organization's
+    access before it named some."""
+    return any(s.get("sid") == EVERY_FILE_SID for s in _statements(document))
+
+
+def with_every_file(document: Any, every: bool) -> dict[str, Any]:
+    """``document`` allowing every ontology file (``EVERY_FILE``), or not: an organization's
+    offer naming some files (its ``OfferOntologies``) has none. Nothing else changes."""
+    raw = document if isinstance(document, Mapping) else document.to_dict()
+    kept = [s for s in _statements(document) if s.get("sid") != EVERY_FILE_SID]
+    return {
+        "version": raw.get("version", POLICY_VERSION),
+        "statements": [*kept, *([dict(EVERY_FILE)] if every else [])],
+    }
+
+
 def with_ontologies(document: Any, container: str, refs: Iterable[str]) -> dict[str, Any]:
     """An organization's document with every file allowed; a workspace's with its
     refs as its ``OfferOntologies`` section. Nothing else changes."""

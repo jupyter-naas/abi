@@ -46,7 +46,7 @@ def _stand_in(tmp_path: Path, sleep: float = 0) -> tuple[str, Path]:
 
 
 def test_office_conversion_keeps_the_api_environment_out(tmp_path, monkeypatch) -> None:
-    monkeypatch.setenv("ABI_API_KEY", "a-secret-of-the-api")
+    monkeypatch.setenv("NEXUS_SECRETS_KEY", "a-secret-of-the-api")
     monkeypatch.setenv("OPENAI_API_KEY", "another-secret")
     soffice, record = _stand_in(tmp_path)
 

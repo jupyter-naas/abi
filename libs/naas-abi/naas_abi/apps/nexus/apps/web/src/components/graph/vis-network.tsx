@@ -873,6 +873,12 @@ interface VisNetworkProps {
   getNodeTitle?: (node: GraphNode) => HTMLElement | string | undefined;
   /** When false, the canvas is a static pin: no zoom, pan, drag, or navigation buttons. */
   interactive?: boolean;
+  /**
+   * A whole-graph view with its detail beside it: selecting a node never zooms
+   * on its neighbourhood, and the side panel opening or closing refits the
+   * whole graph to the canvas left. `focusRequestKey` still centres the node.
+   */
+  overview?: boolean;
 }
 
 /** Build a styled HTMLElement tooltip from an array of [key, value] row pairs. */
@@ -923,14 +929,15 @@ export function VisNetwork({
   fillContainer = false,
   getNodeTitle,
   interactive = true,
+  overview = false,
 }: VisNetworkProps) {
   const fixedLayout = suppliedFixedLayout || bfoZones || (nodeSpacing !== undefined && !layoutDirection && !physicsEnabled);
   const containerRef = useRef<HTMLDivElement>(null);
   const zoneLayoutRef = useRef<ZoneLayout | null>(null);
   const networkRef = useRef<Network | null>(null);
   const orthogonalRendererRef = useRef<ReturnType<typeof installOrthogonalEdges> | null>(null);
-  const resizeBehaviorRef = useRef({ preserveZoomOnResize, selectedNodeId, focusOnSelection });
-  resizeBehaviorRef.current = { preserveZoomOnResize, selectedNodeId, focusOnSelection };
+  const resizeBehaviorRef = useRef({ preserveZoomOnResize, selectedNodeId, focusOnSelection, overview });
+  resizeBehaviorRef.current = { preserveZoomOnResize, selectedNodeId, focusOnSelection, overview };
   const lastContainerSizeRef = useRef({ w: 0, h: 0 });
   const minimumAutoFitScaleRef = useRef(minimumAutoFitScale);
   minimumAutoFitScaleRef.current = minimumAutoFitScale;
@@ -956,8 +963,8 @@ export function VisNetwork({
 
   const focusSelectedNode = useCallback(() => {
     const net = networkRef.current;
-    const { focusOnSelection: shouldFocus, selectedNodeId: id } = resizeBehaviorRef.current;
-    if (!shouldFocus || !id || !net || !nodesDataRef.current.get(id)) return false;
+    const { focusOnSelection: shouldFocus, selectedNodeId: id, overview: whole } = resizeBehaviorRef.current;
+    if (whole || !shouldFocus || !id || !net || !nodesDataRef.current.get(id)) return false;
     net.focus(id, {
       scale: Math.max(net.getScale(), 1.35),
       offset: { x: 0, y: 0 }, locked: false,
@@ -1293,7 +1300,8 @@ export function VisNetwork({
     const isSelected = edge.properties?.selected === true;
     const dimmed = anyEdgeSelected && !isSelected;
     const color = dimmed ? 'rgba(148,163,184,0.25)' : baseColor;
-    const fontColor = dimmed ? 'rgba(100,116,139,0.35)' : (isHierarchical ? '#000000' : '#64748b');
+    const foreground = getComputedStyle(document.documentElement).getPropertyValue('--foreground-hex').trim() || '#18181b';
+    const fontColor = dimmed ? 'rgba(100,116,139,0.35)' : foreground;
     const labelText = grouping ? undefined : edgeLabelText(edge);
     const labelBackground = document.documentElement.classList.contains('dark')
       ? '#18181b'
@@ -1316,7 +1324,7 @@ export function VisNetwork({
       arrows: { to: { enabled: !grouping, scaleFactor: isSelected ? 1 : 0.8 } },
       font: labelText
         ? {
-            size: isSelected ? 10 : 9,
+            size: 11,
             color: fontColor,
             face: 'Inter, sans-serif',
             // Default 'horizontal' — align 'middle' hides labels on parallel/bidirectional edges (vis-network #2278).
@@ -1324,7 +1332,7 @@ export function VisNetwork({
             strokeWidth: 0,
           }
         : {
-            size: isSelected ? 10 : 9,
+            size: 11,
             color: fontColor,
             face: 'Inter, sans-serif',
             strokeWidth: 0,
@@ -1347,7 +1355,7 @@ export function VisNetwork({
     return bounds ? { left: bounds.x, top: bounds.y, right: bounds.x + bounds.width, bottom: bounds.y + bounds.height } : null;
   }, [zoneLayout]);
   const routingState = () => ({
-    edges: routedEdges, selected: selectedEdgeIds, direction: layoutDirection,
+    edges: routedEdges, selected: selectedEdgeIds, direction: layoutDirection, focus: selectedNodeId,
     sidesFor: zoneSides?.sidesFor, room: zoneLayout?.room, frame: zoneFrame,
   });
   const routingStateRef = useRef(routingState());
@@ -1400,7 +1408,9 @@ export function VisNetwork({
       hoverConnectedEdges: false,
       navigationButtons: interactive,
       keyboard: { enabled: interactive, bindToWindow: false },
-      zoomView: interactive,
+      // The wheel scrolls the page: the canvas pans by dragging and zooms with its controls
+      // (the navigation buttons zoom whatever zoomView says).
+      zoomView: false,
       dragView: interactive,
       dragNodes: interactive,
     },
@@ -1451,6 +1461,19 @@ export function VisNetwork({
       });
     });
 
+    // A click on + or − zooms one clear step, as React Flow's controls do; vis-network
+    // alone only zooms while the button is held, 2 % a frame.
+    const zoomStep = (factor: number) => () => {
+      const net = networkRef.current;
+      if (!net) return;
+      net.moveTo({ scale: Math.min(10, Math.max(0.02, net.getScale() * factor)), animation: { duration: 160, easingFunction: 'easeInOutQuad' } });
+    };
+    const zoomIn = zoomStep(1.25), zoomOut = zoomStep(0.8);
+    const zoomInButton = containerRef.current.querySelector('.vis-zoomIn');
+    const zoomOutButton = containerRef.current.querySelector('.vis-zoomOut');
+    zoomInButton?.addEventListener('click', zoomIn);
+    zoomOutButton?.addEventListener('click', zoomOut);
+
     // Observe the container and redraw inside requestAnimationFrame. Deferring
     // the resize work out of the ResizeObserver callback avoids the synchronous
     // "ResizeObserver loop completed with undelivered notifications" error.
@@ -1469,7 +1492,9 @@ export function VisNetwork({
         net.redraw();
         const { w: lw, h: lh } = lastContainerSizeRef.current;
         if (lw > 0 && lh > 0 && (Math.abs(w - lw) > 24 || Math.abs(h - lh) > 24)) {
-          if (viewport && !focusSelectedNode()) {
+          // An overview reframes the whole graph when the side panel opens or closes.
+          if (behavior.overview) fitToCanvas(280);
+          else if (viewport && !focusSelectedNode()) {
             const selectedPosition = behavior.selectedNodeId && nodesDataRef.current.get(behavior.selectedNodeId)
               ? net.getPositions([behavior.selectedNodeId])[behavior.selectedNodeId] : undefined;
             net.moveTo({ ...viewport, position: selectedPosition || viewport.position, animation: false });
@@ -1482,6 +1507,8 @@ export function VisNetwork({
 
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
+      zoomInButton?.removeEventListener('click', zoomIn);
+      zoomOutButton?.removeEventListener('click', zoomOut);
       resizeObserver.disconnect();
       orthogonalRendererRef.current?.destroy();
       orthogonalRendererRef.current = null;
@@ -1908,7 +1935,7 @@ export function VisNetwork({
   useEffect(() => {
     if (viewportLayoutKey === undefined) return;
     const id = selectedNodeId;
-    if (id) {
+    if (id && !overview) {
       const timer = setTimeout(() => {
         const net = networkRef.current;
         if (!net || !nodesDataRef.current.get(id)) return;
@@ -1964,8 +1991,9 @@ export function VisNetwork({
     const hadSelected = prevSelectedNodeIdRef.current !== null;
     prevSelectedNodeIdRef.current = selectedNodeId;
 
-    // Preserve the legacy overview interaction unless centring was requested.
-    if (fixedLayout && !focusOnSelection) {
+    // Preserve the legacy overview interaction unless centring was requested. An
+    // overview only marks the node: the panel's resize refits the whole graph.
+    if (overview || (fixedLayout && !focusOnSelection)) {
       if (selectedNodeId && nodesDataRef.current.get(selectedNodeId)) networkRef.current.selectNodes([selectedNodeId]);
       else networkRef.current.unselectAll();
       return;
@@ -2006,7 +2034,32 @@ export function VisNetwork({
     });
 
     return () => { cancelled = true; };
-  }, [selectedNodeId, fixedLayout, preserveZoomOnSelection, focusOnSelection, focusRequestKey, focusSelectedNode, fitToCanvas]);
+  }, [selectedNodeId, fixedLayout, preserveZoomOnSelection, focusOnSelection, focusRequestKey, focusSelectedNode, fitToCanvas, overview]);
+
+  // "Focus node" on an overview: centre the node when asked, never on selection alone.
+  useEffect(() => {
+    const net = networkRef.current;
+    const id = resizeBehaviorRef.current.selectedNodeId;
+    if (!overview || !focusRequestKey || !net || !id || !nodesDataRef.current.get(id)) return;
+    net.focus(id, { scale: Math.max(net.getScale(), 1), animation: { duration: 280, easingFunction: 'easeInOutQuad' } });
+  }, [overview, focusRequestKey]);
+
+  // The selected node and its neighbours stay; the rest fades, as on the ontology Network view.
+  useEffect(() => {
+    const ds = nodesDataRef.current;
+    if (!ds.length) return;
+    const linked = new Set<string>();
+    if (selectedNodeId && ds.get(selectedNodeId)) {
+      linked.add(selectedNodeId);
+      for (const edge of edges) {
+        if (edge.properties?.layout_only) continue;
+        if (edge.source === selectedNodeId) linked.add(edge.target);
+        if (edge.target === selectedNodeId) linked.add(edge.source);
+      }
+    }
+    ds.update((ds.getIds() as string[]).map(id => ({ id, opacity: linked.size && !linked.has(id) ? 0.28 : 1 })));
+    orthogonalRendererRef.current?.animate(Boolean(linked.size));
+  }, [selectedNodeId, nodes, edges, orthogonalEdges]);
 
   // Highlight selected edges on the canvas.
   useEffect(() => {
@@ -2065,7 +2118,7 @@ export function VisNetwork({
       <div
         ref={containerRef}
         className={cn('h-full w-full', fillContainer && 'min-h-0')}
-        style={fillContainer ? undefined : { minHeight: '400px' }}
+        style={{ background: 'var(--background-hex)', ...(fillContainer ? {} : { minHeight: '400px' }) }}
       />
     </>
   );

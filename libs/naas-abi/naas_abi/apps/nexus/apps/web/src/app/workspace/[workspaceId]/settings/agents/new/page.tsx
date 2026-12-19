@@ -29,7 +29,7 @@ const NEW_AGENT = {
 };
 
 export default function NewAgentPage() {
-  // Links keep the policy picked in the Settings column (`?policy=`).
+  // Links keep the policy picked (`?policy=`).
   const policyHref = usePolicyHref();
   const workspaceId = useParams().workspaceId as string;
   const router = useRouter();

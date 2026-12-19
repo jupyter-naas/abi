@@ -25,6 +25,8 @@ import {
 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { cn } from '@/lib/utils';
+import { accentProblem } from '@/lib/accent-contrast';
+import { AccentTooLight } from '@/components/settings/color-choices';
 import { useOrganizationStore, type Organization } from '@/stores/organization';
 import { authFetch } from '@/stores/auth';
 import { getApiUrl } from '@/lib/config';
@@ -497,13 +499,26 @@ export const OrgBrandingSettings = forwardRef<
             placeholder="#171C8F"
             hint="Buttons, links, focus border. e.g. #171C8F"
           />
-          <ColorInput
-            label="Accent color"
-            value={accentColor}
-            onChange={setAccentColor}
-            placeholder="#0072CE"
-            hint="Hover state for primary button. e.g. #0072CE"
-          />
+          <div className="space-y-2">
+            <ColorInput
+              label="Accent color"
+              value={accentColor}
+              onChange={setAccentColor}
+              placeholder="#0072CE"
+              hint="Hover state for primary button, and text and icons on light surfaces: it must read on white (4.5:1). e.g. #0072CE"
+            />
+            {(() => {
+              const problem = accentProblem(accentColor);
+              return problem ? (
+                <AccentTooLight
+                  color={accentColor}
+                  ratio={problem.ratio}
+                  suggestion={problem.suggestion}
+                  onUse={setAccentColor}
+                />
+              ) : null;
+            })()}
+          </div>
         </div>
         <div className="grid gap-6 sm:grid-cols-2">
           <div className="space-y-2">

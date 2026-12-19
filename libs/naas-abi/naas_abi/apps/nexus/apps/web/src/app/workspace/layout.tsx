@@ -1,6 +1,6 @@
 'use client';
 
-import { Component, useEffect, useState } from 'react';
+import { Component, useEffect, useLayoutEffect, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { WorkspaceLayout } from '@/components/shell/workspace-layout';
 import { CurrentWorkspaceOrchestrations } from '@/components/orchestrations/workspace-orchestrations';
@@ -9,9 +9,11 @@ import { TopNavProvider } from '@/components/shell/topnav-content';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { useWorkspacesReady } from '@/hooks/use-workspaces-ready';
 import { PlatformLoader } from '@/components/shell/platform-loader';
+import { FeatureRouteLoading } from '@/components/shell/feature-route-loading';
 import { clearAuthFlagCookie } from '@/lib/auth-session';
 import { discardDeferredStorage } from '@/lib/deferred-storage';
 import { hasSession, selectSession, useAuthStore } from '@/stores/auth';
+import { isBenignBrowserNotice } from '@/lib/browser-notices';
 
 // Catches unhandled promise rejections (not caught by React error boundaries)
 // Next.js uses thrown sentinels (NEXT_REDIRECT, NEXT_NOT_FOUND) to drive
@@ -48,6 +50,7 @@ function AsyncErrorCatcher() {
       if (isNextNavigationSentinel(event.error) || event.message === 'Uncaught Error: NEXT_REDIRECT' || event.message === 'Uncaught Error: NEXT_NOT_FOUND') {
         return;
       }
+      if (isBenignBrowserNotice(event.message)) return;
       console.error('[NEXUS Global Error]', event.message, event.error?.stack);
       setAsyncError(`${event.message}\n\n${event.error?.stack || ''}`);
     };
@@ -133,6 +136,11 @@ class WorkspaceErrorBoundary extends Component<
   }
 }
 
+/** The workspace a `/workspace/<id>/…` path names, if any. */
+export function workspaceIdOfPath(pathname: string | null): string | null {
+  return pathname?.match(/^\/workspace\/([^/?#]+)/)?.[1] ?? null;
+}
+
 export default function WorkspaceShellLayout({
   children,
 }: {
@@ -189,9 +197,19 @@ export default function WorkspaceShellLayout({
     }
   }, [authReady, token, router, pathname]);
 
-  // The workspaces, read until the API answers them (it may still be starting): until then a
-  // loader, never a shell without the client's workspaces and colors.
+  // The workspaces, read until the API answers them (it may still be starting): until then the
+  // shell, its content saying so, in the platform's colors (#2063).
   const { ready: workspacesReady, retrying } = useWorkspacesReady(authReady && !!token);
+
+  // Until they are read, the workspace is the one the URL names, not the one this browser last
+  // used (#2063): its colors and its rail links, never another workspace's. Once read, the
+  // [workspaceId] layout checks it (an unknown id, a slug).
+  const urlWorkspaceId = workspaceIdOfPath(pathname);
+  const currentWorkspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
+  useLayoutEffect(() => {
+    if (workspacesReady || !urlWorkspaceId || urlWorkspaceId === currentWorkspaceId) return;
+    useWorkspaceStore.getState().setCurrentWorkspace(urlWorkspaceId);
+  }, [workspacesReady, urlWorkspaceId, currentWorkspaceId]);
 
   useEffect(() => {
     if (!workspacesReady || !token) return;
@@ -200,7 +218,9 @@ export default function WorkspaceShellLayout({
     }
   }, [workspacesReady, token, workspaceCount, router]);
 
-  const showShell = authReady && !!token && workspacesReady;
+  // The shell shows once the session is known (#2063); its content waits for the workspaces, in
+  // the platform's colors until the workspace's are known (`shellBrandColors`).
+  const showShell = authReady && !!token;
 
   return (
     <WorkspaceErrorBoundary>
@@ -210,7 +230,8 @@ export default function WorkspaceShellLayout({
           positions do not reconcile, React unmounted and remounted the entire
           page subtree the moment `showShell` flipped — every route fired all of
           its data fetches twice per load, the first time before auth was even
-          ready. Render the spinner alone while the session is being checked. */}
+          ready. Render the spinner alone while the session is being checked; once it is,
+          the shell, and the page inside it once the workspaces are read. */}
       {!showShell ? (
         <PlatformLoader retrying={retrying} />
       ) : (
@@ -218,7 +239,13 @@ export default function WorkspaceShellLayout({
           <TopNavProvider>
             {/* The workspace's orchestrations, read once: the rail's badge, the panel, the page. */}
             <CurrentWorkspaceOrchestrations>
-              <WorkspaceLayout>{children}</WorkspaceLayout>
+              <WorkspaceLayout>
+                {workspacesReady ? (
+                  children
+                ) : (
+                  <FeatureRouteLoading message={retrying ? 'The platform is starting… retrying' : 'Loading your workspaces…'} />
+                )}
+              </WorkspaceLayout>
             </CurrentWorkspaceOrchestrations>
           </TopNavProvider>
         </ShellTitleProvider>

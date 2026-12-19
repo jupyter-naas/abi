@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { loadServiceView, loadedServiceView, SERVICE_VIEW_NAMES } from '../system/data/services/registry';
 import { SERVICE_ICONS } from './nav';
-import { SERVICE_PAGES, serviceForPage, servicePagePath, servicePagesIn } from './service-pages';
+import { SERVICE_HOMES, SERVICE_PAGES, serviceForPage, servicePagePath, servicePagesIn } from './service-pages';
 
 // What GET /api/sysadmin/resources lists (services/sysadmin/factory.py build_resource_admin).
 const API_SERVICES = [
@@ -24,8 +24,8 @@ const API_SERVICES = [
 ];
 
 describe('service pages', () => {
-  it('give every service of the API one page', () => {
-    expect(SERVICE_PAGES.map((page) => page.service).sort()).toEqual(API_SERVICES);
+  it('give every service of the API one page: a browser of its own, or its home page', () => {
+    expect([...SERVICE_PAGES.map((page) => page.service), ...Object.keys(SERVICE_HOMES)].sort()).toEqual(API_SERVICES);
     expect(new Set(SERVICE_PAGES.map((page) => servicePagePath(page.service))).size).toBe(SERVICE_PAGES.length);
   });
 
@@ -45,7 +45,10 @@ describe('service pages', () => {
 
   it('put each service under the question it answers', () => {
     expect(servicePagesIn('system').map((page) => page.service)).toEqual(['discovery', 'bus']);
-    expect(servicePagesIn('activity').map((page) => page.service)).toEqual(['event', 'activity_log']);
+    // The Activity group's pages are its own: the event log's and the activity log's (#1871, #1873).
+    expect(servicePagesIn('activity')).toEqual([]);
+    expect(servicePagePath('event')).toBe('/settings/activity?view=types');
+    expect(servicePagePath('activity_log')).toBe('/settings/activity/requests');
     expect(servicePagesIn('resources').map((page) => page.service)).toEqual([
       'model_registry',
       'secret',
@@ -80,5 +83,11 @@ describe('service pages', () => {
     expect(serviceForPage('data', 'model_registry')).toBeNull();
     expect(serviceForPage('data', 'models')).toBeNull();
     expect(serviceForPage('data', '')).toBeNull();
+  });
+
+  it("open the event log on the Activity page's Types, never in the generic browser (#1871)", () => {
+    expect(servicePagePath('event')).toBe('/settings/activity?view=types');
+    expect(serviceForPage('data', 'event')).toBeNull();
+    expect(serviceForPage('activity', 'event-store')).toBeNull();
   });
 });

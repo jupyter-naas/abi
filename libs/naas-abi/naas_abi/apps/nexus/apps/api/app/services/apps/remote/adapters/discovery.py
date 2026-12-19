@@ -241,6 +241,9 @@ class DiscoveryRemoteAppDirectory:
             root_path=request.root_path or RemoteApp(module_id, app).root_path,
             user_id=request.user_id,
             workspace_id=request.workspace_id,
+            # Nexus's decision for the user in the workspace (``files/drive_access.py``).
+            platform_files=request.drives.get("platform_files", ""),
+            org_files=request.drives.get("org_files", ""),
         )
         # The container the app is opened in: where its calls are made.
         message.context.container = request.container

@@ -40,6 +40,7 @@ from naas_abi.apps.nexus.apps.api.app.models import (
     CodingEnvironmentModel,
     WorkspaceModel,
 )
+from naas_abi.apps.nexus.apps.api.app.services.audit import audited_change
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment import agent_credentials
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.adapters.primary.coding_environment__primary_adapter__guard import (  # noqa: E501
     KernelRoute,
@@ -752,8 +753,21 @@ async def set_default_repo(
     ).scalar_one_or_none()
     if row is None:
         raise HTTPException(status_code=404, detail="Workspace not found.")
-    row.coding_default_repo_id = body.repo_id
-    await db.commit()
+
+    async def set_repo() -> None:
+        row.coding_default_repo_id = body.repo_id
+        await db.commit()
+
+    # A configuration change of the workspace's settings, recorded first (#1868).
+    await audited_change(
+        "settings.",
+        "code",
+        "set_default_repo",
+        body.workspace_id,
+        set_repo,
+        user=current_user,
+        detail=f"repository {body.repo_id}",
+    )
     return DefaultRepoResponse(repo_id=body.repo_id)
 
 

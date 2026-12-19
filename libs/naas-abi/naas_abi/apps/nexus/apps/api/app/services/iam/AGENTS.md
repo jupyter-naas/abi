@@ -14,10 +14,12 @@ memberships. Sign-in and credentials are in [`../oidc/AGENTS.md`](../oidc/AGENTS
 | File | Role |
 |---|---|
 | `catalog/` | The `nexus` action catalog: one module per router family (`dsl.py` builds types and actions with a **level**), aggregated by `__init__.py` into `NEXUS_CATALOG`, `FEATURE_OF`, `TYPE_OF`, `LEVEL_OF` |
+| `action_types.py`, `ontologies/modules/NexusActionTypes.ttl` | Every `nexus` action as an `abi:ActionType` subclass (`abi:action/nexus/<Action>`), generated from `NEXUS_CATALOG` and committed; `action_types_test.py` fails when the file is stale: regenerate with `python -m naas_abi.apps.nexus.apps.api.app.services.iam.action_types` (core `services/iam/AGENTS.md`, "Action types") |
 | `authz.py` | `AUTHZ.require / allowed / decide / filter / name`: builds the resource name in its container (`where`, `container_of`: a workspace's container as IAM registered it, cached), checks `UseFeature` first, maps a refusal to `AuthzDenied` (an `HTTPException`: 403, or 404 for another user's personal resource). `ModuleScope` and `require_scope / allowed_scope / decide_scope / filter_scopes / scope_allowed_in_any` decide module scopes; `upgrading()` refuses every module scope and feature until the sets are policies |
 | `guards.py` | `guard(action, ...)`, a route dependency that decides before the body is read; `declares(action)` for routes that authorize inline. The matrix test reads both |
 | `memberships.py` | `MEMBERSHIPS`: who works where and at which level ("Levels as groups"). In a grouped container the role-based API (`grant`, `revoke`, `check`, `seed`, `roles_of`, `members`, `org_directory`) reads and changes the groups ("<W> workspace", "<W> admins", "<O> people", "<O> admins", the level groups); in one recorded before #1585, `builtin.<role>` attachments as before. `level_of`, `LastOrgAdminError` (409); registers and deletes the containers (`register_org`, `register_workspace`, `drop_scope`); reads as `api`, changes checked as the caller then written as `api` |
-| `levels.py` | The level groups ("Viewers", "Members"), "Workspace admins" (every model), "Platform admins" and the generic level policies ("Viewer access", "Member access", "Workspace admin access"): `LEVELS.get` (made on first need and at start), `LEVELS.peek` (reads, never made), `level_document` |
+| `levels.py` | The level groups ("External viewers", "Viewers", "Members"), "Workspace admins" (every model), "Platform admins" and the generic level policies ("External viewer access", "Viewer access", "Member access", "Workspace admin access"), with "External viewer platform access" and "Portal access" (#2047): `LEVELS.get` (made on first need and at start), `LEVELS.peek` (reads, never made), `level_document` |
+| `portals.py` | A workspace's portals (#2047): "<W> portal <name>" groups holding "Portal access" and their own allow-list (one agent, one app) at W; `PORTALS.create/list/add/remove`. Only an External viewer (or someone with no level and no admin role, who becomes one) joins: a Viewer, a Member or an admin is `PortalLevelConflict` (409); a refused seat takes back what the call made. Lifting an External viewer (`_require_lifting_external`) is checked by `set_level`, `check_seats`, `grant` and, for the IAM admin routes, `check_level_group_change`. `decide_scope` checks a portal's agent and app against W's offer when used |
 | `names.py` | Every name Nexus builds, through core's `names`: `org_container`, `workspace_container`, `org_below`, `nexus_resource(type, container=, id=)`, and their readers `org_of`, `workspace_of` |
 | `legacy_names.py` | The old grammar's `NO_ORG`, `org_scope`, `workspace_scope`: only for the start-up moves that predate container paths |
 | `placements.py` | Which workspace (or organization: `Placement.organization`) owns the kernel resources Nexus keeps (`placement_source`, `place`, `place_existing`) |
@@ -28,12 +30,13 @@ memberships. Sign-in and credentials are in [`../oidc/AGENTS.md`](../oidc/AGENTS
 | `feature_overrides.py` | Startup, once: the per-workspace feature overrides of earlier versions (`migrate_feature_overrides`, `iam_migrations` `workspace_feature_sets_v1`) |
 | `policy_tree.py` | Startup, once: the sets and the workspace toggles become access policies and their sub-policies (`migrate_sets`, `iam_migrations` `policy_tree_v1`); `pending()` until it is recorded |
 | `container_names.py` | Startup, once, after `policy_tree_v1`: organizations and workspaces registered as IAM containers, and every name IAM stored in the old grammar rewritten to container paths (`LegacyNames`, `migrate_names`, `iam_migrations` `container_names_v1`); `pending()` until it is recorded |
-| `workspace_offer.py` | "<W> access" as an allow-list ("Ceilings as allow-lists"): `Offer`, `offer_document`, `offer_of`, `with_offer`, `in_offer_form`, `offer_from_seed`, `seeded_offer` |
+| `workspace_offer.py` | "<W> access" as an allow-list ("Ceilings as allow-lists"): `Offer`, `offer_document`, `offer_of`, `with_offer`, `in_offer_form`, `offer_from_seed`, `seeded_offer`; what its organization refuses (issue #2052): `within_organization` (allow-list and Denies, at creation), `without_denied` (Denies, on every write and in the migration; a wildcard a Deny reaches in part named item by item from `Known` only where "<W> access" is not under its organization's, `name_wildcards`), `partly_denied`, `refused_part` |
+| `organization_refusals.py` | Startup, once, after `organization_access`: what each organization's access denies taken out of every recorded "<W> access", logged per workspace (`iam_migrations` `workspace_offers_without_organization_denies_v1`, issue #2052); retried while a workspace fails, recorded with it `pending` after `MAX_ATTEMPTS` starts (#2055) |
 | `model_sets.py` | "Models · member", "Models · all", "Models · embeddings" (platform policies kept in step with `nexus_config.models.member_set` at start, `ensure_configured`); `level_model_policy_ids(iam, level)` for the level groups |
 | `capabilities.py` | Capability groups made on demand (`ensure_capability`): an organization's "Workflow runners", the platform's "Models · all" |
 | `given_files.py` | The files a workspace's offer gives outside it: `GivenOrgFiles`, `GivenPlatformFiles`, `GivenSystemFiles` by mode (`statements`, `mode_of`) |
 | `files_offer.py` | Startup, once: the Platform Files groups of #1590 into `GivenPlatformFiles`, groups and policies deleted (`iam_migrations` `files_offer_v1`); the legacy drive flags (`convert_legacy_drive_flags`, `DriveFlagChange`) |
-| `given_graphs.py` | The graphs a workspace's offer gives outside it and what it closes of its own: `GivenGraphs`, `GivenGraphsWrite`, `GivenGraphsAll`, `OfferGraphsDeny` (`statements`, `fields_of` from a `WorkspaceGraphPolicyConfig`, `config_of` back, `summary`) |
+| `given_graphs.py` | The graphs a workspace's offer gives outside it and what it closes of its own: `GivenGraphs`, `GivenGraphsWrite`, `GivenGraphsAll`, `GivenGraphsWriteAll` (`write_all`: writes what `read_all` reads, schema graph excepted), `GivenGraphsOrg` (the graphs the organization shares with all its workspaces, ADR `20261202_graph_shared_with_organization`), `OfferGraphsDeny` (`statements`, `fields_of` from a `WorkspaceGraphPolicyConfig`, `config_of` back, `summary`) |
 | `workspace_models.py` | The chat models a workspace uses (its offer's `OfferModels`, `*` every one, and `OfferDefaultModel`; ADR `20261126_models_in_the_offer`): `WorkspaceModels` (`model_for` switches to the default, `require` refuses), `models_in_workspace`/`models_in_container` (the offer cache), `for_turn`/`set_for_turn`/`models_for_turn` (the turn's), `turn_llm_model` (by provider: switch, the engine's, or refuse), `install_substitute` (the engine's model registry asks it for a remote module's turn) |
 | `models_offer.py` | Startup, once: every model (`*`) into each recorded access policy that names none (`iam_migrations` `models_offer_v1`) |
 | `graphs_offer.py` | Startup, once: each workspace's graph assignment into its offer, the `workspace.<ws>.graphs.read|write` policies and their per-person attachments deleted (`iam_migrations` `graphs_offer_v1`); `configured_graphs` for a seeded workspace made later |
@@ -175,9 +178,10 @@ module per router family:
 | `files.py`, `datasets.py`, `office.py` | `file` (drive + path; Organization Files' `ListOrgFiles`, `GetOrgFile`, and admin-level `PutOrgFile`, `DeleteOrgFile` on `<org>/nexus:file/organization/<path>`), `my_file`, `user_storage`, `root_storage`, `platform_file` (Platform Files: `ListPlatformFiles`, `GetPlatformFile`, `PutPlatformFile`, `DeletePlatformFile`) and `system_file` (System Files: `ListObjectStoreFiles`, `GetObjectStoreFile`, `PutObjectStoreFile`, `DeleteObjectStoreFile`), both platform-level and `policy_only`; `dataset`; `project` (slides, documents, sheets) |
 | `vectors.py` | `vector_collection` (platform-level, as `dataset`: `ListVectorCollections`, `GetVectorCollection`, `ListCollectionVectors`, `SearchVectorCollection` in `PLATFORM_ACCESS`; `DeleteVectorCollection`, no role's) and `vector_collection_write` (placed, admin: `CreateVectorCollection`, `DeleteCollectionVectors`) |
 | `knowledge.py`, `search.py` | `view`, `graph_cache`, `ontology`, `icon`, `layout`, `layer`, `feed_layer`, `basemap`, `maps_catalog`, `maps_access`; `search`, `topic`, `search_scope` |
-| `code.py`, `settings.py`, `platform.py`, `realtime.py` | `code`, `code_settings`; `secret`, `provider_model`, `abi_server`; `analytics` (deprecated, see below), `analytics_conversation` (`policy_only`), `system`; `presence`, `speech`. Analytics are read in a scope: `ReadOrganizationAnalytics` on the organization, `ReadWorkspaceAnalytics` on the workspace (both `admin`), a conversation's messages `ReadAnalyticsConversation` in its workspace, which no role holds (`docs/adr/20261119_analytics_scoped_rollups.md`) |
+| `code.py`, `settings.py`, `platform.py`, `realtime.py` | `code`, `code_settings`; `secret`, `provider_model`, `abi_server` (deprecated, see below); `analytics` (deprecated, see below), `analytics_conversation` (`policy_only`), `system`; `presence`, `speech`. Analytics are read in a scope: `ReadOrganizationAnalytics` on the organization, `ReadWorkspaceAnalytics` on the workspace (both `admin`), a conversation's messages `ReadAnalyticsConversation` in its workspace, which no role holds (`docs/adr/20261119_analytics_scoped_rollups.md`) |
 | `users.py` | `user` (platform: the platform's accounts, Platform Settings › Users, `services/accounts`): `ListUsers`, `InviteUser`, `UpdateUser`, `SuspendUser`, `ResumeUser`, `DeleteUser`; no role reaches it, the platform admin holds it |
 | `drives.py` | `drive` (platform: the storage backends, Platform Settings › Drives, `services/drives`): `ListDrives`; no role reaches it, the platform admin holds it |
+| `branding.py` | `platform_branding` (platform singleton: the platform's own colors, Platform Settings › General, `services/tenant`): `UpdatePlatformColors` (change or reset them); no role reaches it, the platform admin holds it. The read is the public `GET /api/tenant`; an organization's and a workspace's branding stay `UpdateOrganization` / `UpdateWorkspace` |
 
 The kernel services have catalogs of their own (core's `iam_catalog.py` of each service); a route that
 only forwards to the kernel declares the kernel action. Choices that differ from "viewers read, members
@@ -255,6 +259,12 @@ a catalog, run the route matrix.
   nothing, and they stay for the same reason (their description says "Deprecated"). The tracker's
   `POST /api/analytics/events` is any signed-in user's; a like or dislike in the chat is `UpdateConversation` on
   the owner's conversation (`PATCH /api/chat/conversations/{id}/messages/{id}/feedback`).
+- **The ABI server actions stay declared** (catalog 26). `ListAbiServers`, `GetAbiServer`, `CreateAbiServer`,
+  `UpdateAbiServer` and `DeleteAbiServer` (on `abi_server`) decided the routes `/api/abi/workspaces/{id}/abi-servers`.
+  Those routes are removed with the HTTP path of the provider `abi` (#1458, part of #1354): an agent of the provider
+  `abi` always runs in process (`inprocess://abi`), Settings › Servers cannot create a server of the type `abi`, and
+  chat ignores a saved one. No route asks for the actions, so they authorize nothing, and they stay for the same
+  reason (their description says "Deprecated").
 
 ## Access policies and default groups
 
@@ -287,6 +297,14 @@ move (#1587, "The access move") converts it.
   decision. Its admins edit it with the builder within "<O> access" (core's `grantable` answers the editor of a
   sub-policy), and every change is checked as any: they give only what they hold. A workspace in no organization has
   no organization's to be within: its access has no parent and allows nothing until the platform admin widens it.
+- **"<W> access" names nothing its organization denies** (issue #2052). A new workspace's offer is met with its
+  organization's access when it is made (`container_defaults.within_its_organization`: the allow-list and the
+  Denies of "<O> access" and the policies above it), for `POST /api/workspaces`, a `catalog_seed` and a configured
+  workspace (`plan_and_apply` widens the organization with the configuration first, `widen_configured_orgs`). Every
+  write of "<W> access" from the settings drops first what the organization's access denies (`feature_access`,
+  `_healed`), and `organization_refusals` cleaned the offers made before: a name the organization denies grants
+  nothing, and kept it would get the write refused (the caller's holdings deny it) where the chain does not take it
+  back.
 - **The names follow the container's.** Renaming an organization or a workspace renames its access policy (name and
   description) and its two groups (`ContainerDefaults.renamed`, `align_names`, IAM's `update_group`), and every start
   repairs what an older rename left (`align_all`, in `migrate`). Only what the system made is renamed: a name equal to
@@ -529,7 +547,7 @@ lock; it waits for `container_defaults_v1`. Built from what IAM holds now with S
   (`given_graphs.anywhere_names`). The graphs that stay keep their names (`fields_of(current=)`), so a workspace
   admin removes one without holding the others.
 - **Who changes them:** Settings › Graphs (`resource_access.py`, kind `graphs`) through
-  `FeatureAccessService.set_graphs`, as the caller and audited. `read_all` turned on also needs `ManageSystem`.
+  `FeatureAccessService.set_graphs`, as the caller and audited. `read_all` or `write_all` turned on also needs `ManageSystem`.
   A Deny of W's bound restricts W's own admins (core: only whom it does not restrict lifts it): reopening creation or
   W's own graphs is an organization admin's or the platform admin's. `read_offer` says `graphs`
   (`given_graphs.summary`), which the offer editor shows.

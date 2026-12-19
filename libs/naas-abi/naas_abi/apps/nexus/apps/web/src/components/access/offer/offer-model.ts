@@ -6,6 +6,7 @@ import {
   OFFER_KINDS,
   WHOLE_MODULE,
   type OfferChange,
+  type OfferItem,
   type OfferKind,
   type OfferState,
 } from '@/lib/access-model/workspace-offer';
@@ -63,10 +64,12 @@ export type OfferModule = {
   grantable: boolean;
 };
 
-/** The ceiling a page applies: the organization's for a workspace; none at organization level,
- *  where it is set (every module shows there, as every feature does). */
-export function ceilingFor(offer: Pick<OfferState, 'ceiling'> | null | undefined, organizationLevel: boolean): OfferCeiling {
-  return organizationLevel ? null : (offer?.ceiling ?? null);
+/** The ceiling a page applies, as the API reads it: the level above's ("<O> access" for a
+ *  workspace); for an organization's access, the policy itself to its owners and admins, none to
+ *  the platform admin; none on the platform's offers (`listsEveryItem`: every module shows
+ *  there, as every feature does). */
+export function ceilingFor(offer: Pick<OfferState, 'ceiling'> | null | undefined, listsEvery: boolean): OfferCeiling {
+  return listsEvery ? null : (offer?.ceiling ?? null);
 }
 
 export type OfferCeiling = OfferState['ceiling'] | null;
@@ -118,6 +121,16 @@ export function modulesOf(
   return [...found.values()]
     .map((m) => ({ ...m, kinds: KIND_ORDER.filter((k) => m.kinds.includes(k)) }))
     .sort((a, b) => a.module.localeCompare(b.module));
+}
+
+/** What an access policy that narrows nothing (`allow_list` false: an older form) offers, as the
+ *  pages show it: each of `modules`, every kind of it, whole. */
+export function offeredWhole(modules: readonly Pick<OfferModule, 'module' | 'kinds'>[]): OfferState['offered'] {
+  const offered = Object.fromEntries(OFFER_KINDS.map(({ kind }) => [kind, [] as OfferItem[]])) as Record<OfferKind, OfferItem[]>;
+  for (const { module, kinds } of modules) {
+    for (const kind of kinds) offered[kind].push({ module, name: WHOLE_MODULE });
+  }
+  return offered;
 }
 
 /** A feature row as General answers it: offered to the workspace (Everyone) or not. */

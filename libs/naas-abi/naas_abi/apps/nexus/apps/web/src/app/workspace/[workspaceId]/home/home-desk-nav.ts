@@ -2,6 +2,8 @@ import { appsPath } from '@/app/workspace/[workspaceId]/apps/lib/apps-route';
 import { filesBrowsePath } from '@/app/workspace/[workspaceId]/files/lib/files-route';
 import { getWorkspacePath } from '@/components/shell/sidebar/utils';
 import type { StarredItem } from '@/stores/files';
+import type { AppItem } from '@/stores/apps';
+import { appsForHomeDesk } from './home-desk-apps';
 import type { DeskSurfaceId } from './home-desk';
 
 const SURFACE_LABELS: Record<DeskSurfaceId, string> = {
@@ -19,13 +21,6 @@ export type HomeFileMenuRow =
     }
   | { kind: 'separator'; id: string };
 
-type DesktopApp = {
-  app_id: string;
-  name: string;
-  installed?: boolean;
-  url?: string | null;
-};
-
 function pushSeparatorBefore(rows: HomeFileMenuRow[], id: string) {
   if (rows.length > 0 && rows[rows.length - 1]?.kind !== 'separator') {
     rows.push({ kind: 'separator', id });
@@ -37,7 +32,7 @@ export function buildHomeFileMenuRows(params: {
   workspaceId: string;
   isMobile: boolean;
   surfaces: DeskSurfaceId[];
-  apps: DesktopApp[];
+  apps: AppItem[];
   starredItems: StarredItem[];
   onOpenSurface: (section: DeskSurfaceId) => void;
   onOpenApp: (appId: string) => void;
@@ -66,7 +61,7 @@ export function buildHomeFileMenuRows(params: {
     });
   }
 
-  const desktopApps = apps.filter((a) => a.installed && a.url);
+  const desktopApps = appsForHomeDesk(apps);
   if (desktopApps.length > 0) pushSeparatorBefore(rows, 'sep-apps');
   for (const app of desktopApps) {
     rows.push({

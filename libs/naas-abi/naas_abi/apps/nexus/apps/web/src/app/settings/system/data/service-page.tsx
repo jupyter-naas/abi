@@ -12,6 +12,10 @@ const PlatformDatasetsDashboard = dynamic(
   () => import('./services/dataset-dashboard').then((m) => m.PlatformDatasetsDashboard),
   { ssr: false, loading: () => <Loading /> },
 );
+const PlatformKnowledgeGraph = dynamic(
+  () => import('./services/knowledge-graph-dashboard').then((m) => m.PlatformKnowledgeGraph),
+  { ssr: false, loading: () => <Loading /> },
+);
 const PlatformVectors = dynamic(() => import('./services/vectors-dashboard').then((m) => m.PlatformVectors), {
   ssr: false,
   loading: () => <Loading />,
@@ -36,6 +40,13 @@ function DatasetsServicePage({ service }: { service: string }) {
   return <PlatformDatasetsDashboard />;
 }
 
+/** The Knowledge graph: the workspace feature's page over every graph, the browser for raw changes. */
+function KnowledgeGraphServicePage({ service }: { service: string }) {
+  const params = useSearchParams();
+  if (wantsBrowser(new URLSearchParams(params.toString()))) return <DataExplorer key={service} service={service} />;
+  return <PlatformKnowledgeGraph />;
+}
+
 /** The Vector store: the workspace's Vectors pages over every collection, the browser for raw changes. */
 function VectorsServicePage({ service }: { service: string }) {
   const params = useSearchParams();
@@ -43,7 +54,7 @@ function VectorsServicePage({ service }: { service: string }) {
   return <PlatformVectors />;
 }
 
-/** A kernel service's page: its data browser, or the feature page Datasets and vectors share. */
+/** A kernel service's page: its data browser, or the feature page Datasets, graphs and vectors share. */
 export function ServicePage({ service }: { service: string }) {
   // The service's own view loads beside the browser, not after it (the registry is
   // imported here too, so it stays out of the page's first load).
@@ -54,6 +65,8 @@ export function ServicePage({ service }: { service: string }) {
     <Suspense fallback={<Loading />}>
       {service === 'dataset' ? (
         <DatasetsServicePage service={service} />
+      ) : service === 'triple_store' ? (
+        <KnowledgeGraphServicePage service={service} />
       ) : service === 'vector_store' ? (
         <VectorsServicePage service={service} />
       ) : (

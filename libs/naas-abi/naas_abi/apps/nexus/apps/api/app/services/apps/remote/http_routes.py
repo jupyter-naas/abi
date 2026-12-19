@@ -6,14 +6,18 @@
   (``grant.py``, an IAM grant: revocable, eight hours at most, checked again at
   every request), and relative URLs carry it.
 * ``/app-html/remote/<module_id>/<app>/<path>``, the catalog URL, runs the
-  usual ``/app-html/`` access check and redirects a user to a fresh grant;
-  an ``ABI_API_KEY`` caller (no user, no browser) is answered directly.
+  usual ``/app-html/`` access check and redirects a user to a fresh grant.
+  A request with no user is refused (403). A script opens the app as a person:
+  it makes an ``abi_gk_`` link at ``POST /api/apps/access-token`` with a
+  personal key (``abi_pk_``) that has full access, and presents that link.
 
 A grant names the workspace the app opens in (``access.py``). The request is
 forwarded for the grant's user, narrowed to opening that app (the grant's
 scope): the host receives a delegation naming its module and the user,
 never the user's credential and never a header. The module gets the
-user's id and the workspace. Headers pass on allow-lists both ways. The
+user's id and the workspace, and what the user may do with Platform Files and
+Organization Files there (``drive_access``: IAM and the workspace's offer, #1988).
+Headers pass on allow-lists both ways. The
 module's cookies stay on its own path, under names of their own, and only those
 come back to it.
 """
@@ -57,14 +61,20 @@ from naas_abi.apps.nexus.apps.api.app.services.apps.remote.port import (
     RemoteAppStreamFailed,
     RemoteAppUnavailable,
 )
+from naas_abi.apps.nexus.apps.api.app.services.files.drive_access import drive_modes, narrower
 from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
+from naas_abi.apps.nexus.apps.api.app.services.iam.given_files import (
+    OFF,
+    ORG_FILES,
+    PLATFORM_FILES,
+    READ,
+)
 from naas_abi.apps.nexus.apps.api.app.services.iam.runtime import IAMUnavailableError
 from naas_abi.apps.nexus.apps.api.app.services.view_as.confinement import read_only_detail
 from naas_abi.apps.nexus.apps.api.app.services.view_as.port import LinkView
-from naas_abi_core.apps.api.abi_api_key_auth import (
+from naas_abi_core.apps.api.app_html_auth import (
     APP_HTML_TOKEN_COOKIE,
-    extract_abi_api_token,
-    is_abi_api_token_valid,
+    extract_app_html_token,
     routed_path,
 )
 from naas_abi_core.engine.call_context import (
@@ -166,11 +176,11 @@ _BAD_VALUE = re.compile(r"[\x00-\x08\x0a-\x1f\x7f]")
 
 async def _presented_user(request: Request) -> tuple[str, datetime | None]:
     """The signed-in user behind the request and when their credential
-    expires; no user for an ABI_API_KEY caller. A session token the engine
+    expires; no user for any other credential. A session token the engine
     issued, or a link (an ``/app-html/`` grant: a share link stays a share link)."""
     from naas_abi.apps.nexus.apps.api.app.services.auth import credentials
 
-    token = extract_abi_api_token(request)
+    token = extract_app_html_token(request)
     if not token:
         return "", None
     # A session counts only if it is still one: not revoked, issued after its
@@ -229,10 +239,9 @@ def _issued_by_nexus(value: str) -> bool:
 
 
 def _is_nexus_credential(value: str, presented: tuple[str, ...]) -> bool:
-    """A credential the request was authenticated with, the ABI_API_KEY, or
-    any token or key the engine issued, whatever else authenticated the
-    request."""
-    return value in presented or is_abi_api_token_valid(value) or _issued_by_nexus(value)
+    """A credential the request was authenticated with, or any token or key
+    the engine issued, whatever else authenticated the request."""
+    return value in presented or _issued_by_nexus(value)
 
 
 async def _container_of(workspace_id: str) -> str:
@@ -244,6 +253,23 @@ async def _container_of(workspace_id: str) -> str:
         return await AUTHZ.container_of(workspace_id) or ""
     except IAMUnavailableError:
         return ""
+
+
+async def _drives(user_id: str, workspace_id: str, *, read_only: bool) -> dict[str, str]:
+    """What the user may do with Platform Files and Organization Files in the workspace
+    (``off``, ``read``, ``write``), Nexus's decision (``drive_access``: IAM and the
+    workspace's offer), for the module's app to read instead of asking IAM for the user
+    alone. Never from the browser. None said without a user or a workspace; ``off``
+    while IAM is not there to say; at most ``read`` for a link made in a view."""
+    if not (user_id and workspace_id):
+        return {}
+    try:
+        modes: dict[str, str] = dict(await drive_modes(user_id, workspace_id))
+    except IAMUnavailableError:
+        return {PLATFORM_FILES: OFF, ORG_FILES: OFF}
+    if read_only:
+        modes = {key: narrower(mode, READ) for key, mode in modes.items()}  # type: ignore[arg-type]
+    return modes
 
 
 def _query(
@@ -512,6 +538,7 @@ async def serve_remote_app(
         root=grant_root(grant, module_id, app),
         presented=(grant, _bearer(request)),
         scope=granted.scope,
+        read_only=granted.view is not None,
     )
 
 
@@ -526,10 +553,12 @@ async def _forward(
     root: str,
     presented: tuple[str, ...],
     scope: tuple[dict, ...] | None = None,
+    read_only: bool = False,
 ) -> Response:
     """Send the request to the module's app. ``presented``: the credentials
     that authenticated it, kept out of the query the app gets. ``scope``: what
-    the grant narrows the user to (opening this app)."""
+    the grant narrows the user to (opening this app). ``read_only``: a link made in
+    a view, whose drives are said at most ``read``."""
     directory = get_remote_app_directory()
     try:
         limit = await directory.upload_limit(module_id, app)
@@ -554,14 +583,15 @@ async def _forward(
         user_id=user_id,
         workspace_id=workspace_id,
         container=await _container_of(workspace_id),
+        drives=await _drives(user_id, workspace_id, read_only=read_only),
         body_stream=rest,
         # The module holds to its own limit too, whatever this says.
         max_body_bytes=limit,
         root_path=root,
     )
     # For the grant's user, narrowed to opening this app: the transport gives
-    # the host a delegation naming its module and the user. With no user (the
-    # deployment's key), the host gets a token for it alone.
+    # the host a delegation naming its module and the user. A grant always
+    # names its user; with none, the host would get a token for it alone.
     acting = CallContext(
         principal=service_account("api"),
         on_behalf_of=user(user_id) if user_id else None,
@@ -648,28 +678,16 @@ async def open_remote_app(module_id: str, app: str, request: Request, path: str 
     A user gets the same page under a fresh grant (307: a POST stays a POST),
     for the workspace ``?workspace_id=`` names, or the first of theirs that
     enables the app, and no longer than the credential that was presented (a
-    share link stays a share link). An ``ABI_API_KEY`` caller is a script, not
-    a browser: it is answered directly, with no user and no workspace."""
+    share link stays a share link). A request with no user is refused: a
+    script presents an ``abi_gk_`` link, made at ``POST /api/apps/access-token``
+    with a personal key, and gets a grant like a browser."""
     if not is_segment(module_id, app):
         raise HTTPException(status_code=404, detail="Not Found")
     user_id, expires = await _presented_user(request)
     view = getattr(getattr(request, "state", None), "presented_view", None)
     _read_only_in_a_view(view, request)  # a 307 keeps the method: no write gets a grant
     if not user_id:
-        # No user: only the deployment's ABI_API_KEY (a script, not a browser).
-        presented = extract_abi_api_token(request) or ""
-        if not is_abi_api_token_valid(presented):
-            raise HTTPException(status_code=403, detail="A remote app opens for a signed-in user")
-        return await _forward(
-            module_id,
-            app,
-            path,
-            request,
-            user_id="",
-            workspace_id="",
-            root=RemoteApp(module_id, app).root_path,
-            presented=(presented, _bearer(request)),
-        )
+        raise HTTPException(status_code=403, detail="A remote app opens for a signed-in user")
     workspace_id = await access.remote_app_workspace(
         user_id,
         RemoteApp(module_id, app).app_id,
@@ -678,7 +696,7 @@ async def open_remote_app(module_id: str, app: str, request: Request, path: str 
     # The /app-html/ access check took this credential, from the query too.
     query = _query(
         request,
-        presented=(extract_abi_api_token(request) or "", _bearer(request)),
+        presented=(extract_app_html_token(request) or "", _bearer(request)),
         dropped=("workspace_id",),
     )
     try:

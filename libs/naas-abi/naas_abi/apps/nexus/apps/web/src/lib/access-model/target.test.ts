@@ -4,6 +4,8 @@ import {
   PLATFORM_TARGET,
   isOrgOfferTarget,
   isOrgTarget,
+  listsEveryItem,
+  orgIdOf,
   orgTarget,
   targetApiPath,
 } from './target';
@@ -25,5 +27,20 @@ describe('the target of Access › Features, Services and Modules', () => {
     expect(isOrgOfferTarget(orgTarget('acme'))).toBe(true);
     expect(isOrgOfferTarget('ws-1')).toBe(false);
     expect(isOrgTarget(NEW_ORGANIZATIONS_TARGET)).toBe(false);
+  });
+
+  it("is one organization's access, the same API for Organization and Platform settings", () => {
+    expect(targetApiPath(orgTarget('a c'))).toBe('/api/organizations/a%20c');
+    expect([orgIdOf(orgTarget('acme')), orgIdOf('ws-1'), orgIdOf(PLATFORM_TARGET)]).toEqual([
+      'acme',
+      null,
+      null,
+    ]);
+    // The platform's offers list every module; an organization's access, what the API's
+    // ceiling says (every one for the platform admin, the policy's own for its admins).
+    expect(listsEveryItem(orgTarget('acme'))).toBe(false);
+    expect(listsEveryItem(NEW_ORGANIZATIONS_TARGET)).toBe(true);
+    expect(listsEveryItem(PLATFORM_TARGET)).toBe(true);
+    expect(listsEveryItem('ws-1')).toBe(false);
   });
 });

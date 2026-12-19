@@ -60,12 +60,19 @@ function getRuntimeConfig() {
   return window.__NEXUS_RUNTIME_CONFIG__;
 }
 
-/** Dev catalog URL replacements. Empty in a production build. */
+function isLocalNexusEnv(): boolean {
+  const runtimeEnv = getRuntimeConfig()?.env;
+  const env =
+    runtimeEnv || process.env.NEXT_PUBLIC_NEXUS_ENV || process.env.NEXUS_ENV || 'local';
+  return env === 'local';
+}
+
+/** Dev catalog URL replacements. Empty outside ``nexus_env: local``. */
 export function getDevAppUrlOverrides(): Record<string, string> {
   if (typeof window !== 'undefined') {
-    return getRuntimeConfig()?.devAppUrls ?? {};
+    return isLocalNexusEnv() ? getRuntimeConfig()?.devAppUrls ?? {} : {};
   }
-  if (process.env.NODE_ENV === 'production') return {};
+  if (!isLocalNexusEnv()) return {};
   return parseDevAppUrls(process.env.NEXUS_DEV_APP_URLS);
 }
 

@@ -6,13 +6,18 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile
 from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import User, get_current_user_required
+from naas_abi.apps.nexus.apps.api.app.core.accent_contrast import (
+    AccentTooLightError,
+    check_new_accent,
+)
 from naas_abi.apps.nexus.apps.api.app.core.config import settings
 from naas_abi.apps.nexus.apps.api.app.core.database import get_db
 from naas_abi.apps.nexus.apps.api.app.core.datetime_compat import UTC
 from naas_abi.apps.nexus.apps.api.app.core.feature_flags import offered_features
 from naas_abi.apps.nexus.apps.api.app.core.timezones import valid_timezone
+from naas_abi.apps.nexus.apps.api.app.services.audit import audited_change
 from naas_abi.apps.nexus.apps.api.app.services.auth import avatar_store, user_drive_profile
 from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__primary_adapter__dependencies import (  # noqa: E501
     is_platform_admin,
@@ -22,6 +27,9 @@ from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__prima
     MAX_AVATAR_SIZE,
     _delete_old_avatar,
     _get_object_storage,
+)
+from naas_abi.apps.nexus.apps.api.app.services.files.drives.utils.drive_roots import (
+    is_safe_drive_id,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares, guard
@@ -52,7 +60,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam_admin.roles import (
     roles_of_batch,
     roles_of_people,
 )
-from naas_abi.apps.nexus.apps.api.app.services.organizations import domain_proof
+from naas_abi.apps.nexus.apps.api.app.services.organizations import domain_proof, logo_store
 from naas_abi.apps.nexus.apps.api.app.services.organizations.adapters.secondary.postgres import (
     OrganizationSecondaryAdapterPostgres,
 )
@@ -87,6 +95,7 @@ from naas_abi.apps.nexus.apps.api.app.services.workspaces.adapters.secondary.pos
 )
 from naas_abi.apps.nexus.apps.api.app.services.workspaces.people_port import (
     LAST_ORG_ADMIN,
+    LEVEL_PATTERN,
     Grant,
     PeopleServicePort,
     UserStatus,
@@ -107,6 +116,9 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter()
+# A domain added, verified, routed or removed is an administration change of the
+# organization, recorded first (``audited_change``, #1868); Activity's Administration filter lists it.
+DOMAIN_AUDIT = "organization."
 public_router = APIRouter()
 
 
@@ -433,7 +445,7 @@ class OrganizationMemberInvite(BaseModel):
     # Member), whether they administer the organization, the workspaces they join
     # (each with ``admin``) and capability groups (#1589). With no workspace and no
     # org admin they join "<O> people" (Viewer access at the organization's level).
-    level: str | None = Field(default=None, pattern=r"^(viewer|member)$")
+    level: str | None = Field(default=None, pattern=LEVEL_PATTERN)
     org_admin: bool = False
     workspaces: list[WorkspaceGrantInput] = Field(default_factory=list, max_length=100)
     capabilities: list[str] = Field(default_factory=list, max_length=20)
@@ -445,6 +457,9 @@ class OrganizationMemberInvite(BaseModel):
     # The identity provider to invite through; by default the one the email's
     # domain routes to, else the default provider.
     provider: str | None = Field(default=None, min_length=1, max_length=32)
+    # False: made (or linked) and given access with no mail at all; Resend sends the
+    # invitation later. No mail, so neither the address's limit nor the mail quota.
+    notify: bool = True
     # Customer policies are no longer attached to a person (#1589): refused.
     policy_ids: list[str] = Field(default_factory=list, max_length=20)
     # Member profile in this organization (Organization Settings > Users > Create user).
@@ -490,7 +505,7 @@ class OrganizationMemberUpdate(BaseModel):
     # Whether they administer the organization, their level (everywhere) and the
     # capability groups wanted (the full set, of the listed ones; #1589).
     org_admin: bool | None = None
-    level: str | None = Field(default=None, pattern=r"^(viewer|member)$")
+    level: str | None = Field(default=None, pattern=LEVEL_PATTERN)
     capabilities: list[str] | None = Field(default=None, max_length=50)
     # The body of before: ``admin`` is ``org_admin``, ``member`` is not.
     role: str | None = Field(default=None, pattern=r"^(owner|admin|member)$")
@@ -561,8 +576,15 @@ class BillingUpgrade(BaseModel):
     plan: str
 
 
-def _to_schema(row: OrganizationRecord) -> Organization:
-    return Organization(**row.__dict__)
+def _to_schema(row: OrganizationRecord, current_user_role: str | None = None) -> Organization:
+    return Organization(
+        **{
+            **row.__dict__,
+            "logo_url": logo_store.public_logo_url(row.logo_url),
+            "logo_rectangle_url": logo_store.public_logo_url(row.logo_rectangle_url),
+        },
+        current_user_role=current_user_role,
+    )
 
 
 def _to_branding(row: OrganizationRecord) -> OrganizationBranding:
@@ -570,8 +592,8 @@ def _to_branding(row: OrganizationRecord) -> OrganizationBranding:
         id=row.id,
         name=row.name,
         slug=row.slug,
-        logo_url=row.logo_url,
-        logo_rectangle_url=row.logo_rectangle_url,
+        logo_url=logo_store.public_logo_url(row.logo_url),
+        logo_rectangle_url=logo_store.public_logo_url(row.logo_rectangle_url),
         logo_emoji=row.logo_emoji,
         primary_color=row.primary_color or "#22c55e",
         accent_color=row.accent_color,
@@ -603,8 +625,9 @@ def _member_denied(role: str) -> HTTPException:
     return HTTPException(status_code=403, detail="You do not have permission to change this member")
 
 
+# Organization logos uploaded before the drive layout (#1970): on the API's local
+# disk, relative to its working directory. Read (and archived) only.
 ORG_LOGO_UPLOAD_DIR = Path("uploads") / "org-logos"
-ORG_LOGO_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 ALLOWED_IMAGE_TYPES = {
     "image/png": ".png",
@@ -637,7 +660,7 @@ async def list_organizations(
     # Each organization with the caller's role there, read once from IAM: the account
     # menu decides Organization Settings from this one answer.
     roles = await service.organization_roles(current_user.id, [row.id for row in rows])
-    return [Organization(**row.__dict__, current_user_role=roles.get(row.id)) for row in rows]
+    return [_to_schema(row, current_user_role=roles.get(row.id)) for row in rows]
 
 
 @router.get("/{org_id}", dependencies=[guard("GetOrganization", workspace=None, org="org_id")])
@@ -654,7 +677,7 @@ async def get_organization(
     row = await service.get_organization(org_id=org_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Organization not found")
-    return Organization(**row.__dict__, current_user_role=role)
+    return _to_schema(row, current_user_role=role)
 
 
 @router.post("", dependencies=[declares("CreateOrganization")])
@@ -672,6 +695,10 @@ async def create_organization(
         "ListOrganizationCatalog", user=current_user, org=org.offer_from
     ):
         raise HTTPException(status_code=404, detail="No organization to copy the offer from")
+    try:
+        check_new_accent(org.accent_color)
+    except AccentTooLightError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     try:
         row = await service.create_organization(
             org_id=org_id,
@@ -730,6 +757,13 @@ async def update_organization(
     current_user: User = Depends(get_current_user_required),
     service: OrganizationService = Depends(get_organization_service),
 ) -> Organization:
+    if updates.accent_color is not None:
+        # A new accent must read on white; the stored one passes unchanged.
+        stored = await service.get_organization(org_id)
+        try:
+            check_new_accent(updates.accent_color, stored.accent_color if stored else None)
+        except AccentTooLightError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
     try:
         row = await service.update_organization(
             org_id=org_id,
@@ -774,6 +808,89 @@ async def delete_organization(
     return {"status": "deleted", "id": org_id}
 
 
+LOGO_MIME_TYPES = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".svg": "image/svg+xml",
+}
+
+
+# The organization field each logo kind is stored in.
+LOGO_FIELDS = {"square": "logo_url", "rectangle": "logo_rectangle_url"}
+
+
+async def _upload_org_logo(
+    org_id: str,
+    kind: str,
+    file: UploadFile,
+    service: OrganizationService,
+    storage: ObjectStorageService,
+) -> dict:
+    """Store the logo in Organization Files (``logo_store``); the previous one is archived."""
+    if file.content_type not in ALLOWED_IMAGE_TYPES:
+        raise HTTPException(status_code=400, detail="Invalid file type")
+    contents = await file.read()
+    if len(contents) > MAX_IMAGE_SIZE:
+        raise HTTPException(status_code=400, detail="File too large (max 5MB)")
+
+    org = await service.get_organization(org_id=org_id)
+    if org is None or not is_safe_drive_id(org_id):
+        raise HTTPException(status_code=404, detail="Organization not found")
+
+    now = datetime.now(UTC)
+    saved = logo_store.save_logo(
+        storage, org_id, kind, contents, ALLOWED_IMAGE_TYPES[file.content_type], now
+    )
+    url = logo_store.logo_url(org_id, kind, saved.digest)
+    field = LOGO_FIELDS[kind]
+    previous = getattr(org, field)
+    if url != previous:
+        updated = await service.update_organization(
+            org_id=org_id,
+            updates=OrganizationUpdateInput(
+                logo_url=url if kind == "square" else None,
+                logo_rectangle_url=url if kind == "rectangle" else None,
+                updated_at=now.replace(tzinfo=None),
+                set_fields={field, "updated_at"},
+            ),
+        )
+        if updated is None:
+            raise HTTPException(status_code=404, detail="Organization not found")
+        _archive_legacy_logo(storage, org_id, previous, now)
+    return {field: url, "filename": saved.key, "changed": saved.changed}
+
+
+def _archive_legacy_logo(
+    storage: ObjectStorageService, org_id: str, previous: str | None, now: datetime
+) -> None:
+    """A logo from before the drive layout: kept in the drive's archives, off the disk."""
+    filename = logo_store.legacy_logo_filename(previous)
+    if filename is None:
+        return
+    path = ORG_LOGO_UPLOAD_DIR / filename
+    if path.is_file():
+        logo_store.archive_legacy_logo(storage, org_id, filename, path.read_bytes(), now)
+        path.unlink(missing_ok=True)
+
+
+def _logo_response(content: bytes, extension: str) -> Response:
+    headers = {"Cache-Control": "private, max-age=86400"}
+    if extension == ".svg":
+        # An uploaded SVG must never run script on our origin.
+        headers["Content-Security-Policy"] = (
+            "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+        )
+        headers["X-Content-Type-Options"] = "nosniff"
+    return Response(
+        content=content,
+        media_type=LOGO_MIME_TYPES.get(extension, "application/octet-stream"),
+        headers=headers,
+    )
+
+
 @router.post(
     "/{org_id}/upload-logo-square",
     dependencies=[
@@ -790,38 +907,9 @@ async def upload_org_logo_square(
     file: UploadFile = File(...),
     current_user: User = Depends(get_current_user_required),
     service: OrganizationService = Depends(get_organization_service),
+    object_storage: ObjectStorageService = Depends(_get_object_storage),
 ) -> dict:
-    if file.content_type not in ALLOWED_IMAGE_TYPES:
-        raise HTTPException(status_code=400, detail="Invalid file type")
-    contents = await file.read()
-    if len(contents) > MAX_IMAGE_SIZE:
-        raise HTTPException(status_code=400, detail="File too large (max 5MB)")
-
-    ext = ALLOWED_IMAGE_TYPES[file.content_type]
-    filename = f"org-{org_id}-square{ext}"
-    filepath = ORG_LOGO_UPLOAD_DIR / filename
-    with open(filepath, "wb") as file_handle:
-        file_handle.write(contents)
-
-    org = await service.get_organization(org_id=org_id)
-    if org is None:
-        raise HTTPException(status_code=404, detail="Organization not found")
-
-    if org.logo_url and org.logo_url.startswith("/uploads/org-logos/"):
-        old = ORG_LOGO_UPLOAD_DIR / os.path.basename(org.logo_url)
-        old.unlink(missing_ok=True)
-
-    updated = await service.update_organization(
-        org_id=org_id,
-        updates=OrganizationUpdateInput(
-            logo_url=f"/uploads/org-logos/{filename}",
-            updated_at=datetime.now(UTC).replace(tzinfo=None),
-            set_fields={"logo_url", "updated_at"},
-        ),
-    )
-    if updated is None:
-        raise HTTPException(status_code=404, detail="Organization not found")
-    return {"logo_url": updated.logo_url}
+    return await _upload_org_logo(org_id, "square", file, service, object_storage)
 
 
 @router.post(
@@ -840,38 +928,31 @@ async def upload_org_logo_rectangle(
     file: UploadFile = File(...),
     current_user: User = Depends(get_current_user_required),
     service: OrganizationService = Depends(get_organization_service),
+    object_storage: ObjectStorageService = Depends(_get_object_storage),
 ) -> dict:
-    if file.content_type not in ALLOWED_IMAGE_TYPES:
-        raise HTTPException(status_code=400, detail="Invalid file type")
-    contents = await file.read()
-    if len(contents) > MAX_IMAGE_SIZE:
-        raise HTTPException(status_code=400, detail="File too large (max 5MB)")
+    return await _upload_org_logo(org_id, "rectangle", file, service, object_storage)
 
-    ext = ALLOWED_IMAGE_TYPES[file.content_type]
-    filename = f"org-{org_id}-rectangle{ext}"
-    filepath = ORG_LOGO_UPLOAD_DIR / filename
-    with open(filepath, "wb") as file_handle:
-        file_handle.write(contents)
 
-    org = await service.get_organization(org_id=org_id)
-    if org is None:
-        raise HTTPException(status_code=404, detail="Organization not found")
+@public_router.get("/{org_id}/logo/{kind}")
+async def get_org_logo(
+    org_id: str,
+    kind: str,
+    object_storage: ObjectStorageService = Depends(_get_object_storage),
+) -> Response:
+    """The organization logo from its drive, else a legacy file on this API's disk.
 
-    if org.logo_rectangle_url and org.logo_rectangle_url.startswith("/uploads/org-logos/"):
-        old = ORG_LOGO_UPLOAD_DIR / os.path.basename(org.logo_rectangle_url)
-        old.unlink(missing_ok=True)
-
-    updated = await service.update_organization(
-        org_id=org_id,
-        updates=OrganizationUpdateInput(
-            logo_rectangle_url=f"/uploads/org-logos/{filename}",
-            updated_at=datetime.now(UTC).replace(tzinfo=None),
-            set_fields={"logo_rectangle_url", "updated_at"},
-        ),
-    )
-    if updated is None:
-        raise HTTPException(status_code=404, detail="Organization not found")
-    return {"logo_rectangle_url": updated.logo_rectangle_url}
+    Public: ``<img>`` tags (sidebar, account menu, login page) cannot send a bearer token.
+    """
+    if not is_safe_drive_id(org_id) or kind not in logo_store.LOGO_KINDS:
+        raise HTTPException(status_code=404, detail="Logo not found")
+    stored = logo_store.read_logo(object_storage, org_id, kind)
+    if stored is not None:
+        return _logo_response(stored.content, stored.extension)
+    for filename in logo_store.legacy_logo_filenames(org_id, kind):
+        path = ORG_LOGO_UPLOAD_DIR / filename
+        if path.is_file():
+            return _logo_response(path.read_bytes(), path.suffix)
+    raise HTTPException(status_code=404, detail="Logo not found")
 
 
 def _workspace_payload(
@@ -891,8 +972,8 @@ def _workspace_payload(
         "logo_url": resolve_stored_asset_url(ws.logo_url),
         "logo_emoji": ws.logo_emoji,
         "workspace_group": ws.workspace_group,
-        "organization_logo_url": resolve_stored_asset_url(org_logo_url),
-        "organization_logo_rectangle_url": resolve_stored_asset_url(org_logo_rect_url),
+        "organization_logo_url": logo_store.public_logo_url(org_logo_url),
+        "organization_logo_rectangle_url": logo_store.public_logo_url(org_logo_rect_url),
         # The deployment's enabled features: a policy gives each.
         "features": offered_features(settings.feature_flags),
     }
@@ -1396,7 +1477,8 @@ async def invite_org_member(
     named (with whether they administer it) and capability groups; with no
     workspace and no org admin, among the organization's people. The answer is the
     same either way. IAM decided who may invite (the guard) and decides what each
-    group may be given by the caller (``by``)."""
+    group may be given by the caller (``by``). With ``notify`` False nobody is
+    mailed (the inviting user's limit still counts: an account is made)."""
     try:
         grant = invite.grant(org_id)
     except ValueError as exc:
@@ -1406,7 +1488,8 @@ async def invite_org_member(
         get_rate_limit_identifier(request, current_user.id),
         "/api/organizations/members/invite",
     )
-    await check_rate_limit(f"email:{email}", "/api/organizations/members/invite")
+    if invite.notify:
+        await check_rate_limit(f"email:{email}", "/api/organizations/members/invite")
 
     workspaces = invite.workspace_grants()
     if workspaces:
@@ -1416,7 +1499,8 @@ async def invite_org_member(
                 status_code=400,
                 detail="workspace_id must belong to this organization",
             )
-    await check_invitation_mail_quota(org_id, workspaces[0].id if workspaces else None)
+    if invite.notify:
+        await check_invitation_mail_quota(org_id, workspaces[0].id if workspaces else None)
     with people_errors(_member_denied):
         result = await people.create_or_link(
             email=email,
@@ -1426,6 +1510,7 @@ async def invite_org_member(
             by=current_user,
             profile=_invite_profile(invite),
             organization_id=org_id,
+            notify=invite.notify,
         )
     member = await service.get_organization_member(org_id=org_id, user_id=result.user.id)
     await _sync_member_drive(db, object_storage, result.user.id)
@@ -1784,17 +1869,32 @@ async def add_org_domain(
 ) -> OrganizationDomain:
 
     now = datetime.now(UTC).replace(tzinfo=None)
-    try:
+
+    async def add() -> OrganizationDomainRecord:
         row = await service.add_domain(org_id=org_id, domain=domain_data.domain, now=now)
+        # Its record already published: verified at once.
+        if not row.is_verified and await domain_proof.proven(row.domain, row.verification_token):
+            row = (
+                await service.verify_domain(org_id=org_id, domain_id=row.id, verified_at=now) or row
+            )
+        return row
+
+    try:
+        row = await audited_change(
+            DOMAIN_AUDIT,
+            "organizations",
+            "add_domain",
+            org_id,
+            add,
+            user=current_user,
+            detail=domain_data.domain,
+        )
     except OrganizationDomainNotAllowedError as exc:
         raise HTTPException(
             status_code=400, detail="A public mail domain belongs to no organization"
         ) from exc
     except OrganizationDomainAlreadyExistsError as exc:
         raise HTTPException(status_code=400, detail="Domain already registered") from exc
-    # Its record already published: verified at once.
-    if not row.is_verified and await domain_proof.proven(row.domain, row.verification_token):
-        row = await service.verify_domain(org_id=org_id, domain_id=row.id, verified_at=now) or row
     return _domain_view(row)
 
 
@@ -1834,10 +1934,18 @@ async def verify_org_domain(
             ),
         )
 
-    verified = await service.verify_domain(
-        org_id=org_id,
-        domain_id=domain_id,
-        verified_at=datetime.now(UTC).replace(tzinfo=None),
+    verified = await audited_change(
+        DOMAIN_AUDIT,
+        "organizations",
+        "verify_domain",
+        domain_id,
+        lambda: service.verify_domain(
+            org_id=org_id,
+            domain_id=domain_id,
+            verified_at=datetime.now(UTC).replace(tzinfo=None),
+        ),
+        user=current_user,
+        detail=f"{domain.domain} of {org_id}",
     )
     if verified is None:
         raise HTTPException(status_code=404, detail="Domain not found")
@@ -1891,8 +1999,16 @@ async def set_org_domain_provider(
         providers, _ = await oidc_runtime.RUNTIME.identity.providers()
         if update.provider not in {p.name for p in providers}:
             raise HTTPException(status_code=400, detail="Unknown identity provider")
-    row = await service.set_domain_provider(
-        org_id=org_id, domain_id=domain_id, provider=update.provider
+    row = await audited_change(
+        DOMAIN_AUDIT,
+        "organizations",
+        "update_domain",
+        domain_id,
+        lambda: service.set_domain_provider(
+            org_id=org_id, domain_id=domain_id, provider=update.provider
+        ),
+        user=current_user,
+        detail=f"of {org_id}: sign-ins to {update.provider or 'the default provider'}",
     )
     if row is None:
         raise HTTPException(status_code=404, detail="Domain not found")
@@ -1917,7 +2033,15 @@ async def delete_org_domain(
     service: OrganizationService = Depends(get_organization_service),
 ) -> dict:
 
-    deleted = await service.delete_domain(org_id=org_id, domain_id=domain_id)
+    deleted = await audited_change(
+        DOMAIN_AUDIT,
+        "organizations",
+        "remove_domain",
+        domain_id,
+        lambda: service.delete_domain(org_id=org_id, domain_id=domain_id),
+        user=current_user,
+        detail=f"of {org_id}",
+    )
     if not deleted:
         raise HTTPException(status_code=404, detail="Domain not found")
     return {"message": "Domain removed successfully"}

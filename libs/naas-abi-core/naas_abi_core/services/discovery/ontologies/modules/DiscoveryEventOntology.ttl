@@ -1,0 +1,101 @@
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix dc: <http://purl.org/dc/terms/> .
+@prefix dc11: <http://purl.org/dc/elements/1.1/> .
+@prefix abi: <http://ontology.naas.ai/abi/> .
+@prefix disc: <http://ontology.naas.ai/abi/discovery/> .
+
+disc:DiscoveryEventOntology a owl:Ontology ;
+  dc:title "Discovery Event Ontology"@en ;
+  dc:description "Events recorded by discovery and the engine's broker control when a module registers or leaves the registry, and when a module's job is triggered, scheduled or cancelled."@en ;
+  dc:license <https://creativecommons.org/licenses/by/4.0/> ;
+  owl:imports <http://ontology.naas.ai/abi/EventService>, <http://ontology.naas.ai/abi/ActionOntology> ;
+  abi:pythonPackage    "naas_abi_core.services.discovery" ;
+  abi:ontologyResource "ontologies/modules/DiscoveryEventOntology.ttl" ;
+  abi:pythonResource   "ontologies/modules/DiscoveryEventOntology.py" ;
+  dc11:date "2026-12-09"^^xsd:date .
+
+# ModuleRegistered: published after DiscoveryService.register() adds a new instance
+# (a repeated registration of the same instance changes nothing and records nothing).
+disc:ModuleRegistered a owl:Class ;
+    rdfs:label "ModuleRegistered"@en ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/discovery/Register> ;
+    skos:definition "An event recorded when a new instance of a module is registered with discovery."@en .
+
+# ModuleUnregistered: published after DiscoveryService.unregister() or evict() removes an instance.
+disc:ModuleUnregistered a owl:Class ;
+    rdfs:label "ModuleUnregistered"@en ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction
+        <http://ontology.naas.ai/abi/action/discovery/Evict>,
+        <http://ontology.naas.ai/abi/action/discovery/Unregister> ;
+    skos:definition "An event recorded when an instance of a module leaves the discovery registry: unregistered by its module, or evicted by an administrator."@en .
+
+# JobRunChange: published by the engine's broker control once it has written a
+# module job's trigger, schedules or cancel into the jobs stream.
+disc:JobRunChange a owl:Class ;
+    rdfs:label "JobRunChange"@en ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction
+        <http://ontology.naas.ai/abi/action/discovery/CancelJobRun>,
+        <http://ontology.naas.ai/abi/action/discovery/ScheduleJob>,
+        <http://ontology.naas.ai/abi/action/discovery/TriggerJob> ;
+    skos:definition "An event recorded when the engine writes a trigger, the schedules or a cancel of a module's job for a caller."@en .
+
+disc:moduleId a owl:DatatypeProperty ;
+    rdfs:label "module id"@en ;
+    rdfs:domain disc:ModuleRegistered, disc:ModuleUnregistered, disc:JobRunChange ;
+    rdfs:range xsd:string ;
+    skos:definition "Identifier of the module the operation concerned."@en .
+
+disc:instanceId a owl:DatatypeProperty ;
+    rdfs:label "instance id"@en ;
+    rdfs:domain disc:ModuleRegistered, disc:ModuleUnregistered ;
+    rdfs:range xsd:string ;
+    skos:definition "Identifier of the registered instance of the module (one process serving it)."@en .
+
+disc:cause a owl:DatatypeProperty ;
+    rdfs:label "cause"@en ;
+    rdfs:domain disc:ModuleUnregistered ;
+    rdfs:range xsd:string ;
+    skos:definition "Why the instance left the registry: 'unregistered' by its module, or 'evicted' by an administrator."@en .
+
+disc:operation a owl:DatatypeProperty ;
+    rdfs:label "operation"@en ;
+    rdfs:domain disc:JobRunChange ;
+    rdfs:range xsd:string ;
+    skos:definition "What was written for the job: 'trigger', 'schedule' or 'cancel'."@en .
+
+disc:project a owl:DatatypeProperty ;
+    rdfs:label "project"@en ;
+    rdfs:domain disc:JobRunChange ;
+    rdfs:range xsd:string ;
+    skos:definition "Discovery project the job belongs to."@en .
+
+disc:jobName a owl:DatatypeProperty ;
+    rdfs:label "job name"@en ;
+    rdfs:domain disc:JobRunChange ;
+    rdfs:range xsd:string ;
+    skos:definition "Name of the module's job (a workflow or a pipeline is a job of kind workflow)."@en .
+
+disc:runId a owl:DatatypeProperty ;
+    rdfs:label "run id"@en ;
+    rdfs:domain disc:JobRunChange ;
+    rdfs:range xsd:string ;
+    skos:definition "Identifier of the job run a trigger starts or a cancel stops; none for schedules."@en .
+
+disc:triggerKind a owl:DatatypeProperty ;
+    rdfs:label "trigger kind"@en ;
+    rdfs:domain disc:JobRunChange ;
+    rdfs:range xsd:string ;
+    skos:definition "Kind of a stored trigger: 'manual', or 'event' when the job's own module triggered it on an event."@en .
+
+disc:scheduleCount a owl:DatatypeProperty ;
+    rdfs:label "schedule count"@en ;
+    rdfs:domain disc:JobRunChange ;
+    rdfs:range xsd:integer ;
+    skos:definition "Number of schedules the job has after its schedules were written (0 clears them)."@en .

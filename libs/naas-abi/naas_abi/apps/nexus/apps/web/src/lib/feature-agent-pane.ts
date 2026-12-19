@@ -1,8 +1,22 @@
 import type { FeatureKey } from '@/lib/feature-access';
 import { pickAgentByRef } from '@/lib/parse-agent-ref';
 import { pickFeaturePaneAgent } from '@/lib/pick-workspace-default-agent';
-import { useAgentsStore } from '@/stores/agents';
+import { useAgentsStore, type Agent } from '@/stores/agents';
 import { useWorkspaceStore } from '@/stores/workspace';
+
+const NO_AGENTS: Agent[] = [];
+
+/** The agents held for the current workspace, or none while the list held is
+ * another workspace's (a switch, until the new roster arrives).
+ *
+ * Binding from that list put the previous workspace's agent in the pane, and
+ * the pane then sent with it (#1967).
+ */
+export function currentWorkspaceAgents(): Agent[] {
+  const workspaceId = useWorkspaceStore.getState().currentWorkspaceId;
+  const { agents, agentsWorkspaceId } = useAgentsStore.getState();
+  return workspaceId && agentsWorkspaceId === workspaceId ? agents : NO_AGENTS;
+}
 
 /** Bind the right pane to the agent of a section (the Slides rule, generalized).
  *
@@ -30,7 +44,7 @@ export function bindFeaturePaneAgent(
   opts?: { force?: boolean; appAgentRef?: string | null },
 ): string | null {
   const ws = useWorkspaceStore.getState();
-  const agents = useAgentsStore.getState().agents;
+  const agents = currentWorkspaceAgents();
   const target = pickPaneAgentForSurface(agents, surface, opts?.appAgentRef);
   if (!target) return null;
   const currentStillValid = Boolean(
@@ -61,4 +75,68 @@ export function openFeatureAgentPane(
     force: Boolean(opts?.resourceId) || Boolean(opts?.freshChat),
     appAgentRef: opts?.appAgentRef,
   });
+}
+
+export type PaneSendRefusal =
+  | 'no-workspace'
+  | 'conversation-outside-workspace'
+  | 'agent-outside-workspace';
+
+/** Why a pane send must not go out, or null when it may.
+ *
+ * The pane sends in the current workspace only: its agent must be on the
+ * roster held for that workspace, and its conversation, when held here, must
+ * belong to it. An empty agent goes: the API then picks among the agents the
+ * caller may use in the workspace the request names. A conversation not held
+ * here goes too: the send opens a new one in the current workspace.
+ */
+export function paneSendRefusal(
+  agentId: string | null | undefined,
+  conversationId: string | null | undefined,
+): PaneSendRefusal | null {
+  const ws = useWorkspaceStore.getState();
+  const workspaceId = ws.currentWorkspaceId;
+  if (!workspaceId) return 'no-workspace';
+  if (conversationId) {
+    const conversation = ws.conversations.find((c) => c.id === conversationId);
+    if (conversation && conversation.workspaceId !== workspaceId) {
+      return 'conversation-outside-workspace';
+    }
+  }
+  if (agentId && !currentWorkspaceAgents().some((a) => a.id === agentId)) {
+    return 'agent-outside-workspace';
+  }
+  return null;
+}
+
+/** Put the pane back on the current workspace after a refused send.
+ *
+ * Drops the threads of other workspaces and the agent choice, then binds the
+ * section's agent from the current roster (the workspace default, or Abi).
+ * While the roster held is another workspace's, the agent stays empty and the
+ * roster is loaded: its arrival binds the pane.
+ */
+export function rebindPaneToCurrentWorkspace(
+  surface: FeatureKey | null,
+  opts?: { appAgentRef?: string | null },
+): string | null {
+  const workspaceId = useWorkspaceStore.getState().currentWorkspaceId;
+  useWorkspaceStore.setState((state) => {
+    const here = new Set(
+      state.conversations.filter((c) => c.workspaceId === workspaceId).map((c) => c.id),
+    );
+    return {
+      paneOpenTabIds: state.paneOpenTabIds.filter((id) => here.has(id)),
+      paneConversationId:
+        state.paneConversationId && here.has(state.paneConversationId)
+          ? state.paneConversationId
+          : null,
+      paneAgent: '',
+      paneAgentExplicitlySelected: false,
+    };
+  });
+  if (workspaceId && useAgentsStore.getState().agentsWorkspaceId !== workspaceId) {
+    void useAgentsStore.getState().fetchAgents(workspaceId);
+  }
+  return bindFeaturePaneAgent(surface, { force: true, appAgentRef: opts?.appAgentRef });
 }

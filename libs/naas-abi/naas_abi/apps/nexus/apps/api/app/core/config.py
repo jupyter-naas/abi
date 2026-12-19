@@ -9,9 +9,15 @@ from pathlib import Path
 from typing import Any, Literal
 
 from naas_abi.apps.nexus.access_config import NexusMigrationConfig, NexusModelsConfig
+from naas_abi.apps.nexus.apps.api.app.services.relying_apps.registry import (
+    RelyingAppConfig,
+    validate_relying_apps,
+)
 from naas_abi.apps.nexus.files_config import FilesConfig
 from naas_abi.apps.nexus.graph_policy_config import WorkspaceGraphPolicyConfig
 from naas_abi.apps.nexus.maps_seed_config import WorkspaceMapsSeedConfig
+from naas_abi.apps.nexus.ontology_iri import normalize_domain
+from naas_abi.apps.nexus.ontology_iri import ontology_namespace as resolve_ontology_namespace
 from naas_abi.apps.nexus.user_seed_config import UserSeedConfig
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -30,6 +36,9 @@ class TenantConfig(BaseModel):
 
     # The site's name (Platform Settings > General); the tab title stands in without one.
     name: str | None = None
+    # The platform's domain (a host name, ``example.org``): the ontology namespace
+    # is ``https://ontology.<domain>/`` unless ``ontology_base_uri`` names one.
+    domain: str | None = None
     tab_title: str = "ABI Nexus | naas.ai"
     favicon_url: str | None = None
     logo_url: str | None = None
@@ -56,7 +65,16 @@ class TenantConfig(BaseModel):
     show_terms_footer: bool = False
     show_powered_by: bool = False
     login_footer_text: str | None = None
+    # The theme of a browser that has none yet, on the pages outside a workspace
+    # (sign-in landing, account, organization): a workspace applies its
+    # organization's. Unset keeps the web app's own default (dark).
+    default_theme: Literal["light", "dark", "system"] | None = None
     apps: list["ExternalAppConfig"] = Field(default_factory=list)
+
+    @field_validator("domain")
+    @classmethod
+    def _domain_is_a_host_name(cls, value: str | None) -> str | None:
+        return normalize_domain(value)
 
 
 class ExternalAppConfig(BaseModel):
@@ -303,9 +321,10 @@ class FeatureFlagsConfig(BaseModel):
     )
     # The features each level uses, within each workspace's offer
     # (services/iam/levels.py): a level left out keeps its default
-    # (``levels.VIEWER_FEATURES``, ``levels.MEMBER_FEATURES``). A workspace admin
-    # uses every feature. Its level policy is rewritten at the next start.
-    level_features: dict[Literal["viewer", "member"], list[FeatureKey]] = Field(
+    # (``levels.VIEWER_FEATURES``, ``levels.MEMBER_FEATURES``,
+    # ``levels.EXTERNAL_VIEWER_FEATURES``). A workspace admin uses every feature. Its
+    # level policy is rewritten at the next start.
+    level_features: dict[Literal["viewer", "member", "external_viewer"], list[FeatureKey]] = Field(
         default_factory=dict
     )
     # Whether a Viewer reads their My Files (and their platform storage). Off: the
@@ -539,8 +558,12 @@ class Settings(BaseSettings):
         extra="ignore",  # Ignore extra environment variables
     )
 
-    # Tenant branding (tab title, favicon)
+    # Tenant branding (tab title, favicon) and the platform's domain
     tenant: TenantConfig = Field(default_factory=TenantConfig)
+
+    # The ontology namespace, as ``naas_abi``'s ``NexusConfig`` resolved it; unset,
+    # ``ontology_namespace()`` derives it from ``tenant.domain`` the same way.
+    ontology_base_uri: str | None = None
 
     # Feature access policy consumed by workspace bootstrap responses
     feature_flags: FeatureFlagsConfig = Field(default_factory=FeatureFlagsConfig)
@@ -595,6 +618,11 @@ class Settings(BaseSettings):
     # Env: GRAPH_QUERY_CACHE_TTL_SECONDS. 0 disables caching (always live).
     graph_query_cache_ttl_seconds: int = 300
 
+    # Where the graph read model (lists, KPIs, search of the Knowledge graph and Ontology
+    # pages; ``services/graph_read_model``) is kept: Nexus's tables (``sql``), or memory
+    # (``memory``: local development, rebuilt at each start). Env: GRAPH_READ_MODEL.
+    graph_read_model: Literal["sql", "memory"] = "sql"
+
     # The engine's dataset namespaces every workspace's viewers and members read (the
     # platform's modules' shared data). None by default: a namespace is shared only
     # by naming it here, so the engine's own (the event archive, what a kernel job
@@ -634,6 +662,10 @@ class Settings(BaseSettings):
         if isinstance(value, list):
             return [{"name": item} if isinstance(item, str) else item for item in value]
         return value
+
+    def ontology_namespace(self) -> str:
+        """The platform's ontology namespace (``ontology_iri.ontology_namespace``)."""
+        return resolve_ontology_namespace(self.tenant.domain, self.ontology_base_uri)
 
     # Coding workspaces (Coder editor + Forgejo monorepo auto-clone). clone
     # host/scheme are what a *workspace container* uses to reach Forgejo (not the
@@ -732,6 +764,16 @@ class Settings(BaseSettings):
     # Origins of other relying parties of the built-in IdP (/idp); Nexus's own
     # (the redirect URI's and the web app's) are implied.
     idp_client_origins: list[str] = Field(default_factory=list)
+    # Third-party web apps (a client portal) that sign a person in at one of the
+    # engine's identity providers and call the OpenAI gateway as that person, with
+    # a token their service key buys at /api/iam/token (#2046). Their redirect URIs'
+    # origins may sign in at /idp. ``services/relying_apps/registry.py``.
+    relying_apps: list[RelyingAppConfig] = Field(default_factory=list)
+
+    @field_validator("relying_apps", mode="after")
+    @classmethod
+    def _check_relying_apps(cls, value: list[RelyingAppConfig]) -> list[RelyingAppConfig]:
+        return validate_relying_apps(value)
 
     @field_validator("pages_sso_secrets", mode="before")
     @classmethod
@@ -764,10 +806,9 @@ class Settings(BaseSettings):
 
     # ABI Engine
     abi_api_url: str = "http://localhost:8001"
-    abi_api_key: str | None = None
 
     # Origins (``host:port`` or a URL) of model servers on the deployment's own
-    # network: a workspace's ABI server, a model gateway. Chat providers reach
+    # network: an inference server, a model gateway. Chat providers reach
     # public addresses only, plus these origins and, for Ollama calls, the
     # platform Ollama's origin.
     provider_allowed_origins: list[str] = Field(default_factory=list)

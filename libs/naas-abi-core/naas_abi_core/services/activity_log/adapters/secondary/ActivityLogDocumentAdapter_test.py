@@ -303,6 +303,47 @@ def test_an_older_writer_never_moves_the_actor_document_back(root):
     assert [e.attributes["i"] for e in a.query(actor)] == [1, 0]
 
 
+def test_a_writer_waits_a_random_time_after_a_conflict(root, monkeypatch):
+    # The writer that won keeps its version and writes again at once; the one
+    # that lost reads again first. Without a pause it can lose every attempt.
+    from naas_abi_core.services.activity_log.adapters.secondary import (
+        ActivityLogDocumentAdapter as module,
+    )
+
+    pauses: list[float] = []
+    monkeypatch.setattr(module, "_sleep", pauses.append)
+    actor = f"user:{uuid4()}"
+    a, a_spy = spied(root)
+    b = wired(root)
+    record(a, actor, 0)  # no conflict: no pause
+    assert pauses == []
+
+    a_spy.before_batch = lambda: record(b, actor, 1)
+    record(a, actor, 2)
+
+    assert len(pauses) == 1
+    assert 0 <= pauses[0] <= module.CONFLICT_PAUSE_FIRST
+    assert [e.attributes["i"] for e in a.query(actor)] == [0, 1, 2]
+
+
+def test_the_pause_after_a_conflict_doubles_up_to_its_cap(monkeypatch):
+    from naas_abi_core.services.activity_log.adapters.secondary import (
+        ActivityLogDocumentAdapter as module,
+    )
+
+    monkeypatch.setattr(module.random, "uniform", lambda low, high: high)
+    pauses: list[float] = []
+    monkeypatch.setattr(module, "_sleep", pauses.append)
+
+    for attempt in range(module.MAX_ATTEMPTS):
+        module._pause_after_conflict(attempt)
+
+    first = module.CONFLICT_PAUSE_FIRST
+    assert pauses[:3] == [first, 2 * first, 4 * first]
+    assert max(pauses) == module.CONFLICT_PAUSE_MAX
+    assert sum(pauses) < 2.0  # a writer gives up within two seconds
+
+
 def test_many_writers_on_one_actor_converge(root):
     actor = f"user:{uuid4()}"
     engines = [wired(root) for _ in range(4)]
@@ -713,3 +754,38 @@ def test_over_nats_a_batch_past_one_request_is_cut_to_fit_the_broker(
     stored = adapter.query(actor)
     assert [e.attributes["i"] for e in stored] == list(range(-1, 12))
     assert [e.seq for e in stored] == list(range(1, 14))
+
+
+def test_query_across_orders_by_time_even_where_an_actor_s_seq_does_not(root):
+    """A slow request is recorded once answered, after quicker ones stamped later: its seq
+    comes after theirs, its time before. Read across actors, the time decides (#1916)."""
+    adapter = wired(root)
+    base = datetime(2026, 12, 8, 10, 0, tzinfo=UTC)
+    for actor, second in (("user:a", 5), ("user:b", 3), ("user:a", 1)):
+        adapter.record(
+            ActivityEvent(
+                actor_id=actor,
+                event_type="http.request",
+                timestamp=base.replace(second=second),
+                attributes={"second": second},
+            )
+        )
+
+    with adapter.query_across() as events:
+        read = [(e.actor_id, e.seq, e.attributes["second"]) for e in events]
+    assert read == [("user:a", 2, 1), ("user:b", 1, 3), ("user:a", 1, 5)]
+
+
+def test_query_across_narrows_to_more_actors_than_one_query_names(root, monkeypatch):
+    from naas_abi_core.services.activity_log.adapters.secondary import (
+        ActivityLogDocumentAdapter as module,
+    )
+
+    adapter = wired(root)
+    adapter.record_many(
+        [ActivityEvent(actor_id=f"user:{n}", event_type="x") for n in range(4)]
+    )
+    monkeypatch.setattr(module, "MAX_IN_VALUES", 2)
+
+    with adapter.query_across(actors=["user:0", "user:2", "user:3"]) as events:
+        assert sorted(e.actor_id for e in events) == ["user:0", "user:2", "user:3"]

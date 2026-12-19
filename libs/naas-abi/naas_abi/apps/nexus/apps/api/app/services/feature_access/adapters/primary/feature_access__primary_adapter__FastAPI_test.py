@@ -79,12 +79,15 @@ def test_a_batch_saves_as_the_caller_and_a_malformed_one_changes_nothing(client)
     rows = {row["key"]: row for row in saved.json()["features"]}
     assert saved.json()["errors"] == {}
     assert (rows["chat"]["choice"], rows["files"]["choice"]) == ("everyone", "nobody")
+    # Dave may not read the workspace's configuration: the save asks its read first, and
+    # answers nothing of it (#1342).
     refused = client.put(
         PATH,
         json={"changes": [{"feature": "chat", "choice": "nobody"}]},
         headers={"x-user": "dave"},
     )
-    assert refused.status_code == 200 and "chat" in refused.json()["errors"]
+    assert refused.status_code == 403
+    assert set(refused.json()) == {"detail"} and "Alpha" not in refused.text
 
 
 def test_the_offer_reads_as_configuration_and_saves_as_the_caller(client):
@@ -162,8 +165,7 @@ def test_the_files_given_are_read_with_the_offer_and_saved_as_the_caller(client)
 def test_the_models_are_read_with_the_offer_and_saved_as_the_caller(client, nexus, acme):  # noqa: F811
     """Olivia limits Acme's workspace to one model, its default; a list with no default
     is 422; Dave (a member) may not change the offer."""
-    from naas_abi.apps.nexus.apps.api.app.services.feature_access.service_test import _access
-    from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
+    from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam, widen_above
     from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
         Offer,
         offer_of,
@@ -172,12 +174,11 @@ def test_the_models_are_read_with_the_offer_and_saved_as_the_caller(client, nexu
     from naas_abi_core.engine.call_context import use_call_context
 
     with use_call_context(NexusIam.context("root")):
-        org = nexus.iam.get_policy(_access(nexus, acme).parent_id)
-        nexus.iam.update_policy(
-            org.id,
-            expected_revision=org.revision,
-            document=with_offer(
-                org.document, offer_of(org.document).merged(Offer.of(models=["*"]))
+        widen_above(
+            nexus.iam,
+            acme.access_policy_id,
+            lambda document: with_offer(
+                document, offer_of(document).merged(Offer.of(models=["*"]))
             ),
         )
     path = "/api/workspaces/alpha/offer/models"

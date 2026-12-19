@@ -1,0 +1,54 @@
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix dc: <http://purl.org/dc/terms/> .
+@prefix dc11: <http://purl.org/dc/elements/1.1/> .
+@prefix abi: <http://ontology.naas.ai/abi/> .
+@prefix sysadmin: <http://ontology.naas.ai/abi/sysadmin/> .
+
+# What a platform administrator does in the System app (services/sysadmin): the
+# data of the kernel services changed or revealed, jobs triggered, cancelled, paused
+# or resumed, agent runs cancelled. Each is recorded like every other
+# abi:AdminChange (requested, then succeeded or failed; no record, no change), and
+# is nexus:ManageSystem's run. Decision: docs/adr/20261209_activity_permissions_bridge.md,
+# S4 (#1866).
+
+abi:SysadminEventOntology a owl:Ontology ;
+  dc:title "System Administration Event Ontology"@en ;
+  dc:description "Events recorded for what a platform administrator does in the System app: kernel service data changed or revealed, jobs and agent runs controlled."@en ;
+  dc:license <https://creativecommons.org/licenses/by/4.0/> ;
+  owl:imports <http://ontology.naas.ai/abi/IAMChangeEventOntology>, <http://ontology.naas.ai/abi/ActionOntology> ;
+  abi:pythonPackage    "naas_abi.apps.nexus.apps.api.app.services.sysadmin" ;
+  abi:ontologyResource "ontologies/modules/SysadminEventOntology.ttl" ;
+  abi:pythonResource   "ontologies/modules/SysadminEventOntology.py" ;
+  dc11:date "2026-12-09"^^xsd:date .
+
+# ResourceChange: an entry of a kernel service's data created, replaced or deleted.
+sysadmin:ResourceChange a owl:Class ;
+    rdfs:label "ResourceChange"@en ;
+    rdfs:subClassOf abi:AdminChange ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/nexus/ManageSystem> ;
+    skos:definition "A system administration change to the data a kernel service holds: an entry created, replaced or deleted."@en .
+
+# ResourceReveal: a masked value (a secret) shown to the administrator.
+sysadmin:ResourceReveal a owl:Class ;
+    rdfs:label "ResourceReveal"@en ;
+    rdfs:subClassOf abi:AdminChange ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/nexus/ManageSystem> ;
+    skos:definition "A value a kernel service masks (a secret) revealed to a platform administrator."@en .
+
+# JobChange: a module's job triggered, its schedule paused or resumed, a run cancelled.
+sysadmin:JobChange a owl:Class ;
+    rdfs:label "JobChange"@en ;
+    rdfs:subClassOf abi:AdminChange ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/nexus/ManageSystem> ;
+    skos:definition "A system administration change to a module's jobs: a job triggered, its schedule paused or resumed, a run cancelled."@en .
+
+# AgentRunChange: a remote agent's run cancelled.
+sysadmin:AgentRunChange a owl:Class ;
+    rdfs:label "AgentRunChange"@en ;
+    rdfs:subClassOf abi:AdminChange ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/nexus/ManageSystem> ;
+    skos:definition "A system administration change to a remote agent's run: cancelled."@en .

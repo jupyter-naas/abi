@@ -16,6 +16,7 @@ from __future__ import annotations
 from naas_abi.apps.nexus.apps.api.app.services.iam.catalog import (
     agents,
     apps,
+    branding,
     chat,
     code,
     datasets,
@@ -84,11 +85,16 @@ SERVICE = "nexus"
 #     ``DeleteVectorCollection``) and their writes from a workspace (``vector_collection_write``:
 #     ``CreateVectorCollection``, ``DeleteCollectionVectors``, ``SetVectorCollectionModel``,
 #     admin).
-# 25: no role reaches a dataset namespace or a vector collection by itself (#1935): the
+# 25: the platform's colors (``platform_branding``, platform-level: ``UpdatePlatformColors``,
+#     Platform Settings > General), no role's.
+# 26: the ABI server routes removed (#1458): ``abi_server`` and ``ListAbiServers``,
+#     ``GetAbiServer``, ``CreateAbiServer``, ``UpdateAbiServer``, ``DeleteAbiServer``
+#     deprecated, authorizing nothing.
+# 27: no role reaches a dataset namespace or a vector collection by itself (#1935): the
 #     platform companions reach ``dataset/-`` and ``vector_collection/-`` alone (a
 #     workspace's own, decided in it); the others are given by its offer (``GivenDatasets``,
 #     ``GivenVectors``) or shared by the deployment.
-VERSION = 25
+VERSION = 27
 
 _MODULES = (
     organizations,
@@ -110,6 +116,7 @@ _MODULES = (
     platform,
     users,
     drives,
+    branding,
     realtime,
 )
 

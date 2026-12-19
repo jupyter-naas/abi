@@ -1,9 +1,15 @@
-"""Workspace basemaps: list (seeding on first use), create, update, delete, hide, preview.
+"""Workspace basemaps: list (seeding on first use), create, update, delete, hide, preview,
+and the workspace's default basemap.
 
 Policy: seeded basemaps (``system``) can be renamed, reordered, restyled,
 hidden and given a new preview, but not deleted. Custom basemaps can be
 deleted; their hidden flag goes with them. Which workspaces may use a seeded
 or shared basemap is decided by ``services/maps/permissions``.
+
+The workspace default (``settings.default_basemap``) is set to a listed, shown
+basemap. It is decided at read time: once its basemap is hidden, deleted or no
+longer given to the workspace, ``list`` answers the deployment default
+(``DEFAULT_BASEMAP_ID``) and the stored value is left as is (a read never writes).
 """
 
 from __future__ import annotations
@@ -24,7 +30,10 @@ from naas_abi.apps.nexus.apps.api.app.services.maps.basemaps.basemaps__schema im
     validate_basemap,
     validate_preview,
 )
-from naas_abi.apps.nexus.apps.api.app.services.maps.basemaps.builtin import CORE_BASEMAPS
+from naas_abi.apps.nexus.apps.api.app.services.maps.basemaps.builtin import (
+    CORE_BASEMAPS,
+    DEFAULT_BASEMAP_ID,
+)
 from naas_abi.apps.nexus.apps.api.app.services.maps.basemaps.port import MapsBasemapStorePort
 from naas_abi.apps.nexus.apps.api.app.services.maps.permissions.adapters.secondary.memory import (
     InMemoryMapsGrantStore,
@@ -195,7 +204,19 @@ class MapsBasemapService:
                 workspace_id, [basemap.id for basemap in basemaps], enabled_custom
             )
         settings = await self._settings.get(workspace_id)
-        return MapsBasemapList(basemaps=basemaps, hidden=set(settings.hidden_basemaps))
+        hidden = set(settings.hidden_basemaps)
+        stored = settings.default_basemap
+        applies = (
+            stored is not None
+            and stored not in hidden
+            and any(basemap.id == stored for basemap in basemaps)
+        )
+        return MapsBasemapList(
+            basemaps=basemaps,
+            hidden=hidden,
+            default_id=stored if applies and stored else DEFAULT_BASEMAP_ID,
+            workspace_default=stored,
+        )
 
     async def get(self, workspace_id: str, basemap_id: str) -> MapsBasemap:
         """A basemap the workspace may use: its own, or one shared with it."""
@@ -293,6 +314,29 @@ class MapsBasemapService:
                 workspace_id, settings.with_(hidden_basemaps=updated), user_id=user_id
             )
         return set(updated)
+
+    async def set_default(
+        self, workspace_id: str, basemap_id: str | None, *, user_id: str | None
+    ) -> str | None:
+        """Make a basemap the workspace's default; ``None`` resets to the deployment's.
+
+        The basemap must be one the workspace may use (its own or shared with it)
+        and shown in the picker. Returns the stored default.
+        """
+        if basemap_id is not None:
+            if not BASEMAP_ID_PATTERN.match(basemap_id):
+                raise MapsBasemapValidationError(["invalid basemap id"])
+            await self.get(workspace_id, basemap_id)  # not found: 404
+        settings = await self._settings.get(workspace_id)
+        if basemap_id is not None and basemap_id in settings.hidden_basemaps:
+            raise MapsBasemapPolicyError(
+                f"Basemap {basemap_id!r} is hidden in this workspace: show it first"
+            )
+        if settings.default_basemap != basemap_id:
+            await self._settings.save(
+                workspace_id, settings.with_(default_basemap=basemap_id), user_id=user_id
+            )
+        return basemap_id
 
     async def get_preview(self, workspace_id: str, basemap_id: str) -> MapsBasemapPreview:
         basemap = await self.get(workspace_id, basemap_id)

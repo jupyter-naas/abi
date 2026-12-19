@@ -369,3 +369,26 @@ async def test_an_org_role_is_given_to_someone_with_workspace_access_only(team) 
 
     assert member is not None and (member.role, member.source) == ("member", "organization")
     assert await service.update_member_role("org-1", "stranger", "member", by="admin") is None
+
+
+@pytest.mark.asyncio
+async def test_a_profile_edit_names_the_role_its_person_holds(team) -> None:
+    """#1956: the profile row a first edit makes keeps the person's organization role
+    (IAM's, as the directory shows it), so AddUserToOrganization names it; None for
+    someone with workspace access only, and nothing for someone not in the directory."""
+    team.grant("wsonly", "viewer", team.workspace("org-1", "ws-1"))
+    adapter = SimpleNamespace(
+        update_organization_member_profile=AsyncMock(),
+        set_organization_member_avatar=AsyncMock(return_value=None),
+        get_users_by_ids=AsyncMock(return_value={}),
+        get_organization_member_profile=AsyncMock(return_value=None),
+    )
+    service = OrganizationService(adapter=adapter)
+
+    await service.update_member_profile("org-1", "admin", job_title="CTO")
+    await service.set_member_avatar("org-1", "wsonly", "/a.png")
+    assert await service.update_member_profile("org-1", "stranger", bio="x") is None
+
+    adapter.update_organization_member_profile.assert_awaited_once()
+    assert adapter.update_organization_member_profile.await_args.kwargs["role"] == "admin"
+    assert adapter.set_organization_member_avatar.await_args.kwargs["role"] is None

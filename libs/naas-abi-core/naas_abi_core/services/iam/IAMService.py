@@ -54,12 +54,14 @@ from naas_abi_core.engine.nats_auth import (
     seconds_us,
 )
 from naas_abi_core.services.iam import (
+    action_log,
     broker,
     grants,
     keys,
     listing,
     module_scopes,
     modules,
+    own_events,
     roles,
 )
 from naas_abi_core.services.iam.adapters.secondary.authorizer__policy import (
@@ -602,6 +604,8 @@ class IAMService(IIAMService, PolicySource):
         for catalog in store.list_catalogs():
             self._registry.register(catalog)
         self._registry.register(CATALOG)
+        # The action log reads each action's level (#1865).
+        action_log.know(self._registry.all())
         self.authorizer = (authorizer or PolicyAuthorizer)(self)
         if secrets is None:
             from naas_abi_core.services.iam.adapters.secondary.IAMSecretsMemory import (
@@ -620,6 +624,9 @@ class IAMService(IIAMService, PolicySource):
         # What reads an identity provider's token, for the exchange to a session
         # (set by the engine once the identity service is loaded).
         self.identity_authenticator: IdentityAuthenticator | None = None
+        # Where IAM records its own changes (``own_events``): the engine's event
+        # service once loaded; None sends them to the process's, if any.
+        self.events: own_events.EventEmitter | None = None
         # The listers registered in process, by (service, type), and those remote
         # modules serve (set by a serving engine on NATS): "Publishers and listing".
         self._listers: dict[tuple[str, str], listing.ResourceLister] = {}
@@ -2031,6 +2038,7 @@ class IAMService(IIAMService, PolicySource):
         self.store.put_catalog(catalog)
         changed = current != catalog
         self._registry.register(catalog)
+        action_log.know(catalog)
         if changed:
             self._refresh_builtin_policies()
         self._changed()
@@ -2089,12 +2097,28 @@ class IAMService(IIAMService, PolicySource):
                 self.require("iam:CreateUser", principal_resource(existing.id))
             else:
                 self._changed()
+                self._emit_principal_change("create_user", record.id, provider)
                 return record
         if all(getattr(existing, k) == v for k, v in profile.items()):
             return existing
         record = self.store.update_principal(replace(existing, **profile))  # type: ignore[arg-type]
         self._changed()
+        self._emit_principal_change("update_user", record.id, provider)
         return record
+
+    def _emit_principal_change(
+        self, operation: str, principal_id: str, provider: str | None
+    ) -> None:
+        """A user IAM created, refreshed or linked (``iam:PrincipalChange``): its
+        id and the provider's name, never its email."""
+        own_events.emit(
+            self.events,
+            lambda: own_events.principal_change(
+                operation,
+                principal_id,
+                detail=f"provider {provider}" if provider else None,
+            ),
+        )
 
     def identity_at(self, principal_id: str, issuer: str) -> str | None:
         record = self._get_principal(principal_id)
@@ -2162,6 +2186,7 @@ class IAMService(IIAMService, PolicySource):
         if not all(getattr(target, k) == v for k, v in profile.items()):
             record = self.store.update_principal(replace(target, **profile))  # type: ignore[arg-type]
         self._changed()
+        self._emit_principal_change("link_user", record.id, provider)
         return record
 
     def _merge_user(self, source: PrincipalRecord, target: PrincipalRecord) -> None:
@@ -4206,22 +4231,23 @@ class IAMService(IIAMService, PolicySource):
         type) that the caller holds below every container (``names.EVERYWHERE``),
         as ``_require_held`` checks such an attachment of a policy whose holder's
         containers are not known. It may say less than the caller holds, never
-        more; it stops proving past ``grants.CALL_BUDGET``."""
+        more; each action is proven within a budget of its own
+        (``grants.CALL_BUDGET``): past it, that action's patterns are left out."""
         holdings = self._holdings(current_call_context(), EVERYWHERE)
         found: list[GrantableCatalog] = []
-        with grants.budget():
-            for catalog in self._registry.all():
-                actions: list[GrantableAction] = []
-                for spec in catalog.actions:
-                    action = catalog.qualified(spec.name)
-                    candidates: list[str] = []
-                    for type_name in spec.resource_types:
-                        declared = catalog.resource_type(type_name)
-                        if declared is None or declared.placement == "platform":
-                            continue  # a scope never reaches what the platform holds
-                        if declared.container and "${scope}" not in candidates:
-                            candidates.append("${scope}")
-                        candidates.append(f"${{scope}}/{catalog.service}:{type_name}/*")
+        for catalog in self._registry.all():
+            actions: list[GrantableAction] = []
+            for spec in catalog.actions:
+                action = catalog.qualified(spec.name)
+                candidates: list[str] = []
+                for type_name in spec.resource_types:
+                    declared = catalog.resource_type(type_name)
+                    if declared is None or declared.placement == "platform":
+                        continue  # a scope never reaches what the platform holds
+                    if declared.container and "${scope}" not in candidates:
+                        candidates.append("${scope}")
+                    candidates.append(f"${{scope}}/{catalog.service}:{type_name}/*")
+                with grants.budget(own=True):
                     kept = tuple(
                         pattern
                         for pattern in candidates
@@ -4230,10 +4256,10 @@ class IAMService(IIAMService, PolicySource):
                         )
                         is None
                     )
-                    if kept:
-                        actions.append(GrantableAction(action, kept))
-                if actions:
-                    found.append(GrantableCatalog(catalog.service, tuple(actions)))
+                if kept:
+                    actions.append(GrantableAction(action, kept))
+            if actions:
+                found.append(GrantableCatalog(catalog.service, tuple(actions)))
         return found
 
     def _grantable_chain(
@@ -5364,6 +5390,7 @@ class IAMService(IIAMService, PolicySource):
         record = self._user_or_account(principal_id, create=True)
         now = self.tokens.now()
         self.store.set_token_floor(record.id, now)
+        revoked = 0
         for key in self.store.list_keys(record.id):
             ends = (
                 include_keys
@@ -5372,7 +5399,14 @@ class IAMService(IIAMService, PolicySource):
             )
             if ends and key.revoked_at is None:
                 self.store.revoke_key(key.key_id, now)
+                revoked += 1
         self._changed()
+        own_events.emit(
+            self.events,
+            lambda: own_events.token_revocation(
+                record.id, include_keys=include_keys, keys_revoked=revoked
+            ),
+        )
 
     def resolve_user(self, user_id: str) -> PrincipalRecord | None:
         """The stored user a call names by ``user_id``: its principal id, or for
@@ -5796,6 +5830,7 @@ class IAMService(IIAMService, PolicySource):
                     f"approve it with `abi iam module approve {account.name}`"
                 )
                 self._changed()
+                self._emit_manifest_submitted(existing)
                 return ManifestSubmission(existing, in_force=in_force)
         record = existing or self.store.put_manifest(
             ManifestRecord(
@@ -5813,9 +5848,25 @@ class IAMService(IIAMService, PolicySource):
                     f"approve it with `abi iam module approve {account.name}`"
                 )
                 self._changed()
+                self._emit_manifest_submitted(record)
             return ManifestSubmission(record, in_force=in_force)
         approved = self._approve(record, parsed, decided_by="auto_approve")
+        self._emit_manifest_submitted(approved)
         return ManifestSubmission(approved, approved_now=True, in_force=True)
+
+    def _emit_manifest_submitted(self, record: ManifestRecord) -> None:
+        """A manifest IAM had not decided on, now pending or approved at once
+        (``iam:ManifestSubmitted``): its module and version, not its policy."""
+        own_events.emit(
+            self.events,
+            lambda: own_events.manifest_submitted(
+                record.principal_id,
+                record.module_id,
+                record.project,
+                record.sha256,
+                record.status,
+            ),
+        )
 
     def _normalized_manifest(
         self,

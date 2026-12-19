@@ -36,7 +36,7 @@ describe('activityScopeForRoute', () => {
 
   it('falls back to the kind of thing a list page shows', () => {
     expect(scope(`${WS}/graph`)).toEqual({ resourceType: 'graph' });
-    expect(scope(`${WS}/graph/network`)).toEqual({ resourceType: 'graph' });
+    expect(scope(`${WS}/graph/explorer`)).toEqual({ resourceType: 'graph' });
     expect(scope(`${WS}/ontology`, 'ontology=modules/Sales.ttl')).toEqual({ resourceType: 'ontology' });
     expect(scope(`${WS}/datasets`)).toEqual({ resourceType: 'dataset' });
     expect(scope(`${WS}/datasets/acme`)).toEqual({ resourceType: 'dataset' });

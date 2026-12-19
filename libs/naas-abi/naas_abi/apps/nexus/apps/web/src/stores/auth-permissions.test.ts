@@ -5,7 +5,6 @@ import { mount, type Mounted } from '@/lib/testing/mount';
 import { createIamAdminApi } from '@/lib/iam-admin/api';
 import { readIamAccess, useIamAccess } from '@/lib/iam-admin/use-access';
 import { usePlatformSettingsAccess } from '@/hooks/use-platform-settings-access';
-import { useSuperadminAccess } from '@/hooks/use-superadmin-access';
 import { usePermissionCache, PERMISSION_TTL_MS, PermissionSessionChanged } from '@/lib/permission-cache';
 import { clearViewFlag, setViewFlag } from '@/lib/view-flag';
 import { authFetch, useAuthStore, type User } from './auth';
@@ -186,46 +185,5 @@ describe('permissions over the authenticated session', () => {
     const stored = Array.from({ length: localStorage.length }, (_, i) => localStorage.getItem(localStorage.key(i)!)).join('\n');
     expect(stored).not.toContain('permission-cache-marker');
     expect(stored).not.toContain('session-csrf-one');
-  });
-
-  it('shares the Events read decision without turning ReadSystem into superadmin access', async () => {
-    vi.mocked(fetch).mockImplementation(async (url) => {
-      if (String(url).endsWith('/admin/me')) return Response.json({ is_superadmin: false });
-      if (String(url).endsWith('/events/types')) return Response.json([]);
-      return answer({ 'nexus:ReadSystem': true });
-    });
-    function Reader() {
-      const platform = usePlatformSettingsAccess();
-      const services = useSuperadminAccess();
-      return createElement('p', null, `${services}/${platform.actions?.['nexus:ReadSystem']}`);
-    }
-    mounted = await mount(Reader, {});
-    await vi.waitFor(async () => {
-      await mounted!.flush();
-      expect(mounted!.host.textContent).toBe('denied/true');
-    });
-    const { useEventsStore } = await import('./events');
-    await Promise.all([useEventsStore.getState().checkAccess(), useEventsStore.getState().checkAccess()]);
-    expect(useEventsStore.getState().authState).toBe('authorized');
-    const urls = vi.mocked(fetch).mock.calls.map(([url]) => String(url));
-    expect(urls.filter((url) => url.endsWith('/iam/admin/access'))).toHaveLength(1);
-    expect(urls.some((url) => url.endsWith('/admin/ping'))).toBe(false);
-    expect(urls.filter((url) => url.endsWith('/events/types'))).toHaveLength(1);
-  });
-
-  it('discards Events metadata and old in-flight answers on identity change', async () => {
-    const { useEventsStore } = await import('./events');
-    let finish!: (response: Response) => void;
-    vi.mocked(fetch).mockImplementation(async (url) => {
-      if (String(url).endsWith('/events/types')) return new Promise<Response>((resolve) => { finish = resolve; });
-      return answer({ 'nexus:ReadSystem': true });
-    });
-    const checking = useEventsStore.getState().checkAccess();
-    await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
-    useEventsStore.setState({ search: 'previous-private-filter' });
-    useAuthStore.setState({ user: person('two') });
-    finish(Response.json([{ uri: 'old', label: 'Old' }]));
-    await checking;
-    expect(useEventsStore.getState()).toMatchObject({ authState: 'checking', availableTypes: [], events: [], search: '' });
   });
 });

@@ -32,11 +32,18 @@ const DEFAULT_DESCRIPTION =
   'The coordination platform where AI agents, knowledge, and humans connect into actionable intelligence.';
 const DEFAULT_OG_IMAGE = '/abi-logo-rounded.png';
 
+const THEMES = new Set(['light', 'dark', 'system']);
+// The theme of a browser that has none stored yet, when the platform sets none.
+const DEFAULT_THEME = 'dark';
+// Past it, a page renders with the defaults (title, dark) rather than wait.
+const TENANT_FETCH_TIMEOUT_MS = 2000;
+
 async function fetchTenantBranding(): Promise<{
   title: string;
   description: string | null;
   ogImageUrl: string | null;
   faviconUrl: string | null;
+  defaultTheme: string | null;
 }> {
   const apiBase =
     process.env.NEXUS_INTERNAL_API_URL ||
@@ -45,9 +52,13 @@ async function fetchTenantBranding(): Promise<{
     'http://localhost:9879';
 
   try {
-    const res = await fetch(`${apiBase}/api/tenant`, { next: { revalidate: 60 } });
+    // The root layout waits on it: an API that hangs must not hold every page.
+    const res = await fetch(`${apiBase}/api/tenant`, {
+      next: { revalidate: 60 },
+      signal: AbortSignal.timeout(TENANT_FETCH_TIMEOUT_MS),
+    });
     if (!res.ok) {
-      return { title: DEFAULT_TITLE, description: null, ogImageUrl: null, faviconUrl: null };
+      return { title: DEFAULT_TITLE, description: null, ogImageUrl: null, faviconUrl: null, defaultTheme: null };
     }
     const data = await res.json();
     return {
@@ -55,9 +66,11 @@ async function fetchTenantBranding(): Promise<{
       description: (data.og_description ?? null) as string | null,
       ogImageUrl: (data.og_image_url ?? null) as string | null,
       faviconUrl: (data.favicon_url ?? null) as string | null,
+      // Platform Settings: the configuration's `tenant.default_theme`.
+      defaultTheme: THEMES.has(data.default_theme) ? (data.default_theme as string) : null,
     };
   } catch {
-    return { title: DEFAULT_TITLE, description: null, ogImageUrl: null, faviconUrl: null };
+    return { title: DEFAULT_TITLE, description: null, ogImageUrl: null, faviconUrl: null, defaultTheme: null };
   }
 }
 
@@ -113,13 +126,13 @@ function getServerRuntimeConfig() {
       process.env.NEXT_PUBLIC_FRONTEND_URL ||
       '',
     devAppUrls:
-      process.env.NODE_ENV === 'production'
-        ? {}
-        : parseDevAppUrls(process.env.NEXUS_DEV_APP_URLS),
+      (process.env.NEXUS_ENV || process.env.NEXT_PUBLIC_NEXUS_ENV || 'local') === 'local'
+        ? parseDevAppUrls(process.env.NEXUS_DEV_APP_URLS)
+        : {},
   };
 }
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
@@ -127,6 +140,10 @@ export default function RootLayout({
   // Inline first so client modules never race an external /runtime-config.js
   // load (App Router can schedule async chunks before beforeInteractive src).
   const runtimeConfig = getServerRuntimeConfig();
+  // A browser with no theme stored yet starts in the platform's (the sign-in landing
+  // and the pages outside a workspace); a workspace then applies its organization's.
+  // Same cached request as generateMetadata.
+  const { defaultTheme } = await fetchTenantBranding();
 
   return (
     <html lang="en" className={`${inter.variable} ${jetbrainsMono.variable}`} suppressHydrationWarning>
@@ -154,7 +171,7 @@ export default function RootLayout({
         <Script src="/runtime-config.js" strategy="beforeInteractive" />
         <ThemeProvider
           attribute="class"
-          defaultTheme="dark"
+          defaultTheme={defaultTheme ?? DEFAULT_THEME}
           enableSystem
           disableTransitionOnChange
         >

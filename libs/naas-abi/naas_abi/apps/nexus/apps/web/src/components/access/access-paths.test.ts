@@ -51,7 +51,8 @@ describe('old Roles & permissions addresses', () => {
     expect(oldAccessRedirect('/settings/roles', '?section=service-accounts')).toBe('/settings/access/service-accounts');
     expect(oldAccessRedirect('/settings/roles', '?section=approvals')).toBe('/settings/access/approvals');
     expect(oldAccessRedirect('/settings/roles', '?section=simulator')).toBe('/settings/access/simulator');
-    expect(oldAccessRedirect('/settings/roles', '?section=audit')).toBe('/settings/access/audit');
+    // Access › Audit is Activity's now (#1862): `platformSettingsRedirect` sends it there first.
+    expect(oldAccessRedirect('/settings/roles', '?section=audit')).toBe('/settings/access');
     expect(oldAccessRedirect('/settings/roles', '?section=people')).toBe('/settings/users');
     expect(oldAccessRedirect('/settings/roles', '?section=people&person=usr_1')).toBe('/settings/users/usr_1');
     expect(oldAccessRedirect('/settings/roles', '?person=usr_1')).toBe('/settings/users/usr_1');

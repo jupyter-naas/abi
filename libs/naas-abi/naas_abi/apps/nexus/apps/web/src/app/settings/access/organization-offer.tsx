@@ -84,6 +84,7 @@ function Picked({
   return (
     <div key={orgId}>
       {render({
+        // An organization: "<O> access", the one its own settings edit too.
         target: orgId === PLATFORM_TARGET || orgId === NEW_ORGANIZATIONS_TARGET ? orgId : orgTarget(orgId),
         initialPolicy: policy,
         onPolicyChange: (next) => go(orgId, next),

@@ -3,6 +3,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { FALLBACK_BASEMAP_ID } from '@/app/workspace/[workspaceId]/maps/lib/maps-basemaps';
+import { MAPS_PREFS_VERSION, migrateMapsPrefs } from '@/app/workspace/[workspaceId]/maps/lib/maps-basemap-choice';
 import type { MapsGroupBy } from '@/app/workspace/[workspaceId]/maps/lib/maps-country-cluster';
 import type { WorkspaceFeedLayer, WorkspaceMapLayout } from '@/app/workspace/[workspaceId]/maps/lib/layouts';
 import { mapsCatalogApi, type WorkspaceBasemap } from '@/app/workspace/[workspaceId]/maps/lib/basemaps-api';
@@ -24,14 +25,20 @@ export interface WorkspaceLayouts {
   colors: Record<string, string>;
   basemaps: WorkspaceBasemap[];
   hiddenBasemaps: string[];
+  /** The basemap the map opens on: the workspace's default, else the deployment's. */
   defaultBasemapId: string;
+  /** The workspace's own default (Settings → Maps), applied or not; null when unset. */
+  workspaceDefaultBasemapId: string | null;
   canEdit: boolean;
 }
 
 export interface MapsState {
-  /** Background tiles; switched from the map (Leaflet layers control). */
-  basemapId: string;
-  setBasemap: (basemapId: string) => void;
+  /**
+   * The basemap this browser's user picked on the map, per workspace (Leaflet
+   * layers control). A workspace with no choice opens on its catalog default.
+   */
+  basemapByWorkspace: Record<string, string>;
+  setBasemap: (workspaceId: string, basemapId: string) => void;
   /** Data points per layer id (and `feed:<id>` per feed) from the last map load. */
   layerCounts: Record<string, number>;
   setLayerCounts: (counts: Record<string, number>) => void;
@@ -56,8 +63,12 @@ const EMPTY: WorkspaceLayouts = {
   basemaps: [],
   hiddenBasemaps: [],
   defaultBasemapId: FALLBACK_BASEMAP_ID,
+  workspaceDefaultBasemapId: null,
   canEdit: false,
 };
+
+/** The preferences this browser keeps (`nexus-maps` in localStorage). */
+type MapsPrefs = Pick<MapsState, 'basemapByWorkspace' | 'groupBy'>;
 
 const pendingCatalogs = new Map<string, Promise<void>>();
 
@@ -80,7 +91,8 @@ export const useMapsStore = create<MapsState>()(
                 colors: data.layer_colors ?? {},
                 basemaps: list(data.basemaps),
                 hiddenBasemaps: list(data.hidden_basemaps),
-                defaultBasemapId: data.default_basemap_id ?? EMPTY.defaultBasemapId,
+                defaultBasemapId: data.default_basemap_id || EMPTY.defaultBasemapId,
+                workspaceDefaultBasemapId: data.workspace_default_basemap_id || null,
                 canEdit: data.can_edit === true,
               },
             },
@@ -91,9 +103,12 @@ export const useMapsStore = create<MapsState>()(
         }
       };
       return {
-        basemapId: FALLBACK_BASEMAP_ID,
+        basemapByWorkspace: {},
         // Normalized against the workspace catalog where it is drawn.
-        setBasemap: (basemapId) => set({ basemapId: basemapId || FALLBACK_BASEMAP_ID }),
+        setBasemap: (workspaceId, basemapId) => {
+          if (!workspaceId || !basemapId) return;
+          set((state) => ({ basemapByWorkspace: { ...state.basemapByWorkspace, [workspaceId]: basemapId } }));
+        },
         layerCounts: {},
         setLayerCounts: (counts) => {
           const current = get().layerCounts;
@@ -131,8 +146,10 @@ export const useMapsStore = create<MapsState>()(
     },
     {
       name: 'nexus-maps',
-      partialize: (state) => ({
-        basemapId: state.basemapId,
+      version: MAPS_PREFS_VERSION,
+      migrate: (persisted, version) => migrateMapsPrefs(persisted, version) as MapsPrefs,
+      partialize: (state): MapsPrefs => ({
+        basemapByWorkspace: state.basemapByWorkspace,
         groupBy: state.groupBy,
       }),
     },

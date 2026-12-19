@@ -133,8 +133,24 @@ def ontology_catalog_aliases(path: str, module_name: str) -> set[str]:
     }
 
 
+# A seed or an offer naming every ontology file, the ones added later too (#2016).
+EVERY_ONTOLOGY = "*"
+# Where an ontology created in a workspace lists from (#1718). Its workspace gives it by its
+# IRI, one by one: ``EVERY_ONTOLOGY`` is every file of the catalog, never these.
+CREATED_ONTOLOGY_SOURCE = "workspace"
+
+
+def is_created_ontology(entry: Mapping[str, Any]) -> bool:
+    """Whether an entry of the ontology catalog (``ontology_entries``) is an ontology
+    created in a workspace rather than a file of the catalog."""
+    return entry.get("source") == CREATED_ONTOLOGY_SOURCE
+
+
 def ontology_matches_seed(path: str, module_name: str, seed_refs: Sequence[str]) -> bool:
-    """True when ``path`` is named in the seed. Imports are not implied."""
+    """True when ``path`` is named in the seed, or the seed names every file
+    (``EVERY_ONTOLOGY``). Imports are not implied."""
+    if any((raw or "").strip() == EVERY_ONTOLOGY for raw in seed_refs):
+        return True
     aliases = ontology_catalog_aliases(path, module_name)
     normalized_aliases = {normalize_ontology_ref(alias) for alias in aliases}
     posix = _posix(path)

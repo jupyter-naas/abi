@@ -29,6 +29,7 @@ if TYPE_CHECKING:
         IntegrationConfiguration,
         IntegrationConnectionError,
     )
+    from naas_abi_sdk.maps import MapsManifest
     from naas_abi_sdk.module import (
         BaseModule,
         ModuleConfiguration,
@@ -65,6 +66,7 @@ _EXPORTS = {
     "AgentProxy": "naas_abi_sdk.agent",
     "AgentState": "naas_abi_sdk.agent",
     "AppDescriptor": "naas_abi_sdk.apps",
+    "MapsManifest": "naas_abi_sdk.maps",
     "BaseModule": "naas_abi_sdk.module",
     "DiscoveryConfiguration": "naas_abi_sdk.discovery",
     "FlowContext": "naas_abi_sdk.workflows",
@@ -95,6 +97,7 @@ __all__ = [
     "IntegrationConfiguration",
     "IntegrationConnectionError",
     "InvocationHandle",
+    "MapsManifest",
     "ModelDescriptor",
     "ModuleConfiguration",
     "ModuleDependencies",

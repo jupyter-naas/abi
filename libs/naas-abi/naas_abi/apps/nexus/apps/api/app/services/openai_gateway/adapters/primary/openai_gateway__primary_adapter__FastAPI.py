@@ -12,16 +12,33 @@ holds, the one it names (``?workspace_id=``) or else any of its own, and the
 agent reaches only the sub-agents the caller may use there. The agent-invocation and agent-listing are kept as module-level
 functions (`_stream_agent_text`, `_list_agent_model_ids`) so the OpenAI
 translation layer is unit-testable without running a real agent.
+
+Agents published by remote modules are reached too, through the remote agent
+directory as the Nexus chat reaches them: ``/models`` lists each one the caller
+may use by its key (``<module>/<agent>``), and a completion names it by that key
+or by its bare name when no other agent has it. An engine agent of the same name
+wins. The run is placed in the workspace the turn is decided in, and only the
+prompt crosses to the module. A failure before the answer ends as a generic
+message; the reason is logged, never sent.
+
+An External viewer's turn is kept as their Nexus conversation ``openai-<chat id>`` in the
+workspace it is decided in (``conversations.record_turn``, after the answer, waited for
+at most ``conversations.RECORD_SECONDS``: the response is unchanged), so a portal's
+chats are listed with the person's Nexus chats (#2047). The agent's memory thread is
+another id, bound to the caller (``_thread_id``).
 """
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import json
+import logging
 import re
 import time
 import uuid
-from collections.abc import AsyncGenerator
-from typing import Any
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
@@ -46,17 +63,32 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.authz import (
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares
 from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import MEMBERSHIPS
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import org_of
+from naas_abi.apps.nexus.apps.api.app.services.openai_gateway import conversations
 from naas_abi_core.services.agent.context import (
     agent_usable_module_scopes,
     agent_workspace_enabled_class_names,
     coder_workspace_base,
     coder_workspace_secret,
 )
+from naas_abi_core.services.iam.module_scopes import AGENT
 from pydantic import BaseModel
+
+if TYPE_CHECKING:
+    from naas_abi.apps.nexus.apps.api.app.services.agents.remote.port import (
+        RemoteAgent,
+        RemoteAgentDirectory,
+    )
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(dependencies=[Depends(get_current_user_required)])
 
+# What a client reads when a remote agent's run fails before its answer: the
+# reason (a module id, a NATS code) is internal and only logged.
+REMOTE_AGENT_FAILED = "\n\n**Error:** The agent could not answer. Please try again later."
+
 _ALLOWED_ROLES = {"user", "assistant", "system"}
+_Role = Literal["user", "assistant", "system"]
 
 
 class ChatMessage(BaseModel):
@@ -74,9 +106,9 @@ class ChatCompletionRequest(BaseModel):
     user: str | None = None
 
 
-def _coerce_role(role: str) -> str:
+def _coerce_role(role: str) -> _Role:
     if role in _ALLOWED_ROLES:
-        return role
+        return cast(_Role, role)
     if role == "developer":
         return "system"
     return "user"
@@ -193,6 +225,82 @@ def _list_agent_model_ids() -> list[str]:
         return ["aia"]
 
 
+async def _stream_remote_text(
+    key: str,
+    messages: list[ChatMessage],
+    thread_id: str,
+    *,
+    user_context_preamble: str | None,
+    invocation_id: str | None,
+    workspace_id: str | None,
+    directory: RemoteAgentDirectory | None = None,
+) -> AsyncGenerator[str, None]:
+    """Run a turn of the remote agent ``key`` (``<module>/<agent>``) and yield its
+    text, its tool steps rendered as for an engine agent. A run that fails
+    before its answer is done ends with ``REMOTE_AGENT_FAILED``."""
+    from naas_abi.apps.nexus.apps.api.app.services.agents.remote.port import (
+        RemoteAgentUnavailable,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.agents.remote.streaming import (
+        NoUserMessage,
+        remote_agent_chunks,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.provider_runtime import (
+        Message,
+        ProviderConfig,
+    )
+
+    pr_messages = [Message(role=_coerce_role(m.role), content=m.content) for m in messages]
+    config = ProviderConfig(id="remote", name="remote", type="remote", enabled=True, model=key)
+    try:
+        async for chunk in remote_agent_chunks(
+            pr_messages,
+            config,
+            thread_id,
+            user_context_preamble=user_context_preamble,
+            invocation_id=invocation_id,
+            directory=directory,
+            workspace_id=workspace_id,
+        ):
+            if isinstance(chunk, str) and chunk:
+                yield chunk
+            elif isinstance(chunk, dict):
+                piece = _format_tool_event(chunk)
+                if piece:
+                    yield piece
+    except NoUserMessage:
+        yield "Error: No user message to send"
+    except RemoteAgentUnavailable as exc:
+        logger.warning("Remote agent %s unavailable: %s", key, exc.reason)
+        yield REMOTE_AGENT_FAILED
+    except Exception:  # noqa: BLE001 - a client is told the run failed, never why
+        logger.exception("Remote agent %s failed", key)
+        yield REMOTE_AGENT_FAILED
+
+
+async def _remote_agents() -> dict[str, RemoteAgent]:
+    """The agents remote modules publish, by key, as the agent listing reads
+    them (a snapshot of at most 30 s); empty when discovery cannot be read."""
+    from naas_abi.apps.nexus.apps.api.app.services.agents.adapters.primary import (
+        agents__primary_adapter__FastAPI as agents_api,
+    )
+
+    return dict(await agents_api._current_remote_agents() or {})
+
+
+def _remote_named(model: str, remote: dict[str, RemoteAgent]) -> RemoteAgent | None:
+    """The remote agent ``model`` names: its key, or its bare name when only one
+    remote agent has it."""
+    if model in remote:
+        return remote[model]
+    named = [agent for agent in remote.values() if agent.name == model]
+    return named[0] if len(named) == 1 else None
+
+
+def _remote_scope(agent: RemoteAgent) -> ModuleScope:
+    return ModuleScope(AGENT, agent.module_id, agent.name)
+
+
 def _agent_classes() -> tuple[dict[str, type], dict[str, str]]:
     """The engine's agent classes by registry key, and the module of each."""
     from naas_abi.apps.nexus.apps.api.app.services.agents.adapters.primary import (
@@ -286,33 +394,32 @@ def _chunk(
 async def _sse(
     completion_id: str,
     model: str,
-    messages: list[ChatMessage],
-    thread_id: str,
-    ws_base: str | None = None,
-    ws_secret: str | None = None,
+    deltas: AsyncIterator[str],
     marker: str = "",
-    user_context_preamble: str | None = None,
-    allowed: frozenset[str] | None = None,
-    processes: frozenset[tuple[str, str, str]] | None = None,
-    models: Any = None,
 ) -> AsyncGenerator[str, None]:
     yield f"data: {json.dumps(_chunk(completion_id, model, role='assistant'))}\n\n"
-    async for delta in _stream_agent_text(
-        model,
-        messages,
-        thread_id,
-        ws_base,
-        ws_secret,
-        user_context_preamble,
-        allowed=allowed,
-        processes=processes,
-        models=models,
-    ):
+    async for delta in deltas:
         yield f"data: {json.dumps(_chunk(completion_id, model, content=delta))}\n\n"
     if marker:
         yield f"data: {json.dumps(_chunk(completion_id, model, content=marker))}\n\n"
     yield f"data: {json.dumps(_chunk(completion_id, model, finish_reason='stop'))}\n\n"
     yield "data: [DONE]\n\n"
+
+
+# The records still being written after their answer ended (kept from the collector).
+_RECORDS: set[asyncio.Future[Any]] = set()
+
+
+async def _recorded(
+    deltas: AsyncIterator[str], record: Callable[[str], Awaitable[None]]
+) -> AsyncGenerator[str, None]:
+    """``deltas`` as they come, then the whole answer recorded (``record``) once
+    they end."""
+    parts: list[str] = []
+    async for delta in deltas:
+        parts.append(delta)
+        yield delta
+    await record("".join(parts))
 
 
 # A hidden chat-id marker embedded in each assistant reply. The client (Continue)
@@ -332,8 +439,9 @@ def _resolve_chat_id(messages: list[ChatMessage]) -> str:
     OpenAI chat-completions requests are stateless and carry no conversation id, so
     we mint one on the first turn and hide it in the reply as an HTML comment. The
     client resends that reply in the history, so on later turns we read it back and
-    reuse it as the agent's checkpointer thread — giving each conversation stable,
-    collision-free memory, while a brand-new chat (no marker) starts fresh.
+    derive the agent's checkpointer thread from it and the caller (``_thread_id``) —
+    giving each conversation stable, collision-free memory, while a brand-new chat
+    (no marker) starts fresh.
     """
     for m in messages:
         if m.role == "assistant" and m.content:
@@ -341,6 +449,17 @@ def _resolve_chat_id(messages: list[ChatMessage]) -> str:
             if match:
                 return match.group(1)
     return uuid.uuid4().hex
+
+
+def _thread_id(user_id: str, chat_id: str) -> str:
+    """The agent's checkpointer thread of a gateway chat, bound to its caller.
+
+    The chat id comes back from the client (the marker of a reply it resends), so
+    it proves nothing: a caller holding someone else's reply (a portal serving
+    several people) must not resume that person's thread and agent memory. The
+    thread is the caller's own, whatever chat id they send."""
+    owner = hashlib.sha256(user_id.encode()).hexdigest()[:16]
+    return f"openai-{chat_id}-{owner}"
 
 
 async def _sidecar_of(user_id: str, sidecar_base: str) -> tuple[str | None, str | None]:
@@ -395,20 +514,25 @@ async def list_models(
     """The agents the caller may use in a workspace whose chat it holds."""
     workspaces = await _chat_workspaces(current_user, request.query_params.get("workspace_id"))
     scopes = await run_in_threadpool(_model_scopes)
+    remote = await _remote_agents()
+    remote_scopes = {key: _remote_scope(agent) for key, agent in remote.items()}
     usable: set[str] = set()
+    remote_usable: set[str] = set()
     for _org, workspace in workspaces:
         if not await AUTHZ.allowed("UseFeature", user=current_user, workspace=workspace, id="chat"):
             continue
-        usable.update(
-            name
-            for name, _scope in await AUTHZ.filter_scopes(
-                list(scopes.items()),
-                user=current_user,
-                workspace=workspace,
-                scope_of=lambda item: item[1],
+        for found, named in ((usable, scopes), (remote_usable, remote_scopes)):
+            found.update(
+                name
+                for name, _scope in await AUTHZ.filter_scopes(
+                    list(named.items()),
+                    user=current_user,
+                    workspace=workspace,
+                    scope_of=lambda item: item[1],
+                )
             )
-        )
     model_ids = [m for m in await run_in_threadpool(_list_agent_model_ids) if m in usable]
+    model_ids += sorted(remote_usable - set(model_ids))
     created = int(time.time())
     return {
         "object": "list",
@@ -434,9 +558,14 @@ async def chat_completions(
     named = request.query_params.get("workspace_id")
     workspaces = await _chat_workspaces(current_user, named)
     resolved = await run_in_threadpool(_agent_scope_of, body.model or "")
+    remote_agent = None
     if resolved is None:
-        raise HTTPException(status_code=404, detail=f"Unknown model {body.model!r}")
-    _key, scope = resolved
+        remote_agent = _remote_named(body.model or "", await _remote_agents())
+        if remote_agent is None:
+            raise HTTPException(status_code=404, detail=f"Unknown model {body.model!r}")
+        scope = _remote_scope(remote_agent)
+    else:
+        _key, scope = resolved
     if named:
         await AUTHZ.require_scope(scope, user=current_user, workspace=named, feature="chat")
         where: str | None = named
@@ -449,54 +578,83 @@ async def chat_completions(
         )
     if where is None:
         raise AuthzDenied(403, detail="You may not use this agent")
-    allowed = await _usable_classes(current_user, where)
-    processes = await usable_process_scopes(current_user, where)
-    from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_models import (
-        models_in_workspace,
-    )
-
-    # The turn runs on the models of the workspace it is decided in.
-    models = await models_in_workspace(where)
     completion_id = f"chatcmpl-{uuid.uuid4().hex}"
     # Stable per-conversation thread id (recovered from / embedded in the reply)
     # so follow-up turns keep the agent's checkpointer memory.
     chat_id = _resolve_chat_id(body.messages)
-    thread_id = f"openai-{chat_id}"
+    thread_id = _thread_id(current_user.id, chat_id)
     marker = f"\n\n{_chat_marker(chat_id)}"
-    ws_base, ws_secret = await _workspace_target(request)
     preamble = _user_context_preamble(current_user, body.messages)
+    deltas: AsyncIterator[str]
+    if remote_agent is not None:
+        # Placed in the workspace the turn is decided in, as the Nexus chat
+        # places it in the workspace its agent row belongs to.
+        deltas = _stream_remote_text(
+            remote_agent.key,
+            body.messages,
+            thread_id,
+            user_context_preamble=preamble,
+            invocation_id=completion_id,
+            workspace_id=where,
+        )
+    else:
+        allowed = await _usable_classes(current_user, where)
+        processes = await usable_process_scopes(current_user, where)
+        from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_models import (
+            models_in_workspace,
+        )
+
+        # The turn runs on the models of the workspace it is decided in.
+        models = await models_in_workspace(where)
+        ws_base, ws_secret = await _workspace_target(request)
+        deltas = _stream_agent_text(
+            body.model,
+            body.messages,
+            thread_id,
+            ws_base,
+            ws_secret,
+            preamble,
+            allowed=allowed,
+            processes=processes,
+            models=models,
+        )
+
+    prompt = next((m.content for m in reversed(body.messages) if m.role == "user"), "")
+    # Kept as a Nexus conversation for a portal's people only (``RECORDED_LEVELS``).
+    keep = await conversations.kept_for(current_user)
+
+    async def record(answer: str) -> None:
+        if not keep:
+            return
+        write = asyncio.ensure_future(
+            conversations.record_turn(
+                user=current_user,
+                workspace_id=where,
+                chat_id=chat_id,
+                agent=body.model,
+                prompt=prompt,
+                answer=answer,
+            )
+        )
+        _RECORDS.add(write)
+        write.add_done_callback(_RECORDS.discard)
+        try:
+            # Awaited before the answer ends, at most RECORD_SECONDS: a slow write goes
+            # on without holding the stream.
+            await asyncio.wait_for(asyncio.shield(write), conversations.RECORD_SECONDS)
+        except TimeoutError:
+            logger.warning(f"Gateway chat {chat_id}: still recording, the answer ends")
 
     if body.stream:
         return StreamingResponse(
-            _sse(
-                completion_id,
-                body.model,
-                body.messages,
-                thread_id,
-                ws_base,
-                ws_secret,
-                marker,
-                preamble,
-                allowed,
-                processes,
-                models,
-            ),
+            _sse(completion_id, body.model, _recorded(deltas, record), marker),
             media_type="text/event-stream",
         )
 
     text = ""
-    async for delta in _stream_agent_text(
-        body.model,
-        body.messages,
-        thread_id,
-        ws_base,
-        ws_secret,
-        preamble,
-        allowed=allowed,
-        processes=processes,
-        models=models,
-    ):
+    async for delta in deltas:
         text += delta
+    await record(text)
     text += marker
     return {
         "id": completion_id,

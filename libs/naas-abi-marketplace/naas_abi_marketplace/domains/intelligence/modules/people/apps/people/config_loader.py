@@ -63,6 +63,7 @@ REGISTERED_SECTION_IDS = (
 PERSON_FIELDS = (
     "slug",
     "full_name",
+    "profile_name",
     "headline",
     "about",
     "quote",
@@ -563,9 +564,61 @@ def _validate_data(data: dict[str, Any], app_root: Path) -> dict[str, Any]:
     # so its exports and reads never meet a missing key.
     tables = {**OPTIONAL_TABLES, **dict(tables)}
 
+    # Where the instance records the name it chose for each graph's dataset
+    # (``scripts/graph_datasets``: graph IRI -> namespace, label, description).
+    # None: every graph's dataset is ``<namespace>__<graph>``, as before.
+    registry_namespace = data.get("registry_namespace")
+    if registry_namespace in (None, ""):
+        registry_namespace = None
+    else:
+        registry_namespace = _text(registry_namespace, "data.registry_namespace")
+        if not IDENTIFIER.match(registry_namespace):
+            raise ConfigError(
+                "data.registry_namespace must be a SQL identifier (letter, then "
+                f"letters, digits or underscore): {registry_namespace!r}"
+            )
+        # The dataset adapter folds names to lower case: an upper-case
+        # registry would be compared under a name it is not stored under.
+        if registry_namespace != registry_namespace.lower():
+            raise ConfigError(
+                "data.registry_namespace must be a lower-case SQL identifier: "
+                f"{registry_namespace!r}"
+            )
+        if registry_namespace == namespace.lower():
+            raise ConfigError(
+                "data.registry_namespace must differ from data.namespace: "
+                "the registry is not a people dataset"
+            )
+        if registry_namespace.startswith(f"{namespace.lower()}__"):
+            raise ConfigError(
+                f"data.registry_namespace {registry_namespace!r} is a graph's "
+                f"default name ({namespace}__<graph>): choose another"
+            )
+
+    # Where each workspace's curation (edited labels, merges) is kept:
+    # scripts/curation. {workspace_id} and {namespace} are filled in.
+    curation_graph = data.get("curation_graph")
+    if curation_graph in (None, ""):
+        curation_graph = None
+    else:
+        curation_graph = _text(curation_graph, "data.curation_graph")
+        if "{workspace_id}" not in curation_graph:
+            raise ConfigError(
+                "data.curation_graph must contain {workspace_id}: each workspace "
+                "curates its own directory"
+            )
+        try:
+            curation_graph.format(workspace_id="w", namespace="n")
+        except (KeyError, IndexError, ValueError) as exc:
+            raise ConfigError(
+                "data.curation_graph may only use {workspace_id} and {namespace}"
+            ) from exc
+
     return {
         "backend": backend,
         "namespace": namespace,
+        "registry_namespace": registry_namespace,
+        "curation_graph": curation_graph,
         "tables": tables,
         "graph": graph_out,
         "portrait_prefix": portrait_prefix,

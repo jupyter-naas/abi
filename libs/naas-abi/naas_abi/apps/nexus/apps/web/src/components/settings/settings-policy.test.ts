@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { grantedLinks, policyDriven, policyOfSearch, withPolicy } from './settings-policy';
+import { grantedLinks, policyDriven, policyOfSearch, withPolicy, withPolicySearch } from './settings-policy';
 
 const link = (page: string) => ({ href: `/workspace/ws-1/settings/${page}`, label: page });
 
@@ -19,6 +19,16 @@ describe('the policy the Features and Access pages set (`?policy=`)', () => {
     expect(withPolicy('/workspace/ws-1/settings/modules?module=acme', 'p')).toBe('/workspace/ws-1/settings/modules?module=acme&policy=p');
     expect(policyOfSearch(new URLSearchParams('policy=p&x=1'))).toBe('p');
     expect(policyOfSearch(new URLSearchParams(''))).toBeNull();
+  });
+
+  it('opens the page open on another policy, its other parameters kept', () => {
+    const path = '/workspace/ws-1/settings/modules';
+    expect(withPolicySearch(path, new URLSearchParams('module=acme.sales'), 'pol 2')).toBe(`${path}?module=acme.sales&policy=pol+2`);
+    expect(withPolicySearch(path, new URLSearchParams('policy=p&module=acme'), 'q')).toBe(`${path}?module=acme&policy=q`);
+    // "<W> access": `?policy=` dropped.
+    expect(withPolicySearch(path, new URLSearchParams('policy=p&module=acme'), null)).toBe(`${path}?module=acme`);
+    expect(withPolicySearch(path, new URLSearchParams('policy=p'), null)).toBe(path);
+    expect(withPolicySearch(path, null, 'p')).toBe(`${path}?policy=p`);
   });
 
   it('with another policy picked, keeps the pages of the features it grants (Files by its feature)', () => {

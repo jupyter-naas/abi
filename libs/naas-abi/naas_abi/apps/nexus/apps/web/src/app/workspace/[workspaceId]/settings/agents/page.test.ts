@@ -23,12 +23,14 @@ const AGENTS = vi.hoisted(() =>
 
 // The URL's search: no policy picked ("<W> access") unless a test sets `?policy=`.
 const URL_SEARCH = vi.hoisted(() => ({ current: '' }));
+// Where the router was told to go.
+const PUSHED = vi.hoisted(() => [] as string[]);
 
 vi.mock('next/navigation', () => ({
   // `usePolicyHref` and the Enabled column read the policy picked from the URL.
   useSearchParams: () => new URLSearchParams(URL_SEARCH.current),
   useParams: () => ({ workspaceId: 'ws-1' }),
-  useRouter: () => ({ push: () => undefined }),
+  useRouter: () => ({ push: (to: string) => PUSHED.push(to) }),
   usePathname: () => '/workspace/ws-1/settings/agents',
 }));
 vi.mock('@/stores/integrations', () => ({ useIntegrationsStore: () => ({ providers: [] }) }));
@@ -36,14 +38,25 @@ vi.mock('@/stores/models', () => ({
   useModelsStore: () => ({ models: [], fetchModels: () => undefined }),
   modelDisplayName: () => null,
 }));
+// The roster as the store holds it: read for ws-1 unless a test says otherwise.
+const ROSTER = vi.hoisted(() => ({
+  agents: [] as unknown[],
+  agentsWorkspaceId: 'ws-1' as string | null,
+  lastFetchedAt: { 'ws-1': 1 } as Record<string, number>,
+  fetchAgents: async (_workspaceId: string) => undefined as void,
+}));
+// One function, as the store's: the page's read effect depends on it.
+const FETCH_AGENTS = vi.hoisted(() => (workspaceId: string) => ROSTER.fetchAgents(workspaceId));
 vi.mock('@/stores/agents', () => ({
   SETTINGS_RECONCILE_MS: 0,
   ensureAgentsSynced: async () => undefined,
   useAgentsStore: () => ({
-    agents: AGENTS,
+    agents: ROSTER.agents,
+    agentsWorkspaceId: ROSTER.agentsWorkspaceId,
+    lastFetchedAt: ROSTER.lastFetchedAt,
     addAgent: async () => undefined,
     deleteAgent: () => undefined,
-    fetchAgents: async () => undefined,
+    fetchAgents: FETCH_AGENTS,
   }),
 }));
 
@@ -64,10 +77,16 @@ vi.mock('@/hooks/use-workspace-resources', async (importOriginal) => ({
 import AgentsPage from './page';
 import { pickColumnFilter as filterColumn } from '@/lib/testing/column-filter';
 import { moduleItemsFake } from '@/lib/testing/module-items-fake';
+import { usePolicyViewStore } from '@/components/settings/settings-policy-picker';
 
 let mounted: Mounted | null = null;
 beforeEach(() => {
+  ROSTER.agents = AGENTS;
+  ROSTER.agentsWorkspaceId = 'ws-1';
+  ROSTER.lastFetchedAt = { 'ws-1': 1 };
+  ROSTER.fetchAgents = async () => undefined;
   URL_SEARCH.current = '';
+  PUSHED.length = 0;
   // acme.people brings Coach (agent-01), offered by name.
   moduleItemsFake.set({
     modules: { 'acme.people': { agent: [{ name: 'Coach' }] } },
@@ -77,6 +96,7 @@ beforeEach(() => {
 afterEach(async () => {
   await mounted?.unmount();
   mounted = null;
+  usePolicyViewStore.setState({ views: {} });
 });
 
 const enabledBox = (m: Mounted, key: string) =>
@@ -121,6 +141,36 @@ describe('Workspace settings › Agents', () => {
     expect(shown()).toBe('Rows 1–20 of 45');
     // 45 agents drawn several times over: more than the default 5 s while the whole suite runs.
   }, 15_000);
+
+  it('has the Policy picker atop, "<W> access" first and picked; another policy opens the page on it', async () => {
+    const scope = 'abi:nexus:organization/acme/nexus:workspace/ws-1';
+    const access = { id: 'pol_access', name: 'Alpha access', owner_scope: scope };
+    const grants = { id: 'pol_g', name: 'Analysts grants', owner_scope: scope };
+    usePolicyViewStore.setState({
+      views: {
+        'ws-1|': {
+          status: 'ready',
+          state: {
+            workspace_id: 'ws-1',
+            scope,
+            access_policy: access,
+            policy: access,
+            policies: [access, grants],
+            members_group: null,
+            can: { create: true, attach: true, detach: true, widen: true },
+            features: [],
+          },
+        },
+      },
+    });
+    mounted = await mount(AgentsPage, {});
+    await mounted.flush();
+    const select = mounted.host.querySelector<HTMLSelectElement>('[data-policy-picker] select[data-field="policy"]');
+    expect([...(select?.options ?? [])].map((o) => o.textContent)).toEqual(['Alpha access', 'Analysts grants']);
+    expect(select?.value).toBe('pol_access');
+    await mounted.select(select, 'pol_g');
+    expect(PUSHED).toEqual(['/workspace/ws-1/settings/agents?policy=pol_g']);
+  });
 
   it('lists an agent without a model as Not assigned, a value of the Models filter', async () => {
     mounted = await mount(AgentsPage, {});
@@ -245,5 +295,73 @@ describe('Workspace settings › Agents', () => {
     // The module agent's row may be selected.
     const coach = m.host.querySelector('[data-agent="agent-01"] input[data-select-row]') as HTMLInputElement | null;
     expect(coach?.disabled).toBe(false);
+  });
+
+  describe('loading, empty and failed reads (#2064)', () => {
+    // The count beside the page's title.
+    const badge = (m: Mounted) => m.host.querySelector('h2')?.nextElementSibling?.textContent ?? null;
+
+    it('shows loading, no empty state and no count while the first read is in flight', async () => {
+      // Nothing held for ws-1 yet; the read answers when the test says so.
+      ROSTER.agents = [];
+      ROSTER.agentsWorkspaceId = null;
+      ROSTER.lastFetchedAt = {};
+      let answer!: () => void;
+      ROSTER.fetchAgents = () =>
+        new Promise<void>((resolve) => {
+          answer = () => {
+            ROSTER.agents = AGENTS;
+            ROSTER.agentsWorkspaceId = 'ws-1';
+            ROSTER.lastFetchedAt = { 'ws-1': 2 };
+            resolve();
+          };
+        });
+      const m = (mounted = await mount(AgentsPage, {}));
+      await m.flush();
+      expect(m.host.textContent).toContain('Loading agents…');
+      expect(m.host.textContent).not.toContain('No agents configured');
+      expect(badge(m)).toBeNull();
+
+      answer();
+      await m.flush();
+      expect(m.host.textContent).not.toContain('Loading agents…');
+      expect(badge(m)).toBe('45 agents');
+    });
+
+    it('says a failed read failed, with Try again, instead of showing empty', async () => {
+      ROSTER.agents = [];
+      ROSTER.agentsWorkspaceId = null;
+      ROSTER.lastFetchedAt = {};
+      let reads = 0;
+      // The store swallows the failure: nothing is held for ws-1 after the read.
+      ROSTER.fetchAgents = async () => {
+        reads += 1;
+        if (reads > 1) {
+          ROSTER.agents = AGENTS;
+          ROSTER.agentsWorkspaceId = 'ws-1';
+          ROSTER.lastFetchedAt = { 'ws-1': 3 };
+        }
+      };
+      const m = (mounted = await mount(AgentsPage, {}));
+      await m.flush();
+      expect(m.host.querySelector('[role="alert"]')?.textContent).toContain('Could not load the agents.');
+      expect(m.host.textContent).not.toContain('No agents configured');
+      expect(badge(m)).toBeNull();
+
+      await m.click(m.host.querySelector('[data-action="retry"]'));
+      await m.flush();
+      expect(reads).toBe(2);
+      expect(m.host.querySelector('[role="alert"]')).toBeNull();
+      expect(badge(m)).toBe('45 agents');
+    });
+
+    it('shows the empty state once the read answered with no agent', async () => {
+      ROSTER.agents = [];
+      moduleItemsFake.set({ modules: {}, offered: { agents: [] } });
+      const m = (mounted = await mount(AgentsPage, {}));
+      await m.flush();
+      expect(m.host.textContent).toContain('No agents configured');
+      expect(badge(m)).toBe('0 agents');
+    });
   });
 });

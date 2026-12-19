@@ -241,7 +241,12 @@ describe('shared catalogs', () => {
       readAvailableProviders(),
       useIntegrationsStore.getState().refreshProviders(),
     ]);
-    expect(calls.sort()).toEqual(['GET /api/providers/available', 'GET /api/providers/models']);
+    // Only the catalogs: the workspace store's own first read (scheduled when an
+    // earlier test loaded it) may land here.
+    expect(calls.filter((c) => c.includes('/api/providers')).sort()).toEqual([
+      'GET /api/providers/available',
+      'GET /api/providers/models',
+    ]);
     expect(useModelsStore.getState().models[0].name).toBe('Claude Sonnet 5');
     expect(useIntegrationsStore.getState().providers.map((provider) => provider.id)).toEqual(['anthropic']);
 

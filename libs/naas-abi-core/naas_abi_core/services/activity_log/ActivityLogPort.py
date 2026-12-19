@@ -1,7 +1,9 @@
+import heapq
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Collection, Iterator
+from contextlib import AbstractContextManager, contextmanager
 from datetime import UTC, datetime
+from itertools import chain
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -98,6 +100,52 @@ def _pages(
         filters = filters.model_copy(update={cursor: rows[-1].seq})
 
 
+def timeline_key(event: ActivityEvent) -> tuple[datetime, str, int]:
+    """The order of ``query_across``: timestamp (UTC), then actor, then seq."""
+    at = event.timestamp
+    return (
+        at.replace(tzinfo=UTC) if at.tzinfo is None else at,
+        event.actor_id,
+        event.seq if event.seq is not None else -1,
+    )
+
+
+def across_filters(query: ActivityLogQuery | None) -> ActivityLogQuery:
+    """``query`` for ``query_across``, which pages by time, not by an actor's seq."""
+    query = query or ActivityLogQuery()
+    if query.before_seq is not None or query.after_seq is not None:
+        raise ValueError(
+            "before_seq and after_seq page one actor's log, not query_across"
+        )
+    return query
+
+
+@contextmanager
+def merged_actors(
+    stream: Callable[
+        [str, ActivityLogQuery], AbstractContextManager[Iterator[ActivityEvent]]
+    ],
+    actors: Collection[str],
+    query: ActivityLogQuery | None,
+) -> Iterator[Iterator[ActivityEvent]]:
+    """``query_across`` for a store that keeps each actor's log apart: each
+    actor's ``stream`` read in turn, one open at a time (a remote store bounds
+    the streams a caller holds open), then ordered by ``timeline_key``. With a
+    ``limit``, only that many events are held; without one, every match is."""
+    query = across_filters(query)
+    per_actor = query.model_copy(update={"limit": None})
+    keep = heapq.nlargest if query.newest_first else heapq.nsmallest
+    held: list[ActivityEvent] = []
+    for actor in actors:
+        with stream(actor, per_actor) as events:
+            if query.limit is None:
+                held.extend(events)
+            else:
+                held = keep(query.limit, chain(held, events), key=timeline_key)
+    held.sort(key=timeline_key, reverse=query.newest_first)
+    yield iter(held)
+
+
 class IActivityLogAdapter(ABC):
     @abstractmethod
     def record(self, event: ActivityEvent) -> None:
@@ -126,6 +174,26 @@ class IActivityLogAdapter(ABC):
         ends. This default reads ``STREAM_PAGE`` events at a time by keyset on
         ``seq``, holding no lock between pages."""
         yield paged_events(self.query, actor_id, query)
+
+    @contextmanager
+    def query_across(
+        self,
+        query: ActivityLogQuery | None = None,
+        actors: Collection[str] | None = None,
+    ) -> Iterator[Iterator[ActivityEvent]]:
+        """The events of every actor (or of ``actors``) matching ``query``, in
+        one stream ordered by ``timeline_key`` (newest first with
+        ``newest_first``), read as the caller iterates, inside the block;
+        ``limit`` bounds the whole stream. ``before_seq`` and ``after_seq``
+        page one actor's log: a caller pages across actors with ``until`` /
+        ``since``. This default merges the actors' ``query_stream``; a store
+        holding every actor's events together reads them in one query."""
+        with merged_actors(
+            self.query_stream,
+            self.list_actors() if actors is None else list(actors),
+            query,
+        ) as events:
+            yield events
 
     @abstractmethod
     def list_actors(self) -> list[str]:
@@ -159,6 +227,22 @@ class IActivityLogDomain(ABC):
         """``query``, read as the caller iterates, inside the block; events
         recorded after the block opened are not included."""
         yield paged_events(self.query, actor_id, query)
+
+    @contextmanager
+    def query_across(
+        self,
+        query: ActivityLogQuery | None = None,
+        actors: Collection[str] | None = None,
+    ) -> Iterator[Iterator[ActivityEvent]]:
+        """The events of every actor (or of ``actors``) matching ``query``, in
+        one stream ordered by ``timeline_key``, inside the block (the
+        adapter's ``query_across``)."""
+        with merged_actors(
+            self.query_stream,
+            self.list_actors() if actors is None else list(actors),
+            query,
+        ) as events:
+            yield events
 
     @abstractmethod
     def list_actors(self) -> list[str]:

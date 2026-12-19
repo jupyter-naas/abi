@@ -1,0 +1,82 @@
+"""Ports of the ontologies created in a workspace (#1718).
+
+A created ontology is two things kept apart:
+
+- its entry in the **registry** (``OntologyRegistry``): name, IRI, label, description,
+  the workspace that made it, who made it, when it was made and last changed. What
+  lists them, looks one up and refuses a duplicate. Where it is kept is the adapter's
+  (today the Nexus graph of the triple store; Nexus's own tables are an option): the
+  routes and the service never depend on it;
+- its **content**, a named graph at its IRI in the engine's triple store
+  (``OntologyGraphs``): the ``owl:Ontology`` header, the classes and properties.
+"""
+
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from datetime import datetime
+
+from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology__schema import (
+    CreatedOntologyData,
+)
+from rdflib import Graph
+
+
+class OntologyRegistry(ABC):
+    """The created ontologies' entries. Blocking calls: callers run them off the loop."""
+
+    @abstractmethod
+    def list(self) -> list[CreatedOntologyData]:
+        """Every entry, by IRI."""
+
+    @abstractmethod
+    def get(self, iri: str) -> CreatedOntologyData | None:
+        """The entry of ``iri``, else None."""
+
+    @abstractmethod
+    def get_by_name(self, name: str) -> CreatedOntologyData | None:
+        """The entry named ``name`` (its PascalCase name), else None."""
+
+    @abstractmethod
+    def exists(self, iri: str) -> bool:
+        """Whether an entry holds ``iri``."""
+
+    @abstractmethod
+    def add(self, entry: CreatedOntologyData) -> None:
+        """Register a new ontology. The caller checked that its IRI is free."""
+
+    @abstractmethod
+    def touch(self, iri: str, when: datetime) -> None:
+        """Say ``iri`` last changed ``when``."""
+
+    @abstractmethod
+    def remove(self, iri: str) -> None:
+        """Forget ``iri`` (a creation taken back). No entry is no error."""
+
+
+class OntologyGraphs(ABC):
+    """The content of created ontologies: a named graph each, at its IRI."""
+
+    @abstractmethod
+    def has_content(self, iri: str) -> bool:
+        """Whether the named graph ``iri`` holds any triple (any graph's, not only an
+        ontology's: its IRI is taken)."""
+
+    @abstractmethod
+    def graph(self, iri: str) -> Graph:
+        """The named graph ``iri``."""
+
+    @abstractmethod
+    def write_header(self, entry: CreatedOntologyData) -> None:
+        """Start the named graph with the ``owl:Ontology`` header of ``entry``."""
+
+    @abstractmethod
+    def add(self, iri: str, triples: Graph, when: datetime) -> None:
+        """Add ``triples`` to ``iri``; its header says it changed ``when``."""
+
+    @abstractmethod
+    def drop(self, iri: str) -> None:
+        """Drop the named graph ``iri``."""
+
+
+__all__ = ["OntologyGraphs", "OntologyRegistry"]

@@ -129,7 +129,7 @@ export type WorkspaceOfferEditorProps = {
   /** Only this policy's page shows it: the editor stays empty when "<W> access" is another. */
   policyId?: string;
   /** The policy read and written: "<W> access" by default, or another policy of the workspace
-   *  picked in the Settings column (`?policy=`, the pages under Features). */
+   *  picked atop the page (`?policy=`, the pages under Features). */
   editedPolicy?: string | null;
   /** The workspace's name, for the words. */
   workspaceName?: string;
@@ -355,6 +355,11 @@ export function WorkspaceOfferEditor({
 
   const modelsSection = (part: ModelsPart) => {
     const choices = [...new Set([...part.available, ...(part.every ? [] : part.offered)])].sort();
+    // What a policy above closes (a workspace's organization's access, #1913): shown
+    // closed, never picked; one used here is still taken back.
+    const closedBy = (model: string) => part.closed?.[model] ?? null;
+    const pickable = { ...part, available: part.available.filter((model) => !closedBy(model)) };
+    const everyClosed = part.every_closed_by ?? null;
     return (
       <div className="access-offer-section" data-offer-section="models">
         <h4 className="access-offer-heading">Models</h4>
@@ -367,28 +372,36 @@ export function WorkspaceOfferEditor({
             <OfferSwitch
               label="Every model"
               on={part.every}
-              disabled={!editable || saving || (part.every && choices.length === 0)}
+              disabled={
+                !editable ||
+                saving ||
+                (part.every && pickable.available.length === 0) ||
+                (!part.every && everyClosed !== null)
+              }
               onChange={(on) =>
-                changeModels(part, { every: on }, on ? 'Every model is used here.' : 'Limited to some models.')
+                changeModels(pickable, { every: on }, on ? 'Every model is used here.' : 'Limited to some models.')
               }
             />
             <span className="access-offer-name">Every model</span>
+            {everyClosed && <span className="access-offer-note">{`${everyClosed} names some models only`}</span>}
           </li>
           {!part.every &&
             choices.map((model) => {
               const on = part.offered.includes(model);
               const last = on && part.offered.length === 1;
+              const closed = closedBy(model);
               return (
                 <li key={model} className="access-offer-row" data-offer-model={model}>
                   <OfferSwitch
                     label={`Use ${model}`}
                     on={on}
-                    disabled={!editable || saving || last}
+                    disabled={!editable || saving || last || (!on && closed !== null)}
                     onChange={(next) =>
                       changeModels(part, { model, on: next }, `${model} ${next ? 'added to' : 'removed from'} the models.`)
                     }
                   />
                   <span className="access-offer-name">{model}</span>
+                  {closed && <span className="access-offer-note">{`Not offered by ${closed}: open it there first`}</span>}
                   {last && <span className="access-offer-note">The last model: use every model instead</span>}
                 </li>
               );
@@ -422,6 +435,12 @@ export function WorkspaceOfferEditor({
       setOffer(await offerApi.saveOntologies(workspaceId, { [row.id]: on }));
       return true;
     }, `${row.label} ${on ? 'added to' : 'removed from'} the offer.`);
+  /** Every ontology file, the ones added later too, as one ref (#2016); off names each file. */
+  const toggleEveryOntology = (on: boolean) =>
+    void saveNow(async () => {
+      setOffer(await offerApi.saveOntologies(workspaceId, { '*': on }));
+      return true;
+    }, on ? 'Every ontology is offered, including future ontologies.' : 'Every ontology is off: switch on the ones this workspace uses.');
 
   const featureRow = (row: FeatureRow, label = row.label) => {
     const on = row.choice === 'everyone';
@@ -586,6 +605,18 @@ export function WorkspaceOfferEditor({
             <p className="access-policy-muted">No ontology file is listed on this deployment.</p>
           ) : (
             <ul className="access-offer-list">
+              <li className="access-offer-row" data-offer-ontologies-every="">
+                <OfferSwitch
+                  label="Every ontology"
+                  on={!!offer.ontologies.every}
+                  disabled={!editable || saving || (!offer.ontologies.every && !!offer.ontologies.every_closed_by)}
+                  onChange={toggleEveryOntology}
+                />
+                <span className="access-offer-name">Every ontology, including future ontologies</span>
+                {!offer.ontologies.every && offer.ontologies.every_closed_by && (
+                  <span className="access-offer-note">{`${offer.ontologies.every_closed_by} names some ontologies only`}</span>
+                )}
+              </li>
               {offer.ontologies.rows.map((row) => (
                 <li key={row.id} className="access-offer-row" data-offer-ontology={row.id}>
                   <OfferSwitch

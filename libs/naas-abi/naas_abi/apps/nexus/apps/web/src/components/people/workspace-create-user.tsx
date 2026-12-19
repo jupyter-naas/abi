@@ -6,6 +6,7 @@ import { AlertCircle, ArrowLeft, UserPlus } from 'lucide-react';
 import { AccountPageHeader } from '@/app/account/components/account-page-header';
 import { AccountSectionCard } from '@/app/account/components/account-section-card';
 import { Notice } from '@/components/ui/notice';
+import { Checkbox } from '@/components/ui/checkbox';
 // The creation pages' buttons: Cancel (secondary) then Create (primary, faded until it may create).
 import '@/app/organizations/[orgId]/settings/users/users.css';
 import '@/app/organizations/[orgId]/settings/components/org-settings-components.css';
@@ -26,7 +27,10 @@ import '@/app/organizations/[orgId]/settings/users/users.css';
 const NO_OPTIONS: RoleOptions = { groups: [], policies: [] };
 
 /** What the create request carries of the Role: the level and the admins group. */
-export function createdAccess(options: RoleOptions, role: RoleSelection): { level: 'member' | 'viewer' | null; admin: boolean } {
+export function createdAccess(
+  options: RoleOptions,
+  role: RoleSelection,
+): { level: 'member' | 'viewer' | 'external_viewer' | null; admin: boolean } {
   const chosen = options.groups.filter((g) => role.groups.includes(g.id));
   const level = chosen.find((g) => g.kind === 'level')?.level ?? null;
   return { level, admin: chosen.some((g) => g.kind === 'admins') };
@@ -69,6 +73,7 @@ export function WorkspaceCreateUserForm({
   const [loadError, setLoadError] = useState('');
   const [error, setError] = useState('');
   const [creating, setCreating] = useState(false);
+  const [notify, setNotify] = useState(true);
 
   useEffect(() => {
     let live = true;
@@ -105,6 +110,7 @@ export function WorkspaceCreateUserForm({
         level: access.level,
         admin: access.admin,
         capabilities: [],
+        notify,
       });
       let warning: string | null = null;
       try {
@@ -198,6 +204,16 @@ export function WorkspaceCreateUserForm({
         <div className="account-profile-field" data-field="role">
           <span className="account-profile-field-label">Role</span>
           <RoleEditor options={options} value={role} onChange={setRole} disabled={creating} />
+        </div>
+        <div className="account-profile-field" data-field="notify">
+          <span className="account-profile-field-label">Invitation</span>
+          <Checkbox
+            label="Send them an invitation email now"
+            checked={notify}
+            onCheckedChange={setNotify}
+            disabled={creating}
+          />
+          <p className="org-settings-footnote">Unchecked: Nexus sends no email; they are created and given access, and Resend on their row sends the invitation when they should sign in. An identity provider that mails its own verification link (Keycloak) still sends it when it creates the account.</p>
         </div>
       </AccountSectionCard>
     </div>

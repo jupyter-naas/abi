@@ -52,6 +52,7 @@ from naas_abi.apps.nexus.apps.api.app.services.people.port import (
     MAX_SEARCH,
     MEMBERSHIP,
     MIN_QUERY,
+    NOT_ADMIN_LEVELS,
     PROFILE_FIELDS,
     AccessGateway,
     Actor,
@@ -121,6 +122,17 @@ class _Access:
     def containers(self) -> list[str]:
         return [s.container for s in self.seats if s.kind != CAPABILITY]
 
+    @property
+    def org_role(self) -> str | None:
+        """The organization role the grant gives, as the directory shows it: an admin
+        ("<O> admins"); in "<O> people" alone, the level asked for; None with
+        workspaces only (workspace access grants nothing in the organization)."""
+        if self.grant.org_admin:
+            return "admin"
+        if self.grant.workspaces:
+            return None
+        return self.grant.level
+
 
 # What a change did, to take it back: ``("join", seat)``, ``("level", level before)``.
 _Done = tuple[str, Any]
@@ -181,12 +193,17 @@ class PeopleService:
         by: Actor,
         profile: Mapping[str, str] | None = None,
         organization_id: str | None = None,
+        notify: bool = True,
     ) -> CreateOrLinkResult:
         """Make the person (``invited``) or link the account the email has, and give
         them ``grant`` (their level and groups) on behalf of ``by``. None: an
         account with no access (a platform invitation). ``organization_id``: the
         organization the profile is written in and the mail names (the grant's by
-        default)."""
+        default). ``notify`` False: Nexus mails nothing, neither the invitation nor
+        the notice; the person is made (or linked) and given access the same, and
+        ``resend`` mails them the invitation when the admin chooses. Provisioning
+        still runs: a provider that mails on account creation (Keycloak's
+        ``send_actions``) still sends its verification link."""
         email = _email(email)
         name = " ".join((name or "").split()) or None
         access = await self._plan(grant)
@@ -202,7 +219,12 @@ class PeopleService:
         existing = await self.store.by_email(email)
         if existing is not None:
             return await self._link(
-                existing, access, by, profile=kept_profile, organization_id=organization_id
+                existing,
+                access,
+                by,
+                profile=kept_profile,
+                organization_id=organization_id,
+                notify=notify,
             )
         choice = await self._choose(email, provider, organization_id)
         # 1. Authorized before anything exists: IAM accepts, as the inviting person,
@@ -241,15 +263,24 @@ class PeopleService:
                 )
                 await self.store.commit()
             return await self._link(
-                taken.user, access, by, profile=kept_profile, organization_id=organization_id
+                taken.user,
+                access,
+                by,
+                profile=kept_profile,
+                organization_id=organization_id,
+                notify=notify,
             )
-        sent = await self._invitation_mail(
-            user,
-            choice,
-            by,
-            access,
-            organization_id=organization_id,
-            account_made=not skipped,
+        sent = (
+            await self._invitation_mail(
+                user,
+                choice,
+                by,
+                access,
+                organization_id=organization_id,
+                account_made=not skipped,
+            )
+            if notify
+            else False
         )
         return CreateOrLinkResult(
             user=user,
@@ -308,7 +339,9 @@ class PeopleService:
             )
             # As for a link: an organization's profile only with a grant it gave.
             if organization_id and profile and access is not None:
-                await self.store.write_profile(organization_id, user.id, profile)
+                await self.store.write_profile(
+                    organization_id, user.id, profile, role=access.org_role
+                )
             # Committed before IAM is changed: a row IAM vouches for by asking Nexus.
             await self.store.commit()
             if access is not None:
@@ -399,6 +432,7 @@ class PeopleService:
         *,
         profile: Mapping[str, str],
         organization_id: str | None,
+        notify: bool = True,
     ) -> CreateOrLinkResult:
         if access is not None:
             await self._apply(user.id, access, by)
@@ -413,9 +447,15 @@ class PeopleService:
             and (access.grant.org_admin or not access.grant.workspaces)
         )
         if organization_id and profile and org_granted:
-            await self.store.write_profile(organization_id, user.id, profile)
+            await self.store.write_profile(
+                organization_id, user.id, profile, role=access.org_role if access else None
+            )
             await self.store.commit()
-        sent = await self._notify(user, by, access, organization_id=organization_id)
+        sent = (
+            await self._notify(user, by, access, organization_id=organization_id)
+            if notify
+            else False
+        )
         return CreateOrLinkResult(
             user=user,
             created=False,
@@ -597,7 +637,7 @@ class PeopleService:
             raise ValueError("A grant names an organization or a workspace")
         if grant.org_admin and not grant.organization_id:
             raise ValueError("An organization admin needs an organization")
-        if grant.level == "viewer" and any(w.admin for w in grant.workspaces):
+        if grant.level in NOT_ADMIN_LEVELS and any(w.admin for w in grant.workspaces):
             raise ValueError("A workspace admin is a Member: a Viewer administers nothing")
         org = (
             await self.access.container("organization", grant.organization_id)

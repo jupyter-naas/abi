@@ -22,6 +22,7 @@ side.
 | File | Role |
 |---|---|
 | `call_context.py` | The caller identity of the call being served: re-exports the SDK types, `as_service_account`, `call_subject`, `vouched_by_first_party` |
+| `correlation.py` | The correlation key of a call: its W3C trace id (`current_trace`: the call's `trace_id`, else the current span's), stamped on events and on Nexus's request rows (#1864) |
 | `call_context_types.py` | A verbatim copy of `naas_abi_sdk/call_context.py`, for a core installed without the SDK (a test keeps the two equal) |
 | `nats_identity.py` | `caller_context`: the `CallContext` of a NATS request from its verified token; the only place a NATS primary builds one |
 | `nats_auth.py` | ES256 engine tokens: `TokenVerifier`/`JWKSVerifier`, `TokenClaims`, audiences, `TokenSource`/`RenewingTokenSource`, service keys |
@@ -164,7 +165,11 @@ audiences, lifetimes, rotation and revocation are in
   is the delegation hook: it makes `abi:delegated:agent` tokens for the call's user, cached per
   user, scope and recipient (2048 at most), and a call that cannot get one fails rather than
   calling as the account alone, which would drop the user. The exchange runs outside the
-  source's lock (it calls IAM, which calls with the source's own token).
+  source's lock (it calls IAM, which calls with the source's own token). A source of the
+  serving engine does not hand out a held token (its own token or a delegation) that IAM
+  refuses: it asks `IAMService.token_revoked`, which checks the floors of the subject and of
+  the actor, and then it makes the token again. A source that gets its token from a key
+  exchange has no floor query yet (#1461).
 - **Client-role engines and `nats_rpc` adapters** exchange the engine account's key:
   `nats.service_key`, else the one the serving engine keeps in the secret service
   (`iam/service-keys/engine`).

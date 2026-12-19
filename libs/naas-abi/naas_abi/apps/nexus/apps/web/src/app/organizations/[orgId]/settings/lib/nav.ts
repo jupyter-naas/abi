@@ -13,7 +13,16 @@ import {
   Boxes,
   SlidersHorizontal,
   Package,
+  Database,
+  Cpu,
+  Files,
+  BrainCircuit,
+  Search,
+  Bot,
+  LayoutGrid,
+  Network,
 } from 'lucide-react';
+import { VectorsIcon } from '@/components/vectors/vectors-icon';
 import { opensSection, type AccessSection } from '@/components/access/access-sections';
 import type { AccessView } from '@/lib/iam-admin/types';
 
@@ -27,8 +36,9 @@ export type OrgSettingsNavItem = {
    *  read the organization's analytics (`GET /api/organizations/{id}/analytics/access`
    *  answers `can_read`). */
   needs?: AccessSection | 'analytics';
-  /** The heading it sits under, after the organization's own pages. */
-  group?: 'Access';
+  /** The heading it sits under, after the organization's own pages: Access (what its workspaces
+   *  may offer), then Features (the detail of a feature: its namespaces, its collections). */
+  group?: 'Access' | 'Features';
   /** Kept for deep-link labels; omitted from the settings sidebar. */
   hidden?: boolean;
 };
@@ -50,6 +60,19 @@ export const orgSettingsNav: OrgSettingsNavItem[] = [
   { slug: 'features', label: 'Features', icon: SlidersHorizontal, adminOnly: true, group: 'Access' },
   { slug: 'core-services', label: 'Core Services', icon: ServerCog, adminOnly: true, group: 'Access' },
   { slug: 'modules', label: 'Modules', icon: Package, adminOnly: true, group: 'Access' },
+  // "<O> access"'s detail, as a workspace's Features group (#1912): read and edited by its owners
+  // and admins (and by the platform's, from Platform settings). A to Z, as a workspace's (#1913: Files,
+  // Models, Ontologies, Search; #1982: Agents, Apps, Orchestrations, Access › Modules on their
+  // kinds), with its icons. Folded under Access › Features in the column.
+  { slug: 'agents', label: 'Agents', icon: Bot, adminOnly: true, group: 'Features' },
+  { slug: 'apps', label: 'Apps', icon: LayoutGrid, adminOnly: true, group: 'Features' },
+  { slug: 'datasets', label: 'Datasets', icon: Database, adminOnly: true, group: 'Features' },
+  { slug: 'files', label: 'Files', icon: Files, adminOnly: true, group: 'Features' },
+  { slug: 'models', label: 'Models', icon: Cpu, adminOnly: true, group: 'Features' },
+  { slug: 'ontologies', label: 'Ontologies', icon: BrainCircuit, adminOnly: true, group: 'Features' },
+  { slug: 'orchestrations', label: 'Orchestrations', icon: Network, adminOnly: true, group: 'Features' },
+  { slug: 'search', label: 'Search', icon: Search, adminOnly: true, group: 'Features' },
+  { slug: 'vectors', label: 'Vectors', icon: VectorsIcon, adminOnly: true, group: 'Features' },
   { slug: 'domains', label: 'Domains', icon: Globe, adminOnly: true, hidden: true },
   { slug: 'servers', label: 'Servers', icon: Server, adminOnly: true, hidden: true },
   { slug: 'services', label: 'Services', icon: Boxes, adminOnly: true, hidden: true },
@@ -150,4 +173,24 @@ export function orgSettingsIndexPath(orgId: string): string {
 
 export function orgSettingsSectionPath(orgId: string, slug: string): string {
   return `/organizations/${orgId}/settings/${slug}`;
+}
+
+/** The features with a page in the organization's Features group, by key (`chat`'s is Models,
+ *  `ontology`'s Ontologies, as a workspace's `FEATURE_PAGES`). */
+const ORG_FEATURE_PAGES: Readonly<Record<string, string>> = {
+  agents: 'agents',
+  apps: 'apps',
+  datasets: 'datasets',
+  files: 'files',
+  chat: 'models',
+  ontology: 'ontologies',
+  orchestrations: 'orchestrations',
+  search: 'search',
+  vectors: 'vectors',
+};
+
+/** The page a row of the organization's Access › Features links to; null for a feature with none. */
+export function orgFeaturePage(orgId: string, key: string): string | null {
+  const slug = Object.hasOwn(ORG_FEATURE_PAGES, key) ? ORG_FEATURE_PAGES[key] : null;
+  return slug ? orgSettingsSectionPath(encodeURIComponent(orgId), slug) : null;
 }

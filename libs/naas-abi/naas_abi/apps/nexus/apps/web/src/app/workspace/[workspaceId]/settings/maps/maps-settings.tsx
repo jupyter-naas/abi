@@ -12,6 +12,7 @@
  * or per feed from the Feed Layers table (built-in and graph layers are
  * one-layer feeds there).
  */
+import { StatusLine } from '@/components/ui/status-line';
 import { WORKSPACE_PAGE_DESCRIPTIONS } from '@/components/settings/settings-page-descriptions';
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
@@ -114,7 +115,7 @@ function layerDeleteBlock(layer: WorkspaceFeedLayer, siblings: number): string |
 }
 
 function MapsSettings({ selectedFeed, selectedLayer }: { selectedFeed: string | null; selectedLayer: string | null }) {
-  // Links keep the policy picked in the Settings column (`?policy=`).
+  // Links keep the policy picked (`?policy=`).
   const policyHref = usePolicyHref();
   const workspaceId = useParams().workspaceId as string;
   const router = useRouter();
@@ -295,7 +296,7 @@ function MapsSettings({ selectedFeed, selectedLayer }: { selectedFeed: string | 
         {confirmDialog}
         {backBar}
         {tableError && <Notice tone="error"><span role="alert" className="whitespace-pre-line">{tableError}</span></Notice>}
-        {notice && <p className="text-xs text-muted-foreground" role="status" data-maps-notice="">{notice}</p>}
+        <StatusLine marker="maps-notice">{notice}</StatusLine>
         {loading && !creating && !feed ? (
           <Loading />
         ) : !creating && !feed ? (
@@ -433,7 +434,7 @@ function MapsSettings({ selectedFeed, selectedLayer }: { selectedFeed: string | 
       {error && <Notice tone="error"><span role="alert">{error}</span></Notice>}
       {permissions.error && <Notice tone="error"><span role="alert">{permissions.error}</span></Notice>}
       {tableError && <Notice tone="error"><span role="alert" className="whitespace-pre-line">{tableError}</span></Notice>}
-      {notice && <p className="text-xs text-muted-foreground" role="status" data-maps-notice="">{notice}</p>}
+      <StatusLine marker="maps-notice">{notice}</StatusLine>
       {!canEdit && !loading && <Notice>Only workspace owners and admins can change feeds and layers.</Notice>}
 
       {/* Every deployment feed and basemap, or those named (#1935). */}

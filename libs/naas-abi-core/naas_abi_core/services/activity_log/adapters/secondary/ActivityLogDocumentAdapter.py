@@ -31,15 +31,20 @@ document first), nothing of it is stored: the writer reads each actor
 document of the batch again, probes ``events/<actor>#<n + 1>``,
 ``#<n + 2>``... by key up to the first free ``seq`` (an engine of an earlier
 version stores events before moving the actor document, which can lag), and
-tries again. An actor document written before ``newest_seq`` existed is read
+tries again, after a random pause that doubles at each conflict up to
+``CONFLICT_PAUSE_MAX`` (the writer that won keeps its version and writes
+again at once, the one that lost reads first: without the pause it can lose
+every attempt). An actor document written before ``newest_seq`` existed is read
 by the former query once; the batch then stores the field.
 """
 
 from __future__ import annotations
 
+import random
 import threading
+import time
 from collections import OrderedDict
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
 from itertools import islice
@@ -49,6 +54,7 @@ from naas_abi_core.services.activity_log.ActivityLogPort import (
     ActivityEvent,
     ActivityLogQuery,
     IActivityLogAdapter,
+    across_filters,
 )
 from naas_abi_core.services.document.adapters.secondary.document_codec import (
     dumps,
@@ -56,8 +62,10 @@ from naas_abi_core.services.document.adapters.secondary.document_codec import (
 )
 from naas_abi_core.services.document.DocumentPort import (
     MAX_BATCH_WRITES,
+    MAX_IN_VALUES,
     MAX_PAGE_SIZE,
     CollectionSpec,
+    Document,
     DocumentNotFound,
     DocumentWrite,
     FieldSpec,
@@ -75,6 +83,10 @@ EVENTS = "events"
 ACTORS = "actors"
 NEWEST_SEQ = "newest_seq"  # in the actor document
 MAX_ATTEMPTS = 20
+# After a conflict, a random pause up to FIRST * 2**attempt seconds, at most MAX:
+# about 1.5 s in all before a writer gives up.
+CONFLICT_PAUSE_FIRST = 0.002
+CONFLICT_PAUSE_MAX = 0.1
 REMEMBERED_ACTORS = 10_000  # newest seq kept in memory per actor
 # The events of one ``put_batch``, by their stored JSON: well within the NATS
 # broker's limit (8 MiB) once encoded, without RPC overflow.
@@ -88,6 +100,17 @@ EVENTS_SPEC = CollectionSpec(
         FieldSpec(name="timestamp", type="datetime", indexed=True),
     ),
 )
+
+
+_sleep = time.sleep  # tests replace it
+
+
+def _pause_after_conflict(attempt: int) -> None:
+    """Wait a random time before trying again: the writers of one actor do not
+    meet again at once, and the writer that lost gets a turn."""
+    _sleep(
+        random.uniform(0, min(CONFLICT_PAUSE_MAX, CONFLICT_PAUSE_FIRST * 2**attempt))
+    )
 
 
 def _event_id(actor_id: str, seq: int) -> str:
@@ -107,6 +130,29 @@ def _event_data(event: ActivityEvent) -> dict[str, Value]:
         "correlation_id": event.correlation_id,
         "attributes": event.attributes,
     }
+
+
+def _filters(query: ActivityLogQuery) -> list[Predicate]:
+    """The type and time filters of ``query``."""
+    where: list[Predicate] = []
+    if query.event_type is not None:
+        where.append(("event_type", "eq", query.event_type))
+    if query.since is not None:
+        where.append(("timestamp", "gte", _utc(query.since)))
+    if query.until is not None:
+        where.append(("timestamp", "lte", _utc(query.until)))
+    return where
+
+
+def _event(doc: Document) -> ActivityEvent:
+    return ActivityEvent(
+        actor_id=doc.data["actor_id"],  # type: ignore[arg-type]
+        event_type=doc.data["event_type"],  # type: ignore[arg-type]
+        timestamp=doc.data["timestamp"],  # type: ignore[arg-type]
+        correlation_id=doc.data.get("correlation_id"),  # type: ignore[arg-type]
+        attributes=doc.data.get("attributes") or {},  # type: ignore[arg-type]
+        seq=doc.data["seq"],  # type: ignore[arg-type]
+    )
 
 
 # One ``put_batch``: per actor, in actor order, its events' data in order.
@@ -270,7 +316,7 @@ class ActivityLogDocumentAdapter(IActivityLogAdapter):
         actors = list(chunk)
         with self._locked(actors):
             states = {actor_id: self._known(documents, actor_id) for actor_id in actors}
-            for _ in range(MAX_ATTEMPTS):
+            for attempt in range(MAX_ATTEMPTS):
                 writes: list[DocumentWrite] = []
                 moved: list[DocumentWrite] = []  # the actor documents, after
                 newest_of: list[int] = []  # each one's new newest seq
@@ -301,6 +347,7 @@ class ActivityLogDocumentAdapter(IActivityLogAdapter):
                 try:
                     versions = documents.put_batch(writes)
                 except VersionConflict:  # another writer first: nothing stored
+                    _pause_after_conflict(attempt)
                     states = {
                         actor_id: self._catch_up(
                             documents, actor_id, states[actor_id][0]
@@ -324,13 +371,7 @@ class ActivityLogDocumentAdapter(IActivityLogAdapter):
         query = query or ActivityLogQuery()
         if query.limit is not None and query.limit <= 0:
             return []
-        where: list[Predicate] = [("actor_id", "eq", actor_id)]
-        if query.event_type is not None:
-            where.append(("event_type", "eq", query.event_type))
-        if query.since is not None:
-            where.append(("timestamp", "gte", _utc(query.since)))
-        if query.until is not None:
-            where.append(("timestamp", "lte", _utc(query.until)))
+        where: list[Predicate] = [("actor_id", "eq", actor_id), *_filters(query)]
         if query.before_seq is not None:
             where.append(("seq", "lt", query.before_seq))
         if query.after_seq is not None:
@@ -342,17 +383,38 @@ class ActivityLogDocumentAdapter(IActivityLogAdapter):
             order_by=("seq", "desc" if query.newest_first else "asc"),
             batch=batch,
         )
-        return [
-            ActivityEvent(
-                actor_id=actor_id,
-                event_type=doc.data["event_type"],  # type: ignore[arg-type]
-                timestamp=doc.data["timestamp"],  # type: ignore[arg-type]
-                correlation_id=doc.data.get("correlation_id"),  # type: ignore[arg-type]
-                attributes=doc.data.get("attributes") or {},  # type: ignore[arg-type]
-                seq=doc.data["seq"],  # type: ignore[arg-type]
-            )
-            for doc in islice(documents, query.limit)
-        ]
+        return [_event(doc) for doc in islice(documents, query.limit)]
+
+    @contextmanager
+    def query_across(
+        self,
+        query: ActivityLogQuery | None = None,
+        actors: Collection[str] | None = None,
+    ) -> Iterator[Iterator[ActivityEvent]]:
+        """Every actor's events in one query ordered by ``timestamp``, read a
+        page at a time: the frame is a range of the ``timestamp`` index, not a
+        scan of each actor's log. Ties are in id order (``<actor>#<seq>``)."""
+        query = across_filters(query)
+        wanted = None if actors is None else set(actors)
+        if (query.limit is not None and query.limit <= 0) or wanted == set():
+            yield iter(())
+            return
+        where = _filters(query)
+        if wanted is not None and len(wanted) <= MAX_IN_VALUES:
+            names: list[Value] = [*sorted(wanted)]
+            where.append(("actor_id", "in", names))
+        documents = self._store().iterate(
+            EVENTS,
+            where=where,
+            order_by=("timestamp", "desc" if query.newest_first else "asc"),
+            batch=min(query.limit or MAX_PAGE_SIZE, MAX_PAGE_SIZE),
+        )
+        events = (
+            _event(doc)
+            for doc in documents
+            if wanted is None or doc.data["actor_id"] in wanted
+        )
+        yield islice(events, query.limit)
 
     def list_actors(self) -> list[str]:
         return [doc.id for doc in self._store().iterate(ACTORS)]

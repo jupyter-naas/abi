@@ -1,5 +1,6 @@
 'use client';
 
+import { StatusLine } from '@/components/ui/status-line';
 import { useEffect, useMemo, useState } from 'react';
 import { BulkBar, SelectAllCell, SelectRowCell, onOffActions, useRowSelection } from '@/components/settings/bulk-access';
 import { useParams, useRouter } from 'next/navigation';
@@ -37,7 +38,7 @@ import { usePolicyHref } from '@/components/settings/use-policy-href';
 const BULK_ACTIONS = onOffActions({ on: 'Enable', off: 'Disable' });
 
 export default function SkillsSettingsPage() {
-  // Links keep the policy picked in the Settings column (`?policy=`).
+  // Links keep the policy picked (`?policy=`).
   const policyHref = usePolicyHref();
   const params = useParams();
   const router = useRouter();
@@ -151,11 +152,7 @@ export default function SkillsSettingsPage() {
           {actionError}
         </Notice>
       )}
-      {notice && (
-        <p className="text-xs text-muted-foreground" role="status" data-skills-notice="">
-          {notice}
-        </p>
-      )}
+      <StatusLine marker="skills-notice">{notice}</StatusLine>
 
       <SettingsTableToolbar
         search={table.search}

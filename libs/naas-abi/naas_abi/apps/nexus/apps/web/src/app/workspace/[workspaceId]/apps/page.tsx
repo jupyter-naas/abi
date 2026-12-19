@@ -9,7 +9,7 @@ import {
   AppWindow, ExternalLink, RefreshCw, AlertTriangle, Info,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { appIframeSandbox, applyDevAppUrl, isBundledAppHtmlUrl, remoteAppGrantUrl, remoteAppParts, resolveAppEmbedUrl, resolveAppExternalUrl, portalSsoTokenRequest, withAppHtmlAccessToken, withPagesSsoToken, withRemoteAppWorkspace, remoteGrantRenewDelayMs } from '@/lib/app-html';
+import { appIframeSandbox, applyDevAppUrl, isBundledAppHtmlUrl, portalPagesSsoEmbedUrl, remoteAppGrantUrl, remoteAppParts, resolveAppEmbedUrl, resolveAppExternalUrl, portalSsoTokenRequest, withAppHtmlAccessToken, withPagesSsoToken, withRemoteAppWorkspace, remoteGrantRenewDelayMs } from '@/lib/app-html';
 import { getApiUrl, getDevAppUrlOverrides, getEnvironment } from '@/lib/config';
 import { authFetch } from '@/stores/auth';
 import { useAppsStore } from '@/stores/apps';
@@ -67,7 +67,13 @@ function EmbedView({
     env: getEnvironment(),
     overrides: getDevAppUrlOverrides(),
   });
-  const baseEmbedUrl = useMemo(() => resolveAppEmbedUrl(catalogUrl), [catalogUrl]);
+  const baseEmbedUrl = useMemo(() => {
+    const resolved = resolveAppEmbedUrl(catalogUrl);
+    if (portalSsoTokenRequest(record.id, resolved, workspaceId)) {
+      return portalPagesSsoEmbedUrl(resolved);
+    }
+    return resolved;
+  }, [catalogUrl, record.id, workspaceId]);
   const [embedUrl, setEmbedUrl] = useState<string | null>(
     isBundledAppHtmlUrl(catalogUrl) ? null : baseEmbedUrl,
   );
@@ -75,8 +81,56 @@ function EmbedView({
   const [blocked, setBlocked] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const iframeRef = useRef<HTMLIFrameElement>(null);
+  const ssoChildMinting = useRef(false);
+  const ssoChildMintAt = useRef(0);
   const { activePanelSection, setActivePanelSection, appDetailOpen, setAppDetailOpen } =
     useWorkspaceStore();
+
+  // Portal login without ?sso=: child asks for a token; deliver in-frame (no iframe remount).
+  useEffect(() => {
+    let portalOrigin: string | null = null;
+    try {
+      portalOrigin = new URL(baseEmbedUrl).origin;
+    } catch {
+      return undefined;
+    }
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin !== portalOrigin) return;
+      const data = event.data as { type?: string };
+      if (data?.type !== 'nexus:pages-sso-request') return;
+      const now = Date.now();
+      if (ssoChildMinting.current || now - ssoChildMintAt.current < 2500) return;
+      const ssoRequest = portalSsoTokenRequest(record.id, baseEmbedUrl, workspaceId);
+      if (!ssoRequest) return;
+      ssoChildMinting.current = true;
+      (async () => {
+        try {
+          const res = await authFetch('/api/apps/sso-token', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(ssoRequest),
+          });
+          if (!res.ok) return;
+          const body = (await res.json()) as { token?: string };
+          const minted = String(body.token || '').trim();
+          if (!minted) return;
+          const framed = withPagesSsoToken(baseEmbedUrl, minted);
+          setEmbedUrl((prev) => (prev?.includes('sso=') ? prev : framed));
+          iframeRef.current?.contentWindow?.postMessage(
+            { type: 'nexus:pages-sso-token', version: 1, token: minted },
+            portalOrigin,
+          );
+        } catch {
+          /* child keeps OTP form */
+        } finally {
+          ssoChildMinting.current = false;
+          ssoChildMintAt.current = Date.now();
+        }
+      })();
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [baseEmbedUrl, workspaceId, record.id]);
 
   useEffect(() => {
     let cancelled = false;

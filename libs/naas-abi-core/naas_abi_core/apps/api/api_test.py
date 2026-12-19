@@ -1,5 +1,3 @@
-import os
-
 import pytest
 from fastapi.testclient import TestClient
 
@@ -147,196 +145,6 @@ def test_api_has_no_token_endpoint():
     assert not any(getattr(route, "path", None) == "/token" for route in app.routes)
 
 
-def test_api_security_scheme_is_plain_bearer():
-    """Swagger must ask for the API key, not point at a password-flow token URL."""
-    from naas_abi_core.apps.api.api import api_key_scheme
-
-    model = api_key_scheme.model.model_dump(mode="json", by_alias=True)
-    assert model["type"] == "http"
-    assert model["scheme"].lower() == "bearer"
-    assert "flows" not in model
-
-
-def test_oauth2_scheme_is_an_alias_of_api_key_scheme():
-    from naas_abi_core.apps.api.api import api_key_scheme, oauth2_scheme
-
-    assert oauth2_scheme is api_key_scheme
-
-
-def test_api_agent_routes():
-    """Test that each agent has both /completion and /stream-completion endpoints."""
-    try:
-        from fastapi import APIRouter
-        from naas_abi_core.apps.api.api import app, engine
-
-        client = TestClient(app)
-
-        modules = engine.modules.values()
-
-        # Get OpenAPI schema to check routes
-        response = client.get("/openapi.json")
-        assert response.status_code == 200
-        schema = response.json()
-
-        paths = schema.get("paths", {})
-
-        # Look for agent routes
-        agent_routes = [path for path in paths if path.startswith("/agents/")]
-
-        print(f"📊 Found {len(agent_routes)} agent routes in API:")
-        for route in sorted(agent_routes):
-            print(f"  {route}")
-
-        # Get loaded modules and agents
-        loaded_modules = modules
-        total_agents = 0
-        agents_with_routes = {}
-
-        print("\n📦 Loaded modules and their agents:")
-        for module in loaded_modules:
-            print(f"Module: {module.module_import_path}")
-            print(f"Agents: {module.agents}")
-            for agent in module.agents:
-                # Skip None agents (when API keys are missing)
-                if agent is not None:
-                    total_agents += 1
-
-                    # Create a temporary router to inspect what routes the agent would add
-                    temp_router = APIRouter()
-                    agent.as_api(temp_router)
-
-                    # Extract route paths from the temporary router
-                    agent_route_paths = []
-                    for route in temp_router.routes:
-                        if hasattr(route, "path"):
-                            agent_route_paths.append(route.path)
-
-                    agents_with_routes[agent.name] = agent_route_paths
-                    print(f"  🤖 Agent: {agent.name} (routes: {agent_route_paths})")
-                else:
-                    print("  ⚠️ Skipped None agent (missing API key)")
-
-        print("\n📈 Summary:")
-        print(f"  - Total modules loaded: {len(loaded_modules)}")
-        print(f"  - Total agents loaded: {total_agents}")
-        print(f"  - Total agent routes in API: {len(agent_routes)}")
-
-        # Verify we have some structure
-        assert len(paths) > 0, f"No API paths found in the OpenAPI schema: {paths}"
-        assert len(loaded_modules) > 0, f"No modules loaded: {loaded_modules}"
-
-        # Check that each agent has both required endpoints
-        if total_agents > 0:
-            # # We expect at least 2 routes per agent (completion and stream-completion)
-            # assert len(agent_routes) >= 2 * total_agents, \
-            #     f"Expected at least {2 * total_agents} routes for {total_agents} agents, but found {len(agent_routes)}"
-
-            # Check each agent has routes ending with /completion and /stream-completion
-            agents_missing_routes = []
-            agents_with_both_routes = []
-
-            for agent_name in agents_with_routes:
-                has_completion = False
-                has_stream = False
-
-                # Check in the actual API paths (with /agents prefix)
-                for path in paths:
-                    if path.startswith("/agents/"):
-                        if path.endswith("/completion"):
-                            has_completion = True
-                        elif path.endswith("/stream-completion"):
-                            has_stream = True
-
-                if has_completion and has_stream:
-                    agents_with_both_routes.append(agent_name)
-                else:
-                    missing = []
-                    if not has_completion:
-                        missing.append("completion")
-                    if not has_stream:
-                        missing.append("stream-completion")
-                    agents_missing_routes.append((agent_name, missing))
-
-            print("\n🔍 Route validation:")
-            print(
-                f"  - Agents with both endpoints: {len(agents_with_both_routes)}/{total_agents}"
-            )
-            print(
-                f"  - Agents missing endpoints: {len(agents_missing_routes)}/{total_agents}"
-            )
-
-            # assert total_agents == len(agents_with_both_routes) + len(agents_missing_routes), f"Expected {total_agents} agents, but found {len(agents_with_both_routes) + len(agents_missing_routes)}"
-
-            if agents_with_both_routes:
-                print("  ✅ Agents with both endpoints:")
-                for agent in agents_with_both_routes[:5]:  # Show first 5
-                    print(f"    - {agent}")
-
-            if agents_missing_routes:
-                print("  ❌ Agents missing endpoints:")
-                for agent, missing in agents_missing_routes[:5]:  # Show first 5
-                    print(f"    - {agent}: missing {', '.join(missing)}")
-                pytest.fail(
-                    f"{len(agents_missing_routes)} agents are missing required endpoints"
-                )
-
-            print(
-                "✅ All agents have both /completion and /stream-completion endpoints"
-            )
-        else:
-            print("⚠️ No agents were loaded, so no agent routes expected")
-
-    except Exception as e:  # noqa: BLE001
-        pytest.fail(f"Failed to test API agent routes: {e}")
-
-
-def test_api_protected_routes():
-    """Test that protected routes require authentication."""
-    try:
-        from naas_abi_core.apps.api.api import app
-
-        client = TestClient(app)
-
-        # Get available agent routes first
-        response = client.get("/openapi.json")
-        schema = response.json()
-        paths = schema.get("paths", {})
-        agent_routes = [
-            path
-            for path in paths
-            if path.startswith("/agents/") and not path.endswith("/stream-completion")
-        ]
-
-        if agent_routes:
-            # Test first agent route without authentication
-            test_route = agent_routes[0]
-            response = client.get(test_route)
-
-            # Should be 401 (unauthorized) or 405 (method not allowed for GET on POST endpoint)
-            # Many agent routes are POST endpoints, so GET might return 405
-            assert response.status_code in [401, 404, 405], (
-                f"Expected 401, 404, or 405 but got {response.status_code}"
-            )
-            print(
-                f"✅ Route {test_route} properly requires authentication or correct method"
-            )
-
-            # Test with valid authentication header
-            headers = {"Authorization": f"Bearer {os.getenv('ABI_API_KEY', 'abi')}"}
-            response = client.get(test_route, headers=headers)
-
-            # Should still be 405 if it's a POST endpoint, or 422 if it needs request body
-            assert response.status_code in [401, 404, 405, 422], (
-                f"Route behavior: {response.status_code}"
-            )
-            print(f"✅ Route {test_route} responds appropriately with auth header")
-        else:
-            print("⚠️ No agent routes found to test authentication")
-
-    except Exception as e:  # noqa: BLE001
-        pytest.fail(f"Failed to test API protected routes: {e}")
-
-
 def test_api_cors_configuration():
     """Test CORS configuration of the API."""
     try:
@@ -381,165 +189,188 @@ def test_forwarded_headers_are_trusted_only_from_private_proxies(monkeypatch):
     assert trusted_proxy_ips() == "10.1.2.3"
 
 
-def test_an_api_key_caller_acts_as_the_api_account():
-    """A verified ABI_API_KEY holder calls as ``api``,
-    and a request already acting for a signed-in user keeps its context."""
-    import contextvars
-
-    from naas_abi_core.apps.api.api import _call_as_api_key_holder
-    from naas_abi_core.engine.call_context import (
-        CallContext,
-        current_call_context,
-        service_account,
-        set_call_context,
-        user,
-    )
-
-    def anonymous() -> str | None:
-        _call_as_api_key_holder()
-        return current_call_context().principal.name
-
-    assert contextvars.copy_context().run(anonymous) == "api"
-
-    nexus = CallContext(principal=service_account("api"), on_behalf_of=user("u-1"))
-
-    def signed_in() -> CallContext:
-        set_call_context(nexus)
-        _call_as_api_key_holder()
-        return current_call_context()
-
-    assert contextvars.copy_context().run(signed_in) == nexus
-
-
-# -- keys of IAM stay off the core API's invocation routes (delegated tokens and API keys) ----------------------------
+# -- the engine has no invocation routes and no shared key -------------------------------
 
 ROUTER_PREFIXES = ("/agents", "/pipelines", "/workflows", "/tools")
+OLD_KEY = "an-old-deployment-key"
+LINK = "abi_gk_link"
+
+
+class _Agent:
+    """An agent class with an intent mapper, whose ``as_api`` would add routes,
+    if the kernel called it. The boot builds it once (``build_boot_agents``)."""
+
+    name = "fixture_agent"
+
+    def __init__(self) -> None:
+        from unittest.mock import MagicMock
+
+        from naas_abi_core.services.agent.beta.IntentMapper import IntentMapper
+
+        self.mapper = IntentMapper([], embedding_model=MagicMock(), model=MagicMock())
+
+    @classmethod
+    def New(cls) -> "_Agent":
+        return cls()
+
+    def as_api(self, router, **_):
+        raise AssertionError("the kernel does not mount as_api")
+
+
+class _Process:
+    """A workflow, a pipeline or a tool with a live ``as_api``."""
+
+    def as_api(self, router, **_):
+        raise AssertionError("the kernel does not mount as_api")
+
+
+class _Module:
+    module_root_path = "/nonexistent"
+    agents = [_Agent]
+    workflows = [_Process()]
+    pipelines = [_Process()]
+    tools = [_Process()]
+    unguarded_api_paths: tuple[str, ...] = ()
+    api_checks_its_callers = False
+
+    def api(self, app) -> None:
+        app.add_api_route("/api/fixture/rows", lambda: {"rows": []})
+        app.add_api_route("/app-html/fixture/{path:path}", lambda path: {"path": path})
 
 
 @pytest.fixture
-def keyed_api(monkeypatch):
-    """The four invocation routers, each with a route behind the real check, and
-    keys of a real IAM that its engine holds."""
+def runtime_app(monkeypatch):
+    """The routes ``_load_runtime_routes`` mounts, on a fresh app, for an
+    engine with one module that has agents, workflows, pipelines and tools.
+    A link validator is registered; the old key is still in the environment."""
     from types import SimpleNamespace
 
-    from fastapi import APIRouter, FastAPI
-    from naas_abi_core.apps.api import api
-    from naas_abi_core.services.iam.adapters.secondary.IAMStoreMemory import (
-        IAMStoreMemory,
-    )
-    from naas_abi_core.services.iam.IAMService import IAMService
+    from fastapi import FastAPI
+    from naas_abi_core.apps.api import api, app_html_auth
 
-    iam = IAMService(IAMStoreMemory())
-    iam.bootstrap()
-    services = SimpleNamespace(iam_available=lambda: True, iam=iam)
+    fresh = FastAPI()
+    runtime = SimpleNamespace(modules={"fixture": _Module()})
+    monkeypatch.setattr(api, "app", fresh)
+    monkeypatch.setattr(api, "engine", SimpleNamespace(get=lambda: runtime))
     monkeypatch.setattr(
-        api, "engine", SimpleNamespace(get=lambda: SimpleNamespace(services=services))
+        app_html_auth,
+        "_EXTRA_APP_HTML_TOKEN_VALIDATORS",
+        [lambda token, request: token == LINK],
     )
-    monkeypatch.setenv("ABI_API_KEY", "deployment-key")
-    app = FastAPI()
-    for router in (
-        api.agents_router,
-        api.pipelines_router,
-        api.workflows_router,
-        api.tools_router,
-    ):
-        # The router's own prefix and dependencies, with a route that records
-        # that it ran: whatever the check lets through.
-        copy = APIRouter(prefix=router.prefix, dependencies=router.dependencies)
-        copy.post("/thing")(lambda: {"ran": True})
-        app.include_router(copy)
-    return TestClient(app), iam
+    monkeypatch.setenv("ABI_API" + "_KEY", OLD_KEY)
+    from naas_abi_core.services.agent.beta.IntentMapper import IntentMapper
+
+    warmed: list = []
+
+    def _warm_all() -> None:
+        # What the warmup thread would see when it starts.
+        with IntentMapper._instances_lock:
+            warmed.extend(IntentMapper._instances)
+
+    monkeypatch.setattr(IntentMapper, "warm_all_in_background", _warm_all)
+    api._load_runtime_routes()
+    fresh.state.warmed_mappers = warmed
+    return fresh
 
 
-def _post(client, prefix, token):
-    return client.post(f"{prefix}/thing", headers={"Authorization": f"Bearer {token}"})
+def test_the_engine_serves_no_invocation_routes(runtime_app):
+    paths = [getattr(route, "path", "") for route in runtime_app.routes]
+    assert not [p for p in paths if p.startswith(ROUTER_PREFIXES)], paths
+
+    client = TestClient(runtime_app)
+    for prefix in ROUTER_PREFIXES:
+        for path in (f"{prefix}/", f"{prefix}/fixture_agent/completion"):
+            for token in (OLD_KEY, LINK):
+                headers = {"Authorization": f"Bearer {token}"}
+                assert client.post(path, headers=headers).status_code == 404, path
+                assert client.get(path, headers=headers).status_code == 404, path
 
 
-def test_every_invocation_route_is_behind_the_deployment_key_check():
-    from fastapi.routing import APIRoute
+def test_the_boot_builds_each_agent_once_and_keeps_it_for_the_warmup(runtime_app):
+    """No route, but every agent is built at start and kept, so the intent
+    index warmup finds its mapper alive."""
+    import gc
+
+    from naas_abi_core.services.agent.beta.IntentMapper import IntentMapper
+
+    agents = runtime_app.state.boot_agents
+    assert [type(agent) for agent in agents] == [_Agent]
+    assert agents[0].mapper in runtime_app.state.warmed_mappers
+    del runtime_app.state.warmed_mappers
+    gc.collect()
+    with IntentMapper._instances_lock:
+        assert agents[0].mapper in set(IntentMapper._instances)
+
+
+def test_the_old_key_gets_401_on_module_routes_and_app_html(runtime_app):
+    client = TestClient(runtime_app)
+    for path in ("/api/fixture/rows", "/app-html/fixture/index.html"):
+        old = {"Authorization": f"Bearer {OLD_KEY}"}
+        assert client.get(path, headers=old).status_code == 401, path
+        assert client.get(f"{path}?token={OLD_KEY}").status_code == 401, path
+        # A credential that a registered validator accepts still passes.
+        link = {"Authorization": f"Bearer {LINK}"}
+        assert client.get(path, headers=link).status_code == 200, path
+
+
+def test_the_api_has_no_key_check_left():
     from naas_abi_core.apps.api import api
 
-    routes = [
-        route
-        for route in api.app.routes
-        if isinstance(route, APIRoute) and route.path.startswith(ROUTER_PREFIXES)
-    ]
-    for route in routes:
-        assert any(d.call is api.is_token_valid for d in route.dependant.dependencies), (
-            route.path
-        )
-
-
-def test_a_personal_key_is_refused_on_every_invocation_route(keyed_api):
-    from naas_abi_core.engine.call_context import (
-        CallContext,
-        as_service_account,
-        service_account,
-        use_call_context,
-        user,
-    )
-
-    client, iam = keyed_api
-    with as_service_account("engine"):
-        ada = iam.ensure_user("https://idp.example", "ada")
-    scope = ({"effect": "Allow", "actions": ["triple_store:Query"], "resources": ["*"]},)
-    with use_call_context(
-        CallContext(principal=service_account("api"), on_behalf_of=user(ada.id))
+    for name in (
+        "QueryOrHeaderBearer",
+        "api_key_scheme",
+        "oauth2_scheme",
+        "is_token_valid",
+        "_call_as_api_key_holder",
+        "agents_router",
+        "pipelines_router",
+        "workflows_router",
+        "tools_router",
     ):
-        full = iam.create_key(ada.id).value
-        read_only = iam.create_key(ada.id, scope=scope).value
-    for prefix in ROUTER_PREFIXES:
-        for key in (full, read_only):
-            assert _post(client, prefix, key).status_code == 401, prefix
+        assert not hasattr(api, name), name
 
 
-def test_a_modules_or_a_ci_accounts_service_key_is_refused_on_every_invocation_route(
-    keyed_api,
-):
-    from naas_abi_core.engine.call_context import as_service_account
+class _Warnings:
+    def __init__(self, logger):
+        self._logger = logger
+        self.messages: list[str] = []
 
-    client, iam = keyed_api
-    with as_service_account("engine"):
-        module = iam.create_service_account("module/acme/people")
-        ci = iam.create_service_account("ci/nightly")
-        keys = [iam.create_key(module.id).value, iam.create_key(ci.id).value]
-    for prefix in ROUTER_PREFIXES:
-        for key in keys:
-            assert _post(client, prefix, key).status_code == 401, prefix
+    def warning(self, message, *args, **kwargs):
+        self.messages.append(str(message))
+
+    def __getattr__(self, name):
+        return getattr(self._logger, name)
 
 
-def test_a_coding_agents_key_and_garbage_are_refused_too(keyed_api):
-    from datetime import UTC, datetime, timedelta
+@pytest.mark.parametrize("value", ["an-old-deployment-key", "x9-retired-value", ""])
+def test_the_api_starts_with_ABI_API_KEY_set_and_logs_one_warning(monkeypatch, value):
+    """Any value of the variable, a retired one too: the start goes on, one
+    warning names the variable and never its value."""
+    from naas_abi_core.apps.api import api as api_module
 
-    from naas_abi_core.engine.call_context import (
-        CallContext,
-        as_service_account,
-        service_account,
-        use_call_context,
-        user,
-    )
-    from naas_abi_core.engine.nats_auth import CODING_AUDIENCE
+    loaded: list[bool] = []
+    warnings = _Warnings(api_module.logger)
+    monkeypatch.setattr(api_module, "logger", warnings)
+    monkeypatch.setattr(api_module, "_load_runtime_routes", lambda: loaded.append(True))
+    monkeypatch.setattr(api_module, "_report_database_pools", lambda: None)
+    monkeypatch.setenv("ABI_API_KEY", value)
 
-    client, iam = keyed_api
-    with as_service_account("engine"):
-        ada = iam.ensure_user("https://idp.example", "ada")
-    with use_call_context(
-        CallContext(principal=service_account("api"), on_behalf_of=user(ada.id))
-    ):
-        coding = iam.create_key(
-            ada.id,
-            audience=CODING_AUDIENCE,
-            resource="http://coder:8378",
-            expires_at=datetime.now(UTC) + timedelta(days=1),
-        ).value
-    for token in (coding, "abi_pk_aaaaaaaaaaaaaaaa_nope", "abi_sk_aaaaaaaaaaaaaaaa_nope", "x"):
-        for prefix in ROUTER_PREFIXES:
-            assert _post(client, prefix, token).status_code == 401, prefix
+    assert api_module.get_app() is api_module.app
+
+    assert loaded == [True]
+    key_warnings = [m for m in warnings.messages if "ABI_API_KEY" in m]
+    assert len(key_warnings) == 1
+    assert "ignores it" in key_warnings[0]
+    if value:
+        assert value not in key_warnings[0]
 
 
-def test_the_deployment_key_still_runs_on_every_invocation_route_as_api(keyed_api):
-    client, _ = keyed_api
-    for prefix in ROUTER_PREFIXES:
-        response = _post(client, prefix, "deployment-key")
-        assert (response.status_code, response.json()) == (200, {"ran": True}), prefix
-    assert client.post("/agents/thing").status_code == 401  # no credential at all
+def test_no_warning_without_ABI_API_KEY(monkeypatch):
+    from naas_abi_core.apps.api import api as api_module
+
+    warnings = _Warnings(api_module.logger)
+    monkeypatch.setattr(api_module, "logger", warnings)
+    monkeypatch.delenv("ABI_API_KEY", raising=False)
+
+    assert api_module.warn_if_retired_key_is_set() is False
+    assert warnings.messages == []

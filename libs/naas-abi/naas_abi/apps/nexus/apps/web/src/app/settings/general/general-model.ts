@@ -1,6 +1,7 @@
 /**
  * Platform Settings › General: the site's identity, as `GET /api/tenant` answers it
- * (the `tenant:` block of the configuration). No React: the middleware reads the path.
+ * (the `tenant:` block of the configuration). No React: the middleware reads the path. The
+ * colors a platform admin sets over it are `colors-model.ts`'s.
  */
 
 export const PLATFORM_GENERAL_PATH = '/settings/general';
@@ -8,6 +9,10 @@ export const PLATFORM_GENERAL_PATH = '/settings/general';
 /** What `GET /api/tenant` answers (the fields this page shows). */
 export interface SiteIdentity {
   name?: string | null;
+  /** The platform's domain (`tenant.domain`). */
+  domain?: string | null;
+  /** Where new graphs and ontologies are named: `https://ontology.<domain>/` unless configured. */
+  ontology_namespace?: string | null;
   tab_title: string;
   favicon_url?: string | null;
   og_title?: string | null;
@@ -16,8 +21,14 @@ export interface SiteIdentity {
   logo_url?: string | null;
   logo_rectangle_url?: string | null;
   logo_emoji?: string | null;
+  /** The effective colors: the platform's own, else the configuration's. */
   primary_color: string;
   accent_color: string;
+  /** The configuration's (`tenant.primary_color`, `tenant.accent_color`): what a reset gives. */
+  configured_primary_color?: string | null;
+  configured_accent_color?: string | null;
+  /** Whether the platform's own colors take over the configuration's. */
+  colors_customized?: boolean;
   background_color: string;
   font_family?: string | null;
   login_card_max_width: string;
@@ -41,7 +52,10 @@ export type SiteValue =
   | { kind: 'unset' };
 
 export interface SiteRow {
-  /** The key under `tenant:` in the configuration, or null for what the deployment decides. */
+  /**
+   * The key under `tenant:` in the configuration, or null for what the deployment decides
+   * (the addresses, and the ontology namespace, which follows `tenant.domain`).
+   */
   key: string | null;
   label: string;
   value: SiteValue;
@@ -82,7 +96,8 @@ export function siteName(site: Pick<SiteIdentity, 'name' | 'tab_title'>): string
 /**
  * The page's sections, in the order an administrator reads them: who the site is,
  * its logo, the sign-in page, and where it is reached. `webAddress` and `apiAddress`
- * are what the browser uses, which the deployment decides.
+ * are what the browser uses, which the deployment decides. The ontology namespace is
+ * an IRI prefix, not a page: it shows as text.
  */
 export function siteIdentitySections(
   site: SiteIdentity,
@@ -94,6 +109,7 @@ export function siteIdentitySections(
       title: 'Site identity',
       rows: [
         { key: 'name', label: 'Name', value: site.name?.trim() ? text(site.name) : { kind: 'unset' } },
+        { key: 'domain', label: 'Domain', value: text(site.domain) },
         { key: 'tab_title', label: 'Tab title', value: text(site.tab_title) },
         { key: 'favicon_url', label: 'Favicon', value: image(site.favicon_url) },
         { key: 'og_title', label: 'Link preview title', value: text(site.og_title) },
@@ -114,8 +130,6 @@ export function siteIdentitySections(
       id: 'sign-in',
       title: 'Sign-in page',
       rows: [
-        { key: 'primary_color', label: 'Primary color', value: color(site.primary_color) },
-        { key: 'accent_color', label: 'Accent color', value: color(site.accent_color) },
         { key: 'background_color', label: 'Background color', value: color(site.background_color) },
         { key: 'login_card_color', label: 'Card color', value: color(site.login_card_color) },
         { key: 'login_text_color', label: 'Text color', value: color(site.login_text_color) },
@@ -136,7 +150,9 @@ export function siteIdentitySections(
       rows: [
         { key: null, label: 'Web address', value: webAddress ? { kind: 'url', url: webAddress } : { kind: 'unset' } },
         { key: null, label: 'API address', value: apiAddress ? { kind: 'url', url: apiAddress } : { kind: 'unset' } },
+        { key: null, label: 'Ontology namespace', value: text(site.ontology_namespace) },
       ],
     },
   ];
 }
+

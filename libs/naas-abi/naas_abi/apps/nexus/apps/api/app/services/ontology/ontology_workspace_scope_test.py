@@ -47,6 +47,7 @@ def team():
 def ontology_app():
     service = AsyncMock()
     service.list_ontology_files.return_value = []
+    service.workspace_dictionary.return_value = {}
     app = FastAPI()
     app.include_router(http.router, prefix="/api/ontology")
     app.dependency_overrides[get_ontology_service] = lambda: service
@@ -222,6 +223,7 @@ async def test_a_deny_on_one_ontology_takes_it_out_of_every_read(team) -> None:
 
     service = SimpleNamespace(
         list_ontology_files=AsyncMock(side_effect=list_ontology_files),
+        ontology_stats=AsyncMock(return_value={}),
         list_classes=AsyncMock(side_effect=list_classes),
         workspace_dictionary=AsyncMock(return_value={}),
         list_items=AsyncMock(return_value=[]),
@@ -310,6 +312,57 @@ class HttpScopeTests(unittest.IsolatedAsyncioTestCase):
             refs = await http._catalog_refs_for_workspace("ws-1", SimpleNamespace(id="bob"))
         self.assertEqual(refs, ["bfo:bfo-core.ttl"])
         self.assertEqual(allowed.call_args.args, ("UseOntology",))
+
+    async def test_every_ontology_file_offered_is_each_file_decided_by_iam(self) -> None:
+        """A workspace offering every file (``*``, #2016) reads each file of the
+        deployment IAM lets the caller use, as if each were named."""
+        from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
+        from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import Offer
+
+        allowed = AsyncMock(return_value={"bfo:bfo-core.ttl"})
+        every = ["acme:sales.ttl", "bfo:bfo-core.ttl"]
+        with (
+            patch.object(AUTHZ, "container_of", AsyncMock(return_value="ws-container")),
+            patch.object(AUTHZ, "offer_of", AsyncMock(return_value=Offer.of(ontologies=["*"]))),
+            patch.object(AUTHZ, "allowed_ids", allowed),
+            patch.object(http, "_every_ref", AsyncMock(return_value=every)),
+        ):
+            refs = await http._catalog_refs_for_workspace("ws-1", SimpleNamespace(id="bob"))
+        self.assertEqual(refs, ["bfo:bfo-core.ttl"])
+        self.assertEqual(allowed.call_args.kwargs["ids"], every)
+
+    async def test_every_ontology_file_keeps_the_created_ontologies_beside_it(self) -> None:
+        """Every file of the catalog, and what the offer names by IRI beside it: its own
+        created ontologies and its organization's shared ones (#1718)."""
+        from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
+        from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import Offer
+
+        offer = Offer.of(ontologies=["*", "http://o/Deals"], ontologies_org=["http://o/OrgWide"])
+        allowed = AsyncMock(side_effect=lambda _action, **kw: set(kw["ids"]))
+        with (
+            patch.object(AUTHZ, "container_of", AsyncMock(return_value="ws-container")),
+            patch.object(AUTHZ, "offer_of", AsyncMock(return_value=offer)),
+            patch.object(AUTHZ, "allowed_ids", allowed),
+            patch.object(http, "_every_ref", AsyncMock(return_value=["bfo:bfo-core.ttl"])),
+        ):
+            refs = await http._catalog_refs_for_workspace("ws-1", SimpleNamespace(id="bob"))
+        self.assertEqual(refs, ["bfo:bfo-core.ttl", "http://o/Deals", "http://o/OrgWide"])
+
+    async def test_every_ref_is_each_file_of_the_catalog_not_a_created_ontology(self) -> None:
+        from naas_abi.apps.nexus.apps.api.app.services.registry import ServiceRegistry
+        from naas_abi.apps.nexus.apps.api.app.services.workspaces.adapters.primary import (
+            resource_access,
+        )
+
+        entries = [
+            {"id": "bfo:bfo-core.ttl", "source": "module"},
+            {"id": "workspace:deals", "source": "workspace"},
+        ]
+        with (
+            patch.object(resource_access, "ontology_entries", AsyncMock(return_value=entries)),
+            patch.object(ServiceRegistry, "instance", lambda: SimpleNamespace(ontology=None)),
+        ):
+            self.assertEqual(await http._every_ref(), ["bfo:bfo-core.ttl"])
 
     async def asyncSetUp(self) -> None:
         self.nexus = knowledge_team()
@@ -666,13 +719,19 @@ def test_ontology_writes_are_the_workspaces_activity(workspace_activity):
         created_at=datetime(2026, 12, 2),
         updated_at=datetime(2026, 12, 2),
     )
+    # A class goes to an ontology the workspace made (#1718): the service resolves it.
     service = SimpleNamespace(
-        create_entity=AsyncMock(return_value=item), delete_item=AsyncMock(return_value=None)
+        editable_ontology=AsyncMock(return_value=SimpleNamespace(iri="https://example.org/Sales")),
+        add_class=AsyncMock(return_value=item),
+        delete_item=AsyncMock(return_value=None),
     )
 
     async def run() -> None:
         await http.create_entity(
-            EntityCreate(name="Invoice"), workspace_id="ws-1", ontology_service=service
+            EntityCreate(name="Invoice"),
+            workspace_id="ws-1",
+            ontology_service=service,
+            catalog_refs=[],
         )
         await http.delete_item("abi:Invoice", workspace_id="ws-1", ontology_service=service)
 

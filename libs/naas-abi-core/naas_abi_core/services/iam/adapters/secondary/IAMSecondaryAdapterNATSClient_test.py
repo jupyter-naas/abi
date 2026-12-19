@@ -280,6 +280,24 @@ def test_administration_round_trip(iam_host):
 
 
 @BROKER
+def test_a_user_is_resolved_by_its_principal_id_or_its_nexus_id(iam_host):
+    from naas_abi_core.services.iam.IAMService import LEGACY_NEXUS_ISSUER
+
+    engine = iam_host.client("engine")
+    legacy = engine.ensure_user(LEGACY_NEXUS_ISSUER, "user-123", provider="nexus")
+    assert engine.resolve_user("user-123") == legacy
+    assert engine.resolve_user(legacy.id) == legacy
+    assert engine.resolve_user("user-nobody") is None
+    # A service account is not a user, by either name.
+    bot = engine.create_service_account("bot")
+    assert engine.resolve_user(bot.id) is None
+    # A caller that may not read the user is told it has none, as for one that
+    # does not exist.
+    stranger = iam_host.client("module")
+    assert stranger.resolve_user("user-123") is None
+    assert stranger.resolve_user(legacy.id) is None
+
+@BROKER
 def test_membership_groups_round_trip(iam_host):
     engine = iam_host.client("engine")
     ws1 = _register(iam_host, "ws-1")

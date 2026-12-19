@@ -1,9 +1,11 @@
-# Node 24 LTS, pinned by digest: bump the tag and the digest together.
-FROM node:24.22.3-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5
+# A Node LTS, pinned by digest: bump the tag and the digest together. pnpm is
+# the version package.json names, installed with npm (Node 25 and later ship
+# without Corepack).
+FROM node:26.14.0-alpine@sha256:454d0b047f8c94058fee4e5c4c05c6ff84eb61989321c334cbb6f343f295a9eb
 
 WORKDIR /app
 
-RUN corepack enable && corepack prepare pnpm@8.15.0 --activate
+RUN npm install -g pnpm@8.15.0
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml turbo.json ./
 COPY apps/web ./apps/web
@@ -44,6 +46,6 @@ ENV NEXT_TELEMETRY_DISABLED=1
 EXPOSE 3000
 
 ENTRYPOINT ["/app/docker-entrypoint.sh"]
-# `next start` itself (the `start` script): pnpm is set up for root at build
+# `next start` itself (the `start` script): pnpm is installed at build
 # time, and the server needs nothing fetched at start.
 CMD ["node_modules/.bin/next", "start", "--hostname", "0.0.0.0", "--port", "3000"]
