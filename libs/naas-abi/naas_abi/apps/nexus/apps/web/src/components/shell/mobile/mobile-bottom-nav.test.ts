@@ -27,6 +27,7 @@ async function show(onMoreToggle: () => void = () => undefined) {
   mounted = await mount(MobileBottomNav, { moreOpen: false, onMoreToggle });
 }
 
+const tabs = () => [...(mounted?.host.querySelectorAll('button') ?? [])].map((button) => button.textContent);
 const tab = (label: string) =>
   [...(mounted?.host.querySelectorAll('button') ?? [])].find((button) => button.textContent === label) ?? null;
 
@@ -46,22 +47,31 @@ afterEach(async () => {
 });
 
 describe('the phone bottom nav', () => {
+  it('shows Chat, Files, Apps and More, in that order: Code is desktop-only', async () => {
+    await show();
+    expect(tabs()).toEqual(['Chat', 'Files', 'Apps', 'More']);
+  });
+
   it('opens each feature on its default page when nothing is remembered', async () => {
     await show();
     expect(await tap('Apps')).toBe('/workspace/ws-1/apps');
-    expect(await tap('Code')).toBe('/workspace/ws-1/code');
     expect(await tap('Files')).toBe('/workspace/ws-1/files');
     expect(await tap('Chat')).toBe('/workspace/ws-1/chat');
+  });
+
+  it('marks the tab of the page shown', async () => {
+    world.path = '/workspace/ws-1/files/browse';
+    await show();
+    expect(tab('Files')?.getAttribute('aria-current')).toBe('page');
+    expect(tab('Chat')?.getAttribute('aria-current')).toBeNull();
   });
 
   it('reopens the page a feature was left on in this tab', async () => {
     rememberFeaturePath('ws-1', 'files', '/workspace/ws-1/files?view=recent&path=reports');
     rememberFeaturePath('ws-1', 'apps', '/workspace/ws-1/apps?open=crm');
-    rememberFeaturePath('ws-1', 'code', '/workspace/ws-1/code/repos/demo');
     await show();
     expect(await tap('Files')).toBe('/workspace/ws-1/files?view=recent&path=reports');
     expect(await tap('Apps')).toBe('/workspace/ws-1/apps?open=crm');
-    expect(await tap('Code')).toBe('/workspace/ws-1/code/repos/demo');
   });
 
   it("does not bring another workspace's page into this one", async () => {
@@ -78,11 +88,9 @@ describe('the phone bottom nav', () => {
   });
 
   it('hides the features the workspace turned off', async () => {
-    inWorkspace({ code: false, files: false });
+    inWorkspace({ chat: false, files: false });
     await show();
-    expect(tab('Files')).toBeNull();
-    expect(tab('Code')).toBeNull();
-    expect(tab('Chat')).not.toBeNull();
+    expect(tabs()).toEqual(['Apps', 'More']);
   });
 
   it('toggles the More sheet without navigating', async () => {

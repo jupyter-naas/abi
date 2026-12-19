@@ -182,7 +182,9 @@ Footer labels must say **Business workspace** and **Code workspace**. Canonical 
 
 ### Platform status footer
 
-`WorkspaceLayout` always mounts `apps/web/src/components/shell/platform-status-footer.tsx` (desktop + mobile): **User / Business workspace / Repo / Branch / Code workspace** (+ **Saved** / **Unsaved changes** when relevant) on the left; **Refresh + API** on the right. Code workspace label links to the Coder dashboard URL from runtime binding (`https://coder…/@owner/name`) when available. Navbar must not show a fake branch selector or duplicate API chip. Slides registers Refresh via `SlidesStatusBar` (null render; no second footer) and publishes `deckDirty` / `coderUiUrl` through `stores/slides.ts`. Code syncs repo/branch/Coder through `stores/code.ts` and `stores/platform-status.ts`.
+`WorkspaceLayout` mounts `apps/web/src/components/shell/platform-status-footer.tsx` in the desktop shell only: **User / Business workspace / Repo / Branch / Code workspace** (+ **Saved** / **Unsaved changes** when relevant) on the left; **Refresh + API** on the right. Code workspace label links to the Coder dashboard URL from runtime binding (`https://coder…/@owner/name`) when available. Navbar must not show a fake branch selector or duplicate API chip. Slides registers Refresh via `SlidesStatusBar` (null render; no second footer) and publishes `deckDirty` / `coderUiUrl` through `stores/slides.ts`. Code syncs repo/branch/Coder through `stores/code.ts` and `stores/platform-status.ts`.
+
+Decision (#2095): a phone (the mobile shell: below 768 px, or a phone in landscape) has no footer. Its slots are Code and Slides editing context, desktop-only or read-only on a phone; Saved / Unsaved only shows there; and a phone that loses the API learns it from the page that failed. Nothing of it moved to the phone's top bar.
 
 ## Frontend
 
@@ -1003,7 +1005,18 @@ Decisions:
 
 Several NEXUS surfaces use the same mobile UX: a **list screen first**, then a **detail screen** with back navigation. Desktop keeps the two-column sidebar + content layout unchanged.
 
-**Breakpoint:** `768px`, via `useIsMobile()` / `MOBILE_BREAKPOINT_PX` in `src/hooks/use-is-mobile.ts` (same threshold as Tailwind `md`).
+**Breakpoint:** `768px`, via `useIsMobile()` / `MOBILE_BREAKPOINT_PX` in `src/hooks/use-is-mobile.ts` (same threshold as Tailwind `md`), and a phone in landscape: `mobileMediaQuery()` is `(max-width: 767px), (max-height: 500px) and (pointer: coarse)`. CSS that keys on `max-width: 767px` alone still sees a landscape phone as wide.
+
+**First paint.** The workspace shell never renders on the server (it waits for the session), so `useIsMobile()` (a `useSyncExternalStore` on the media query) answers the viewport in the shell's first render: a phone never paints the desktop tree. A component that hydrates server HTML still starts `false`, like the server.
+
+### Phone navigation (#2094)
+
+One registry, `components/shell/nav-registry.ts` (`NAV_FEATURES`), builds the desktop dock (its list and Settings pinned under it), the phone's bottom bar and its More sheet. Each entry names its feature flag, its level on a phone (`mobile`: `full`, `read` or `desktop-only`, decision D1) and where a phone offers it (`phone`: `tab` or `more`). `mobileLevelOf(id)` is the level the desktop-only gate reads.
+
+- **Bottom bar:** Chat, Files, Apps, then More (D2).
+- **More sheet:** every other feature that is not desktop-only, Settings last. Code, Ontology, Knowledge Graph, Datasets and Vectors stay off the phone.
+- **Settings on a phone** is Account only (D3): More › Settings opens the last Account page of the tab, else `/account`; the avatar menu has no Settings row there.
+- **Installable** (D4): `app/manifest.ts` (`display: standalone`, the tenant's name, else Nexus), and the root layout's `viewport` (`viewportFit: 'cover'`, `themeColor`). With `cover`, the shell pads the safe-area insets: the top bar the top, the bottom bar (or, on a detail view, `main`) the home indicator, the shell's sides the notch of a phone in landscape.
 
 ### Contract
 
@@ -1041,9 +1054,9 @@ Several NEXUS surfaces use the same mobile UX: a **list screen first**, then a *
 
 | Section | Mobile today | Suggested detail route |
 |---|---|---|
-| Graph / Knowledge | More sheet → the explorer (`/graph/explorer`) | `/graph/explorer` graphs → one graph's tabs (`?graph=<uri>`) |
 | Apps | Bottom nav → apps grid | `/apps` list → `/apps/{slug}` |
-| Ontology, Lab, Code, Search, Marketplace, Settings | More sheet only | Apply same list-first when promoted to primary mobile tabs |
+| Search, Marketplace | More sheet only | Apply same list-first when promoted to primary mobile tabs |
+| Graph, Ontology, Lab, Code, Datasets, Vectors | Desktop-only on a phone (not offered) | None: the "open on a larger screen" gate |
 
 ## Testing and verification
 

@@ -1,88 +1,33 @@
 'use client';
 
 import { createPortal } from 'react-dom';
-import {
-  Search, BrainCircuit, Database, Map, Presentation, FileText, Table2, SquareKanban, Network, Store,
-  Settings, X, Home, GraphStar,
-} from 'lucide-react';
+import { X } from 'lucide-react';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { cn } from '@/lib/utils';
-import { useFeature } from '@/hooks/use-feature';
+import { useFeatures } from '@/hooks/use-feature';
 import { useFeatureEntryPath } from '@/hooks/use-feature-entry-path';
-import { useSettingsHref } from '@/hooks/use-avatar-settings-links';
-import { useWorkspaceStore, type SidebarSection } from '@/stores/workspace';
-import { getWorkspacePath } from '../sidebar/utils';
+import { settingsLevelReturnPath } from '@/lib/settings-scope-path';
+import { useWorkspaceStore } from '@/stores/workspace';
 import { shellTokens } from '../tokens';
+import { navEntries, navHomePath, type NavFeature } from '../nav-registry';
 import { mobileNavTarget } from './mobile-nav-target';
-import { VectorsIcon } from '@/components/vectors/vectors-icon';
-
-type MoreItem = {
-  id: string;
-  label: string;
-  icon: React.ReactNode;
-  href: string;
-  section?: SidebarSection | null;
-  feature?:
-    | 'maps'
-    | 'search'
-    | 'ontology'
-    | 'graph'
-    | 'datasets'
-    | 'vectors'
-    | 'slides'
-    | 'documents'
-    | 'sheets'
-    | 'tasks'
-    | 'orchestrations'
-    | 'marketplace';
-};
-
-const MORE_ITEMS: MoreItem[] = [
-  { id: 'home', label: 'Home', icon: <Home size={18} />, href: '/home', section: 'home' },
-  { id: 'maps', label: 'Maps', icon: <Map size={18} />, href: '/maps', section: 'maps', feature: 'maps' },
-  { id: 'search', label: 'Search', icon: <Search size={18} />, href: '/search', section: 'search', feature: 'search' },
-  { id: 'ontology', label: 'Ontology', icon: <BrainCircuit size={18} />, href: '/ontology', section: 'ontology', feature: 'ontology' },
-  { id: 'graph', label: 'Knowledge Graph', icon: <GraphStar size={18} />, href: '/graph/explorer', section: 'graph', feature: 'graph' },
-  { id: 'datasets', label: 'Datasets', icon: <Database size={18} />, href: '/datasets', section: 'datasets', feature: 'datasets' },
-  { id: 'vectors', label: 'Vectors', icon: <VectorsIcon size={18} />, href: '/vectors', section: 'vectors', feature: 'vectors' },
-  { id: 'slides', label: 'Slides', icon: <Presentation size={18} />, href: '/slides', section: 'slides', feature: 'slides' },
-  { id: 'documents', label: 'Documents', icon: <FileText size={18} />, href: '/documents', section: 'documents', feature: 'documents' },
-  { id: 'sheets', label: 'Sheets', icon: <Table2 size={18} />, href: '/sheets', section: 'sheets', feature: 'sheets' },
-  { id: 'tasks', label: 'Tasks', icon: <SquareKanban size={18} />, href: '/tasks', section: 'tasks', feature: 'tasks' },
-  { id: 'orchestrations', label: 'Orchestrations', icon: <Network size={18} />, href: '/orchestrations', section: 'orchestrations', feature: 'orchestrations' },
-  { id: 'marketplace', label: 'Marketplace', icon: <Store size={18} />, href: '/marketplace', section: 'marketplace', feature: 'marketplace' },
-  // The last Settings page of this tab (`useSettingsHref`), else the list of Settings, every
-  // level the caller may open (Account at least): no column.
-  { id: 'settings', label: 'Settings', icon: <Settings size={18} />, href: '/settings' },
-];
+import { PHONE_SHEET_INSETS } from './safe-area';
 
 interface MobileMoreSheetProps {
   open: boolean;
   onClose: () => void;
 }
 
+/** The phone's More sheet: the registry's features a phone opens that are not bottom bar tabs. */
 export function MobileMoreSheet({ open, onClose }: MobileMoreSheetProps) {
   const [mounted, setMounted] = useState(false);
   const router = useRouter();
   const pathname = usePathname() ?? '';
   const currentWorkspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
   const setActivePanelSection = useWorkspaceStore((s) => s.setActivePanelSection);
-
-  const canMaps = useFeature('maps');
-  const canSearch = useFeature('search');
-  const canOntology = useFeature('ontology');
-  const canGraph = useFeature('graph');
-  const canDatasets = useFeature('datasets');
-  const canVectors = useFeature('vectors');
-  const canSlides = useFeature('slides');
-  const canDocuments = useFeature('documents');
-  const canSheets = useFeature('sheets');
-  const canTasks = useFeature('tasks');
-  const canOrchestrations = useFeature('orchestrations');
-  const canMarketplace = useFeature('marketplace');
+  const items = navEntries('phone-more', useFeatures());
   const featureEntryPath = useFeatureEntryPath();
-  const settingsHref = useSettingsHref({ mobile: true });
 
   useEffect(() => setMounted(true), []);
 
@@ -97,33 +42,16 @@ export function MobileMoreSheet({ open, onClose }: MobileMoreSheetProps) {
 
   if (!mounted || !open) return null;
 
-  const enabled = (item: MoreItem) => {
-    if (!item.feature) return true;
-    if (item.feature === 'maps') return !!canMaps;
-    if (item.feature === 'search') return !!canSearch;
-    if (item.feature === 'ontology') return !!canOntology;
-    if (item.feature === 'graph') return !!canGraph;
-    if (item.feature === 'datasets') return !!canDatasets;
-    if (item.feature === 'vectors') return !!canVectors;
-    if (item.feature === 'slides') return !!canSlides;
-    if (item.feature === 'documents') return !!canDocuments;
-    if (item.feature === 'sheets') return !!canSheets;
-    if (item.feature === 'tasks') return !!canTasks;
-    if (item.feature === 'orchestrations') return !!canOrchestrations;
-    if (item.feature === 'marketplace') return !!canMarketplace;
-    return true;
-  };
-
-  const handleItem = (item: MoreItem) => {
-    setActivePanelSection(item.id === 'home' ? null : item.section ?? null);
-    // Settings: its last page, at any level. A feature: its last page in this tab, else its
-    // top; its top when it is already shown.
-    router.push(
-      item.id === 'settings'
-        ? settingsHref
-        : mobileNavTarget(getWorkspacePath(currentWorkspaceId, item.href), pathname, featureEntryPath)
-    );
+  const handleItem = (item: NavFeature) => {
     onClose();
+    if (item.id === 'settings') {
+      // On a phone, Settings is Account (#2094, D3): its last page in this tab, else its list.
+      router.push(settingsLevelReturnPath('account') ?? '/account');
+      return;
+    }
+    setActivePanelSection(item.id === 'home' ? null : item.id);
+    // Its last page in this tab, else its top; its top when it is already shown.
+    router.push(mobileNavTarget(navHomePath(item, currentWorkspaceId), pathname, featureEntryPath));
   };
 
   return createPortal(
@@ -143,10 +71,10 @@ export function MobileMoreSheet({ open, onClose }: MobileMoreSheetProps) {
       />
       <div
         className={cn(
-          'absolute inset-x-0 bottom-0 border border-border/60 bg-background shadow-xl',
+          'absolute inset-x-0 bottom-0 max-h-[85dvh] overflow-y-auto border border-border/60 bg-background shadow-xl',
           'animate-in slide-in-from-bottom duration-200'
         )}
-        style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
+        style={PHONE_SHEET_INSETS}
       >
         <div className="flex items-center justify-between px-4 pt-3 pb-2">
           <span className="text-sm font-semibold">More</span>
@@ -159,8 +87,9 @@ export function MobileMoreSheet({ open, onClose }: MobileMoreSheetProps) {
             <X size={18} />
           </button>
         </div>
-        <div className="grid grid-cols-3 gap-1 px-3 pb-4">
-          {MORE_ITEMS.filter(enabled).map((item) => (
+        {/* Five across on a phone in landscape, which is wide and short. */}
+        <div className="grid grid-cols-3 gap-1 px-3 pb-4 sm:grid-cols-5">
+          {items.map((item) => (
             <button
               key={item.id}
               type="button"
@@ -168,7 +97,7 @@ export function MobileMoreSheet({ open, onClose }: MobileMoreSheetProps) {
               className="flex flex-col items-center gap-1.5 px-2 py-3 text-muted-foreground transition-colors hover:text-workspace-accent"
             >
               <span className="flex h-10 w-10 items-center justify-center">
-                {item.icon}
+                <item.icon size={18} />
               </span>
               <span className={shellTokens.mobile.moreSheet.gridLabel}>{item.label}</span>
             </button>
