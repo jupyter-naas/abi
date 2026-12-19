@@ -1,0 +1,116 @@
+import { expect, test, type Page } from '@playwright/test';
+import { LIMITS, auditPage, watchConsole } from './responsive-audit';
+
+/**
+ * Responsive checks (#2103), kept from the mobile audit of #2114: the key screens at a phone
+ * held both ways, a tablet and a computer (playwright.responsive.config.ts), against a running
+ * stack signed in as `NEXUS_ADMIN_EMAIL`. Each screen must have:
+ *   - on a touch screen, no field under 16 px and no kit control (`touch-target`) under 40 px;
+ *   - no control passing the right edge of a header or a toolbar by more than 4 px;
+ *   - on a phone, no footer, the bottom bar on a list screen (not on a detail), and the
+ *     desktop-only gate on a desktop-only feature, which a tablet and a computer open;
+ *   - no console error (responsive-audit.ts allows one, and says why).
+ *
+ * The workspace is `NEXUS_E2E_WORKSPACE`, else the first one the API lists; the chat and the
+ * document are the workspace's first. A screen whose item is missing is skipped. Read-only: the
+ * pages are only opened. Run it: AGENTS.md › Testing and verification › Responsive checks.
+ */
+
+type Screen = 'phone' | 'tablet' | 'desktop';
+/** What a phone shows there: a list (with the bottom bar), a detail (without), the gate. */
+type PhoneView = 'list' | 'detail' | 'gate' | 'page';
+type Targets = { workspace: string; chat?: string; document?: string };
+type Route = { name: string; phone: PhoneView; path: (targets: Targets) => string | undefined };
+
+const ws = (targets: Targets, rest = '') => `/workspace/${targets.workspace}${rest}`;
+
+const ROUTES: Route[] = [
+  { name: 'chat list', phone: 'list', path: (t) => ws(t, '/chat') },
+  { name: 'chat thread', phone: 'detail', path: (t) => t.chat && ws(t, `/chat/${t.chat}`) },
+  { name: 'files', phone: 'list', path: (t) => ws(t, '/files') },
+  { name: 'search', phone: 'list', path: (t) => ws(t, '/search') },
+  { name: 'home', phone: 'list', path: (t) => ws(t, '/home') },
+  { name: 'documents list', phone: 'list', path: (t) => ws(t, '/documents') },
+  { name: 'document', phone: 'detail', path: (t) => t.document && ws(t, `/documents/${t.document}`) },
+  { name: 'orchestrations', phone: 'list', path: (t) => ws(t, '/orchestrations') },
+  { name: 'account list', phone: 'page', path: () => '/account' },
+  { name: 'account detail', phone: 'page', path: () => '/account/profile' },
+  { name: 'desktop-only gate', phone: 'gate', path: (t) => ws(t, '/graph') },
+  { name: 'settings gate', phone: 'gate', path: (t) => ws(t, '/settings/general') },
+];
+
+const BOTTOM_BAR = 'nav[aria-label="Primary"]';
+const FOOTER = '[data-platform-status-footer]';
+const GATE = '[data-desktop-only-gate]';
+// Loading indicators (the perf spec's): the page is measured once they are gone.
+const LOADING = '[aria-busy="true"], .animate-pulse, [role="progressbar"]';
+
+let targets: Targets | undefined;
+
+test.beforeAll(async ({ playwright }, testInfo) => {
+  const api = await playwright.request.newContext({
+    baseURL: process.env.NEXUS_API_URL || testInfo.project.use.baseURL,
+    storageState: testInfo.project.use.storageState,
+  });
+  const read = async (path: string) => {
+    const response = await api.get(path);
+    return response.ok() ? response.json() : undefined;
+  };
+  const workspace =
+    process.env.NEXUS_E2E_WORKSPACE || ((await read('/api/workspaces')) as { id: string }[] | undefined)?.[0]?.id;
+  if (!workspace) throw new Error('No workspace: set NEXUS_E2E_WORKSPACE, or NEXUS_API_URL to the API the session opens');
+  const query = `workspace_id=${encodeURIComponent(workspace)}`;
+  const chats = (await read(`/api/chat/conversations?${query}&limit=1`)) as { id: string }[] | undefined;
+  const documents = (await read(`/api/documents/projects?${query}`)) as { slug: string; archived?: boolean }[] | undefined;
+  targets = { workspace, chat: chats?.[0]?.id, document: documents?.find((d) => !d.archived)?.slug };
+  await api.dispose();
+});
+
+/** Wait for the page to stop loading; a page that keeps a spinner is measured as it is. */
+async function settle(page: Page): Promise<void> {
+  await page
+    .waitForFunction((loading) => !document.querySelector(loading) && !/^\s*Loading/.test(document.body.innerText), LOADING, {
+      timeout: 30_000,
+    })
+    .catch(() => {});
+  await page.waitForTimeout(800);
+}
+
+for (const route of ROUTES) {
+  test(route.name, async ({ page }, testInfo) => {
+    const screen = testInfo.project.metadata.screen as Screen;
+    const path = route.path(targets!);
+    test.skip(!path, `the workspace has no item for ${route.name}`);
+
+    const consoleErrors = watchConsole(page);
+
+    await page.goto(path!, { waitUntil: 'domcontentloaded' });
+    await expect(page).not.toHaveURL(/\/auth\/login|\/idp\//);
+    const gate = page.locator(GATE);
+    const bottomBar = page.locator(BOTTOM_BAR);
+    if (screen === 'phone') {
+      // The phone's own screen is there before anything is counted absent.
+      const view = { list: bottomBar, detail: page.locator('[data-mobile-shell]'), gate, page: page.locator('main, header').first() };
+      await expect(view[route.phone]).toBeVisible();
+    } else {
+      await expect(page.locator('main, header').first()).toBeVisible();
+    }
+    await settle(page);
+
+    if (screen === 'phone') {
+      await expect.soft(page.locator(FOOTER), 'a phone has no footer').toHaveCount(0);
+      if (route.phone === 'detail') await expect.soft(bottomBar, 'a detail has no bottom bar').toHaveCount(0);
+    } else if (route.phone === 'gate') {
+      await expect.soft(gate, 'a tablet and a computer open desktop-only features').toHaveCount(0);
+    }
+
+    const audit = await page.evaluate(auditPage, LIMITS);
+    const { fields, targets: controls, bars } = audit.measured;
+    testInfo.annotations.push({ type: 'measured', description: `${fields} fields, ${controls} kit controls, ${bars} bars` });
+    expect.soft(audit.coarse, 'a touch screen has a coarse pointer').toBe(screen !== 'desktop');
+    expect.soft(audit.smallFields, `fields under ${LIMITS.minFieldPx} px`).toEqual([]);
+    expect.soft(audit.smallTargets, `kit controls under ${LIMITS.minTargetPx} px`).toEqual([]);
+    expect.soft(audit.clipped, 'controls clipped at the right edge of a header or toolbar').toEqual([]);
+    expect.soft(consoleErrors(), 'console errors').toEqual([]);
+  });
+}
