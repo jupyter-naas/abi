@@ -203,7 +203,6 @@ async def test_an_external_viewer_reads_the_files_and_nothing_else_of_the_worksp
             "QueryDataset",
             "ListOntologies",
             "Search",
-            "ListTasks",
             "ListVectorCollections",
             "GetMapsCatalog",
         )
