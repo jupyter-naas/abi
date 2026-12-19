@@ -346,6 +346,32 @@ textarea:focus,
   }
 }
 
+/* A horizontal scroller (a wide table, a chip row) fades the edge that hides more content:
+   `scroll-fade` and the `fadeProps` of `useScrollEdges` (hooks/use-scroll-edges.ts). On a phone,
+   `scroll-fade-end` fades the end alone: a table whose first column stays put while the rest
+   scrolls under it hides nothing at its start. */
+.scroll-fade[data-fade-end] {
+  mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent);
+}
+
+.scroll-fade[data-fade-start] {
+  mask-image: linear-gradient(to left, #000 calc(100% - 2rem), transparent);
+}
+
+.scroll-fade[data-fade-start][data-fade-end] {
+  mask-image: linear-gradient(to right, transparent, #000 2rem, #000 calc(100% - 2rem), transparent);
+}
+
+@media (max-width: 767px) {
+  .scroll-fade.scroll-fade-end[data-fade-start] {
+    mask-image: none;
+  }
+
+  .scroll-fade.scroll-fade-end[data-fade-end] {
+    mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent);
+  }
+}
+
 /* A Dialog on a phone rises from the bottom (components/ui/dialog.tsx). */
 @keyframes kit-sheet-in {
   from {

@@ -9,26 +9,9 @@ import { DesktopOnlyGate } from '@/components/shell/desktop-only-gate';
 import { useAuthStore } from '@/stores/auth';
 import { useWorkspaceStore } from '@/stores/workspace';
 import type { SettingsTab } from './settings-levels';
+import { escapeIsFree } from '@/lib/escape-key';
 import { getWorkspaceHomePath } from '@/lib/feature-access';
 import { SettingsLayoutRoot, useWorkspaceReturnPath, type SettingsBrand } from './settings-shell';
-
-// Open layers that take Esc for themselves: dialogs, menus, listboxes, popovers.
-const OPEN_LAYER =
-  '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], dialog[open], ' +
-  '[role="menu"], [role="listbox"], [data-radix-popper-content-wrapper]';
-
-const EDITABLE = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
-
-/**
- * Whether Esc leaves settings: not when something already handled it, when the
- * caller is typing in a field, or when a dialog, menu or popover is open.
- */
-export function escapeLeavesSettings(event: KeyboardEvent, doc: Document = document): boolean {
-  if (event.key !== 'Escape' || event.defaultPrevented) return false;
-  const target = event.target;
-  if (target instanceof Element && target.closest(EDITABLE)) return false;
-  return !doc.querySelector(OPEN_LAYER);
-}
 
 export function SettingsShellHeader({
   detailTitle,
@@ -52,7 +35,7 @@ export function SettingsShellHeader({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!escapeLeavesSettings(event)) return;
+      if (!escapeIsFree(event)) return;
       event.preventDefault();
       onBack();
     };

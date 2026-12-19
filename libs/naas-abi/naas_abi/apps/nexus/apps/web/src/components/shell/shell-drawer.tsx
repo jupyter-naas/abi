@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, type ReactNode } from 'react';
-import { escapeLeavesSettings } from '@/components/settings/settings-shell-header';
+import { escapeIsFree } from '@/lib/escape-key';
 import { cn } from '@/lib/utils';
 import { InShellDrawer } from './shell-panes';
 
@@ -26,9 +26,8 @@ export function ShellDrawer({
   close.current = onClose;
 
   useEffect(() => {
-    // The settings shell's test for "Escape is free": nothing open or focused takes it.
     const onKey = (event: KeyboardEvent) => {
-      if (escapeLeavesSettings(event)) close.current();
+      if (escapeIsFree(event)) close.current();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);

@@ -31,7 +31,8 @@ import { RailBadgeMark, railLabel, useRailBadges } from './rail-badge';
 import { WorkspaceSwitcher } from '../workspace-switcher';
 import { useSettingsHref } from '@/hooks/use-avatar-settings-links';
 import { useFeatureEntryPath } from '@/hooks/use-feature-entry-path';
-import { isTabletShellViewport, useIsTabletShell } from '../shell-panes';
+import { readViewport } from '@/lib/use-viewport';
+import { isTabletShell, useIsTabletShell } from '../shell-panes';
 import { isNavFeatureOn, isNavFeaturePath, navEntries, navFeature, navHomePath, NAV_FEATURES, type NavFeature } from '../nav-registry';
 
 export function Sidebar() {
@@ -184,7 +185,7 @@ export function Sidebar() {
     });
     // Tablet (#2101): the column is a drawer, closed by any navigation the dock did not start
     // (its click marked the path it left), and on a first load.
-    if (isTabletShellViewport() && pendingSection?.from !== previousPath) {
+    if (isTabletShell(readViewport()) && pendingSection?.from !== previousPath) {
       if (ws.activePanelSection !== null) applyPanelFromRoute(null);
       return;
     }

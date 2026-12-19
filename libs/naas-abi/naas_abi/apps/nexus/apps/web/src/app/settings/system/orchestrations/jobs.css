@@ -1455,7 +1455,7 @@ button.jobs-strip-cell:hover {
 }
 
 /* A phone: the Runs and Orchestrations tables keep readable columns and scroll sideways (their
-   scroller fades the hidden side, `useTableScrollFade`); the name stays put while the rest
+   scroller fades the hidden side, the kit's `scroll-fade`); the name stays put while the rest
    scrolls under it. */
 @media (max-width: 767px) {
   .runs-table {

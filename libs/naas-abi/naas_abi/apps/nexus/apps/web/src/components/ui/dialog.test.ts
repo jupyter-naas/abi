@@ -6,7 +6,7 @@ import { mount, type Mounted } from '@/lib/testing/mount';
 vi.mock('@/lib/config', () => ({ getApiUrl: () => 'https://api.example.test', getOllamaUrl: () => 'http://ollama.invalid' }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: () => undefined }), usePathname: () => '/settings/theme' }));
 
-import { escapeLeavesSettings } from '@/components/settings/settings-shell-header';
+import { escapeIsFree } from '@/lib/escape-key';
 import { Dialog } from './dialog';
 import { ConfirmDialog, PromptDialog } from './dialogs';
 
@@ -29,7 +29,7 @@ function SettingsPage({ onBack, onClose }: { onBack: () => void; onClose: () => 
   const [ready, setReady] = useState(false);
   useEffect(() => {
     const leave = (event: KeyboardEvent) => {
-      if (!escapeLeavesSettings(event)) return;
+      if (!escapeIsFree(event)) return;
       event.preventDefault();
       onBack();
     };

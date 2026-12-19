@@ -7,9 +7,10 @@ type ScrollEdges = { canPrev: boolean; canNext: boolean };
 
 /**
  * Whether a horizontal scroller hides content before or after what it shows,
- * kept up to date on scroll and resize: drives the edge fade of a wide table
- * or a chip row (`data-fade-start` / `data-fade-end`). `active` is false
- * while the scroller is not rendered, so it attaches once it is.
+ * kept up to date on scroll and resize: drives the kit's edge fade (`scroll-fade`,
+ * app/globals.css) of a wide table or a chip row. Spread `fadeProps` on the scroller.
+ * `active` is false while the scroller is not rendered, so it attaches once it is. Off
+ * where there is no ResizeObserver (tests): nothing fades, nothing breaks.
  */
 export function useScrollEdges<T extends HTMLElement>(active = true) {
   const ref = useRef<T>(null);
@@ -17,7 +18,7 @@ export function useScrollEdges<T extends HTMLElement>(active = true) {
 
   useEffect(() => {
     const el = ref.current;
-    if (!active || !el) return;
+    if (!active || !el || typeof ResizeObserver === 'undefined') return;
     const update = () => {
       const { canPrev, canNext } = suggestionRowNavState(el.scrollLeft, el.clientWidth, el.scrollWidth);
       setEdges((prev) => (prev.canPrev === canPrev && prev.canNext === canNext ? prev : { canPrev, canNext }));
