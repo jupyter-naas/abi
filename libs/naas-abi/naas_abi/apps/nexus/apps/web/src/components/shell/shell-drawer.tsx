@@ -1,14 +1,14 @@
 'use client';
 
 import { useEffect, useRef, type ReactNode } from 'react';
+import { escapeLeavesSettings } from '@/components/settings/settings-shell-header';
 import { cn } from '@/lib/utils';
+import { InShellDrawer } from './shell-panes';
 
 /**
- * A side pane as a drawer over the content, in the tablet shell (#2101): the feature column
- * from the left, Activity and the Abi pane from the right. It lives in the shell's row, below
- * the top bar and right of the dock, so the dock and the bar's toggles stay in reach. A tap on
- * the dimmed content closes it without acting on the page, as Escape does (a dialog open over
- * it, or a field that used the key, keeps it). The shell closes it on navigation.
+ * A side pane as a drawer over the content, in the tablet shell (#2101). It sits below the top
+ * bar and right of the dock, which stay usable: not a modal `Dialog`. A tap on the dimmed content
+ * closes it without acting on the page; so does Escape, unless a field, menu or dialog takes it.
  */
 export function ShellDrawer({
   side,
@@ -26,10 +26,9 @@ export function ShellDrawer({
   close.current = onClose;
 
   useEffect(() => {
+    // The settings shell's test for "Escape is free": nothing open or focused takes it.
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return;
-      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
-      close.current();
+      if (escapeLeavesSettings(event)) close.current();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -44,7 +43,6 @@ export function ShellDrawer({
         onClick={onClose}
         className="absolute inset-0 z-[100] cursor-default bg-black/20 animate-in fade-in duration-200 motion-reduce:animate-none"
       />
-      {/* Not a Dialog: no title bar and no focus trap, the dock and the top bar stay usable. */}
       <section
         aria-label={label}
         data-shell-drawer={side}
@@ -54,7 +52,7 @@ export function ShellDrawer({
           side === 'left' ? 'left-0 slide-in-from-left' : 'right-0 slide-in-from-right',
         )}
       >
-        {children}
+        <InShellDrawer.Provider value>{children}</InShellDrawer.Provider>
       </section>
     </>
   );

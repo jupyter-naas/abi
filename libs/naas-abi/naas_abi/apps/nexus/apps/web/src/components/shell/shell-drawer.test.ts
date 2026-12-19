@@ -45,15 +45,20 @@ describe('ShellDrawer', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('leaves Escape to a dialog open over it, or to a field that used it', async () => {
+  it('leaves Escape to a dialog or a menu open over it, to a field, or to whoever used it', async () => {
     const onClose = vi.fn();
     await open(onClose);
-    const dialog = document.createElement('div');
-    dialog.setAttribute('role', 'dialog');
-    dialog.setAttribute('aria-modal', 'true');
-    document.body.append(dialog);
-    escape();
-    dialog.remove();
+    for (const [role, state] of [['dialog', 'open'], ['menu', null]]) {
+      const layer = document.createElement('div');
+      layer.setAttribute('role', role!);
+      if (state) layer.setAttribute('data-state', state);
+      document.body.append(layer);
+      escape();
+      layer.remove();
+    }
+    const field = document.createElement('textarea');
+    document.body.append(field);
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     const used = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true });
     used.preventDefault();
     window.dispatchEvent(used);

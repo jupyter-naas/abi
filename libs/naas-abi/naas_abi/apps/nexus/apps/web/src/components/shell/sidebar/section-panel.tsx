@@ -7,6 +7,7 @@ import { useWorkspaceStore, type SidebarSection } from '@/stores/workspace';
 import { useFeature } from '@/hooks/use-feature';
 import { ColumnResizeHandle, useColumnResize } from '@/components/ui/split-pane';
 import { panelSectionOnPage } from '../home-route';
+import { useInShellDrawer } from '../shell-panes';
 
 const sectionLoading = () => (
   <div className="px-2 py-3 text-xs text-muted-foreground">Loading…</div>
@@ -148,10 +149,9 @@ function SectionContent({ section }: { section: SidebarSection }) {
  * renders in TopNav (spanning the full app width) so it lines up with the
  * workspace mark instead of duplicating a header per column. See topnav.tsx.
  */
-export function SectionPanel({ drawer = false }: {
-  /** Inside a tablet drawer (#2101): its stored width, capped by the drawer, and no resize handle. */
-  drawer?: boolean;
-} = {}) {
+export function SectionPanel() {
+  // In a tablet drawer (#2101): capped by the drawer, opaque, no resize handle.
+  const drawer = useInShellDrawer();
   const storedPanelSection = useWorkspaceStore((s) => s.activePanelSection);
   const currentWorkspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
   const pathname = usePathname();
@@ -168,7 +168,6 @@ export function SectionPanel({ drawer = false }: {
       <div
         className={cn(
           'flex flex-col border-r border-border/50 overflow-hidden flex-shrink-0',
-          // A drawer floats over the page: opaque, as wide as the drawer allows.
           drawer ? 'max-w-full bg-background' : 'glass',
           !isDragging && !drawer && 'transition-[width] duration-300',
           !isOpen && 'w-0 border-r-0'

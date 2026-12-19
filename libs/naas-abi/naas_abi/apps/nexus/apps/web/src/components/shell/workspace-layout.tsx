@@ -107,8 +107,9 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
   const [orgBorderRadius, setOrgBorderRadius] = useState('0');
   const [moreOpen, setMoreOpen] = useState(false);
   const isMobile = useIsMobile();
-  // Tablet: the panes open as drawers over the content; wider, they keep the content 480 px.
+  // Tablet: the panes are drawers over the content; wider, the content keeps 480 px (#2101).
   const { tablet, column } = useShellPanes();
+  const drawer = contextPanelOpen ? 'ai' : activityPanelOpen ? 'activity' : column ? 'column' : null;
   const pathname = usePathname();
   const router = useRouter();
 
@@ -461,23 +462,15 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
 
           {tablet ? (
             // One drawer at a time (useShellPanes), over the content, which keeps its width.
-            <>
-              {column && (
-                <ShellDrawer side="left" label={SECTION_LABELS[column]} onClose={() => closeShellPane('column')}>
-                  <SectionPanel drawer />
-                </ShellDrawer>
-              )}
-              {activityPanelOpen && (
-                <ShellDrawer side="right" label="Activity" onClose={() => closeShellPane('activity')}>
-                  <ActivityPane />
-                </ShellDrawer>
-              )}
-              {contextPanelOpen && (
-                <ShellDrawer side="right" label="Abi" onClose={() => closeShellPane('ai')}>
-                  <AIPane drawer />
-                </ShellDrawer>
-              )}
-            </>
+            drawer && (
+              <ShellDrawer
+                side={drawer === 'column' ? 'left' : 'right'}
+                label={drawer === 'column' && column ? SECTION_LABELS[column] : drawer === 'ai' ? 'Abi' : 'Activity'}
+                onClose={() => closeShellPane(drawer)}
+              >
+                {drawer === 'column' ? <SectionPanel /> : drawer === 'ai' ? <AIPane /> : <ActivityPane />}
+              </ShellDrawer>
+            )
           ) : (
             <>
               {/* Recent changes of the page or the workspace, beside the Abi pane. */}

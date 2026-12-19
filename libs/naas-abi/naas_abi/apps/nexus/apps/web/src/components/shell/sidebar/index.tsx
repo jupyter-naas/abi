@@ -181,9 +181,8 @@ export function Sidebar() {
       keepPanelClosed: ws.keepPanelClosedOnNextRoute,
       currentPanel: ws.activePanelSection,
     });
-    // On a tablet the column is a drawer over the page (#2101): a page opened from it, or from
-    // anywhere but the dock (whose click marked the path it left), closes it, and a first load
-    // opens none. Read now: on the first load the hook still says desktop.
+    // Tablet (#2101): the column is a drawer, closed by any navigation the dock did not start
+    // (its click marked the path it left), and on a first load.
     if (isTabletShellViewport() && pendingSection?.from !== previousPath) {
       if (ws.activePanelSection !== null) applyPanelFromRoute(null);
       return;

@@ -22,6 +22,7 @@ import {
 } from '@/lib/feature-office-agents';
 import { ColumnResizeHandle } from '@/components/ui/split-pane';
 import { CONTENT_MIN_WIDTH } from '@/lib/shell-columns';
+import { useInShellDrawer } from './shell-panes';
 import dynamic from 'next/dynamic';
 
 const ChatInterface = dynamic(
@@ -34,10 +35,9 @@ const ChatInterface = dynamic(
  * open-chat tabs and a history clock. Side-by-side compare stays available by
  * keeping this pane open next to the main thread (⌘K / Sparkles).
  */
-export function AIPane({ drawer = false }: {
-  /** Inside a tablet drawer (#2101): its stored width, capped by the drawer, and no resize handle. */
-  drawer?: boolean;
-} = {}) {
+export function AIPane() {
+  // In a tablet drawer (#2101): capped by the drawer, no resize handle.
+  const drawer = useInShellDrawer();
   const [mounted, setMounted] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
@@ -203,7 +203,7 @@ export function AIPane({ drawer = false }: {
       )}
       <aside
         className="flex h-full shrink-0 flex-col border-l border-border/50 bg-background"
-        // Beside the content, it leaves the content its narrowest width; a drawer caps it.
+        // Beside the content, it leaves the content its narrowest width.
         style={{ width: aiPaneWidth, maxWidth: drawer ? '100%' : `calc(100% - ${CONTENT_MIN_WIDTH}px)` }}
         data-ai-pane="true"
       >

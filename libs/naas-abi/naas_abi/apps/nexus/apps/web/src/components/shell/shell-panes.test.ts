@@ -20,30 +20,25 @@ describe('nextPaneOrder', () => {
 });
 
 describe('panesToClose', () => {
-  it('keeps one drawer on a tablet: the newest', () => {
-    expect(panesToClose(['ai', 'column'], widths, 712, true)).toEqual(['column']);
-    expect(panesToClose(['column'], widths, 712, true)).toEqual([]);
-  });
-
   it('at 1024 px, keeps two panes only while the content keeps 480 px', () => {
     // 1024 - 56 (dock) = 968 right of the dock: 488 px for panes.
-    expect(panesToClose(['activity', 'column'], widths, 968, false)).toEqual(['column']);
-    expect(panesToClose(['ai', 'activity'], widths, 968, false)).toEqual(['activity']);
-    expect(panesToClose(['column'], widths, 968, false)).toEqual([]);
+    expect(panesToClose(['activity', 'column'], widths, 968)).toEqual(['column']);
+    expect(panesToClose(['ai', 'activity'], widths, 968)).toEqual(['activity']);
+    expect(panesToClose(['column'], widths, 968)).toEqual([]);
   });
 
   it('changes nothing on a wide screen where the panes fit', () => {
     // 1440 - 56 = 1384: 904 px for panes.
-    expect(panesToClose(['activity', 'column'], widths, 1384, false)).toEqual([]);
-    expect(panesToClose(['ai', 'activity'], widths, 1384, false)).toEqual([]);
+    expect(panesToClose(['activity', 'column'], widths, 1384)).toEqual([]);
+    expect(panesToClose(['ai', 'activity'], widths, 1384)).toEqual([]);
   });
 
   it('closes the oldest of three panes that do not fit together', () => {
-    expect(panesToClose(['column', 'activity', 'ai'], widths, 1384, false)).toEqual(['ai']);
+    expect(panesToClose(['column', 'activity', 'ai'], widths, 1384)).toEqual(['ai']);
   });
 
   it('always keeps the newest pane, however narrow the screen', () => {
-    expect(panesToClose(['ai'], { ...widths, ai: 720 }, 968, false)).toEqual([]);
+    expect(panesToClose(['ai'], { ...widths, ai: 720 }, 968)).toEqual([]);
   });
 });
 

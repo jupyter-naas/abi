@@ -16,10 +16,7 @@ export const DOCK_WIDTH_DEFAULT = DOCK_WIDTH_MIN;
 /** Below this, the dock is icon-only. At or above, labels show. */
 export const DOCK_LABELS_MIN_WIDTH = 140;
 
-/**
- * The content's narrowest width beside the side panes (feature column, Activity, Abi pane):
- * a pane that would leave it narrower closes the one opened before it (#2101).
- */
+/** The content's narrowest width beside the side panes: older panes close to keep it (#2101). */
 export const CONTENT_MIN_WIDTH = 480;
 
 /** The Activity pane's width (px). */
