@@ -24,6 +24,12 @@ vi.mock('@/components/shell/workspace-layout', async () => {
 vi.mock('@/components/orchestrations/workspace-orchestrations', () => ({
   CurrentWorkspaceOrchestrations: ({ children }: { children: ReactNode }) => children,
 }));
+vi.mock('@/components/agent-session/workspace-agent-sessions', () => ({
+  CurrentWorkspaceAgentSessions: ({ children }: { children: ReactNode }) => children,
+}));
+vi.mock('@/components/work/workspace-work', () => ({
+  CurrentWorkspaceWork: ({ children }: { children: ReactNode }) => children,
+}));
 vi.mock('@/stores/auth', () => {
   const state = { token: 'session' };
   const useAuthStore = Object.assign((select: (s: typeof state) => unknown) => select(state), {
