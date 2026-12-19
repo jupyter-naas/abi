@@ -87,9 +87,12 @@ const config: Config = {
     },
   },
   plugins: [
-    // `coarse:` applies on a touch screen, at any width (40 px targets, 16 px fields).
     plugin(({ addVariant }) => {
+      // `coarse:` applies on a touch screen, at any width (40 px targets, 16 px fields).
       addVariant('coarse', `@media ${MEDIA.coarse}`);
+      // `phone:` applies where the mobile shell does (`useIsMobile`): below 768 px, or a
+      // phone held sideways.
+      addVariant('phone', `@media ${MEDIA.mobile}`);
     }),
   ],
 };
