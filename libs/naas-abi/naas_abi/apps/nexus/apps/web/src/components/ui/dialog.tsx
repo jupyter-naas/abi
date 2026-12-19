@@ -15,12 +15,15 @@ const widths = {
 
 /**
  * Below 768 px (a phone) the dialog is a sheet: anchored at the bottom, full width, rounded
- * top, above the home indicator; `full` takes the whole screen. Tablets and desktops keep
- * the centered card. `dvh`, not `vh`: the visible height moves with the browser bars.
+ * top, above the home indicator. `full` takes the whole screen of a phone held either way
+ * up (`phone:`, the mobile shell's query), clear of the notch and the home indicator.
+ * Tablets and desktops keep the centered card. `dvh`, not `vh`: the visible height moves
+ * with the browser bars.
  */
 const SHEET = 'max-md:max-w-none max-md:pb-[env(safe-area-inset-bottom)] max-md:animate-[kit-sheet-in_200ms_ease-out] motion-reduce:animate-none';
 const BOTTOM_SHEET = 'max-md:max-h-[90dvh] max-md:rounded-t-xl max-md:border-x-0 max-md:border-b-0';
-const FULL_SHEET = 'max-md:h-[100dvh] max-md:border-0 max-md:pt-[env(safe-area-inset-top)]';
+const FULL_SHEET =
+  'phone:h-[100dvh] phone:max-w-none phone:border-0 phone:pt-[env(safe-area-inset-top)] phone:pb-[env(safe-area-inset-bottom)]';
 
 export type DialogSize = keyof typeof widths;
 
@@ -37,8 +40,10 @@ const FOCUSABLE =
  * submits when `onSubmit` is given. With dialogs stacked (a confirm over a dialog), only the
  * topmost one answers the keyboard. Escape is marked handled, and the panel carries
  * `data-state="open"`, so page-level Escape handlers (leaving Settings) leave it alone. While an action runs,
- * `dismissible={false}` keeps it open (no Escape, backdrop or close button). Other attributes
- * (`data-*`, `id`) go on the dialog element.
+ * `dismissible={false}` keeps it open (no Escape, backdrop or close button). `bare`: the
+ * children are the whole panel and bring their own header and close (a full-screen viewer,
+ * with `size="full"`); `title` still names the dialog. Other attributes (`data-*`, `id`) go
+ * on the dialog element.
  */
 export function Dialog({
   open = true,
@@ -53,6 +58,7 @@ export function Dialog({
   children,
   className,
   dismissible = true,
+  bare = false,
   ...rest
 }: Omit<HTMLAttributes<HTMLDivElement>, 'title' | 'onSubmit'> & {
   open?: boolean;
@@ -69,6 +75,8 @@ export function Dialog({
   className?: string;
   /** False while something runs that closing would interrupt. */
   dismissible?: boolean;
+  /** No header, body padding or footer: the children draw the whole panel. */
+  bare?: boolean;
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const titleId = useId();
@@ -128,7 +136,12 @@ export function Dialog({
   if (!open || typeof document === 'undefined') return null;
 
   return createPortal(
-    <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 max-md:items-end max-md:p-0">
+    <div
+      className={cn(
+        'fixed inset-0 z-[9999] flex items-center justify-center p-4 max-md:items-end max-md:p-0',
+        size === 'full' && 'phone:p-0'
+      )}
+    >
       <div
         aria-hidden="true"
         onClick={() => close.current()}
@@ -141,7 +154,7 @@ export function Dialog({
         aria-modal="true"
         data-state="open"
         aria-label={rest['aria-label'] ?? (typeof title === 'string' ? title : undefined)}
-        aria-labelledby={rest['aria-label'] || typeof title === 'string' ? undefined : titleId}
+        aria-labelledby={rest['aria-label'] || typeof title === 'string' || bare ? undefined : titleId}
         tabIndex={-1}
         className={cn(
           'relative z-10 flex max-h-full w-full flex-col border border-border bg-background shadow-2xl outline-none animate-in zoom-in-95 fade-in duration-200',
@@ -151,37 +164,43 @@ export function Dialog({
           className
         )}
       >
-        <header className="flex items-start gap-3 px-5 pb-3 pt-5">
-          {icon ? (
-            <span className={cn('mt-0.5 shrink-0', tone === 'danger' ? 'text-destructive' : 'text-muted-foreground')}>
-              {icon}
-            </span>
-          ) : null}
-          <div className="min-w-0 flex-1">
-            <h2 id={titleId} className="text-base font-semibold text-foreground">{title}</h2>
-            {description ? <p className="mt-1 text-sm text-muted-foreground">{description}</p> : null}
-          </div>
-          <button
-            type="button"
-            aria-label="Close"
-            data-action="close"
-            disabled={!dismissible}
-            onClick={onClose}
-            className="touch-target -mr-1 -mt-1 inline-flex h-8 w-8 shrink-0 items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
-          >
-            <X size={16} />
-          </button>
-        </header>
-        {children ? (
-          <div data-dialog-body className="min-h-0 flex-1 space-y-3 overflow-auto px-5 pb-4 text-sm">
-            {children}
-          </div>
-        ) : null}
-        {footer ? (
-          <footer className="flex items-center justify-end gap-2 border-t border-border px-5 py-3 max-md:flex-wrap [&>:first-child:not(button)]:mr-auto">
-            {footer}
-          </footer>
-        ) : null}
+        {bare ? (
+          children
+        ) : (
+          <>
+            <header className="flex items-start gap-3 px-5 pb-3 pt-5">
+              {icon ? (
+                <span className={cn('mt-0.5 shrink-0', tone === 'danger' ? 'text-destructive' : 'text-muted-foreground')}>
+                  {icon}
+                </span>
+              ) : null}
+              <div className="min-w-0 flex-1">
+                <h2 id={titleId} className="text-base font-semibold text-foreground">{title}</h2>
+                {description ? <p className="mt-1 text-sm text-muted-foreground">{description}</p> : null}
+              </div>
+              <button
+                type="button"
+                aria-label="Close"
+                data-action="close"
+                disabled={!dismissible}
+                onClick={onClose}
+                className="touch-target -mr-1 -mt-1 inline-flex h-8 w-8 shrink-0 items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+              >
+                <X size={16} />
+              </button>
+            </header>
+            {children ? (
+              <div data-dialog-body className="min-h-0 flex-1 space-y-3 overflow-auto px-5 pb-4 text-sm">
+                {children}
+              </div>
+            ) : null}
+            {footer ? (
+              <footer className="flex items-center justify-end gap-2 border-t border-border px-5 py-3 max-md:flex-wrap [&>:first-child:not(button)]:mr-auto">
+                {footer}
+              </footer>
+            ) : null}
+          </>
+        )}
       </div>
     </div>,
     document.body

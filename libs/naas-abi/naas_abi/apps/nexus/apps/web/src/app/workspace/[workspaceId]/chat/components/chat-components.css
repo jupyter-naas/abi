@@ -371,26 +371,9 @@
   mask-image: linear-gradient(to right, transparent, #000 2rem, #000 calc(100% - 2rem), transparent);
 }
 
-/* Touch (chat-local; the kit-wide rules live in components/ui): on a coarse
-   pointer a small chat control keeps its look but answers a 40x40 finger
-   area. So does every row's "⋮" (conversations, agents, files). Zero
-   specificity: an `absolute` control stays absolute. */
-:where(.chat-touch-target, .chat-list-row-menu-trigger) {
-  position: relative;
-}
-
+/* Touch: small chat controls and every row's "⋮" take the kit's `touch-target`
+   (app/globals.css), a 40x40 finger area on a coarse pointer. */
 @media (pointer: coarse) {
-  .chat-touch-target::after,
-  .chat-list-row-menu-trigger::after {
-    content: '';
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    width: max(100%, 40px);
-    height: max(100%, 40px);
-    transform: translate(-50%, -50%);
-  }
-
   /* 24px message actions, 16px apart: their 40px areas meet without overlapping. */
   .chat-message-actions {
     gap: 16px;
