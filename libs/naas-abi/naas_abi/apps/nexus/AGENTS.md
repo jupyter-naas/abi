@@ -284,7 +284,7 @@ This is the most opinionated area of the frontend. The choices below exist becau
 
 ### The design kit (`components/ui`)
 
-Every surface is built from the kit in `apps/web/src/components/ui`: buttons, badges, fields, search box, notice, empty state, loading, card, page header, toolbar, tabs, menus, tree rows, split pane, dialogs (confirm, prompt), toast. Platform Settings › Theme (`/settings/theme`) shows each one in its states; `app/settings/theme/theme-model.test.ts` fails when a kit file is not on that page.
+Every surface is built from the kit in `apps/web/src/components/ui`: buttons, the copy button, badges, fields, search box, notice, empty state, loading, card, page header, toolbar, tabs, menus, tree rows, split pane, dialogs (confirm, prompt), toast. Platform Settings › Theme (`/settings/theme`) shows each one in its states; `app/settings/theme/theme-model.test.ts` fails when a kit file is not on that page.
 
 - **Use the kit; do not rebuild it.** No feature-local toast, badge, notice, empty state, dialog shell, table chrome or search field. A variant you need goes into the kit, once, and onto the Theme page.
 - **Inside the kit: Tailwind + `cva` on the theme tokens.** Features compose kit components and lay them out (semantic CSS per the route convention below); they do not override a kit component's look.
@@ -294,7 +294,7 @@ Every surface is built from the kit in `apps/web/src/components/ui`: buttons, ba
 
 ### Responsive kit (#2097)
 
-- **One set of breakpoints**, in `lib/breakpoints.ts`: phone below 768 px, tablet 768 to 1023 px, desktop from 1024 px, and `coarse` (a touch screen, any width). Tailwind reads `md` and `lg` from there (`max-md:` phone, `md:max-lg:` tablet, `lg:` desktop) and adds the `coarse:` variant. CSS files write the same queries as they are (listed at the top of the responsive block of `app/globals.css`). In TS, `useViewport()` (`lib/use-viewport.ts`) returns `{ size, coarse, landscape }` from the same media queries; it renders the desktop on the server, as `useIsMobile()` does. Do not add a new width threshold; the older ones in feature CSS (480, 640, 720, 900, 1000, 1100, 1180 px) are to move onto these.
+- **One set of breakpoints**, in `lib/breakpoints.ts`: phone below 768 px, tablet 768 to 1023 px, desktop from 1024 px, and `coarse` (a touch screen, any width). Tailwind reads `md` and `lg` from there (`max-md:` phone, `md:max-lg:` tablet, `lg:` desktop) and adds the `coarse:` variant and the `phone:` variant (`MEDIA.mobile`, the mobile shell's query: below 768 px, or a phone held sideways). CSS files write the same queries as they are (listed at the top of the responsive block of `app/globals.css`). In TS, `useViewport()` (`lib/use-viewport.ts`) returns `{ size, coarse, landscape }` from the same media queries; it renders the desktop on the server, as `useIsMobile()` does. Do not add a new width threshold; the older ones in feature CSS (480, 640, 720, 900, 1000, 1100, 1180 px) are to move onto these.
 - **Touch screens** (`@media (pointer: coarse)`, `app/globals.css`): every `input`, `textarea` and `select` is 16 px (iOS zooms the page on a smaller field; rich-text editors keep their sizes), kit fields are 40 px tall, and kit buttons, icon buttons, checkboxes, radios, tabs and menu triggers carry `touch-target`: a 40 px hit area around a control that keeps its look. Use `touch-target` on a small control of your own.
 - **No hover**: a control shown only on hover (`opacity-0 group-hover:opacity-100`) also takes `hover-reveal`, which shows it where there is no hover (`TreeRow` actions).
 - **`Dialog` is a bottom sheet on a phone** (full width, from the bottom, `dvh` heights, above the home indicator); `size="full"` takes the whole screen. Tablets and desktops keep the centered card. A new overlay uses `Dialog`, not its own `role="dialog"` shell.
@@ -624,7 +624,7 @@ src/app/workspace/[workspaceId]/maps/
 src/app/api/maps/                 # Maps-owned proxies (gdacs, nws, nhc, flights, gulf-strikes, news, …)
 ```
 
-Sidebar expand state: `stores/maps.ts` (`nexus-maps` persist). Feature flag: `maps` (enabled by default for owner/admin/member/viewer baselines). Mobile: `/maps` = library list, `/maps/{id}` = canvas detail. Workspace nav default order is Home, Apps, Lab, Files (then Chat, Search, Maps, ...). Icons reorder by drag; Settings stays pinned. The left nav is the dock: default width matches the feature column (256px), drag the dotted handle to resize (down to icon-only). The workspace mark at the top of the dock opens the Workspaces column (search, recents, full list). The avatar at the bottom of the dock (below Settings, `DockProfile`) opens the account menu; Account opens `/account/profile`. It is session chrome, not a feature column. Desktop header does not show a user avatar. Home (`/home`) is the desktop canvas: no column. `background_image_url` on the workspace theme (module public asset, rewritten to `/modules/...`) paints the desk. When that URL is missing, the desk is `#0a0a0a`. White theme color is never the desk. The hero overlay sits on the photo only. Icons: Chat and Files when those features are on, then enabled installed apps and starred files. App landing (middleware `/`, login, workspace switch) remains Chat (`/chat`).
+Sidebar expand state: `stores/maps.ts` (`nexus-maps` persist). Feature flag: `maps` (enabled by default for owner/admin/member/viewer baselines). Mobile: `/maps` = library list, `/maps/{id}` = canvas detail. Workspace nav default order is `DEFAULT_NAV_ORDER` (`lib/sidebar-nav.ts`: Home, Search, Chat, Tasks, Apps, ...). Icons reorder by drag; Settings stays pinned. The left nav is the dock: default width matches the feature column (256px), drag the dotted handle to resize (down to icon-only). The workspace mark at the top of the dock opens the Workspaces column (search, recents, full list). The avatar at the bottom of the dock (below Settings, `DockProfile`) opens the account menu; Account opens `/account/profile`. It is session chrome, not a feature column. Desktop header does not show a user avatar. Home (`/home`) is the desktop canvas: no column. `background_image_url` on the workspace theme (module public asset, rewritten to `/modules/...`) paints the desk. When that URL is missing, the desk is `#0a0a0a`. White theme color is never the desk. The hero overlay sits on the photo only. Icons: Chat and Files when those features are on, then enabled installed apps and starred files. App landing (middleware `/`, login, workspace switch) remains Chat (`/chat`).
 
 ## Files UI module
 
@@ -1014,7 +1014,7 @@ Decisions:
 
 Several NEXUS surfaces use the same mobile UX: a **list screen first**, then a **detail screen** with back navigation. Desktop keeps the two-column sidebar + content layout unchanged.
 
-**Breakpoint:** `768px`, via `useIsMobile()` / `MOBILE_BREAKPOINT_PX` in `src/hooks/use-is-mobile.ts` (same threshold as Tailwind `md`), and a phone in landscape: `mobileMediaQuery()` is `(max-width: 767px), (max-height: 500px) and (pointer: coarse)`. CSS that keys on `max-width: 767px` alone still sees a landscape phone as wide.
+**Breakpoint:** `768px` (Tailwind `md`), and a phone in landscape: `MEDIA.mobile` in `src/lib/breakpoints.ts` (`mobileMediaQuery()`) is `(max-width: 767px), (max-height: 500px) and (pointer: coarse)`. `useIsMobile()` (`src/hooks/use-is-mobile.ts`) and the Tailwind `phone:` variant read it there. CSS that keys on `max-width: 767px` alone (or `max-md:`) still sees a landscape phone as wide.
 
 **First paint.** The workspace shell never renders on the server (it waits for the session), so `useIsMobile()` (a `useSyncExternalStore` on the media query) answers the viewport in the shell's first render: a phone never paints the desktop tree. A component that hydrates server HTML still starts `false`, like the server.
 
@@ -1025,7 +1025,7 @@ One registry, `components/shell/nav-registry.ts` (`NAV_FEATURES`), builds the de
 - **Bottom bar:** Chat, Apps, Files, then More (D2).
 - **More sheet:** every other feature that is not desktop-only, Settings last. Code, Ontology, Knowledge Graph, Datasets and Vectors stay off the phone.
 - **Settings on a phone** is Account only (D3): More › Settings opens the last Account page of the tab, else `/account`; the avatar menu has no Settings row there.
-- **Installable** (D4): `app/manifest.ts` (`display: standalone`, the tenant's name, else Nexus), and the root layout's `viewport` (`viewportFit: 'cover'`, `themeColor`). With `cover`, the shell pads the safe-area insets: the top bar the top, the bottom bar (or, on a detail view, `main`) the home indicator, the shell's sides the notch of a phone in landscape.
+- **Installable** (D4): `app/manifest.ts` (`display: standalone`, the tenant's name, else Nexus), and the root layout's `viewport` (`viewportFit: 'cover'`, `themeColor`). With `cover`, the shell pads the safe-area insets: the top bar the top, the bottom bar (or, on a detail view, `main`) the home indicator, the shell's sides the notch of a phone in landscape. The settings root (`SettingsLayoutRoot`: Account and every settings level) pads its sides and its bottom the same way, with the same constants (`components/shell/mobile/safe-area.ts`); its header pads the top.
 
 ### Contract
 
@@ -1065,7 +1065,7 @@ One registry, `components/shell/nav-registry.ts` (`NAV_FEATURES`), builds the de
 |---|---|---|
 | Apps | Bottom nav → apps grid | `/apps` list → `/apps/{slug}` |
 | Search, Marketplace | More sheet only | Apply same list-first when promoted to primary mobile tabs |
-| Graph, Ontology, Lab, Code, Datasets, Vectors | Desktop-only on a phone (not offered) | None: the "open on a larger screen" gate |
+| Graph, Ontology, Code, Datasets, Vectors | Desktop-only on a phone (not offered) | None: the "open on a larger screen" gate |
 
 ## Testing and verification
 

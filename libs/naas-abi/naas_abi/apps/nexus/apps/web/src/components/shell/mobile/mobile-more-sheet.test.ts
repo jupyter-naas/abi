@@ -147,9 +147,9 @@ describe('the phone More sheet', () => {
     });
 
     it('reopens the last Account page of this tab', async () => {
-      rememberSettingsPath('/account/security');
+      rememberSettingsPath('/account/appearance');
       await show();
-      expect(await tap('Settings')).toBe('/account/security');
+      expect(await tap('Settings')).toBe('/account/appearance');
     });
 
     it('never opens a workspace, organization or platform level: they are desktop-only', async () => {

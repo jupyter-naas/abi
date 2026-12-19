@@ -1,7 +1,7 @@
 'use client';
 
 import type { ReactNode, Ref } from 'react';
-import { CopyButton } from '@/app/settings/system/data/data-ui';
+import { CopyButton } from '@/components/ui/copy-button';
 import '@/app/account/profile/profile.css';
 import './instance-header.css';
 

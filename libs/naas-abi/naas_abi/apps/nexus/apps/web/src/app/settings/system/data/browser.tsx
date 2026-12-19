@@ -26,7 +26,8 @@ import { DataCard } from '@/components/data-card';
 import { Notice } from '@/components/ui/notice';
 import { SearchBox } from '@/components/ui/search-box';
 import { Loading } from '@/components/ui/spinner';
-import { CopyButton, Hint } from './data-ui';
+import { Hint } from './data-ui';
+import { CopyButton } from '@/components/ui/copy-button';
 import type { Column, Level, ServiceView } from './services/types';
 
 function entryIcon(view: ServiceView, entry: ResourceEntry) {

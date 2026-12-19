@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { act } from 'react';
 import { mount, type Mounted } from '@/lib/testing/mount';
-import { isMobileViewport, mobileMediaQuery, useIsMobile } from './use-is-mobile';
+import { isMobileViewport, useIsMobile } from './use-is-mobile';
 
 type Screen = { width: number; height: number; coarse: boolean };
 
@@ -70,11 +70,6 @@ describe('the mobile viewport', () => {
   ])('is mobile on %s: %s', (_, size, expected) => {
     screen = size;
     expect(isMobileViewport()).toBe(expected);
-  });
-
-  it('keeps the width breakpoint as the first alternative', () => {
-    expect(mobileMediaQuery()).toBe('(max-width: 767px), (max-height: 500px) and (pointer: coarse)');
-    expect(mobileMediaQuery(1024)).toMatch(/^\(max-width: 1023px\)/);
   });
 });
 

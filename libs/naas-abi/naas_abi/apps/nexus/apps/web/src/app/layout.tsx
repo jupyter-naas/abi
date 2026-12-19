@@ -113,11 +113,13 @@ export async function generateMetadata(): Promise<Metadata> {
 
 // `cover`: the page runs under the notch and the home indicator, so the safe-area insets
 // the phone shell pads with (`env(safe-area-inset-*)`) are no longer 0. The browser's bar
-// takes the page's background.
+// takes the page's background. `resizes-content`: Android's keyboard shrinks the page (by
+// default it only covers it), so a bottom sheet and its field stay above the keyboard.
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
   viewportFit: 'cover',
+  interactiveWidget: 'resizes-content',
   themeColor: [
     { media: '(prefers-color-scheme: light)', color: LIGHT_BACKGROUND },
     { media: '(prefers-color-scheme: dark)', color: DARK_BACKGROUND },

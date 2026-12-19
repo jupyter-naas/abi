@@ -1,23 +1,10 @@
 'use client';
 
 import { useSyncExternalStore } from 'react';
-
-/** Tailwind `md` breakpoint: below this we use the mobile shell. */
-export const MOBILE_BREAKPOINT_PX = 768;
-
-/** Past this height, a touch screen is a phone held sideways, not a tablet. */
-export const PHONE_LANDSCAPE_MAX_HEIGHT_PX = 500;
-
-/**
- * The media query of the mobile shell: narrower than ``breakpointPx``, or a phone in
- * landscape (short and touch-first), which is as cramped as a portrait phone.
- */
-export function mobileMediaQuery(breakpointPx: number = MOBILE_BREAKPOINT_PX): string {
-  return `(max-width: ${breakpointPx - 1}px), (max-height: ${PHONE_LANDSCAPE_MAX_HEIGHT_PX}px) and (pointer: coarse)`;
-}
+import { BREAKPOINTS, mobileMediaQuery } from '@/lib/breakpoints';
 
 /** The viewport, read now (client only): for an effect that must not act on useIsMobile's first `false`. */
-export function isMobileViewport(breakpointPx: number = MOBILE_BREAKPOINT_PX): boolean {
+export function isMobileViewport(breakpointPx: number = BREAKPOINTS.tablet): boolean {
   return window.matchMedia(mobileMediaQuery(breakpointPx)).matches;
 }
 
@@ -53,7 +40,7 @@ function viewportStore(query: string): ViewportStore {
  * its first render, so a phone never paints the desktop tree. A component hydrating
  * server HTML starts `false`, like the server, then re-renders with the viewport.
  */
-export function useIsMobile(breakpointPx: number = MOBILE_BREAKPOINT_PX): boolean {
+export function useIsMobile(breakpointPx: number = BREAKPOINTS.tablet): boolean {
   const { subscribe, snapshot } = viewportStore(mobileMediaQuery(breakpointPx));
   return useSyncExternalStore(subscribe, snapshot, serverSnapshot);
 }

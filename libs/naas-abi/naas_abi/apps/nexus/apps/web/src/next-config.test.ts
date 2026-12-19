@@ -37,6 +37,12 @@ describe('next.config.js retired workspace routes', () => {
     expect(to['/workspace/:workspaceId/lab']).toBe('/workspace/:workspaceId/code');
     expect(to['/workspace/:workspaceId/review']).toBe('/workspace/:workspaceId/code/pulls');
     expect(to['/workspace/:workspaceId/graph/network']).toBe('/workspace/:workspaceId/graph/explorer');
+    expect(to['/org/:orgSlug/workspace/:workspaceId/ide']).toBe('/org/:orgSlug/workspace/:workspaceId/code/workspaces');
+    expect(to['/org/:orgSlug/workspace/:workspaceId/lab']).toBe('/org/:orgSlug/workspace/:workspaceId/code');
+    expect(to['/org/:orgSlug/workspace/:workspaceId/review']).toBe('/org/:orgSlug/workspace/:workspaceId/code/pulls');
+    expect(to['/org/:orgSlug/workspace/:workspaceId/graph/network']).toBe(
+      '/org/:orgSlug/workspace/:workspaceId/graph/explorer',
+    );
     expect(to['/account/notifications']).toBe('/account/profile');
     expect(to['/account/security']).toBe('/account/profile');
   });
