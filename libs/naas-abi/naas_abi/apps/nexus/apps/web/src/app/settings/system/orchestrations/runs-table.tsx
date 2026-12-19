@@ -151,7 +151,7 @@ export function RunsTable({
         searchPlaceholder="Search runs..."
         meta={<SettingsTableClear table={table} />}
       />
-      <div ref={scroll.ref} className="org-settings-users-table-wrap table-scroll-fade table-scroll-fade-end" {...scroll.fadeProps}>
+      <div ref={scroll.ref} className={`org-settings-users-table-wrap table-scroll-fade${showJob ? ' table-scroll-fade-end' : ''}`} {...scroll.fadeProps}>
         <table className={`org-settings-users-table jobs-table runs-table${showJob ? ' runs-table-by-job' : ''}`} aria-label="Runs">
           <SettingsTableHead table={table} />
           <tbody>

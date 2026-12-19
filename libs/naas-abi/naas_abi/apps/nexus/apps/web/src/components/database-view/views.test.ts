@@ -63,7 +63,7 @@ describe('the Table view on a narrow screen (#2099)', () => {
     expect(rows).toHaveLength(2);
     const [q3, pricing] = rows;
     expect(q3.querySelector('td.database-view-title')?.textContent).toBe('Q3 board review');
-    expect(q3.querySelectorAll('td[data-value]')).toHaveLength(2);
+    expect(q3.querySelectorAll('td.database-view-value')).toHaveLength(2);
     expect(q3.querySelectorAll('td[data-empty]')).toHaveLength(0);
     // Pricing has no template: a card leaves that value out (its table cell keeps the dash).
     const empty = pricing.querySelectorAll('td[data-empty]');

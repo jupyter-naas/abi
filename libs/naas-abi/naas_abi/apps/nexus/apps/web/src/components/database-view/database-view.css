@@ -20,8 +20,13 @@
   mask-image: linear-gradient(to right, transparent, #000 2rem, #000 calc(100% - 2rem), transparent);
 }
 
-/* A phone: a table whose first column stays put while the rest scrolls under it (the
- * Orchestrations tables, `table-scroll-fade-end`) hides nothing at its start; only its end fades. */
+/* A phone. A table whose first column stays put while the rest scrolls under it (the
+ * Orchestrations tables add `table-scroll-fade-end` with their sticky name column) hides
+ * nothing at its start: only its end fades.
+ *
+ * The Table view reads as cards: the title on its own line, the row's values under it on one
+ * muted line (a value the row lacks left out), the whole row a tap target. Sorting and
+ * filtering stay in the view bar; the column heads and the trailing hint go. */
 @media (max-width: 767px) {
   .table-scroll-fade.table-scroll-fade-end[data-fade-start] {
     mask-image: none;
@@ -30,31 +35,25 @@
   .table-scroll-fade.table-scroll-fade-end[data-fade-end] {
     mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent);
   }
-}
 
-/* A phone reads the Table view as cards: the title on its own line, the row's values under it
- * on one muted line (a value the row lacks left out), the whole row a tap target. Sorting and
- * filtering stay in the view bar; the column heads and the trailing hint go. */
-@media (max-width: 767px) {
   .database-view-table {
     overflow: visible;
   }
 
-  .database-view-table table,
-  .database-view-table tbody {
+  .database-view-table table {
     display: block;
     min-width: 0;
   }
 
-  .database-view-table thead,
-  .database-view-table colgroup,
-  .database-view-table .database-view-trailing,
-  .database-view-table td[data-empty] {
-    display: none;
+  .database-view-table tbody {
+    display: block;
   }
 
   /* A filtered-out table keeps no empty frame. */
-  .database-view-table:has(tbody:empty) {
+  .database-view-table[data-empty],
+  .database-view-table thead,
+  .database-view-table colgroup,
+  .database-view-table .database-view-trailing {
     display: none;
   }
 
@@ -72,25 +71,26 @@
     padding: 0;
   }
 
+  /* The title column's width (`titleWidth`) is the table's, not a card's. */
   .database-view-table td.database-view-title {
     flex-basis: 100%;
-    /* The title column's width (`titleWidth`) is the table's, not a card's. */
-    max-width: none !important;
+    max-width: none;
   }
 
-  .database-view-table td[data-value] {
+  .database-view-table td.database-view-value {
+    display: flex;
+    align-items: baseline;
     max-width: 100%;
     font-size: var(--font-size-xs);
     color: hsl(var(--muted-foreground));
   }
 
-  .database-view-table td[data-value]:not([data-empty]) ~ td[data-value]:not([data-empty])::before {
-    content: '·';
-    margin-right: 6px;
+  .database-view-table td.database-view-value[data-empty] {
+    display: none;
   }
 
-  .database-view-table td[data-value]:not([data-empty]) ~ td[data-value]:not([data-empty]) {
-    display: flex;
-    align-items: baseline;
+  .database-view-table td.database-view-value:not([data-empty]) ~ td.database-view-value:not([data-empty])::before {
+    content: '·';
+    margin-right: 6px;
   }
 }

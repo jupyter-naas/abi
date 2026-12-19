@@ -251,7 +251,12 @@ function TableRows<R, K extends string, T extends ViewLayout>({
   // A phone reads the rows as cards (database-view.css): the title on its line, the values
   // under it. Wider, the table scrolls sideways when it does not fit, its hidden side faded.
   return (
-    <div ref={ref} className="database-view-table table-scroll-fade overflow-x-auto border border-border/50" {...fadeProps}>
+    <div
+      ref={ref}
+      className="database-view-table table-scroll-fade overflow-x-auto border border-border/50"
+      data-empty={records.length ? undefined : ''}
+      {...fadeProps}
+    >
       <table className="w-full min-w-[640px] border-collapse text-sm">
         {titleWidth ? (
           <colgroup>
@@ -285,7 +290,7 @@ function TableRows<R, K extends string, T extends ViewLayout>({
               onKeyDown={(e) => e.key === 'Enter' && onOpen(record)}
               className="cursor-pointer border-b border-border/30 transition-colors last:border-0 hover:bg-muted/40 focus:bg-muted/40 focus:outline-none"
             >
-              <td className="database-view-title px-3 py-2" style={titleWidth ? { maxWidth: 0 } : undefined}>
+              <td className={cn('database-view-title px-3 py-2', titleWidth && 'max-w-0')}>
                 <div className="flex min-w-0 items-center gap-2" title={titleWidth ? schema.propertyText(record, schema.titleKey) : undefined}>
                   {renderLeading?.(record)}
                   <span className="truncate font-medium">{schema.propertyText(record, schema.titleKey)}</span>
@@ -295,7 +300,7 @@ function TableRows<R, K extends string, T extends ViewLayout>({
                 const text = schema.propertyText(record, key);
                 return (
                   // `data-empty`: a card leaves out a value the row does not have.
-                  <td key={key} className="max-w-[22rem] px-3 py-2" data-value="" data-empty={text ? undefined : ''}>
+                  <td key={key} className="database-view-value max-w-[22rem] px-3 py-2" data-empty={text ? undefined : ''}>
                     <div className="truncate" title={text}>
                       {renderValue(record, key)}
                     </div>
