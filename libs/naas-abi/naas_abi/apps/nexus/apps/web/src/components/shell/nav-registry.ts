@@ -46,8 +46,8 @@ export interface NavFeature {
  */
 export const NAV_FEATURES: readonly NavFeature[] = [
   { id: 'chat', label: 'Chat', description: 'Conversations with Abi and your team', icon: MessageSquare, href: '/chat', feature: 'chat', dock: 'nav', mobile: 'full', phone: 'tab' },
-  { id: 'files', label: 'Files', description: 'Browse and manage workspace files', icon: Files, href: '/files', feature: 'files', dock: 'nav', mobile: 'full', phone: 'tab' },
   { id: 'apps', label: 'Apps', description: 'Installed and available apps', icon: LayoutGrid, href: '/apps', dock: 'nav', mobile: 'read', phone: 'tab' },
+  { id: 'files', label: 'Files', description: 'Browse and manage workspace files', icon: Files, href: '/files', feature: 'files', dock: 'nav', mobile: 'full', phone: 'tab' },
   { id: 'home', label: 'Home', description: 'Workspace overview and shortcuts', icon: Home, href: '/home', dock: 'nav', mobile: 'read', phone: 'more' },
   { id: 'search', label: 'Search', description: 'Search people, organizations and more', icon: Search, href: '/search', feature: 'search', dock: 'nav', mobile: 'full', phone: 'more' },
   { id: 'documents', label: 'Documents', description: 'Create and edit rich documents', icon: FileText, href: '/documents', feature: 'documents', dock: 'nav', mobile: 'read', phone: 'more' },

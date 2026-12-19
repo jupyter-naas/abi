@@ -1022,7 +1022,7 @@ Several NEXUS surfaces use the same mobile UX: a **list screen first**, then a *
 
 One registry, `components/shell/nav-registry.ts` (`NAV_FEATURES`), builds the desktop dock (its list and Settings pinned under it), the phone's bottom bar and its More sheet. Each entry names its feature flag, its level on a phone (`mobile`: `full`, `read` or `desktop-only`, decision D1) and where a phone offers it (`phone`: `tab` or `more`). `mobileLevelOf(id)` is the level the desktop-only gate reads.
 
-- **Bottom bar:** Chat, Files, Apps, then More (D2).
+- **Bottom bar:** Chat, Apps, Files, then More (D2).
 - **More sheet:** every other feature that is not desktop-only, Settings last. Code, Ontology, Knowledge Graph, Datasets and Vectors stay off the phone.
 - **Settings on a phone** is Account only (D3): More › Settings opens the last Account page of the tab, else `/account`; the avatar menu has no Settings row there.
 - **Installable** (D4): `app/manifest.ts` (`display: standalone`, the tenant's name, else Nexus), and the root layout's `viewport` (`viewportFit: 'cover'`, `themeColor`). With `cover`, the shell pads the safe-area insets: the top bar the top, the bottom bar (or, on a detail view, `main`) the home indicator, the shell's sides the notch of a phone in landscape.

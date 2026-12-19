@@ -18,7 +18,7 @@ interface MobileBottomNavProps {
   onMoreToggle: () => void;
 }
 
-/** The phone's bottom bar: the registry's tabs (Chat, Files, Apps), then More. */
+/** The phone's bottom bar: the registry's tabs (`phone: 'tab'`), in its order, then More. */
 export function MobileBottomNav({ moreOpen, onMoreToggle }: MobileBottomNavProps) {
   const router = useRouter();
   const pathname = usePathname() ?? '';

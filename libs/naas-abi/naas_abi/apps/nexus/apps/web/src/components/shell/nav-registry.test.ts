@@ -16,8 +16,8 @@ describe('the navigation registry', () => {
     expect(ids(navEntries('dock-bottom', OWNER))).toEqual(['settings']);
   });
 
-  it("puts Chat, Files and Apps in the phone's bottom bar, in that order (D2)", () => {
-    expect(ids(navEntries('phone-tabs', OWNER))).toEqual(['chat', 'files', 'apps']);
+  it("puts Chat, Apps and Files in the phone's bottom bar, in that order (D2)", () => {
+    expect(ids(navEntries('phone-tabs', OWNER))).toEqual(['chat', 'apps', 'files']);
   });
 
   it('offers every other feature a phone opens in More, Settings last', () => {
@@ -49,7 +49,7 @@ describe('the navigation registry', () => {
 
   it('leaves out on every surface the features the workspace turned off', () => {
     const off = mergeFeatureFlags('owner', { chat: false, search: false, code: false });
-    expect(ids(navEntries('phone-tabs', off))).toEqual(['files', 'apps']);
+    expect(ids(navEntries('phone-tabs', off))).toEqual(['apps', 'files']);
     expect(ids(navEntries('phone-more', off))).not.toContain('search');
     const dock = ids(navEntries('dock', off));
     for (const id of ['chat', 'search', 'code']) expect(dock).not.toContain(id);
@@ -57,7 +57,7 @@ describe('the navigation registry', () => {
 
   it("follows the role's features: a member has neither Search nor Tasks", () => {
     const member = mergeFeatureFlags('member');
-    expect(ids(navEntries('phone-tabs', member))).toEqual(['chat', 'files', 'apps']);
+    expect(ids(navEntries('phone-tabs', member))).toEqual(['chat', 'apps', 'files']);
     expect(ids(navEntries('phone-more', member))).toEqual(['home', 'documents', 'slides', 'sheets', 'maps', 'settings']);
   });
 
