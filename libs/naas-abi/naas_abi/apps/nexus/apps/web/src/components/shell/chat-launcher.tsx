@@ -1,43 +1,29 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import { MessageSquare } from 'lucide-react';
 import { useIsMobile } from '@/hooks/use-is-mobile';
 import { getFeatureForWorkspacePath } from '@/lib/feature-access';
+import { cn } from '@/lib/utils';
 import { useWorkspaceStore } from '@/stores/workspace';
+import { isWorkspaceHome } from './home-route';
+
+/** Distance of the corner buttons from the page's right and bottom edges (px). */
+export const CORNER_GAP = 16;
+/** The chat button's side (px). */
+const SIZE = 44;
+/** Right offset for a page's own corner button, left of the chat button (px). */
+export const CHAT_LAUNCHER_INSET = CORNER_GAP + SIZE + 8;
+/** Raised above a bottom toolbar of the page (a table's pagination is 52 px). */
+const RAISED_BOTTOM = 80;
 
 /**
- * The floating chat button at the bottom right of a workspace page: it opens the Abi
- * pane, as TopNav's pane toggle (and ⌘K) does, so that chatting is seen at a glance.
- * Hidden while the pane is open, on the Chat pages (they are the chat) and on a phone
- * (its bottom bar has Chat). Pages place their own corner buttons left of it
- * (`CHAT_LAUNCHER_INSET`).
+ * The look of the floating corner buttons (chat, Add widgets): dark as the Home widgets
+ * in light mode, light in dark mode.
  */
-export function ChatLauncher() {
-  const isMobile = useIsMobile();
-  const pathname = usePathname();
-  const contextPanelOpen = useWorkspaceStore((s) => s.contextPanelOpen);
-  const toggleContextPanel = useWorkspaceStore((s) => s.toggleContextPanel);
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => setMounted(true), []);
-
-  if (!mounted || !showsChatLauncher({ isMobile, paneOpen: contextPanelOpen, pathname })) return null;
-
-  return (
-    <button
-      type="button"
-      onClick={toggleContextPanel}
-      title="Chat with Abi (⌘K)"
-      aria-label="Open the Abi chat pane"
-      data-testid="chat-launcher"
-      style={{ bottom: CHAT_LAUNCHER_BOTTOM }}
-      className="absolute right-5 z-40 flex h-11 w-11 items-center justify-center border border-border/60 bg-background/70 text-foreground shadow-lg backdrop-blur-md transition-colors hover:bg-background/90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary/50"
-    >
-      <MessageSquare size={18} />
-    </button>
-  );
-}
+export const CORNER_BUTTON_CLASS =
+  'bg-black/55 text-white shadow-lg backdrop-blur-md transition-colors hover:bg-black/70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary/60 dark:bg-white/85 dark:text-neutral-900 dark:hover:bg-white';
 
 /** Whether the launcher shows: not on a phone, not while the pane is open, not on Chat. */
 export function showsChatLauncher(params: { isMobile: boolean; paneOpen: boolean; pathname: string | null }): boolean {
@@ -45,7 +31,76 @@ export function showsChatLauncher(params: { isMobile: boolean; paneOpen: boolean
   return getFeatureForWorkspacePath(params.pathname || '') !== 'chat';
 }
 
-/** Above the bottom toolbars pages keep there (a table's pagination is 52 px). */
-export const CHAT_LAUNCHER_BOTTOM = 80;
-/** Right offset for a page's own corner button, left of the chat launcher (px). */
-export const CHAT_LAUNCHER_INSET = 20 + 44 + 8;
+const INTERACTIVE = 'button, a, input, select, textarea, [role="button"]';
+
+/** Whether something clickable of the page lies under the corner the button takes. */
+function cornerTaken(button: HTMLElement): boolean {
+  const host = button.parentElement;
+  if (!host) return false;
+  const box = host.getBoundingClientRect();
+  const right = box.right - CORNER_GAP;
+  const bottom = box.bottom - CORNER_GAP;
+  const points = [
+    [right - SIZE / 2, bottom - SIZE / 2],
+    [right - SIZE + 4, bottom - 4],
+    [right - 4, bottom - SIZE + 4],
+  ];
+  return points.some(([x, y]) =>
+    document.elementsFromPoint(x, y).some((el) => !button.contains(el) && el.closest(INTERACTIVE) !== null),
+  );
+}
+
+/**
+ * The floating chat button in the bottom right corner of a workspace page: it opens the
+ * Abi pane, as TopNav's pane toggle (and ⌘K) does, so that chatting is seen at a glance.
+ * Hidden while the pane is open, on the Chat pages (they are the chat) and on a phone
+ * (its bottom bar has Chat). It moves up when the page has something clickable in that
+ * corner (a table's pagination); on Home it stays in the corner, beside Add widgets.
+ */
+export function ChatLauncher() {
+  const isMobile = useIsMobile();
+  const pathname = usePathname();
+  const contextPanelOpen = useWorkspaceStore((s) => s.contextPanelOpen);
+  const toggleContextPanel = useWorkspaceStore((s) => s.toggleContextPanel);
+  const currentWorkspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
+  const onHome = isWorkspaceHome(pathname, currentWorkspaceId);
+  const [mounted, setMounted] = useState(false);
+  const [raised, setRaised] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => setMounted(true), []);
+
+  const shown = mounted && showsChatLauncher({ isMobile, paneOpen: contextPanelOpen, pathname });
+
+  useEffect(() => {
+    setRaised(false);
+    if (!shown || onHome) return;
+    // Pages render their bottom toolbars after their data: look again for a moment.
+    const check = () => {
+      if (button.current) setRaised(cornerTaken(button.current));
+    };
+    check();
+    const timer = window.setInterval(check, 1000);
+    window.addEventListener('resize', check);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('resize', check);
+    };
+  }, [shown, onHome, pathname]);
+
+  if (!shown) return null;
+
+  return (
+    <button
+      ref={button}
+      type="button"
+      onClick={toggleContextPanel}
+      title="Chat with Abi (⌘K)"
+      aria-label="Open the Abi chat pane"
+      data-testid="chat-launcher"
+      style={{ right: CORNER_GAP, bottom: raised ? RAISED_BOTTOM : CORNER_GAP, width: SIZE, height: SIZE }}
+      className={cn('absolute z-40 flex items-center justify-center', CORNER_BUTTON_CLASS)}
+    >
+      <MessageSquare size={18} />
+    </button>
+  );
+}
