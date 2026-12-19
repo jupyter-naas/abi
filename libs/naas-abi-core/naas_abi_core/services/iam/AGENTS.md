@@ -58,7 +58,8 @@ model_registry, discovery, source_control, coding_environment) use
 | File | Role |
 |---|---|
 | `names.py` | Canonical names, paths of containers `abi:<service>:<type>/<id>/…/<service>:<type>/<id>`, id encoding, scopes and owners, `*`/`?` matching, variables |
-| `catalog.py` | `ActionCatalog` (with its `publisher`), `ResourceType`, `ActionSpec`, `CatalogRegistry` (catalog format) |
+| `catalog.py` | `ActionCatalog` (with its `publisher`), `ResourceType`, `ActionSpec` (with its `events`), `CatalogRegistry` (catalog format) |
+| `action_types.py` | Every registered action as an `abi:ActionType` subclass: rendering, the committed engine file and its check ("Action catalogs", "Action types") |
 | `listing.py` | The lister port (`ResourceLister`, `ListingQuery`, `ListedPage`, `ListerDirectory`) and the listing as the caller (`run_listing`, `ResourcePage`) |
 | `publishers.py` | Catalogs and what the caller may grant, grouped by publisher (`by_publisher`) |
 | `policy.py` | Policy documents: schema, validation (every error listed), `Statement` |
@@ -979,6 +980,9 @@ actions:
     resource_types: [graph]
     owner_only: false           # true: an admin action no role below owner holds
     deletes: false              # true, on a container type: deleting one (iam.delete_container)
+    events:                     # the event types a run records (LogProcess class IRIs), "Action types"
+      - http://ontology.naas.ai/abi/triple_store/GraphDropped
+      - http://ontology.naas.ai/abi/triple_store/TripleStoreError
 platform_access:                # first-party catalogs only: what the roles' platform companions reach
   - resources: ["view/*"]       # <type>/<id>, named abi:<service>:<type>/<id>
     viewer: [QueryView]         # builtin.platform.viewer and .member
@@ -1047,6 +1051,20 @@ service's actions or types in its roles (`roles.py`):
   regenerates the roles at boot, so an engine started on an older store narrows (that
   service's actions are no role's for a moment), never widens, before or after a
   registration that fails. A module's catalog has no flags to read.
+
+**Action types** (`action_types.py`, ADR `docs/adr/20261209_activity_permissions_bridge.md`).
+Every registered action is an ontology process type: the class
+`<http://ontology.naas.ai/abi/action/<service>/<Action>>`, a subclass of `abi:ActionType`
+(a BFO process, `ontologies/modules/ActionOntology.ttl`), labelled with its qualified name
+(`abi:iamAction`) and level (`abi:actionLevel`). The classes are generated from the
+catalogs and committed: `ontologies/modules/EngineActionTypes.ttl` for IAM's own and the
+kernel catalogs (`python -m naas_abi_core.services.iam.action_types`), Nexus's next to its
+catalog in naas_abi; a test fails when one is stale. An event type (`abi:LogProcess`
+subclass) names the actions it realizes with the annotation `abi:realizesAction` in its
+own ontology, and an action names its event types in `ActionSpec.events` (`events` in the
+format, `ActionSpec.events`, field 9, on the wire; left out of the format when empty, so
+no module manifest changes hash); `action_types_test.py` keeps the two equal and lists the
+event types that realize no action yet.
 
 Rules: action names are unique within a service; a new version may only
 add actions or resource types, and removing one is refused while a policy still names
@@ -1620,7 +1638,8 @@ when there is one, plus an actor that is not first-party, as in "Grant only what
   whether a parent exists.
 
 **Grant only what you hold** checks the sub-policy's effective grant: its own Allows
-intersected with its chain's, at every scope it is checked at (see there).
+intersected with its chain's, less what its chain's Denies refuse, at every scope it is
+checked at (see there).
 
 **Write-time checks read the store.** A chain is read from the policy cache when IAM
 decides, and from the store when it checks a write (attaching, inviting, binding, creating,
@@ -1805,6 +1824,27 @@ On every resource:
 - **No Deny of the caller may overlap it.** A Deny's variables are also taken bound to the
   caller's ids, so a Deny on `…/${principal.id}/*` refuses a grant of the caller's own literal
   id. A Deny statement of the grant never needs cover: it only narrows.
+- **A Deny of a sub-policy's chain takes from its grant.** What a Deny of a policy of the
+  chain refuses the action on, the sub-policy never grants: it needs no cover, and no Deny
+  of the caller refuses it. A workspace's people policy is given on by one of its people,
+  whom the workspace's own Deny binds too (`grants._chain_denies`).
+  - What is taken may say less than the evaluator refuses, never more: the Deny's exact
+    held forms at the scope checked (`over=False`), not the wider ones a Deny of the caller
+    is read in. Below a container C, a Deny on `${scope}` takes C alone, not `C/*`; one on
+    `${scope}/x*` takes `C/x*`, not `C/*x*`.
+  - For an action kept as a pattern (a service with no catalog), a Deny counts only when
+    its actions are shown to take every action the pattern names.
+  - A Deny of the caller is first searched against the grant alone (the pruned overlap);
+    only one that meets it is searched again, against the chain's Denies.
+  - Still refused, as before: a chain Deny naming `${principal.id}` or `${user.id}` (taken
+    as a mark, while the caller's own copy of it is bound to their literal ids), and one on
+    a bus topic (the caller's Deny also holds the topic's `.*` sub-topics and its spellings
+    as written, which the chain's exact forms do not).
+  - Freshness: the check reads the chain from the store, decisions read it from the policy
+    cache. A process that still caches a parent from before a Deny was added lets the
+    sub-policy through for that name until it sees the store's revision move: at most
+    `revision_check_seconds` (2) after the write, sooner on the change event ("Freshness").
+    The same bound already held for a parent's Allows, which bound the grant the same way.
 - **What a sub-policy of the caller holds** is its Allows within its chain's, shown without
   a search (`grants.within_chain`): pairs of action and resource patterns, each a pattern
   of the sub-policy that a pattern of a policy of the chain embeds, or the other way round,
@@ -2012,7 +2052,9 @@ Administration (each needs its `iam:*` action): `ensure_user`, `link_user`
 identity, `iam_identity_links`, which `find_user` answers first, so its principal, roles, groups and keys follow it
 to an identity provider; the user a first sign-in made for that identity is merged into it, retired, and one
 holding keys refuses the link; `identity_at(principal, issuer)` names the subject by which a provider knows a
-user, its own or linked), `create_service_account`, `get_principal`, `list_principals`
+user, its own or linked), `create_service_account`, `get_principal`, `resolve_user` (the user a
+call names by its principal id or, not yet linked, its Nexus id; over NATS only one the caller may
+`iam:GetPrincipal`, else none), `list_principals`
 (`text=`: only those whose id, name, email or display name holds it, in any case, the text
 and each column folded by the same function: Python's `str.lower` in memory, SQLite's
 registered `abi_lower` (every letter; its own `lower()` folds ASCII only), PostgreSQL's
@@ -2226,8 +2268,13 @@ add a permission.
   plus `groups` and `session_id`. Nexus names its users this way, because its
   sessions are not engine tokens. Service-account keys (`abi_sk_`) are not exchanged
   here: they use `abi.iam.v1.token`.
-- **Audiences.** `abi:session` and `abi:delegated:{agent,app,preview,coding,api-key}`
-  (`nats_auth.EXCHANGE_AUDIENCES`). Never back to `abi:session` (an IdP's token
+- **Audiences.** `abi:session`, `abi:delegated:{agent,app,preview,coding,api-key}` and
+  `abi:delegated:relying-app` (`nats_auth.EXCHANGE_AUDIENCES`). A relying app's token
+  (#2046) is made only from a first-party vouching (`…:session` subject, so only for
+  `api` or `engine`), with a `resource` (the app's id), a non-empty `scope` (the app's)
+  and no `groups` (`TokenExchanger._check_relying_app`); it is not in
+  `DELEGATED_AUDIENCES`, so no kernel verifier accepts it and an `abi:session` token
+  (`…:jwt` subject) is never exchanged into it. Nexus honours it on its gateway and file reads only. Never back to `abi:session` (an IdP's token
   only); never from one delegated audience to another; an `abi:session` token goes
   to every delegated one; a key goes to its own audience only (a personal key to
   `api-key`, a coding-environment key to `coding`). Key exchange
@@ -2277,10 +2324,20 @@ add a permission.
   Nexus `/api/*` but not on the account (`/api/auth/`) or key management (`/api/iam/`)
   routes, so a key can neither make another key nor widen itself, and not on the WebSocket;
   a coding key only at the OpenAI gateway; an agent session's key only on the agent
-  sessions' MCP route. The engine's own HTTP routes (`/agents`,
-  `/pipelines`, `/workflows`, `/tools`) take the deployment's `ABI_API_KEY` only: they make
-  no IAM decision of their own, so a key's limit would not bound them. A service key
-  serves its account over NATS only.
+  sessions' MCP route. A link (`abi_gk_`) and its cookie open
+  the `/app-html/` path the link names, nothing else (not a module route the engine guards). A service key serves
+  its account over NATS only. No credential is shared by all callers of a deployment: the
+  engine serves no invocation routes and reads no shared key (`apps/api/AGENTS.md`,
+  "Decision: the engine HTTP API has no shared key"). Each caller uses its own:
+  - an agent caller (script, MCP, demo): a personal key to Nexus `/api/v1/chat/completions`;
+    its owner holds `module:UseAgent` on `${workspace}/module:agent/<module>/<agent>`;
+  - a workflow or pipeline caller: a personal key to Nexus `/api/workflows` (a platform
+    admin) or `/api/workspaces/{id}/workflows` (`module:RunWorkflow` or `module:RunPipeline`
+    on `${workspace}/module:workflow/<module>/<name>` or `module:pipeline/...`), NATS mode only;
+  - an app caller: a personal key with full access (no limits) calls Nexus
+    `POST /api/apps/access-token`, which returns an `abi_gk_` link (8 hours at most);
+    opening the app also needs `module:OpenApp`;
+  - an engine process: its engine token.
 - **Revocation**: see "Tokens". A password change or `revoke_all_user_tokens` revokes
   sessions, links, coding keys and agent session keys; API keys stay unless
   `include_keys`.
@@ -2790,8 +2847,11 @@ module is the module. A run outlives its token by renewing it through the module
 hours. Links are revocable IAM grants.
 *Consequences.* Nothing that is not a session can be a session. A key's scope narrows every
 IAM decision made for its owner, in process and over NATS. `api` and `engine` must keep
-`iam:ExchangeToken`. The deployment's `ABI_API_KEY` stays the one credential of the engine's
-invocation routes until they enforce IAM. A delegation cache holds a token per user, scope and recipient for half its
+`iam:ExchangeToken`. No credential is shared by a deployment's callers: the engine's
+invocation routes (`/agents`, `/pipelines`, `/workflows`, `/tools`) and its shared key
+`ABI_API_KEY` are removed (#1354); agents, workflows and pipelines are called through Nexus
+with a personal key, apps with a link, engine processes with their engine token (see "Where a
+key may be used"). A delegation cache holds a token per user, scope and recipient for half its
 life (2048 at most); a delegation that cannot be renewed fails the call rather than calling as the
 account alone.
 
@@ -2826,12 +2886,14 @@ Nexus's members list, read as `api`). A user leaving an org leaves its groups, s
 group never keeps granting a former member. An existing store upgrades in place
 (schema 2).
 
-**Module scopes are a catalog of their own; viewers and members hold none.**
+**Module scopes are a catalog of their own; no built-in role holds one.**
 *Decision.* What modules expose is the `module` catalog, `module:<type>/<module>/<name>`
 with `module_scope` types, placed in the container of the call; the module is named by
 its stable identifier (an engine module's configured key, a remote module's id). The
-built-in viewer and member roles leave every module scope type out, admin and owner
-hold them all, with no migration grant. Nexus decides a module's agents and apps with
+built-in roles hold no module scope, owners included (`roles.py`: a policy grants each
+one), with no migration grant. In Nexus, the access-level policies grant them ("Viewer
+access": `OpenApp`; "Member access": `UseAgent`, `OpenApp`; "Workspace admin access":
+agents, apps, workflows and pipelines; Nexus `services/iam/AGENTS.md`, levels table). Nexus decides a module's agents and apps with
 it (`nexus:UseAgent` stays for agents a workspace builds itself; `nexus:UseApp` is
 deprecated, still declared and asked by no route): one source of truth. Discovery keeps its platform
 grants as the broker-side check. Members hold `TriggerJob` on module workflows only
@@ -2915,9 +2977,12 @@ Rejected:
   installed SDK and no `naas-abi-sdk` bound moves; the context never crosses NATS (the
   receiver re-verifies the token). A double holds epoch microseconds exactly enough to recover
   the integer by `round(x * 1_000_000)` until 2106, and IAM converts back before comparing.
-- The delegation cache (`engine/nats_credentials`) asks `revoked_since` with the instant too,
-  so a delegation re-made in the second of its user's revocation is reused, not re-made on
-  every call.
+- The delegation cache (`engine/nats_credentials`) asks `token_revoked`, the rule of every
+  verifier: it checks the floor of the user and the floor of the actor (`api`, `engine`, or the
+  module of the call's recipient). The source's own token gets the same check. A token made
+  again in the second of a revocation is past the floor to the microsecond, so it is used again,
+  not made again on every call. A source that gets its token from a key exchange
+  (`service_key_source`) cannot ask the floors yet (#1461).
 - A clock that steps back can let a token outlive a revocation, and an issuer clock behind
   the revoker's refuses fresh tokens for a while: see "Known limits and open questions".
 

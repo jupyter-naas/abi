@@ -60,6 +60,18 @@
   overflow: hidden;
 }
 
+@media (max-width: 767px) {
+  .account-page-header-with-actions {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .account-section-card-padded {
+    padding: var(--space-4);
+  }
+}
+
+
 /* Toggle switch */
 .account-toggle {
   position: relative;
@@ -73,15 +85,12 @@
   cursor: pointer;
   transition: background-color 0.15s ease;
 }
-
 .account-toggle-on {
   background-color: var(--color-primary);
 }
-
 .account-toggle-off {
   background-color: var(--muted-bg-hex);
 }
-
 .account-toggle-knob {
   position: absolute;
   top: 2px;
@@ -92,76 +101,9 @@
   background-color: var(--color-primary-foreground);
   transition: transform 0.15s ease;
 }
-
 .account-toggle-on .account-toggle-knob {
   transform: translateX(20px);
 }
-
 .account-toggle-off .account-toggle-knob {
   transform: translateX(0);
-}
-
-/* Action row (icon + title + description + action) */
-.account-action-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-4);
-}
-
-.account-action-row-start {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  min-width: 0;
-}
-
-.account-action-row-icon-wrap {
-  display: flex;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-  width: 40px;
-  height: 40px;
-  border-radius: var(--org-border-radius, 0px);
-  background-color: var(--muted-bg-hex);
-  color: var(--muted-foreground-hex);
-}
-
-.account-action-row-title {
-  margin: 0;
-  font-weight: var(--font-weight-medium);
-  color: var(--foreground-hex);
-}
-
-.account-action-row-description {
-  margin: 0;
-  font-size: var(--font-size-sm);
-  line-height: var(--line-height-sm);
-  color: var(--muted-foreground-hex);
-}
-
-.account-action-row-action {
-  flex-shrink: 0;
-}
-
-@media (max-width: 767px) {
-  .account-page-header-with-actions {
-    flex-direction: column;
-    align-items: flex-start;
-  }
-
-  .account-section-card-padded {
-    padding: var(--space-4);
-  }
-
-  .account-action-row {
-    flex-direction: column;
-    align-items: flex-start;
-  }
-
-  .account-action-row-action {
-    align-self: stretch;
-    width: 100%;
-  }
 }

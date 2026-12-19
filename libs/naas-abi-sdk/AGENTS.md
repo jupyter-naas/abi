@@ -540,9 +540,12 @@ the user answers the same in every workspace; a module must not use it for this.
 
 - Nexus decides it for each request it forwards (`HttpRequest.platform_files`,
   `org_files`: `off`, `read`, `write`).
-- `app_host.py` keeps them only when discovery verified a user and the actor is Nexus's
-  service account (`drives.NEXUS_PRINCIPAL`: kind `service_account`, name `api`);
-  otherwise it clears them. It hands them to the app as `request.scope["abi"]["files"]`,
+- `app_host.py` keeps them only when discovery verified a user and the actor speaks for
+  Nexus: its service account (`drives.NEXUS_PRINCIPAL`: kind `service_account`, name
+  `api`), or the host's own account (`sa_<its subject token>`). Nexus calls an app for a
+  signed-in user with a delegation addressed to the host, and IAM's token exchange names
+  the module whose host it is as the actor, never `api`; only a first-party identity
+  exchanges one for another account. Otherwise it clears them. It hands them to the app as `request.scope["abi"]["files"]`,
   an unknown or empty mode read as `off`.
 - `drives.may_use_platform_files(request, write=False)`, `may_use_org_files` and
   `drive_mode(request, drive)` read them. They need no IAM call and no manifest
@@ -668,4 +671,6 @@ agents use the built instances in process (`get_workflow_instance(name).as_tools
   capped at 64 KiB (each schema at 16 KiB): a module with many classes, or large parameter
   models, can be refused at registration, which names the limit.
 - A module with these classes needs discovery and the `document` service.
-- The kernel REST API does not mount remote workflows; use an in-engine module for that.
+- The kernel REST API mounts no workflow or pipeline route, remote or in-engine. Start
+  them through Nexus (`/api/workflows` for platform admins, `/api/workspaces/{id}/workflows`
+  with `module:RunWorkflow` or `module:RunPipeline`; NATS mode).

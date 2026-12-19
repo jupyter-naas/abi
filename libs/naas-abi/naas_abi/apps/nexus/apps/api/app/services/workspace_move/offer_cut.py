@@ -30,6 +30,7 @@ from naas_abi.apps.nexus.apps.api.app.core.feature_flags import PINNED_FEATURES
 from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import NOTHING_SID
 from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
     EVERY_MODEL,
+    EVERY_ONTOLOGY,
     ID_SECTIONS,
     SECTIONS,
     WHOLE_MODULE,
@@ -46,7 +47,7 @@ from naas_abi.apps.nexus.apps.api.app.services.workspace_move.port import OfferI
 from naas_abi_core.services.iam.names import within
 
 # The ``Offer`` fields holding absolute names the workspace is given.
-GIVEN_NAME_FIELDS = ("graphs_read", "graphs_write", "graphs_all", "maps")
+GIVEN_NAME_FIELDS = ("graphs_read", "graphs_write", "graphs_all", "graphs_write_all", "maps")
 
 
 def _item(kind: str, item: tuple[str, str]) -> OfferItem:
@@ -124,8 +125,13 @@ def bounded_by(document: Any, chain: Sequence[Any]) -> tuple[dict[str, Any], tup
             if not _bounds(upper, sid):
                 continue
             allowed = offer_of(upper).ids(field_name)
-            if field_name == "models" and EVERY_MODEL in allowed:
+            if (field_name == "models" and EVERY_MODEL in allowed) or (
+                field_name == "ontologies" and EVERY_ONTOLOGY in allowed
+            ):
                 continue
+            if field_name == "ontologies" and EVERY_ONTOLOGY in ids:
+                # Every file below a parent naming some: the ones it names (#2016).
+                ids = (ids - {EVERY_ONTOLOGY}) | set(allowed)
             ids &= allowed
         ids |= pinned
         trimmed += [OfferItem(field_name, i) for i in sorted(offer.ids(field_name) - ids)]

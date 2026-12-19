@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import subprocess
+
 import pytest
 from naas_abi_core.services.source_control.adapters.secondary.LocalGitAdapter import (
     LocalGitAdapter,
@@ -371,3 +373,42 @@ def test_local_repositories_need_no_git_token(adapter: LocalGitAdapter) -> None:
     # Nothing to revoke: a revoke does no harm, twice.
     adapter.revoke_git_token(user_id="alice", name=minted.name)
     adapter.revoke_git_token(user_id="alice", name=minted.name)
+
+
+def test_upsert_file_checks_out_an_existing_branch(adapter: LocalGitAdapter) -> None:
+    """``git checkout --end-of-options <branch> --`` fails on git 2.43 with
+    "only one reference expected, 2 given"; the checkout must work with the
+    git installed here.
+    """
+    repo = adapter.ensure_repo(owner="abi", name="demo")
+    repo_id = f"{repo.owner}/{repo.name}"
+    adapter.create_branch(repo_id=repo_id, name="feat/x", from_ref="main")
+
+    adapter.upsert_file(
+        repo_id=repo_id,
+        path="notes.txt",
+        content="hello\n",
+        message="add notes",
+        branch="feat/x",
+    )
+
+    assert adapter.get_file(repo_id=repo_id, path="notes.txt", ref="feat/x").text == (
+        "hello\n"
+    )
+    assert not any(
+        entry.name == "notes.txt"
+        for entry in adapter.list_contents(repo_id=repo_id, ref="main")
+    )
+
+
+@pytest.mark.parametrize("branch", ["-f", "--orphan", "--detach"])
+def test_checkout_refuses_a_ref_that_reads_as_an_option(
+    adapter: LocalGitAdapter, tmp_path, monkeypatch, branch: str
+) -> None:
+    calls: list[object] = []
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: calls.append(a))
+
+    with pytest.raises(ValidationError):
+        adapter._checkout(tmp_path, branch, env={})
+
+    assert calls == []

@@ -27,6 +27,17 @@ export interface DatasetInfo {
   size_bytes?: number | null;
   /** ISO datetime (UTC) of the last snapshot that changed the table: null or missing when unknown. */
   updated_at?: string | null;
+  /** What the deployment says of the table's namespace (`dataset_namespaces`): its label and
+   *  description, put on each of its tables by the workspace's list. */
+  namespace_label?: string | null;
+  namespace_description?: string | null;
+}
+
+/** One entry of the list's `namespaces`: what the deployment says of a namespace. */
+export interface DatasetNamespaceAbout {
+  namespace: string;
+  label?: string | null;
+  description?: string | null;
 }
 
 /** One snapshot of `GET /api/datasets/{namespace}/{name}/history`, oldest first. */

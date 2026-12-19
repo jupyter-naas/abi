@@ -26,22 +26,27 @@ Ontologies section, each file assigned only by whoever may assign it there
 
 Every write is an ordinary IAM call made as the caller and audited first
 (``iam:UpdatePolicy`` on "<W> access"), so IAM's own rules apply: grant only what
-you hold, within the organization's access (its parent). On top of them a row
-changes only for a caller who holds the feature there. Other policies naming the
-feature are listed with it ("also granted / denied by"): a Deny of theirs still
-wins.
+you hold, within the organization's access (its parent). A save asks IAM first, as the
+caller, whether it may change the policy, and answers nothing of it to one who may not
+(#1342). On top of them a row changes only for a caller who holds the feature there.
+Other policies naming the feature are listed with it ("also granted / denied by"): a
+Deny of theirs still wins.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from naas_abi.apps.nexus.apps.api.app.core.feature_flags import KNOWN_FEATURE_KEYS, PINNED_FEATURES
-from naas_abi.apps.nexus.apps.api.app.core.workspace_catalog_seed import ontology_matches_seed
+from naas_abi.apps.nexus.apps.api.app.core.workspace_catalog_seed import (
+    is_created_ontology,
+    ontology_matches_seed,
+)
 from naas_abi.apps.nexus.apps.api.app.services.feature_access import bounds as above_bounds
 from naas_abi.apps.nexus.apps.api.app.services.feature_access.port import (
     CHOICES,
@@ -59,6 +64,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam import (
     ontologies_offer,
     platform_offer,
 )
+from naas_abi.apps.nexus.apps.api.app.services.iam import runtime as iam_runtime
 from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
 from naas_abi.apps.nexus.apps.api.app.services.iam.given_files import (
     LABELS,
@@ -70,20 +76,26 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.given_files import (
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
     PLATFORM,
+    is_workspace_container,
     nexus_resource,
     org_container,
     org_of,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
+    EVERY_ONTOLOGY,
     GRAPH_FIELDS,
     SECTIONS,
     WHOLE_MODULE,
+    Known,
     Offer,
     OrgFiles,
     ceiling_of,
     in_offer_form,
     offer_of,
+    partly_denied,
+    refused_part,
     with_offer,
+    without_denied,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam_admin.port import IamGateway
 from naas_abi.apps.nexus.apps.api.app.services.sysadmin.resources import (
@@ -91,7 +103,7 @@ from naas_abi.apps.nexus.apps.api.app.services.sysadmin.resources import (
     AdminAuditLog,
 )
 from naas_abi.apps.nexus.apps.api.app.services.sysadmin.resources_service import run_audited
-from naas_abi_core.engine.call_context import current_call_context
+from naas_abi_core.engine.call_context import as_service_account, current_call_context
 from naas_abi_core.services.iam import module_scopes
 from naas_abi_core.services.iam.IAMPorts import (
     GrantableCatalog,
@@ -100,10 +112,11 @@ from naas_abi_core.services.iam.IAMPorts import (
     IIAMService,
     PermissionDeniedError,
     Policy,
+    ResourceNotFoundError,
 )
 from naas_abi_core.services.iam.IAMService import attachment_resource, policy_resource
 from naas_abi_core.services.iam.names import matches, substitute
-from naas_abi_core.services.iam.policy import Statement
+from naas_abi_core.services.iam.policy import MAX_DOCUMENT_BYTES, Statement
 from starlette.concurrency import run_in_threadpool
 
 _log = logging.getLogger(__name__)
@@ -132,9 +145,16 @@ OntologyCatalog = Callable[[Any, str], Awaitable[OntologyListing | None]]
 # The deployment's datasets as ``(namespace, name)``, as the caller lists them (Settings ›
 # Datasets): the namespaces an offer may close.
 DatasetCatalog = Callable[[], Awaitable[list[tuple[str, str]]]]
-# The vector collections an offer may close, as the caller lists them: those placed in no
-# workspace (a workspace's own are always its own).
+# The vector collections an offer may give or close, as the caller lists them: those placed
+# in no workspace (a workspace's own are always its own).
 VectorCatalog = Callable[[], Awaitable[list[str]]]
+# Whose each dataset namespace is (``datasets/owners.Owner``: ``.kind``, ``.id``; None for
+# nobody's), and the namespaces the deployment shares, in lower case (#1935).
+DatasetOwners = Callable[[list[str]], Awaitable[Mapping[str, Any]]]
+SharedDatasets = Callable[[], frozenset[str]]
+# What the deployment says of each namespace (``datasets/namespaces.py``): ``{namespace:
+# {"label": ..., "description": ...}}``, the namespaces it says nothing of left out.
+DatasetAbout = Callable[[list[str]], Mapping[str, Mapping[str, str | None]]]
 
 
 def is_container(target: str) -> bool:
@@ -181,6 +201,38 @@ def older_form(name: str) -> str:
 class NotAnAllowListError(IAMConflictError):
     """The access policy a page writes is no allow-list yet (``is_allow_list``): nothing in it
     is changed (409)."""
+
+
+class WildcardNotNamedError(IAMConflictError):
+    """A write of a workspace's "<W> access" that is not under its organization's would keep
+    a wildcard it already offered and its organization denies in part (every model with one
+    denied, a whole module with one agent denied), which IAM refuses there, and the
+    deployment's list could not name the rest item by item (not readable, or naming none
+    of them): nothing is changed (409, issue #2055), rather than taking the wildcard out
+    whole."""
+
+    def __init__(
+        self, policy_name: str, left: Mapping[str, Sequence[str]], *, listed: bool
+    ) -> None:
+        self.left = {section: list(names) for section, names in left.items()}
+        what = "; ".join(
+            "every model (*)"
+            if section == "models"
+            else f"{section} of " + ", ".join(n.removesuffix("/*") for n in names)
+            for section, names in sorted(self.left.items())
+        )
+        why = (
+            "the deployment's list of models and module items names none of the rest (a "
+            "module whose worker is not seen yet, a registry listing no model)"
+            if listed
+            else "the deployment's list of models and module items could not be read"
+        )
+        super().__init__(
+            f"No change made to {policy_name}: its organization denies part of {what}, and "
+            f"{why}, so the rest cannot be offered one by one. Try again once it is listed "
+            "(the module's worker running, the model registry reachable), or take that "
+            "wildcard out of the offer."
+        )
 
 
 def _allow_list(target: Policy | None, access_id: str | None) -> bool:
@@ -284,6 +336,9 @@ ONLY_REFUSED = (
     "Only… is not a workspace setting any more: {label} is offered to the whole "
     "workspace or to nobody. A group holding a policy for {label} gives it to some people."
 )
+# What a save tells a caller IAM does not let change the policy it writes: nothing of the
+# policy (#1342).
+CHANGE_REFUSED = "IAM does not let you change this policy."
 
 
 def check_changes(changes: Sequence[FeatureChange], features: Sequence[str]) -> None:
@@ -525,23 +580,10 @@ def check_source_changes(changes: Mapping[str, bool]) -> None:
 ASSIGNS_ONTOLOGY = "an administrator of its organization may (nexus:AssignOntology)"
 
 
-def _closures(entries: Iterable[str]) -> tuple[set[str], set[tuple[str, str]]]:
-    """Closures split, in lower case: whole namespaces, and single ``(namespace, name)``."""
-    namespaces: set[str] = set()
-    datasets: set[tuple[str, str]] = set()
-    for entry in entries:
-        namespace, name = given_datasets.split_entry(entry)
-        if name is None:
-            namespaces.add(namespace.lower())
-        else:
-            datasets.add((namespace.lower(), name.lower()))
-    return namespaces, datasets
-
-
 def _closes(entries: Iterable[str], entry: str) -> bool:
     """Whether ``entries`` close ``entry`` (a namespace, or one of its datasets): its
     namespace whole, or that very dataset."""
-    namespaces, datasets = _closures(entries)
+    namespaces, datasets = given_datasets.split_entries(entries)
     namespace, name = given_datasets.split_entry(entry)
     return namespace.lower() in namespaces or (
         name is not None and (namespace.lower(), name.lower()) in datasets
@@ -565,8 +607,8 @@ def dataset_rows(
     ``closed_by``: the policy that closes an entry above (lower case), when it is not
     ``above``."""
     counts = Counter(namespace for namespace, _name in tables)
-    here, here_datasets = _closures(closed)
-    ceiling, ceiling_datasets = _closures(closed_above)
+    here, here_datasets = given_datasets.split_entries(closed)
+    ceiling, ceiling_datasets = given_datasets.split_entries(closed_above)
     closure_namespaces = [given_datasets.split_entry(e)[0] for e in [*closed_above, *closed]]
     known = {ns.lower(): ns for ns in [*closure_namespaces, *counts]}
     who_above = above or "the organization"
@@ -618,6 +660,178 @@ def dataset_rows(
     return rows
 
 
+ANOTHERS = "Another workspace's own, or a person's: never used here."
+
+
+def _source(owner: Any, key: str, workspace_id: str, shared: frozenset[str], given: bool) -> Any:
+    """Why a workspace may use a namespace: ``own`` (placed in it or declared its),
+    ``person`` (a person's own), ``workspace`` (another workspace's), ``shared``, ``given``;
+    None when it does not."""
+    if owner is not None:
+        if owner.is_of(workspace_id):
+            return "own"
+        return "workspace" if owner.kind == "workspace" else "person"
+    if key in shared:
+        return "shared"
+    return "given" if given else None
+
+
+def given_dataset_rows(
+    tables: Sequence[tuple[str, str]],
+    given: Iterable[str],
+    closed: Iterable[str],
+    closed_above: Iterable[str],
+    *,
+    workspace_id: str,
+    shared: frozenset[str],
+    owners: Mapping[str, Any],
+    editable: bool,
+    givable: Callable[[str], bool],
+    above: str | None,
+    closed_by: Mapping[str, str] | None = None,
+) -> list[dict[str, Any]]:
+    """The Datasets rows of a workspace's own page, by namespace (A to Z): every namespace
+    the caller lists (and any given or closed one it lost), its tables, why the workspace
+    uses it (``source``: ``own``, ``shared``, ``given``; ``person`` and ``workspace`` for
+    another's own; None), whether it is given whole (``given``), used (``offered``), closed
+    above, and what the caller may do: give it (``givable``: who holds it, the platform
+    admin), take it back or close it (``editable``: who may change "<W> access"). A
+    workspace's own namespace is always used: no row changes it. ``datasets`` lists each
+    namespace's tables the same way, each given, closed or not. ``closed_by``: the policy
+    that closes an entry above (lower case), when it is not ``above``."""
+    counts = Counter(namespace for namespace, _name in tables)
+    given_ns, given_ds = given_datasets.split_entries(given)
+    here, here_datasets = given_datasets.split_entries(closed)
+    ceiling, ceiling_datasets = given_datasets.split_entries(closed_above)
+    named = [given_datasets.split_entry(e)[0] for e in [*given, *closed_above, *closed]]
+    known = {ns.lower(): ns for ns in [*named, *counts]}
+    # Each namespace's tables, by lower-case namespace: read once, not per row.
+    table_names: dict[str, set[str]] = {}
+    for ns, name in tables:
+        table_names.setdefault(ns.lower(), set()).add(name)
+    table_counts = Counter({ns.lower(): 0 for ns in counts})
+    for ns, n in counts.items():
+        table_counts[ns.lower()] += n
+    who_above = above or "the organization"
+    by = {k.lower(): v for k, v in (closed_by or {}).items()}
+    rows: list[dict[str, Any]] = []
+    for key in sorted(known):
+        namespace = known[key]
+        whole = key in given_ns
+        some = whole or any(ns == key for ns, _n in given_ds)
+        source = _source(owners.get(namespace), key, workspace_id, shared, some)
+        own = source == "own"
+        # Another workspace's own, or a person's: never used here, never given (an older
+        # gift can still be taken back).
+        anothers = source in ("person", "workspace")
+        is_above = key in ceiling
+        reaches = source in ("shared", "given")
+        offered = own or (reaches and not is_above and key not in here)
+        row_editable = editable and not own and not is_above
+        reason = None
+        if own:
+            reason = "The workspace's own: always used."
+        elif anothers:
+            reason = ANOTHERS
+        elif is_above:
+            reason = f"Not offered by {by.get(key, who_above)}: open it there first."
+        elif not editable:
+            reason = "Only who may change this access policy changes it."
+        # A dataset of a namespace closed here is not picked alone: reopen the namespace.
+        dataset_editable = row_editable and key not in here
+        datasets: list[dict[str, Any]] = []
+        for name in sorted(table_names.get(key, ())):
+            pair = (key, name.lower())
+            one_given = whole or pair in given_ds
+            one_above = pair in ceiling_datasets
+            datasets.append(
+                {
+                    "name": name,
+                    "given": one_given,
+                    "offered": own
+                    or (
+                        offered
+                        and not one_above
+                        and pair not in here_datasets
+                        and (one_given or source == "shared")
+                    ),
+                    "closed_above": is_above or one_above,
+                    "editable": dataset_editable and not one_above,
+                    "givable": dataset_editable
+                    and not anothers
+                    and not whole
+                    and not one_above
+                    and givable(f"{namespace}/{name}"),
+                    "reason": (
+                        f"Not offered by {by.get(f'{key}/{name.lower()}', who_above)}: "
+                        "open it there first."
+                    )
+                    if one_above and not is_above
+                    else None,
+                }
+            )
+        rows.append(
+            {
+                "namespace": namespace,
+                "tables": table_counts.get(key, 0),
+                "datasets": datasets,
+                "available": key in table_counts,
+                "source": source,
+                "given": whole,
+                "offered": offered,
+                "closed_above": is_above,
+                "editable": row_editable,
+                "givable": row_editable and not anothers and not whole and givable(namespace),
+                "reason": reason,
+            }
+        )
+    return rows
+
+
+def given_vector_rows(
+    collections: Sequence[str],
+    given: Iterable[str],
+    closed: Iterable[str],
+    closed_above: Iterable[str],
+    *,
+    editable: bool,
+    givable: Callable[[str], bool],
+    above: str | None,
+    closed_by: Mapping[str, str] | None = None,
+) -> list[dict[str, Any]]:
+    """The Vectors rows of a workspace's own page, A to Z: each collection placed in no
+    workspace that the caller lists (and any given or closed one it lost), whether it is
+    given (``given``) and used (``offered``: given, closed neither here nor above), and what
+    the caller may do: give it (``givable``: who holds it, the platform admin), take it back
+    (``editable``). ``closed_by``: the policy that closes a collection above, when not
+    ``above``."""
+    gifts, here, ceiling, known = set(given), set(closed), set(closed_above), set(collections)
+    who_above = above or "the organization"
+    by = closed_by or {}
+    rows: list[dict[str, Any]] = []
+    for name in sorted(known | gifts | here | ceiling):
+        is_above = name in ceiling
+        reason = None
+        if is_above:
+            reason = f"Not offered by {by.get(name.lower(), who_above)}: open it there first."
+        elif not editable:
+            reason = "Only who may change this access policy changes it."
+        row_editable = editable and not is_above
+        rows.append(
+            {
+                "collection": name,
+                "available": name in known,
+                "given": name in gifts,
+                "offered": name in gifts and name not in here and not is_above,
+                "closed_above": is_above,
+                "editable": row_editable,
+                "givable": row_editable and name not in gifts and givable(name),
+                "reason": reason,
+            }
+        )
+    return rows
+
+
 def vector_rows(
     collections: Sequence[str],
     closed: Iterable[str],
@@ -655,6 +869,12 @@ def vector_rows(
     return rows
 
 
+def _document_bytes(document: Any) -> int:
+    """The size of a policy document as IAM measures it (``MAX_DOCUMENT_BYTES``)."""
+    data = document.to_dict() if hasattr(document, "to_dict") else document
+    return len(json.dumps(data, separators=(",", ":"), default=str).encode())
+
+
 def _refs_naming(entry: Mapping[str, Any] | None, ref: str, refs: Iterable[str]) -> set[str]:
     """The ``refs`` that name ``ref`` (a catalog id): itself, or any alias of its file."""
     return {
@@ -680,8 +900,9 @@ def ontology_rows(
     every file), whether the caller may assign it, and why they may not change it. A file
     the offer names stays removable; one it does not is given only by whoever may assign
     it, never one a policy above closes (``bounds``: ``closed_above``, #1913). A ref no
-    file answers to is a row of its own (``available`` false), to remove."""
-    refs = set(refs)
+    file answers to is a row of its own (``available`` false), to remove; ``*``
+    (``EVERY_ONTOLOGY``, said by ``every``) is none."""
+    refs = set(refs) - {EVERY_ONTOLOGY}
     named: set[str] = set()
     rows: list[dict[str, Any]] = []
 
@@ -697,7 +918,9 @@ def ontology_rows(
     for entry in entries:
         hits = _refs_naming(entry, entry["id"], refs)
         named |= hits
-        on, may_give = every or bool(hits), entry["id"] in assignable
+        # Every file is every file of the catalog: a created ontology is given by its IRI.
+        on = (every and not is_created_ontology(entry)) or bool(hits)
+        may_give = entry["id"] in assignable
         closed_by = above_bounds.ontology_closed_by(
             bounds, lambda above, e=entry: bool(_refs_naming(e, e["id"], above))
         )
@@ -779,6 +1002,94 @@ def _default_org_offer_id() -> str | None:
         return default_org_offer.policy_id(runtime.iam())
 
 
+def _read_as_api(policy_id: str, organization_access: str) -> tuple[Policy | None, bool]:
+    """``policy_id`` as ``api`` reads it (Nexus reading what it is about to write as the
+    caller, who IAM checks then), None when gone, and whether it is under the organization's
+    access ``organization_access`` in IAM (``container_defaults.is_under``)."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam import runtime
+    from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import is_under
+
+    try:
+        with as_service_account("api"):
+            iam = runtime.iam()
+            policy = iam.get_policy(policy_id)
+            return policy, is_under(iam, policy, organization_access)
+    except (IAMNotFoundError, ResourceNotFoundError):
+        return None, False
+
+
+@dataclass(frozen=True)
+class _Heal:
+    """What a write of a workspace's "<W> access" drops first (``_healed``): the
+    workspace's container, the documents of its organization's "<O> access" and the
+    policies above it (nearest first), whether "<W> access" is under it in IAM (``under``:
+    then IAM takes a Deny's part of a wildcard back, and no wildcard is named), what the
+    deployment has (``known``, read only when a wildcard needs naming) and what it removes
+    from the document as read before the write (``removed``, ``refused_part``), for the
+    activity's detail."""
+
+    container: str
+    documents: list[Any]
+    under: bool = False
+    known: Known | None = None
+    removed: dict[str, list[str]] = field(default_factory=dict)
+
+    def detail(self, detail: str) -> str:
+        """``detail``, and what the write drops first (``healed=features:-documents...``)."""
+        if not self.removed:
+            return detail
+        healed = ";".join(
+            f"{section.rstrip('+')}:{'+' if section.endswith('+') else '-'}{','.join(names)}"
+            for section, names in sorted(self.removed.items())
+        )
+        return f"{detail};healed={healed}" if detail else f"healed={healed}"
+
+
+def _healed(policy: Policy, heal: _Heal) -> Any:
+    """``policy`` ("<W> access") without what its organization's access denies (``heal``:
+    the workspace's container and its organization's chain, ``workspace_offer.without_denied``):
+    a workspace written before its organization denied something (or by an older version,
+    issue #2052) is saved again, narrowed. Where "<W> access" is not under its organization's,
+    a wildcard a Deny reaches in part is named item by item, or kept when it cannot be (the
+    write is then refused: ``_require_named``, issue #2055); under it, IAM accepts the
+    wildcard: kept. Its document as it is when nothing is denied."""
+    offer = offer_of(policy.document)
+    met = without_denied(
+        offer, heal.documents, heal.container, heal.known, name_wildcards=not heal.under
+    )
+    if met == offer:
+        return policy.document
+    _log.info(
+        f"{policy.name} ({policy.id}): dropped what its organization denies: "
+        f"{refused_part(offer, met)}"
+    )
+    return with_offer(policy.document, met)
+
+
+def _require_named(before: Any, final: Any, heal: _Heal, policy_name: str) -> None:
+    """Refuse (``WildcardNotNamedError``, 409) to write ``final`` while it keeps a wildcard
+    the document already held (``before``, as healed) that its organization denies in part
+    and that could not be named item by item, where "<W> access" is not under its
+    organization's: IAM refuses it there (the caller's holdings deny part of it and the
+    chain does not take it back), and taking it out whole would take every model or a whole
+    module from the workspace (issue #2055). Under its organization's, IAM accepts it: nothing
+    is refused here. A wildcard the change adds is IAM's to decide, as any addition; a change
+    that takes the wildcard out goes."""
+    if heal.under:
+        return
+    already = partly_denied(offer_of(before), heal.documents, heal.container)
+    if not already:
+        return
+    still = partly_denied(offer_of(final), heal.documents, heal.container)
+    left = {
+        section: kept
+        for section, names in still.items()
+        if (kept := [n for n in names if n in already.get(section, ())])
+    }
+    if left:
+        raise WildcardNotNamedError(policy_name, left, listed=heal.known is not None)
+
+
 @dataclass(frozen=True)
 class _PlatformRecord:
     """The platform's defaults, as a container's: "Platform access", no groups."""
@@ -801,8 +1112,13 @@ class FeatureAccessService:
         ontology_catalog: OntologyCatalog | None = None,
         dataset_catalog: DatasetCatalog | None = None,
         vector_catalog: VectorCatalog | None = None,
+        dataset_owners: DatasetOwners | None = None,
+        shared_datasets: SharedDatasets | None = None,
+        dataset_about: DatasetAbout | None = None,
+        known: Callable[[], Awaitable[Known]] | None = None,
     ) -> None:
         self._gateway = gateway
+        self._known = known
         self._store = store
         self._audit = audit
         self._container_of = container_of
@@ -811,6 +1127,9 @@ class FeatureAccessService:
         self._ontology_catalog = ontology_catalog
         self._dataset_catalog = dataset_catalog
         self._vector_catalog = vector_catalog
+        self._dataset_owners = dataset_owners
+        self._shared_datasets = shared_datasets or (lambda: frozenset())
+        self._dataset_about = dataset_about or (lambda _names: {})
 
     # -- reading --------------------------------------------------------------------
 
@@ -855,9 +1174,26 @@ class FeatureAccessService:
         container, record = await self._where(workspace_id)
         session = self._gateway.bind(user)
         features = self._feature_keys(container)
+        organization = await self._organization_chain(container, workspace_id)
         return await run_in_threadpool(
-            self._snapshot, session, workspace_id, container, record, features, policy_id
+            self._snapshot,
+            session,
+            workspace_id,
+            container,
+            record,
+            features,
+            policy_id,
+            organization,
         )
+
+    async def _organization_chain(self, container: str, workspace_id: str) -> list[Policy]:
+        """A workspace's organization's "<O> access" and the policies above it, nearest
+        first, read from the organization's record; empty for an organization's own page,
+        the platform's or a workspace in no organization."""
+        if workspace_id == PLATFORM or is_org_level(workspace_id):
+            return []
+        ceiling_id = await self._ceiling_id(container, workspace_id)
+        return await run_in_threadpool(self._chain, ceiling_id) if ceiling_id else []
 
     def _target(
         self, container: str, access_id: str | None, policy_id: str | None
@@ -986,11 +1322,15 @@ class FeatureAccessService:
         record: Any,
         features: list[str],
         policy_id: str | None = None,
+        organization: Sequence[Policy] = (),
     ) -> dict[str, Any]:
         access_id = getattr(record, "access_policy_id", None)
         members_id = getattr(record, "members_group_id", None)
         can = self._can(session, container, access_id)
         chain = self._chain(access_id)
+        # What bounds "<W> access": the policies above it, else (one not under its
+        # organization's, issue #2052) its organization's access read from its record.
+        upper = chain[1:] or list(organization)
         access = chain[0] if chain else None
         target = self._target(container, access_id, policy_id)
         on_offer = target is None or access is None or target.id == access.id
@@ -1059,7 +1399,7 @@ class FeatureAccessService:
                         key in platform_ceiling
                         if platform_ceiling is not None
                         else (
-                            (offered(chain[1:], resource, container) if chain[1:] else True)
+                            (offered(upper, resource, container) if upper else True)
                             if on_offer
                             else (offered(chain, resource, container) if chain else True)
                         )
@@ -1111,7 +1451,9 @@ class FeatureAccessService:
             reason = "This workspace has no access policy yet."
         elif by_hand:
             reason = f"{access.name} allows {label} on its policy page: change it there."
-        elif not held:
+        elif not held and (offered_here or not in_section):
+            # Taking back what the organization refuses needs no holding: it only narrows
+            # (issue #2052). Giving it is refused (``_refusal``: not offered).
             reason = f"You do not hold {label} here, so you cannot give it or take it back."
         elif not can["widen"]:
             reason = f"IAM does not let you change {access.name}."
@@ -1140,10 +1482,19 @@ class FeatureAccessService:
     ) -> dict[str, Any]:
         """Apply each change, feature by feature, as the caller, to the policy edited
         (``policy_id``, "<W> access" by default); a refused one is named in ``errors``
-        and the others still apply. Answers the state after."""
+        and the others still apply. Answers the state after. A caller IAM does not let
+        change the policy is refused first (``PermissionDeniedError``, 403), before
+        anything of it is read."""
         container, record = await self._where(workspace_id)
         features = self._feature_keys(container)
         check_changes(changes, features)
+        # Who may not change the policy reads nothing of it here, even by a save that
+        # changes nothing.
+        access_id = getattr(record, "access_policy_id", None)
+        edited = await run_in_threadpool(self._target, container, access_id, policy_id)
+        if edited is None:
+            raise IAMNotFoundError("This workspace has no access policy yet")
+        await self._may_change(user, container, edited)
         before = await self.read(user, workspace_id, policy_id)
         target_id = (before.get("policy") or {}).get("id")
         # The policies above the one written: a feature's agents go in where they allow them.
@@ -1190,6 +1541,16 @@ class FeatureAccessService:
             platform_offer.forget()
         after = await self.read(user, workspace_id, policy_id)
         return {**after, "errors": errors}
+
+    async def _may_change(self, user: Any, container: str, policy: Policy) -> None:
+        """Refuse (``PermissionDeniedError``) a caller IAM does not let change ``policy``
+        (``iam:UpdatePolicy``, asked as the caller), before a save reads anything of it:
+        the refusal names nothing of it. IAM checks the write itself again."""
+        session = self._gateway.bind(user)
+        resource = policy_resource(policy.id, _owner(policy, container))
+        decision = await run_in_threadpool(session.authorize, "iam:UpdatePolicy", resource)
+        if not decision.allowed:
+            raise PermissionDeniedError(message=CHANGE_REFUSED)
 
     def _feature_keys(self, container: str) -> list[str]:
         """The features a page lists: at the platform, every known one but the pinned
@@ -1241,7 +1602,62 @@ class FeatureAccessService:
             lambda document: with_offer(document, change(offer_of(document))),
             access_id=access_id,
             detail=detail,
+            workspace_id=workspace_id,
         )
+
+    async def _organization_above(
+        self, workspace_id: str | None, policy_id: str | None, access_id: str | None
+    ) -> _Heal | None:
+        """For a write of a workspace's "<W> access" (``policy_id`` is ``access_id``), the
+        workspace's container and the documents of its organization's "<O> access" and the
+        policies above that, nearest first: what the write drops first (``_healed``). Read
+        from the organization's record, not the IAM chain of "<W> access", which may not
+        reach it, and whether "<W> access" is under it in IAM. What the deployment has is read
+        when a wildcard of the offer needs naming item by item (not under it). None for any
+        other write, or a workspace in no organization."""
+        if (
+            not workspace_id
+            or not policy_id
+            or policy_id != access_id
+            or workspace_id == PLATFORM
+            or is_org_level(workspace_id)
+        ):
+            return None
+        container = await self._container_of(workspace_id)
+        if container is None:
+            return None
+        chain = await self._organization_chain(container, workspace_id)
+        if not chain:
+            return None
+        documents = [policy.document for policy in chain]
+        current, under = await run_in_threadpool(_read_as_api, policy_id, chain[0].id)
+        if current is None:
+            return _Heal(container, documents)
+        offer = offer_of(current.document)
+        # A wildcard is named only where IAM refuses it as it is (not under the
+        # organization's access), and what the deployment has read only then (#2055).
+        known = (
+            await self._known_items()
+            if not under and partly_denied(offer, documents, container)
+            else None
+        )
+        met = without_denied(offer, documents, container, known, name_wildcards=not under)
+        return _Heal(container, documents, under, known, refused_part(offer, met))
+
+    async def _known_items(self) -> Known | None:
+        """What the deployment has (``container_defaults.deployment_known``, or the one
+        given); None when it cannot be read."""
+        try:
+            if self._known is not None:
+                return await self._known()
+            from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import (
+                deployment_known,
+            )
+
+            return await deployment_known()
+        except Exception:  # noqa: BLE001 - a wildcard not named is kept, the write refused
+            _log.warning("What the deployment has is not known", exc_info=True)
+            return None
 
     async def _set_document(
         self,
@@ -1253,25 +1669,36 @@ class FeatureAccessService:
         *,
         access_id: str | None,
         detail: str = "",
+        workspace_id: str | None = None,
     ) -> None:
         """Rewrite the document of ``policy_id`` (``change(document) -> document``) as the
         caller, audited first: read again here, so a change made meanwhile is kept (and
         the revision checked). The container's access policy (``access_id``) that is no
         allow-list yet is not rewritten (``NotAnAllowListError``, 409): its sections would
-        say what it does not decide."""
+        say what it does not decide. A workspace's "<W> access" (``workspace_id``) first
+        drops what its organization's access denies (``_healed``), then ``change`` applies:
+        a write is never refused for a name the organization denies and the change only
+        keeps, and what the change adds is IAM's to check as ever."""
         if not policy_id:
             raise IAMNotFoundError("This workspace has no access policy yet")
+        above = await self._organization_above(workspace_id, policy_id, access_id)
 
         def write(session: IIAMService) -> None:
             policy = session.get_policy(policy_id)
             if policy.id == access_id and not is_allow_list(policy.document):
                 raise NotAnAllowListError(older_form(policy.name))
+            document = _healed(policy, above) if above is not None else policy.document
+            final = change(document)
+            if above is not None:
+                _require_named(document, final, above, policy.name)
             session.update_policy(
                 policy.id,
                 expected_revision=policy.revision,
-                document=change(policy.document),
+                document=final,
             )
 
+        if above is not None:
+            detail = above.detail(detail)
         await self._change(user, operation, resource_id, write, detail=detail)
         AUTHZ.forget_offers()  # what the workspace's lists show (``filter_scopes``)
 
@@ -1358,8 +1785,11 @@ class FeatureAccessService:
                     bounds=bounds,
                     every=(
                         target is not None
-                        and is_org_level(workspace_id)
-                        and ontologies_offer.has_every_file(target.document)
+                        and (
+                            ontologies_offer.has_every_file(target.document)
+                            if is_org_level(workspace_id)
+                            else EVERY_ONTOLOGY in offer.ontologies
+                        )
                     ),
                 ),
             }
@@ -1524,6 +1954,29 @@ class FeatureAccessService:
         wanted = frozenset(str(r).strip() for r in refs if str(r).strip())
         _container, record = await self._where(workspace_id)
         access_id = getattr(record, "access_policy_id", None)
+        if EVERY_ONTOLOGY in wanted:
+            # IAM bounds every file to what the chain names; said here rather than offered
+            # in name only (#2016).
+            above = await run_in_threadpool(self._above, access_id, None)
+            closed_by = above_bounds.every_ontology_closed_by(above_bounds.bounds_of(above))
+            if closed_by is not None:
+                raise ValueError(
+                    f"{closed_by} offers some ontology files only: this workspace offers "
+                    "every file once it offers every one."
+                )
+        else:
+            # Each file named: said here when they do not fit IAM's policy limit (#2016).
+            policy = await run_in_threadpool(self._gateway.policy, access_id) if access_id else None
+            if policy is not None:
+                document = with_offer(
+                    policy.document, replace(offer_of(policy.document), ontologies=wanted)
+                )
+                if _document_bytes(document) > MAX_DOCUMENT_BYTES:
+                    raise ValueError(
+                        f"Naming these {len(wanted)} ontology files goes beyond IAM's policy "
+                        f"limit ({MAX_DOCUMENT_BYTES // 1024} KB): offer every ontology "
+                        "instead, or fewer files."
+                    )
         await self._set_offer(
             user,
             workspace_id,
@@ -1551,6 +2004,27 @@ class FeatureAccessService:
         record = await self._defaults_of(org_container(org))
         return getattr(record, "access_policy_id", None)
 
+    @staticmethod
+    def _edits_own_access(workspace_id: str, edited_id: str | None, access_id: str | None) -> bool:
+        """Whether a Datasets or Vectors page edits a workspace's own "<W> access", whose
+        given section it writes (#1935). An organization's page, the platform's and another
+        policy of the workspace close only: a given statement is a workspace bound's."""
+        return (
+            not is_container(workspace_id)
+            and workspace_id not in (PLATFORM, DEFAULT_ORGANIZATION)
+            and edited_id is not None
+            and edited_id == access_id
+        )
+
+    async def _dataset_tables(self, workspace_id: str) -> tuple[list[tuple[str, str]], str | None]:
+        if self._dataset_catalog is None:
+            return [], "This deployment lists no dataset."
+        try:
+            return list(await self._dataset_catalog()), None
+        except Exception:  # noqa: BLE001 - said on the page, the offer still read
+            _log.warning(f"Datasets of {workspace_id} not listed", exc_info=True)
+            return [], "The datasets could not be listed."
+
     def _closed_above(
         self, nearest: Sequence[Policy], ceiling: Policy | None, field: str
     ) -> tuple[frozenset[str], dict[str, str]]:
@@ -1575,27 +2049,29 @@ class FeatureAccessService:
     async def read_datasets(
         self, user: Any, workspace_id: str, policy_id: str | None = None
     ) -> dict[str, Any]:
-        """The dataset namespaces of the deployment and whether the workspace (or the
-        organization: ``workspace_id`` its container) uses each: every one unless "<W>
-        access" (or "<O> access" above it) closes it; and whether the caller may change
-        them. ``policy_id``: another policy of the workspace, what it closes for its
-        holders; the namespaces "<W> access" (or the organization) closes are closed above
-        it."""
+        """The dataset namespaces of the deployment and whether the workspace uses each.
+
+        On a workspace's own page ("<W> access"): its own namespaces (always), the shared
+        ones and those its offer gives, less what it or "<O> access" above it closes
+        (``given_dataset_rows``); and what the caller may give (who holds it), take back or
+        close. On an organization's page (``workspace_id`` its container), or another
+        policy of the workspace (``policy_id``), what it closes (``dataset_rows``): a
+        namespace "<W> access" (or the organization) closes is closed above it."""
         container, record = await self._where(workspace_id)
         access_id = getattr(record, "access_policy_id", None)
         edited_id = await self._edited_id(container, record, policy_id)
         ceiling_id = await self._ceiling_id(container, workspace_id)
         session = self._gateway.bind(user)
-        tables: list[tuple[str, str]] = []
-        error: str | None = None
-        if self._dataset_catalog is None:
-            error = "This deployment lists no dataset."
-        else:
+        tables, error = await self._dataset_tables(workspace_id)
+        gives = self._edits_own_access(workspace_id, edited_id, access_id)
+        owners: Mapping[str, Any] = {}
+        if gives and self._dataset_owners is not None:
+            names = sorted({ns for ns, _n in tables})
             try:
-                tables = list(await self._dataset_catalog())
-            except Exception:  # noqa: BLE001 - said on the page, the closures still read
-                _log.warning(f"Datasets of {workspace_id} not listed", exc_info=True)
-                error = "The datasets could not be listed."
+                owners = await self._dataset_owners(names)
+            except Exception:  # noqa: BLE001 - shown without owners, said on the page
+                _log.warning(f"Dataset owners of {workspace_id} not read", exc_info=True)
+                error = error or "Whose each namespace is could not be read."
 
         def snapshot() -> dict[str, Any]:
             access = self._gateway.policy(access_id) if access_id else None
@@ -1619,6 +2095,38 @@ class FeatureAccessService:
                     "iam:UpdatePolicy", policy_resource(edited.id, _owner(edited, container))
                 ).allowed
             )
+            above_name = above.name if above is not None else None
+            if gives:
+                grantable = session.grantable(PLATFORM) if editable else []
+                rows = given_dataset_rows(
+                    tables,
+                    offer.datasets,
+                    offer.datasets_closed,
+                    above_closed,
+                    workspace_id=workspace_id,
+                    shared=self._shared_datasets(),
+                    owners=owners,
+                    editable=editable,
+                    givable=lambda entry: holds_statements(
+                        grantable, given_datasets.statements(given=[entry])
+                    ),
+                    above=above_name,
+                    closed_by=closed_by,
+                )
+            else:
+                rows = dataset_rows(
+                    tables,
+                    offer.datasets_closed,
+                    above_closed,
+                    editable=editable,
+                    above=above_name,
+                    closed_by=closed_by,
+                )
+            said = self._dataset_about([row["namespace"] for row in rows])
+            for row in rows:
+                about = said.get(row["namespace"]) or {}
+                row["label"] = about.get("label")
+                row["description"] = about.get("description")
             return {
                 "workspace_id": workspace_id,
                 "scope": container,
@@ -1626,17 +2134,11 @@ class FeatureAccessService:
                 "policy": _ref(edited) if edited is not None else None,
                 "ceiling": _ref(above) if above is not None else None,
                 "editable": editable,
+                "gives": gives,
                 # False for an access policy in an older form (``is_allow_list``): what it
                 # closes is not changed here (409).
                 "allow_list": _allow_list(edited, access_id),
-                "rows": dataset_rows(
-                    tables,
-                    offer.datasets_closed,
-                    above_closed,
-                    editable=editable,
-                    above=above.name if above is not None else None,
-                    closed_by=closed_by,
-                ),
+                "rows": rows,
                 "error": error,
             }
 
@@ -1649,13 +2151,19 @@ class FeatureAccessService:
         changes: Mapping[str, bool],
         policy_id: str | None = None,
     ) -> dict[str, Any]:
-        """Use (or stop using) dataset namespaces (``{namespace: offered}``), in one write
-        of "<W> access" (or "<O> access") as the caller: closing writes the namespace in
-        ``OfferDatasetsDeny``, reopening takes it out (any spelling). A namespace the
-        organization closes is not reopened here (``ValueError``: 422); IAM's own rules
-        apply to the write. ``policy_id``: another policy of the workspace, within "<W>
-        access" (a namespace it closes is not reopened there either). Answers the datasets
-        after."""
+        """Use (or stop using) dataset namespaces or single datasets (``{entry: offered}``),
+        in one write of "<W> access" (or "<O> access") as the caller.
+
+        On a workspace's own page (#1935): using one the workspace is not given gives it
+        (``GivenDatasets``; IAM's held check: only who holds it, the platform admin) and
+        reopens it where closed; using a shared one reopens it. Stopping takes a given one
+        back (a workspace admin may), and closes a shared one or a dataset of a namespace
+        used whole (``OfferDatasetsDeny``). A workspace's own namespace is always used
+        (``ValueError``: 422). Elsewhere (an organization's page, another policy of the
+        workspace: ``policy_id``) it closes and reopens only. A namespace the organization
+        (or "<W> access", for another policy) closes is not reopened here (``ValueError``:
+        422); IAM's own rules apply to the write: reopening lifts a Deny of the bound, the
+        platform admin's alone. Answers the datasets after."""
         if not changes:
             raise ValueError("Name a dataset namespace to change")
         bad = [ns for ns in changes if not given_datasets.valid_entry(ns)]
@@ -1681,6 +2189,9 @@ class FeatureAccessService:
                     raise ValueError(
                         f"{', '.join(blocked)}: not offered by {above.name}; open it there first."
                     )
+        if self._edits_own_access(workspace_id, edited_id, access_id):
+            await self._give_datasets(user, workspace_id, access_id, changes)
+            return await self.read_datasets(user, workspace_id, policy_id)
 
         def change(offer: Offer) -> Offer:
             closed = set(offer.datasets_closed)
@@ -1724,14 +2235,93 @@ class FeatureAccessService:
         _log.info(f"Datasets of {workspace_id}: {dict(changes)}")
         return await self.read_datasets(user, workspace_id, policy_id)
 
+    async def _give_datasets(
+        self, user: Any, workspace_id: str, access_id: str | None, changes: Mapping[str, bool]
+    ) -> None:
+        """``set_datasets`` on a workspace's own "<W> access": give, take back, close."""
+        shared = self._shared_datasets()
+        namespaces = sorted({given_datasets.split_entry(e)[0] for e in changes})
+        owners = await self._dataset_owners(namespaces) if self._dataset_owners else {}
+        own = sorted(
+            entry
+            for entry in changes
+            if (owner := owners.get(given_datasets.split_entry(entry)[0])) is not None
+            and owner.is_of(workspace_id)
+        )
+        if own:
+            raise ValueError(f"{', '.join(own)}: the workspace's own, always used.")
+        anothers = sorted(
+            entry
+            for entry, on in changes.items()
+            if on and owners.get(given_datasets.split_entry(entry)[0]) is not None
+        )
+        if anothers:
+            raise ValueError(f"{', '.join(anothers)}: another workspace's own, or a person's.")
+
+        def lower(entries: Iterable[str]) -> set[str]:
+            return {e.lower() for e in entries}
+
+        def change(offer: Offer) -> Offer:
+            given, closed = set(offer.datasets), set(offer.datasets_closed)
+            for entry, on in changes.items():
+                namespace, name = given_datasets.split_entry(entry)
+                key = namespace.lower()
+                in_given = {e for e in given if given_datasets.split_entry(e)[0].lower() == key}
+                whole = any(given_datasets.split_entry(e)[1] is None for e in in_given)
+                is_shared = key in shared
+                if name is None:
+                    if on:
+                        # Reopened where closed, then given whole unless shared.
+                        closed = {
+                            e for e in closed if given_datasets.split_entry(e)[0].lower() != key
+                        }
+                        if not is_shared and not whole:
+                            given = (given - in_given) | {namespace}
+                    elif in_given:
+                        # Taken back: a narrowing, any admin of the workspace's. Its
+                        # closures stay (lifting a Deny is the platform admin's).
+                        given -= in_given
+                    elif is_shared:
+                        closed = {e for e in closed if e.lower() != key} | {namespace}
+                    continue
+                if any(e.lower() == key for e in closed):
+                    if on:
+                        raise ValueError(
+                            f"{entry}: its namespace {namespace} is not offered; offer it first."
+                        )
+                    continue  # closed already, with its namespace
+                if on:
+                    closed = {e for e in closed if e.lower() != entry.lower()}
+                    if not is_shared and not whole and entry.lower() not in lower(in_given):
+                        given.add(entry)
+                elif entry.lower() in lower(in_given):
+                    given = {e for e in given if e.lower() != entry.lower()}
+                elif whole or is_shared:
+                    closed.add(entry)
+            return replace(offer, datasets=frozenset(given), datasets_closed=frozenset(closed))
+
+        await self._set_offer(
+            user,
+            workspace_id,
+            access_id,
+            "workspace-offer.datasets",
+            workspace_id,
+            change,
+            access_id=access_id,
+            detail=",".join(f"{'+' if on else '-'}{ns}" for ns, on in sorted(changes.items())),
+        )
+        _log.info(f"Datasets of {workspace_id}: {dict(changes)}")
+
     async def read_vectors(
         self, user: Any, workspace_id: str, policy_id: str | None = None
     ) -> dict[str, Any]:
         """The vector collections the caller lists that belong to no workspace, and whether
-        the workspace (or the organization: ``workspace_id`` its container) uses each: every
-        one unless "<W> access" (or "<O> access" above it) closes it; and whether the caller
-        may change them. A workspace's own collections are not rows: no offer closes them.
-        ``policy_id``: another policy of the workspace, what it closes for its holders."""
+        the workspace uses each. On a workspace's own page ("<W> access"): those its offer
+        gives (``GivenVectors``), less what it or "<O> access" above it closes, and what
+        the caller may give (who holds it, the platform admin) or take back
+        (``given_vector_rows``). On an organization's page (``workspace_id`` its container)
+        or another policy of the workspace (``policy_id``), what it closes. A workspace's
+        own collections are not rows: always its own."""
         container, record = await self._where(workspace_id)
         access_id = getattr(record, "access_policy_id", None)
         edited_id = await self._edited_id(container, record, policy_id)
@@ -1747,6 +2337,8 @@ class FeatureAccessService:
             except Exception:  # noqa: BLE001 - said on the page, the closures still read
                 _log.warning(f"Vector collections of {workspace_id} not listed", exc_info=True)
                 error = "The vector collections could not be listed."
+
+        gives = self._edits_own_access(workspace_id, edited_id, access_id)
 
         def snapshot() -> dict[str, Any]:
             access = self._gateway.policy(access_id) if access_id else None
@@ -1770,6 +2362,30 @@ class FeatureAccessService:
                     "iam:UpdatePolicy", policy_resource(edited.id, _owner(edited, container))
                 ).allowed
             )
+            above_name = above.name if above is not None else None
+            if gives:
+                grantable = session.grantable(PLATFORM) if editable else []
+                rows = given_vector_rows(
+                    collections,
+                    offer.vectors,
+                    offer.vectors_closed,
+                    above_closed,
+                    editable=editable,
+                    givable=lambda name: holds_statements(
+                        grantable, given_vectors.statements(given=[name])
+                    ),
+                    above=above_name,
+                    closed_by=closed_by,
+                )
+            else:
+                rows = vector_rows(
+                    collections,
+                    offer.vectors_closed,
+                    above_closed,
+                    editable=editable,
+                    above=above_name,
+                    closed_by=closed_by,
+                )
             return {
                 "workspace_id": workspace_id,
                 "scope": container,
@@ -1777,17 +2393,11 @@ class FeatureAccessService:
                 "policy": _ref(edited) if edited is not None else None,
                 "ceiling": _ref(above) if above is not None else None,
                 "editable": editable,
+                "gives": gives,
                 # False for an access policy in an older form (``is_allow_list``): what it
                 # closes is not changed here (409).
                 "allow_list": _allow_list(edited, access_id),
-                "rows": vector_rows(
-                    collections,
-                    offer.vectors_closed,
-                    above_closed,
-                    editable=editable,
-                    above=above.name if above is not None else None,
-                    closed_by=closed_by,
-                ),
+                "rows": rows,
                 "error": error,
             }
 
@@ -1801,11 +2411,13 @@ class FeatureAccessService:
         policy_id: str | None = None,
     ) -> dict[str, Any]:
         """Use (or stop using) vector collections (``{collection: offered}``), in one write
-        of "<W> access" (or "<O> access") as the caller: closing writes the collection in
-        ``OfferVectorsDeny``, reopening takes it out. A collection the organization closes is
-        not reopened here (``ValueError``: 422); IAM's own rules apply to the write.
-        ``policy_id``: another policy of the workspace, within "<W> access". Answers the
-        collections after."""
+        of "<W> access" (or "<O> access") as the caller. On a workspace's own page (#1935):
+        using one gives it (``GivenVectors``; IAM's held check: only who holds it, the
+        platform admin) and reopens it where closed; stopping takes it back (a workspace
+        admin may). Elsewhere (an organization's page, another policy: ``policy_id``),
+        closing writes the collection in ``OfferVectorsDeny``, reopening takes it out. A
+        collection the organization closes is not reopened here (``ValueError``: 422); IAM's
+        own rules apply to the write. Answers the collections after."""
         if not changes:
             raise ValueError("Name a vector collection to change")
         bad = [name for name in changes if not given_vectors.valid_name(name)]
@@ -1830,14 +2442,22 @@ class FeatureAccessService:
                         f"{', '.join(blocked)}: not offered by {above.name}; open it there first."
                     )
 
+        gives = self._edits_own_access(workspace_id, edited_id, access_id)
+
         def change(offer: Offer) -> Offer:
-            closed = set(offer.vectors_closed)
+            given, closed = set(offer.vectors), set(offer.vectors_closed)
             for name, on in changes.items():
                 if on:
                     closed.discard(name)
-                else:
+                    if gives:
+                        given.add(name)
+                elif not gives:
                     closed.add(name)
-            return replace(offer, vectors_closed=frozenset(closed))
+                elif name in given:
+                    # Taken back: a narrowing. Its closure stays (lifting a Deny is the
+                    # platform admin's).
+                    given.discard(name)
+            return replace(offer, vectors=frozenset(given), vectors_closed=frozenset(closed))
 
         await self._set_offer(
             user,
@@ -1882,13 +2502,17 @@ class FeatureAccessService:
         every: bool = False,
     ) -> dict[str, Any] | None:
         """The Ontologies part: the offer's refs, whether it allows every file (an
-        organization's), and a row per file (``ontology_rows``)."""
+        organization's ``EVERY_FILE``, a workspace's ``EVERY_ONTOLOGY``), the nearest policy
+        above naming some files only (``every_closed_by``: no every file below it), and a
+        row per file (``ontology_rows``)."""
         if listing is None:
             return None
+        every_closed_by = above_bounds.every_ontology_closed_by(bounds)
         if isinstance(listing, str):
             return {
                 "offered": sorted(offer.ontologies),
                 "every": every,
+                "every_closed_by": every_closed_by,
                 "rows": [],
                 "error": listing,
             }
@@ -1902,7 +2526,13 @@ class FeatureAccessService:
             bounds=bounds,
             every=every,
         )
-        return {"offered": sorted(offer.ontologies), "every": every, "rows": rows, "error": None}
+        return {
+            "offered": sorted(offer.ontologies),
+            "every": every,
+            "every_closed_by": every_closed_by,
+            "rows": rows,
+            "error": None,
+        }
 
     async def save_ontologies(
         self, user: Any, workspace_id: str, changes: Mapping[str, bool]
@@ -1912,32 +2542,75 @@ class FeatureAccessService:
         Adding a file needs the right to assign it there (``AssignOntology``,
         ``PermissionDeniedError``: 403); a ref of no file of the deployment is refused
         (``ValueError``: 422); taking one back removes every ref naming its file. IAM's
-        own rules apply to the write. Answers the offer after."""
+        own rules apply to the write. Answers the offer after.
+
+        ``*`` (``EVERY_ONTOLOGY``) switches every file, the ones added later too, as one ref
+        (#2016): on, for whoever may assign each file; off, or one file taken back from every
+        file, names the files the workspace reads (the others, then). IAM refuses every file
+        below an organization naming some only (422)."""
         if not changes:
             raise ValueError("Name an ontology to change")
         if is_org_level(workspace_id):
             return await self._save_org_ontologies(user, workspace_id, changes)
-        _container, record = await self._where(workspace_id)
+        container, record = await self._where(workspace_id)
         access_id = getattr(record, "access_policy_id", None)
+        policy = await run_in_threadpool(self._gateway.policy, access_id) if access_id else None
+        if policy is None:
+            raise IAMNotFoundError("This workspace has no access policy yet")
+        # Who may not change "<W> access" reads nothing of it here (a save that changes
+        # nothing still answers the offer).
+        await self._may_change(user, container, policy)
         listing = (
             await self._ontology_catalog(user, workspace_id) if self._ontology_catalog else None
         )
         if listing is None:
             raise ValueError("This deployment lists no ontology file")
         entries, assignable = listing
-        policy = await run_in_threadpool(self._gateway.policy, access_id) if access_id else None
-        if policy is None:
-            raise IAMNotFoundError("This workspace has no access policy yet")
-        refs = set(offer_of(policy.document).ontologies)
+        offered = set(offer_of(policy.document).ontologies)
+        every = EVERY_ONTOLOGY in offered
         by_id = {entry["id"]: entry for entry in entries}
+        catalog = [entry for entry in entries if not is_created_ontology(entry)]
+        # What every file does not cover, kept beside it: a created ontology's IRI (#1718),
+        # a ref no file answers to.
+        beside = {
+            ref
+            for ref in offered - {EVERY_ONTOLOGY}
+            if not any(_refs_naming(entry, entry["id"], {ref}) for entry in catalog)
+        }
+        files = dict(changes)
+        switch = files.pop(EVERY_ONTOLOGY, None)
+        wanted_every = switch
+        if wanted_every is None:
+            # Every file stays unless a file of the catalog is taken back from it.
+            wanted_every = every and not any(
+                not on and ref in by_id and not is_created_ontology(by_id[ref])
+                for ref, on in files.items()
+            )
+        if wanted_every and not every:
+            beyond = sorted(e["id"] for e in catalog if e["id"] not in assignable)
+            if beyond:
+                raise PermissionDeniedError(
+                    message="You may not offer every ontology file to this workspace: "
+                    f"{ASSIGNS_ONTOLOGY}."
+                )
+        if wanted_every or (every and switch is False):
+            # Every file switched off names no file of the catalog: naming each may not fit
+            # the policy (IAM's 32 KB). The workspace switches on the ones it uses.
+            refs = beside
+        elif every:
+            # A file taken back from every file names the others (``set_ontologies`` says
+            # when they do not fit).
+            refs = {entry["id"] for entry in catalog} | beside
+        else:
+            refs = offered
         wanted = set(refs)
         refused: list[str] = []
-        for ref, on in sorted(changes.items()):
+        for ref, on in sorted(files.items()):
             entry = by_id.get(ref)
             naming = _refs_naming(entry, ref, refs)
             if not on:
                 wanted -= naming
-            elif naming:
+            elif naming or (wanted_every and entry is not None and not is_created_ontology(entry)):
                 continue
             elif entry is None:
                 raise ValueError(
@@ -1946,13 +2619,16 @@ class FeatureAccessService:
             elif ref not in assignable:
                 refused.append(ref)
             else:
-                wanted.add(ref)
+                # A created ontology by its IRI, as its workspace gave it (#1718).
+                wanted.add(entry["path"] if is_created_ontology(entry) else ref)
         if refused:
             raise PermissionDeniedError(
                 message=f"You may not assign {', '.join(refused)} to this workspace: "
                 f"{ASSIGNS_ONTOLOGY}."
             )
-        if wanted != refs:
+        if wanted_every:
+            wanted.add(EVERY_ONTOLOGY)
+        if wanted != offered:
             await self.set_ontologies(user, workspace_id, sorted(wanted))
         return await self.read_offer(user, workspace_id)
 
@@ -1967,6 +2643,12 @@ class FeatureAccessService:
         the caller does not hold (403)."""
         container, record = await self._where(workspace_id)
         access_id = getattr(record, "access_policy_id", None)
+        policy = await run_in_threadpool(self._gateway.policy, access_id) if access_id else None
+        if policy is None:
+            raise IAMNotFoundError("This organization has no access policy yet")
+        # Who may not change the policy changes nothing, nor reads it here (a save that
+        # changes nothing still answers the offer), nor learns which files it lists.
+        await self._may_change(user, container, policy)
         listing = await self._ontology_listing(user, workspace_id)
         if listing is None:
             raise ValueError("This deployment lists no ontology file")
@@ -1974,34 +2656,32 @@ class FeatureAccessService:
             raise ValueError(listing)
         entries, _assignable = listing
         by_id = {entry["id"]: entry for entry in entries}
+        # ``*``, as a workspace's page names every file (#2016): every file, or each named.
+        changes = dict(changes)
+        every_change = changes.pop(EVERY_ONTOLOGY, None)
         unknown = sorted(ref for ref, on in changes.items() if on and ref not in by_id)
         if unknown:
             raise ValueError(
                 f"{', '.join(unknown)} is not an ontology file of this deployment: "
                 "select one from the catalog."
             )
-        policy = await run_in_threadpool(self._gateway.policy, access_id) if access_id else None
-        if policy is None:
-            raise IAMNotFoundError("This organization has no access policy yet")
-        # Who may not change the policy changes nothing, nor reads it here (a save that
-        # changes nothing still answers the offer).
-        session = self._gateway.bind(user)
-        if not session.authorize(
-            "iam:UpdatePolicy", policy_resource(policy.id, _owner(policy, container))
-        ).allowed:
-            raise PermissionDeniedError(message=f"IAM does not let you change {policy.name}.")
         every = ontologies_offer.has_every_file(policy.document)
         refs = set(offer_of(policy.document).ontologies)
         named = {e["id"] for e in entries if every or _refs_naming(e, e["id"], refs)}
         # A ref no file answers to stays until taken back.
         stale = {r for r in refs if not any(_refs_naming(e, e["id"], {r}) for e in entries)}
+        if every_change is not None:
+            named |= set(by_id)
+            stale = set() if every_change else stale
         for ref, on in changes.items():
             if on:
                 named.add(ref)
             else:
                 named.discard(ref)
                 stale.discard(ref)
-        wanted_every = bool(entries) and named >= set(by_id) and not stale
+        wanted_every = (
+            every_change is not False and bool(entries) and named >= set(by_id) and not stale
+        )
         wanted = frozenset() if wanted_every else frozenset(named | stale)
         if wanted_every != every or wanted != refs:
 
@@ -2068,6 +2748,233 @@ class FeatureAccessService:
         _log.info(f"Graphs of {workspace_id}: {detail}")
         policy = await run_in_threadpool(self._gateway.policy, access_id)
         return offer_of(policy.document)
+
+    async def give_graph(
+        self, user: Any, workspace_id: str, name: str, *, write: bool = False
+    ) -> Offer:
+        """Give one graph (``name``: as IAM placed it, ``given_graphs.name_in``) to the
+        workspace to read, and to write with ``write``, in one write of "<W> access" as
+        the caller (``GivenGraphs``, ``GivenGraphsWrite``). IAM refuses a graph the
+        caller does not hold so (``PermissionDeniedError``, 403) and nothing changes.
+        Answers the offer after."""
+        _container, record = await self._where(workspace_id)
+        access_id = getattr(record, "access_policy_id", None)
+
+        def apply(offer: Offer) -> Offer:
+            return replace(
+                offer,
+                graphs_read=offer.graphs_read | {name},
+                graphs_write=offer.graphs_write | {name} if write else offer.graphs_write,
+            )
+
+        mode = "write" if write else "read"
+        await self._set_offer(
+            user,
+            workspace_id,
+            access_id,
+            "workspace-offer.graphs",
+            workspace_id,
+            apply,
+            access_id=access_id,
+            detail=f"give={name},{mode}",
+        )
+        policy = await run_in_threadpool(self._gateway.policy, access_id)
+        return offer_of(policy.document)
+
+    async def take_graph(self, user: Any, workspace_id: str, name: str) -> None:
+        """Take back what ``give_graph`` gave: taking away needs no hold."""
+        _container, record = await self._where(workspace_id)
+        access_id = getattr(record, "access_policy_id", None)
+
+        def apply(offer: Offer) -> Offer:
+            return replace(
+                offer,
+                graphs_read=offer.graphs_read - {name},
+                graphs_write=offer.graphs_write - {name},
+            )
+
+        await self._set_offer(
+            user,
+            workspace_id,
+            access_id,
+            "workspace-offer.graphs",
+            workspace_id,
+            apply,
+            access_id=access_id,
+            detail=f"take={name}",
+        )
+
+    async def share_graph_with_organization(
+        self, user: Any, org_id: str, name: str, *, shared: bool = True
+    ) -> list[str]:
+        """Share one graph (``name``, as IAM placed it) with every workspace of the
+        organization, to read, or stop sharing it (``shared=False``): ``GivenGraphsOrg``
+        of the access policy of each (the sub-policies of "<O> access" a workspace owns),
+        written as the caller (ADR ``20261202_graph_shared_with_organization``). IAM
+        refuses a graph the caller does not hold (``PermissionDeniedError``): an
+        organization admin holds its workspaces' graphs. A workspace made later starts
+        with it (``container_defaults.organization_graphs``). Answers the containers of
+        the workspaces written."""
+        record = await self._defaults_of(org_container(org_id))
+        parent = getattr(record, "access_policy_id", None)
+        if not parent:
+            raise IAMNotFoundError("This organization has no access policy yet")
+
+        def workspaces() -> list[str]:
+            # Which workspaces the organization has is Nexus's to read ("<O> access" is
+            # the platform's); each write is the caller's.
+            with as_service_account("api"):
+                return [
+                    str(p.id)
+                    for p in iam_runtime.iam().list_sub_policies(parent)
+                    if is_workspace_container(str(getattr(p, "owner_scope", "")))
+                ]
+
+        policy_ids = await run_in_threadpool(workspaces)
+
+        def write(session: IIAMService) -> list[str]:
+            written: list[str] = []
+            for policy_id in policy_ids:
+                policy = session.get_policy(policy_id)
+                owner = str(policy.owner_scope)
+                offer = offer_of(policy.document)
+                names = offer.graphs_org | {name} if shared else offer.graphs_org - {name}
+                if names == offer.graphs_org:
+                    continue
+                session.update_policy(
+                    policy.id,
+                    expected_revision=policy.revision,
+                    document=with_offer(policy.document, replace(offer, graphs_org=names)),
+                )
+                written.append(owner)
+            return written
+
+        verb = "share" if shared else "unshare"
+        written = await self._change(
+            user, "organization-offer.graphs", org_id, write, detail=f"{verb}={name}"
+        )
+        AUTHZ.forget_offers()
+        _log.info(f"Graph {name} {verb}d with organization {org_id}: {written}")
+        return list(written or [])
+
+    # -- a created ontology, given at creation ----------------------------------------
+    #
+    # A created ontology's ref (its IRI) is held by nobody until an offer names it, so
+    # IAM's "grant only what you hold" cannot decide it: an admin of a workspace does not
+    # hold its own ontology files either (``AssignOntology`` is the organization's).
+    # Nexus decides each target first (the create route: ``CreateOntologyEntity`` in the
+    # creating workspace, ``workspaces/access_targets`` for the others), then writes the
+    # offers as ``api``, audited as the caller's (ADR
+    # ``20261202_ontology_created_as_named_graph``).
+
+    async def _change_as_nexus(
+        self,
+        user: Any,
+        operation: str,
+        resource_id: str,
+        call: Callable[[Any], Any],
+        *,
+        detail: str = "",
+    ) -> Any:
+        """An offer change Nexus decided, written as ``api``, audited as the caller's."""
+
+        def run() -> Any:
+            with as_service_account("api"):
+                return call(iam_runtime.iam())
+
+        action = AdminAction(_actor_id(user), AUDIT_SERVICE, operation, resource_id, detail)
+        result = await run_audited(self._audit, action, lambda: run_in_threadpool(run))
+        AUTHZ.forget_offers()
+        return result
+
+    async def _access_policy_id(self, workspace_id: str) -> str:
+        _container, record = await self._where(workspace_id)
+        access_id = getattr(record, "access_policy_id", None)
+        if not access_id:
+            raise IAMNotFoundError("This workspace has no access policy yet")
+        return str(access_id)
+
+    async def give_ontology(self, user: Any, workspace_id: str, ref: str) -> None:
+        """Offer the created ontology ``ref`` in the workspace (``OfferOntologies``), to
+        read within each person's level. Nexus decided it already (see above)."""
+        access_id = await self._access_policy_id(workspace_id)
+
+        def write(iam: Any) -> None:
+            policy = iam.get_policy(access_id)
+            offer = offer_of(policy.document)
+            if ref in offer.ontologies:
+                return
+            iam.update_policy(
+                policy.id,
+                expected_revision=policy.revision,
+                document=with_offer(
+                    policy.document, replace(offer, ontologies=offer.ontologies | {ref})
+                ),
+            )
+
+        await self._change_as_nexus(
+            user, "workspace-offer.ontologies", workspace_id, write, detail=f"give={ref}"
+        )
+
+    async def take_ontology(self, user: Any, workspace_id: str, ref: str) -> None:
+        """Take back what ``give_ontology`` gave."""
+        access_id = await self._access_policy_id(workspace_id)
+
+        def write(iam: Any) -> None:
+            policy = iam.get_policy(access_id)
+            offer = offer_of(policy.document)
+            if ref not in offer.ontologies:
+                return
+            iam.update_policy(
+                policy.id,
+                expected_revision=policy.revision,
+                document=with_offer(
+                    policy.document, replace(offer, ontologies=offer.ontologies - {ref})
+                ),
+            )
+
+        await self._change_as_nexus(
+            user, "workspace-offer.ontologies", workspace_id, write, detail=f"take={ref}"
+        )
+
+    async def share_ontology_with_organization(
+        self, user: Any, org_id: str, ref: str, *, shared: bool = True
+    ) -> list[str]:
+        """Share the created ontology ``ref`` with every workspace of the organization, to
+        read, or stop sharing it (``shared=False``): ``OfferOntologiesOrg`` of each of
+        their access policies. A workspace made later starts with it
+        (``container_defaults.organization_ontologies``). Answers the containers of the
+        workspaces written."""
+        record = await self._defaults_of(org_container(org_id))
+        parent = getattr(record, "access_policy_id", None)
+        if not parent:
+            raise IAMNotFoundError("This organization has no access policy yet")
+
+        def write(iam: Any) -> list[str]:
+            written: list[str] = []
+            for sub in iam.list_sub_policies(parent):
+                owner = str(getattr(sub, "owner_scope", ""))
+                if not is_workspace_container(owner):
+                    continue
+                policy = iam.get_policy(str(sub.id))
+                offer = offer_of(policy.document)
+                refs = offer.ontologies_org | {ref} if shared else offer.ontologies_org - {ref}
+                if refs == offer.ontologies_org:
+                    continue
+                iam.update_policy(
+                    policy.id,
+                    expected_revision=policy.revision,
+                    document=with_offer(policy.document, replace(offer, ontologies_org=refs)),
+                )
+                written.append(owner)
+            return written
+
+        verb = "share" if shared else "unshare"
+        written = await self._change_as_nexus(
+            user, "organization-offer.ontologies", org_id, write, detail=f"{verb}={ref}"
+        )
+        _log.info(f"Ontology {ref} {verb}d with organization {org_id}: {written}")
+        return list(written or [])
 
     async def set_maps(
         self,
@@ -2203,18 +3110,26 @@ class FeatureAccessService:
         mode: access_levels.Mode = "cap" if target.id == access_id else "grant"
         access_levels.check_changes(changes, mode)
 
+        above = await self._organization_above(workspace_id, target.id, access_id)
+
         def write(session: IIAMService) -> None:
             policy = session.get_policy(target.id)
             if policy.id == access_id and not is_allow_list(policy.document):
                 raise NotAnAllowListError(older_form(policy.name))
-            levels = {**access_levels.levels_of(policy.document, mode), **changes}
+            document = _healed(policy, above) if above is not None else policy.document
+            levels = {**access_levels.levels_of(document, mode), **changes}
+            final = access_levels.with_levels(document, mode, levels)
+            if above is not None:
+                _require_named(document, final, above, policy.name)
             session.update_policy(
                 policy.id,
                 expected_revision=policy.revision,
-                document=access_levels.with_levels(policy.document, mode, levels),
+                document=final,
             )
 
         detail = ",".join(f"{key}={level}" for key, level in sorted(changes.items()))
+        if above is not None:
+            detail = above.detail(detail)
         await self._change(user, f"access-levels.{mode}", target.id, write, detail=detail)
         AUTHZ.forget_offers()
         return await self.read_levels(user, workspace_id, kind, policy_id)

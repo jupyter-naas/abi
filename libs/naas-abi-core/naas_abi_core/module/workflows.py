@@ -340,6 +340,7 @@ if WORKFLOWS_AVAILABLE:
         input_schema: dict[str, Any] | str | None = None,
         output_schema: dict[str, Any] | str | None = None,
         skip_if_running: bool = False,
+        auto_pause: bool = True,
     ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
         """Declare and bind a workflow on a module method ``(self, ctx, inp) -> Out``.
 
@@ -358,6 +359,7 @@ if WORKFLOWS_AVAILABLE:
             input_schema=input_schema,
             output_schema=output_schema,
             skip_if_running=skip_if_running,
+            auto_pause=auto_pause,
         )
 
         def decorate(method: Callable[..., Any]) -> Callable[..., Any]:
@@ -374,6 +376,7 @@ if WORKFLOWS_AVAILABLE:
                 input_schema=input_schema,
                 output_schema=output_schema,
                 skip_if_running=skip_if_running,
+                auto_pause=auto_pause,
             )
             method.__abi_job__ = descriptor  # type: ignore[attr-defined]
             # Not __abi_workflow__: the SDK mixin would wrap it as an async handler.

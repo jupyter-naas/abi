@@ -33,6 +33,7 @@ __all__ = [
     "CAPABILITY",
     "LEVELS",
     "MEMBERSHIP",
+    "NOT_ADMIN_LEVELS",
     "AccessGateway",
     "Actor",
     "AddedUser",
@@ -66,8 +67,10 @@ __all__ = [
 ]
 
 # A person's level (#1583): one choice, everywhere they work.
-Level = Literal["viewer", "member"]
-LEVELS: tuple[Level, ...] = ("member", "viewer")
+Level = Literal["viewer", "member", "external_viewer"]
+LEVELS: tuple[Level, ...] = ("member", "viewer", "external_viewer")
+# The levels that administer nothing: a workspace admin is a Member.
+NOT_ADMIN_LEVELS: tuple[Level, ...] = ("viewer", "external_viewer")
 # What an organization admin may set about a person in their organization.
 PROFILE_FIELDS = ("organization", "job_title", "bio", "service_line", "country", "interest")
 # A search needs this many characters, and returns at most ``MAX_SEARCH`` people.
@@ -273,9 +276,16 @@ class PeopleStorePort(ABC):
 
     @abstractmethod
     async def write_profile(
-        self, organization_id: str, user_id: str, profile: Mapping[str, str]
+        self,
+        organization_id: str,
+        user_id: str,
+        profile: Mapping[str, str],
+        *,
+        role: str | None = None,
     ) -> None:
-        """The member profile an organization admin set (``PROFILE_FIELDS``)."""
+        """The member profile an organization admin set (``PROFILE_FIELDS``). ``role``:
+        the organization role the grant gives them, kept on the profile row its first
+        write makes (None: workspace access only)."""
 
     @abstractmethod
     async def record_provisioned(

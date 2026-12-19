@@ -32,7 +32,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -327,7 +327,10 @@ async def sign_in(
 ) -> Session:
     """The browser's sign-in, without a browser: Nexus's OIDC login, the built-in
     provider's code page (the code read from ``codes``), the callback that sets the
-    session cookie. Stops at the first redirect that leaves the API's origin."""
+    session cookie. Redirects are followed through Nexus's API (``/api/`` on ``base``)
+    and its provider (``/idp/``, on any origin: locally Nexus is served on the web
+    host, its provider stays on the API host); the first one elsewhere (the web
+    app) ends the sign-in."""
     origin = urlsplit(base)
     since = time.time()
     response = await client.get(
@@ -344,7 +347,9 @@ async def sign_in(
                 str(response.request.url), response.headers.get("location", "")
             )
             parts = urlsplit(target)
-            if (parts.scheme, parts.netloc) != (origin.scheme, origin.netloc):
+            same = (parts.scheme, parts.netloc) == (origin.scheme, origin.netloc)
+            provider = parts.path.startswith("/idp/")
+            if not (provider or (same and parts.path.startswith("/api/"))):
                 if "sso_error=" in parts.query:
                     raise SignInError(
                         f"{address}: Nexus refused the sign-in ({parts.query})"
@@ -469,6 +474,9 @@ class Call:
     json: Any = None  # the body of a read-only POST (templated as the path)
     read_only: bool = False  # a POST that only reads (search, a SPARQL query)
     note: str | None = None
+    feature: str | None = (
+        None  # made only when the user has this feature (Search's scopes)
+    )
 
 
 @dataclass
@@ -750,30 +758,83 @@ async def run_calls(
     return ids
 
 
-async def resolve_workspace(ctx: RunContext, client: httpx.AsyncClient) -> str | None:
-    if ctx.workspace:
-        return ctx.workspace
-    payload = await timed(ctx, client, "workspaces.list", "/api/workspaces")
+def _workspaces(payload: Any) -> list[dict[str, Any]]:
     items = payload.get("items", payload) if isinstance(payload, dict) else payload
-    if isinstance(items, list) and items and isinstance(items[0], dict):
-        return str(items[0].get("id"))
-    return None
+    return [i for i in items if isinstance(i, dict)] if isinstance(items, list) else []
+
+
+def feature_flags(payload: Any, workspace: str | None) -> dict[str, bool]:
+    """The features ``workspace``'s sidebar shows the user, from ``/api/workspaces``
+    (its ``feature_flags``: the workspace's offer and the user's level together)."""
+    for item in _workspaces(payload):
+        if str(item.get("id")) == workspace:
+            flags = item.get("feature_flags")
+            if isinstance(flags, dict):
+                return {str(k): bool(v) for k, v in flags.items()}
+    return {}
+
+
+def offered(features: list[Feature], flags: dict[str, bool]) -> list[Feature]:
+    """The scenario's features the user is offered, as a browser only opens what its
+    sidebar shows: one its flags turn off is never visited, one without a flag
+    (Home) always is. Every feature when none would be left. A call naming another
+    feature (a Search scope) is left out when the flags turn that one off."""
+    kept = [f for f in features if flags.get(f.name, True)] or features
+
+    def calls(items: list[Call]) -> list[Call]:
+        return [c for c in items if c.feature is None or flags.get(c.feature, True)]
+
+    return [
+        replace(
+            f,
+            list=calls(f.list),
+            detail=calls(f.detail),
+            search=calls(f.search),
+            then=calls(f.then),
+        )
+        for f in kept
+    ]
+
+
+async def resolve_workspace(ctx: RunContext, client: httpx.AsyncClient) -> str | None:
+    workspace, _ = await workspace_and_flags(ctx, client)
+    return workspace
+
+
+async def workspace_and_flags(
+    ctx: RunContext, client: httpx.AsyncClient
+) -> tuple[str | None, dict[str, bool] | None]:
+    """The workspace to navigate (``NEXUS_PERF_WORKSPACE``, else the user's first) and
+    its ``feature_flags``; None when not read here (the boot's list gives them)."""
+    if ctx.workspace:
+        return ctx.workspace, None
+    payload = await timed(ctx, client, "workspaces.list", "/api/workspaces")
+    items = _workspaces(payload)
+    workspace = str(items[0].get("id")) if items else None
+    return workspace, feature_flags(payload, workspace)
 
 
 async def virtual_user(
     ctx: RunContext, client: httpx.AsyncClient, rng: random.Random
 ) -> None:
     scenario = ctx.scenario
-    workspace = await resolve_workspace(ctx, client) if scenario.auth else ctx.workspace
+    flags: dict[str, bool] | None = None
+    if scenario.auth:
+        workspace, flags = await workspace_and_flags(ctx, client)
+    else:
+        workspace = ctx.workspace
     values = {"ws": workspace or ""}
     for call in scenario.boot:  # one after the other, as the app starts
         payload = await timed(ctx, client, call.name, fill(call.path, values))
         if isinstance(payload, dict) and payload.get("csrf_token"):
             # A cookie session's POSTs carry it (the read-only ones too).
             client.headers["X-CSRF-Token"] = str(payload["csrf_token"])
-    weights = [f.weight for f in scenario.features]
+        if flags is None and call.name == "workspaces.list":
+            flags = feature_flags(payload, workspace)
+    features = offered(scenario.features, flags or {})
+    weights = [f.weight for f in features]
     while not ctx.stop.is_set():
-        feature = rng.choices(scenario.features, weights)[0]
+        feature = rng.choices(features, weights)[0]
         ids = await run_calls(ctx, client, scenario.every_page + feature.list, values)
         if feature.then and ids:
             await run_calls(

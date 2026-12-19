@@ -40,7 +40,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any, TypeVar
 
 from fastapi import HTTPException
@@ -48,6 +48,7 @@ from naas_abi.apps.nexus.apps.api.app.services.coordination.runtime import INVAL
 from naas_abi.apps.nexus.apps.api.app.services.iam import runtime
 from naas_abi.apps.nexus.apps.api.app.services.iam.catalog import (
     FEATURE_OF,
+    NEXUS_CATALOG,
     TYPE_OF,
     TYPES_BY_NAME,
 )
@@ -68,8 +69,11 @@ from naas_abi_core.engine.call_context import (
     service_account,
     use_call_context,
 )
-from naas_abi_core.services.iam import module_scopes
+from naas_abi_core.services.iam import action_log, module_scopes
 from starlette.concurrency import run_in_threadpool
+
+# The levels of Nexus's actions, which IAM's action log reads (#1865).
+action_log.know(NEXUS_CATALOG)
 
 
 def upgrading() -> bool:
@@ -137,11 +141,18 @@ class ModuleScope:
 
 @dataclass(frozen=True)
 class Decision:
-    """IAM's decision, with ``feature_disabled`` for a flag that is off."""
+    """IAM's decision, with ``feature_disabled`` for a flag that is off.
+
+    ``action`` and ``resource``: what was decided (the qualified action, the
+    resource's name when it has one); ``statement``: IAM's deciding statement.
+    What the action log records (#1865); not part of the decision's equality."""
 
     allowed: bool
     visible: bool
     reason: str
+    action: str | None = field(default=None, compare=False)
+    resource: str | None = field(default=None, compare=False)
+    statement: Any = field(default=None, compare=False)
 
 
 class Authz:
@@ -364,7 +375,14 @@ class Authz:
         def run() -> Decision:
             with use_call_context(ctx):
                 found = runtime.iam().authorize(action, resource)
-            return Decision(found.allowed, found.visible, found.reason)
+            return Decision(
+                found.allowed,
+                found.visible,
+                found.reason,
+                action=action,
+                resource=resource,
+                statement=getattr(found, "statement", None),
+            )
 
         return await run_in_threadpool(run)
 
@@ -380,12 +398,13 @@ class Authz:
     ) -> Decision:
         """The decision for ``action`` on its resource; the feature's first."""
         ctx = self.context(user)
+        qualified = f"{SERVICE}:{action}"
         flag = self._feature_of(action, id, feature)
         if flag is not None and not feature_exists(flag):
-            return Decision(False, False, "feature_disabled")
+            return Decision(False, False, "feature_disabled", action=qualified)
         resource = await self.name(action, workspace=workspace, org=org, id=id)
         if resource is None:
-            return Decision(False, False, "implicit_deny")
+            return Decision(False, False, "implicit_deny", action=qualified)
         if action == "UseFeature":
             return await self._decide(ctx, "nexus:UseFeature", resource)
         if flag is not None and workspace is not None:
@@ -393,8 +412,15 @@ class Authz:
             assert feature_resource is not None
             used = await self._decide(ctx, "nexus:UseFeature", feature_resource)
             if not used.allowed:
-                return Decision(False, False, "feature_disabled")
-        return await self._decide(ctx, f"nexus:{action}", resource)
+                return Decision(
+                    False,
+                    False,
+                    "feature_disabled",
+                    action=qualified,
+                    resource=resource,
+                    statement=used.statement,
+                )
+        return await self._decide(ctx, qualified, resource)
 
     async def allowed_in_any(
         self,
@@ -480,15 +506,39 @@ class Authz:
         feature: str | None = None,
         denied: str | None = None,
     ) -> None:
-        """Raise ``AuthzDenied`` unless the user may perform ``action``."""
+        """Raise ``AuthzDenied`` unless the user may perform ``action``.
+
+        An enforcement (``allowed`` and ``decide`` are probes): IAM's action log
+        notes what it allows and records what it refuses (#1865)."""
         decision = await self.decide(
             action, user=user, workspace=workspace, org=org, id=id, feature=feature
         )
+        self._log(decision, f"{SERVICE}:{action}", user)
         if decision.allowed:
             return
         raise await self._refusal(
             action, decision, user=user, workspace=workspace, org=org, denied=denied
         )
+
+    def _log(self, decision: Decision, action: str, user: Any) -> None:
+        """IAM's action log, as the call the decision was for: an allowed action
+        noted for the request's boundary, a refusal recorded now."""
+        if action_log.current() is None:
+            return
+        with use_call_context(self.context(user)):
+            if decision.allowed:
+                action_log.allowed(
+                    decision.action or action,
+                    decision.resource or "",
+                    decision,  # type: ignore[arg-type]
+                )
+            else:
+                action_log.denied(
+                    action,
+                    decision.resource or "",
+                    decision,  # type: ignore[arg-type]
+                    visible=decision.visible,
+                )
 
     async def _refusal(
         self,
@@ -580,7 +630,20 @@ class Authz:
                 or not (await self._decide(ctx, "nexus:UseFeature", switch)).allowed
             ):
                 return Decision(False, False, "feature_disabled")
-        return await self._decide(ctx, scope.action(action), scope.resource(container))
+        decision = await self._decide(ctx, scope.action(action), scope.resource(container))
+        if decision.allowed and not await self._portal_offers(ctx, scope, container):
+            return replace(decision, allowed=False, reason="implicit_deny")
+        return decision
+
+    async def _portal_offers(self, ctx: CallContext, scope: ModuleScope, container: str) -> bool:
+        """False for an External viewer (#2047) allowed a module scope W no longer
+        offers. Their agent and app come from a portal's own policy, attached at W,
+        outside W's bound ("<W> access"): the offer is checked here, when used, so an
+        agent or an app W stops offering is no longer its portals'. Anyone else's allow
+        is IAM's alone (a level's is bounded already)."""
+        if _offered(await self.offer_of(container), scope):
+            return True
+        return not await _is_external_viewer(ctx)
 
     async def allowed_scope(self, scope: ModuleScope, **target: Any) -> bool:
         return (await self.decide_scope(scope, **target)).allowed
@@ -595,10 +658,12 @@ class Authz:
         feature: str | None = None,
         denied: str | None = None,
     ) -> None:
-        """Raise ``AuthzDenied`` unless the user may use ``scope`` in ``workspace``."""
+        """Raise ``AuthzDenied`` unless the user may use ``scope`` in ``workspace``
+        (an enforcement, logged as ``require``'s)."""
         decision = await self.decide_scope(
             scope, user=user, workspace=workspace, action=action, feature=feature
         )
+        self._log(decision, scope.action(action), user)
         if decision.allowed:
             return
         raise await self._refusal(
@@ -671,7 +736,7 @@ class Authz:
         if upgrading() or (feature is not None and not feature_exists(feature)):
             return None
 
-        def allows(container: str) -> bool:
+        def allows(container: str) -> Any:
             iam = runtime.iam()
             with use_call_context(ctx):
                 if (
@@ -681,13 +746,30 @@ class Authz:
                         nexus_resource("feature", container=container, id=feature),
                     ).allowed
                 ):
-                    return False
-                return iam.authorize(scope.action(), scope.resource(container)).allowed
+                    return None
+                return iam.authorize(scope.action(), scope.resource(container))
 
         for org, workspace in workspaces:
-            if await run_in_threadpool(allows, workspace_container(org, workspace)):
+            container = workspace_container(org, workspace)
+            decision = await run_in_threadpool(allows, container)
+            if (
+                decision is not None
+                and decision.allowed
+                and await self._portal_offers(ctx, scope, container)
+            ):
                 return workspace
         return None
+
+
+async def _is_external_viewer(ctx: CallContext) -> bool:
+    """Whether the user ``ctx`` acts for (or is) has the External viewer level."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam.levels import EXTERNAL_VIEWER
+    from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import MEMBERSHIPS
+
+    person = ctx.on_behalf_of or (ctx.principal if ctx.principal.kind == "user" else None)
+    if person is None:
+        return False
+    return await MEMBERSHIPS.level_of(str(person.id)) == EXTERNAL_VIEWER
 
 
 def _offered(offer: Any, scope: ModuleScope) -> bool:

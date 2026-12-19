@@ -2,9 +2,9 @@
  * Where each connector's label goes, so that no two labels overlap, no label
  * covers a card, and as few as possible sit over another connector.
  *
- * Every label gets candidate positions along its own route: on a horizontal run
- * the label sits on the line, along it; beside a vertical run it sits left or
- * right of the line. Each candidate has a cost (what it covers, how far from the
+ * Every label gets candidate positions along its own route: on a run, the label
+ * sits on the line and slides along it, as on the ontology Network view; beside
+ * a vertical run (left or right of the line) is the fallback. Each candidate has a cost (what it covers, how far from the
  * middle of its run it is), and the choice of one candidate per label is the
  * assignment of least total cost, labels overlapping each other included. That
  * is a map-labelling problem (NP-hard in general), solved here as is usual:
@@ -68,6 +68,7 @@ function candidatesFor(request: LabelRequest): { x: number; y: number; box: Box;
       const own = OFF_MIDDLE * Math.abs(c - mid) + short;
       if (horizontal) at(c, a.y, own);
       else {
+        at(a.x, c, own);
         at(a.x + GAP + w / 2, c, own + BESIDE);
         at(a.x - GAP - w / 2, c, own + BESIDE);
       }

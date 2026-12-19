@@ -19,9 +19,9 @@ _WS = f"{_WEB}/app/workspace/[workspaceId]"
 SETTINGS_CODE_MAP = f"""Web (workspace settings):
 - {_WS}/settings/layout.tsx and settings/page.tsx: settings shell and general page.
 - {_WS}/settings/general/page.tsx, users/page.tsx, drives/page.tsx, models/page.tsx, servers/page.tsx, services/page.tsx, apps/page.tsx.
-- {_WEB}/components/settings/models-panel.tsx, servers-panel.tsx, provider-form.tsx.
+- {_WEB}/components/settings/models-panel.tsx, servers-panel.tsx.
 Web (organization):
-- {_WS}/organization/page.tsx, users/page.tsx, admins/page.tsx, workspaces/page.tsx, branding/page.tsx, domains/page.tsx, billing/page.tsx.
+- {_WEB}/app/organizations/[orgId]/settings/: Organization Settings (general, users, workspaces, branding, domains, billing, ...); {_WS}/organization/ only redirects there.
 - {_WS}/help/page.tsx: help (routed to the settings feature).
 - {_WEB}/lib/feature-access.ts: FeatureKey, role baselines, which route needs which flag.
 API:

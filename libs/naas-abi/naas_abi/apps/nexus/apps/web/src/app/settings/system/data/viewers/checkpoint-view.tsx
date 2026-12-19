@@ -23,7 +23,8 @@ import type { CheckpointMessage, CheckpointView as Checkpoint, CheckpointWrite }
 import { Badge } from '@/components/ui/badge';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Tabs } from '@/components/ui/tabs';
-import { CopyButton, RelativeTime, type Tone } from '../data-ui';
+import { RelativeTime, type Tone } from '../data-ui';
+import { CopyButton } from '@/components/ui/copy-button';
 import { JsonTree } from './json-tree';
 
 const ROLES: Record<string, { label: string; icon: LucideIcon }> = {

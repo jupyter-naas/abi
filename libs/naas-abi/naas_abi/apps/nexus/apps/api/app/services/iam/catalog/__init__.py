@@ -91,7 +91,16 @@ SERVICE = "nexus"
 # 26: the platform's colors (``platform_branding``, platform-level: ``UpdatePlatformColors``,
 #     Platform Settings > General), no role's. Version 25 on ``main`` before it met
 #     the work platform's 25 above: 26 holds both.
-VERSION = 26
+# 27: the ABI server routes removed (#1458): ``abi_server`` and ``ListAbiServers``,
+#     ``GetAbiServer``, ``CreateAbiServer``, ``UpdateAbiServer``, ``DeleteAbiServer``
+#     deprecated, authorizing nothing. Version 26 on ``main`` before it met the work
+#     platform's 26 above: 27 holds both.
+# 28: no role reaches a dataset namespace or a vector collection by itself (#1935): the
+#     platform companions reach ``dataset/-`` and ``vector_collection/-`` alone (a
+#     workspace's own, decided in it); the others are given by its offer (``GivenDatasets``,
+#     ``GivenVectors``) or shared by the deployment. Version 27 on ``main`` before it met
+#     the work platform's 27 above: 28 holds both.
+VERSION = 28
 
 _MODULES = (
     organizations,

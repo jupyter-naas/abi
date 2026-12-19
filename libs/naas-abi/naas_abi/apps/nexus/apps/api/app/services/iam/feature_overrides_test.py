@@ -130,3 +130,41 @@ async def test_a_kept_feature_is_kept_through_the_move_of_the_names(nexus_db):
             if p.name == feature_overrides.KEPT_FEATURES_POLICY
         }
     assert owners == {workspace_container("org-1", "ws-a"), workspace_container(None, "ws-d")}
+
+
+@pytest.mark.asyncio
+async def test_the_overrides_are_cleared_through_the_orm_each_an_update_workspace(nexus_db):
+    """#1956: the cleared column is an UpdateWorkspace for each workspace that had
+    overrides, never a text UPDATE the identity events cannot see."""
+    from naas_abi.apps.nexus.apps.api.app.services.identity_events.capture import (
+        IdentityEventCapture,
+    )
+
+    published: list = []
+    bypassed: list[str] = []
+    capture = IdentityEventCapture(
+        publish=published.append, on_bypass=bypassed.append, dispatch=lambda job: job()
+    )
+    nexus = _world()
+    with nexus.installed():
+        async with nexus_db() as db:
+            await _previous_database(db)
+            published.clear()
+            capture.install()
+            try:
+                assert await feature_overrides.migrate_feature_overrides(db, FLAGS) == 2
+            finally:
+                capture.uninstall()
+            left = (
+                await db.execute(
+                    text("SELECT id FROM workspaces WHERE feature_overrides IS NOT NULL")
+                )
+            ).all()
+
+    assert left == []
+    assert bypassed == []
+    assert sorted((type(e).__name__, e.target_workspace_id) for e in published) == [
+        ("UpdateWorkspaceEvent", "ws-a"),
+        ("UpdateWorkspaceEvent", "ws-d"),
+    ]
+    assert all(e.changed_fields == ["feature_overrides"] for e in published)

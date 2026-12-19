@@ -243,6 +243,35 @@ async def test_a_feature_given_brings_its_naas_abi_agent_and_takes_it_back(nexus
 
 
 @pytest.mark.asyncio
+async def test_a_cap_keeps_the_workspace_within_its_offer(nexus, acme, service, nexus_db):
+    """Issue #1974: a level capped in "<W> access" is written beside the offer; the
+    offer is still read, so what the workspace shows stays within it, the platform admin's
+    view included, and the cap still denies what is above its level."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam.user_features import user_feature_flags
+
+    state = await service.save_levels(
+        "olivia", "alpha", "service", {"service:triple_store": "read"}
+    )
+    assert {row["key"]: row["level"] for row in state["rows"]}["service:triple_store"] == "read"
+    document = _access(nexus, acme).document
+    assert offer_of(document).features == {"chat", "files"}
+
+    CONTAINER_DEFAULTS.session_factory = nexus_db
+    AUTHZ.forget_offers()
+    try:
+        offer = await AUTHZ.offer_of(ALPHA)
+        assert offer is not None and offer.features == {"chat", "files"}
+        flags = await user_feature_flags("root", [("acme", "alpha")], FEATURES)
+        assert {key for key, on in flags["alpha"].items() if on} <= {"chat", "files", "settings"}
+    finally:
+        AUTHZ.forget_offers()
+    with use_call_context(NexusIam.context("bob")):
+        assert not nexus.iam.authorize(
+            "triple_store:Insert", f"{ALPHA}/triple_store:graph/g"
+        ).allowed
+
+
+@pytest.mark.asyncio
 async def test_only_is_refused_per_feature(nexus, acme, service):
     state = await service.save(
         "olivia",
@@ -630,6 +659,112 @@ class TestOntologies:
         assert state["ontologies"]["offered"] == ["Core:BFO.ttl"]
 
     @pytest.mark.asyncio
+    async def test_every_ontology_file_is_one_ref_and_taking_one_back_names_the_others(
+        self, nexus, acme, ontologies
+    ):
+        """Every file, the ones added later too, as one ref (#2016)."""
+        state = await ontologies.save_ontologies("olivia", "alpha", {"*": True})
+        assert state["ontologies"]["every"] and state["ontologies"]["offered"] == ["*"]
+        assert state["ontologies"]["every_closed_by"] is None
+        assert offer_of(_access(nexus, acme).document).ontologies == {"*"}
+        rows = _ontology_rows(state)
+        assert set(rows) == {f["id"] for f in ONTOLOGY_FILES}
+        assert all(row["offered"] and row["editable"] for row in rows.values())
+        # Giving a file changes nothing; taking one back names the others.
+        state = await ontologies.save_ontologies("olivia", "alpha", {"core:agent.ttl": True})
+        assert state["ontologies"]["offered"] == ["*"]
+        state = await ontologies.save_ontologies("olivia", "alpha", {"core:agent.ttl": False})
+        assert not state["ontologies"]["every"]
+        assert state["ontologies"]["offered"] == ["acme.sales:sales.ttl", "core:bfo.ttl"]
+        # Every file off: no file named (naming each may not fit the policy).
+        await ontologies.save_ontologies("olivia", "alpha", {"*": True})
+        state = await ontologies.save_ontologies("olivia", "alpha", {"*": False})
+        assert not state["ontologies"]["every"] and state["ontologies"]["offered"] == []
+
+    @pytest.mark.asyncio
+    async def test_every_ontology_file_keeps_a_created_ontology_beside_it(
+        self, nexus, acme, ontologies
+    ):
+        """Every file is every file of the catalog: an ontology created in a workspace
+        (#1718) stays given by its IRI, every file on, a file taken back, or off."""
+        deals = "http://ontology.naas.ai/Deals"
+        created = {
+            "id": "workspace:deals",
+            "path": deals,
+            "name": "Deals",
+            "module": "Workspace",
+            "source": "workspace",
+        }
+
+        async def catalog(user, workspace_id: str):
+            entries, assignable = await ontology_catalog(user, workspace_id)
+            return [*entries, created], assignable | ({created["id"]} if assignable else set())
+
+        ontologies._ontology_catalog = catalog
+
+        def offered() -> frozenset[str]:
+            return offer_of(_access(nexus, acme).document).ontologies
+
+        await ontologies.set_ontologies("olivia", "alpha", ["Core:BFO.ttl", deals])
+        state = await ontologies.save_ontologies("olivia", "alpha", {"*": True})
+        assert offered() == {"*", deals}
+        assert _ontology_rows(state)["workspace:deals"]["offered"]
+        # A file of the catalog taken back names the others; the created one stays.
+        await ontologies.save_ontologies("olivia", "alpha", {"core:agent.ttl": False})
+        assert offered() == {"core:bfo.ttl", "acme.sales:sales.ttl", deals}
+        # The created one taken back and given again, every file staying: by its IRI.
+        await ontologies.save_ontologies("olivia", "alpha", {"*": True})
+        await ontologies.save_ontologies("olivia", "alpha", {"workspace:deals": False})
+        assert offered() == {"*"}
+        state = await ontologies.save_ontologies("olivia", "alpha", {"workspace:deals": True})
+        assert offered() == {"*", deals}
+        # Every file off: no file of the catalog named, the created one kept.
+        await ontologies.save_ontologies("olivia", "alpha", {"*": False})
+        assert offered() == {deals}
+
+    @pytest.mark.asyncio
+    async def test_files_beyond_the_policy_limit_are_refused_with_the_reason(
+        self, nexus, acme, ontologies
+    ):
+        """Naming each file may not fit IAM's 32 KB policy: said before writing (#2016)."""
+        many = [f"acme.sales:{'x' * 80}{i}.ttl" for i in range(400)]
+        with pytest.raises(ValueError, match="policy limit"):
+            await ontologies.set_ontologies("olivia", "alpha", many)
+        assert offer_of(_access(nexus, acme).document).ontologies == {"Core:BFO.ttl"}
+
+    @pytest.mark.asyncio
+    async def test_every_ontology_file_is_for_whoever_may_assign_each(
+        self, nexus, acme, ontologies
+    ):
+        await MEMBERSHIPS.grant("frank", "admin", ALPHA)
+        with pytest.raises(PermissionDeniedError, match="every ontology file"):
+            await ontologies.save_ontologies("frank", "alpha", {"*": True})
+        assert offer_of(_access(nexus, acme).document).ontologies == {"Core:BFO.ttl"}
+
+    @pytest.mark.asyncio
+    async def test_every_ontology_file_is_refused_below_an_organization_naming_some(
+        self, nexus, acme, ontologies
+    ):
+        from dataclasses import replace
+
+        from naas_abi.apps.nexus.apps.api.app.services.iam import ontologies_offer
+
+        def name_some(document):
+            rest = ontologies_offer.with_every_file(document, False)
+            return with_offer(
+                rest,
+                replace(offer_of(rest), ontologies=frozenset({"core:bfo.ttl", "Core:BFO.ttl"})),
+            )
+
+        with use_call_context(NexusIam.context("root")):
+            widen_above(nexus.iam, acme.access_policy_id, name_some)
+        state = await ontologies.read_offer("olivia", "alpha")
+        assert state["ontologies"]["every_closed_by"] is not None
+        with pytest.raises(ValueError):
+            await ontologies.save_ontologies("olivia", "alpha", {"*": True})
+        assert offer_of(_access(nexus, acme).document).ontologies == {"Core:BFO.ttl"}
+
+    @pytest.mark.asyncio
     async def test_a_member_cannot_change_the_ontologies(self, nexus, acme, ontologies):
         with pytest.raises((PermissionDeniedError, IAMNotFoundError)):
             await ontologies.save_ontologies("dave", "alpha", {"core:bfo.ttl": False})
@@ -643,13 +778,27 @@ async def test_the_offer_has_no_ontologies_where_the_deployment_lists_none(nexus
 
 # -- the dataset namespaces a workspace (or an organization) does not use --------------
 
-DATASET_TABLES = [("timesheets", "hours"), ("timesheets", "days"), ("hr", "pay")]
+# ``timesheets`` and ``hr`` the deployment shares; ``sales`` no one's (given, or not used);
+# ``lab`` Alpha's own (placed in it).
+DATASET_TABLES = [
+    ("timesheets", "hours"),
+    ("timesheets", "days"),
+    ("hr", "pay"),
+    ("sales", "orders"),
+    ("lab", "runs"),
+]
+SHARED_DATASETS = frozenset({"timesheets", "hr"})
 
 
 @pytest.fixture
 def datasets(nexus_db, audit) -> FeatureAccessService:
+    from naas_abi.apps.nexus.apps.api.app.services.datasets.owners import Owner
+
     async def dataset_catalog() -> list[tuple[str, str]]:
         return list(DATASET_TABLES)
+
+    async def dataset_owners(namespaces: list[str]) -> dict[str, Owner | None]:
+        return {ns: Owner("workspace", "alpha") if ns == "lab" else None for ns in namespaces}
 
     return FeatureAccessService(
         EngineIamGateway(),
@@ -659,6 +808,13 @@ def datasets(nexus_db, audit) -> FeatureAccessService:
         defaults_of=CONTAINER_DEFAULTS.record_of,
         features=lambda: FEATURES,
         dataset_catalog=dataset_catalog,
+        dataset_owners=dataset_owners,
+        shared_datasets=lambda: SHARED_DATASETS,
+        dataset_about=lambda names: {
+            ns: {"label": "Hours", "description": "Time sheets, by week."}
+            for ns in names
+            if ns == "timesheets"
+        },
     )
 
 
@@ -668,13 +824,37 @@ def _dataset_rows(state: dict) -> dict[str, dict]:
 
 class TestDatasets:
     @pytest.mark.asyncio
+    async def test_another_workspaces_or_persons_namespace_is_never_used_nor_given(
+        self, nexus, acme, datasets
+    ):
+        from naas_abi.apps.nexus.apps.api.app.services.datasets.owners import Owner
+
+        others = {"beta_lab": Owner("workspace", "beta"), "notes_bob": Owner("user", "bob")}
+
+        async def catalog() -> list[tuple[str, str]]:
+            return [*DATASET_TABLES, ("beta_lab", "runs"), ("notes_bob", "todo")]
+
+        async def owners(namespaces: list[str]) -> dict[str, Owner | None]:
+            return {ns: others.get(ns) for ns in namespaces}
+
+        datasets._dataset_catalog = catalog
+        datasets._dataset_owners = owners
+        rows = _dataset_rows(await datasets.read_datasets("root", "alpha"))
+        for namespace, source in (("beta_lab", "workspace"), ("notes_bob", "person")):
+            row = rows[namespace]
+            assert (row["source"], row["offered"], row["givable"]) == (source, False, False)
+            assert not any(d["givable"] for d in row["datasets"])
+            with pytest.raises(ValueError, match="another"):
+                await datasets.set_datasets("root", "alpha", {namespace: True})
+
+    @pytest.mark.asyncio
     async def test_every_shared_namespace_is_offered_until_the_workspace_closes_it(
         self, nexus, acme, datasets, audit
     ):
         state = await datasets.read_datasets("olivia", "alpha")
-        assert state["editable"] and state["error"] is None
+        assert state["editable"] and state["error"] is None and state["gives"]
         assert state["access_policy"]["id"] == acme.access_policy_id
-        assert [row["namespace"] for row in state["rows"]] == ["hr", "timesheets"]
+        assert [row["namespace"] for row in state["rows"]] == ["hr", "lab", "sales", "timesheets"]
         rows = _dataset_rows(state)
         assert (rows["timesheets"]["tables"], rows["hr"]["tables"]) == (2, 1)
         # Each namespace lists its datasets, A to Z, each offered or not (Settings › Datasets
@@ -682,7 +862,21 @@ class TestDatasets:
         assert [d["name"] for d in rows["timesheets"]["datasets"]] == ["days", "hours"]
         assert all(d["offered"] and d["editable"] for d in rows["timesheets"]["datasets"])
         assert [d["name"] for d in rows["hr"]["datasets"]] == ["pay"]
-        assert all(row["offered"] and row["editable"] for row in rows.values())
+        shared = [rows["hr"], rows["timesheets"]]
+        assert all(r["source"] == "shared" and r["offered"] and r["editable"] for r in shared)
+        # Its own namespace is always used; one no one shares or gives it is not.
+        assert (rows["lab"]["source"], rows["lab"]["offered"], rows["lab"]["editable"]) == (
+            "own",
+            True,
+            False,
+        )
+        assert (rows["sales"]["source"], rows["sales"]["offered"]) == (None, False)
+        # What the deployment says of a namespace comes with its row.
+        assert (rows["timesheets"]["label"], rows["timesheets"]["description"]) == (
+            "Hours",
+            "Time sheets, by week.",
+        )
+        assert (rows["hr"]["label"], rows["hr"]["description"]) == (None, None)
 
         state = await datasets.set_datasets("olivia", "alpha", {"hr": False})
         assert not _dataset_rows(state)["hr"]["offered"]
@@ -736,12 +930,45 @@ class TestDatasets:
             await datasets.set_datasets("olivia", "alpha", {"timesheets": True})
 
     @pytest.mark.asyncio
-    async def test_a_closed_namespace_gone_from_the_deployment_is_still_listed(
+    async def test_a_given_namespace_gone_from_the_deployment_is_still_listed(
         self, nexus, acme, datasets
     ):
-        await datasets.set_datasets("olivia", "alpha", {"archive": False})
+        await datasets.set_datasets("root", "alpha", {"archive": True})
         row = _dataset_rows(await datasets.read_datasets("olivia", "alpha"))["archive"]
-        assert (row["tables"], row["available"], row["offered"]) == (0, False, False)
+        assert (row["tables"], row["available"], row["given"]) == (0, False, True)
+
+    @pytest.mark.asyncio
+    async def test_only_who_holds_a_namespace_gives_it_and_an_admin_takes_it_back(
+        self, nexus, acme, datasets, audit
+    ):
+        """#1935: a namespace no one shares is used where an offer gives it. Giving is
+        IAM's held check (the platform admin); taking back is a narrowing, the workspace
+        admin's."""
+        row = _dataset_rows(await datasets.read_datasets("olivia", "alpha"))["sales"]
+        assert row["editable"] and not row["givable"]
+        with pytest.raises(PermissionDeniedError):
+            await datasets.set_datasets("olivia", "alpha", {"sales": True})
+        assert offer_of(_access(nexus, acme).document).datasets == frozenset()
+
+        assert _dataset_rows(await datasets.read_datasets("root", "alpha"))["sales"]["givable"]
+        state = await datasets.set_datasets("root", "alpha", {"sales": True})
+        row = _dataset_rows(state)["sales"]
+        assert (row["source"], row["given"], row["offered"]) == ("given", True, True)
+        assert offer_of(_access(nexus, acme).document).datasets == {"sales"}
+        # The shared ones stay shared: reopened where closed, never given.
+        assert offer_of(_access(nexus, acme).document).datasets_closed == frozenset()
+
+        state = await datasets.set_datasets("olivia", "alpha", {"sales": False})
+        assert not _dataset_rows(state)["sales"]["offered"]
+        assert offer_of(_access(nexus, acme).document).datasets == frozenset()
+        # One dataset of a namespace no one shares is given alone too.
+        await datasets.set_datasets("root", "alpha", {"sales/orders": True})
+        row = _dataset_rows(await datasets.read_datasets("olivia", "alpha"))["sales"]
+        assert row["offered"] and not row["given"]
+        assert [d["given"] for d in row["datasets"]] == [True]
+        # Its own namespace is no row to change.
+        with pytest.raises(ValueError, match="own"):
+            await datasets.set_datasets("olivia", "alpha", {"lab": False})
 
     @pytest.mark.asyncio
     async def test_a_namespace_is_offered_whole_or_dataset_by_dataset(self, nexus, acme, datasets):
@@ -831,26 +1058,36 @@ def _vector_rows(state: dict) -> dict[str, dict]:
 
 class TestVectors:
     @pytest.mark.asyncio
-    async def test_every_collection_is_offered_until_the_workspace_closes_it(
+    async def test_a_collection_is_used_where_given_and_only_who_holds_it_gives_it(
         self, nexus, acme, vectors, audit
     ):
         state = await vectors.read_vectors("olivia", "alpha")
-        assert state["editable"] and state["error"] is None
+        assert state["editable"] and state["error"] is None and state["gives"]
         assert [row["collection"] for row in state["rows"]] == ["archive", "docs"]
-        assert all(r["offered"] and r["editable"] and r["available"] for r in state["rows"])
-
-        state = await vectors.set_vectors("olivia", "alpha", {"docs": False})
-        assert not _vector_rows(state)["docs"]["offered"]
-        assert offer_of(_access(nexus, acme).document).vectors_closed == {"docs"}
-        # One policy, sections apart: the features are kept.
-        assert offer_of(_access(nexus, acme).document).features == {"chat", "files"}
-        assert audit.phases("workspace-offer.vectors") == ["requested", "succeeded"]
-
-        # Reopening lifts a Deny of the workspace's bound: the platform admin's alone (IAM).
+        assert all(
+            not r["offered"] and r["editable"] and r["available"] and not r["givable"]
+            for r in state["rows"]
+        )
+        # Giving is IAM's held check: the platform admin's, not the workspace admin's.
         with pytest.raises(PermissionDeniedError):
             await vectors.set_vectors("olivia", "alpha", {"docs": True})
+        assert _vector_rows(await vectors.read_vectors("root", "alpha"))["docs"]["givable"]
         state = await vectors.set_vectors("root", "alpha", {"docs": True})
-        assert _vector_rows(state)["docs"]["offered"]
+        assert _vector_rows(state)["docs"]["offered"] and _vector_rows(state)["docs"]["given"]
+        assert offer_of(_access(nexus, acme).document).vectors == {"docs"}
+        # One policy, sections apart: the features are kept.
+        assert offer_of(_access(nexus, acme).document).features == {"chat", "files"}
+        assert audit.phases("workspace-offer.vectors") == [
+            "requested",
+            "failed",
+            "requested",
+            "succeeded",
+        ]
+
+        # Taking it back is a narrowing: the workspace admin's.
+        state = await vectors.set_vectors("olivia", "alpha", {"docs": False})
+        assert not _vector_rows(state)["docs"]["offered"]
+        assert offer_of(_access(nexus, acme).document).vectors == frozenset()
         assert offer_of(_access(nexus, acme).document).vectors_closed == frozenset()
 
     @pytest.mark.asyncio
@@ -866,12 +1103,12 @@ class TestVectors:
             await vectors.set_vectors("olivia", "alpha", {"docs": True})
 
     @pytest.mark.asyncio
-    async def test_a_closed_collection_gone_from_the_deployment_is_still_listed(
+    async def test_a_given_collection_gone_from_the_deployment_is_still_listed(
         self, nexus, acme, vectors
     ):
-        await vectors.set_vectors("olivia", "alpha", {"old_index": False})
+        await vectors.set_vectors("root", "alpha", {"old_index": True})
         row = _vector_rows(await vectors.read_vectors("olivia", "alpha"))["old_index"]
-        assert (row["available"], row["offered"]) == (False, False)
+        assert (row["available"], row["given"], row["offered"]) == (False, True, True)
 
     @pytest.mark.asyncio
     async def test_a_collection_must_be_named_and_plain(self, nexus, acme, vectors):
@@ -1000,6 +1237,59 @@ async def test_a_policy_of_another_scope_is_not_edited_here(nexus, acme, service
         )
     with pytest.raises(IAMNotFoundError):
         await service.set_files("olivia", "alpha", {"system_files": "off"}, elsewhere.id)
+
+
+# -- a save answers no state to a caller who may not change the policy (#1342) -----------
+
+
+async def _edited(nexus: NexusIam, acme, target: str) -> object:
+    """The policy a save on ``target`` edits: "Alpha access" or "Acme access"."""
+    record = acme if target == "alpha" else await CONTAINER_DEFAULTS.record_of(target)
+    with as_service_account("api"):
+        return nexus.iam.get_policy(record.access_policy_id)
+
+
+def _names_nothing(refused: pytest.ExceptionInfo, policy) -> None:
+    text = str(refused.value)
+    assert policy.name not in text and policy.id not in text, text
+    assert "access" not in text.lower(), text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("target", ["alpha", org_container("acme")])
+async def test_a_save_by_a_caller_who_may_not_change_the_policy_is_refused_first(
+    nexus, acme, service, audit, target
+):
+    """Dave, a member of Alpha (not its admin) and of no organization role, may not change
+    "Alpha access" or "Acme access": a save that changes nothing, or that its rows refuse
+    before IAM is asked, is 403 too, and answers nothing of the policy."""
+    policy = await _edited(nexus, acme, target)
+    for change in (
+        FeatureChange("marketplace", "nobody"),
+        FeatureChange("chat", "only", (nexus.principal("bob"),)),
+        FeatureChange("chat", "nobody"),
+    ):
+        with pytest.raises(PermissionDeniedError) as refused:
+            await service.save("dave", target, [change])
+        _names_nothing(refused, policy)
+    assert (await _edited(nexus, acme, target)).revision == policy.revision
+    assert audit.records == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("target", ["alpha", org_container("acme")])
+async def test_an_ontologies_save_by_a_caller_who_may_not_change_the_policy_is_refused_first(
+    nexus, acme, ontologies, audit, target
+):
+    """The same for the ontology files: a file the workspace does not offer, taken back (a
+    no-op), or one of no file of the deployment, is 403 before the catalog is read."""
+    policy = await _edited(nexus, acme, target)
+    for changes in ({"nope": False}, {"nope": True}, {"core:bfo.ttl": False}):
+        with pytest.raises(PermissionDeniedError) as refused:
+            await ontologies.save_ontologies("dave", target, changes)
+        _names_nothing(refused, policy)
+    assert (await _edited(nexus, acme, target)).revision == policy.revision
+    assert audit.records == []
 
 
 # -- access levels: a cap in "<W> access", a grant in another policy ---------------------

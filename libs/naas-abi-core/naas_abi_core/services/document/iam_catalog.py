@@ -14,6 +14,7 @@ from __future__ import annotations
 from naas_abi_core.services.iam.catalog import (
     ActionCatalog,
     ResourceType,
+    event_types,
     service_action,
 )
 from naas_abi_core.services.iam.IAMPorts import Seal
@@ -21,6 +22,10 @@ from naas_abi_core.services.iam.names import anywhere
 
 SERVICE = "document"
 SUBJECT_PREFIX = "abi.svc.document.v1"
+# The namespace of its event types (``ActionSpec.events``); each names the actions
+# it realizes (``abi:realizesAction``) in ``ontologies/modules/DocumentEventOntology.ttl``.
+# The core's own namespaces (``CORE_NAMESPACES``) record none.
+EVENTS = "http://ontology.naas.ai/abi/document/"
 NAMESPACE = "namespace"
 COLLECTION = "collection"
 DOCUMENT = "document"
@@ -55,9 +60,14 @@ CATALOG = ActionCatalog(
             (COLLECTION,),
             _subject("ensure_collection"),
             creates=True,
+            events=event_types(EVENTS, "CollectionEnsured", "DocumentStoreError"),
         ),
         service_action(
-            "DropCollection", "admin", (COLLECTION,), _subject("drop_collection")
+            "DropCollection",
+            "admin",
+            (COLLECTION,),
+            _subject("drop_collection"),
+            events=event_types(EVENTS, "CollectionDropped", "DocumentStoreError"),
         ),
         service_action("Get", "read", (DOCUMENT,), _subject("get")),
         service_action("Find", "read", (COLLECTION,), _subject("find")),
@@ -72,9 +82,15 @@ CATALOG = ActionCatalog(
             _subject("put"),
             _subject("batch"),
             _subject("put_batch"),
+            events=event_types(EVENTS, "DocumentsPut", "DocumentStoreError"),
         ),
         service_action(
-            "Delete", "write", (DOCUMENT,), _subject("delete"), _subject("batch")
+            "Delete",
+            "write",
+            (DOCUMENT,),
+            _subject("delete"),
+            _subject("batch"),
+            events=event_types(EVENTS, "DocumentsDeleted", "DocumentStoreError"),
         ),
     ),
 )

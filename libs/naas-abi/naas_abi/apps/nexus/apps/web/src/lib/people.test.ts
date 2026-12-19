@@ -180,8 +180,8 @@ describe('the request bodies', () => {
 
 describe('the level', () => {
   it('is Member or Viewer, and a note says it applies everywhere', () => {
-    expect(LEVELS).toEqual(['member', 'viewer']);
-    expect(LEVEL_LABELS).toEqual({ member: 'Member', viewer: 'Viewer' });
+    expect(LEVELS).toEqual(['member', 'viewer', 'external_viewer']);
+    expect(LEVEL_LABELS).toEqual({ member: 'Member', viewer: 'Viewer', external_viewer: 'External viewer' });
     expect(LEVEL_EVERYWHERE_NOTE).toMatch(/all of this person.s workspaces/);
   });
 
@@ -277,6 +277,7 @@ describe('a create (or link) answer', () => {
       'bob@example.com was added to this workspace. They were emailed a link to sign in.'
     );
     expect(addedNotice(params('added=bob%40example.com&mailed=0'))).toContain('No email could be sent');
+    expect(addedNotice(params('added=bob%40example.com&mailed=off'))).toContain('No email was sent, as asked');
     // Never a text from the URL as is.
     expect(addedNotice(params('added=Your+account+is+locked'))).toBeNull();
     expect(addedNotice(params(''))).toBeNull();
@@ -301,6 +302,26 @@ describe('the people API', () => {
     const items = await createPeopleApi(fetcher).candidates('ws-1', 'Flo');
     expect(fetcher).toHaveBeenCalledWith('/api/workspaces/ws-1/members/candidates?q=Flo&limit=10', undefined);
     expect(items.map((c) => c.email)).toEqual(['florent@naas.ai']);
+  });
+
+  it('creates with no email when asked, and says so', async () => {
+    const calls: unknown[] = [];
+    const fetcher = vi.fn(async (_url: string, options: RequestInit = {}) => {
+      calls.push(JSON.parse(String(options.body)));
+      return answer(200, { ...ADDED, sign_in_email_sent: false });
+    });
+    const api = createPeopleApi(fetcher);
+    const inWorkspace = await api.createInWorkspace('ws-1', { email: 'bob@example.com', notify: false });
+    const inOrganization = await api.createInOrganization('org-1', { email: 'bob@example.com', workspaces: [], notify: false });
+    expect(calls).toEqual([
+      { email: 'bob@example.com', admin: false, notify: false },
+      { email: 'bob@example.com', org_admin: false, workspaces: [], notify: false },
+    ]);
+    expect(inWorkspace.notified).toBe(false);
+    expect(createdMessage(inOrganization, 'Acme')).toContain('No email was sent, as asked');
+    expect(membersAddedHref('/w', inWorkspace)).toBe('/w?added=bob%40example.com&mailed=off');
+    // By default the body says nothing: the API mails as before.
+    expect(workspaceCreateBody({ email: 'bob@example.com', notify: true })).not.toHaveProperty('notify');
   });
 
   it('adds, creates and resends on the contract routes', async () => {

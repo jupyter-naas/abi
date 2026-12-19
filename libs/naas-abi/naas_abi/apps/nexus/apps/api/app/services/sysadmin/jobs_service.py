@@ -31,6 +31,7 @@ from naas_abi.apps.nexus.apps.api.app.services.sysadmin.jobs import (
     JobControl,
     JobDefinition,
     JobNotFound,
+    JobPause,
     JobPauses,
     JobQueue,
     JobRun,
@@ -326,6 +327,7 @@ class JobsAdminService:
                     recent=tuple(runs),
                     last_skipped=skipped[definition.key],
                     paused=definition.key in paused,
+                    pause=paused.get(definition.key),
                 )
             )
         overview = JobsOverview(self.project, tuple(views), sources)
@@ -335,26 +337,30 @@ class JobsAdminService:
 
     async def _paused_jobs(
         self, definitions: Sequence[JobDefinition], sources: dict[str, SourceStatus]
-    ) -> set[str]:
-        """The keys of the jobs whose schedules are paused (none when unknown)."""
+    ) -> dict[str, JobPause]:
+        """The pauses of the jobs whose schedules are paused, by key (none when unknown)."""
         if self._pauses is None:
-            return set()
+            return {}
         if isinstance(self._pauses, SourceUnavailable):
             sources["pauses"] = SourceStatus(False, self._pauses.reason)
-            return set()
+            return {}
         store = self._pauses
         modules = sorted({d.module_id for d in definitions if _scheduled(d)})
 
-        def read(module_id: str) -> Callable[[], Awaitable[set[str]]]:
+        def read(module_id: str) -> Callable[[], Awaitable[dict[str, JobPause]]]:
             return lambda: store.paused(module_id)
 
         try:
             found = await _bounded((read(m) for m in modules), OVERVIEW_CONCURRENCY)
         except SourceUnavailable as exc:
             sources["pauses"] = SourceStatus(False, exc.reason)
-            return set()
+            return {}
         sources["pauses"] = SourceStatus(True)
-        return {f"{m}/{job}" for m, jobs in zip(modules, found, strict=True) for job in jobs}
+        return {
+            f"{m}/{job}": pause
+            for m, jobs in zip(modules, found, strict=True)
+            for job, pause in jobs.items()
+        }
 
     async def set_paused(
         self,

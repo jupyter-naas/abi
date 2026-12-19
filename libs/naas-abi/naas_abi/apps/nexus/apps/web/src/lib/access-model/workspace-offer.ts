@@ -132,8 +132,15 @@ export type OntologyRow = {
 };
 
 /** The Ontologies part: the offer's refs as written, a row per file, or why they are not listed;
- *  `every`: an organization's access (or the platform's) allowing every file, the later ones too. */
-export type OfferOntologies = { offered: string[]; every?: boolean; rows: OntologyRow[]; error: string | null };
+ *  `every`: every file allowed, the later ones too (an organization's access, or a workspace's
+ *  `*`, #2016); `every_closed_by`: the nearest policy above naming some files only. */
+export type OfferOntologies = {
+  offered: string[];
+  every?: boolean;
+  every_closed_by?: string | null;
+  rows: OntologyRow[];
+  error: string | null;
+};
 
 /** What the offer gives of the graphs outside the workspace, and closes of its own. */
 export type GraphsSummary = {
@@ -143,6 +150,8 @@ export type GraphsSummary = {
   write: number;
   /** Every graph of its organization, the ones made later included. */
   read_all: boolean;
+  /** Every graph of its organization is written too. */
+  write_all?: boolean;
   /** Its own graphs are offered (false: excluded). */
   include_owned: boolean;
   /** Its members may create graphs. */
@@ -159,6 +168,7 @@ export function graphsSummaryLines(graphs: GraphsSummary): string[] {
       : `${plural(graphs.read, 'graph', 'graphs')} given to read, ${graphs.write} of them to write.`,
   ];
   if (graphs.read_all) lines.push('Every graph of its organization is read, the ones made later too.');
+  if (graphs.read_all && graphs.write_all) lines.push('Every graph of its organization is written too.');
   if (!graphs.include_owned) lines.push('Its own graphs are excluded.');
   if (!graphs.allow_create) lines.push('Creating graphs is closed.');
   return lines;

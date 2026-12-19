@@ -1,4 +1,5 @@
 import type { DictionaryTerm } from './ontology-dictionary-tree';
+import type { FeatureResource } from './feature-office-agents';
 
 export interface ExplorerGraph {
   id: string;
@@ -6,12 +7,28 @@ export interface ExplorerGraph {
   label: string;
   role_label: string;
   can_write?: boolean;
+  /** The catalog's last change of the graph (ISO), when it records one. */
+  updated_at?: string | null;
+  /** What the graph holds, as typed when it was created or edited. */
+  description?: string | null;
+  /** The workspace IAM placed the graph in (its owner), none when placed nowhere. */
+  owner_workspace_id?: string | null;
+  owner_workspace_name?: string | null;
+  /** The graph's logo: a URL (`nexus:logo`) or a path in the storage (`nexus:logo_path`). */
+  logo?: string | null;
+  logo_path?: string | null;
+  /** The logo URL as the browser loads it (a module asset, an upload: from the API). */
+  logo_src?: string | null;
 }
 export interface ExplorerClass {
   uri: string;
   label: string;
   count: number;
   parents: string[];
+  /** Its `owl:equivalentClass`es in the schema graph, stated either way round. */
+  equivalents?: string[];
+  /** Its description in the schema graph (skos:definition, IAO definition, rdfs:comment). */
+  description?: string;
 }
 /** `null` = the metric could not be computed (e.g. a store read error), never 0. */
 export interface ExplorerKpis {
@@ -45,24 +62,60 @@ export interface ExplorerOverview {
   unreadable_predicates?: Record<string, string[]>;
   /** Graph URIs whose snapshot is still computing; they are excluded from the totals meanwhile. */
   pending?: string[];
+  /** When the oldest of these counts was computed (ISO); null while any is pending. */
+  computed_at?: string | null;
+  /** The counts come from the server's read model (#1737), computed in the background. */
+  read_model?: boolean;
+  /** IRI-object triples per predicate, heaviest first (#2024); null until the counts are refreshed. */
+  relation_types?: Array<{ uri: string; label: string; count: number }> | null;
+  /** Relations aggregated by the classes of their ends (#2024); null until the counts are refreshed. */
+  class_links?: Array<{ source: string; target: string; count: number }> | null;
 }
 export type ExplorerCatalog = Pick<ExplorerOverview, 'permissions' | 'graphs' | 'selected_graphs' | 'classes' | 'pending'>;
 
 export function graphMode(path: string): 'explorer' | 'composer' {
   return /\/graph\/(composer|explore-next|explore)(?:\/|$)/.test(path) ? 'composer' : 'explorer';
 }
-export type ExplorerView = 'instances' | 'network' | 'details';
+/**
+ * The `view` values that open a graph (or the selection's instances): one graph's tabs
+ * (`instances` is its Overview, then `network`, `individuals`, `details`) and an individual's
+ * page (`individual`). See `graph-explorer-page.ts`.
+ */
+const INSTANCE_VIEWS = ['instances', 'network', 'individuals', 'details', 'individual'];
+/** The graphs the platform keeps for itself (the ontologies' schema, Nexus's own): never
+ *  listed on the Knowledge graph page (the server leaves them out of its reads too). */
+export const TECHNICAL_GRAPHS: readonly string[] = ['http://ontology.naas.ai/graph/schema', 'http://ontology.naas.ai/graph/nexus'];
+
+/** What a graph's IRI says of where it comes from: the path before its own name, after
+ *  `/graph/` ("people" for .../graph/people/example). A workspace's segment (`ws-…`)
+ *  keeps its id, after its name when known (two workspaces' "market" graphs differ by it);
+ *  a graph at the root says nothing (null). */
+export function graphModule(uri: string, workspaceName?: string | null): string | null {
+  const at = uri.indexOf('/graph/');
+  if (at < 0) return null;
+  const segments = uri.slice(at + '/graph/'.length).split(/[/#]/).filter(Boolean).slice(0, -1);
+  if (!segments.length) return null;
+  return segments.map((segment) => (/^ws-[0-9a-f]+$/i.test(segment) && workspaceName ? `${workspaceName} · ${segment}` : segment)).join(' / ');
+}
+
 export function explorerScope(query: string) {
   const p = new URLSearchParams(query);
-  const view: ExplorerView = p.get('view') === 'network' ? 'network' : p.get('view') === 'details' ? 'details' : 'instances';
   return {
-    view,
     graphs: [...new Set(p.getAll('graph'))].sort(),
     classes: [...new Set(p.getAll('classFilter'))].sort(),
     activeClass: p.get('class') || '',
     hierarchy: p.get('list') === 'hierarchy',
-    dashboard: !['instances', 'network', 'details'].includes(p.get('view') || '') && !p.get('class') && !p.has('classFilter'),
+    /** The sidebar's classes grouped by BFO 7 bucket (`list=bfo`). */
+    bfo: p.get('list') === 'bfo',
+    dashboard: !INSTANCE_VIEWS.includes(p.get('view') || '') && !p.get('class') && !p.has('classFilter'),
   };
+}
+/** The graph the page has open, for the Knowledge Graph agent's pane (its tools default to it):
+ *  the URL's one graph, else the graph of the individual whose page is open; none over several. */
+export function openGraphResource(query: string): FeatureResource | null {
+  const graphs = explorerScope(query).graphs;
+  const id = graphs.length === 1 ? graphs[0] : new URLSearchParams(query).get('selectedGraph');
+  return id ? { feature: 'graph', kind: 'graph', id } : null;
 }
 export function explorerQuery(query: string, changes: Record<string, string | string[] | null>) {
   const p = new URLSearchParams(query);
@@ -83,6 +136,7 @@ export function classTerms(classes: ExplorerClass[]): DictionaryTerm[] {
     name: item.label,
     type: 'entity',
     parents: item.parents.map((id) => ({ id, name: names.get(id) || id })),
+    equivalents: (item.equivalents ?? []).map((id) => ({ id, name: names.get(id) || id })),
   }));
 }
 export interface ExplorerInstanceHit {
@@ -91,6 +145,28 @@ export interface ExplorerInstanceHit {
   graph_uri: string;
   class_uri: string;
   class_label: string;
+  /** Every graph it is in, once merged (`mergeInstanceHits`): `graph_uri` is the first. */
+  graph_uris?: string[];
+}
+
+/**
+ * One row per instance: an IRI found in several graphs is listed once, its graphs gathered
+ * in `graph_uris` (in the order found), at the place of its first row.
+ */
+export function mergeInstanceHits<T extends { uri: string; graph_uri?: string }>(hits: T[]): Array<T & { graph_uris: string[] }> {
+  const merged = new Map<string, T & { graph_uris: string[] }>();
+  for (const hit of hits) {
+    const found = merged.get(hit.uri);
+    if (!found) merged.set(hit.uri, { ...hit, graph_uris: hit.graph_uri ? [hit.graph_uri] : [] });
+    else if (hit.graph_uri && !found.graph_uris.includes(hit.graph_uri)) found.graph_uris.push(hit.graph_uri);
+  }
+  return [...merged.values()];
+}
+
+/** A row's graph hint: its graph's name, or "N graphs" when it is in several. */
+export function instanceGraphsHint(graphUris: string[], graphLabels: Record<string, string>): { text: string; title: string } {
+  const names = graphUris.map((uri) => graphLabels[uri] || uri);
+  return { text: names.length > 1 ? `${names.length} graphs` : names[0] || '', title: names.join('\n') };
 }
 
 export interface ClassInstanceGroup {
@@ -168,6 +244,7 @@ export function groupSearchHitsByClass(
     });
   }
   for (const item of groups.values()) {
+    item.instances = mergeInstanceHits(item.instances);
     item.instances.sort((a, b) => a.label.localeCompare(b.label) || a.uri.localeCompare(b.uri));
   }
   return [...groups.values()].sort(
@@ -194,4 +271,25 @@ export function groupComposerViews<
 /** Poll delay while server-side snapshots compute: 5 s, doubling, capped at 30 s. */
 export function pendingPollDelay(attempt: number): number {
   return Math.min(5_000 * 2 ** attempt, 30_000);
+}
+
+/**
+ * Where the Knowledge graph page reads: a workspace's graphs (the workspace feature) or
+ * every graph of the catalog (Platform Settings › Data › Knowledge graph, platform
+ * administrators only).
+ */
+export type KnowledgeGraphTarget = { scope: 'workspace'; workspaceId: string } | { scope: 'platform' };
+
+export type ExplorerRead = 'catalog' | 'overview' | 'instances' | 'network' | 'neighbors' | 'recount';
+
+/** The Explorer route and body of a read: a workspace names itself, the platform reads the
+ *  admin routes (`/api/graph/admin/explorer/…`). */
+export function explorerRequest(
+  target: KnowledgeGraphTarget,
+  read: ExplorerRead,
+  body: Record<string, unknown>,
+): { endpoint: string; body: Record<string, unknown> } {
+  return target.scope === 'platform'
+    ? { endpoint: `admin/explorer/${read}`, body }
+    : { endpoint: `explorer/${read}`, body: { workspace_id: target.workspaceId, ...body } };
 }

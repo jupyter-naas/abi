@@ -20,11 +20,13 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import (
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
     nexus_resource,
     org_container,
+    scoped_resource,
     workspace_container,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
 from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
     WHOLE_MODULE,
+    Known,
     Offer,
     OrgFiles,
     ceiling_of,
@@ -35,8 +37,12 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
     offer_from_seed,
     offer_of,
     offer_section,
+    partly_denied,
+    refused_part,
     with_offer,
     within_ceiling,
+    within_organization,
+    without_denied,
 )
 from naas_abi_core.engine.call_context import as_service_account, use_call_context
 from naas_abi_core.services.iam import module_scopes
@@ -135,6 +141,34 @@ def test_nothing_offered_is_the_nothing_document_and_other_statements_are_kept()
     assert [s["sid"] for s in written["statements"]] == ["Older", "TurnedOff", "OfferFeatures"]
     assert with_offer(nothing_document(), Offer()) == nothing_document()
     assert item_pattern("apps", "a b", "x/y") == "${scope}/module:app/a%20b/x%2Fy"
+
+
+def test_a_cap_beside_the_offer_keeps_it_an_offer():
+    """Issue #1974: the access levels' caps (``AccessLevelCap``, Deny) live in "<W> access"
+    beside the offer; the policy stays an allow-list, read as the same offer, and a rewrite
+    of the offer keeps the caps."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam import access_levels
+
+    offer = Offer.of(agents=[("acme.sales", "SalesAgent")], features=["chat", "files"])
+    capped = access_levels.with_levels(
+        offer_document(offer), "cap", {"feature:graph": "read", "service:triple_store": "read"}
+    )
+    caps = [s for s in capped["statements"] if s["sid"].startswith(access_levels.CAP_SID)]
+    assert [s["sid"] for s in caps] == ["AccessLevelCap", "AccessLevelCap2"]
+    assert in_offer_form(capped)
+    assert offer_of(capped) == offer
+    rewritten = with_offer(capped, offer.merged(Offer.of(features=["datasets"])))
+    assert [s for s in rewritten["statements"] if s in caps] == caps
+    assert in_offer_form(rewritten)
+
+    # Only a cap's own shape: a Deny under no section, a cap that allows, or a grant
+    # (another policy's) is still no allow-list.
+    for stray in (
+        {**caps[0], "sid": "TurnedOff"},
+        {**caps[0], "effect": "Allow"},
+        {**caps[0], "sid": access_levels.GRANT_SID, "effect": "Allow"},
+    ):
+        assert not in_offer_form({**capped, "statements": [*capped["statements"], stray]})
 
 
 def test_the_seed_resolves_its_agents_and_names_what_it_cannot():
@@ -504,10 +538,36 @@ def test_a_graph_configuration_becomes_the_graphs_sections_and_back():
     assert given_graphs.summary(fields) == {
         "read": 3,
         "write": 1,
+        "organization": 0,
         "read_all": False,
+        "write_all": False,
         "include_owned": False,
         "allow_create": False,
     }
+
+
+def test_writing_every_graph_is_one_section_of_the_offer_and_needs_reading_every_graph():
+    """``write_all`` writes what ``read_all`` reads, the schema graph excepted: one
+    Allow on the organization's patterns, whatever the number of graphs."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam import given_graphs
+    from naas_abi.apps.nexus.graph_policy_config import SCHEMA_GRAPH, WorkspaceGraphPolicyConfig
+
+    with pytest.raises(ValueError, match="read_all"):
+        WorkspaceGraphPolicyConfig(write_all=True)
+    config = WorkspaceGraphPolicyConfig(read_all=True, write_all=True)
+    fields = given_graphs.fields_of(config, container=W)
+    assert fields["graphs_write_all"] == set(given_graphs.write_all_names(W))
+    assert not fields["graphs_write_all"] & set(given_graphs.anywhere_names(SCHEMA_GRAPH))
+    assert given_graphs.config_of(fields) == config
+    assert given_graphs.summary(fields)["write_all"] is True
+    offer = Offer(**fields)
+    document = offer_document(offer)
+    by_sid = {s["sid"]: s for s in document["statements"]}
+    assert by_sid["GivenGraphsWriteAll"]["actions"] == given_graphs.WRITE_ACTIONS
+    assert offer_of(document) == offer
+    # Reading every graph no more: writing them goes too.
+    off = given_graphs.fields_of(WorkspaceGraphPolicyConfig(), container=W, current=fields)
+    assert off["graphs_write_all"] == frozenset()
 
 
 def test_models_are_a_section_and_the_default_one_a_statement_of_its_own():
@@ -681,3 +741,277 @@ def test_an_offer_within_a_ceiling_keeps_what_both_allow_and_what_either_closes(
     assert (
         within_ceiling(offer, replace(ceiling, models=frozenset({"gpt-y"}))).default_model is None
     )
+
+
+def test_every_ontology_file_is_one_ref_met_with_what_a_ceiling_names():
+    """A workspace offering every ontology file (#2016): one resource, not one per file."""
+    document = offer_document(Offer.of(ontologies=["*"]))
+    section = [s for s in document["statements"] if s["sid"] == "OfferOntologies"]
+    assert [s["resources"] for s in section] == [["${scope}/nexus:ontology_file/*"]]
+    assert offer_of(document).ontologies == {"*"}
+    named = Offer.of(ontologies=["core:bfo.ttl"])
+    assert within_ceiling(Offer.of(ontologies=["*"]), named).ontologies == {"core:bfo.ttl"}
+    assert within_ceiling(named, Offer.of(ontologies=["*"])).ontologies == {"core:bfo.ttl"}
+
+
+# -- what its organization refuses (issue #2052) ---------------------------------------------
+
+
+def _denying_documents(offer: Offer) -> dict:
+    """An organization's access offering ``offer``, Documents capped to none (a Deny of
+    ``UseFeature`` on it, as its access levels write it)."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam import access_levels
+
+    return access_levels.with_levels(offer_document(offer), "cap", {"feature:documents": "none"})
+
+
+def test_an_offer_within_its_organization_keeps_what_it_allows_and_nothing_it_denies():
+    organization = _denying_documents(
+        Offer.of(
+            modules=["acme.sales"],
+            agents=[("people", "a")],
+            features=["chat", "files", "documents"],
+            search_sources=["chat"],
+            ontologies=["x:a.ttl"],
+            models=["m1"],
+        )
+    )
+    organization["statements"].append(
+        {
+            "sid": "ByHand",
+            "effect": "Deny",
+            "actions": ["module:UseAgent"],
+            "resources": ["${scope}/module:agent/acme.sales/Secret"],
+        }
+    )
+    offer = Offer.of(
+        agents=[
+            ("acme.sales", "SalesAgent"),
+            ("acme.sales", "Secret"),
+            ("people", WHOLE_MODULE),
+            ("other", "x"),
+        ],
+        features=["chat", "documents", "marketplace"],
+        search_sources=["chat", "web.wikipedia"],
+        ontologies=["x:a.ttl", "y:b.ttl"],
+        models=["m1", "m2"],
+        default_model="m2",
+        datasets_closed=["hr"],
+        vectors_closed=["docs"],
+        platform_files="read",
+    )
+    met = within_organization(offer, [organization], W)
+    assert met == replace(
+        offer,
+        # By name or whole module, within Acme's; never one a Deny of Acme's names.
+        agents=frozenset({("acme.sales", "SalesAgent"), ("people", "a")}),
+        features=frozenset({"chat"}),
+        search_sources=frozenset({"chat"}),
+        ontologies=frozenset({"x:a.ttl"}),
+        models=frozenset({"m1"}),
+        default_model=None,
+    )
+    # What it closes and gives outside the workspace is its own.
+    assert (met.datasets_closed, met.vectors_closed, met.platform_files) == (
+        {"hr"},
+        {"docs"},
+        "read",
+    )
+    assert refused_part(offer, met) == {
+        "agents": ["acme.sales/Secret", "other/x", "people/*"],
+        # The whole module people, named by what Acme allows of it.
+        "agents+": ["people/a"],
+        "features": ["documents", "marketplace"],
+        "search_sources": ["web.wikipedia"],
+        "ontologies": ["y:b.ttl"],
+        "models": ["m2"],
+        "default_model": ["m2"],
+    }
+    # Met again, nothing changes.
+    assert within_organization(met, [organization], W) == met
+    assert refused_part(met, met) == {}
+
+
+def test_a_write_drops_only_what_a_deny_of_its_organization_names():
+    """The self-heal of a write and the migration (``without_denied``): a name beyond the
+    organization's allow-list stays (the chain bounds it), a denied one goes."""
+    organization = _denying_documents(Offer.of(features=["chat", "documents"]))
+    offer = Offer.of(features=["chat", "documents", "marketplace"], agents=[("other", "x")])
+    met = without_denied(offer, [organization], W)
+    assert met == Offer.of(features=["chat", "marketplace"], agents=[("other", "x")])
+    assert refused_part(offer, met) == {"features": ["documents"]}
+    # Another workspace's container is named by the Deny the same way (``${scope}``).
+    assert without_denied(offer, [organization], W2) == met
+
+
+def _with_deny(document: dict, action: str, resource: str) -> dict:
+    deny = {"sid": "ByHand", "effect": "Deny", "actions": [action], "resources": [resource]}
+    return {**document, "statements": [*document["statements"], deny]}
+
+
+def test_every_model_a_deny_reaches_in_part_is_named_model_by_model():
+    """IAM refuses to write ``nexus:model/*`` where a Deny of the organization refuses one
+    model (review of #2054): every model the deployment has but that one is named."""
+    organization = _with_deny(
+        offer_document(Offer.of(features=["chat"], models=["*"])),
+        "nexus:UseModel",
+        scoped_resource("model", "gpt-x"),
+    )
+    offer = Offer.of(features=["chat"], models=["*"])
+    known = Known(models=frozenset({"gpt-a", "gpt-b", "gpt-x"}))
+    met = without_denied(offer, [organization], W, known)
+    assert met.models == {"gpt-a", "gpt-b"}
+    assert refused_part(offer, met) == {"models": ["*"], "models+": ["gpt-a", "gpt-b"]}
+    assert partly_denied(met, [organization], W) == {}
+    assert within_organization(offer, [organization], W, known).models == {"gpt-a", "gpt-b"}
+    # Not known, or listed empty (a registry that answered nothing): kept as it is, never
+    # taken out whole, and found (a write is refused, the migration retries; #2055).
+    for unknown in (None, Known(), Known(models=frozenset())):
+        kept = without_denied(offer, [organization], W, unknown)
+        assert kept.models == {"*"}
+        assert partly_denied(kept, [organization], W) == {"models": ["*"]}
+        assert refused_part(offer, kept) == {}
+    # An organization naming its models: those, less the denied one, whatever is known.
+    naming = _with_deny(
+        offer_document(Offer.of(models=["gpt-a", "gpt-x"], default_model="gpt-a")),
+        "nexus:UseModel",
+        scoped_resource("model", "gpt-x"),
+    )
+    assert without_denied(offer, [naming], W).models == {"gpt-a"}
+    assert without_denied(offer, [naming], W, known).models == {"gpt-a"}
+
+
+def test_a_whole_module_a_deny_reaches_in_part_is_named_item_by_item():
+    """A whole module where the organization denies one of its agents: its other agents,
+    by name; its apps, workflows... (no Deny reaches them) stay whole."""
+    organization = _with_deny(
+        offer_document(Offer.of(modules=["acme.sales"])),
+        "module:UseAgent",
+        item_pattern("agents", "acme.sales", "Secret"),
+    )
+    offer = Offer.of(modules=["acme.sales"])
+    known = Known(
+        items={
+            "agents": frozenset(
+                {("acme.sales", "Secret"), ("acme.sales", "SalesAgent"), ("other", "x")}
+            )
+        }
+    )
+    met = without_denied(offer, [organization], W, known)
+    assert met.agents == {("acme.sales", "SalesAgent")}
+    assert met.apps == met.workflows == {("acme.sales", WHOLE_MODULE)}
+    assert refused_part(offer, met) == {
+        "agents": ["acme.sales/*"],
+        "agents+": ["acme.sales/SalesAgent"],
+    }
+    assert partly_denied(met, [organization], W) == {}
+    # Not known, or the module listed with no item (its worker not seen yet): kept as it
+    # is, never taken out whole, and found (#2055).
+    not_seen = Known(items={"agents": frozenset({("other", "x")})})
+    for unknown in (None, Known(), Known(items={"agents": frozenset()}), not_seen):
+        kept = without_denied(offer, [organization], W, unknown)
+        assert kept.agents == {("acme.sales", WHOLE_MODULE)}
+        assert partly_denied(kept, [organization], W) == {"agents": ["acme.sales/*"]}
+
+
+def test_every_model_and_every_ontology_file_are_kept_within_an_organization_offering_them():
+    from naas_abi.apps.nexus.apps.api.app.services.iam.ontologies_offer import with_every_file
+
+    organization = with_every_file(
+        offer_document(Offer.of(features=["chat"], models=["m1"], default_model="m1")), True
+    )
+    offer = Offer.of(features=["chat"], models=["*"], ontologies=["y:b.ttl"], default_model="m1")
+    assert within_organization(offer, [organization], W) == offer
+
+
+def test_a_policy_above_of_an_older_form_bounds_nothing_but_its_denies_refuse():
+    older = {
+        "version": "2026-10-13",
+        "statements": [
+            {"effect": "Allow", "actions": ["*"], "resources": ["${scope}/*"]},
+            {
+                "effect": "Deny",
+                "actions": ["nexus:*"],
+                "resources": ["${scope}/nexus:feature/documents"],
+            },
+        ],
+    }
+    offer = Offer.of(features=["chat", "documents"], agents=[("other", "x")])
+    assert within_organization(offer, [older], W) == Offer.of(
+        features=["chat"], agents=[("other", "x")]
+    )
+    # Nothing above: nothing refused.
+    assert within_organization(offer, [], W) == offer
+
+
+def test_a_configured_workspace_offers_nothing_its_organization_denies(world):
+    """A configured workspace made at a start is met with its organization's access as the
+    configuration widens it first: what the seed names is offered, what the organization
+    denies (Documents, capped to none) is not, and a re-seed never adds it."""
+    with as_service_account("api"):
+        made, _report = plan_and_apply(world.iam, {"acme": "Acme"}, {}, {}, {})
+        org = made[0]
+        policy = world.iam.get_policy(org.access_policy_id)
+        world.iam.update_policy(
+            policy.id,
+            expected_revision=policy.revision,
+            document=_denying_documents(Offer.of(features=["documents"])),
+        )
+    seeded = Offer.of(modules=["acme.sales"], features=["chat", "documents"])
+    workspaces = {"w": ("acme", "W")}
+    with as_service_account("api"):
+        made, report = plan_and_apply(
+            world.iam, {"acme": "Acme"}, workspaces, {org.container: org}, {"w": seeded}
+        )
+        assert not report.failed
+        w = next(record for record in made if record.container == W)
+        assert offer_of(world.iam.get_policy(w.access_policy_id).document) == Offer.of(
+            modules=["acme.sales"], features=["chat"]
+        )
+        # Acme takes the seed, its Deny stays.
+        org_document = world.iam.get_policy(org.access_policy_id).document
+        assert offer_of(org_document).features == {"chat", "documents"}
+        assert any(s.effect == "Deny" for s in org_document.statements)
+        plan_and_apply(
+            world.iam, {"acme": "Acme"}, workspaces, {org.container: org, W: w}, {"w": seeded}
+        )
+        assert (
+            "documents" not in offer_of(world.iam.get_policy(w.access_policy_id).document).features
+        )
+
+
+def test_every_ontology_file_within_an_organization_naming_some_is_those_files():
+    """#2016 with #2052: a new workspace asking every ontology file, below an organization
+    that names some, gets those (IAM refuses ``*`` there), not none."""
+    organization = offer_document(Offer.of(features=["chat"], ontologies=["x:a.ttl", "y:b.ttl"]))
+    offer = Offer.of(features=["chat"], ontologies=["*"])
+    assert within_organization(offer, [organization], W).ontologies == {"x:a.ttl", "y:b.ttl"}
+
+
+def test_every_ontology_file_a_deny_reaches_in_part_is_named_file_by_file():
+    from naas_abi.apps.nexus.apps.api.app.services.iam.ontologies_offer import with_every_file
+
+    naming = _with_deny(
+        offer_document(Offer.of(ontologies=["x:a.ttl", "y:b.ttl"])),
+        "nexus:UseOntology",
+        scoped_resource("ontology_file", "y:b.ttl"),
+    )
+    offer = Offer.of(features=["chat"], ontologies=["*"])
+    assert partly_denied(offer, [naming], W) == {"ontologies": ["*"]}
+    met = without_denied(offer, [naming], W)
+    assert met.ontologies == {"x:a.ttl"}
+    assert partly_denied(met, [naming], W) == {}
+    # Below an organization offering every file, nothing here names them: kept as it is
+    # (never taken out whole, issue #2055), and found.
+    every = _with_deny(
+        with_every_file(offer_document(Offer.of(features=["chat"])), True),
+        "nexus:UseOntology",
+        scoped_resource("ontology_file", "y:b.ttl"),
+    )
+    kept = without_denied(offer, [every], W)
+    assert kept.ontologies == {"*"}
+    assert partly_denied(kept, [every], W) == {"ontologies": ["*"]}
+    # Not named where the chain takes the denied part back (``name_wildcards`` False).
+    assert without_denied(offer, [naming], W, name_wildcards=False).ontologies == {"*"}
+    # No Deny reaching it: every file stays.
+    assert without_denied(offer, [offer_document(Offer.of(ontologies=["x:a.ttl"]))], W) == offer

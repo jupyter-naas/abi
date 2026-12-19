@@ -117,7 +117,8 @@ async def _guard(
     denied: str | None = None,
 ) -> None:
     """The route's ``guard``: ``action`` in the workspace, on the collection (or on the
-    list, ``-``). Raises the route's ``AuthzDenied``."""
+    workspace's own, ``-``, as the reading routes' guards are; the route then decides the
+    collection). Raises the route's ``AuthzDenied``."""
     from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
 
     await AUTHZ.require(
@@ -157,9 +158,12 @@ def _execute(op: Op) -> Any:
         return ctx
     user_id, workspace_id = ctx
 
-    async def _run(_db: Any) -> Any:
+    async def _run(db: Any) -> Any:
         try:
-            return await op(_service(), _caller(user_id), workspace_id)
+            # The routes read conversation owners on this call's session: the tool
+            # runs on a loop of its own, not the API's (``access.reading_on``).
+            with _access().reading_on(db):
+                return await op(_service(), _caller(user_id), workspace_id)
         except _Unknown as exc:
             return {"error": str(exc)}
         except Exception as exc:
@@ -254,7 +258,7 @@ def vectors_tools() -> list[BaseTool]:
 
         async def op(service: Any, user: Any, workspace_id: str) -> Any:
             name = _collection(collection)
-            await _guard("GetVectorCollection", user, workspace_id, collection=name)
+            await _guard("GetVectorCollection", user, workspace_id)
             found = await _routes().describe_collection(
                 name, workspace_id, current_user=user, vectors=service
             )
@@ -284,7 +288,7 @@ def vectors_tools() -> list[BaseTool]:
 
         async def op(service: Any, user: Any, workspace_id: str) -> Any:
             name = _collection(collection)
-            await _guard("ListCollectionVectors", user, workspace_id, collection=name)
+            await _guard("ListCollectionVectors", user, workspace_id)
             page = await _routes().list_vectors(
                 name,
                 workspace_id,
@@ -339,7 +343,7 @@ def vectors_tools() -> list[BaseTool]:
 
         async def op(service: Any, user: Any, workspace_id: str) -> Any:
             name = _collection(collection)
-            await _guard("SearchVectorCollection", user, workspace_id, collection=name)
+            await _guard("SearchVectorCollection", user, workspace_id)
             if wanted == "semantic":
                 body = {"text": text, "min_score": min_score}
             elif wanted == "keyword":
@@ -422,7 +426,7 @@ def vectors_tools() -> list[BaseTool]:
                 embedding_model=embedding_model.strip() or None
             )
             after = await routes.set_collection_model(
-                name, request, workspace_id, vectors=service
+                name, request, workspace_id, current_user=user, vectors=service
             )
             return {"collection": _collection_row(after, workspace_id)}
 

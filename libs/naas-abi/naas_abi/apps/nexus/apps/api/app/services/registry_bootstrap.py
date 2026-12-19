@@ -14,7 +14,22 @@ from naas_abi.apps.nexus.apps.api.app.services.chat.adapters.secondary.postgres 
     ChatSecondaryAdapterPostgres,
 )
 from naas_abi.apps.nexus.apps.api.app.services.chat.service import ChatService
+from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.secondary import graph_iam
+from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.secondary.read_model_source import (
+    TripleStoreGraphSource,
+)
 from naas_abi.apps.nexus.apps.api.app.services.graph.service import GraphService
+from naas_abi.apps.nexus.apps.api.app.services.graph_read_model.factory import (
+    get_graph_read_model,
+)
+from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.secondary.read_model_source import (  # noqa: E501
+    OntologyListingSource,
+)
+from naas_abi.apps.nexus.apps.api.app.services.ontology.factory import (
+    engine_triple_store,
+    projected_ontology_registry,
+    triple_store_ontology_ports,
+)
 from naas_abi.apps.nexus.apps.api.app.services.ontology.service import OntologyService
 from naas_abi.apps.nexus.apps.api.app.services.organizations.adapters.secondary.postgres import (
     OrganizationSecondaryAdapterPostgres,
@@ -56,8 +71,22 @@ def initialize_nexus_service_registry() -> ServiceRegistry:
     )
     search_service = SearchService()
     agents_service = AgentService(AgentSecondaryAdapterPostgres(db_getter=db_getter))
-    graph_service = GraphService()
-    ontology_service = OntologyService()
+    # The graph read model (#1737): lists, KPIs and search of the Knowledge graph and
+    # Ontology pages, derived from the triple store and told of every write.
+    read_model = get_graph_read_model()
+    graph_service = GraphService(read_model=read_model)
+    # Created ontologies: registry and content in the engine's triple store (#1718); the
+    # registry's writes projected into the read model.
+    ontology_registry, ontology_graphs = triple_store_ontology_ports(engine_triple_store)
+    ontology_service = OntologyService(
+        registry=projected_ontology_registry(ontology_registry, read_model),
+        graphs=ontology_graphs,
+        read_model=read_model,
+    )
+    read_model.bind_sources(
+        TripleStoreGraphSource(graph_service._get_catalog_store, graph_iam.owners),
+        OntologyListingSource(ontology_service, ontology_registry),
+    )
 
     return ServiceRegistry.configure(
         RegistryServices(

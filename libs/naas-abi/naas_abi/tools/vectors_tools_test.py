@@ -1,8 +1,8 @@
 """The Vectors agent's tools decide as the workspace's ``/vectors`` routes do: a
 workspace shows its own collections and the platform's its offer keeps, every role
 reads and searches them, owners and admins change the workspace's own, and only the
-platform admin drops a collection. A conversation's file index is its owner's alone. Real IAM, an in-memory Qdrant, the turn's call
-context (the routes' test world)."""
+platform admin drops a collection. A conversation's file index is its owner's alone.
+Real IAM, an in-memory Qdrant, the turn's call context (the routes' test world)."""
 
 from __future__ import annotations
 
@@ -16,17 +16,21 @@ import pytest
 from naas_abi_core.engine.call_context import as_service_account, use_call_context
 
 from naas_abi.agents.feature.context import nexus_feature_context
+from naas_abi.apps.nexus.apps.api.app.core import database
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import workspace_container
 from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
 from naas_abi.apps.nexus.apps.api.app.services.vectors import access
 from naas_abi.apps.nexus.apps.api.app.services.vectors.adapters.primary.vectors__primary_adapter__FastAPI_test import (  # noqa: F401
+    CONVERSATIONS,
     EMBEDDED,
     INDEX,
     ORPHAN,
     OTHER,
+    READ_OWNERS,
     REGISTRY,
     WS,
     _embed,
+    nexus_db,
     world,
 )
 from naas_abi.apps.nexus.apps.api.app.services.vectors.service import VectorsService
@@ -112,9 +116,10 @@ def test_a_stranger_and_a_hidden_collection_are_refused(agent_world) -> None:
             "member", "search_vector_collection", collection=name, query="north"
         )
         assert hidden["status"] == 403
+    # A collection the workspace is not given is not offered there, existing or not.
     assert (
         _run("member", "describe_vector_collection", collection="nowhere")["status"]
-        == 404
+        == 403
     )
 
 
@@ -342,3 +347,72 @@ def test_the_owner_of_the_conversation_reads_its_index(agent_world) -> None:
     assert (
         _run("member", "describe_vector_collection", collection=ORPHAN)["status"] == 403
     )
+
+
+# An empty file index of member's conversation conv-b, placed in ws-1.
+EMPTY_INDEX = "chat_conv-b"
+
+
+@pytest.fixture
+def empty_index(agent_world, monkeypatch) -> str:
+    monkeypatch.setitem(CONVERSATIONS, "conv-b", "member")
+    with as_service_account("engine"):
+        agent_world.store.ensure_collection(EMPTY_INDEX, 3)
+    with as_service_account("api"):
+        for path in (EMPTY_INDEX, f"{EMPTY_INDEX}/*"):
+            agent_world.nexus.iam.put_placement("vector_store", path, agent_world.ws1)
+    return EMPTY_INDEX
+
+
+@pytest.mark.parametrize("user", ["owner", "admin"])
+def test_a_workspace_owner_or_admin_does_not_set_another_s_index_model(
+    agent_world, empty_index, user
+) -> None:
+    refused = _run(
+        user,
+        "set_vector_collection_model",
+        collection=empty_index,
+        embedding_model="acme-embed-small",
+    )
+    assert refused["status"] == 403
+    assert _core_model(agent_world, empty_index) is None
+
+
+def test_the_platform_admin_sets_the_model_of_an_empty_conversation_index(
+    agent_world, empty_index
+) -> None:
+    done = _run(
+        "root",
+        "set_vector_collection_model",
+        collection=empty_index,
+        embedding_model="acme-embed-small",
+    )["collection"]
+    assert (done["name"], done["embedding_model"]) == (empty_index, "acme-embed-small")
+    assert _core_model(agent_world, empty_index) == "acme-embed-small"
+    cleared = _run("root", "set_vector_collection_model", collection=empty_index)
+    assert cleared["collection"]["embedding_model"] is None
+    assert _core_model(agent_world, empty_index) is None
+
+
+def test_a_tool_reads_conversation_owners_on_the_session_of_its_call(
+    agent_world, monkeypatch, tmp_path
+) -> None:
+    """A tool runs on a loop of its own: it reads who owns a conversation on the
+    session ``run_db`` gives it, never on the API process's pool."""
+    sessions = nexus_db(tmp_path)
+    monkeypatch.setattr(access, "_conversation_owners", READ_OWNERS)
+
+    def api_pool() -> Any:
+        raise AssertionError("a tool opened the API process's pool")
+
+    monkeypatch.setattr(database, "AsyncSessionLocal", api_pool)
+
+    async def on_a_session(fn: Any) -> Any:
+        async with sessions() as db:
+            return await fn(db)
+
+    monkeypatch.setattr(tools, "run_db", lambda fn: asyncio.run(on_a_session(fn)))
+    assert _names("member") == {"kb_one", "shared", INDEX}
+    assert _names("viewer") == {"kb_one", "shared"}
+    found = _run("member", "describe_vector_collection", collection=INDEX)
+    assert found["name"] == INDEX

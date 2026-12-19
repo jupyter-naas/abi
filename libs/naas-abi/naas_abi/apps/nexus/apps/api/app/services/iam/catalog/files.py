@@ -30,6 +30,7 @@ authorize nothing: no route asks for them.
 """
 
 from naas_abi.apps.nexus.apps.api.app.services.iam.catalog.dsl import action, rtype
+from naas_abi.apps.nexus.apps.api.app.services.iam.catalog.events import OBJECT_DELETED, OBJECT_PUT
 from naas_abi_core.services.iam.catalog import PlatformAccess
 
 _DEPRECATED = "Deprecated: authorizes nothing (System Files is system_file, at the platform)."
@@ -59,8 +60,8 @@ ACTIONS = (
     # Workspace Files.
     action("ListFiles", "list", "file", feature="files"),
     action("GetFile", "read", "file", feature="files"),
-    action("PutFile", "write", "file", feature="files"),
-    action("DeleteFile", "write", "file", feature="files"),
+    action("PutFile", "write", "file", feature="files", events=OBJECT_PUT),
+    action("DeleteFile", "write", "file", feature="files", events=OBJECT_DELETED),
     # Deprecated (catalog 12): System Files moved to ``system_file`` at the platform.
     # Kept declared for the policies that may name them; no route asks for them.
     action("ListSystemFiles", "admin", "file", feature="files", description=_DEPRECATED),
@@ -72,8 +73,8 @@ ACTIONS = (
     # ``files`` feature is the workspace's it is reached through (the route's).
     action("ListOrgFiles", "list", "file", feature="files"),
     action("GetOrgFile", "read", "file", feature="files"),
-    action("PutOrgFile", "write", "file", feature="files"),
-    action("DeleteOrgFile", "write", "file", feature="files"),
+    action("PutOrgFile", "write", "file", feature="files", events=OBJECT_PUT),
+    action("DeleteOrgFile", "write", "file", feature="files", events=OBJECT_DELETED),
     # Platform Files: nobody's until a policy at the platform grants it.
     action("ListPlatformFiles", "list", "platform_file", description="List Platform Files."),
     action("GetPlatformFile", "read", "platform_file", description="Read a Platform File."),
@@ -82,8 +83,15 @@ ACTIONS = (
         "write",
         "platform_file",
         description="Create, change or move a Platform File.",
+        events=OBJECT_PUT,
     ),
-    action("DeletePlatformFile", "write", "platform_file", description="Delete a Platform File."),
+    action(
+        "DeletePlatformFile",
+        "write",
+        "platform_file",
+        description="Delete a Platform File.",
+        events=OBJECT_DELETED,
+    ),
     # System Files: every key of the object storage, the platform admin's.
     action(
         "ListObjectStoreFiles",
@@ -102,25 +110,27 @@ ACTIONS = (
         "write",
         "system_file",
         description="Create, change or move any file of the object storage (System Files).",
+        events=OBJECT_PUT,
     ),
     action(
         "DeleteObjectStoreFile",
         "write",
         "system_file",
         description="Delete any file of the object storage (System Files).",
+        events=OBJECT_DELETED,
     ),
     # My Files.
     action("ListMyFiles", "list", "my_file"),
     action("GetMyFile", "read", "my_file"),
-    action("PutMyFile", "write", "my_file"),
-    action("DeleteMyFile", "write", "my_file"),
+    action("PutMyFile", "write", "my_file", events=OBJECT_PUT),
+    action("DeleteMyFile", "write", "my_file", events=OBJECT_DELETED),
     # ``/api/platform/storage``: the caller's own ``users/<id>/`` namespace.
     action("ListUserStorage", "list", "user_storage"),
     action("GetUserStorage", "read", "user_storage"),
-    action("PutUserStorage", "write", "user_storage"),
+    action("PutUserStorage", "write", "user_storage", events=OBJECT_PUT),
     # ``root=true``: the whole datastore, every tenant's and the platform's.
     action("ReadRootStorage", "read", "root_storage"),
-    action("WriteRootStorage", "admin", "root_storage"),
+    action("WriteRootStorage", "admin", "root_storage", events=OBJECT_PUT),
 )
 
 # A user's My Files and storage: read by viewers, written by members.

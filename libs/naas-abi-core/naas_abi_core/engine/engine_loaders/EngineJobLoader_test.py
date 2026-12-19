@@ -194,7 +194,10 @@ def test_engine_adds_dataset_maintenance_as_a_kernel_job_owner_in_nats_mode():
         e._Engine__nats_dependencies = None  # type: ignore[attr-defined]
         e._Engine__modules = {"acme.jobs": _Jobs()}  # type: ignore[attr-defined]
         e._Engine__services = SimpleNamespace(  # type: ignore[attr-defined]
-            dataset_available=lambda: True, dataset=object(), all=[]
+            dataset_available=lambda: True,
+            dataset=object(),
+            triple_store_snapshot_available=lambda: False,
+            all=[],
         )
         return e
 
@@ -278,6 +281,42 @@ def test_retention_defaults_keep_a_week_and_skipped_runs_an_hour():
 
     assert (retention.max_age.days, retention.max_runs_per_job) == (7, 1000)
     assert retention.skipped_max_age.total_seconds() == 3600
+
+
+def test_auto_pause_comes_from_the_jobs_configuration():
+    from datetime import timedelta
+
+    hosts: list[_Host] = []
+    loader = _loader(
+        _config(
+            auto_pause={
+                "failures": 3,
+                "min_span_minutes": 30,
+                "probe_every_hours": 2,
+            }
+        ),
+        hosts,
+    )
+
+    loader.start({"acme.jobs": _Jobs()}, document_available=True)
+    try:
+        auto_pause = hosts[0].kwargs["auto_pause"]
+    finally:
+        loader.stop()
+
+    assert auto_pause.enabled and auto_pause.failures == 3
+    assert auto_pause.min_span == timedelta(minutes=30)
+    assert auto_pause.probe_every == timedelta(hours=2)
+
+
+def test_auto_pause_defaults_pause_after_five_failures_over_an_hour():
+    from datetime import timedelta
+
+    auto_pause = NATSJobsConfiguration().auto_pause.to_auto_pause()
+
+    assert auto_pause.enabled and auto_pause.failures == 5
+    assert auto_pause.min_span == timedelta(hours=1)
+    assert auto_pause.probe_every == timedelta(hours=6)
 
 
 def test_a_modules_jobs_run_as_their_own_account_not_the_engine() -> None:
@@ -398,7 +437,9 @@ def _bare_engine(Engine, nats):
     credentials, and no IAM of its own."""
     e = Engine.__new__(Engine)
     e._Engine__configuration = SimpleNamespace(nats=nats)  # type: ignore[attr-defined]
-    e._Engine__services = SimpleNamespace(iam_available=lambda: False)  # type: ignore[attr-defined]
+    e._Engine__services = SimpleNamespace(  # type: ignore[attr-defined]
+        iam_available=lambda: False, events_available=lambda: False
+    )
     e._Engine__credentials = TEST_TOKENS.source("engine")  # type: ignore[attr-defined]
     e._Engine__job_loader = None  # type: ignore[attr-defined]
     e._Engine__job_loader_lock = threading.Lock()  # type: ignore[attr-defined]

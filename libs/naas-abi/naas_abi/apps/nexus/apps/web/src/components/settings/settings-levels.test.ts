@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { accountSettingsNavVisible } from '@/app/account/lib/nav';
+import { accountSettingsNav } from '@/app/account/lib/nav';
 import { orgSettingsNavForRole } from '@/app/organizations/[orgId]/settings/lib/nav';
 import { visiblePlatformSettingsGroups } from '@/app/settings/lib/nav';
 import { SETTINGS_GROUPS } from '@/components/shell/settings-nav';
@@ -12,7 +12,7 @@ import {
 } from './settings-levels';
 
 const member: SettingsLevelsInput = {
-  account: accountSettingsNavVisible,
+  account: accountSettingsNav,
   workspace: null,
   organization: null,
   otherOrganizations: [],
@@ -99,7 +99,7 @@ describe('the levels of Settings', () => {
   it('keeps every group of the platform, each under its heading, Layers and Diagrams in System', () => {
     const platform = settingsLevels(all).find((level) => level.id === 'platform');
     expect(platform?.groups.map((group) => group.label)).toEqual([null, 'Access', 'Features', 'System', 'Observability', 'Resources', 'Data']);
-    expect(platform?.groups[1].links.map((link) => link.label)).toEqual(['Features', 'Core Services', 'Modules', 'Audit']);
+    expect(platform?.groups[1].links.map((link) => link.label)).toEqual(['Features', 'Core Services', 'Modules']);
     expect(platform?.groups[2].links.map((link) => link.label)).toEqual([
       'Agents',
       'Apps',

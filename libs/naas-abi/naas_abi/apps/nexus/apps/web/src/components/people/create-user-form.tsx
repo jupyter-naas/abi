@@ -128,6 +128,7 @@ export function CreateUserForm({
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [creating, setCreating] = useState(false);
+  const [notify, setNotify] = useState(true);
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
   const [avatarPreview, setAvatarPreview] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -228,7 +229,10 @@ export function CreateUserForm({
       setError(built.error);
       return;
     }
-    const { request } = built;
+    const request: CreateUserRequest =
+      built.request.route === 'workspace'
+        ? { ...built.request, body: { ...built.request.body, notify } }
+        : { ...built.request, body: { ...built.request.body, notify } };
     setError('');
     setNotice('');
     setCreating(true);
@@ -532,6 +536,16 @@ export function CreateUserForm({
             {...(loadCapabilities ? { load: loadCapabilities } : {})}
           />
         )}
+        <div className="account-profile-field" data-field="notify">
+          <span className="account-profile-field-label">Invitation</span>
+          <Checkbox
+            label="Send them an invitation email now"
+            checked={notify}
+            onCheckedChange={setNotify}
+            disabled={creating}
+          />
+          <p className="org-settings-footnote">Unchecked: Nexus sends no email; they are created and given access, and Resend on their row sends the invitation when they should sign in. An identity provider that mails its own verification link (Keycloak) still sends it when it creates the account.</p>
+        </div>
       </AccountSectionCard>
 
     </div>

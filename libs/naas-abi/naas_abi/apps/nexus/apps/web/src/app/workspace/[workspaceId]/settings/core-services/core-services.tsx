@@ -1,9 +1,12 @@
 'use client';
 
+import { StatusLine } from '@/components/ui/status-line';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AlertCircle } from 'lucide-react';
 import { ownerHref } from '@/components/access/policies/policy-owners';
+import { ActionEmitsChips, EMITS_NOTE, useActionEmits } from '@/components/activity/action-emits-ui';
+import type { ActionEmitsApi } from '@/components/activity/action-emits';
 import { AccessLevelChoice } from '@/components/settings/access-level-choice';
 import { BulkAccessBar, SelectAllCell, SelectRowCell, useRowSelection } from '@/components/settings/bulk-access';
 import { PolicyPicker } from '@/components/settings/policy-picker';
@@ -51,7 +54,9 @@ const message = (e: unknown, fallback: string) => (e instanceof Error && e.messa
  * "<W> access" caps it for everyone in the workspace, admins included (Denies above the level);
  * another policy grants it to its holders (Allows up to the level). Each change is saved at once,
  * as the caller. An access policy in an older form (`allow_list` false) narrows nothing: its levels
- * read as they are and none is set (the API says it not editable).
+ * read as they are and none is set (the API says it not editable). For a platform administrator,
+ * each action unfolded shows the event types it emits, each a link to
+ * Activity (#1869).
  */
 export function CoreServices({
   workspaceId,
@@ -59,9 +64,13 @@ export function CoreServices({
   initialPolicy = null,
   onPolicyChange,
   pickerPrefix,
+  emitsApi,
 }: {
   workspaceId: string;
   api?: AccessLevelsApi;
+  /** What each action emits (`GET /api/admin/events/emits`); null reads nothing. Left out:
+   *  read for a platform administrator. */
+  emitsApi?: ActionEmitsApi | null;
   initialPolicy?: string | null;
   onPolicyChange?: (policyId: string | null) => void;
   /** Before the Policy dropdown, in its row: Platform settings' Organization picker. */
@@ -94,6 +103,8 @@ export function CoreServices({
     () => (listsEveryItem(workspaceId) ? (state?.rows ?? []) : (state?.rows ?? []).map(withinCeiling)),
     [state, workspaceId],
   );
+  // One read for the page: the services' actions and what they emit.
+  const emits = useActionEmits(useMemo(() => rows.map((row) => row.name), [rows]), emitsApi);
   const table = useSettingsTable({
     rows,
     columns: SERVICE_COLUMNS,
@@ -195,11 +206,7 @@ export function CoreServices({
           {error}
         </Notice>
       )}
-      {notice && (
-        <p className="text-xs text-muted-foreground" role="status" data-services-notice="">
-          {notice}
-        </p>
-      )}
+      <StatusLine marker="services-notice">{notice}</StatusLine>
       {state && !allowList ? (
         <UnnarrowedNotice policy={edited?.name} />
       ) : (
@@ -256,6 +263,8 @@ export function CoreServices({
                         value={row.level}
                         mode={state.mode}
                         disabled={!editable || saving}
+                        emits={emits ? (action) => <ActionEmitsChips action={action} index={emits} /> : undefined}
+                        emitsNote={EMITS_NOTE}
                         onChange={(level) => void change(row, level)}
                       />
                     </td>

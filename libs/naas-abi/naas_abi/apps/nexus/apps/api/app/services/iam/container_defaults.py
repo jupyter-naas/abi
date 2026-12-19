@@ -65,6 +65,8 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
     workspace_container,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
+    Item,
+    Known,
     Offer,
     in_offer_form,
     instances_only,
@@ -90,6 +92,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
 MIGRATION_NAME = "container_defaults_v1"
+# A chain is at most this deep (core's ``policy.MAX_DEPTH``).
+MAX_CHAIN = 8
 ROLES = ("owner", "admin", "member", "viewer")
 ADMIN_ROLES = frozenset({"owner", "admin"})
 NOTHING_SID = "Nothing"
@@ -379,6 +383,110 @@ def new_workspace_offer(slug: str | None, catalog_seed: dict[str, Any] | None) -
             f"Workspace {slug}: not offered, its module is not loaded: {', '.join(unresolved)}"
         )
     return offer.merged(platform_maps())
+
+
+def organization_chain(iam: Any, policy_id: str | None) -> list[Any]:
+    """The documents of ``policy_id`` (an organization's "<O> access") and of the policies
+    above it, nearest first: what a workspace's offer is met with
+    (``workspace_offer.within_organization``). Empty with none; a policy gone ends it."""
+    documents: list[Any] = []
+    seen: set[str] = set()
+    while policy_id and policy_id not in seen and len(documents) < MAX_CHAIN:
+        seen.add(policy_id)
+        try:
+            policy = iam.get_policy(policy_id)
+        except (IAMNotFoundError, ResourceNotFoundError):
+            break
+        documents.append(policy.document)
+        policy_id = policy.parent_id
+    return documents
+
+
+def within_its_organization(
+    iam: Any, offer: Offer, organization_access: str | None, container: str
+) -> Offer:
+    """``offer``, a new workspace's (``container``), met with its organization's access
+    (``organization_access``, "<O> access"): nothing the organization refuses, by its
+    allow-list or a Deny (issue #2052). A wildcard a Deny reaches only in part (every model
+    with one denied, a whole module with one agent denied) is kept: the workspace's access
+    is made under its organization's, whose chain takes the denied part back, so IAM
+    accepts it, and naming it would only freeze the list (issue #2055). What is left out is
+    logged. As ``api``."""
+    if not organization_access:
+        return offer
+    from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
+        refused_part,
+        within_organization,
+    )
+
+    above = organization_chain(iam, organization_access)
+    met = within_organization(offer, above, container, name_wildcards=False)
+    refused = refused_part(offer, met)
+    if refused:
+        logger.info(f"{container}: not offered, its organization refuses it: {refused}")
+    return met
+
+
+def is_under(iam: Any, policy: Any, ancestor_id: str | None) -> bool:
+    """Whether ``policy``'s chain in IAM (its parent, the parent's...) reaches the policy
+    ``ancestor_id``: a workspace's "<W> access" under its organization's "<O> access",
+    whose Denies IAM then takes back for whoever writes it. Read as the caller."""
+    if not ancestor_id:
+        return False
+    seen: set[str] = set()
+    parent = getattr(policy, "parent_id", None)
+    while parent and parent not in seen and len(seen) < MAX_CHAIN:
+        if parent == ancestor_id:
+            return True
+        seen.add(parent)
+        try:
+            parent = iam.get_policy(parent).parent_id
+        except (IAMNotFoundError, ResourceNotFoundError):
+            return False
+    return False
+
+
+def known_models() -> frozenset[str] | None:
+    """The chat models of the engine's registry, every one (read as ``api``): what names
+    "every model" item by item where a Deny reaches one of them. None without an engine."""
+    try:
+        from naas_abi import ABIModule
+        from naas_abi_core.models.Model import ChatModel
+
+        with as_service_account("api"):
+            registry = ABIModule.get_instance().engine.services.model_registry
+            return frozenset(
+                cid
+                for cid, model in registry.list_registered_models()
+                if isinstance(model, ChatModel)
+            )
+    except Exception:  # noqa: BLE001 - no engine (a test, a start before it): not known
+        return None
+
+
+async def deployment_known() -> Known:
+    """What the deployment has (``workspace_offer.Known``): its chat models and its
+    modules' items, by section; a section a source could not list in full is not known."""
+    from naas_abi.apps.nexus.apps.api.app.services.modules import scopes
+
+    unavailable: set[str] = set()
+    try:
+        modules = await scopes.gather(unavailable)
+    except Exception:  # noqa: BLE001 - the modules unknown: their wildcards are not named
+        logger.warning("Module items not listed", exc_info=True)
+        return Known(models=await run_in_threadpool(known_models))
+    items: dict[str, frozenset[Item]] = {}
+    for kind in ("agents", "apps", "workflows", "pipelines", "jobs"):
+        if kind in unavailable:
+            continue
+        items[kind] = frozenset(
+            (str(entry["module"]), str(item["name"]))
+            for entry in modules
+            for item in entry.get(kind) or ()
+            if entry.get("module") and item.get("name")
+        )
+    # The model registry may answer over NATS (up to its timeout): off the loop.
+    return Known(models=await run_in_threadpool(known_models), items=items)
 
 
 def platform_maps() -> Offer:
@@ -735,6 +843,34 @@ def make_workspace(
     )
 
 
+def organization_graphs(iam: Any, org_access_id: str | None) -> frozenset[str]:
+    """The graphs an organization shares with all its workspaces (``GivenGraphsOrg``,
+    ADR ``20261202_graph_shared_with_organization``): the names the access policies of
+    its workspaces (the sub-policies of "<O> access" a workspace owns) hold. A workspace
+    made later starts with them. As ``api``."""
+    if not org_access_id:
+        return frozenset()
+    names: set[str] = set()
+    for policy in iam.list_sub_policies(org_access_id):
+        if is_workspace_container(str(getattr(policy, "owner_scope", ""))):
+            names |= offer_of(policy.document).graphs_org
+    return frozenset(names)
+
+
+def organization_ontologies(iam: Any, org_access_id: str | None) -> frozenset[str]:
+    """The ontologies an organization shares with all its workspaces
+    (``OfferOntologiesOrg``, a created ontology's IRI): what the access policies of its
+    workspaces hold, as ``organization_graphs``. A workspace made later starts with
+    them. As ``api``."""
+    if not org_access_id:
+        return frozenset()
+    refs: set[str] = set()
+    for policy in iam.list_sub_policies(org_access_id):
+        if is_workspace_container(str(getattr(policy, "owner_scope", ""))):
+            refs |= offer_of(policy.document).ontologies_org
+    return frozenset(refs)
+
+
 def make_org_late(iam: Any, org_id: str, label: str) -> DefaultsRecord:
     """``make_org`` for an organization the start-up pass has not seen yet: adopting
     the "<O> access" the sets' move made for it, as ``plan_and_apply`` would, rather
@@ -995,19 +1131,38 @@ class ContainerDefaults:
                 )
             parent = org_record.access_policy_id
         # A workspace in an organization offers its seed and the enabled features,
-        # bounded by the organization's access (its parent): the creator's picks never
-        # reach beyond it. One in none has no parent to bound it: it offers nothing
-        # until the platform administrators widen it, as before; only the platform's
-        # maps are given to it, as to any workspace (``platform_maps``).
+        # met with the organization's access (its parent): nothing it refuses, by its
+        # allow-list or a Deny (issue #2052), so whoever holds the organization's can
+        # always write it again. One in none has no parent to bound it: it offers
+        # nothing until the platform administrators widen it, as before; only the
+        # platform's maps are given to it, as to any workspace (``platform_maps``).
         offer = platform_maps()
         if org_id:
             seed_of = getattr(store, "workspace_seed", None)
             seed = await seed_of(workspace_id) if callable(seed_of) else None
             offer = new_workspace_offer(*(seed or (None, None)))
+            # The graphs the organization shares with all its workspaces: this one too.
+            shared = await run_in_threadpool(
+                lambda: _as_api(lambda iam: organization_graphs(iam, parent))
+            )
+            if shared:
+                offer = replace(offer, graphs_org=offer.graphs_org | shared)
+            # And the ontologies it shares with them (created ones, by IRI).
+            ontologies = await run_in_threadpool(
+                lambda: _as_api(lambda iam: organization_ontologies(iam, parent))
+            )
+            if ontologies:
+                offer = replace(offer, ontologies_org=offer.ontologies_org | ontologies)
+        container = workspace_container(org_id, workspace_id)
         return await self._record(
             store,
             lambda iam: make_workspace(
-                iam, org_id, workspace_id, label, parent=parent, offer=offer
+                iam,
+                org_id,
+                workspace_id,
+                label,
+                parent=parent,
+                offer=within_its_organization(iam, offer, parent, container),
             ),
         )
 
@@ -1279,28 +1434,57 @@ def apply_seeded_offers(
     records: Mapping[str, DefaultsRecord],
     offers: Mapping[str, Offer],
     report: Report,
+    *,
+    widen_orgs: bool = True,
 ) -> None:
     """A configured workspace's seed (``offers``: ``{workspace id: Offer}``, the
-    configuration's own entries) is in its allow-list and its organization's:
+    configuration's own entries) is in its organization's allow-list and its own:
     what it names is added, never removed (as the seeds' app rows: what a person
     turned off is offered again at the next start while the configuration names
-    it). The features are added to the organization's only: the workspace's are
-    its Features setting's (its own were set when it was made). A ceiling of an
-    older version is left to the access migration. As ``api``."""
-    by_org: dict[str, Offer] = {}
+    it). The organization's first (``widen_configured_orgs``); then the workspace's,
+    its instances alone and met with its organization's access (nothing it refuses,
+    issue #2052): the workspace's features are its Features setting's (its own were set
+    when it was made). A ceiling of an older version is left to the access migration.
+    ``widen_orgs`` False: the organizations were widened already (``plan_and_apply``).
+    As ``api``."""
+    if widen_orgs:
+        widen_configured_orgs(iam, workspaces, records, offers, report)
     for workspace_id, offer in sorted(offers.items()):
         if workspace_id not in workspaces:
             continue
         org_id = workspaces[workspace_id][0]
         record = records.get(workspace_container(org_id, workspace_id))
+        org_record = records.get(org_container(org_id)) if org_id else None
         try:
-            if record is not None and widen_offer(
-                iam, record.access_policy_id, instances_only(offer)
-            ):
+            if record is None:
+                continue
+            wanted = instances_only(offer)
+            if org_record is not None:
+                wanted = within_its_organization(
+                    iam, wanted, org_record.access_policy_id, record.container
+                )
+            if widen_offer(iam, record.access_policy_id, wanted):
                 report.offered.append(record.container)
         except Exception as exc:  # noqa: BLE001 - the others go on; this one at the next start
             logger.exception(f"The seed of {workspace_id} is not in its access policy")
             report.failed.append(f"{workspace_id}: {exc}")
+
+
+def widen_configured_orgs(
+    iam: Any,
+    workspaces: Mapping[str, tuple[str | None, str]],
+    records: Mapping[str, DefaultsRecord],
+    offers: Mapping[str, Offer],
+    report: Report,
+) -> None:
+    """The seeds of an organization's configured workspaces (``offers``) added to its
+    allow-list, never removed: the configuration is the platform's choice, it reaches
+    the workspaces. Before they are made or widened, which are met with it. As ``api``."""
+    by_org: dict[str, Offer] = {}
+    for workspace_id, offer in sorted(offers.items()):
+        if workspace_id not in workspaces:
+            continue
+        org_id = workspaces[workspace_id][0]
         if org_id:
             # What a workspace is given of the graphs and the maps is its own: never its
             # organization's.
@@ -1310,8 +1494,11 @@ def apply_seeded_offers(
     for org_id, offer in sorted(by_org.items()):
         record = records.get(org_container(org_id))
         try:
-            # The configuration is the platform's choice: it reaches the workspaces.
-            if record is not None and widen_offer(iam, record.access_policy_id, offer):
+            if (
+                record is not None
+                and widen_offer(iam, record.access_policy_id, offer)
+                and record.container not in report.offered
+            ):
                 report.offered.append(record.container)
         except Exception as exc:  # noqa: BLE001 - the others go on; this one at the next start
             logger.exception(f"The seeds of {org_id}'s workspaces are not in its access policy")
@@ -1364,6 +1551,9 @@ def plan_and_apply(
         except Exception as exc:  # noqa: BLE001 - the others go on; this one at the next start
             logger.exception(f"No access policy and groups for {container}")
             report.failed.append(f"{container}: {exc}")
+    # The configuration's seeds widen the organizations first: a configured workspace
+    # made below is met with its organization's access as it will be.
+    widen_configured_orgs(iam, workspaces, records, offers, report)
     for workspace_id in missing_workspaces:
         org_id, label = workspaces[workspace_id]
         container = workspace_container(org_id, workspace_id)
@@ -1377,14 +1567,20 @@ def plan_and_apply(
                 org_record = records.get(org_container(org_id)) if org_id else None
                 if org_id and org_record is None:
                     raise RuntimeError(f"its organization {org_id} has no access policy")
+                parent = org_record.access_policy_id if org_record is not None else None
+                offer = offers.get(workspace_id)
                 record = make_workspace(
                     iam,
                     org_id,
                     workspace_id,
                     label,
-                    parent=org_record.access_policy_id if org_record is not None else None,
+                    parent=parent,
                     made_before=made_before,
-                    offer=offers.get(workspace_id),
+                    offer=(
+                        within_its_organization(iam, offer, parent, container)
+                        if offer is not None
+                        else None
+                    ),
                 )
                 report.made.append(container)
             records[container] = record
@@ -1393,7 +1589,7 @@ def plan_and_apply(
             logger.exception(f"No access policy and groups for {container}")
             report.failed.append(f"{container}: {exc}")
     reparent_workspace_access(iam, workspaces, records, report)
-    apply_seeded_offers(iam, workspaces, records, offers, report)
+    apply_seeded_offers(iam, workspaces, records, offers, report, widen_orgs=False)
     # The groups are made empty (#1585): who belongs where is theirs from now on, and
     # the roles held before stay attachments until the access move (#1587).
     return made, report
@@ -1593,11 +1789,19 @@ __all__ = [
     "people_name",
     "workspace_name",
     "apply_seeded_offers",
+    "organization_chain",
+    "widen_configured_orgs",
+    "within_its_organization",
+    "known_models",
+    "deployment_known",
+    "is_under",
     "configured_offers",
     "migrate",
     "moves_pending",
     "new_workspace_offer",
     "nothing_document",
+    "organization_graphs",
+    "organization_ontologies",
     "sync",
     "widen_offer",
 ]

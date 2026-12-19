@@ -4,9 +4,10 @@ wired to it (an in-memory Qdrant).
 The world: ``ws-1`` and ``ws-2`` of ``org-1``. ``kb_one`` is placed in ws-1 (made from
 the workspace: the collection records its embedding model in the store, and its vectors
 record it too, as provenance), ``kb_two`` in ws-2;
-``shared`` and ``secret`` are the platform's, shared by the deployment with every
-workspace role, read-only. ws-1's offer closes ``secret`` and, to no effect, its own
-``kb_one``. ``member`` is a member of both workspaces; ``root`` the platform admin, who
+``shared`` and ``secret`` are the platform's, read-only, and each workspace's offer gives
+them (#1935; IAM's part of the given statement stands here as a platform grant of both).
+ws-1's offer closes ``secret`` and, to no effect, its own ``kb_one``. ``member`` is a
+member of both workspaces; ``root`` the platform admin, who
 alone reaches Platform Settings' routes (``/admin/collections``).
 
 ``chat_conv-a`` is the file index of ``member``'s conversation ``conv-a`` in ws-1, and
@@ -16,7 +17,10 @@ conversations are personal, so only their owner (and the platform admin) sees th
 
 from __future__ import annotations
 
+import asyncio
 import sys
+from collections.abc import AsyncIterator, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from types import SimpleNamespace
 
 import numpy as np
@@ -24,7 +28,10 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import get_current_user_required
+from naas_abi.apps.nexus.apps.api.app.core import database
+from naas_abi.apps.nexus.apps.api.app.models import ConversationModel
 from naas_abi.apps.nexus.apps.api.app.services.iam.bootstrap import shared_repo_grants
+from naas_abi.apps.nexus.apps.api.app.services.iam.names import nexus_resource
 from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
 from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import Offer
 from naas_abi.apps.nexus.apps.api.app.services.vectors import access
@@ -54,12 +61,15 @@ from naas_abi_core.services.vector_store.adapters.QdrantInMemoryAdapter import (
 )
 from naas_abi_core.services.vector_store.VectorStoreService import VectorStoreService
 from qdrant_client.models import PointStruct
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 WS = "ws-1"
 # The conversation index of member's conversation, and one whose conversation is gone.
 INDEX = "chat_conv-a"
 ORPHAN = "chat_gone"
 CONVERSATIONS = {"conv-a": "member"}
+# How access.py reads the owners of conversations (the world fixture replaces it).
+READ_OWNERS = access._conversation_owners
 OTHER = "ws-2"
 SHARED = ("shared", "secret")
 # What a text embeds to, as the collection's model would (``hash-v1`` here).
@@ -111,8 +121,11 @@ def _store_legacy(store: VectorStoreService, collection: str, ids, vectors, meta
 def world(monkeypatch):
     async def offers_of(workspace_id: str):
         if workspace_id == WS:
-            return [Offer.of(features=["vectors"], vectors_closed=["secret", "kb_one"]), None]
-        return [Offer.of(features=["vectors"])]
+            return [
+                Offer.of(features=["vectors"], vectors=SHARED, vectors_closed=["secret", "kb_one"]),
+                None,
+            ]
+        return [Offer.of(features=["vectors"], vectors=SHARED)]
 
     async def conversation_owners(conversation_ids: list[str]) -> dict[str, str]:
         return {c: CONVERSATIONS[c] for c in conversation_ids if c in CONVERSATIONS}
@@ -141,8 +154,13 @@ def world(monkeypatch):
             ),
             member_writes=False,
         )
+        given = roles.PlatformGrant(
+            "nexus",
+            tuple(nexus_resource("vector_collection", id=name) for name in SHARED),
+            member_writes=False,
+        )
         with as_service_account("engine"):
-            nexus.iam.set_platform_grants([*shared_repo_grants("abi/monorepo"), shared])
+            nexus.iam.set_platform_grants([*shared_repo_grants("abi/monorepo"), shared, given])
         store = VectorStoreService(QdrantInMemoryAdapter())
         store.set_services(IEngine.Services(iam=nexus.iam))
         with as_service_account("engine"):
@@ -195,6 +213,36 @@ def world(monkeypatch):
                 nexus.iam.put_placement("vector_store", name, container)
                 nexus.iam.put_placement("vector_store", f"{name}/*", container)
         yield SimpleNamespace(nexus=nexus, store=store, ws1=ws1)
+
+
+def nexus_db(tmp_path) -> Callable[[], AbstractAsyncContextManager[AsyncSession]]:
+    """A Nexus database (a SQLite file) with the conversations of ``CONVERSATIONS``: a
+    factory of sessions, each on an engine of the loop it is opened on."""
+    url = f"sqlite+aiosqlite:///{tmp_path / 'nexus.db'}"
+
+    @asynccontextmanager
+    async def session() -> AsyncIterator[AsyncSession]:
+        engine = create_async_engine(url)
+        try:
+            async with async_sessionmaker(engine, expire_on_commit=False)() as db:
+                yield db
+        finally:
+            await engine.dispose()
+
+    async def seed() -> None:
+        engine = create_async_engine(url)
+        async with engine.begin() as conn:
+            await conn.run_sync(ConversationModel.__table__.create)
+        await engine.dispose()
+        async with session() as db:
+            db.add_all(
+                ConversationModel(id=conversation, workspace_id=WS, user_id=owner, title="T")
+                for conversation, owner in CONVERSATIONS.items()
+            )
+            await db.commit()
+
+    asyncio.run(seed())
+    return session
 
 
 def _http(world, user: str) -> TestClient:
@@ -290,8 +338,9 @@ def test_describe_says_the_embedding_model_the_collection_records(world) -> None
     assert (one["embedding_model"], one["text_search"]) == ("hash-v1", True)
     shared = http.get("/vectors/shared", params={"workspace_id": WS}).json()
     assert (shared["embedding_model"], shared["text_search"]) == (None, False)
+    # A collection the workspace is not given is not offered there, existing or not.
     missing = http.get("/vectors/nowhere", params={"workspace_id": WS})
-    assert missing.status_code == 404
+    assert missing.status_code == 403
     assert http.get("/vectors/bad name!", params={"workspace_id": WS}).status_code == 400
 
 
@@ -705,36 +754,36 @@ def test_the_model_of_a_filled_collection_does_not_change(world) -> None:
 def test_a_superadmin_corrects_the_wrong_model_of_a_filled_collection(world) -> None:
     root = _platform(world, "root")
     corrected = root.put(
-        "/vectors/admin/collections/chat_one/model",
+        "/vectors/admin/collections/kb_one/model",
         json={"embedding_model": "acme-embed-any", "correct": True},
     )
     assert corrected.status_code == 200, corrected.text
     assert corrected.json()["embedding_model"] == "acme-embed-any"
-    assert _core_model(world, "chat_one") == "acme-embed-any"
+    assert _core_model(world, "kb_one") == "acme-embed-any"
     # Cleared too, when the collection should record none.
     cleared = root.put(
-        "/vectors/admin/collections/chat_one/model",
+        "/vectors/admin/collections/kb_one/model",
         json={"embedding_model": None, "correct": True},
     )
     assert (cleared.status_code, cleared.json()["embedding_model"]) == (200, None)
     # The dimension still applies.
     wrong = root.put(
-        "/vectors/admin/collections/chat_one/model",
+        "/vectors/admin/collections/kb_one/model",
         json={"embedding_model": "acme-embed-large", "correct": True},
     )
     assert wrong.status_code == 409
-    assert _core_model(world, "chat_one") is None
+    assert _core_model(world, "kb_one") is None
 
 
 def test_a_workspace_admin_does_not_correct_a_locked_model(world) -> None:
     admin = _http(world, "admin")
     refused = admin.put(
-        f"/vectors/chat_one/model?workspace_id={WS}",
+        f"/vectors/kb_one/model?workspace_id={WS}",
         json={"embedding_model": "acme-embed-any", "correct": True},
     )
     # The workspace's route has no correction: the store's lock answers.
     assert refused.status_code == 409, refused.text
-    assert _core_model(world, "chat_one") == "hash-v1"
+    assert _core_model(world, "kb_one") == "hash-v1"
 
 
 def test_a_model_of_another_dimension_is_refused_and_an_unknown_one_too(world) -> None:
@@ -944,6 +993,45 @@ def test_a_workspace_does_not_create_a_collection_with_a_conversation_index_name
         "/vectors/",
         params={"workspace_id": WS},
         json={"name": "chat_mine", "embedding_model": "hash-v1"},
+    )
+    assert answer.status_code == 400, answer.text
+    assert answer.json()["detail"] == access.CONVERSATION_INDEX
+    with as_service_account("engine"):
+        assert "chat_mine" not in world.store.list_collections()
+
+
+def test_the_routes_read_conversation_owners_on_the_api_s_pool(
+    world, monkeypatch, tmp_path
+) -> None:
+    monkeypatch.setattr(access, "_conversation_owners", READ_OWNERS)
+    monkeypatch.setattr(database, "AsyncSessionLocal", nexus_db(tmp_path))
+    member = _http(world, "member")
+    assert set(_listed(member, WS)) == {"kb_one", "shared", INDEX}
+    assert member.get(f"/vectors/{INDEX}", params={"workspace_id": WS}).status_code == 200
+    assert INDEX not in _listed(_http(world, "owner"), WS)
+
+
+def test_a_collection_named_chat_alone_is_the_platform_admin_s(world) -> None:
+    """``chat_`` names no conversation: an index without one, as ``chat_gone`` is."""
+    with as_service_account("engine"):
+        world.store.ensure_collection("chat_", 3)
+    with as_service_account("api"):
+        for path in ("chat_", "chat_/*"):
+            world.nexus.iam.put_placement("vector_store", path, world.ws1)
+    for user in ("owner", "admin", "member", "viewer"):
+        http = _http(world, user)
+        assert "chat_" not in _listed(http, WS), user
+        assert http.get("/vectors/chat_", params={"workspace_id": WS}).status_code == 403
+    root = _http(world, "root")
+    assert "chat_" in _listed(root, WS)
+    assert root.get("/vectors/chat_", params={"workspace_id": WS}).status_code == 200
+
+
+def test_platform_settings_does_not_create_a_collection_with_a_conversation_index_name(
+    world,
+) -> None:
+    answer = _platform(world, "root").post(
+        "/vectors/admin/collections", json={"name": "chat_mine", "dimension": 3}
     )
     assert answer.status_code == 400, answer.text
     assert answer.json()["detail"] == access.CONVERSATION_INDEX

@@ -28,8 +28,10 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import (
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import PLATFORM
 from naas_abi.apps.nexus.apps.api.app.services.people import runtime as people_runtime
 from naas_abi.apps.nexus.apps.api.app.services.people.port import (
+    LEVELS,
     MAX_SEARCH,
     MIN_QUERY,
+    NOT_ADMIN_LEVELS,
     AddedUser,
     AlreadyActiveError,
     AlreadyMemberError,
@@ -67,6 +69,7 @@ __all__ = [
     "CreateOrLinkResult",
     "Grant",
     "LAST_ORG_ADMIN",
+    "LEVEL_PATTERN",
     "Level",
     "PeopleServicePort",
     "PlatformUser",
@@ -86,6 +89,8 @@ __all__ = [
 ]
 
 MAX_CANDIDATES = MAX_SEARCH
+# A level a request may ask for (``people.port.LEVELS``), as a body's pattern.
+LEVEL_PATTERN = r"^(" + "|".join(LEVELS) + r")$"
 
 
 class PeopleServicePort(Protocol):
@@ -101,6 +106,7 @@ class PeopleServicePort(Protocol):
         by: Any,
         profile: Mapping[str, str] | None = None,
         organization_id: str | None = None,
+        notify: bool = True,
     ) -> CreateOrLinkResult: ...
 
     async def add_existing(
@@ -236,9 +242,9 @@ def level_and_admin(
         if role == "admin":
             return None, True
         level = role
-    if level is not None and level not in ("viewer", "member"):
+    if level is not None and level not in LEVELS:
         raise ValueError(f"Unknown level {level!r}")
-    if level == "viewer" and admin:
+    if level in NOT_ADMIN_LEVELS and admin:
         raise ValueError("A workspace admin is a Member: a Viewer administers nothing")
     return level, bool(admin)  # type: ignore[return-value]
 

@@ -1,5 +1,6 @@
 'use client';
 
+import { getWorkspaceHomePath } from '@/lib/feature-access';
 import { useEffect, useState } from 'react';
 import { Building2, ArrowRight, ArrowLeft } from 'lucide-react';
 import { useRouter } from 'next/navigation';
@@ -42,7 +43,7 @@ export default function OrganizationsPage() {
 
   const handleCancel = () => {
     if (currentWorkspaceId) {
-      router.push(`/workspace/${currentWorkspaceId}/chat`);
+      router.push(getWorkspaceHomePath(currentWorkspaceId));
     } else {
       router.push('/');
     }

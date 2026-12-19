@@ -79,12 +79,15 @@ def test_a_batch_saves_as_the_caller_and_a_malformed_one_changes_nothing(client)
     rows = {row["key"]: row for row in saved.json()["features"]}
     assert saved.json()["errors"] == {}
     assert (rows["chat"]["choice"], rows["files"]["choice"]) == ("everyone", "nobody")
+    # Dave may not read the workspace's configuration: the save asks its read first, and
+    # answers nothing of it (#1342).
     refused = client.put(
         PATH,
         json={"changes": [{"feature": "chat", "choice": "nobody"}]},
         headers={"x-user": "dave"},
     )
-    assert refused.status_code == 200 and "chat" in refused.json()["errors"]
+    assert refused.status_code == 403
+    assert set(refused.json()) == {"detail"} and "Alpha" not in refused.text
 
 
 def test_the_offer_reads_as_configuration_and_saves_as_the_caller(client):

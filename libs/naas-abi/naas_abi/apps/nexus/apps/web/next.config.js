@@ -1,5 +1,15 @@
 const path = require('path');
 
+// A workspace page that was retired, and the one that replaced it. The IDE and code
+// review moved into Code; Lab is retired; the Knowledge Graph explorer replaced Network
+// (`class` opens the same class there).
+const RETIRED_WORKSPACE_PAGES = [
+  ['ide', 'code/workspaces'],
+  ['lab', 'code'],
+  ['review', 'code/pulls'],
+  ['graph/network', 'graph/explorer'],
+];
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
@@ -16,9 +26,16 @@ const nextConfig = {
   experimental: {
     optimizePackageImports: ['lucide-react'],
   },
+  // pnpm's strict package isolation stops the bundler from resolving this
+  // ESM-only package through normal module lookup; point it directly to the
+  // bundle file. Next 16 builds with Turbopack, Next 15 with webpack: both
+  // carry the alias.
+  turbopack: {
+    resolveAlias: {
+      '@embedpdf/snippet': './node_modules/@embedpdf/snippet/dist/embedpdf.js',
+    },
+  },
   webpack(config) {
-    // pnpm's strict package isolation stops webpack from resolving this ESM-only
-    // package through normal module lookup; point it directly to the bundle file.
     config.resolve.alias['@embedpdf/snippet'] = path.resolve(
       __dirname,
       'node_modules/@embedpdf/snippet/dist/embedpdf.js'
@@ -46,6 +63,22 @@ const nextConfig = {
         destination: '/workspace/:workspaceId/settings/general',
         permanent: true,
       },
+      // Retired pages, kept for bookmarks (the query string is carried over), at both
+      // workspace prefixes: middleware rewrites `/org/:orgSlug/workspace/...` after
+      // redirects run, so that prefix needs its own.
+      ...RETIRED_WORKSPACE_PAGES.flatMap(([from, to]) =>
+        ['/workspace/:workspaceId', '/org/:orgSlug/workspace/:workspaceId'].map((prefix) => ({
+          source: `${prefix}/${from}`,
+          destination: `${prefix}/${to}`,
+          permanent: true,
+        })),
+      ),
+      // Account › Security had nothing to act on: removed (Profile says who deletes an account).
+      {
+        source: '/account/security',
+        destination: '/account/profile',
+        permanent: true,
+      },
     ];
   },
   async rewrites() {
@@ -59,7 +92,8 @@ const nextConfig = {
         destination: '/auth/register',
       },
       // /app-html/* is handled by the route handler (or Caddy → ABI). Do not
-      // rewrite here and never forge ABI_API_KEY for anonymous browsers.
+      // rewrite here and never add a credential for anonymous browsers: only
+      // the caller's own (a session's app link, an ``abi_gk_`` link) opens it.
     ];
   },
   images: {

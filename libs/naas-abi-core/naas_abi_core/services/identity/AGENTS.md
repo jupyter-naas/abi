@@ -11,7 +11,10 @@ resolves them to IAM users. Authorization stays with IAM (`services/iam`).
   through two providers is two principals: nothing links them automatically.
 - **Verification** reads each issuer's discovery document and JWKS, follows key
   rotation, and checks `iss`, the signature, `aud`/`azp`, `exp`, `nbf`/`iat`
-  (30 s of skew) and the nonce.
+  (30 s of skew) and the nonce. `aud`/`azp` are the provider's configured client,
+  unless `verify_token` names another (`client_id`): Nexus checks a relying app's
+  ID token for the app's own client at that provider (#2046). Naming a client
+  never widens: the token must be that client's and no other's.
 - **Groups**: the provider's `groups_claim` values map to IAM groups through
   `iam.map_idp_group`; the mapped ids come back with the user (the engine
   token's `grp`).
@@ -124,6 +127,14 @@ identity.end_session_url("acme", id_token_hint=..., post_logout_redirect_uri=...
   platform administrator's (Nexus's Platform settings › Users: rename, deactivate, reactivate,
   delete): Nexus calls as `api` on their behalf, so their own rights bound the call; `api`
   holds both in its enumerated statements, a module needs a grant.
+- **Events** (`ontologies/modules/IdentityEventOntology.ttl`). `identity:SignIn`: the
+  service records each interactive sign-in in `exchange_code` (signed in, failed with its
+  code, refused to a suspended or deleted user) and a refresh refused to such a user;
+  best effort, never a token, an email or an error's message. A relying party records
+  `identity:SignIn` only for a refusal of its own the service never saw (Nexus:
+  `expired_request`, `browser_mismatch`, `email_in_use`), and `identity:SignOut` when a
+  person ends their session there (#1941): both realize `identity:SignIn` (revocation
+  and end-session are its operations), which names them back (`SIGN_OUT_EVENTS`).
 - **Pending grants.** `authenticate` (so a code exchange and a refresh too) calls
   `iam.claim_pending_grants` for the user it resolved, as the engine: what an invitation
   granted that email on that provider attaches at the first sign-in with it verified

@@ -4,14 +4,21 @@ import { authFetch } from './auth';
 
 const getApiBase = () => getApiUrl();
 
-export type ServerType = 'ollama' | 'abi' | 'vllm' | 'llamacpp' | 'custom';
+/** The types a new server can have. */
+export type ServerType = 'ollama' | 'vllm' | 'llamacpp' | 'custom';
+
+/**
+ * The type of a saved server: also 'abi', on rows saved before the ABI server path
+ * was removed. Such a row still lists, and chat ignores it.
+ */
+export type SavedServerType = ServerType | 'abi';
 
 export type ServerStatus = 'online' | 'offline' | 'checking' | 'unknown';
 
 export interface Server {
   id: string;
   name: string;
-  type: ServerType;
+  type: SavedServerType;
   endpoint: string;        // Base URL (e.g., http://localhost:11434)
   description: string;
   enabled: boolean;
@@ -35,7 +42,9 @@ interface ServersState {
   // Actions
   setCurrentWorkspace: (workspaceId: string) => void;
   fetchServers: (workspaceId: string) => Promise<void>;
-  addServer: (server: Omit<Server, 'id' | 'status' | 'lastChecked' | 'createdAt' | 'updatedAt'>) => Promise<string>;
+  addServer: (
+    server: Omit<Server, 'id' | 'type' | 'status' | 'lastChecked' | 'createdAt' | 'updatedAt'> & { type: ServerType },
+  ) => Promise<string>;
   updateServer: (id: string, updates: Partial<Omit<Server, 'id' | 'createdAt'>>) => Promise<void>;
   deleteServer: (id: string) => Promise<void>;
   toggleServer: (id: string) => Promise<void>;
@@ -52,7 +61,6 @@ const generateId = () => Math.random().toString(36).substring(2, 15);
 // Default server configurations
 const serverDefaults: Record<ServerType, { healthPath: string; modelsPath: string }> = {
   ollama: { healthPath: '/api/tags', modelsPath: '/api/tags' },
-  abi: { healthPath: '/health', modelsPath: '/api/v1/models' },
   vllm: { healthPath: '/health', modelsPath: '/v1/models' },
   llamacpp: { healthPath: '/health', modelsPath: '/v1/models' },
   custom: { healthPath: '/health', modelsPath: '/models' },
@@ -297,9 +305,9 @@ export const useServersStore = create<ServersState>()((set, get) => ({
 }));
 
 // Server type labels and icons
-export const serverTypeLabels: Record<ServerType, string> = {
+export const serverTypeLabels: Record<SavedServerType, string> = {
   ollama: 'Ollama',
-  abi: 'ABI Server',
+  abi: 'ABI Server (not used)',
   vllm: 'vLLM',
   llamacpp: 'llama.cpp',
   custom: 'Custom',
@@ -307,7 +315,6 @@ export const serverTypeLabels: Record<ServerType, string> = {
 
 export const serverTypeDescriptions: Record<ServerType, string> = {
   ollama: 'Run open-source models locally with Ollama',
-  abi: 'NEXUS ABI inference server (local or remote)',
   vllm: 'High-throughput LLM serving with vLLM',
   llamacpp: 'Efficient CPU/GPU inference with llama.cpp',
   custom: 'Custom OpenAI-compatible server',

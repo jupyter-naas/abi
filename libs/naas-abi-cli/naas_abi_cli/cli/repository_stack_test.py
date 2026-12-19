@@ -173,8 +173,38 @@ def test_docker_compose_reads_the_legacy_profile(tmp_path: Path) -> None:
     legacy = _compose_services(tmp_path, "legacy")
 
     assert "nats" in default
+    assert {"jaeger", "jaeger-init"} <= default
     assert not LEGACY_SERVICES & default
     assert legacy - default == LEGACY_SERVICES
+
+
+# The retired shared deployment key, spelled in two parts so that
+# `git grep -i` for its name finds only the decision text (libs/naas-abi-cli/AGENTS.md).
+RETIRED_KEY = "ABI_API" + "_KEY"
+
+
+@pytest.mark.skipif(
+    not (REPO_ROOT / ".git").exists() or shutil.which("git") is None,
+    reason="needs git and the repository's work tree",
+)
+def test_no_repository_file_names_the_retired_key() -> None:
+    """The repository's stack, configs, CI, scripts and the CLI name no shared
+    deployment key (#1354): each caller brings its own credential. Only the
+    CLI's decision text and the CHANGELOGs keep its name."""
+    result = subprocess.run(
+        ["git", "grep", "-l", "-i", RETIRED_KEY, "--"]
+        + [":(glob)*", ".github", "scripts", "docker"]
+        + ["libs/naas-abi-cli", "docs/reference/naas_abi_cli", ":!*CHANGELOG.md"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    # 0: found, 1: nothing found; anything else is a grep that did not run.
+    assert result.returncode in (0, 1), result.stderr
+    found = result.stdout.split()
+    assert set(found) <= {"libs/naas-abi-cli/AGENTS.md"}, found
 
 
 def test_the_repository_mcp_server_keeps_off_by_default_and_holds_no_key() -> None:
@@ -183,5 +213,21 @@ def test_the_repository_mcp_server_keeps_off_by_default_and_holds_no_key() -> No
 
     assert service["profiles"] == ["mcp"]
     names = [str(item).split("=", 1)[0] for item in service["environment"]]
-    assert "ABI_API_KEY" not in names
+    assert RETIRED_KEY not in names
     assert "MCP_ALLOWED_HOSTS" in names
+
+
+def test_abi_stack_start_traces_to_the_jaeger_service(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """The engine and the Nexus API send spans to the stack's Jaeger, and the
+    Nexus System app reads them through the API at its query API."""
+    telemetry = _render(
+        REPO_ROOT / "config.local.yaml", monkeypatch, tmp_path
+    ).telemetry
+
+    assert telemetry.enabled is True
+    assert telemetry.otlp_endpoint == "http://jaeger:4318"
+    assert telemetry.query_url == "http://jaeger:16686"
+    # The UI, published on this machine only.
+    assert telemetry.ui_url == "http://localhost:16686"

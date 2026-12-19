@@ -352,7 +352,7 @@ export function IndividualDetailPanel({
   const handleDeleteDataProperty = async (predicateUri: string, value: string, key: string) => {
     const ok = await confirm({
       title: 'Delete data property?',
-      description: `Remove "${compactUri(predicateUri)}" = "${value}" from this individual.`,
+      description: `Remove "${compactUri(predicateUri)}" = "${value}" from this instance.`,
       confirmLabel: 'Delete',
     });
     if (!ok) return;
@@ -563,7 +563,7 @@ export function IndividualDetailPanel({
   ) => {
     const ok = await confirm({
       title: 'Delete object property?',
-      description: `Remove "${predicate}" → "${targetLabel}" from this individual.`,
+      description: `Remove "${predicate}" → "${targetLabel}" from this instance.`,
       confirmLabel: 'Delete',
     });
     if (!ok) return;
@@ -671,7 +671,7 @@ export function IndividualDetailPanel({
 
   const handleDeleteIndividual = async () => {
     const ok = await confirm({
-      title: 'Delete individual?',
+      title: 'Delete instance?',
       description: `This will permanently remove "${title}" and all its triples from the graph.`,
       confirmLabel: 'Delete',
     });
@@ -1036,7 +1036,7 @@ export function IndividualDetailPanel({
                 <p className="text-sm text-muted-foreground">
                   {classUri
                     ? 'No datatype properties found for this class.'
-                    : 'Assign a class to this individual to add data properties.'}
+                    : 'Assign a class to this instance to add data properties.'}
                 </p>
               ) : (
                 <>
@@ -1360,7 +1360,7 @@ export function IndividualDetailPanel({
                 <p className="text-sm text-muted-foreground">
                   {classUri
                     ? 'No object properties found for this class.'
-                    : 'Assign a class to this individual to add relations.'}
+                    : 'Assign a class to this instance to add relations.'}
                 </p>
               ) : (
                 <>

@@ -30,12 +30,34 @@ export interface MapsPermissionsResponse {
   items: MapsAccessItem[];
 }
 
+/** One kind's mode (`GET /api/maps/permissions/mode`): every deployment item given (the ones
+ *  added later too), or those named; `used`: the deployment items the workspace uses now. */
+export interface MapsKindMode {
+  every: boolean;
+  used: string[];
+  seeds: string[];
+}
+
+export interface MapsAccessMode {
+  workspace_id: string;
+  layout: MapsKindMode;
+  basemap: MapsKindMode;
+}
+
+/** The answer when the workspace's access policy is no allow-list yet: no mode to read. */
+export const NOT_AN_OFFER_STATUS = 409;
+
 const base = () => `${getApiUrl()}/api/maps/permissions`;
 const ws = (workspaceId: string) => `workspace_id=${encodeURIComponent(workspaceId)}`;
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await authFetch(url, init);
   if (response.ok) return (await response.json()) as T;
+  throw await failure(response);
+}
+
+/** The error a refused answer says (its `detail`, or its `errors`). */
+async function failure(response: Response): Promise<LayoutApiError> {
   let detail: unknown;
   try {
     detail = ((await response.json()) as { detail?: unknown }).detail;
@@ -44,13 +66,28 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   }
   if (detail && typeof detail === 'object' && Array.isArray((detail as { errors?: unknown }).errors)) {
     const errors = (detail as { errors: string[] }).errors;
-    throw new LayoutApiError(errors.join('\n'), errors);
+    return new LayoutApiError(errors.join('\n'), errors);
   }
-  throw new LayoutApiError(typeof detail === 'string' ? detail : `Request failed (${response.status})`);
+  return new LayoutApiError(typeof detail === 'string' ? detail : `Request failed (${response.status})`);
 }
 
 export const mapsPermissionsApi = {
   list: (workspaceId: string) => request<MapsPermissionsResponse>(`${base()}?${ws(workspaceId)}`),
+  /** Null when the workspace's access policy is no allow-list yet (409). */
+  mode: async (workspaceId: string): Promise<MapsAccessMode | null> => {
+    const response = await authFetch(`${base()}/mode?${ws(workspaceId)}`);
+    if (response.status === NOT_AN_OFFER_STATUS) return null;
+    if (!response.ok) throw await failure(response);
+    return (await response.json()) as MapsAccessMode;
+  },
+  /** Every deployment item of `kind` (giving: the platform admin's), or those used now, by name
+   *  (narrowing: a workspace admin may). */
+  setMode: (workspaceId: string, kind: MapsItemKind, every: boolean) =>
+    request<MapsAccessMode>(`${base()}/mode?${ws(workspaceId)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind, every }),
+    }),
   update: (
     workspaceId: string,
     kind: MapsItemKind,

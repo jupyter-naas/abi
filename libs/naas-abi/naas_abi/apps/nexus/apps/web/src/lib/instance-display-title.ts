@@ -40,6 +40,22 @@ function isIriLocalName(value: string, uri?: string): boolean {
   return value === uri || value === uriLocalName(uri);
 }
 
+/** Longest title a heading shows; the full label stays in its tooltip. */
+export const INSTANCE_TITLE_MAX = 80;
+
+/**
+ * A title cut to `max` characters at a word boundary, with an ellipsis: a label that
+ * is a whole paragraph (an extracted statement) never makes a heading of it.
+ */
+export function shortenInstanceTitle(title: string, max = INSTANCE_TITLE_MAX): string {
+  const text = title.replace(/\s+/g, ' ').trim();
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max - 1);
+  const space = cut.lastIndexOf(' ');
+  const head = space > max * 0.6 ? cut.slice(0, space) : cut;
+  return `${head.replace(/[\s.,;:!?-]+$/, '')}…`;
+}
+
 /**
  * Page title for an instance. Uses a display label from the triples when
  * present. The API `label` field is only a fallback, and is ignored when it

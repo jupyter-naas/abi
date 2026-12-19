@@ -44,8 +44,11 @@ from naas_abi.apps.nexus.apps.api.app.services.oidc.service import csrf_token
 from naas_abi.apps.nexus.apps.api.app.services.settings_cache.middleware import (
     SettingsCacheMiddleware,
 )
-from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.sql_audit_log import (
-    SqlAdminAuditLog,
+from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.activity_log_resources import (  # noqa: E501
+    sql_actor_names,
+)
+from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.event_audit_log import (  # noqa: E501
+    EventAdminAuditLog,
 )
 from naas_abi.apps.nexus.apps.api.app.services.view_as import runtime as view_runtime
 from naas_abi.apps.nexus.apps.api.app.services.view_as.adapters.primary.view_as__primary_adapter__ASGI import (  # noqa: E501
@@ -58,6 +61,10 @@ from naas_abi.apps.nexus.apps.api.app.services.workspaces.adapters.primary.works
     router as workspaces_router,
 )
 from naas_abi_core.engine.call_context import as_service_account, current_call_context
+from naas_abi_core.services.event.adapters.secondary.EventSQLiteAdapter import (
+    EventSQLiteAdapter,
+)
+from naas_abi_core.services.event.EventService import EventService
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -185,6 +192,7 @@ class World:
         )
         self.principals: dict[str, str] = {}
         self.cookies: dict[str, str] = {}
+        self.events: EventService | None = None
 
     @property
     def iam(self):
@@ -232,8 +240,13 @@ class World:
         client.session_secret = secret  # type: ignore[attr-defined]
         return client
 
-    def audit_log(self) -> SqlAdminAuditLog:
-        return SqlAdminAuditLog(lambda: database.async_engine, prefix="iam.")
+    def audit_log(self) -> EventAdminAuditLog:
+        """The views' records, in the event log (#1866)."""
+        return EventAdminAuditLog(
+            lambda: self.events,
+            prefix="iam.",
+            names=sql_actor_names(lambda: database.async_engine),
+        )
 
     async def records(self, operation: str | None = None):
         entries = await self.audit_log().history(limit=100)
@@ -282,8 +295,11 @@ async def world(tmp_path, monkeypatch, migrated):
         oidc_runtime.OidcRuntime(lambda: None, lambda: nexus.iam)
     )
     oidc_runtime.RUNTIME.principals._cache_seconds = 0
-    previous_view = view_runtime.configure(view_runtime.ViewAsRuntime(clock=clock))
     world = World(nexus, sessions, _app(cache), clock, cache)
+    world.events = EventService(adapter=EventSQLiteAdapter(str(tmp_path / "events.sqlite")))
+    previous_view = view_runtime.configure(
+        view_runtime.ViewAsRuntime(clock=clock, audit=world.audit_log)
+    )
 
     async with sessions() as db:
         db.add(UserModel(id="owner", email="owner@example.com", name="Owner"))

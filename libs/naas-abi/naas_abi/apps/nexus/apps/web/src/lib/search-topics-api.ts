@@ -4,6 +4,9 @@ import { authFetch } from '@/stores/auth';
 import { SEARCH_SOURCE_IDS } from '@/lib/search-scopes';
 import type { PreviewResult, QueryRole, RoleContract, SearchTopic, TopicDetail, TopicResults } from '@/lib/search-topics';
 
+/** The most source changes one write of the offer takes (the API's `SearchSourcesBody`). */
+export const SCOPE_CHANGES_MAX = 50;
+
 export class TopicApiError extends Error {
   constructor(message: string, readonly status: number, readonly errors: string[] = []) {
     super(message);
@@ -38,7 +41,13 @@ export const topicsApi = {
    * source beyond the organization's offer, or one the caller does not hold. Answers the
    * sources the workspace no longer offers.
    */
-  setScopeEnabled: async (workspaceId: string, scopeId: string, enabled: boolean, policyId?: string | null) => {
+  setScopeEnabled: (workspaceId: string, scopeId: string, enabled: boolean, policyId?: string | null) =>
+    topicsApi.setScopesEnabled(workspaceId, { [scopeId]: enabled }, policyId),
+  /**
+   * Several sources in one write (#2064): the API takes up to `SCOPE_CHANGES_MAX` changes at once.
+   * Answers the sources the workspace no longer offers, after the write.
+   */
+  setScopesEnabled: async (workspaceId: string, changes: Record<string, boolean>, policyId?: string | null) => {
     // `?policy=`: another policy of the workspace, picked atop the page.
     const policy = policyId ? `?policy=${encodeURIComponent(policyId)}` : '';
     const response = await authFetch(
@@ -46,7 +55,7 @@ export const topicsApi = {
       {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ changes: { [scopeId]: enabled } }),
+        body: JSON.stringify({ changes }),
       },
     );
     if (!response.ok) {

@@ -8,6 +8,13 @@ import { WS, fakeApi, publishedType, resourcePage } from '@/components/access/ac
 import { WorkspaceModules } from './modules';
 
 vi.mock('@/hooks/use-workspace-resources', () => ({ reloadWorkspaceResources: vi.fn() }));
+vi.mock('next/link', async () => {
+  const { createElement } = await import('react');
+  return {
+    default: ({ href, children, ...rest }: { href: string; children: unknown }) =>
+      createElement('a', { href, ...rest }, children as never),
+  };
+});
 
 const OFFER = {
   workspace_id: 'ws-1',
@@ -239,6 +246,39 @@ describe('Settings › Access › Modules', () => {
     expect(mounted.host.querySelector('[data-modules-notice]')?.textContent).toBe('acme.people added to Analysts grants.');
   });
 
+  it("shows each kind's action and the events it emits, read once for the page, linking to Activity", async () => {
+    const parts = setup();
+    const ABI = 'http://ontology.naas.ai/abi/';
+    const emitsApi = {
+      read: vi.fn().mockResolvedValue({
+        ok: true,
+        data: {
+          actions: [
+            { action: 'module:RunWorkflow', service: 'module', name: 'RunWorkflow', level: 'write', resource_types: ['workflow'], events: [`${ABI}discovery/RunStarted`] },
+            { action: 'module:UseAgent', service: 'module', name: 'UseAgent', level: 'write', resource_types: ['agent'], events: [] },
+          ],
+          types: [{ event_type: `${ABI}discovery/RunStarted`, label: 'RunStarted', service: 'discovery' }],
+        },
+      }),
+    };
+    mounted = await mount(WorkspaceModules, {
+      workspaceId: 'ws-1',
+      api: parts.api,
+      offerApi: parts.offerApi as unknown as OfferApi,
+      emitsApi,
+    });
+    const m = mounted;
+    await m.flush();
+    await m.click(m.host.querySelector('tr[data-module="acme.sales"] [data-action="contents"]'));
+    expect(emitsApi.read).toHaveBeenCalledTimes(1);
+    expect(emitsApi.read).toHaveBeenCalledWith(['module']);
+    const cell = m.host.querySelector('tr[data-module-kind="workflows|acme.sales"] td[data-field="emits"]')!;
+    expect(cell.textContent).toContain('module:RunWorkflow');
+    const chip = cell.querySelector('a[data-emits-type]')!;
+    expect(chip.textContent).toBe('RunStarted');
+    expect(chip.getAttribute('href')).toBe(`/settings/activity?view=events&type=${encodeURIComponent(`${ABI}discovery/RunStarted`)}`);
+  });
+
   it("lists an organization's admins no module beyond its access, the platform admin every one", async () => {
     const ORG = 'abi:nexus:organization/acme';
     const orgOffer = { ...OFFER, workspace_id: ORG, scope: ORG, access_policy: { id: 'pol_o', name: 'Acme access', owner_scope: ORG } };
@@ -317,5 +357,41 @@ describe('Modules of an access policy in an older form, no allow-list yet (#1910
     parts.offerApi.read.mockResolvedValue({ ...older, allow_list: true, editable: false, access_policy: null });
     const m = await render(parts, 'org:acme');
     expect(m.host.textContent).toContain('This organization has no access policy yet.');
+  });
+});
+
+describe('Settings › Access › Modules while it reads (#2064)', () => {
+  const badge = (m: Mounted) => m.host.querySelector('h2')?.nextElementSibling?.textContent ?? null;
+
+  it('shows loading and no count until what the modules publish is read, then the final count', async () => {
+    const parts = setup();
+    let answer!: (value: typeof PUBLISHERS) => void;
+    parts.api.publishers = vi.fn(() => new Promise<typeof PUBLISHERS>((resolve) => (answer = resolve)));
+    const m = await render(parts);
+    // The offer is read (one module offered), the publishers are not: no partial "1 module".
+    expect(m.host.textContent).toContain('Loading modules…');
+    expect(badge(m)).toBeNull();
+    expect(rowKeys(m)).toEqual([]);
+
+    answer(PUBLISHERS);
+    await m.flush();
+    expect(badge(m)).toBe('2 modules');
+    expect(rowKeys(m)).toEqual(['acme.people', 'acme.sales']);
+  });
+
+  it('says a failed read failed, with Try again, which reads again', async () => {
+    const parts = setup();
+    parts.offerApi.read = vi.fn().mockRejectedValueOnce(new Error('Timed out')).mockResolvedValue(OFFER);
+    const m = await render(parts);
+    expect(m.host.querySelector('[role="alert"]')?.textContent).toContain('Timed out');
+    expect(m.host.querySelector('[data-action="retry"]')).not.toBeNull();
+    expect(m.host.textContent).not.toContain('No module you may offer here.');
+    expect(badge(m)).toBeNull();
+
+    await m.click(m.host.querySelector('[data-action="retry"]'));
+    await m.flush();
+    expect(parts.offerApi.read).toHaveBeenCalledTimes(2);
+    expect(m.host.querySelector('[role="alert"]')).toBeNull();
+    expect(badge(m)).toBe('2 modules');
   });
 });

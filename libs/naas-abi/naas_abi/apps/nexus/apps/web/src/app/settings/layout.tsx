@@ -1,5 +1,6 @@
 'use client';
 
+import { getWorkspaceHomePath } from '@/lib/feature-access';
 import { useMemo } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { RefreshCw, ShieldCheck } from 'lucide-react';
@@ -100,7 +101,7 @@ export default function PlatformSettingsLayout({ children }: { children: React.R
   const showMobileDetail = isMobile && isDetail;
 
   const workspaceHref = useWorkspaceReturnPath(
-    currentWorkspaceId ? `/workspace/${currentWorkspaceId}/chat` : '/',
+    currentWorkspaceId ? getWorkspaceHomePath(currentWorkspaceId) : '/',
     currentWorkspaceId
   );
 
@@ -137,6 +138,7 @@ export default function PlatformSettingsLayout({ children }: { children: React.R
           <SettingsShellHeader
             detailTitle={showMobileDetail ? detailTitle : null}
             tabs={showMobileDetail ? undefined : tabs}
+            tabsPending={!showMobileDetail && !pagesReady}
             onBack={handleBack}
             backAriaLabel={showMobileDetail ? 'Back' : 'Back to workspace'}
           />

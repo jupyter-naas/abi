@@ -319,3 +319,39 @@ export function placeExplorerMenu(
 
   return { top, left, placement };
 }
+
+/** Recents: the files shown first, how many more each "See more" adds, the most there are. */
+export const RECENTS_FIRST = 3;
+export const RECENTS_STEP = 5;
+export const RECENTS_MAX = 20;
+
+/**
+ * The query of the sidebar's Recents (`GET /api/files/recents`): the workspace's most
+ * recently changed Workspace Files, from the object storage's log of writes, at most 20.
+ */
+export function recentFilesQuery(workspaceId: string): string {
+  return new URLSearchParams({ workspace_id: workspaceId, limit: String(RECENTS_MAX) }).toString();
+}
+
+/**
+ * What a failed Recents request means: no right to list Workspace Files (401, 403,
+ * 404) hides the group; anything else (a server error, the network) is shown, with a
+ * retry, rather than hiding the group until the next refresh.
+ */
+export function recentsFailure(status: number | null): 'closed' | 'error' {
+  return status === 401 || status === 403 || status === 404 ? 'closed' : 'error';
+}
+
+/**
+ * The Recents' controls: "See more" while some are hidden, "See less" (back to the first
+ * three) once more show; none while a search looks through all of them.
+ */
+export function recentsControls(shown: number, total: number, filtering: boolean): { more: boolean; less: boolean } {
+  if (filtering) return { more: false, less: false };
+  return { more: shown < total, less: shown > RECENTS_FIRST && total > RECENTS_FIRST };
+}
+
+/** How many Recents a "See more" shows: five more, never past what there is (20 at most). */
+export function nextRecentsCount(shown: number, total: number): number {
+  return Math.min(shown + RECENTS_STEP, Math.max(Math.min(total, RECENTS_MAX), shown));
+}

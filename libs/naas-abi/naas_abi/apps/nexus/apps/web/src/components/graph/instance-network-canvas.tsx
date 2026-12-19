@@ -109,7 +109,8 @@ export function InstanceNetworkCanvas({
         nodeSpacing={nodeSpacing ?? 80}
         minimumAutoFitScale={minimumAutoFitScale}
         viewStateKey={`${viewStateKey}|instance-circles`}
-        orthogonalEdges={ontologyCards}
+        orthogonalEdges
+        overview={!focusOnSelection}
         circularNodes={!ontologyCards}
         labelPlacement={ontologyCards ? 'inside' : 'top'}
         getNodeTitle={interactive ? getNodeTitle : undefined}
