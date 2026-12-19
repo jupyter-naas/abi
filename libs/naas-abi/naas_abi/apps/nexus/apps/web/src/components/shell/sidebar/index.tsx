@@ -177,6 +177,7 @@ export function Sidebar() {
       urlSection: urlSection?.id ?? null,
       keepPanelClosed: ws.keepPanelClosedOnNextRoute,
       currentPanel: ws.activePanelSection,
+      lastPanel: ws.lastActivePanelSection,
     });
     if (next === 'keep') return;
     // While the chat pane holds the column closed, the page's column waits for the pane.

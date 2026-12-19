@@ -95,3 +95,17 @@ describe('dropRetiredPanelSections', () => {
     expect(stored.lastActivePanelSection).toBeNull();
   });
 });
+
+describe('the column kept across a reload (#2115)', () => {
+  it('keeps the last open column, so a closed one is told from one never chosen', () => {
+    useWorkspaceStore.getState().setActivePanelSection('code');
+    useWorkspaceStore.getState().setActivePanelSection(null);
+    const partialize = useWorkspaceStore.persist.getOptions().partialize!;
+    const stored = partialize(useWorkspaceStore.getState()) as {
+      activePanelSection: SidebarSection | null;
+      lastActivePanelSection: SidebarSection | null;
+    };
+    expect(stored.activePanelSection).toBeNull();
+    expect(stored.lastActivePanelSection).toBe('code');
+  });
+});

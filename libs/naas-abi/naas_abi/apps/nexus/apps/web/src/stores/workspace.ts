@@ -2018,6 +2018,9 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         // The column the chat pane closed for now is the one to show after a reload
         // (the pane is not kept open across one).
         activePanelSection: state.activePanelSection ?? state.panelSectionBeforePane,
+        // A closed column (null) stays closed after a reload only if one was ever open:
+        // with no last column, none was chosen yet (home-route.ts, panelFromPathChange).
+        lastActivePanelSection: state.lastActivePanelSection,
         dockWidth: state.dockWidth,
         sectionPanelWidth: state.sectionPanelWidth,
         aiPaneWidth: state.aiPaneWidth,
