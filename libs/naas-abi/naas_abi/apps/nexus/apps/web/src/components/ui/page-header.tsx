@@ -21,9 +21,9 @@ export function countActions(node: ReactNode): number {
  * avatar), title, count badge, description, then actions pinned top-right.
  *
  * When the title and the actions do not fit side by side, the actions wrap under the
- * description; on a phone they always take their own row, so the description keeps the full
- * width. `secondary` actions sit left of `actions` and fold into a ⋯ menu when the row has no
- * room for them, and on a phone as soon as the header would show more than two actions.
+ * description; on a phone they always take their own row, under the text, so the description
+ * keeps the full width. `secondary` actions sit left of `actions`; on a phone they fold into a
+ * ⋯ menu as soon as the header would show more than two actions.
  */
 export function PageHeader({
   title,
@@ -64,14 +64,13 @@ export function PageHeader({
         </div>
       </div>
       {actions || hasSecondary ? (
-        <div className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2 phone:basis-full">
+        <div className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2 phone:basis-full phone:justify-start">
           {hasSecondary ? (
             <ToolbarItems
               items={secondary}
               collapseOnPhone={hasSecondary && countActions(actions) + secondary.length > 2}
               moreVariant="secondary"
               moreClassName="h-9 w-9"
-              className="flex-1 justify-end"
             />
           ) : null}
           {actions}
