@@ -88,8 +88,10 @@ async def test_a_workspace_finds_closed_what_the_organization_closes(
     row = _row(await read("olivia", "alpha"), key, name)
     assert not row["offered"] and row["closed_above"] and not row["editable"]
     assert "Acme access" in row["reason"]
-    # The platform admin reopens it: open below; closes it again: closed below.
+    # The platform admin reopens it, and gives it to Alpha (#1935: a workspace uses what its
+    # offer gives): open below; closes it again: closed below.
     await write("root", acme, {name: True})
+    await write("root", "alpha", {name: True})
     assert _row(await read("olivia", "alpha"), key, name)["offered"]
     await write("root", acme, {name: False})
     row = _row(await read("olivia", "alpha"), key, name)

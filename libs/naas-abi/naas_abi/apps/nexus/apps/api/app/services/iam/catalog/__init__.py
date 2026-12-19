@@ -90,7 +90,11 @@ SERVICE = "nexus"
 # 26: the ABI server routes removed (#1458): ``abi_server`` and ``ListAbiServers``,
 #     ``GetAbiServer``, ``CreateAbiServer``, ``UpdateAbiServer``, ``DeleteAbiServer``
 #     deprecated, authorizing nothing.
-VERSION = 26
+# 27: no role reaches a dataset namespace or a vector collection by itself (#1935): the
+#     platform companions reach ``dataset/-`` and ``vector_collection/-`` alone (a
+#     workspace's own, decided in it); the others are given by its offer (``GivenDatasets``,
+#     ``GivenVectors``) or shared by the deployment.
+VERSION = 27
 
 _MODULES = (
     organizations,

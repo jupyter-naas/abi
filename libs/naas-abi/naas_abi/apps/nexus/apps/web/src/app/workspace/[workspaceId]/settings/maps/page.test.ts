@@ -53,6 +53,9 @@ vi.mock('@/app/workspace/[workspaceId]/maps/lib/use-map-layouts', () => ({
     layerGroups: [],
   }),
 }));
+vi.mock('@/app/workspace/[workspaceId]/maps/components/maps-access-mode', () => ({
+  MapsAccessModePanel: () => null,
+}));
 vi.mock('@/app/workspace/[workspaceId]/maps/components/maps-settings-access', () => ({
   MapsAccessCell: () => null,
   useMapsPermissions: () => PERMISSIONS,
