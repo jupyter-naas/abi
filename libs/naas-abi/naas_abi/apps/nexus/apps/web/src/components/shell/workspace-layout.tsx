@@ -29,7 +29,7 @@ import { useIsMobile } from '@/hooks/use-is-mobile';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { PresenceIndicator } from '@/components/presence-indicator';
 import { getWorkspacePath } from './sidebar/utils';
-import { pathNeedsAgentCatalog } from '@/lib/feature-access';
+import { isWorkspacePathAllowed, pathNeedsAgentCatalog } from '@/lib/feature-access';
 import { rememberWorkspacePath } from '@/lib/workspace-return-path';
 import { rememberFeatureRoute } from '@/lib/feature-return-path';
 import { isWorkspaceSettingsPath } from '@/lib/settings-scope-path';
@@ -297,8 +297,16 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
   );
   const showMobileFilesList = isMobile && isFilesRoute && !isFilesBrowse;
   const showMobileMapsList = isMobile && isMapsRoute && !isMapsDataset;
-  // Documents, Slides and Sheets list their items, then open one (#2100).
-  const mobileOffice = isMobile && officeRoute.kind ? navFeature(officeRoute.kind) : undefined;
+  // Documents, Slides and Sheets list their items, then open one (#2100). A kind the
+  // workspace turns off goes to the page, which sends it to "Feature not available".
+  const officeAllowed =
+    !currentWorkspace ||
+    isWorkspacePathAllowed({
+      pathname: pathname ?? '',
+      role: currentWorkspace.currentUserRole,
+      workspaceFlags: currentWorkspace.featureFlags,
+    });
+  const mobileOffice = isMobile && officeRoute.kind && officeAllowed ? navFeature(officeRoute.kind) : undefined;
   const MobileOfficeSection =
     officeRoute.kind && mobileOffice && !officeRoute.isDetail ? OFFICE_LIST_SECTIONS[officeRoute.kind] : null;
   // Where a detail view's back button goes (a chat thread's is the top bar's own), and what

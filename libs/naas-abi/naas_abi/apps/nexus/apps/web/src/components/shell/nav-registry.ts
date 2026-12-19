@@ -80,7 +80,7 @@ export function navFeature(id: SidebarSection | null | undefined): NavFeature | 
   return id && id !== 'workspaces' ? BY_ID.get(id) : undefined;
 }
 
-/** How ``id`` works on a phone: what the desktop-only gate reads. */
+/** How ``id`` works on a phone (the desktop-only gate reads `desktopOnlyFeatureAt`). */
 export function mobileLevelOf(id: NavFeatureId): MobileLevel {
   return BY_ID.get(id)!.mobile;
 }

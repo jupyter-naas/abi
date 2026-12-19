@@ -30,4 +30,11 @@ describe('the desktop-only gate (#2100)', () => {
     expect(writeText).toHaveBeenCalledWith(window.location.href);
     expect(currentToasts().at(-1)?.title).toBe('Link copied');
   });
+
+  it('says so when the browser has no clipboard (plain http, some webviews)', async () => {
+    vi.stubGlobal('navigator', { ...navigator, clipboard: undefined });
+    mounted = await mount(DesktopOnlyGate, { feature: { label: 'Code', icon: Code } });
+    await mounted.click(mounted.host.querySelector('button'));
+    expect(currentToasts().at(-1)?.title).toBe('The link could not be copied');
+  });
 });
