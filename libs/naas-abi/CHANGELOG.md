@@ -121,6 +121,158 @@
 
 <!-- version list -->
 
+## v8.15.0 (2026-12-19)
+
+### Bug Fixes
+
+- **nexus**: /account/notifications redirects to Profile
+  ([#2109](https://github.com/jupyter-naas/abi/pull/2109),
+  [`15cbcfb`](https://github.com/jupyter-naas/abi/commit/15cbcfb738d19ba0e03170968684f6590eb33168))
+
+- **nexus**: /code/branches with no repository opens the Code home
+  ([#2109](https://github.com/jupyter-naas/abi/pull/2109),
+  [`15cbcfb`](https://github.com/jupyter-naas/abi/commit/15cbcfb738d19ba0e03170968684f6590eb33168))
+
+- **nexus**: A finger-sized hit area on every chat row menu
+  ([#2109](https://github.com/jupyter-naas/abi/pull/2109),
+  [`15cbcfb`](https://github.com/jupyter-naas/abi/commit/15cbcfb738d19ba0e03170968684f6590eb33168))
+
+- **nexus**: A graph instance's page keeps printing its IRI
+  ([#2109](https://github.com/jupyter-naas/abi/pull/2109),
+  [`15cbcfb`](https://github.com/jupyter-naas/abi/commit/15cbcfb738d19ba0e03170968684f6590eb33168))
+
+- **nexus**: Account and settings clear the notch and the home indicator
+  ([#2109](https://github.com/jupyter-naas/abi/pull/2109),
+  [`15cbcfb`](https://github.com/jupyter-naas/abi/commit/15cbcfb738d19ba0e03170968684f6590eb33168))
+
+- **nexus**: Account › Security no longer lists made-up sessions
+  ([#2109](https://github.com/jupyter-naas/abi/pull/2109),
+  [`15cbcfb`](https://github.com/jupyter-naas/abi/commit/15cbcfb738d19ba0e03170968684f6590eb33168))
+
+- **nexus**: Account › Security says how to delete an account without alarm
+  ([#2109](https://github.com/jupyter-naas/abi/pull/2109),
+  [`15cbcfb`](https://github.com/jupyter-naas/abi/commit/15cbcfb738d19ba0e03170968684f6590eb33168))
+
+- **nexus**: An ontology term's page prints its IRI again
+  ([#2109](https://github.com/jupyter-naas/abi/pull/2109),
+  [`15cbcfb`](https://github.com/jupyter-naas/abi/commit/15cbcfb738d19ba0e03170968684f6590eb33168))
+
+- **nexus**: Android's keyboard resizes the page under a bottom sheet
+  ([#2109](https://github.com/jupyter-naas/abi/pull/2109),
+  [`15cbcfb`](https://github.com/jupyter-naas/abi/commit/15cbcfb738d19ba0e03170968684f6590eb33168))
+
+- **nexus**: Cited pages keep opening in a new tab
+  ([#2109](https://github.com/jupyter-naas/abi/pull/2109),
+  [`15cbcfb`](https://github.com/jupyter-naas/abi/commit/15cbcfb738d19ba0e03170968684f6590eb33168))
+
+- **nexus**: Every Code page keeps the repository column and title
+  ([#2109](https://github.com/jupyter-naas/abi/pull/2109),
+  [`15cbcfb`](https://github.com/jupyter-naas/abi/commit/15cbcfb738d19ba0e03170968684f6590eb33168))
+
+- **nexus**: Feature not available names the section, not its path
+  ([#2109](https://github.com/jupyter-naas/abi/pull/2109),
+  [`15cbcfb`](https://github.com/jupyter-naas/abi/commit/15cbcfb738d19ba0e03170968684f6590eb33168))
+
+- **nexus**: Ids leave the people, group and policy pages for a Copy id button
+  ([#2109](https://github.com/jupyter-naas/abi/pull/2109),
+  [`15cbcfb`](https://github.com/jupyter-naas/abi/commit/15cbcfb738d19ba0e03170968684f6590eb33168))
+
+- **nexus**: Keep tree row actions shown on phones as well as without hover
+  ([#2109](https://github.com/jupyter-naas/abi/pull/2109),
+  [`15cbcfb`](https://github.com/jupyter-naas/abi/commit/15cbcfb738d19ba0e03170968684f6590eb33168))
+
+- **nexus**: Light is the default theme before a workspace is opened
+  ([#2109](https://github.com/jupyter-naas/abi/pull/2109),
+  [`15cbcfb`](https://github.com/jupyter-naas/abi/commit/15cbcfb738d19ba0e03170968684f6590eb33168))
+
+- **nexus**: Remove Account › Notifications, which saved nothing
+  ([#2109](https://github.com/jupyter-naas/abi/pull/2109),
+  [`15cbcfb`](https://github.com/jupyter-naas/abi/commit/15cbcfb738d19ba0e03170968684f6590eb33168))
+
+- **nexus**: Remove Account › Security; Profile says who deletes an account
+  ([#2109](https://github.com/jupyter-naas/abi/pull/2109),
+  [`15cbcfb`](https://github.com/jupyter-naas/abi/commit/15cbcfb738d19ba0e03170968684f6590eb33168))
+
+- **nexus**: Retired workspace pages redirect under /org too
+  ([#2109](https://github.com/jupyter-naas/abi/pull/2109),
+  [`15cbcfb`](https://github.com/jupyter-naas/abi/commit/15cbcfb738d19ba0e03170968684f6590eb33168))
+
+- **nexus**: The Account nav lists every account page
+  ([#2109](https://github.com/jupyter-naas/abi/pull/2109),
+  [`15cbcfb`](https://github.com/jupyter-naas/abi/commit/15cbcfb738d19ba0e03170968684f6590eb33168))
+
+- **nexus**: The groups list names each group's owner, not its id
+  ([#2109](https://github.com/jupyter-naas/abi/pull/2109),
+  [`15cbcfb`](https://github.com/jupyter-naas/abi/commit/15cbcfb738d19ba0e03170968684f6590eb33168))
+
+- **nexus**: The production image lets Next revalidate its pages
+  ([#2109](https://github.com/jupyter-naas/abi/pull/2109),
+  [`15cbcfb`](https://github.com/jupyter-naas/abi/commit/15cbcfb738d19ba0e03170968684f6590eb33168))
+
+### Chores
+
+- **nexus**: Delete dead account and sidebar files
+  ([#2109](https://github.com/jupyter-naas/abi/pull/2109),
+  [`15cbcfb`](https://github.com/jupyter-naas/abi/commit/15cbcfb738d19ba0e03170968684f6590eb33168))
+
+- **nexus**: Drop the dead /ide, /lab and /account/security references
+  ([#2109](https://github.com/jupyter-naas/abi/pull/2109),
+  [`15cbcfb`](https://github.com/jupyter-naas/abi/commit/15cbcfb738d19ba0e03170968684f6590eb33168))
+
+### Documentation
+
+- **nexus**: The bottom bar comment points to the registry for the tab order
+  ([#2109](https://github.com/jupyter-naas/abi/pull/2109),
+  [`15cbcfb`](https://github.com/jupyter-naas/abi/commit/15cbcfb738d19ba0e03170968684f6590eb33168))
+
+### Features
+
+- **nexus**: Chat on a phone (tables, preview sheet, touch targets, no link probing)
+  ([#2109](https://github.com/jupyter-naas/abi/pull/2109),
+  [`15cbcfb`](https://github.com/jupyter-naas/abi/commit/15cbcfb738d19ba0e03170968684f6590eb33168))
+
+- **nexus**: Mobile shell S1 - one nav registry, phone bottom bar, landscape, first paint,
+  installable ([#2109](https://github.com/jupyter-naas/abi/pull/2109),
+  [`15cbcfb`](https://github.com/jupyter-naas/abi/commit/15cbcfb738d19ba0e03170968684f6590eb33168))
+
+- **nexus**: Mobile-ready Nexus, Chat first (#2094)
+  ([#2109](https://github.com/jupyter-naas/abi/pull/2109),
+  [`15cbcfb`](https://github.com/jupyter-naas/abi/commit/15cbcfb738d19ba0e03170968684f6590eb33168))
+
+- **nexus**: Phone bottom bar reads Chat, Apps, Files, More
+  ([#2109](https://github.com/jupyter-naas/abi/pull/2109),
+  [`15cbcfb`](https://github.com/jupyter-naas/abi/commit/15cbcfb738d19ba0e03170968684f6590eb33168))
+
+- **nexus**: Responsive kit - breakpoints, 16px fields, touch targets, dialog sheets
+  ([#2109](https://github.com/jupyter-naas/abi/pull/2109),
+  [`15cbcfb`](https://github.com/jupyter-naas/abi/commit/15cbcfb738d19ba0e03170968684f6590eb33168))
+
+### Refactoring
+
+- **nexus**: CopyButton moves into the design kit
+  ([#2109](https://github.com/jupyter-naas/abi/pull/2109),
+  [`15cbcfb`](https://github.com/jupyter-naas/abi/commit/15cbcfb738d19ba0e03170968684f6590eb33168))
+
+- **nexus**: One phone media query, in lib/breakpoints
+  ([#2109](https://github.com/jupyter-naas/abi/pull/2109),
+  [`15cbcfb`](https://github.com/jupyter-naas/abi/commit/15cbcfb738d19ba0e03170968684f6590eb33168))
+
+- **nexus**: Retired workspace routes redirect from next.config
+  ([#2109](https://github.com/jupyter-naas/abi/pull/2109),
+  [`15cbcfb`](https://github.com/jupyter-naas/abi/commit/15cbcfb738d19ba0e03170968684f6590eb33168))
+
+- **nexus**: Simplify the Code redirect and the blocked section lookup
+  ([#2109](https://github.com/jupyter-naas/abi/pull/2109),
+  [`15cbcfb`](https://github.com/jupyter-naas/abi/commit/15cbcfb738d19ba0e03170968684f6590eb33168))
+
+- **nexus**: Simplify the phone chat changes
+  ([#2109](https://github.com/jupyter-naas/abi/pull/2109),
+  [`15cbcfb`](https://github.com/jupyter-naas/abi/commit/15cbcfb738d19ba0e03170968684f6590eb33168))
+
+- **nexus**: Simplify the S1 shell changes ([#2109](https://github.com/jupyter-naas/abi/pull/2109),
+  [`15cbcfb`](https://github.com/jupyter-naas/abi/commit/15cbcfb738d19ba0e03170968684f6590eb33168))
+
+
 ## v8.14.0 (2026-12-19)
 
 ### Bug Fixes
