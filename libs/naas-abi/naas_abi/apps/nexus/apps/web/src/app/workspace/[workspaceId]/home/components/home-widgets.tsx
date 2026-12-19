@@ -13,9 +13,13 @@ import {
   addWidget,
   availableWidgetKinds,
   canDropWidget,
+  cellsUnder,
+  clampToDesk,
   deskCells,
+  deskRows,
   dropWidget,
   fetchHomeWidgets,
+  nearestCell,
   placeIcons,
   placeWidgets,
   removeWidget,
@@ -24,6 +28,7 @@ import {
   visibleWidgets,
   widgetKind,
   widgetSpan,
+  type DeskBox,
   type HomeWidget,
   type HomeWidgetConfig,
   type HomeWidgetSize,
@@ -60,12 +65,19 @@ interface Press {
   /** Pointer offset inside the card, in px. */
   dx: number;
   dy: number;
+  /** Rows the card may move over: the visible page, or the desk when it is taller. */
+  rows: number;
+  /** Cells under the floating corner buttons: no widget goes there. */
+  blocked: DeskBox[];
 }
 
 interface Drag {
   id: string;
   left: number;
   top: number;
+  /** Rows the card may move over, and the cells it may not land on (see Press). */
+  rows: number;
+  blocked: DeskBox[];
 }
 
 /**
@@ -146,6 +158,15 @@ export function HomeWidgets({
   const shown = useMemo(() => visibleWidgets(current, canUse), [current, canUse]);
   const placed = useMemo(() => placeWidgets(shown, columns), [shown, columns]);
   const iconCells = useMemo(() => placeIcons(icons.length, placed, columns), [icons.length, placed, columns]);
+  /** Rows the desk draws: its content, and four free rows to drop on in the edit mode. */
+  const rows = useMemo(() => {
+    const bottom = Math.max(
+      ...placed.map((w) => w.y + widgetSpan(w.size).h),
+      ...iconCells.map((c) => c.y + 1),
+      0,
+    );
+    return bottom + (editing ? 4 : 0);
+  }, [placed, iconCells, editing]);
   const configured = configuring ? current.find((widget) => widget.id === configuring) ?? null : null;
 
   /** Every widget with the cell it shows, so the desk stays as arranged once saved. */
@@ -218,10 +239,31 @@ export function HomeWidgets({
     };
   };
 
+  /** The cells the floating corner buttons (Add widgets, chat) cover, where they stand now. */
+  const cornerCells = (): DeskBox[] => {
+    const element = layer.current;
+    if (!element) return [];
+    const box = element.getBoundingClientRect();
+    const buttons = Array.from(document.querySelectorAll<HTMLElement>('[data-desk-corner]'));
+    return buttons.flatMap((button) => {
+      const rect = button.getBoundingClientRect();
+      const cells = cellsUnder(
+        rect.left - box.left + element.scrollLeft - DESK_PADDING,
+        rect.top - box.top + element.scrollTop - DESK_PADDING,
+        rect.width,
+        rect.height,
+      );
+      return cells ? [cells] : [];
+    });
+  };
+
   const onPointerDown = (event: PointerEvent<HTMLDivElement>, widget: PlacedWidget) => {
     if (!canEdit || isMobile || event.button !== 0) return;
     if ((event.target as HTMLElement).closest('[data-widget-control]')) return;
     const point = gridPoint(event);
+    const element = layer.current!;
+    const style = getComputedStyle(element);
+    const frame = element.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
     press.current = {
       id: widget.id,
       pointerId: event.pointerId,
@@ -229,6 +271,8 @@ export function HomeWidgets({
       startY: event.clientY,
       dx: point.x - widget.x * DESK_PITCH,
       dy: point.y - widget.y * DESK_PITCH,
+      rows: Math.max(deskRows(frame), rows),
+      blocked: cornerCells(),
     };
     dragged.current = false;
   };
@@ -241,18 +285,22 @@ export function HomeWidgets({
       event.currentTarget.setPointerCapture(started.pointerId);
       dragged.current = true;
     }
+    const widget = placed.find((w) => w.id === started.id);
+    if (!widget) return;
     const point = gridPoint(event);
-    setDrag({ id: started.id, left: point.x - started.dx, top: point.y - started.dy });
+    // The card stops at the edges of the desk: it never leaves the page.
+    const spot = clampToDesk(point.x - started.dx, point.y - started.dy, widget.size, columns, started.rows);
+    setDrag({ id: started.id, ...spot, rows: started.rows, blocked: started.blocked });
   };
 
-  const target = drag ? { x: Math.round(drag.left / DESK_PITCH), y: Math.round(drag.top / DESK_PITCH) } : null;
-  const targetOk = drag && target ? canDropWidget(current, drag.id, target.x, target.y, columns) : false;
+  const target = drag ? nearestCell(drag.left, drag.top) : null;
+  const targetOk = drag && target ? canDropWidget(current, drag.id, target.x, target.y, columns, drag.blocked) : false;
 
   const onPointerUp = () => {
     if (drag && target && targetOk) {
-      const { id } = drag;
+      const { id, blocked } = drag;
       const { x, y } = target;
-      apply((widgets) => dropWidget(widgets, id, x, y, columns));
+      apply((widgets) => dropWidget(widgets, id, x, y, columns, blocked));
     }
     press.current = null;
     setDrag(null);
@@ -263,7 +311,8 @@ export function HomeWidgets({
     const step = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[event.key];
     if (!step) return;
     event.preventDefault();
-    apply((widgets) => dropWidget(widgets, widget.id, widget.x + step[0], widget.y + step[1], columns));
+    const blocked = cornerCells();
+    apply((widgets) => dropWidget(widgets, widget.id, widget.x + step[0], widget.y + step[1], columns, blocked));
   };
 
   // --- A widget's controls: edit (size, title, content) and remove, asked first ------------
@@ -385,6 +434,7 @@ export function HomeWidgets({
         )}
         style={isMobile ? undefined : { right: CHAT_LAUNCHER_INSET, bottom: CORNER_GAP }}
         data-testid="home-widgets-add"
+        data-desk-corner
       >
         <Plus size={14} /> Add widgets
       </button>
@@ -421,12 +471,6 @@ export function HomeWidgets({
     );
   }
 
-  const bottom = Math.max(
-    ...placed.map((w) => w.y + widgetSpan(w.size).h),
-    ...iconCells.map((c) => c.y + 1),
-    0,
-  );
-  const rows = bottom + (editing || drag ? 4 : 0);
   const draggedWidget = drag ? placed.find((w) => w.id === drag.id) : undefined;
 
   return (
@@ -436,7 +480,7 @@ export function HomeWidgets({
         data-testid="home-desk"
         className={cn('absolute inset-0 overflow-auto p-8', editing && 'pb-56')}
       >
-        <div className="relative" style={{ width: columns * DESK_PITCH - DESK_GAP, height: Math.max(0, rows * DESK_PITCH - DESK_GAP) }}>
+        <div className="relative" style={{ width: columns * DESK_PITCH - DESK_GAP, height: Math.max(0, Math.max(rows, drag?.rows ?? 0) * DESK_PITCH - DESK_GAP) }}>
           {icons.map((icon, index) => (
             <div
               key={icon.key}
