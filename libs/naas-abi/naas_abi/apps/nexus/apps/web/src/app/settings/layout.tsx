@@ -12,7 +12,7 @@ import { useWorkspaceStore } from '@/stores/workspace';
 import { useTenant, useTenantStatus } from '@/contexts/tenant-context';
 import { platformBrand } from '@/lib/platform-colors';
 import { SettingsLevelsNav } from '@/components/settings/settings-levels-nav';
-import { SettingsLayoutRoot, useWorkspaceReturnPath } from '@/components/settings/settings-shell';
+import { SettingsLayoutRoot, useWorkspaceReturnPath, type SettingsBrand } from '@/components/settings/settings-shell';
 import { SettingsDesktopOnly, SettingsShellHeader } from '@/components/settings/settings-shell-header';
 import {
   holds,
@@ -62,17 +62,23 @@ function PlatformSettingsForbidden({ onRetry }: { onRetry?: () => void }) {
 }
 
 export default function PlatformSettingsLayout({ children }: { children: React.ReactNode }) {
-  const pathname = usePathname() ?? PLATFORM_SETTINGS_INDEX;
-  const router = useRouter();
-  const { status, actions, retry } = usePlatformSettingsAccess({ fresh: true });
-  const isMobile = useIsMobile();
-  const currentWorkspaceId = useWorkspaceStore((state) => state.currentWorkspaceId);
   // The platform's own colors (Platform Settings › General), not the last workspace's.
   const tenant = useTenant();
   const { loaded: tenantLoaded } = useTenantStatus();
   const brand = platformBrand(tenant, tenantLoaded);
+  // A phone opens Account alone (#2100, D3): none of the settings' reads start.
+  const isMobile = useIsMobile();
+  if (isMobile) return <SettingsDesktopOnly label="Platform settings" brand={brand} />;
+  return <PlatformSettingsShell brand={brand}>{children}</PlatformSettingsShell>;
+}
+
+function PlatformSettingsShell({ brand, children }: { brand: SettingsBrand | null; children: React.ReactNode }) {
+  const pathname = usePathname() ?? PLATFORM_SETTINGS_INDEX;
+  const router = useRouter();
+  const { status, actions, retry } = usePlatformSettingsAccess({ fresh: true });
+  const currentWorkspaceId = useWorkspaceStore((state) => state.currentWorkspaceId);
   const groups = useMemo(() => visiblePlatformSettingsGroups(actions), [actions]);
-  const { tabs, level, pagesReady } = useSettingsTabs({ mobile: isMobile });
+  const { tabs, level, pagesReady } = useSettingsTabs();
 
   // Runs that failed since the admin last looked: the Jobs item's badge, and the Jobs page.
   const jobsApi = useMemo(() => createJobsApi(), []);
@@ -106,10 +112,7 @@ export default function PlatformSettingsLayout({ children }: { children: React.R
   const ready = status === 'ready';
   const allowed = ready && (item ? holds(item.needs, actions) : groups.length > 0);
   // Reopened only once the page opens: not while the access is read, refused, or the index.
-  useRememberSettingsPath(!isMobile && item && allowed ? pathname : null);
-
-  // A phone opens Account alone (#2100, D3).
-  if (isMobile) return <SettingsDesktopOnly label="Platform settings" brand={brand} onBack={handleBack} />;
+  useRememberSettingsPath(item && allowed ? pathname : null);
 
   let content: React.ReactNode;
   // The page starts with the platform's access read. A refusal replaces it once that read answers.

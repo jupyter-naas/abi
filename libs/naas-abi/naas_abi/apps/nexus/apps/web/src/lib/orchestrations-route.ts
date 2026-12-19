@@ -7,8 +7,11 @@
  *   …?run=<run id>                                             → a run (a phone's detail)
  *
  * Back from a run goes to where it was opened (the job, else the list); back from a job, to the
- * list. The other parameters (the tab, the pickers) are kept.
+ * list. The tab and the pickers are kept.
  */
+
+import { decodeJobsLocation, encodeJobsLocation } from '@/app/settings/system/orchestrations/jobs-model';
+import { href } from './orchestrations-sidebar';
 
 export interface OrchestrationsRoute {
   isOrchestrationsRoute: boolean;
@@ -27,9 +30,8 @@ export function parseOrchestrationsRoute(
   const path = pathname?.split(/[?#]/)[0] ?? '';
   if (!ORCHESTRATIONS_PATH.test(path)) return { isOrchestrationsRoute: false, isDetail: false, backHref: null };
   const params = new URLSearchParams(search?.toString() ?? '');
-  const closes = params.get('run') ? 'run' : params.get('job') ? 'job' : null;
-  if (!closes) return { isOrchestrationsRoute: true, isDetail: false, backHref: null };
-  params.delete(closes);
-  const query = params.toString();
-  return { isOrchestrationsRoute: true, isDetail: true, backHref: query ? `${path}?${query}` : path };
+  const location = decodeJobsLocation(params);
+  if (!location.run && !location.job) return { isOrchestrationsRoute: true, isDetail: false, backHref: null };
+  const back = location.run ? { ...location, run: null } : { ...location, job: null };
+  return { isOrchestrationsRoute: true, isDetail: true, backHref: href(path, encodeJobsLocation(back, params).toString()) };
 }

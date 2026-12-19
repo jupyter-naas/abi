@@ -30,7 +30,7 @@ export default function AccountLayout({
     (state) => state.workspaces.find((w) => w.id === state.currentWorkspaceId)?.organizationId,
   );
   const [borderRadius, setBorderRadius] = useState('0');
-  const { tabs, level, pagesReady } = useSettingsTabs({ mobile: isMobile });
+  const { tabs, level, pagesReady } = useSettingsTabs();
 
   // Every account page opens; the index is the phone's list, never reopened.
   useRememberSettingsPath(sectionLabel ? pathname : null);
@@ -81,7 +81,8 @@ export default function AccountLayout({
       <div className="org-settings-layout-left">
         <SettingsShellHeader
           detailTitle={showMobileDetail ? sectionLabel : null}
-          tabs={showMobileDetail ? undefined : tabs}
+          // A phone opens Account alone (D3 of #2094, #2100): no level tabs.
+          tabs={isMobile ? undefined : tabs}
           tabsPending={!isMobile && !pagesReady}
           onBack={handleBack}
           backAriaLabel={showMobileDetail ? 'Back to settings' : 'Back to workspace'}

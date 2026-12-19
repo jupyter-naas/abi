@@ -114,7 +114,7 @@ export function navEntries(
 }
 
 /** Whether ``pathname`` is one of ``entry``'s pages in the workspace ``workspaceId``. */
-export function isNavFeaturePath(entry: NavFeature, pathname: string, workspaceId: string | null): boolean {
+export function isNavFeaturePath(entry: Pick<NavFeature, 'href'>, pathname: string, workspaceId: string | null): boolean {
   const base = getWorkspacePath(workspaceId, entry.href);
   return pathname === base || pathname.startsWith(`${base}/`);
 }
@@ -122,8 +122,12 @@ export function isNavFeaturePath(entry: NavFeature, pathname: string, workspaceI
 /** What the desktop-only gate names: the feature, and its icon. */
 export type DesktopOnlyFeature = { label: string; icon: LucideIcon };
 
-/** Desktop-only pages that are not a feature of the dock (D1). IDE and Lab redirect to Code. */
-const DESKTOP_ONLY_PAGES: readonly (DesktopOnlyFeature & { href: string })[] = [
+/**
+ * What a phone gates: the registry's desktop-only features, then the pages that are not a
+ * feature of the dock (D1: Verticals; IDE and Lab redirect to Code).
+ */
+const DESKTOP_ONLY_PAGES: readonly (DesktopOnlyFeature & Pick<NavFeature, 'href'>)[] = [
+  ...NAV_FEATURES.filter((entry) => entry.mobile === 'desktop-only'),
   { label: 'Verticals', icon: Boxes, href: '/verticals' },
 ];
 
@@ -133,10 +137,5 @@ const DESKTOP_ONLY_PAGES: readonly (DesktopOnlyFeature & { href: string })[] = [
  * to gate, under the settings header.
  */
 export function desktopOnlyFeatureAt(pathname: string, workspaceId: string | null): DesktopOnlyFeature | null {
-  const pages = [...NAV_FEATURES.filter((entry) => entry.mobile === 'desktop-only'), ...DESKTOP_ONLY_PAGES];
-  const page = pages.find((entry) => {
-    const base = getWorkspacePath(workspaceId, entry.href);
-    return pathname === base || pathname.startsWith(`${base}/`);
-  });
-  return page ? { label: page.label, icon: page.icon } : null;
+  return DESKTOP_ONLY_PAGES.find((page) => isNavFeaturePath(page, pathname, workspaceId)) ?? null;
 }

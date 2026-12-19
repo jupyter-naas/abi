@@ -14,7 +14,6 @@ function leaveTablesAsSeen() {
   view.setSearch('users');
   view.setSort('rows', 'desc');
   view.setOpenTable('users');
-  view.rememberLabels([{ name: 'users', label: 'Users' }]);
 }
 
 beforeEach(() => {
@@ -38,7 +37,6 @@ describe('Nexus tables, as they were left', () => {
       sortKey: null,
       sortDir: 'asc',
       openTable: null,
-      labels: {},
     });
   });
 

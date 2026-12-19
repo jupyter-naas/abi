@@ -12,7 +12,7 @@ import {
 } from '@/components/shell/settings-nav';
 import { SettingsNoAccess } from '@/components/settings/settings-no-access';
 import { SettingsLevelsNav } from '@/components/settings/settings-levels-nav';
-import { SettingsLayoutRoot, useWorkspaceReturnPath } from '@/components/settings/settings-shell';
+import { SettingsLayoutRoot, useWorkspaceReturnPath, type SettingsBrand } from '@/components/settings/settings-shell';
 import { SettingsDesktopOnly, SettingsShellHeader } from '@/components/settings/settings-shell-header';
 import { useIsMobile } from '@/hooks/use-is-mobile';
 import { useRememberSettingsPath } from '@/hooks/use-remember-settings-scope';
@@ -29,20 +29,35 @@ const SERVICE_PAGE_PATTERN = /\/settings\/services\/[^/]+$/;
 
 const INDEX_PATTERN = /^\/workspace\/[^/]+\/settings\/?$/;
 
-export default function SettingsLayout({
+export default function SettingsLayout({ children }: { children: React.ReactNode }) {
+  const workspaceId = useParams()?.workspaceId as string | undefined;
+  const theme = useWorkspaceStore((state) => state.workspaces.find((w) => w.id === workspaceId)?.theme);
+  const brand = { primary: theme?.primaryColor ?? null, accent: theme?.accentColor ?? null };
+  // A phone opens Account alone (#2100, D3): none of the settings' reads start.
+  const isMobile = useIsMobile();
+  if (isMobile) return <SettingsDesktopOnly label="Workspace settings" brand={brand} />;
+  return (
+    <WorkspaceSettingsLayout workspaceId={workspaceId} brand={brand}>
+      {children}
+    </WorkspaceSettingsLayout>
+  );
+}
+
+function WorkspaceSettingsLayout({
+  workspaceId,
+  brand,
   children,
 }: {
+  workspaceId: string | undefined;
+  brand: SettingsBrand;
   children: React.ReactNode;
 }) {
   const pathname = usePathname() ?? '';
   const router = useRouter();
-  const isMobile = useIsMobile();
-  const workspaceId = useParams()?.workspaceId as string | undefined;
-  const theme = useWorkspaceStore((state) => state.workspaces.find((w) => w.id === workspaceId)?.theme);
   const fetchWorkspaces = useWorkspaceStore((state) => state.fetchWorkspaces);
   const isFullPage = SERVICE_PAGE_PATTERN.test(pathname);
   const isIndex = INDEX_PATTERN.test(pathname);
-  const { tabs, level, pagesReady } = useSettingsTabs({ mobile: isMobile });
+  const { tabs, level, pagesReady } = useSettingsTabs();
   const item = settingsItemFor(pathname);
   // General carries the workspace's features. Analytics and Access do not wait for it,
   // and they do not start that read.
@@ -74,7 +89,7 @@ export default function SettingsLayout({
   // redirects, nor a page refused, outside the set, or not decided yet.
   const resourcesDecide = !!item && (!!item.feature || !!item.kinds);
   useRememberSettingsPath(
-    !isMobile && item && opens === true && !outsideSet && (!resourcesDecide || resourcesStatus === 'ready') ? pathname : null
+    item && opens === true && !outsideSet && (!resourcesDecide || resourcesStatus === 'ready') ? pathname : null
   );
   const page =
     holdsForTabs || opens === null || (access === 'iam' && opens === false) ? null : opens === false ? (
@@ -90,10 +105,6 @@ export default function SettingsLayout({
     workspaceId
   );
   const handleBack = () => router.push(workspaceHref);
-  const brand = { primary: theme?.primaryColor ?? null, accent: theme?.accentColor ?? null };
-
-  // A phone opens Account alone (#2100, D3).
-  if (isMobile) return <SettingsDesktopOnly label="Workspace settings" brand={brand} onBack={handleBack} />;
 
   return (
     <SettingsLayoutRoot brand={brand}>

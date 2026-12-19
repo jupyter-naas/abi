@@ -202,11 +202,12 @@ export function OfficeSection<V extends string>({
         if (selectedSlug === slug || openSlug === slug) setSelectedTitle(title);
       }
       void fetchProjects();
-      if (slug) void fetchTree(slug);
+      // A phone's list shows no files.
+      if (slug && !phoneList) void fetchTree(slug);
     };
     window.addEventListener(config.updatedEvent, onUpdated);
     return () => window.removeEventListener(config.updatedEvent, onUpdated);
-  }, [config.updatedEvent, fetchProjects, fetchTree, openSlug, selectedSlug, setSelectedTitle, recoverList]);
+  }, [config.updatedEvent, fetchProjects, fetchTree, openSlug, selectedSlug, setSelectedTitle, recoverList, phoneList]);
 
   useEffect(() => {
     if (routeSlug) setSelectedSlug(routeSlug);
@@ -214,11 +215,11 @@ export function OfficeSection<V extends string>({
 
   // The item being edited starts open, the way an editor reveals the file it has loaded.
   useEffect(() => {
-    if (!openSlug) return;
+    if (!openSlug || phoneList) return;
     setExpandedItems((current) =>
       current.includes(openSlug) ? current : [...current, ...initialExpandedItems(openSlug)],
     );
-  }, [openSlug]);
+  }, [openSlug, phoneList]);
 
   useEffect(() => {
     for (const slug of expandedItems) {

@@ -5,13 +5,13 @@ import { X } from 'lucide-react';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { cn } from '@/lib/utils';
-import { useFeatures } from '@/hooks/use-feature';
 import { useFeatureEntryPath } from '@/hooks/use-feature-entry-path';
 import { settingsLevelReturnPath } from '@/lib/settings-scope-path';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { shellTokens } from '../tokens';
-import { navEntries, navHomePath, type NavFeature } from '../nav-registry';
+import { navHomePath, type NavFeature } from '../nav-registry';
 import { mobileNavTarget } from './mobile-nav-target';
+import { usePhoneNavEntries } from './use-phone-nav-entries';
 import { PHONE_SHEET_INSETS } from './safe-area';
 
 interface MobileMoreSheetProps {
@@ -26,8 +26,7 @@ export function MobileMoreSheet({ open, onClose }: MobileMoreSheetProps) {
   const pathname = usePathname() ?? '';
   const currentWorkspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
   const setActivePanelSection = useWorkspaceStore((s) => s.setActivePanelSection);
-  const workspaceFlags = useWorkspaceStore((s) => s.getCurrentWorkspace()?.featureFlags);
-  const items = navEntries('phone-more', useFeatures(), workspaceFlags);
+  const items = usePhoneNavEntries('phone-more');
   const featureEntryPath = useFeatureEntryPath();
 
   useEffect(() => setMounted(true), []);

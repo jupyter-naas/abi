@@ -290,44 +290,31 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
     mobilePendingChatSlug,
   );
   const showMobileFilesList = isMobile && isFilesRoute && !isFilesBrowse;
-  const showMobileFilesDetail = isMobile && isFilesRoute && isFilesBrowse;
   const showMobileMapsList = isMobile && isMapsRoute && !isMapsDataset;
-  const showMobileMapsDetail = isMobile && isMapsRoute && isMapsDataset;
   // Documents, Slides and Sheets list their items, then open one (#2100).
   const mobileOffice = isMobile && officeRoute.kind ? navFeature(officeRoute.kind) : undefined;
-  const mobileOfficeList = officeRoute.isDetail ? undefined : mobileOffice;
-  const mobileOfficeDetail = officeRoute.isDetail ? mobileOffice : undefined;
-  const MobileOfficeSection = mobileOfficeList && officeRoute.kind ? OFFICE_LIST_SECTIONS[officeRoute.kind] : null;
-  // Orchestrations lists on its page (overview, runs, jobs); a job or a run is the detail.
-  const showMobileOrchestrationsDetail = isMobile && orchestrationsRoute.isDetail;
-  const showMobileDetail =
-    showMobileChatThread ||
-    showMobileFilesDetail ||
-    showMobileMapsDetail ||
-    Boolean(mobileOfficeDetail) ||
-    showMobileOrchestrationsDetail;
+  const MobileOfficeSection =
+    officeRoute.kind && mobileOffice && !officeRoute.isDetail ? OFFICE_LIST_SECTIONS[officeRoute.kind] : null;
+  // Where a detail view's back button goes (a chat thread's is the top bar's own), and what
+  // it says. Orchestrations lists on its page (overview, runs, jobs); a job or a run is the detail.
+  const mobileDetailBack: { href: string; label: string } | null = !isMobile
+    ? null
+    : isFilesRoute && isFilesBrowse
+      ? { href: getWorkspacePath(currentWorkspaceId, '/files'), label: 'Back to files' }
+      : isMapsRoute && isMapsDataset
+        ? { href: getWorkspacePath(currentWorkspaceId, '/maps'), label: 'Back to maps' }
+        : mobileOffice && officeRoute.isDetail
+          ? { href: getWorkspacePath(currentWorkspaceId, mobileOffice.href), label: `Back to ${mobileOffice.label.toLowerCase()}` }
+          : orchestrationsRoute.backHref
+            ? { href: orchestrationsRoute.backHref, label: 'Back to orchestrations' }
+            : null;
+  const showMobileDetail = showMobileChatThread || mobileDetailBack !== null;
 
   useEffect(() => {
     if (mobilePendingChatSlug && isThread) {
       setMobilePendingChatSlug(null);
     }
   }, [mobilePendingChatSlug, isThread, setMobilePendingChatSlug]);
-
-  const handleFilesListBack = () => {
-    router.replace(getWorkspacePath(currentWorkspaceId, '/files'));
-  };
-
-  const handleMapsListBack = () => {
-    router.replace(getWorkspacePath(currentWorkspaceId, '/maps'));
-  };
-
-  const handleOfficeListBack = () => {
-    if (mobileOfficeDetail) router.replace(getWorkspacePath(currentWorkspaceId, mobileOfficeDetail.href));
-  };
-
-  const handleOrchestrationsListBack = () => {
-    if (orchestrationsRoute.backHref) router.replace(orchestrationsRoute.backHref);
-  };
 
   // Detail views are immersive: dismiss More if it was open.
   useEffect(() => {
@@ -360,7 +347,7 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
             showMobileChatList ? 'Chat'
               : showMobileFilesList ? 'Files'
                 : showMobileMapsList ? 'Maps'
-                  : mobileOfficeList ? mobileOfficeList.label
+                  : MobileOfficeSection ? mobileOffice?.label
                     // The page registers no title: its runs and jobs are named in it.
                     : orchestrationsRoute.isOrchestrationsRoute ? 'Orchestrations'
                       : undefined
@@ -368,28 +355,8 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
           // The page passes its actions to the desktop Header, but mobile chrome
           // is shell-owned, so the route decides what the bar carries.
           actions={showMobileChatThread ? <ChatExportButton /> : undefined}
-          onDetailBack={
-            showMobileFilesDetail
-              ? handleFilesListBack
-              : showMobileMapsDetail
-                ? handleMapsListBack
-                : mobileOfficeDetail
-                  ? handleOfficeListBack
-                  : showMobileOrchestrationsDetail
-                    ? handleOrchestrationsListBack
-                    : undefined
-          }
-          detailBackLabel={
-            showMobileFilesDetail
-              ? 'Back to files'
-              : showMobileMapsDetail
-                ? 'Back to maps'
-                : mobileOfficeDetail
-                  ? `Back to ${mobileOfficeDetail.label.toLowerCase()}`
-                  : showMobileOrchestrationsDetail
-                    ? 'Back'
-                    : undefined
-          }
+          onDetailBack={mobileDetailBack ? () => router.replace(mobileDetailBack.href) : undefined}
+          detailBackLabel={mobileDetailBack?.label}
         />
         {/* A detail view has no bottom bar: the shell clears the home indicator for it. */}
         <main

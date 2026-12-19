@@ -1,9 +1,9 @@
 /**
- * The datasets URL drives the mobile list-then-detail shell.
+ * The datasets URL (desktop-only on a phone, #2100).
  *
- *   /workspace/{id}/datasets                      → catalog (mobile list / desktop catalog)
+ *   /workspace/{id}/datasets                      → catalog
  *   /workspace/{id}/datasets/{namespace}          → the namespace's gallery
- *   /workspace/{id}/datasets/{namespace}/{name}   → table detail (mobile detail)
+ *   /workspace/{id}/datasets/{namespace}/{name}   → table detail
  */
 
 export interface DatasetsRoute {

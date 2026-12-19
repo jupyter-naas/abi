@@ -3,11 +3,11 @@
 import { MoreHorizontal } from 'lucide-react';
 import { usePathname, useRouter } from 'next/navigation';
 import { cn } from '@/lib/utils';
-import { useFeatures } from '@/hooks/use-feature';
 import { useFeatureEntryPath } from '@/hooks/use-feature-entry-path';
 import { useWorkspaceStore } from '@/stores/workspace';
-import { isNavFeaturePath, navEntries, navHomePath, type NavFeature } from '../nav-registry';
+import { isNavFeaturePath, navHomePath, type NavFeature } from '../nav-registry';
 import { mobileNavTarget } from './mobile-nav-target';
+import { usePhoneNavEntries } from './use-phone-nav-entries';
 import { PHONE_BOTTOM_INSET } from './safe-area';
 
 const TAB_CLASS =
@@ -27,8 +27,7 @@ export function MobileBottomNav({ moreOpen, onMoreToggle }: MobileBottomNavProps
   const setActiveConversation = useWorkspaceStore((s) => s.setActiveConversation);
   const setMobilePendingChatSlug = useWorkspaceStore((s) => s.setMobilePendingChatSlug);
   const featureEntryPath = useFeatureEntryPath();
-  const workspaceFlags = useWorkspaceStore((s) => s.getCurrentWorkspace()?.featureFlags);
-  const tabs = navEntries('phone-tabs', useFeatures(), workspaceFlags);
+  const tabs = usePhoneNavEntries('phone-tabs');
 
   const handleTab = (tab: NavFeature) => {
     if (moreOpen) onMoreToggle();

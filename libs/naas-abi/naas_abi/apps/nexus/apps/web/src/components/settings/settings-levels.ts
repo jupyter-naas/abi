@@ -158,17 +158,16 @@ export function currentSettingsLevel(levels: SettingsLevel[], pathname: string):
 export type SettingsTab = { id: SettingsLevelId; label: string; name?: string; href: string; active: boolean };
 
 /**
- * One tab per level, none when there is only one, nor on a phone, which opens Account alone
- * (D3 of #2094). A tab opens its level where the caller left it (`lastVisited`, while that is
+ * One tab per level, none when there is only one. A tab opens its level where the caller left it (`lastVisited`, while that is
  * still one of the level's pages), else at its first page. The tab of the page's level stays
  * on the page.
  */
 export function settingsTabs(
   levels: SettingsLevel[],
   pathname: string,
-  { mobile, lastVisited }: { mobile: boolean; lastVisited: (level: SettingsLevelId) => string | null }
+  { lastVisited }: { lastVisited: (level: SettingsLevelId) => string | null }
 ): SettingsTab[] {
-  if (mobile || levels.length < 2) return [];
+  if (levels.length < 2) return [];
   const current = currentSettingsLevel(levels, pathname);
   return levels.map((level) => {
     const active = level === current;

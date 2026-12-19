@@ -6,7 +6,8 @@
  *   /workspace/{id}/{kind}/new      → a new item, from a template (a phone's detail)
  */
 
-import type { OfficeKindId } from '@/components/office/office-kinds';
+import { OFFICE_KINDS, type OfficeKindId } from '@/components/office/office-kinds';
+import { isOfficeGalleryPath, isOfficeNestedPath } from '@/components/shell/sidebar/office-tree';
 
 export interface OfficeRoute {
   /** The kind whose pages these are; null off Documents, Slides and Sheets. */
@@ -15,10 +16,15 @@ export interface OfficeRoute {
   isDetail: boolean;
 }
 
-const OFFICE_SEGMENT = /^\/workspace\/[^/]+\/(documents|slides|sheets)(?:\/([^/?#]+))?\/?(?:[?#]|$)/;
+const WORKSPACE_PREFIX = /^\/workspace\/[^/?#]+/;
 
 export function parseOfficeRoute(pathname: string | null | undefined): OfficeRoute {
-  const match = pathname ? OFFICE_SEGMENT.exec(pathname) : null;
-  if (!match) return { kind: null, isDetail: false };
-  return { kind: match[1] as OfficeKindId, isDetail: Boolean(match[2]) };
+  const workspace = pathname && WORKSPACE_PREFIX.exec(pathname)?.[0];
+  if (!pathname || !workspace) return { kind: null, isDetail: false };
+  for (const { id } of OFFICE_KINDS) {
+    const gallery = `${workspace}/${id}`;
+    if (isOfficeGalleryPath(pathname, gallery)) return { kind: id, isDetail: false };
+    if (isOfficeNestedPath(pathname, gallery)) return { kind: id, isDetail: true };
+  }
+  return { kind: null, isDetail: false };
 }

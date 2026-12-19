@@ -27,11 +27,14 @@ import './org-settings-layout.css';
 
 const MEMBER_PAGE = /^\/organizations\/[^/]+\/settings\/users\/(?!new(?:[/?#]|$))[^/?#]+/;
 
-export default function OrganizationSettingsLayout({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
+export default function OrganizationSettingsLayout({ children }: { children: React.ReactNode }) {
+  // A phone opens Account alone (#2100, D3): none of the settings' reads start.
+  const isMobile = useIsMobile();
+  if (isMobile) return <SettingsDesktopOnly label="Organization settings" />;
+  return <OrganizationSettingsShell>{children}</OrganizationSettingsShell>;
+}
+
+function OrganizationSettingsShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const params = useParams();
@@ -46,7 +49,6 @@ export default function OrganizationSettingsLayout({
   const fetched = !!orgId && viewer?.orgId === orgId;
   const roleKnown = fetched || (orgsStatus !== 'checking' && !!listed);
   const viewerRole = fetched ? viewer.role : (listed?.role ?? null);
-  const isMobile = useIsMobile();
   // The organization list is the permission read for these tabs. An owner or admin sees
   // Analytics and Access at once; a read that says no takes the entry off, and the page
   // loads on its own.
@@ -75,7 +77,7 @@ export default function OrganizationSettingsLayout({
     [viewerRole, access, readsAnalytics, listReady, orgId, accessLoading, analyticsScope, analyticsEntry.status]
   );
   const navOrganization = useMemo(() => ({ id: orgId, items: visibleNav }), [orgId, visibleNav]);
-  const { tabs, level, pagesReady } = useSettingsTabs({ organization: navOrganization, mobile: isMobile });
+  const { tabs, level, pagesReady } = useSettingsTabs({ organization: navOrganization });
   const { section, sectionLabel } = parseOrgSettingsRoute(pathname);
   // A member's page (`users/<id>`): whoever opens Access here sees what they hold there.
   const memberPage = section === 'users' && MEMBER_PAGE.test(pathname ?? '');
@@ -91,7 +93,6 @@ export default function OrganizationSettingsLayout({
   // Reopened only once its section opens: not while the role or the access is read, not
   // refused, not the index, nor a section that sends the caller to Access.
   const sectionOpens =
-    !isMobile &&
     !!sectionLabel &&
     (settingsAccess === 'admin' || settingsAccess === 'iam') &&
     !orgSectionRedirect({ section, memberPage, role: viewerRole, roleKnown, access, accessSettled: !accessLoading });
@@ -153,18 +154,6 @@ export default function OrganizationSettingsLayout({
   );
 
   const handleBack = () => router.push(workspaceHref);
-
-  // A phone opens Account alone (#2100, D3).
-  if (isMobile) {
-    return (
-      <SettingsDesktopOnly
-        label="Organization settings"
-        brand={orgColors}
-        borderRadius={borderRadius}
-        onBack={handleBack}
-      />
-    );
-  }
 
   return (
     <SettingsLayoutRoot brand={orgColors} borderRadius={borderRadius}>

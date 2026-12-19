@@ -63,6 +63,7 @@ function ItemRow({
   item,
   currentPath,
   expanded,
+  flat,
   onToggleItem,
   onOpenItem,
   actions,
@@ -70,8 +71,9 @@ function ItemRow({
   kind: TreeKind;
   item: OfficeTreeItemNode;
   currentPath?: string;
-  /** Undefined on a phone's list, where a row only opens its item. */
-  expanded?: boolean;
+  expanded: boolean;
+  /** A phone's list: the row only opens its item, under the kind's icon. */
+  flat: boolean;
   onToggleItem: (slug: string) => void;
   onOpenItem: (item: OfficeTreeItemNode) => void;
   actions: RowActions;
@@ -82,7 +84,7 @@ function ItemRow({
   const [editValue, setEditValue] = useState(item.label);
   const canAct = Boolean(onStartRename && onRename && onArchive);
   // A folder in the tree, which unfolds the item's files; the kind's own icon in a flat list.
-  const ItemIcon = expanded === undefined ? kind.icon : Folder;
+  const ItemIcon = flat ? kind.icon : Folder;
 
   const submitRename = () => {
     const next = editValue.trim();
@@ -93,7 +95,7 @@ function ItemRow({
   return (
     <TreeRow
       twisty={
-        expanded === undefined ? undefined : (
+        flat ? undefined : (
           <TreeTwisty
             expanded={expanded}
             label={toggleLabel(expanded, item.label)}
@@ -312,7 +314,8 @@ export function OfficeTreeView({
               kind={kind}
               item={item}
               currentPath={currentPath}
-              expanded={flat ? undefined : expanded}
+              expanded={expanded}
+              flat={flat}
               onToggleItem={onToggleItem}
               onOpenItem={onOpenItem}
               actions={actions}

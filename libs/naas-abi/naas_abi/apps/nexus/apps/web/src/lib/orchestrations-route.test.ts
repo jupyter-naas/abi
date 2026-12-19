@@ -20,7 +20,7 @@ describe('parseOrchestrationsRoute', () => {
       isDetail: true,
       backHref: `${BASE}?view=jobs&module=crm`,
     });
-    expect(parseOrchestrationsRoute(BASE, 'job=crm%2Fsync').backHref).toBe(BASE);
+    expect(parseOrchestrationsRoute(BASE, 'job=crm%2Fsync').backHref).toBe(`${BASE}?view=overview`);
   });
 
   it('opens a run as the detail, back to its job, else to the list', () => {

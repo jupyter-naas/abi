@@ -13,7 +13,7 @@ export function desktopOnlyMessage(label: string): string {
 }
 
 /**
- * What a phone shows on a desktop-only feature (`mobileLevelOf`, #2100): the feature's icon,
+ * What a phone shows on a desktop-only feature (`desktopOnlyFeatureAt`, #2100): the feature's icon,
  * one sentence, and the page's link to open it on a computer. Its own page never mounts.
  */
 export function DesktopOnlyGate({ feature }: { feature: DesktopOnlyFeature }) {

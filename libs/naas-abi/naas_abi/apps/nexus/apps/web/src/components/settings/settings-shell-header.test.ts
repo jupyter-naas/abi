@@ -13,7 +13,7 @@ vi.mock('next/link', async () => {
   };
 });
 vi.mock('next/navigation', () => ({
-  useRouter: () => ({ push: (to: string) => session.pushed.push(to) }),
+  useRouter: () => ({ push: (to: string) => session.pushed.push(to), prefetch: () => undefined }),
   usePathname: () => '/settings/general',
 }));
 vi.mock('@/stores/auth', async (importOriginal) => ({
@@ -21,7 +21,7 @@ vi.mock('@/stores/auth', async (importOriginal) => ({
   useAuthStore: (select: (s: unknown) => unknown) => select({ logout: session.logout }),
 }));
 
-import { FEATURE_KEYS, isWorkspacePathAllowed } from '@/lib/feature-access';
+import { FEATURE_KEYS, getWorkspaceHomePath, isWorkspacePathAllowed } from '@/lib/feature-access';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { escapeLeavesSettings, SettingsDesktopOnly, SettingsShellHeader } from './settings-shell-header';
 
@@ -191,14 +191,15 @@ describe('SettingsShellHeader', () => {
 
 describe('SettingsDesktopOnly', () => {
   it('keeps the header to go back to the workspace, with no tabs, and names the level in the gate (#2100)', async () => {
-    const onBack = vi.fn();
-    mounted = await mount(SettingsDesktopOnly, { label: 'Platform settings', onBack });
+    useWorkspaceStore.setState({ currentWorkspaceId: 'ws-1' });
+    session.pushed = [];
+    mounted = await mount(SettingsDesktopOnly, { label: 'Platform settings' });
     expect(mounted.host.querySelector('h1')?.textContent).toBe('Settings');
     expect(mounted.host.querySelector('nav')).toBeNull();
     expect(mounted.host.querySelector('[data-desktop-only-gate]')?.textContent).toContain(
       'Open Nexus on a larger screen to use Platform settings',
     );
     await mounted.click(mounted.host.querySelector('button[aria-label="Back to workspace"]'));
-    expect(onBack).toHaveBeenCalledTimes(1);
+    expect(session.pushed).toEqual([getWorkspaceHomePath('ws-1')]);
   });
 });
