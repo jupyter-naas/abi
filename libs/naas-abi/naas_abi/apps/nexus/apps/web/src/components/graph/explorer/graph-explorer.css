@@ -169,6 +169,12 @@
 .graph-explorer-view-row:focus-within .graph-explorer-view-delete {
   opacity: 1;
 }
+/* No hover on a touch screen: shown, as the kit's `hover-reveal` does (app/globals.css). */
+@media (hover: none) {
+  .graph-explorer-view-delete {
+    opacity: 1;
+  }
+}
 .graph-explorer-page {
   display: flex;
   flex: 1;

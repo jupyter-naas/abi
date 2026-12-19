@@ -164,7 +164,8 @@ describe('ServiceAccountsView accounts', () => {
     await mounted.click(buttonNamed('Delete ci'));
     const confirm = () => buttonNamed('Delete service account') as HTMLButtonElement;
     expect(confirm().disabled).toBe(true);
-    await mounted.type(document.querySelector('[aria-label="Type the name to confirm"]'), 'ci');
+    // The kit's type-to-confirm dialog.
+    await mounted.type(document.querySelector('[role="dialog"] input'), 'ci');
     await mounted.click(confirm());
     expect(deleteServiceAccount).toHaveBeenCalledWith('sa_1');
   });

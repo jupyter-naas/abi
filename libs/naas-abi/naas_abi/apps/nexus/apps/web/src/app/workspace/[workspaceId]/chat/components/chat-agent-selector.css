@@ -657,6 +657,26 @@ button.chat-slides-composer-row:hover {
   display: block;
 }
 
+/* The ring's percent, written where there is no hover tooltip (a touch screen). */
+.chat-context-usage-label {
+  display: none;
+}
+
+@media (hover: none) {
+  .chat-composer-action.chat-context-usage-trigger {
+    width: auto;
+    gap: 4px;
+    padding: 0 6px;
+  }
+
+  .chat-context-usage-label {
+    display: inline;
+    font-size: var(--font-size-xs, 12px);
+    font-variant-numeric: tabular-nums;
+    color: var(--muted-foreground-hex);
+  }
+}
+
 .chat-context-usage-popover {
   position: absolute;
   z-index: 60;
@@ -788,6 +808,33 @@ button.chat-slides-composer-row:hover {
 
   .chat-composer-disclaimer-info {
     display: block;
+  }
+}
+
+/* A phone held sideways (MEDIA.mobile's landscape half): the thread keeps most of the
+   390 px. In a conversation the suggestion chips step aside (a new chat keeps them), the
+   composer is tighter and grows to about three lines before it scrolls. */
+@media (max-height: 500px) and (pointer: coarse) {
+  .chat-composer-root {
+    padding-top: 0;
+    padding-bottom: max(4px, env(safe-area-inset-bottom, 0px));
+  }
+
+  .chat-composer-root.is-thread .chat-suggestion-chips {
+    display: none;
+  }
+
+  .chat-composer-root .chat-composer-field {
+    padding-top: 6px;
+    padding-bottom: 0;
+  }
+
+  .chat-composer-root .chat-composer-input {
+    max-height: 4.5rem;
+  }
+
+  .chat-composer-root .chat-composer-toolbar {
+    padding-bottom: 2px;
   }
 }
 
