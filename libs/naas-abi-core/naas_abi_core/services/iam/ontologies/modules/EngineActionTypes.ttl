@@ -53,6 +53,264 @@
     abi:iamAction "activity_log:Shutdown" ;
     abi:actionLevel "admin" .
 
+# agent_session: 33 actions.
+
+<http://ontology.naas.ai/abi/action/agent_session/AddFile> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "agent_session:AddFile"@en ;
+    skos:definition "A run of the IAM action agent_session:AddFile, a write action on session."@en ;
+    rdfs:comment "Put a file into a session's sandbox, for its next prompt."@en ;
+    abi:iamAction "agent_session:AddFile" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/agent_session/Answer> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "agent_session:Answer"@en ;
+    skos:definition "A run of the IAM action agent_session:Answer, a write action on session."@en ;
+    abi:iamAction "agent_session:Answer" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/agent_session/ApproveAccess> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "agent_session:ApproveAccess"@en ;
+    skos:definition "A run of the IAM action agent_session:ApproveAccess, a admin action on sandbox_policy."@en ;
+    rdfs:comment "Approve or reject the access requests of the sandboxes of a container."@en ;
+    abi:iamAction "agent_session:ApproveAccess" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/agent_session/AskUser> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "agent_session:AskUser"@en ;
+    skos:definition "A run of the IAM action agent_session:AskUser, a write action on session."@en ;
+    rdfs:comment "A question of the session's agent to its owner (the MCP tool ask; in process only)."@en ;
+    abi:iamAction "agent_session:AskUser" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/agent_session/Cancel> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "agent_session:Cancel"@en ;
+    skos:definition "A run of the IAM action agent_session:Cancel, a write action on session."@en ;
+    abi:iamAction "agent_session:Cancel" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/agent_session/CloseSession> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "agent_session:CloseSession"@en ;
+    skos:definition "A run of the IAM action agent_session:CloseSession, a write action on session."@en ;
+    abi:iamAction "agent_session:CloseSession" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/agent_session/CreateLogin> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "agent_session:CreateLogin"@en ;
+    skos:definition "A run of the IAM action agent_session:CreateLogin, a write action on login."@en ;
+    rdfs:comment "Add one's own login (in process only: no subject carries a token)."@en ;
+    abi:iamAction "agent_session:CreateLogin" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/agent_session/CreateProfile> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "agent_session:CreateProfile"@en ;
+    skos:definition "A run of the IAM action agent_session:CreateProfile, a admin action on profile."@en ;
+    rdfs:comment "Create a workspace profile."@en ;
+    abi:iamAction "agent_session:CreateProfile" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/agent_session/DeleteLogin> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "agent_session:DeleteLogin"@en ;
+    skos:definition "A run of the IAM action agent_session:DeleteLogin, a write action on login."@en ;
+    rdfs:comment "Remove one of one's logins and its sealed token."@en ;
+    abi:iamAction "agent_session:DeleteLogin" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/agent_session/DeleteProfile> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "agent_session:DeleteProfile"@en ;
+    skos:definition "A run of the IAM action agent_session:DeleteProfile, a admin action on profile."@en ;
+    rdfs:comment "Delete a workspace profile."@en ;
+    abi:iamAction "agent_session:DeleteProfile" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/agent_session/EnrolMachine> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "agent_session:EnrolMachine"@en ;
+    skos:definition "A run of the IAM action agent_session:EnrolMachine, a write action on machine."@en ;
+    rdfs:comment "Make a one-time code that enrols one's next machine."@en ;
+    abi:iamAction "agent_session:EnrolMachine" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/agent_session/GetLogin> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "agent_session:GetLogin"@en ;
+    skos:definition "A run of the IAM action agent_session:GetLogin, a read action on login."@en ;
+    rdfs:comment "Read one of one's logins and its usage (never its token)."@en ;
+    abi:iamAction "agent_session:GetLogin" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/agent_session/GetMachine> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "agent_session:GetMachine"@en ;
+    skos:definition "A run of the IAM action agent_session:GetMachine, a read action on machine."@en ;
+    rdfs:comment "Read one enrolled machine."@en ;
+    abi:iamAction "agent_session:GetMachine" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/agent_session/GetProfile> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "agent_session:GetProfile"@en ;
+    skos:definition "A run of the IAM action agent_session:GetProfile, a read action on profile."@en ;
+    rdfs:comment "Read one agent profile."@en ;
+    abi:iamAction "agent_session:GetProfile" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/agent_session/GetSandboxPolicy> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "agent_session:GetSandboxPolicy"@en ;
+    skos:definition "A run of the IAM action agent_session:GetSandboxPolicy, a read action on sandbox_policy."@en ;
+    rdfs:comment "Read a container's sandbox policy and its effective policy."@en ;
+    abi:iamAction "agent_session:GetSandboxPolicy" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/agent_session/GetSession> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "agent_session:GetSession"@en ;
+    skos:definition "A run of the IAM action agent_session:GetSession, a read action on session."@en ;
+    abi:iamAction "agent_session:GetSession" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/agent_session/ListAllMachines> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "agent_session:ListAllMachines"@en ;
+    skos:definition "A run of the IAM action agent_session:ListAllMachines, a admin action on machine."@en ;
+    rdfs:comment "Every user's machines, read only."@en ;
+    abi:iamAction "agent_session:ListAllMachines" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/agent_session/ListAllSessions> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "agent_session:ListAllSessions"@en ;
+    skos:definition "A run of the IAM action agent_session:ListAllSessions, a admin action on session."@en ;
+    rdfs:comment "Every user's sessions, read only."@en ;
+    abi:iamAction "agent_session:ListAllSessions" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/agent_session/ListLogins> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "agent_session:ListLogins"@en ;
+    skos:definition "A run of the IAM action agent_session:ListLogins, a list action on login."@en ;
+    rdfs:comment "List one's own logins and their order (never a token)."@en ;
+    abi:iamAction "agent_session:ListLogins" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/agent_session/ListMachines> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "agent_session:ListMachines"@en ;
+    skos:definition "A run of the IAM action agent_session:ListMachines, a list action on machine."@en ;
+    rdfs:comment "List one's enrolled machines."@en ;
+    abi:iamAction "agent_session:ListMachines" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/agent_session/ListProfiles> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "agent_session:ListProfiles"@en ;
+    skos:definition "A run of the IAM action agent_session:ListProfiles, a list action on profile."@en ;
+    rdfs:comment "List the agent profiles of a workspace."@en ;
+    abi:iamAction "agent_session:ListProfiles" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/agent_session/ListSessions> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "agent_session:ListSessions"@en ;
+    skos:definition "A run of the IAM action agent_session:ListSessions, a list action on session."@en ;
+    abi:iamAction "agent_session:ListSessions" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/agent_session/Prompt> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "agent_session:Prompt"@en ;
+    skos:definition "A run of the IAM action agent_session:Prompt, a write action on session."@en ;
+    abi:iamAction "agent_session:Prompt" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/agent_session/ReadEvents> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "agent_session:ReadEvents"@en ;
+    skos:definition "A run of the IAM action agent_session:ReadEvents, a read action on session."@en ;
+    rdfs:comment "Read a session's events: a page, or a stream."@en ;
+    abi:iamAction "agent_session:ReadEvents" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/agent_session/ReadFile> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "agent_session:ReadFile"@en ;
+    skos:definition "A run of the IAM action agent_session:ReadFile, a write action on session."@en ;
+    rdfs:comment "Read a file of a session's sandbox, at a path its agent gives (in process only)."@en ;
+    abi:iamAction "agent_session:ReadFile" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/agent_session/RemoveMachine> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "agent_session:RemoveMachine"@en ;
+    skos:definition "A run of the IAM action agent_session:RemoveMachine, a write action on machine."@en ;
+    rdfs:comment "Remove a machine: revoke its keys and cut its node off."@en ;
+    abi:iamAction "agent_session:RemoveMachine" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/agent_session/Resume> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "agent_session:Resume"@en ;
+    skos:definition "A run of the IAM action agent_session:Resume, a write action on session."@en ;
+    abi:iamAction "agent_session:Resume" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/agent_session/StartSession> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "agent_session:StartSession"@en ;
+    skos:definition "A run of the IAM action agent_session:StartSession, a write action on session."@en ;
+    abi:iamAction "agent_session:StartSession" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/agent_session/TakeOver> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "agent_session:TakeOver"@en ;
+    skos:definition "A run of the IAM action agent_session:TakeOver, a write action on session."@en ;
+    rdfs:comment "Take the agent over in its own terminal screen, give it back, and attach a tab to that terminal (the owner only)."@en ;
+    abi:iamAction "agent_session:TakeOver" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/agent_session/UpdateLogin> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "agent_session:UpdateLogin"@en ;
+    skos:definition "A run of the IAM action agent_session:UpdateLogin, a write action on login."@en ;
+    rdfs:comment "Rename a login, replace its token (in process only), set the order, read its usage again (a write of the reading)."@en ;
+    abi:iamAction "agent_session:UpdateLogin" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/agent_session/UpdateProfile> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "agent_session:UpdateProfile"@en ;
+    skos:definition "A run of the IAM action agent_session:UpdateProfile, a admin action on profile."@en ;
+    rdfs:comment "Change a workspace profile."@en ;
+    abi:iamAction "agent_session:UpdateProfile" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/agent_session/UpdateSandboxPolicy> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "agent_session:UpdateSandboxPolicy"@en ;
+    skos:definition "A run of the IAM action agent_session:UpdateSandboxPolicy, a admin action on sandbox_policy."@en ;
+    rdfs:comment "Change a container's sandbox policy."@en ;
+    abi:iamAction "agent_session:UpdateSandboxPolicy" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/agent_session/UseProfile> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "agent_session:UseProfile"@en ;
+    skos:definition "A run of the IAM action agent_session:UseProfile, a write action on profile."@en ;
+    rdfs:comment "Start a session with a profile (StartSession checks it too)."@en ;
+    abi:iamAction "agent_session:UseProfile" ;
+    abi:actionLevel "write" .
+
 # cache: 7 actions.
 
 <http://ontology.naas.ai/abi/action/cache/Delete> a owl:Class ;
@@ -104,7 +362,7 @@
     abi:iamAction "cache:SetIfAbsent" ;
     abi:actionLevel "write" .
 
-# coding_environment: 11 actions.
+# coding_environment: 13 actions.
 
 <http://ontology.naas.ai/abi/action/coding_environment/Delete> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;
@@ -119,6 +377,14 @@
     skos:definition "A run of the IAM action coding_environment:EnsureUser, a admin action on coder_user."@en ;
     abi:iamAction "coding_environment:EnsureUser" ;
     abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/coding_environment/Exec> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "coding_environment:Exec"@en ;
+    skos:definition "A run of the IAM action coding_environment:Exec, a write action on environment."@en ;
+    rdfs:comment "Run a process in a sandbox and stream its input and output."@en ;
+    abi:iamAction "coding_environment:Exec" ;
+    abi:actionLevel "write" .
 
 <http://ontology.naas.ai/abi/action/coding_environment/GetAccess> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;
@@ -140,6 +406,14 @@
     skos:definition "A run of the IAM action coding_environment:GetStatus, a read action on environment."@en ;
     abi:iamAction "coding_environment:GetStatus" ;
     abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/coding_environment/GrantSecret> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "coding_environment:GrantSecret"@en ;
+    skos:definition "A run of the IAM action coding_environment:GrantSecret, a write action on environment."@en ;
+    rdfs:comment "Give a secret to one sandbox as a credential, unread."@en ;
+    abi:iamAction "coding_environment:GrantSecret" ;
+    abi:actionLevel "write" .
 
 <http://ontology.naas.ai/abi/action/coding_environment/ListAllEnvironments> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;
@@ -1172,6 +1446,104 @@
     abi:iamAction "module:UseAgent" ;
     abi:actionLevel "write" .
 
+# notification: 12 actions.
+
+<http://ontology.naas.ai/abi/action/notification/AddDevice> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "notification:AddDevice"@en ;
+    skos:definition "A run of the IAM action notification:AddDevice, a write action on inbox."@en ;
+    rdfs:comment "Add a push device."@en ;
+    abi:iamAction "notification:AddDevice" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/notification/Close> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "notification:Close"@en ;
+    skos:definition "A run of the IAM action notification:Close, a write action on service."@en ;
+    rdfs:comment "Close the open items of a key for every recipient (producers)."@en ;
+    abi:iamAction "notification:Close" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/notification/CloseWait> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "notification:CloseWait"@en ;
+    skos:definition "A run of the IAM action notification:CloseWait, a write action on inbox."@en ;
+    rdfs:comment "Close a wait its producer made closable by its recipient."@en ;
+    abi:iamAction "notification:CloseWait" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/notification/Get> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "notification:Get"@en ;
+    skos:definition "A run of the IAM action notification:Get, a read action on inbox."@en ;
+    rdfs:comment "Read one item."@en ;
+    abi:iamAction "notification:Get" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/notification/GetPreferences> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "notification:GetPreferences"@en ;
+    skos:definition "A run of the IAM action notification:GetPreferences, a read action on inbox."@en ;
+    rdfs:comment "Read the Email and Push switches, and the push key."@en ;
+    abi:iamAction "notification:GetPreferences" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/notification/List> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "notification:List"@en ;
+    skos:definition "A run of the IAM action notification:List, a list action on inbox."@en ;
+    rdfs:comment "List the inbox and count its open waits and unread items."@en ;
+    abi:iamAction "notification:List" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/notification/ListDevices> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "notification:ListDevices"@en ;
+    skos:definition "A run of the IAM action notification:ListDevices, a list action on inbox."@en ;
+    rdfs:comment "List push devices."@en ;
+    abi:iamAction "notification:ListDevices" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/notification/MarkRead> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "notification:MarkRead"@en ;
+    skos:definition "A run of the IAM action notification:MarkRead, a write action on inbox."@en ;
+    rdfs:comment "Mark items read."@en ;
+    abi:iamAction "notification:MarkRead" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/notification/Notify> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "notification:Notify"@en ;
+    skos:definition "A run of the IAM action notification:Notify, a write action on inbox."@en ;
+    rdfs:comment "Put a notification in the recipient's inbox (producers)."@en ;
+    abi:iamAction "notification:Notify" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/notification/RemoveDevice> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "notification:RemoveDevice"@en ;
+    skos:definition "A run of the IAM action notification:RemoveDevice, a write action on inbox."@en ;
+    rdfs:comment "Remove a push device."@en ;
+    abi:iamAction "notification:RemoveDevice" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/notification/SendTest> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "notification:SendTest"@en ;
+    skos:definition "A run of the IAM action notification:SendTest, a write action on inbox."@en ;
+    rdfs:comment "Send a test wait to one's own inbox."@en ;
+    abi:iamAction "notification:SendTest" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/notification/SetPreferences> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "notification:SetPreferences"@en ;
+    skos:definition "A run of the IAM action notification:SetPreferences, a write action on inbox."@en ;
+    rdfs:comment "Change the Email and Push switches."@en ;
+    abi:iamAction "notification:SetPreferences" ;
+    abi:actionLevel "write" .
+
 # object_storage: 8 actions.
 
 <http://ontology.naas.ai/abi/action/object_storage/DeleteObject> a owl:Class ;
@@ -1230,7 +1602,7 @@
     abi:iamAction "object_storage:PutObjectStream" ;
     abi:actionLevel "write" .
 
-# secret: 4 actions.
+# secret: 6 actions.
 
 <http://ontology.naas.ai/abi/action/secret/Get> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;
@@ -1253,6 +1625,14 @@
     abi:iamAction "secret:Remove" ;
     abi:actionLevel "write" .
 
+<http://ontology.naas.ai/abi/action/secret/Scan> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "secret:Scan"@en ;
+    skos:definition "A run of the IAM action secret:Scan, a write action on secret."@en ;
+    rdfs:comment "Find the secret's value in texts; gives keys only."@en ;
+    abi:iamAction "secret:Scan" ;
+    abi:actionLevel "write" .
+
 <http://ontology.naas.ai/abi/action/secret/Set> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;
     rdfs:label "secret:Set"@en ;
@@ -1260,7 +1640,15 @@
     abi:iamAction "secret:Set" ;
     abi:actionLevel "write" .
 
-# source_control: 28 actions.
+<http://ontology.naas.ai/abi/action/secret/Use> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "secret:Use"@en ;
+    skos:definition "A run of the IAM action secret:Use, a write action on secret."@en ;
+    rdfs:comment "Give the secret to a sandbox as a credential, unread."@en ;
+    abi:iamAction "secret:Use" ;
+    abi:actionLevel "write" .
+
+# source_control: 31 actions.
 
 <http://ontology.naas.ai/abi/action/source_control/AddCollaborator> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;
@@ -1430,6 +1818,21 @@
     abi:iamAction "source_control:MintGitToken" ;
     abi:actionLevel "write" .
 
+<http://ontology.naas.ai/abi/action/source_control/MintRepoToken> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "source_control:MintRepoToken"@en ;
+    skos:definition "A run of the IAM action source_control:MintRepoToken, a write action on repo."@en ;
+    rdfs:comment "Mint or revoke a short git token for one repository."@en ;
+    abi:iamAction "source_control:MintRepoToken" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/source_control/RevokeGitToken> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "source_control:RevokeGitToken"@en ;
+    skos:definition "A run of the IAM action source_control:RevokeGitToken, a write action on forge_user."@en ;
+    abi:iamAction "source_control:RevokeGitToken" ;
+    abi:actionLevel "write" .
+
 <http://ontology.naas.ai/abi/action/source_control/SetBranchProtection> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;
     rdfs:label "source_control:SetBranchProtection"@en ;
@@ -1442,6 +1845,14 @@
     rdfs:label "source_control:SubmitReview"@en ;
     skos:definition "A run of the IAM action source_control:SubmitReview, a write action on proposal."@en ;
     abi:iamAction "source_control:SubmitReview" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/source_control/UpdateProposal> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "source_control:UpdateProposal"@en ;
+    skos:definition "A run of the IAM action source_control:UpdateProposal, a write action on proposal."@en ;
+    rdfs:comment "Close, reopen or retarget a proposal, or change its text."@en ;
+    abi:iamAction "source_control:UpdateProposal" ;
     abi:actionLevel "write" .
 
 <http://ontology.naas.ai/abi/action/source_control/UpsertFile> a owl:Class ;
@@ -1674,3 +2085,252 @@
     skos:definition "A run of the IAM action vector_store:UpdateVector, a write action on vector."@en ;
     abi:iamAction "vector_store:UpdateVector" ;
     abi:actionLevel "write" .
+
+# work: 34 actions.
+
+<http://ontology.naas.ai/abi/action/work/AddFile> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "work:AddFile"@en ;
+    skos:definition "A run of the IAM action work:AddFile, a write action on task."@en ;
+    abi:iamAction "work:AddFile" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/work/AddNote> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "work:AddNote"@en ;
+    skos:definition "A run of the IAM action work:AddNote, a write action on task."@en ;
+    abi:iamAction "work:AddNote" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/work/ApproveRequest> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "work:ApproveRequest"@en ;
+    skos:definition "A run of the IAM action work:ApproveRequest, a admin action on coordinator."@en ;
+    rdfs:comment "Answer a coordinator's request: steps, a Master's write, a secret."@en ;
+    abi:iamAction "work:ApproveRequest" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/work/ApproveStage> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "work:ApproveStage"@en ;
+    skos:definition "A run of the IAM action work:ApproveStage, a admin action on task."@en ;
+    rdfs:comment "Approve a task's stage, which moves it on."@en ;
+    abi:iamAction "work:ApproveStage" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/work/ArchiveTask> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "work:ArchiveTask"@en ;
+    skos:definition "A run of the IAM action work:ArchiveTask, a write action on task."@en ;
+    abi:iamAction "work:ArchiveTask" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/work/ConfigureCoordinator> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "work:ConfigureCoordinator"@en ;
+    skos:definition "A run of the IAM action work:ConfigureCoordinator, a admin action on coordinator."@en ;
+    abi:iamAction "work:ConfigureCoordinator" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/work/CreateProject> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "work:CreateProject"@en ;
+    skos:definition "A run of the IAM action work:CreateProject, a admin action on project."@en ;
+    abi:iamAction "work:CreateProject" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/work/CreateSchedule> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "work:CreateSchedule"@en ;
+    skos:definition "A run of the IAM action work:CreateSchedule, a admin action on schedule."@en ;
+    abi:iamAction "work:CreateSchedule" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/work/CreateTask> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "work:CreateTask"@en ;
+    skos:definition "A run of the IAM action work:CreateTask, a write action on task."@en ;
+    abi:iamAction "work:CreateTask" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/work/CreateWorkflow> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "work:CreateWorkflow"@en ;
+    skos:definition "A run of the IAM action work:CreateWorkflow, a admin action on workflow."@en ;
+    abi:iamAction "work:CreateWorkflow" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/work/DeleteProject> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "work:DeleteProject"@en ;
+    skos:definition "A run of the IAM action work:DeleteProject, a admin action on project."@en ;
+    rdfs:comment "Delete a project with no task, and its container."@en ;
+    abi:iamAction "work:DeleteProject" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/work/DeleteSchedule> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "work:DeleteSchedule"@en ;
+    skos:definition "A run of the IAM action work:DeleteSchedule, a admin action on schedule."@en ;
+    abi:iamAction "work:DeleteSchedule" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/work/DeleteTask> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "work:DeleteTask"@en ;
+    skos:definition "A run of the IAM action work:DeleteTask, a admin action on task."@en ;
+    abi:iamAction "work:DeleteTask" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/work/DeleteWorkflow> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "work:DeleteWorkflow"@en ;
+    skos:definition "A run of the IAM action work:DeleteWorkflow, a admin action on workflow."@en ;
+    abi:iamAction "work:DeleteWorkflow" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/work/GetCoordinator> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "work:GetCoordinator"@en ;
+    skos:definition "A run of the IAM action work:GetCoordinator, a read action on coordinator."@en ;
+    abi:iamAction "work:GetCoordinator" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/work/GetProject> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "work:GetProject"@en ;
+    skos:definition "A run of the IAM action work:GetProject, a read action on project."@en ;
+    abi:iamAction "work:GetProject" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/work/GetSchedule> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "work:GetSchedule"@en ;
+    skos:definition "A run of the IAM action work:GetSchedule, a read action on schedule."@en ;
+    rdfs:comment "Read a schedule, and its files' bytes (read_schedule_file)."@en ;
+    abi:iamAction "work:GetSchedule" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/work/GetTask> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "work:GetTask"@en ;
+    skos:definition "A run of the IAM action work:GetTask, a read action on task."@en ;
+    rdfs:comment "Read a task with its notes, files, links, history and runs, the events of its runs, its landing and pull request, its changes and its review rounds."@en ;
+    abi:iamAction "work:GetTask" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/work/GetWorkflow> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "work:GetWorkflow"@en ;
+    skos:definition "A run of the IAM action work:GetWorkflow, a read action on workflow."@en ;
+    abi:iamAction "work:GetWorkflow" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/work/ImportProject> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "work:ImportProject"@en ;
+    skos:definition "A run of the IAM action work:ImportProject, a admin action on project."@en ;
+    rdfs:comment "Import a project with its tasks from an export."@en ;
+    abi:iamAction "work:ImportProject" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/work/LandTask> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "work:LandTask"@en ;
+    skos:definition "A run of the IAM action work:LandTask, a admin action on task."@en ;
+    rdfs:comment "Land a task's work, or retry or discard its landing, or open its pull request again."@en ;
+    abi:iamAction "work:LandTask" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/work/LinkTasks> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "work:LinkTasks"@en ;
+    skos:definition "A run of the IAM action work:LinkTasks, a write action on task."@en ;
+    abi:iamAction "work:LinkTasks" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/work/ListProjects> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "work:ListProjects"@en ;
+    skos:definition "A run of the IAM action work:ListProjects, a list action on project."@en ;
+    abi:iamAction "work:ListProjects" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/work/ListSchedules> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "work:ListSchedules"@en ;
+    skos:definition "A run of the IAM action work:ListSchedules, a list action on schedule."@en ;
+    abi:iamAction "work:ListSchedules" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/work/ListTasks> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "work:ListTasks"@en ;
+    skos:definition "A run of the IAM action work:ListTasks, a list action on task."@en ;
+    abi:iamAction "work:ListTasks" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/work/ListWorkflows> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "work:ListWorkflows"@en ;
+    skos:definition "A run of the IAM action work:ListWorkflows, a list action on workflow."@en ;
+    abi:iamAction "work:ListWorkflows" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/work/MoveTask> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "work:MoveTask"@en ;
+    skos:definition "A run of the IAM action work:MoveTask, a write action on task."@en ;
+    rdfs:comment "Move a task to another column, or send it back with a note (send_back, which needs AddNote too)."@en ;
+    abi:iamAction "work:MoveTask" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/work/StartRun> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "work:StartRun"@en ;
+    skos:definition "A run of the IAM action work:StartRun, a write action on task."@en ;
+    abi:iamAction "work:StartRun" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/work/StopRun> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "work:StopRun"@en ;
+    skos:definition "A run of the IAM action work:StopRun, a write action on task."@en ;
+    abi:iamAction "work:StopRun" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/work/TalkToCoordinator> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "work:TalkToCoordinator"@en ;
+    skos:definition "A run of the IAM action work:TalkToCoordinator, a write action on coordinator."@en ;
+    abi:iamAction "work:TalkToCoordinator" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/work/UpdateProject> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "work:UpdateProject"@en ;
+    skos:definition "A run of the IAM action work:UpdateProject, a admin action on project."@en ;
+    abi:iamAction "work:UpdateProject" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/work/UpdateSchedule> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "work:UpdateSchedule"@en ;
+    skos:definition "A run of the IAM action work:UpdateSchedule, a admin action on schedule."@en ;
+    rdfs:comment "Edit, move, pause, resume, run now or hand over a schedule, or add (add_schedule_file) or remove its files."@en ;
+    abi:iamAction "work:UpdateSchedule" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/work/UpdateTask> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "work:UpdateTask"@en ;
+    skos:definition "A run of the IAM action work:UpdateTask, a write action on task."@en ;
+    abi:iamAction "work:UpdateTask" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/work/UpdateWorkflow> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "work:UpdateWorkflow"@en ;
+    skos:definition "A run of the IAM action work:UpdateWorkflow, a admin action on workflow."@en ;
+    abi:iamAction "work:UpdateWorkflow" ;
+    abi:actionLevel "admin" .
