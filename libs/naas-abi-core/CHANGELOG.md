@@ -24,6 +24,15 @@
 
 <!-- version list -->
 
+## v7.4.1 (2026-12-19)
+
+### Bug Fixes
+
+- **source_control**: Make LocalGitAdapter checkout work on git 2.43
+  ([#2093](https://github.com/jupyter-naas/abi/pull/2093),
+  [`5018485`](https://github.com/jupyter-naas/abi/commit/5018485bc1bd608d0fe1d73ea576a8e3a23d1320))
+
+
 ## v7.4.0 (2026-12-19)
 
 ### Features
