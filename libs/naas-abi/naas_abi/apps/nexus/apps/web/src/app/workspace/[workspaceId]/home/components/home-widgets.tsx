@@ -32,7 +32,7 @@ import {
 import { cn } from '@/lib/utils';
 import { HomeWidgetConfigDialog } from './home-widget-config-dialog';
 import { HomeWidgetView, type HomeWidgetData } from './home-widget-views';
-import { CHAT_LAUNCHER_INSET } from '@/components/shell/chat-launcher';
+import { CHAT_LAUNCHER_BOTTOM, CHAT_LAUNCHER_INSET } from '@/components/shell/chat-launcher';
 
 /** Phone: two columns, a small widget one cell, a medium or large one the row. */
 const MOBILE_SIZE_CLASS: Record<HomeWidgetSize, string> = {
@@ -380,9 +380,9 @@ export function HomeWidgets({
         onClick={() => onEditingChange(true)}
         className={cn(
           'flex items-center gap-1.5 border border-border/60 bg-background/70 text-foreground shadow-lg backdrop-blur-md transition-colors hover:bg-background/90',
-          isMobile ? 'mx-6 mt-4 h-9 self-end px-3 text-[12px] font-medium' : 'absolute bottom-5 z-40 h-11 px-4 text-[13px] font-medium',
+          isMobile ? 'mx-6 mt-4 h-9 self-end px-3 text-[12px] font-medium' : 'absolute z-40 h-11 px-4 text-[13px] font-medium',
         )}
-        style={isMobile ? undefined : { right: CHAT_LAUNCHER_INSET }}
+        style={isMobile ? undefined : { right: CHAT_LAUNCHER_INSET, bottom: CHAT_LAUNCHER_BOTTOM }}
         data-testid="home-widgets-add"
       >
         <Plus size={14} /> Add widgets

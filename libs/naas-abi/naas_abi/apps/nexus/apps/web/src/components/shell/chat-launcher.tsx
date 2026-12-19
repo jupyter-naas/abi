@@ -31,7 +31,8 @@ export function ChatLauncher() {
       title="Chat with Abi (⌘K)"
       aria-label="Open the Abi chat pane"
       data-testid="chat-launcher"
-      className="absolute bottom-5 right-5 z-40 flex h-11 w-11 items-center justify-center border border-border/60 bg-background/70 text-foreground shadow-lg backdrop-blur-md transition-colors hover:bg-background/90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary/50"
+      style={{ bottom: CHAT_LAUNCHER_BOTTOM }}
+      className="absolute right-5 z-40 flex h-11 w-11 items-center justify-center border border-border/60 bg-background/70 text-foreground shadow-lg backdrop-blur-md transition-colors hover:bg-background/90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary/50"
     >
       <MessageSquare size={18} />
     </button>
@@ -44,5 +45,7 @@ export function showsChatLauncher(params: { isMobile: boolean; paneOpen: boolean
   return getFeatureForWorkspacePath(params.pathname || '') !== 'chat';
 }
 
+/** Above the bottom toolbars pages keep there (a table's pagination is 52 px). */
+export const CHAT_LAUNCHER_BOTTOM = 80;
 /** Right offset for a page's own corner button, left of the chat launcher (px). */
 export const CHAT_LAUNCHER_INSET = 20 + 44 + 8;
