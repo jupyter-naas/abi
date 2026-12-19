@@ -13,7 +13,7 @@ export type RoleOption = {
   kind: RoleOptionKind;
   id: string;
   name: string;
-  level?: 'member' | 'viewer' | null;
+  level?: 'member' | 'viewer' | 'external_viewer' | null;
   workspace?: string;
   administers?: boolean;
 };
@@ -153,13 +153,13 @@ export function roleProblem(options: RoleOptions, selection: RoleSelection, reac
   const byId = new Map(options.groups.map((g) => [g.id, g]));
   const chosen = selection.groups.map((id) => byId.get(id)).filter((g): g is RoleOption => !!g);
   const levels = chosen.filter((g) => g.kind === 'level');
-  if (levels.length > 1) return 'Pick one level: Members or Viewers';
+  if (levels.length > 1) return 'Pick one level: Members, Viewers or External viewers';
   const admin = chosen.some((g) => g.kind === 'admins');
-  if (admin && levels.some((g) => g.level === 'viewer')) {
+  if (admin && levels.some((g) => g.level === 'viewer' || g.level === 'external_viewer')) {
     return 'A workspace admin is a Member: a Viewer administers nothing';
   }
   if (!levels.length && !admin && !selection.policies.length && !reachesOtherwise) {
-    return 'They would use nothing here: keep a level (Members or Viewers), the admins group or a policy';
+    return 'They would use nothing here: keep a level (Members, Viewers or External viewers), the admins group or a policy';
   }
   return null;
 }

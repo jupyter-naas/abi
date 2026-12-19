@@ -30,6 +30,7 @@ export function escapeLeavesSettings(event: KeyboardEvent, doc: Document = docum
 export function SettingsShellHeader({
   detailTitle,
   tabs = [],
+  tabsPending = false,
   onBack,
   backAriaLabel,
 }: {
@@ -37,6 +38,8 @@ export function SettingsShellHeader({
   detailTitle?: string | null;
   /** The levels the caller opens (`useSettingsTabs`), under the title; none on a phone's page. */
   tabs?: SettingsTab[];
+  /** The levels are still read: the tab bar is held, empty, so the header keeps its height (#2067). */
+  tabsPending?: boolean;
   onBack: () => void;
   backAriaLabel: string;
 }) {
@@ -91,6 +94,14 @@ export function SettingsShellHeader({
           </div>
         </div>
       </header>
+      {tabs.length === 0 && tabsPending && (
+        <nav className="settings-tabs" aria-label="Settings levels" aria-busy="true">
+          {/* A tab's height, nothing to read: the bar the tabs take once read. */}
+          <span className="settings-tab settings-tab-placeholder" aria-hidden="true">
+            &nbsp;
+          </span>
+        </nav>
+      )}
       {tabs.length > 0 && (
         <nav className="settings-tabs" aria-label="Settings levels">
           {tabs.map((tab) => (

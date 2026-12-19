@@ -598,6 +598,11 @@ class NexusConfig(BaseModel):
     # IdP (/idp): a login page's forms may redirect there, and /idp/authorize
     # refuses any redirect_uri on another origin. Nexus's own are implied.
     idp_client_origins: list[str] = Field(default_factory=list)
+    # Third-party web apps that sign a person in at an identity provider and call
+    # the OpenAI gateway as them (#2046): id, provider, client_id, redirect_uris,
+    # service_account, scope, admits. Checked when Nexus's settings load
+    # (services/relying_apps/registry.py).
+    relying_apps: list[dict[str, Any]] = Field(default_factory=list)
 
     enable_security_headers: bool = True
     content_security_policy: str | None = None

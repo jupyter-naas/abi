@@ -461,11 +461,19 @@ secrets (`secrets_encryption_key`, `NEXUS_SECRETS_KEY`).
 ### Credentials: which kind goes where
 
 Every credential has a kind (its audience) and Nexus honours it only where it belongs
-(`services/auth/credentials.py`, `accepted_kinds(path)`): a **session** (the cookie, or an `abi:session`
-token the engine issued) everywhere and on the WebSocket; a **personal API key** (`abi_pk_...`) on `/api/*`
-except the session-only prefixes `/api/auth/` and `/api/iam/`; a **coding environment's key** at the OpenAI
-gateway (`/api/v1/*`) alone; an **agent session's key** on ABI's MCP route of agent sessions
-(`/api/agent-sessions/mcp`) alone, which takes no other kind. App links, previews and remote-app grants are IAM grants (`abi_gk_...`, eight
+(`services/auth/credentials.py`, `accepted_kinds(path, method)`): a **session** (the cookie, or an
+`abi:session` token the engine issued) everywhere and on the WebSocket; a **personal API key** (`abi_pk_...`)
+on `/api/*` except the session-only prefixes `/api/auth/` and `/api/iam/`; a **coding environment's key** at
+the OpenAI gateway (`/api/v1/*`) alone; an **agent session's key** on ABI's MCP route of agent sessions
+(`/api/agent-sessions/mcp`) alone, which takes no other kind; a **relying app's token** of a person (`relying-app`,
+`abi:delegated:relying-app`, #2046) at the OpenAI gateway (`/api/v1/*`) and on the file reads only
+(`GET|HEAD /api/files/`, the list, and `/api/files/raw/*`, the download), never on another route nor the
+WebSocket. That token is bought at `POST /api/iam/token` by a third-party app registered in `relying_apps`
+(`services/relying_apps/`) with the person's ID token and the app's service key; it is the person's
+narrowed to the app's current scope, bound to the app (`resource`), ten minutes at most, and ends at once
+when the app is disabled or its scope changes. Its refused grants are rate-limited per person, never per
+address (a portal's exchanges all come from its server). ADR
+`docs/adr/20261217_third_party_app_tokens.md`. App links, previews and remote-app grants are IAM grants (`abi_gk_...`, eight
 hours, revocable) that open their own routes and are never sessions. The table, the key rules and the
 delegations Nexus makes over NATS for the signed-in user are in
 `apps/api/app/services/oidc/AGENTS.md` ("Credentials: which kind goes where"). Personal API keys:
@@ -524,6 +532,62 @@ An administrator sees Nexus as another person, read-only, in one workspace (serv
 - **Decision: the person replaces the viewer in the store, not beside it.** Consequences: no component needs to know about views to show the person; a component that must act as the viewer (Stop, sign-out) reads `viewer` or uses the session as it is.
 - Tests: `lib/view-flag.test.ts` (flag, guard script, storages, middleware), `stores/auth-view.test.ts`, `components/view-as/*.test.ts`, `components/access/people/{person,view-as-control}.test.ts`, `contexts/websocket-context.test.ts`.
 
+### Decision: data reads are bounded (#2065)
+
+`authFetch` set no timeout: during an API outage a read nobody answered kept its page loading for ever (Ontology stayed on "Loading ontologies…" for more than 40 s), and the page's own error state and Try again were never reached.
+
+Decision:
+
+- A GET or HEAD through `authFetch` waits `READ_TIMEOUT_MS` (30 s) for the API's answer, then fails with `ReadTimeoutError` ("The API did not answer within 30 s.", beside the page's Try again). The bound covers the wait for the answer (its headers), not the reading of its body: a long download or a stream that has answered is not cut. The caller's own signal still aborts the request, body included: the two are joined with `AbortSignal.any`, so nothing is added to a signal a poll reuses.
+- Writes have no default bound: a write cut short in the browser may still land on the server. Reads sent by POST (`reads_by_post.py`: SPARQL, the graph explorer) are not bounded either, as on main: a follow-up.
+- A read known to be long names its bound where it is made: `authFetch(url, {}, { timeoutMs: LONG_READ_TIMEOUT_MS })` (10 min) for the ontology export (Ontology › Export, a created ontology's download), the folder archive (Files), the Sheets XLSX export, the graph export (`stores/graph-export.ts`) and the PDF preview of Office files (Files, converted by the server for up to 60 s). `timeoutMs: null` waits for ever.
+- Streams (Live traffic, the Activity feed) use `fetch` directly and are not affected.
+
+Consequences:
+
+- A page whose read fails shows its error state; a retry (its Try again) reads again once the API is back, without a reload. A failed answer is not kept by `resource-cache` nor the ontology list, and `permission-cache` keeps a transient failure 2 seconds at most, so the retry asks the API.
+- A legitimate read slower than 30 s to answer now fails: give it its own bound where it is made, rather than raising the default.
+- Tests: `stores/auth-read-timeout.test.ts` (the bound, writes, named bounds, body not cut, caller abort), `components/ontology/use-ontology-inventory.test.ts` (error after the bound, Try again after recovery).
+
+### Decision: Settings content does not move under the pointer (#2067)
+
+On zen.naas.ai, Workspace settings › Files pushed its rows down when "Unsaved changes" appeared (the next click landed on the row below), Graphs did the same with "Read all graphs: on.", Workspace › General opened scrolled down to Desktop wallpaper, and the level tabs appeared late and grew the header.
+
+Decision:
+
+- The unsaved-changes bar (`.org-settings-general-draft`, `general.css`) floats at the bottom of the window (`position: fixed`, opaque, above the page): every page that shows it (the General pages, Files, the instance forms, the batch bar of the settings tables, which shares it) moves nothing when it comes and goes. Files draws it after its rows.
+- A settings page's one-line status ("3 agents enabled.") is the kit's `StatusLine` (`components/ui/status-line.tsx`): there, one line tall, from the first render; `marker` names the message (`data-<marker>`) while there is one.
+- While the tabs' reads are in flight (`useSettingsTabs().pagesReady`), `SettingsShellHeader` holds the tab bar (`tabsPending`, `aria-busy`), so the header has its final height from the first render.
+- The wallpaper editor takes the focus to its URL field only when the user picks From URL; opening on an external wallpaper shows it as the desk does and stages nothing, so the page opens at its top and nothing waits to be saved. A plain wheel scrolls the page; Ctrl + scroll zooms (`wheelZoomStep`).
+
+Consequences:
+
+- A bar shown over the content could cover the last row: while one shows, `.org-settings-layout-main` adds room at its end, so the page scrolls clear of it. Settings › Features can show both bars (levels changed, then rows selected): the batch bar then sits above the unsaved one (`body:has(...)`), so Discard stays in reach.
+- The graph individual page (outside Settings) shares the bar: on a phone it floats over the bottom of its content.
+- An external wallpaper is framed after Load (it is then staged), not on opening.
+- A user with a single level loses the held bar once the reads answer (the only shift left).
+- Not done here: the Access pages' own notices (`access-policy-notice`, `access-source-note`) and error notices still take their line when they appear.
+- Tests: `components/ui/status-line.test.ts`, `organizations/[orgId]/settings/general/general-draft-layout.test.ts` (the CSS rule), the `#2067` cases of `settings-shell-header.test.ts`, `resource-access.test.ts` (Graphs), `settings/files/workspace-files.test.ts`, `home/components/background-image-editor.test.ts` (General).
+
+### Decision: a rail click shows the new feature loading at once (#2063)
+
+A rail click left the previous feature on screen until the next route rendered (up to ~4 s for Search on zen.naas.ai): no workspace feature route had a `loading.tsx`, rail items were `<button>`s (no URL on hover, no new tab), and the `[workspaceId]` layout rendered nothing until the web pass was in hand.
+
+Decision:
+
+- One `loading.tsx` for the workspace's features, at `app/workspace/[workspaceId]/loading.tsx`, rendering `FeatureRouteLoading` (`components/shell/feature-route-loading.tsx`, the kit's `Loading`). Next keys it by the feature's segment: it shows at once when another feature opens, and never inside one. A feature's own `loading.tsx` would also replace its page on every move inside it (a chat thread, `/chat/new` to the new thread, a graph tab, a folder): `feature-route-loading.test.ts` fails when a feature folder has one. `settings` keeps its own (a shell of its own).
+- Rail items (the dock and Settings under it) are `<a href>` to the route a click opens (`getDefaultPath`), `draggable={false}`. A plain press still navigates on pointer up with the rail's logic (panels, drag to reorder) and the click is prevented, so the page does not reload; Enter (a click no pointer began) navigates too. A middle or modified press is left to the browser: a new tab or window. The More menu stays a menu of buttons.
+- The `[workspaceId]` layout shows `FeatureRouteLoading` instead of nothing while the web pass is fetched.
+- A direct URL shows the shell (rail, header) once the session is known, not after the workspaces are read: `app/workspace/layout.tsx` puts "Loading your workspaces…" (or "The platform is starting… retrying") in its content until they are, then the page, mounted once. Until the workspace is known the shell keeps the platform's colors (the tenant's, painted before the app runs): `shellBrandColors` (`components/shell/shell-brand.ts`) gives none, so neither Nexus's own green nor a remembered wrong color is painted. The full-screen `PlatformLoader` remains while the session is checked.
+
+Consequences:
+
+- Checked in a production build: Search to Maps with the page's code held back shows "Loading…" at 200 ms; Graph explorer to network keeps the explorer until the next page is ready.
+- Until the workspaces are read, the current workspace is the one the URL names (`app/workspace/layout.tsx`, `workspaceIdOfPath`), not the one this browser last used: its colors and rail links, never another workspace's.
+- A middle press no longer navigates in the same tab (it used to: the pointer up navigated whatever the button).
+- The rule "never a shell without the client's colors" becomes "never a shell in colors that are not the client's": the platform's until the workspace's are known. On a first visit the rail lists no feature until the workspaces answer.
+- Tests: `app/workspace/[workspaceId]/feature-route-loading.test.ts`, `components/shell/sidebar/rail-links.test.ts`, `app/workspace/layout-shell-first.test.ts`, `components/shell/shell-brand.test.ts`.
+
 ## Web styling conventions
 
 This is the most opinionated area of the frontend. The choices below exist because NEXUS is a **tenant-branded product UI**, not a single-theme internal tool.
@@ -537,6 +601,24 @@ Every surface is built from the kit in `apps/web/src/components/ui`: buttons, ba
 - **`components/settings/settings-ui.tsx` is settings-only**: `SettingsPageHeader` (PageHeader + Reload), the table toolbar and filters, `settingsTable`, `countLabel`.
 - `toast()` from `ui/toast` (one `<Toaster />` in the root layout), `useConfirm` / `usePrompt` from `ui/dialogs` instead of `window.confirm` / `alert` / `prompt`.
 - Decision record: `docs/adr/20261125_nexus_design_kit.md`.
+
+### Decision: a list says loading, empty or failed, never one for another (#2064)
+
+A list rendered its empty state and its count badge from what it held, whatever its read was doing: "0 agents, No agents configured" while 41 agents were being read, counts that changed as the second half of a page's reads landed (Modules 25 → 35), "No orchestrations" after a failed read.
+
+Decision:
+
+- `lib/list-status.ts`: `listStatus({ loading, error, count })` is `loading`, `error`, `empty` or `ready`; a page derives it from **every** read its rows depend on (the roster and the module catalog, the offer and what modules publish). `countBadge(status, …)` gives the header's count only when the status is `empty` or `ready`: no number while a read is in flight.
+- The empty state shows only for `empty`. A failed first read shows the kit's `LoadError` (`components/ui/notice.tsx`: an error `Notice` with Try again, which reads again), not an empty list. An error after the rows are read (a save, a read again after a save) stays a `Notice` above the table, which keeps its rows.
+- Rows held from an earlier read (a persisted roster, topics already in the store) show while they are read again: they are an answer, not a guess.
+- A bulk change writes once where the API takes a batch: Settings › Search sends its features and engines in one `PUT …/offer/search-sources` (`topicsApi.setScopesEnabled`, at most `SCOPE_CHANGES_MAX` = 50 per write), then its topics one by one.
+
+Consequences:
+
+- Applied to Workspace settings › Agents, Modules, Orchestrations, Search and Organization › Workspaces. Other lists keep their own logic until they are moved to it; a new list uses it.
+- A store that swallows a failed read (the agents store) is read as failed when the read is done and nothing is held for the scope. The agents store forgets when a workspace was read once it empties the roster for it (a switch), so an earlier read is never taken for the one in flight.
+- An error after rows are shown (a read again of Search's topics, Organization › Workspaces' member counts) keeps the rows: a notice above them, or the column left unknown.
+- Tests: `lib/list-status.test.ts`, the `#2064` cases of `settings/agents/page.test.ts`, `settings/modules/modules.test.ts`, `settings/search/page.test.ts`, `settings/orchestrations/workflows-loading.test.ts`, `organizations/[orgId]/settings/workspaces/workspaces-loading.test.ts`.
 
 ### Why semantic CSS for product surfaces
 
@@ -1607,7 +1689,7 @@ Several NEXUS surfaces use the same mobile UX: a **list screen first**, then a *
 
 | Section | Mobile today | Suggested detail route |
 |---|---|---|
-| Graph / Knowledge | Bottom nav → network view directly | `/graph` list → `/graph/network` (partial; graph has sub-views) |
+| Graph / Knowledge | More sheet → the explorer (`/graph/explorer`) | `/graph/explorer` graphs → one graph's tabs (`?graph=<uri>`) |
 | Apps | Bottom nav → apps grid | `/apps` list → `/apps/{slug}` |
 | Ontology, Lab, Code, Search, Marketplace, Settings | More sheet only | Apply same list-first when promoted to primary mobile tabs |
 
@@ -1679,7 +1761,7 @@ The API stays the authority: nothing here decides access, and a cached answer is
 
 Not yet bounded (proposed follow-ups): Nexus tables (`core/platform_tables.py`: a `COUNT(*)` per table on the list, up to 5,000 unordered rows filtered in the browser; needs server-side pagination/filter/sort with a separate full-export path), the Platform and Organization Users lists and Organization Workspaces (whole directories, client-side filtering), the Access holders list (`people.tsx`, one group detail per holding group), and a person's role targets (`person.tsx` `memberAt`, a scope's whole member list to find one person). Tests: `iam_admin/adapters/primary/iam_admin__primary_adapter__FastAPI_batched_reads_test.py` (counts equal the details per viewer and scope, none where refused or outside a view, 500 groups paged, batches equal one-by-one per viewer, bounds, name lookups counted), `accounts__primary_adapter__FastAPI_test.py` (access by IAM id, deleted account), `organizations/service_test.py` (60 workspaces in one pass equal to one read each, another organization's holders not named, one member read alone), web `lib/iam-admin/batched.test.ts` (request counts and URLs through the real client), `groups.test.ts`, `person.test.ts`, `platform-access.test.ts`.
 
-**Settings loading and runtime lifecycle (#1609).** A Settings page loads the code it shows, and what it leaves stops. *Splits* (`next/dynamic`, besides the System views and the explorer that already loaded on open): each page of Access loads its own view (`components/access/access-page.tsx`: Policies, Groups, Service accounts, Module approvals, Simulator, Audit); Analytics keeps Overview and its small tabs in the page and loads Chats and one user's detail on open (`components/analytics/analytics-section.tsx`; the other tabs are under 1 kB compressed, where a chunk costs more than it saves); a service page loads its own `ServiceView` and stylesheet (`data/services/registry.ts`: `loadServiceView`, `useServiceView`, one import per service, the registry itself imported beside the explorer), while the sidebar and Recent changes name and draw a service from `lib/nav.ts`/`lib/service-pages.ts` without its view; a view whose code fails to load says so and never falls back to the generic view (which would not mask a secret). Measured with `pnpm build` (gzip): platform Access pages 186 → 151 kB first load, organization Access 177 → 142 kB, workspace Access and a user's page 203 → 173 kB; analytics 153 → 148 kB; the explorer import 97.9 → 82.0 kB plus 1–11 kB for the open service. Every route pays about +1 kB (webpack's runtime lists the new chunks). *Prefetch*: the Settings column's links prefetch on intent (pointer, focus, touch: `SettingsNavItem`, `prefetch={false}` plus `router.prefetch`), never every link of the column in view. A route prefetch loads code and the route's payload and runs no effect; no data prefetch exists, and any later one must use declared safe reads (`defineResource`) and never agent reconciliation (`ensureAgentsSynced`, `POST /api/agents/sync`), secret reveals, key creation, streams or mutations. *Polling*: System views read through `usePoll` (`useSystemResource`): one call at a time, the next `intervalMs` after the previous settles, none while hidden or closed; Refresh or another path aborts the pending call (`loadSystem(path, fetcher, signal)`) and its answer, or one for another path, is never shown. The Events tail (`stores/events.ts`, shared by the feed and the graph) is single-flight too: a timer after each settled read, none while paused, hidden or without a viewer (the last unsubscribe clears the timer and aborts the read; the rows stay for the return); a filter change, Clear or a new identity aborts the read in flight and drops its answer. *Bounds*: the Events id set holds the ids of the rows held and no other (trimmed rows are forgotten; at most `MAX_EVENTS` from the live tail, Load older can add more until the next live rows trim them); the service views loaded are at most one per service. *GPU*: Layers releases its WebGL context on leave (`forceContextLoss` after disposing geometries, materials and textures); the Events graph schedules no frame after dispose. The Jobs failure badge (`useJobFailures` in the Platform layout, one poll a minute shared with the Jobs page) and the shared Events feed are kept. Tests: `system/system-resource.test.ts` (no overlap, closed view, stale Refresh and path), `stores/events-lifecycle.test.ts` (no overlap, paused/hidden/unwatched, aborted filters, bounded ids), `components/access/access-page-split.test.ts` and the first test of `analytics-section.test.ts` (which modules a page evaluates), `data/explorer.test.ts` (loading, then the view; others unloaded), `components/settings/settings-nav-prefetch.test.ts`. Remaining limits: the Layers scene still renders every frame while open (browsers pause it in a hidden tab); System views keep their last answer in component state for the life of the page; a route prefetch on intent still loads that page's code; Maps' image URL cache (`use-authed-image-url.ts`) is outside Settings and unbounded; the browser benchmark (#1603) was not rerun for this change.
+**Settings loading and runtime lifecycle (#1609).** A Settings page loads the code it shows, and what it leaves stops. *Splits* (`next/dynamic`, besides the System views and the explorer that already loaded on open): each page of Access loads its own view (`components/access/access-page.tsx`: Policies, Groups, Service accounts, Module approvals, Simulator, Audit); Analytics keeps Overview and its small tabs in the page and loads Chats and one user's detail on open (`components/analytics/analytics-section.tsx`; the other tabs are under 1 kB compressed, where a chunk costs more than it saves); a service page loads its own `ServiceView` and stylesheet (`data/services/registry.ts`: `loadServiceView`, `useServiceView`, one import per service, the registry itself imported beside the explorer), while the sidebar and Recent changes name and draw a service from `lib/nav.ts`/`lib/service-pages.ts` without its view; a view whose code fails to load says so and never falls back to the generic view (which would not mask a secret). Measured with `pnpm build` (gzip): platform Access pages 186 → 151 kB first load, organization Access 177 → 142 kB, workspace Access and a user's page 203 → 173 kB; analytics 153 → 148 kB; the explorer import 97.9 → 82.0 kB plus 1–11 kB for the open service. Every route pays about +1 kB (webpack's runtime lists the new chunks). *Prefetch*: the Settings column's links prefetch on intent (pointer, focus, touch: `SettingsNavItem`, `prefetch={false}` plus `router.prefetch`), never every link of the column in view; so do the Open links of Organization › Workspaces (#2066: 4 route prefetches on render for 4 workspaces before, none after). A route prefetch loads code and the route's payload and runs no effect; no data prefetch exists, and any later one must use declared safe reads (`defineResource`) and never agent reconciliation (`ensureAgentsSynced`, `POST /api/agents/sync`), secret reveals, key creation, streams or mutations. *Polling*: System views read through `usePoll` (`useSystemResource`): one call at a time, the next `intervalMs` after the previous settles, none while hidden or closed; Refresh or another path aborts the pending call (`loadSystem(path, fetcher, signal)`) and its answer, or one for another path, is never shown. The Events tail (`stores/events.ts`, shared by the feed and the graph) is single-flight too: a timer after each settled read, none while paused, hidden or without a viewer (the last unsubscribe clears the timer and aborts the read; the rows stay for the return); a filter change, Clear or a new identity aborts the read in flight and drops its answer. *Bounds*: the Events id set holds the ids of the rows held and no other (trimmed rows are forgotten; at most `MAX_EVENTS` from the live tail, Load older can add more until the next live rows trim them); the service views loaded are at most one per service. *GPU*: Layers releases its WebGL context on leave (`forceContextLoss` after disposing geometries, materials and textures); the Events graph schedules no frame after dispose. The Jobs failure badge (`useJobFailures` in the Platform layout, one poll a minute shared with the Jobs page) and the shared Events feed are kept. Tests: `system/system-resource.test.ts` (no overlap, closed view, stale Refresh and path), `stores/events-lifecycle.test.ts` (no overlap, paused/hidden/unwatched, aborted filters, bounded ids), `components/access/access-page-split.test.ts` and the first test of `analytics-section.test.ts` (which modules a page evaluates), `data/explorer.test.ts` (loading, then the view; others unloaded), `components/settings/settings-nav-prefetch.test.ts`. Remaining limits: the Layers scene still renders every frame while open (browsers pause it in a hidden tab); System views keep their last answer in component state for the life of the page; a route prefetch on intent still loads that page's code; Maps' image URL cache (`use-authed-image-url.ts`) is outside Settings and unbounded; the browser benchmark (#1603) was not rerun for this change.
 
 ## Conventional commits
 

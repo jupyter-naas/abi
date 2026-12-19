@@ -10,6 +10,7 @@ from naas_abi.apps.nexus.apps.api.app.services.sysadmin.jobs import (
     LISTED_STATUSES,
     SKIPPED,
     JobDefinition,
+    JobPause,
     JobRecentRuns,
     JobRun,
     ModuleRuns,
@@ -177,14 +178,29 @@ class InMemoryInputValidator:
 class InMemoryJobPauses:
     """Paused schedules, by module: what ``DocumentJobPauses`` keeps in documents."""
 
-    def __init__(self, paused: dict[str, set[str]] | None = None) -> None:
+    def __init__(
+        self,
+        paused: dict[str, set[str]] | None = None,
+        pauses: dict[tuple[str, str], JobPause] | None = None,
+    ) -> None:
+        """``pauses``: what a pause says, by (module, job); the others, a person's."""
         self.paused_jobs: dict[str, set[str]] = {k: set(v) for k, v in (paused or {}).items()}
+        self.pauses: dict[tuple[str, str], JobPause] = dict(pauses or {})
+        for module_id, job in self.pauses:
+            self.paused_jobs.setdefault(module_id, set()).add(job)
         self.by: list[tuple[str, str, bool, str]] = []
 
-    async def paused(self, module_id: str) -> set[str]:
-        return set(self.paused_jobs.get(module_id, set()))
+    async def paused(self, module_id: str) -> dict[str, JobPause]:
+        return {
+            job: self.pauses.get((module_id, job), JobPause(by="someone"))
+            for job in self.paused_jobs.get(module_id, set())
+        }
 
     async def set_paused(self, module_id: str, job: str, paused: bool, *, by: str) -> None:
         jobs = self.paused_jobs.setdefault(module_id, set())
         (jobs.add if paused else jobs.discard)(job)
+        if paused:
+            self.pauses[(module_id, job)] = JobPause(by=by)
+        else:
+            self.pauses.pop((module_id, job), None)
         self.by.append((module_id, job, paused, by))

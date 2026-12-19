@@ -160,6 +160,318 @@
 
 <!-- version list -->
 
+## v8.13.1 (2026-12-19)
+
+### Bug Fixes
+
+- **orchestrations**: Pause and resume schedules at the platform
+  ([#2111](https://github.com/jupyter-naas/abi/pull/2111),
+  [`a5dc550`](https://github.com/jupyter-naas/abi/commit/a5dc5507432035660a6966ae6755024a88efa604))
+
+### Testing
+
+- **orchestrations**: Pause a schedule from a workspace request with IAM enforced
+  ([#2111](https://github.com/jupyter-naas/abi/pull/2111),
+  [`a5dc550`](https://github.com/jupyter-naas/abi/commit/a5dc5507432035660a6966ae6755024a88efa604))
+
+
+## v8.13.0 (2026-12-19)
+
+### Bug Fixes
+
+- **nexus**: The Runs column title sits on the timeline's days line, above its rule
+  ([#2108](https://github.com/jupyter-naas/abi/pull/2108),
+  [`b9c16f0`](https://github.com/jupyter-naas/abi/commit/b9c16f044e83f23203205aadfd892db3319054db))
+
+### Features
+
+- **jobs**: A schedule that keeps failing pauses itself, and a probe resumes it
+  ([#2110](https://github.com/jupyter-naas/abi/pull/2110),
+  [`4b8f973`](https://github.com/jupyter-naas/abi/commit/4b8f973f582f86fb5fa1e5d09dfbc103b6df289a))
+
+
+## v8.12.0 (2026-12-19)
+
+### Bug Fixes
+
+- **nexus**: A dragged Home widget stays where it is dropped; edit and remove buttons
+  ([#2082](https://github.com/jupyter-naas/abi/pull/2082),
+  [`559679c`](https://github.com/jupyter-naas/abi/commit/559679c6b164c48206b9fedb8a62354d0569e68f))
+
+- **nexus**: Corner buttons sit in the corner, dark in light mode and light in dark mode
+  ([#2082](https://github.com/jupyter-naas/abi/pull/2082),
+  [`559679c`](https://github.com/jupyter-naas/abi/commit/559679c6b164c48206b9fedb8a62354d0569e68f))
+
+- **nexus**: Home widgets on a phone: the clock fits a small card, edit and remove show in the edit
+  mode ([#2082](https://github.com/jupyter-naas/abi/pull/2082),
+  [`559679c`](https://github.com/jupyter-naas/abi/commit/559679c6b164c48206b9fedb8a62354d0569e68f))
+
+- **nexus**: Home widgets read better on light wallpapers; touch screens show edit and remove
+  ([#2082](https://github.com/jupyter-naas/abi/pull/2082),
+  [`559679c`](https://github.com/jupyter-naas/abi/commit/559679c6b164c48206b9fedb8a62354d0569e68f))
+
+- **nexus**: The chat button is white on the workspace pages, as the Home widgets on Home
+  ([#2082](https://github.com/jupyter-naas/abi/pull/2082),
+  [`559679c`](https://github.com/jupyter-naas/abi/commit/559679c6b164c48206b9fedb8a62354d0569e68f))
+
+- **nexus**: The chat button sits above the pages' bottom toolbars
+  ([#2082](https://github.com/jupyter-naas/abi/pull/2082),
+  [`559679c`](https://github.com/jupyter-naas/abi/commit/559679c6b164c48206b9fedb8a62354d0569e68f))
+
+- **nexus**: The Recent conversations widget loads the workspace's conversations
+  ([#2082](https://github.com/jupyter-naas/abi/pull/2082),
+  [`559679c`](https://github.com/jupyter-naas/abi/commit/559679c6b164c48206b9fedb8a62354d0569e68f))
+
+### Features
+
+- **nexus**: A floating chat button on workspace pages; Add widgets stays on Home
+  ([#2082](https://github.com/jupyter-naas/abi/pull/2082),
+  [`559679c`](https://github.com/jupyter-naas/abi/commit/559679c6b164c48206b9fedb8a62354d0569e68f))
+
+- **nexus**: Drag Home widgets anywhere on the desk
+  ([#2082](https://github.com/jupyter-naas/abi/pull/2082),
+  [`559679c`](https://github.com/jupyter-naas/abi/commit/559679c6b164c48206b9fedb8a62354d0569e68f))
+
+- **nexus**: Home widgets on the desk grid, and a floating chat button
+  ([#2082](https://github.com/jupyter-naas/abi/pull/2082),
+  [`559679c`](https://github.com/jupyter-naas/abi/commit/559679c6b164c48206b9fedb8a62354d0569e68f))
+
+- **nexus**: Icons and widgets share the Home desk grid
+  ([#2082](https://github.com/jupyter-naas/abi/pull/2082),
+  [`559679c`](https://github.com/jupyter-naas/abi/commit/559679c6b164c48206b9fedb8a62354d0569e68f))
+
+- **nexus**: Widgets on the workspace Home desk
+  ([#2082](https://github.com/jupyter-naas/abi/pull/2082),
+  [`559679c`](https://github.com/jupyter-naas/abi/commit/559679c6b164c48206b9fedb8a62354d0569e68f))
+
+
+## v8.11.2 (2026-12-18)
+
+### Bug Fixes
+
+- **nexus**: A workspace opens on its Home, not on Chat (#2083)
+  ([#2084](https://github.com/jupyter-naas/abi/pull/2084),
+  [`d106002`](https://github.com/jupyter-naas/abi/commit/d106002e25fc1619cdf427c85e612554ac86ab81))
+
+
+## v8.11.1 (2026-12-18)
+
+### Bug Fixes
+
+- **nexus**: An empty workspace accent falls back to the workspace primary
+  ([#2077](https://github.com/jupyter-naas/abi/pull/2077),
+  [`ab888a9`](https://github.com/jupyter-naas/abi/commit/ab888a94b3f369db75d5297e62baee432a082c84))
+
+
+## v8.11.0 (2026-12-18)
+
+### Bug Fixes
+
+- **graph-tools**: Get_graph_stats names classes as the graph's page does
+  ([#1409](https://github.com/jupyter-naas/abi/pull/1409),
+  [`cdd1102`](https://github.com/jupyter-naas/abi/commit/cdd1102ccec0091d24266c6e118e3e507e733cc5))
+
+- **graph-tools**: Get_graph_stats reports the counts the graph's page shows
+  ([#1409](https://github.com/jupyter-naas/abi/pull/1409),
+  [`cdd1102`](https://github.com/jupyter-naas/abi/commit/cdd1102ccec0091d24266c6e118e3e507e733cc5))
+
+- **graph-tools**: Load the graph scope for the caller, not their role
+  ([#1409](https://github.com/jupyter-naas/abi/pull/1409),
+  [`cdd1102`](https://github.com/jupyter-naas/abi/commit/cdd1102ccec0091d24266c6e118e3e507e733cc5))
+
+- **graph-tools**: Read graphs through the caller's workspace scope
+  ([#1409](https://github.com/jupyter-naas/abi/pull/1409),
+  [`cdd1102`](https://github.com/jupyter-naas/abi/commit/cdd1102ccec0091d24266c6e118e3e507e733cc5))
+
+- **graph-tools**: Read the triple store, never the read model, from a tool's loop
+  ([#1409](https://github.com/jupyter-naas/abi/pull/1409),
+  [`cdd1102`](https://github.com/jupyter-naas/abi/commit/cdd1102ccec0091d24266c6e118e3e507e733cc5))
+
+- **nexus**: The old Network URL opens the explorer; a column closed under the chat pane stays
+  closed ([#1409](https://github.com/jupyter-naas/abi/pull/1409),
+  [`cdd1102`](https://github.com/jupyter-naas/abi/commit/cdd1102ccec0091d24266c6e118e3e507e733cc5))
+
+### Features
+
+- **nexus**: Files' Recents offer "See less", back to the first three
+  ([#1409](https://github.com/jupyter-naas/abi/pull/1409),
+  [`cdd1102`](https://github.com/jupyter-naas/abi/commit/cdd1102ccec0091d24266c6e118e3e507e733cc5))
+
+- **nexus**: Remove the Network page; the Knowledge Graph agent knows the explorer
+  ([#1409](https://github.com/jupyter-naas/abi/pull/1409),
+  [`cdd1102`](https://github.com/jupyter-naas/abi/commit/cdd1102ccec0091d24266c6e118e3e507e733cc5))
+
+- **nexus**: The chat pane frees the screen: opening it closes the left panel
+  ([#1409](https://github.com/jupyter-naas/abi/pull/1409),
+  [`cdd1102`](https://github.com/jupyter-naas/abi/commit/cdd1102ccec0091d24266c6e118e3e507e733cc5))
+
+
+## v8.10.0 (2026-12-18)
+
+### Bug Fixes
+
+- **nexus**: One loading state between features, and the URL's workspace first
+  ([#2072](https://github.com/jupyter-naas/abi/pull/2072),
+  [`1be8843`](https://github.com/jupyter-naas/abi/commit/1be8843db613e44c4d0f33e84621a83329bb37df))
+
+- **nexus**: The workspace accent falls back to the platform's primary
+  ([#2072](https://github.com/jupyter-naas/abi/pull/2072),
+  [`1be8843`](https://github.com/jupyter-naas/abi/commit/1be8843db613e44c4d0f33e84621a83329bb37df))
+
+### Features
+
+- **nexus**: A direct URL shows the shell before the workspaces are read
+  ([#2072](https://github.com/jupyter-naas/abi/pull/2072),
+  [`1be8843`](https://github.com/jupyter-naas/abi/commit/1be8843db613e44c4d0f33e84621a83329bb37df))
+
+- **nexus**: A rail click shows the new feature loading at once
+  ([#2072](https://github.com/jupyter-naas/abi/pull/2072),
+  [`1be8843`](https://github.com/jupyter-naas/abi/commit/1be8843db613e44c4d0f33e84621a83329bb37df))
+
+
+## v8.9.3 (2026-12-18)
+
+### Bug Fixes
+
+- **nexus**: Settings content no longer moves under the pointer
+  ([#2071](https://github.com/jupyter-naas/abi/pull/2071),
+  [`7c98b0a`](https://github.com/jupyter-naas/abi/commit/7c98b0a035a9028446739acadd7e26d341fbfa49))
+
+- **nexus**: The batch bar sits above the unsaved one; pages scroll clear of a floating bar
+  ([#2071](https://github.com/jupyter-naas/abi/pull/2071),
+  [`7c98b0a`](https://github.com/jupyter-naas/abi/commit/7c98b0a035a9028446739acadd7e26d341fbfa49))
+
+
+## v8.9.2 (2026-12-18)
+
+### Bug Fixes
+
+- **nexus**: A data read the API never answers ends in an error after 30 s
+  ([#2070](https://github.com/jupyter-naas/abi/pull/2070),
+  [`7281887`](https://github.com/jupyter-naas/abi/commit/7281887a317e01b294faf6b682076249c6875342))
+
+- **nexus**: Bound the Office PDF preview as a long read; no listener piled on a polling signal
+  ([#2070](https://github.com/jupyter-naas/abi/pull/2070),
+  [`7281887`](https://github.com/jupyter-naas/abi/commit/7281887a317e01b294faf6b682076249c6875342))
+
+- **nexus**: Lists say loading, empty or failed, and counts wait for the final number
+  ([#2069](https://github.com/jupyter-naas/abi/pull/2069),
+  [`1cfeae8`](https://github.com/jupyter-naas/abi/commit/1cfeae8297c9a0141dcbb2503b15040f69c48f6d))
+
+- **nexus**: No empty Agents on a return to a workspace; failed reads again keep the rows
+  ([#2069](https://github.com/jupyter-naas/abi/pull/2069),
+  [`1cfeae8`](https://github.com/jupyter-naas/abi/commit/1cfeae8297c9a0141dcbb2503b15040f69c48f6d))
+
+- **nexus**: Organization › Workspaces prefetches a workspace on intent only
+  ([#2068](https://github.com/jupyter-naas/abi/pull/2068),
+  [`abfc385`](https://github.com/jupyter-naas/abi/commit/abfc385e5c8793d89353cf52b8f01d5b50cc6c3d))
+
+### Documentation
+
+- **nexus**: Organization › Workspaces prefetches on intent, as the Settings column
+  ([#2068](https://github.com/jupyter-naas/abi/pull/2068),
+  [`abfc385`](https://github.com/jupyter-naas/abi/commit/abfc385e5c8793d89353cf52b8f01d5b50cc6c3d))
+
+
+## v8.9.1 (2026-12-18)
+
+### Bug Fixes
+
+- **nexus**: A slug URL on mobile no longer lands on the first workspace
+  ([#2062](https://github.com/jupyter-naas/abi/pull/2062),
+  [`4ad2945`](https://github.com/jupyter-naas/abi/commit/4ad29457b35154264814f2a8cc622110a9de70a8))
+
+### Chores
+
+- **deps**: Bump @types/node and the npm minor and patch group in Nexus
+  ([#2045](https://github.com/jupyter-naas/abi/pull/2045),
+  [`7b7219d`](https://github.com/jupyter-naas/abi/commit/7b7219dca5b7df1152c2978f21723e32ac32907c))
+
+- **deps**: Bump five GitHub Actions, pinned by commit
+  ([#2045](https://github.com/jupyter-naas/abi/pull/2045),
+  [`7b7219d`](https://github.com/jupyter-naas/abi/commit/7b7219dca5b7df1152c2978f21723e32ac32907c))
+
+- **deps**: Bump structlog to 26.1.0 and redis to 8.1.0 in the Nexus API
+  ([#2045](https://github.com/jupyter-naas/abi/pull/2045),
+  [`7b7219d`](https://github.com/jupyter-naas/abi/commit/7b7219dca5b7df1152c2978f21723e32ac32907c))
+
+- **deps**: Bump the ABI, IdP and Nexus base images
+  ([#2045](https://github.com/jupyter-naas/abi/pull/2045),
+  [`7b7219d`](https://github.com/jupyter-naas/abi/commit/7b7219dca5b7df1152c2978f21723e32ac32907c))
+
+- **deps**: Lock the workspace packages at their released versions
+  ([#2045](https://github.com/jupyter-naas/abi/pull/2045),
+  [`7b7219d`](https://github.com/jupyter-naas/abi/commit/7b7219dca5b7df1152c2978f21723e32ac32907c))
+
+- **deps-dev**: Bump mypy to 2.4.1 and pyrefly to 1.5.3
+  ([#2045](https://github.com/jupyter-naas/abi/pull/2045),
+  [`7b7219d`](https://github.com/jupyter-naas/abi/commit/7b7219dca5b7df1152c2978f21723e32ac32907c))
+
+
+## v8.9.0 (2026-12-18)
+
+### Features
+
+- **nexus**: Ontology overview drops Individuals and shows its figures on one row
+  ([#2059](https://github.com/jupyter-naas/abi/pull/2059),
+  [`4710472`](https://github.com/jupyter-naas/abi/commit/4710472c0ede51153f19056681343cb0dd1ce834))
+
+
+## v8.8.0 (2026-12-18)
+
+### Bug Fixes
+
+- **nexus**: Every ontology keeps the created ontologies, and switching it off names no file
+  ([#2017](https://github.com/jupyter-naas/abi/pull/2017),
+  [`665b539`](https://github.com/jupyter-naas/abi/commit/665b53953abc299c5fa0a444e6eec72f6eb8a052))
+
+### Features
+
+- **nexus**: Offer every ontology file to a workspace as one ref
+  ([#2017](https://github.com/jupyter-naas/abi/pull/2017),
+  [`665b539`](https://github.com/jupyter-naas/abi/commit/665b53953abc299c5fa0a444e6eec72f6eb8a052))
+
+- **nexus**: Offer every ontology file to a workspace as one ref (#2016)
+  ([#2017](https://github.com/jupyter-naas/abi/pull/2017),
+  [`665b539`](https://github.com/jupyter-naas/abi/commit/665b53953abc299c5fa0a444e6eec72f6eb8a052))
+
+
+## v8.7.0 (2026-12-17)
+
+### Features
+
+- **nexus**: An External viewer level and workspace portals for client agents
+  ([#2050](https://github.com/jupyter-naas/abi/pull/2050),
+  [`982d777`](https://github.com/jupyter-naas/abi/commit/982d7777d9f3192558be8760dbdfabbdb85c8ae1))
+
+
+## v8.6.0 (2026-12-17)
+
+### Features
+
+- **nexus**: A third-party app signs a person in through the IdP and calls /api/v1 as them
+  ([#2051](https://github.com/jupyter-naas/abi/pull/2051),
+  [`d669e6e`](https://github.com/jupyter-naas/abi/commit/d669e6e9093f92d0c8714bfeb7b2b64694f64061))
+
+
+## v8.5.2 (2026-12-17)
+
+### Bug Fixes
+
+- **nexus**: Never take out whole a wildcard its organization denies in part
+  ([#2056](https://github.com/jupyter-naas/abi/pull/2056),
+  [`be51126`](https://github.com/jupyter-naas/abi/commit/be51126d4f98630f236a612f51c48719fc486cfd))
+
+
+## v8.5.1 (2026-12-17)
+
+### Bug Fixes
+
+- **nexus**: A new workspace offers nothing its organization refuses, and a refused feature can be
+  taken back ([#2054](https://github.com/jupyter-naas/abi/pull/2054),
+  [`67573ba`](https://github.com/jupyter-naas/abi/commit/67573ba202adfdaae479a960331ecc457e8cb599))
+
+
 ## v8.5.0 (2026-12-17)
 
 ### Bug Fixes

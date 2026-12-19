@@ -1,5 +1,6 @@
 'use client';
 
+import { StatusLine } from '@/components/ui/status-line';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AlertCircle } from 'lucide-react';
@@ -177,11 +178,7 @@ export function VectorsOffer({
           {error}
         </Notice>
       )}
-      {notice && (
-        <p className="text-xs text-muted-foreground" role="status" data-vectors-notice="">
-          {notice}
-        </p>
-      )}
+      <StatusLine marker="vectors-notice">{notice}</StatusLine>
       {state?.error && (
         <Notice tone="error" icon={<AlertCircle size={14} />}>
           {state.error}

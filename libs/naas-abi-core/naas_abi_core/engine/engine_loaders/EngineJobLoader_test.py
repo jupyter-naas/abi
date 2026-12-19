@@ -283,6 +283,42 @@ def test_retention_defaults_keep_a_week_and_skipped_runs_an_hour():
     assert retention.skipped_max_age.total_seconds() == 3600
 
 
+def test_auto_pause_comes_from_the_jobs_configuration():
+    from datetime import timedelta
+
+    hosts: list[_Host] = []
+    loader = _loader(
+        _config(
+            auto_pause={
+                "failures": 3,
+                "min_span_minutes": 30,
+                "probe_every_hours": 2,
+            }
+        ),
+        hosts,
+    )
+
+    loader.start({"acme.jobs": _Jobs()}, document_available=True)
+    try:
+        auto_pause = hosts[0].kwargs["auto_pause"]
+    finally:
+        loader.stop()
+
+    assert auto_pause.enabled and auto_pause.failures == 3
+    assert auto_pause.min_span == timedelta(minutes=30)
+    assert auto_pause.probe_every == timedelta(hours=2)
+
+
+def test_auto_pause_defaults_pause_after_five_failures_over_an_hour():
+    from datetime import timedelta
+
+    auto_pause = NATSJobsConfiguration().auto_pause.to_auto_pause()
+
+    assert auto_pause.enabled and auto_pause.failures == 5
+    assert auto_pause.min_span == timedelta(hours=1)
+    assert auto_pause.probe_every == timedelta(hours=6)
+
+
 def test_a_modules_jobs_run_as_their_own_account_not_the_engine() -> None:
     from naas_abi_core.engine.call_context import current_call_context
     from naas_abi_core.engine.engine_loaders.EngineJobLoader import (

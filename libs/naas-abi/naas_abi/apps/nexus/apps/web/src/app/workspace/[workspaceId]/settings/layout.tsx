@@ -1,5 +1,6 @@
 'use client';
 
+import { getWorkspaceHomePath } from '@/lib/feature-access';
 import { useCallback, useEffect } from 'react';
 import { useParams, usePathname, useRouter } from 'next/navigation';
 import { useWorkspaceStore } from '@/stores/workspace';
@@ -87,7 +88,7 @@ export default function SettingsLayout({
     );
 
   const workspaceHref = useWorkspaceReturnPath(
-    workspaceId ? `/workspace/${workspaceId}/chat` : '/',
+    workspaceId ? getWorkspaceHomePath(workspaceId) : '/',
     workspaceId
   );
   const handleBack = () => {
@@ -104,6 +105,7 @@ export default function SettingsLayout({
         <SettingsShellHeader
           detailTitle={showMobileDetail ? (item?.label ?? null) : null}
           tabs={showMobileDetail ? undefined : tabs}
+          tabsPending={!showMobileDetail && !pagesReady}
           onBack={handleBack}
           backAriaLabel={showMobileDetail ? 'Back to settings' : 'Back to workspace'}
         />

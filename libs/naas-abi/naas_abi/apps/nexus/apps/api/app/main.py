@@ -737,10 +737,12 @@ def _install_agent_session_offer_check() -> None:
 async def _offer_moves() -> None:
     """What moves into each access policy, once each (``search_sources_offer``,
     ``ontologies_offer``, ``files_offer``, ``graphs_offer``, ``models_offer``,
-    ``maps_offer``), what each organization's people hold (``org_people_view``), and,
-    last, each organization's one access policy, its own (``organization_access``: a copy
+    ``maps_offer``), what each organization's people hold (``org_people_view``),
+    each organization's one access policy, its own (``organization_access``: a copy
     of "<O> access", where IAM will not give it in place, carries what the moves above
-    wrote). Not while IAM's moves wait: the next start does it."""
+    wrote), and, last, what its organization's access denies taken out of each workspace's
+    offer (``organization_refusals``, issue #2052). Not while IAM's moves wait: the next start
+    does it."""
     from naas_abi.apps.nexus.apps.api.app.core.database import AsyncSessionLocal
     from naas_abi.apps.nexus.apps.api.app.services.iam import (
         authz,
@@ -751,6 +753,7 @@ async def _offer_moves() -> None:
         ontologies_offer,
         org_people_view,
         organization_access,
+        organization_refusals,
         search_sources_offer,
     )
     from naas_abi.apps.nexus.apps.api.app.services.iam import runtime as iam_runtime
@@ -766,6 +769,7 @@ async def _offer_moves() -> None:
         models_offer,
         maps_offer,
         organization_access,
+        organization_refusals,
     ):
         try:
             async with AsyncSessionLocal() as db:
@@ -912,6 +916,18 @@ async def _startup(app: FastAPI) -> None:
         await _boot_section(app)
 
     await _after_boot(app)
+    _check_relying_apps()
+
+
+def _check_relying_apps() -> None:
+    """The registered relying apps against the engine's identity providers
+    (#2046): an app naming no provider, or whose client is Nexus's own there,
+    stops the start (``relying_apps.runtime.check_registered_apps``)."""
+    from naas_abi.apps.nexus.apps.api.app.services.relying_apps.runtime import (
+        check_registered_apps,
+    )
+
+    check_registered_apps()
 
 
 async def _boot_section(app: FastAPI) -> None:

@@ -1,6 +1,7 @@
 /** Pure helpers for the Jobs tab. */
+import { absoluteTime } from '../data/data-model';
 import type { Tone } from '../data/data-ui';
-import type { JobView, RunStep, RunSummary } from './jobs-types';
+import type { JobPause, JobView, RunStep, RunSummary } from './jobs-types';
 
 export const ACTIVE = ['RUNNING', 'RETRYING'];
 export const FAILED = ['FAILED', 'TIMED_OUT'];
@@ -18,6 +19,20 @@ export const STATUS_LABELS: Record<string, string> = {
 
 export function statusLabel(status: string): string {
   return STATUS_LABELS[status] ?? status.charAt(0) + status.slice(1).toLowerCase();
+}
+
+/** A paused schedule's state, one label: whether a person or its failures paused it. */
+export function pauseLabel(job: Pick<JobView, 'paused' | 'pause'>): string | null {
+  if (!job.paused) return null;
+  return job.pause?.automatic ? 'Paused automatically' : 'Paused';
+}
+
+/** Why an automatic pause happened, in one line:
+ *  "5 failed runs since Dec 11, 2026, 09:00: RuntimeError: 402 Payment Required". */
+export function autoPauseReason(pause: JobPause, timeZone?: string): string {
+  const runs = pause.failures === 1 ? '1 failed run' : `${pause.failures} failed runs`;
+  const since = pause.since ? ` since ${absoluteTime(pause.since, timeZone)}` : '';
+  return `${runs}${since}${pause.reason ? `: ${pause.reason}` : ''}`;
 }
 
 export function statusTone(status: string): Tone {

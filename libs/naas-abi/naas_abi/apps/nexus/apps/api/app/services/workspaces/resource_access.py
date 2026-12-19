@@ -14,6 +14,8 @@ ResourceKind = Literal["ontologies", "graphs"]
 class OntologyAssignments(BaseModel):
     model_config = ConfigDict(extra="forbid")
     enabled: list[str] = Field(default_factory=list, max_length=10000)
+    # Every ontology file, the ones added later too (#2016): saved as the one ref ``*``.
+    every: bool = False
 
 
 @dataclass(frozen=True)
@@ -44,7 +46,10 @@ class ResourcePolicyPort(Protocol):
 def validate_policy(kind: ResourceKind, data: dict) -> dict:
     if kind == "graphs":
         return WorkspaceGraphPolicyConfig.model_validate(data).model_dump()
-    return OntologyAssignments.model_validate(data).model_dump()
+    assignments = OntologyAssignments.model_validate(data)
+    # ``every`` only when asked: a stored list never carries it (the editor writes ``*``).
+    dumped = assignments.model_dump(exclude={"every"})
+    return {**dumped, "every": True} if assignments.every else dumped
 
 
 class ResourceAccessService:

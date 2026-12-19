@@ -1,5 +1,6 @@
 'use client';
 
+import { StatusLine } from '@/components/ui/status-line';
 import { useEffect, useMemo, useState } from 'react';
 import { BulkBar, SelectAllCell, SelectRowCell, onOffActions, useRowSelection } from '@/components/settings/bulk-access';
 import { useParams, useRouter } from 'next/navigation';
@@ -151,11 +152,7 @@ export default function SkillsSettingsPage() {
           {actionError}
         </Notice>
       )}
-      {notice && (
-        <p className="text-xs text-muted-foreground" role="status" data-skills-notice="">
-          {notice}
-        </p>
-      )}
+      <StatusLine marker="skills-notice">{notice}</StatusLine>
 
       <SettingsTableToolbar
         search={table.search}

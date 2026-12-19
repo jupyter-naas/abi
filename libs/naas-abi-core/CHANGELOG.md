@@ -64,6 +64,42 @@
 
 <!-- version list -->
 
+## v7.4.1 (2026-12-19)
+
+### Bug Fixes
+
+- **source_control**: Make LocalGitAdapter checkout work on git 2.43
+  ([#2093](https://github.com/jupyter-naas/abi/pull/2093),
+  [`5018485`](https://github.com/jupyter-naas/abi/commit/5018485bc1bd608d0fe1d73ea576a8e3a23d1320))
+
+
+## v7.4.0 (2026-12-19)
+
+### Features
+
+- **jobs**: A schedule that keeps failing pauses itself, and a probe resumes it
+  ([#2110](https://github.com/jupyter-naas/abi/pull/2110),
+  [`4b8f973`](https://github.com/jupyter-naas/abi/commit/4b8f973f582f86fb5fa1e5d09dfbc103b6df289a))
+
+
+## v7.3.1 (2026-12-18)
+
+### Bug Fixes
+
+- **email**: Renew the Microsoft Graph token instead of caching it forever
+  ([#2075](https://github.com/jupyter-naas/abi/pull/2075),
+  [`5374eae`](https://github.com/jupyter-naas/abi/commit/5374eae48c6aefb6e530e31ede097b59c8c03b0f))
+
+
+## v7.3.0 (2026-12-17)
+
+### Features
+
+- **nexus**: A third-party app signs a person in through the IdP and calls /api/v1 as them
+  ([#2051](https://github.com/jupyter-naas/abi/pull/2051),
+  [`d669e6e`](https://github.com/jupyter-naas/abi/commit/d669e6e9093f92d0c8714bfeb7b2b64694f64061))
+
+
 ## v7.2.0 (2026-12-17)
 
 ### Features

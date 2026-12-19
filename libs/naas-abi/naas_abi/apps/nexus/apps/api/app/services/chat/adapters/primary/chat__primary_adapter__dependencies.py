@@ -126,7 +126,7 @@ async def conversation_for_file(
 
 async def authorize_agent_use(
     chat_service: ChatService, current_user: User, agent_id: str | None
-) -> None:
+) -> Any:
     """Using a workspace agent, in the workspace that agent belongs to: its
     module scope (``module:UseAgent``) for a module's agent, ``nexus:UseAgent``
     for one the workspace built.
@@ -137,16 +137,18 @@ async def authorize_agent_use(
     that is no workspace agent (an in-process agent named directly) has no row
     to ask about: the in-process runtime runs only the agents the caller may
     use where the turn is stored (``caller_usable_agents``).
+
+    Returns the agent row (None for an id that is none).
     """
     agent = await chat_service.get_agent(agent_id) if agent_id else None
     if agent is None:
-        return
+        return None
     scope = scope_resolver()(agent)
     if scope is not None:
         await authz.require_scope(
             scope, user=current_user, workspace=agent.workspace_id, feature="chat"
         )
-        return
+        return agent
     await authz.require(
         "UseAgent",
         user=current_user,
@@ -154,6 +156,34 @@ async def authorize_agent_use(
         id=agent.id,
         feature="chat",
     )
+    return agent
+
+
+async def hold_external_viewer_turn(request: ChatRequest, agent: Any, current_user: User) -> None:
+    """An External viewer's turn (#2047) runs an agent they may use, as that agent runs:
+    an id that is no agent row (the default ``aia``, an in-process agent named
+    directly) is refused, there being no row to authorize, and the provider, the model
+    and the system prompt a request names are dropped, so no turn reaches a raw model
+    (an ``ollama`` provider) or another one than the agent's (switched to the
+    workspace's default when it does not offer it, ``workspace_models``)."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam.levels import EXTERNAL_VIEWER
+    from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import MEMBERSHIPS
+    from naas_abi.apps.nexus.apps.api.app.services.iam.runtime import IAMUnavailableError
+
+    try:
+        level = await MEMBERSHIPS.level_of(str(current_user.id))
+    except IAMUnavailableError:
+        return  # no IAM: Nexus authorizes nothing, and knows no level
+    if level != EXTERNAL_VIEWER:
+        return
+    if agent is None:
+        raise HTTPException(
+            status_code=403,
+            detail="An External viewer chats only with their portal's agent",
+        )
+    request.provider = None
+    request.llm_model = None
+    request.system_prompt = None
 
 
 async def authorize_turn(
@@ -190,7 +220,8 @@ async def authorize_turn(
             await authz.require(
                 action, user=current_user, workspace=request.workspace_id, id=target
             )
-    await authorize_agent_use(chat_service, current_user, request.agent)
+    agent = await authorize_agent_use(chat_service, current_user, request.agent)
+    await hold_external_viewer_turn(request, agent, current_user)
 
 
 async def bind_turn_agents(registry: Any, request: ChatRequest, current_user: User) -> None:

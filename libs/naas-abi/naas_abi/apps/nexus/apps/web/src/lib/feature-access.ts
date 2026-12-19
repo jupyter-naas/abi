@@ -272,10 +272,13 @@ export function getFirstAllowedWorkspacePath(params: {
     }
   }
 
-  return `/workspace/${params.workspaceId}/chat`;
+  return getWorkspaceHomePath(params.workspaceId);
 }
 
-/** Where picking another workspace lands: its Home, which every workspace has. */
+/**
+ * Where a workspace opens when nothing names a page (sign-in, `/`, a switch, a way back
+ * from Settings): its Home, which every workspace has whatever features it offers.
+ */
 export function getWorkspaceHomePath(workspaceId: string): string {
   return `/workspace/${workspaceId}/home`;
 }
