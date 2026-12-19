@@ -464,6 +464,7 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
             // One drawer at a time (useShellPanes), over the content, which keeps its width.
             drawer && (
               <ShellDrawer
+                key={drawer}
                 side={drawer === 'column' ? 'left' : 'right'}
                 label={drawer === 'column' && column ? SECTION_LABELS[column] : drawer === 'ai' ? 'Abi' : 'Activity'}
                 onClose={() => closeShellPane(drawer)}
