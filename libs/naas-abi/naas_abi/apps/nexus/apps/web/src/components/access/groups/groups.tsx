@@ -25,10 +25,9 @@ import {
 import { TablePager, usePagedRows } from '@/components/settings/users-table/table-pager';
 import { PLATFORM, ownedHere, ownerOf } from '../access-scope';
 import { AttachForm } from '../attachments/attach-form';
-import { scopeLabel } from '../attachments/attachments-model';
 import { holdingRows, levelLabel, scopesOf } from '../holdings/holdings-model';
 import { HoldingsTable } from '../holdings/holdings-table';
-import { useActionsAt, useContainerNames } from '../policies/policy-owners';
+import { ownerLabel, useActionsAt, useContainerNames } from '../policies/policy-owners';
 import { GROUP_KIND_LABELS, groupKind, groupRank } from '@/lib/access-model/levels';
 import '../people/people.css';
 import './groups.css';
@@ -107,6 +106,10 @@ export function GroupsView({
   };
 
   const kindOf = (g: PrincipalView) => GROUP_KIND_LABELS[groupKind(g)];
+  // The owner by its name (Organization Dev), as the policies list says it; its id stays searchable.
+  const ownerScopes = useMemo(() => (groups ?? []).map((g) => g.owner_scope ?? PLATFORM), [groups]);
+  const ownerNames = useContainerNames(api, ownerScopes, nonce);
+  const ownerOfGroup = (g: PrincipalView) => ownerLabel(g.owner_scope, ownerNames);
   const columns: ListColumn<PrincipalView>[] = [
     { id: 'name', label: 'Group', sortBy: (g) => (g.name ?? g.id).toLowerCase(), values: (g) => [g.name ?? g.id] },
     {
@@ -119,8 +122,8 @@ export function GroupsView({
     {
       id: 'owner',
       label: 'Owner',
-      sortBy: (g) => scopeLabel(g.owner_scope ?? PLATFORM),
-      values: (g) => [scopeLabel(g.owner_scope ?? PLATFORM)],
+      sortBy: ownerOfGroup,
+      values: (g) => [ownerOfGroup(g)],
     },
     {
       id: 'members',
@@ -130,7 +133,7 @@ export function GroupsView({
     },
   ];
   const list = useListControls(groups, {
-    searchText: (g) => [g.name, g.id, scopeLabel(g.owner_scope ?? PLATFORM)],
+    searchText: (g) => [g.name, g.id, ownerOfGroup(g), g.owner_scope],
     columns,
     initialSort: 'kind',
   });
@@ -237,10 +240,10 @@ export function GroupsView({
                 {...rowOpener(() => setSelected(group.id))}
               >
                 <td>
-                  <NameCell name={group.name ?? group.id} detail={group.id} />
+                  <NameCell name={group.name ?? group.id} />
                 </td>
                 <td data-group-kind={groupKind(group)}>{kindOf(group)}</td>
-                <td>{scopeLabel(group.owner_scope ?? PLATFORM)}</td>
+                <td>{ownerOfGroup(group)}</td>
                 <td data-field="members">{counts[group.id] ?? '–'}</td>
                 <RowActions>
                     <button

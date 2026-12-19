@@ -6,6 +6,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
+import { CopyButton } from '@/components/ui/copy-button';
 import { Dialog, type DialogSize } from '@/components/ui/dialog';
 import { useConfirm, usePrompt } from '@/components/ui/dialogs';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -153,6 +154,9 @@ export default function ThemePage() {
           <Button size="icon" variant="ghost" aria-label="Refresh"><RefreshCw size={14} /></Button>
           <Button size="icon" variant="secondary" aria-label="More"><MoreHorizontal size={14} /></Button>
           <Button size="icon" variant="destructive-ghost" aria-label="Delete"><Trash2 size={14} /></Button>
+        </Row>
+        <Row label="copy">
+          <CopyButton value="usr_8f2c" label="Copy id" />
         </Row>
       </Specimen>
 

@@ -1,5 +1,15 @@
 const path = require('path');
 
+// A workspace page that was retired, and the one that replaced it. The IDE and code
+// review moved into Code; Lab is retired; the Knowledge Graph explorer replaced Network
+// (`class` opens the same class there).
+const RETIRED_WORKSPACE_PAGES = [
+  ['ide', 'code/workspaces'],
+  ['lab', 'code'],
+  ['review', 'code/pulls'],
+  ['graph/network', 'graph/explorer'],
+];
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
@@ -38,6 +48,28 @@ const nextConfig = {
       {
         source: '/workspace/:workspaceId/settings/theme',
         destination: '/workspace/:workspaceId/settings/general',
+        permanent: true,
+      },
+      // Retired pages, kept for bookmarks (the query string is carried over), at both
+      // workspace prefixes: middleware rewrites `/org/:orgSlug/workspace/...` after
+      // redirects run, so that prefix needs its own.
+      ...RETIRED_WORKSPACE_PAGES.flatMap(([from, to]) =>
+        ['/workspace/:workspaceId', '/org/:orgSlug/workspace/:workspaceId'].map((prefix) => ({
+          source: `${prefix}/${from}`,
+          destination: `${prefix}/${to}`,
+          permanent: true,
+        })),
+      ),
+      // Account › Notifications saved nothing and Security had nothing to act on: both removed
+      // (Profile says who deletes an account).
+      {
+        source: '/account/notifications',
+        destination: '/account/profile',
+        permanent: true,
+      },
+      {
+        source: '/account/security',
+        destination: '/account/profile',
         permanent: true,
       },
     ];

@@ -6,7 +6,7 @@ import { BookOpen, Shapes, Waypoints, GraphStar } from 'lucide-react';
 import { compactIri, formatCount } from '../data-model';
 import type { ResourceDetail, ResourceEntry } from '../data-types';
 import { Badge } from '@/components/ui/badge';
-import { CopyButton } from '../data-ui';
+import { CopyButton } from '@/components/ui/copy-button';
 import { TriplesView } from '../viewers/triples-view';
 import type { ServiceView } from './types';
 

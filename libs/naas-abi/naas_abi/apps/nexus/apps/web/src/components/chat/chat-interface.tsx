@@ -67,6 +67,7 @@ import { useWebSocket } from '@/contexts/websocket-context';
 import { useTenant } from '@/contexts/tenant-context';
 import { ChatAgentSelector } from '@/app/workspace/[workspaceId]/chat/components/chat-agent-selector';
 import '@/app/workspace/[workspaceId]/chat/components/chat-agent-selector.css';
+import '@/app/workspace/[workspaceId]/chat/components/chat-components.css';
 import { TypingIndicator } from '@/components/typing-indicator';
 import { PdfViewer } from '@/components/files/pdf-viewer';
 
@@ -84,7 +85,11 @@ import { autoTitleOpenDeckIfNeeded } from '@/lib/slides-project-actions';
 import { slidesOpenDeckBranch, slidesOpenDeckPath } from '@/lib/slides-pane-conversation';
 import { sheetsOpenWorkbookBranch, sheetsOpenWorkbookPath } from '@/lib/sheets-pane-conversation';
 import { ContextUsageMeter } from './context-usage-meter';
-import { appOrigins, createProbeFrame, isAppOrigin, PREVIEW_FRAME_SANDBOX } from './citation-frames';
+import { isPdfUrl } from './citation-frames';
+import { BreakableUrl, isUrlText } from './url-wrap';
+import { ChatTable, ChatTableCell } from './chat-table';
+import { useIsMobile } from '@/hooks/use-is-mobile';
+import { COMPOSER_DISCLAIMER, ComposerDisclaimerInfo } from './composer-disclaimer';
 import { getApiUrl, getOllamaUrl } from '@/lib/config';
 import { getLogoUrl } from '@/lib/logo-url';
 import { activeSuggestions, type ChatSuggestion } from '@/lib/suggestion-row';
@@ -153,7 +158,7 @@ function linkifyText(text: string, isUser: boolean): React.ReactNode {
     parts.push(
       <React.Fragment key={key++}>
         <LinkWithPreview href={url} isUserBubble={isUser}>
-          {url}
+          <BreakableUrl text={url} />
         </LinkWithPreview>
       </React.Fragment>
     );
@@ -232,148 +237,16 @@ function collectCitationUrls(
   return Array.from(merged);
 }
 
-const LOGIN_REQUIRED_RE = /(?:^|\.)linkedin\.com$/i;
-
-function isLoginRequiredDomain(url: string): boolean {
-  try {
-    return LOGIN_REQUIRED_RE.test(new URL(url).hostname);
-  } catch {
-    return false;
-  }
-}
-
-// Paths and extensions that reliably serve binary/download content.
-// Iframing these URLs triggers a browser download dialog, so we skip the probe.
-const FILE_PATH_RE = /\/asset\/[^/]+\/object\b|\/download\/|\/export\/|\/file\/[^/?#]+(?:[?#]|$)/i;
-const FILE_EXT_RE = /\.(pdf|xlsx?|docx?|pptx?|zip|tar\.gz|gz|csv|tsv|mp4|mp3|wav|png|jpe?g|gif|svg|webp|ico|json|xml|ttl|rdf|owl)(?:[?#]|$)/i;
-
-function isLikelyFileUrl(url: string): boolean {
-  try {
-    const { pathname } = new URL(url);
-    return FILE_PATH_RE.test(url) || FILE_EXT_RE.test(pathname);
-  } catch {
-    return false;
-  }
-}
-
-function isPdfUrl(url: string): boolean {
-  try {
-    const { pathname } = new URL(url);
-    return /\.pdf$/i.test(pathname.split('?')[0]);
-  } catch {
-    return /\.pdf$/i.test(url.split('?')[0]);
-  }
-}
-
-// Module-level cache so URL validity is checked at most twice (CORS GET → no-cors HEAD)
-// and the result is reused across re-renders and component instances.
-const urlValidityCache = new Map<string, boolean>();
-
-/** Right-side preview panel.
- *  Loads the URL directly in an iframe.
- *  If the site blocks embedding (empty contentDocument on load), closes the
- *  panel and opens the URL in a new browser tab instead.
- */
-function PreviewPanel({ url, onClose, width }: { url: string; onClose: () => void; width: number }) {
-  // A page of this app or of the API is never framed: the panel links to it instead.
-  const framable = typeof window !== 'undefined' && !isAppOrigin(url, appOrigins(getApiBase()));
-  const [reloadKey, setReloadKey] = useState(0);
-  const [isLoading, setIsLoading] = useState(true);
-  const iframeRef = useRef<HTMLIFrameElement>(null);
-  const domain = (() => { try { return new URL(url).hostname; } catch { return url; } })();
-
-  useEffect(() => {
-    setIsLoading(true);
-    setReloadKey((k) => k + 1);
-  }, [url]);
-
-  const handleLoad = useCallback(() => {
-    try {
-      const doc = iframeRef.current?.contentDocument;
-      // Accessible + empty body = browser blocked the embed (X-Frame-Options / CSP).
-      // A cross-origin page that loaded successfully throws SecurityError here instead.
-      if (doc && (!doc.body || doc.body.innerHTML === '')) {
-        onClose();
-        window.open(url, '_blank', 'noopener,noreferrer');
-        return;
-      }
-    } catch {
-      // SecurityError = cross-origin page loaded fine — keep the panel open.
-    }
-    setIsLoading(false);
-  }, [url, onClose]);
-
-  const handleReload = () => {
-    setIsLoading(true);
-    setReloadKey((k) => k + 1);
-  };
-
-  return (
-    <div className="flex flex-col border-border bg-background" style={{ width, minWidth: 280, maxWidth: 900 }}>
-      {/* Header */}
-      <div className="flex items-center gap-1.5 border-b border-border px-3 py-2">
-        <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">{domain}</span>
-        <a
-          href={url}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
-          title="Open in new tab"
-        >
-          <ExternalLink size={14} />
-        </a>
-        <button
-          type="button"
-          onClick={handleReload}
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
-          title="Reload"
-        >
-          <RefreshCw size={13} />
-        </button>
-        <button
-          type="button"
-          onClick={onClose}
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
-          title="Close"
-        >
-          <X size={14} />
-        </button>
-      </div>
-
-      {/* Body */}
-      <div className="relative flex-1">
-        {isLoading && framable && (
-          <div className="absolute inset-0 z-10 flex items-center justify-center bg-background">
-            <Loader2 size={20} className="animate-spin text-muted-foreground" />
-          </div>
-        )}
-        {!framable && (
-          <div className="flex h-full items-center justify-center p-4 text-xs text-muted-foreground">
-            <a href={url} target="_blank" rel="noopener noreferrer" className="underline">
-              Open in a new tab
-            </a>
-          </div>
-        )}
-        {framable && <iframe
-          key={reloadKey}
-          ref={iframeRef}
-          src={url}
-          title={domain}
-          className="h-full w-full border-none"
-          sandbox={PREVIEW_FRAME_SANDBOX}
-          referrerPolicy="no-referrer"
-          onLoad={handleLoad}
-        />}
-      </div>
-    </div>
-  );
+/** The side panel's size; none in the phone sheet, which fills the screen. */
+function panelSize(width?: number): React.CSSProperties | undefined {
+  return width === undefined ? undefined : { width, minWidth: 280, maxWidth: 900, flex: 'none' };
 }
 
 /** Right-side PDF preview panel.
  *  Fetches the file with auth (internal URLs) or plain fetch (external),
  *  creates a blob URL, and renders it with PdfViewer (PDFium WASM).
  */
-function PdfPreviewPanel({ url, onClose, width }: { url: string; onClose: () => void; width: number }) {
+function PdfPreviewPanel({ url, onClose, width }: { url: string; onClose: () => void; width?: number }) {
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -449,7 +322,7 @@ function PdfPreviewPanel({ url, onClose, width }: { url: string; onClose: () => 
   }, [fetchUrl, isInternal]);
 
   return (
-    <div className="flex min-h-0 flex-col border-border bg-background" style={{ width, minWidth: 280, maxWidth: 900 }}>
+    <div className="flex min-h-0 flex-1 flex-col border-border bg-background" style={panelSize(width)}>
       {/* Header */}
       <div className="flex shrink-0 items-center gap-1.5 border-b border-border px-3 py-2">
         <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">{filename}</span>
@@ -457,7 +330,7 @@ function PdfPreviewPanel({ url, onClose, width }: { url: string; onClose: () => 
           href={url}
           target="_blank"
           rel="noopener noreferrer"
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
+          className="chat-touch-target flex h-7 w-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
           title="Open in new tab"
         >
           <ExternalLink size={14} />
@@ -465,7 +338,7 @@ function PdfPreviewPanel({ url, onClose, width }: { url: string; onClose: () => 
         <button
           type="button"
           onClick={onClose}
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
+          className="chat-touch-target flex h-7 w-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
           title="Close"
         >
           <X size={14} />
@@ -516,8 +389,8 @@ function LinkWithPreview({
   const [position, setPosition] = useState<{ top: number; left: number } | null>(null);
 
   const linkClass = isUserBubble
-    ? 'text-white underline underline-offset-2 hover:opacity-90 break-all'
-    : 'text-workspace-accent hover:text-workspace-accent/90 underline underline-offset-2 break-all';
+    ? 'text-white underline underline-offset-2 hover:opacity-90 [overflow-wrap:anywhere]'
+    : 'text-workspace-accent hover:text-workspace-accent/90 underline underline-offset-2 [overflow-wrap:anywhere]';
 
   const domain = (() => {
     try {
@@ -628,6 +501,17 @@ export function ChatInterface({
   const ingestionAbortRefs = useRef<Map<string, AbortController>>(new Map());
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [panelWidth, setPanelWidth] = useState(420);
+  const isMobile = useIsMobile();
+
+  // The phone preview is a full-screen sheet: Escape closes it, as a dialog.
+  useEffect(() => {
+    if (!previewUrl || !isMobile) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPreviewUrl(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [previewUrl, isMobile]);
   const [isPanelDragging, setIsPanelDragging] = useState(false);
   const isPanelDraggingRef = useRef(false);
   const panelDragStartXRef = useRef(0);
@@ -2878,8 +2762,26 @@ export function ChatInterface({
     activeSuggestions(selectedAgentData?.suggestions as ChatSuggestion[] | undefined).length > 0;
   const showPresentationInfoBlock = isPane && !!slidesChatContext;
   const showDocumentInfoBlock = isPane && !!documentsChatContext;
+  // On a phone the suggestions are a chip row of their own above the composer,
+  // not a strip joined to it.
   const showComposerHeaderBlock =
-    showSuggestionsBlock || showPresentationInfoBlock || showDocumentInfoBlock;
+    (showSuggestionsBlock && !isMobile) || showPresentationInfoBlock || showDocumentInfoBlock;
+  const suggestionsBlock = showSuggestionsBlock && (
+    <SuggestionsBlock
+      agentId={selectedAgent}
+      suggestions={selectedAgentData?.suggestions}
+      compact={isMobile}
+      onSuggestionClick={(prompt) => handleSubmit(undefined, prompt)}
+      onSuggestionHover={previewSuggestion}
+      onSuggestionLeave={clearSuggestionPreview}
+    />
+  );
+
+  // The PDF viewer: a side panel of `width` on desktop,
+  // the whole sheet on a phone.
+  const closePreview = () => setPreviewUrl(null);
+  const renderPreview = (width?: number) =>
+    previewUrl ? <PdfPreviewPanel url={previewUrl} onClose={closePreview} width={width} /> : null;
 
   return (
     <div className="relative flex h-full min-h-0 flex-1">
@@ -2953,15 +2855,7 @@ export function ChatInterface({
         <div className="mx-auto max-w-3xl">
           {isPane && slidesChatContext ? (
             <>
-              {showSuggestionsBlock && (
-                <SuggestionsBlock
-                  agentId={selectedAgent}
-                  suggestions={selectedAgentData?.suggestions}
-                  onSuggestionClick={(prompt) => handleSubmit(undefined, prompt)}
-                  onSuggestionHover={previewSuggestion}
-                  onSuggestionLeave={clearSuggestionPreview}
-                />
-              )}
+              {suggestionsBlock}
               <FilesBlock
                 slug={slidesChatContext.slides.slug}
                 path={slidesChatContext.slides.path}
@@ -2975,15 +2869,7 @@ export function ChatInterface({
             </>
           ) : isPane && documentsChatContext ? (
             <>
-              {showSuggestionsBlock && (
-                <SuggestionsBlock
-                  agentId={selectedAgent}
-                  suggestions={selectedAgentData?.suggestions}
-                  onSuggestionClick={(prompt) => handleSubmit(undefined, prompt)}
-                  onSuggestionHover={previewSuggestion}
-                  onSuggestionLeave={clearSuggestionPreview}
-                />
-              )}
+              {suggestionsBlock}
               <DocumentsFilesBlock
                 slug={documentsChatContext.documents.slug}
                 path={documentsChatContext.documents.path}
@@ -2996,15 +2882,7 @@ export function ChatInterface({
               />
             </>
           ) : (
-            showSuggestionsBlock && (
-              <SuggestionsBlock
-                agentId={selectedAgent}
-                suggestions={selectedAgentData?.suggestions}
-                onSuggestionClick={(prompt) => handleSubmit(undefined, prompt)}
-                onSuggestionHover={previewSuggestion}
-                onSuggestionLeave={clearSuggestionPreview}
-              />
-            )
+            suggestionsBlock
           )}
           <form onSubmit={handleSubmit}>
             {/* Image previews */}
@@ -3023,7 +2901,9 @@ export function ChatInterface({
                     <button
                       type="button"
                       onClick={() => removeImage(idx)}
-                      className="absolute -right-2 -top-2 flex h-5 w-5 items-center justify-center rounded-full bg-destructive text-destructive-foreground opacity-0 transition-opacity group-hover:opacity-100"
+                      className="chat-touch-target absolute -right-2 -top-2 flex h-5 w-5 items-center justify-center rounded-full bg-destructive text-destructive-foreground opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
+                      title="Remove image"
+                      aria-label="Remove image"
                     >
                       <X size={12} />
                     </button>
@@ -3045,7 +2925,8 @@ export function ChatInterface({
                     <button
                       type="button"
                       onClick={() => setPendingFileAttachments((prev) => prev.filter((_, i) => i !== idx))}
-                      className="ml-0.5 rounded p-0.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                      className="chat-touch-target ml-0.5 rounded p-0.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                      aria-label="Remove attachment"
                       title="Remove attachment"
                     >
                       <X size={11} />
@@ -3395,6 +3276,8 @@ export function ChatInterface({
                   </div>
 
                   <div className="chat-composer-toolbar-end">
+                    <ComposerDisclaimerInfo />
+
                     {/* Voice capture (mic) */}
                     <button
                       type="button"
@@ -3464,10 +3347,9 @@ export function ChatInterface({
                 onConfirm={() => void confirmVoiceRecording()}
               />
             )}
-            {/* micro, not caption: this sits above the mobile keyboard, and at
-                11px the sentence wraps to two lines below a 375px viewport. */}
-            <p className="mt-2 text-center text-micro text-muted-foreground">
-              AI doesn’t replace your judgment. You’re accountable for its use.
+            {/* Small screens show it behind the toolbar's "i" instead. */}
+            <p className="chat-composer-disclaimer mt-2 text-center text-micro text-muted-foreground">
+              {COMPOSER_DISCLAIMER}
             </p>
           </form>
         </div>
@@ -3478,8 +3360,20 @@ export function ChatInterface({
       <div className="fixed inset-0 z-50 cursor-col-resize" />
     )}
 
-    {/* Drag handle + preview panel */}
-    {previewUrl && (
+    {/* Phone: the preview is a full-screen sheet, so it never shrinks the chat. */}
+    {previewUrl && isMobile && (
+      <div
+        className="fixed inset-0 z-[300] flex flex-col bg-background pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
+        role="dialog"
+        aria-modal="true"
+        aria-label="PDF preview"
+      >
+        {renderPreview()}
+      </div>
+    )}
+
+    {/* Desktop: drag handle + side panel */}
+    {previewUrl && !isMobile && (
       <>
         {/* Resize handle — 8 px hit-area with a 1 px visible line in the centre */}
         <div
@@ -3495,11 +3389,7 @@ export function ChatInterface({
             ))}
           </div>
         </div>
-        {isPdfUrl(previewUrl) ? (
-          <PdfPreviewPanel url={previewUrl} onClose={() => setPreviewUrl(null)} width={panelWidth} />
-        ) : (
-          <PreviewPanel url={previewUrl} onClose={() => setPreviewUrl(null)} width={panelWidth} />
-        )}
+        {renderPreview(panelWidth)}
       </>
     )}
     </div>
@@ -3841,9 +3731,6 @@ function formatMessageStamp(value: Date | string | undefined): string {
   });
 }
 
-// Matches page titles that indicate a soft-404 ("Page Not Found", etc.)
-const NOT_FOUND_TITLE_RE = /\b(404|not found|page not found|introuvable|doesn.t exist|no page)\b/i;
-
 const MessageBubble = React.memo(function MessageBubble({
   message,
   currentSelectedAgent,
@@ -3877,12 +3764,6 @@ const MessageBubble = React.memo(function MessageBubble({
     () => (isUser ? null : officeCardFromToolCalls('documents', message.toolCalls)),
     [isUser, message.toolCalls],
   );
-  // true = iframe-embeddable → open in preview panel
-  // false = blocked / unreachable → open new tab
-  // undefined = test in progress
-  const [urlEmbeddability, setUrlEmbeddability] = useState<Record<string, boolean>>({});
-  // true = URL responded (exists), false = network error (unreachable), undefined = testing
-  const [urlExists, setUrlExists] = useState<Record<string, boolean>>({});
   const wasProcessingRef = useRef(false);
   const processingStartRef = useRef<number | null>(null);
   
@@ -4006,165 +3887,6 @@ const MessageBubble = React.memo(function MessageBubble({
     );
   }, [isUser, responseForDisplay, isStillProcessing, message.toolCalls, message.sources]);
 
-  // Probe each URL with a hidden iframe to decide panel vs new-tab behaviour.
-  // Known login-gated domains (e.g. LinkedIn) are marked blocked immediately.
-  // ── Embeddability probe (hidden iframe) ──────────────────────────────────
-  useEffect(() => {
-    if (contentUrls.length === 0) return;
-    let cancelled = false;
-    const addedIframes: HTMLIFrameElement[] = [];
-    const timers: ReturnType<typeof setTimeout>[] = [];
-
-    const ownOrigins = appOrigins(getApiBase());
-    contentUrls.forEach(url => {
-      // A page of this app or of the API is never framed, not even hidden.
-      if (isLoginRequiredDomain(url) || isLikelyFileUrl(url) || isAppOrigin(url, ownOrigins)) {
-        setUrlEmbeddability(prev => ({ ...prev, [url]: false }));
-        return;
-      }
-
-      // Fully sandboxed: no script, and an origin of its own.
-      const iframe = createProbeFrame(url);
-      addedIframes.push(iframe);
-
-      const resolve = (embeddable: boolean) => {
-        if (cancelled) return;
-        setUrlEmbeddability(prev => ({ ...prev, [url]: embeddable }));
-        if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
-      };
-
-      const t = setTimeout(() => resolve(false), 6000);
-      timers.push(t);
-
-      iframe.onload = () => {
-        clearTimeout(t);
-        try {
-          const doc = iframe.contentDocument;
-          resolve(!!(doc?.body && doc.body.innerHTML !== ''));
-        } catch {
-          resolve(true); // SecurityError = cross-origin loaded fine
-        }
-      };
-      iframe.onerror = () => { clearTimeout(t); resolve(false); };
-
-      document.body.appendChild(iframe);
-    });
-
-    return () => {
-      cancelled = true;
-      timers.forEach(clearTimeout);
-      addedIframes.forEach(f => f.parentNode?.removeChild(f));
-    };
-  }, [contentUrls]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // ── Existence probe (fetch) ───────────────────────────────────────────────
-  // Strategy:
-  //   1. CORS GET → real HTTP status + parse HTML <title> for "not found" text
-  //   2. If CORS blocked → no-cors HEAD → basic reachability only
-  //   3. If network error at either step → mark unreachable
-  // Results are stored in urlValidityCache (module-level) so each URL is
-  // probed at most twice (the two steps above) across all renders/instances.
-  useEffect(() => {
-    if (contentUrls.length === 0) return;
-    let cancelled = false;
-    const controllers: AbortController[] = [];
-
-    contentUrls.forEach(async url => {
-      // Serve from cache — skip network entirely for already-probed URLs.
-      if (urlValidityCache.has(url)) {
-        setUrlExists(prev => ({ ...prev, [url]: urlValidityCache.get(url)! }));
-        return;
-      }
-
-      if (isLoginRequiredDomain(url)) {
-        urlValidityCache.set(url, true);
-        setUrlExists(prev => ({ ...prev, [url]: true }));
-        return;
-      }
-
-      // Internal API URLs require auth — a plain fetch would always return 401.
-      // Trust that they exist and skip the network probe.
-      if (url.startsWith(getApiBase())) {
-        urlValidityCache.set(url, true);
-        setUrlExists(prev => ({ ...prev, [url]: true }));
-        return;
-      }
-
-      const ctrl = new AbortController();
-      controllers.push(ctrl);
-      const timer = setTimeout(() => ctrl.abort(), 8000);
-
-      try {
-        // Step 1: HEAD request to get status + headers without downloading the body.
-        // This avoids triggering a browser download for binary/attachment URLs.
-        const headResp = await fetch(url, { method: 'HEAD', mode: 'cors', signal: ctrl.signal });
-        clearTimeout(timer);
-        if (cancelled) return;
-
-        if (!headResp.ok) {
-          urlValidityCache.set(url, false);
-          setUrlExists(prev => ({ ...prev, [url]: false }));
-          return;
-        }
-
-        const ct = headResp.headers.get('content-type') ?? '';
-        const cd = headResp.headers.get('content-disposition') ?? '';
-
-        // File attachment: exists but never embed in an iframe
-        if (cd.toLowerCase().includes('attachment')) {
-          urlValidityCache.set(url, true);
-          setUrlExists(prev => ({ ...prev, [url]: true }));
-          return;
-        }
-
-        // For HTML responses, do a GET to parse the <title> for soft-404 patterns
-        if (ct.includes('text/html')) {
-          const ctrl2 = new AbortController();
-          controllers.push(ctrl2);
-          const t2 = setTimeout(() => ctrl2.abort(), 8000);
-          const getResp = await fetch(url, { method: 'GET', mode: 'cors', signal: ctrl2.signal });
-          clearTimeout(t2);
-          if (cancelled) return;
-          const text = await getResp.text();
-          if (cancelled) return;
-          const doc = new DOMParser().parseFromString(text, 'text/html');
-          const valid = !NOT_FOUND_TITLE_RE.test(doc.title);
-          urlValidityCache.set(url, valid);
-          setUrlExists(prev => ({ ...prev, [url]: valid }));
-        } else {
-          urlValidityCache.set(url, true);
-          setUrlExists(prev => ({ ...prev, [url]: true }));
-        }
-      } catch {
-        clearTimeout(timer);
-        if (cancelled) return;
-
-        // Step 2: CORS blocked → fall back to no-cors HEAD for basic reachability
-        try {
-          const ctrl2 = new AbortController();
-          controllers.push(ctrl2);
-          const t2 = setTimeout(() => ctrl2.abort(), 5000);
-          await fetch(url, { method: 'HEAD', mode: 'no-cors', signal: ctrl2.signal });
-          clearTimeout(t2);
-          if (!cancelled) {
-            urlValidityCache.set(url, true);
-            setUrlExists(prev => ({ ...prev, [url]: true }));
-          }
-        } catch {
-          if (!cancelled) {
-            urlValidityCache.set(url, false);
-            setUrlExists(prev => ({ ...prev, [url]: false }));
-          }
-        }
-      }
-    });
-
-    return () => {
-      cancelled = true;
-      controllers.forEach(c => c.abort());
-    };
-  }, [contentUrls]); // eslint-disable-line react-hooks/exhaustive-deps
-
   // Strip trailing "Sources" blocks so they don't render inline — the
   // collapsible panel below handles display.
   const responseForRender = useMemo(() => {
@@ -4192,38 +3914,31 @@ const MessageBubble = React.memo(function MessageBubble({
         if (!href || !/^https?:\/\//i.test(href)) {
           return <a href={href} {...props}>{children}</a>;
         }
+        // A link whose text is its URL wraps at the URL's separators.
+        const text = Array.isArray(children) && children.length === 1 ? children[0] : children;
+        const label = text ?? href;
+        const linkLabel = isUrlText(label) ? <BreakableUrl text={label} /> : children;
         if (isPdfUrl(href) && onPreviewUrl) {
           return (
             <a
               href={href}
               onClick={(e) => { e.preventDefault(); onPreviewUrl(href); }}
-              className="text-workspace-accent hover:text-workspace-accent/90 underline underline-offset-2 break-all cursor-pointer"
+              className="text-workspace-accent hover:text-workspace-accent/90 underline underline-offset-2 [overflow-wrap:anywhere] cursor-pointer"
             >
-              {children ?? href}
+              {linkLabel}
             </a>
           );
         }
         return (
           <LinkWithPreview href={href} isUserBubble={false}>
-            {children ?? href}
+            {linkLabel}
           </LinkWithPreview>
         );
       },
-      // GFM tables are wider than the bubble: wrap them so they scroll inside
-      // it instead of spilling over the message. Cell styling lives in
-      // globals.css under .chat-message-body.
-      table: ({
-        children,
-        node: _node,
-        ...props
-      }: React.TableHTMLAttributes<HTMLTableElement> & {
-        children?: React.ReactNode;
-        node?: unknown;
-      }) => (
-        <div className="chat-table-scroll">
-          <table {...props}>{children}</table>
-        </div>
-      ),
+      // GFM tables are wider than the bubble: they scroll inside it, with
+      // compact cells on one line (chat-table.tsx).
+      table: ChatTable,
+      td: ChatTableCell,
       pre: ({
         children,
         ...props
@@ -4505,45 +4220,27 @@ const MessageBubble = React.memo(function MessageBubble({
             {sourcesExpanded && (
               <div className="mt-2 space-y-1">
                 {contentUrls.map((url, i) => {
-                  const embeddable = urlEmbeddability[url]; // true | false | undefined (testing)
-                  const exists = urlExists[url];             // true | false | undefined (testing)
-                  const isTesting = exists === undefined;
-                  const opensNewTab = embeddable === false;
+                  // A PDF opens in the viewer, a page in a new tab; nothing is
+                  // fetched before the person opens it (citation-frames.ts).
+                  const inPreview = isPdfUrl(url);
                   const displayUrl = url.split('?')[0];
                   return (
                     <button
                       key={url}
                       type="button"
                       onClick={() => {
-                        if (isPdfUrl(url)) {
-                          onPreviewUrl?.(url);
-                        } else if (opensNewTab) {
-                          window.open(url, '_blank', 'noopener,noreferrer');
-                        } else {
-                          onPreviewUrl?.(url);
-                        }
+                        if (inPreview) onPreviewUrl?.(url);
+                        else window.open(url, '_blank', 'noopener,noreferrer');
                       }}
                       className="group flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors hover:bg-muted"
                     >
                       <span className="w-4 shrink-0 text-center tabular-nums text-muted-foreground">{i + 1}</span>
                       <span className="flex-1 truncate font-medium text-foreground">{displayUrl}</span>
-
-                      {/* Existence validator */}
-                      {isTesting ? (
-                        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-label="Checking…" className="shrink-0 animate-spin text-muted-foreground opacity-40"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>
-                      ) : exists ? (
-                        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-label="URL reachable" className="shrink-0 text-emerald-500"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>
+                      {/* Where it opens: on hover, always on a touch screen. */}
+                      {inPreview ? (
+                        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 [@media(hover:none)]:opacity-100"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/></svg>
                       ) : (
-                        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-label="URL unreachable" className="shrink-0 text-red-500"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-                      )}
-
-                      {/* Open action icon (visible on hover once tested) */}
-                      {!isTesting && (
-                        isPdfUrl(url) || !opensNewTab ? (
-                          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/></svg>
-                        ) : (
-                          <ExternalLink size={11} className="shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
-                        )
+                        <ExternalLink size={11} className="shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 [@media(hover:none)]:opacity-100" />
                       )}
                     </button>
                   );
@@ -4594,7 +4291,7 @@ function CopyMessageButton({ content }: { content: string }) {
     <button
       onClick={handleCopy}
       title="Copy message"
-      className="flex h-6 w-6 items-center justify-center rounded border border-transparent transition-colors hover:border-border hover:bg-muted/40"
+      className="chat-touch-target flex h-6 w-6 items-center justify-center rounded border border-transparent transition-colors hover:border-border hover:bg-muted/40"
     >
       {copied ? <Check size={12} className="text-emerald-600" /> : <Copy size={12} />}
     </button>
@@ -4709,7 +4406,7 @@ function ReadAloudButton({ messageId, content }: { messageId: string; content: s
       disabled={state === 'loading'}
       title={title}
       aria-label={title}
-      className={`flex h-6 w-6 items-center justify-center rounded border border-transparent transition-colors hover:border-border hover:bg-muted/40 disabled:opacity-60 ${
+      className={`chat-touch-target flex h-6 w-6 items-center justify-center rounded border border-transparent transition-colors hover:border-border hover:bg-muted/40 disabled:opacity-60 ${
         state === 'playing' ? 'text-emerald-600 border-emerald-600/40 bg-emerald-50/40' : ''
       } ${state === 'error' ? 'text-red-600' : ''}`}
     >
@@ -4726,7 +4423,7 @@ function ReadAloudButton({ messageId, content }: { messageId: string; content: s
 
 function UserMessageActions({ message }: { message: Message }) {
   return (
-    <div className="mt-1 flex items-center text-muted-foreground">
+    <div className="chat-message-actions mt-1 flex items-center text-muted-foreground">
       <CopyMessageButton content={message.content} />
     </div>
   );
@@ -4916,14 +4613,14 @@ function AssistantMessageActions({
 
   return (
     <>
-      <div className="mt-1 flex items-center text-muted-foreground">
+      <div className="chat-message-actions mt-1 flex items-center text-muted-foreground">
         <CopyMessageButton content={message.content} />
         <ReadAloudButton messageId={message.id} content={message.content} />
         <button
           onClick={handleLikeClick}
           disabled={busy !== null}
           title={feedback === 'like' ? 'Remove like' : 'Like'}
-          className={`flex h-6 w-6 items-center justify-center rounded border border-transparent transition-colors hover:border-border hover:bg-muted/40 disabled:opacity-60 ${
+          className={`chat-touch-target flex h-6 w-6 items-center justify-center rounded border border-transparent transition-colors hover:border-border hover:bg-muted/40 disabled:opacity-60 ${
             feedback === 'like' ? 'text-emerald-600 border-emerald-600/40 bg-emerald-50/40' : ''
           }`}
         >
@@ -4941,7 +4638,7 @@ function AssistantMessageActions({
           onClick={handleDislikeClick}
           disabled={busy !== null}
           title={feedback === 'dislike' ? 'Remove dislike' : 'Dislike'}
-          className={`flex h-6 w-6 items-center justify-center rounded border border-transparent transition-colors hover:border-border hover:bg-muted/40 disabled:opacity-60 ${
+          className={`chat-touch-target flex h-6 w-6 items-center justify-center rounded border border-transparent transition-colors hover:border-border hover:bg-muted/40 disabled:opacity-60 ${
             feedback === 'dislike' ? 'text-red-600 border-red-600/40 bg-red-50/40' : ''
           }`}
         >
@@ -4961,7 +4658,7 @@ function AssistantMessageActions({
             disabled={regenerateDisabled}
             title="Run this request again"
             aria-label="Run this request again"
-            className="flex h-6 w-6 items-center justify-center rounded border border-transparent transition-colors hover:border-border hover:bg-muted/40 disabled:cursor-not-allowed disabled:opacity-40"
+            className="chat-touch-target flex h-6 w-6 items-center justify-center rounded border border-transparent transition-colors hover:border-border hover:bg-muted/40 disabled:cursor-not-allowed disabled:opacity-40"
           >
             <RefreshCw size={12} />
           </button>

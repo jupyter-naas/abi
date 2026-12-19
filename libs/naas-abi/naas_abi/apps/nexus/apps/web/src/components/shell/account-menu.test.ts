@@ -72,8 +72,8 @@ afterEach(async () => {
   });
 });
 
-async function openMenu(): Promise<HTMLElement> {
-  mounted = await mount(AccountMenu, { labeled: true });
+async function openMenu(placement: 'dock' | 'phone' = 'dock'): Promise<HTMLElement> {
+  mounted = await mount(AccountMenu, { labeled: true, placement });
   await mounted.flush();
   await mounted.click(mounted.host.querySelector('button'));
   const menu = document.querySelector<HTMLElement>('[role="menu"]');
@@ -107,6 +107,13 @@ describe('the account menu', () => {
     expect(row(menu, 'settings').textContent?.trim()).toBe('Settings');
     expect(row(menu, 'logout').textContent?.trim()).toBe('Log out');
     expect(menu.textContent).not.toMatch(/Help|Download app|Upgrade|Usage|Language|API keys/);
+  });
+
+  it('leaves Settings out on a phone, where only Account settings open (D3)', async () => {
+    const menu = await openMenu('phone');
+    expect([...menu.querySelectorAll('[data-account-row]')].map((el) => el.getAttribute('data-account-row'))).toEqual([
+      'identity', 'workspace', 'find', 'account', 'logout',
+    ]);
   });
 
   it('opens the same Workspaces column as the workspace mark, and closes it the same way', async () => {
