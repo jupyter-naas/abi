@@ -103,11 +103,6 @@
   background: color-mix(in srgb, var(--workspace-accent, hsl(var(--primary))) 12%, transparent);
 }
 
-.datasets-section-row--dense {
-  min-height: 44px;
-  padding: 10px 8px;
-}
-
 .datasets-section-row__icon {
   flex-shrink: 0;
   color: var(--muted-foreground-hex);

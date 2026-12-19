@@ -63,6 +63,7 @@ function ItemRow({
   item,
   currentPath,
   expanded,
+  flat,
   onToggleItem,
   onOpenItem,
   actions,
@@ -71,6 +72,8 @@ function ItemRow({
   item: OfficeTreeItemNode;
   currentPath?: string;
   expanded: boolean;
+  /** A phone's list: the row only opens its item, under the kind's icon. */
+  flat: boolean;
   onToggleItem: (slug: string) => void;
   onOpenItem: (item: OfficeTreeItemNode) => void;
   actions: RowActions;
@@ -80,6 +83,8 @@ function ItemRow({
   const [showMenu, setShowMenu] = useState(false);
   const [editValue, setEditValue] = useState(item.label);
   const canAct = Boolean(onStartRename && onRename && onArchive);
+  // A folder in the tree, which unfolds the item's files; the kind's own icon in a flat list.
+  const ItemIcon = flat ? kind.icon : Folder;
 
   const submitRename = () => {
     const next = editValue.trim();
@@ -90,11 +95,13 @@ function ItemRow({
   return (
     <TreeRow
       twisty={
-        <TreeTwisty
-          expanded={expanded}
-          label={toggleLabel(expanded, item.label)}
-          onToggle={() => onToggleItem(item.slug)}
-        />
+        flat ? undefined : (
+          <TreeTwisty
+            expanded={expanded}
+            label={toggleLabel(expanded, item.label)}
+            onToggle={() => onToggleItem(item.slug)}
+          />
+        )
       }
       menuOpen={showMenu}
       onContextMenu={(event) => {
@@ -144,7 +151,7 @@ function ItemRow({
           data-slug={item.slug}
           className={treeRowClass({ active: item.active })}
         >
-          <Folder size={11} className="flex-shrink-0 text-muted-foreground" />
+          <ItemIcon size={11} className="flex-shrink-0 text-muted-foreground" />
           <span className="truncate">{item.label}</span>
         </Link>
       )}
@@ -251,6 +258,8 @@ export type OfficeTreeViewProps = RowActions & {
   emptyLabel?: string;
   /** Archived list: item rows only, no second root. */
   hideRoot?: boolean;
+  /** A phone's list: the items alone, each opening its page; no root, no files to unfold. */
+  flat?: boolean;
   /** No "All slides" row: the section shows it above its view buttons (`OfficeAllRow`). */
   hideAllRow?: boolean;
 };
@@ -287,6 +296,7 @@ export function OfficeTreeView({
   onOpenItem,
   emptyLabel = kind.emptyLabel,
   hideRoot,
+  flat = false,
   hideAllRow = false,
   ...actions
 }: OfficeTreeViewProps) {
@@ -297,7 +307,7 @@ export function OfficeTreeView({
       </li>
     ) : (
       items.map((item) => {
-        const expanded = expandedItems.includes(item.slug);
+        const expanded = !flat && expandedItems.includes(item.slug);
         return (
           <li key={item.slug}>
             <ItemRow
@@ -305,6 +315,7 @@ export function OfficeTreeView({
               item={item}
               currentPath={currentPath}
               expanded={expanded}
+              flat={flat}
               onToggleItem={onToggleItem}
               onOpenItem={onOpenItem}
               actions={actions}
@@ -328,9 +339,9 @@ export function OfficeTreeView({
       })
     );
 
-  if (hideRoot) {
+  if (hideRoot || flat) {
     return (
-      <ul className="list-none space-y-0.5 p-0" data-testid={`${kind.id}-tree-archived`}>
+      <ul className="list-none space-y-0.5 p-0" data-testid={`${kind.id}-tree${hideRoot ? '-archived' : ''}`}>
         {list}
       </ul>
     );

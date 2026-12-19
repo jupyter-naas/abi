@@ -30,7 +30,7 @@ export const SLIDES_SECTION: OfficeSectionConfig<SlidesSidebarView> = {
 };
 
 /** Slides sidebar: the file tree, or the open deck's slides. */
-export function SlidesSection(props: { collapsed: boolean; detailOnly?: boolean }) {
+export function SlidesSection(props: { collapsed: boolean; detailOnly?: boolean; phoneList?: boolean }) {
   const filmstrip = useSlidesStore((s) => s.filmstrip);
   const selectedIndex = useSlidesStore((s) => s.selectedIndex);
   const setSelectedIndex = useSlidesStore((s) => s.setSelectedIndex);

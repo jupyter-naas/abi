@@ -93,6 +93,16 @@ describe('the phone bottom nav', () => {
     expect(tabs()).toEqual(['Apps', 'More']);
   });
 
+  it('drops Apps when the workspace turns it off, as a member without it keeps it (#2115)', async () => {
+    inWorkspace({ apps: false });
+    await show();
+    expect(tabs()).toEqual(['Chat', 'Files', 'More']);
+    await mounted?.unmount();
+    inWorkspace(undefined, 'member');
+    await show();
+    expect(tabs()).toEqual(['Chat', 'Apps', 'Files', 'More']);
+  });
+
   it('toggles the More sheet without navigating', async () => {
     const onMoreToggle = vi.fn();
     await show(onMoreToggle);

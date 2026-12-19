@@ -490,12 +490,12 @@ src/app/organizations/
 ├── page.tsx                              # Org picker (multi-org); single-org redirects into settings
 ├── layout.tsx                            # Pass-through
 └── [orgId]/settings/
-    ├── layout.tsx                        # Shell: header, sidebar nav, org branding, mobile list-detail
+    ├── layout.tsx                        # Shell: header, sidebar nav, org branding; the gate on a phone
     ├── org-settings-layout.css           # Layout semantic styles + responsive rules
     ├── page.tsx                          # Desktop → general; mobile list via layout
     ├── lib/
     │   ├── nav.ts                        # orgSettingsNav + path helpers
-    │   ├── org-settings-route.ts         # parseOrgSettingsRoute (mobile list-detail)
+    │   ├── org-settings-route.ts         # parseOrgSettingsRoute (the section and its label)
     │   └── org-settings-route.test.ts
     ├── components/
     │   ├── org-settings-components.css
@@ -527,12 +527,7 @@ Organization settings open for the caller (their tab, `/organizations`) exactly 
 
 ### Responsive layout
 
-Mobile breakpoints live in `org-settings-layout.css` (same 768px threshold as `useIsMobile()`). Below 768px:
-
-- `/organizations/[orgId]/settings` = settings section list (nav only)
-- `/organizations/[orgId]/settings/{section}` = immersive detail (header title = section label; back returns to list)
-
-Desktop keeps sidebar nav + content. Index redirects to `/settings/general`. Safe-area insets and `var(--org-border-radius, 0px)` apply on the shell; mobile nav labels use `--font-size-xs` (12px).
+A phone opens Account alone (D3 of #2094): every page of Organization settings shows the desktop-only gate under the settings header (see "Settings", Phone). A computer keeps the sidebar nav + content. Index redirects to `/settings/general`. Safe-area insets and `var(--org-border-radius, 0px)` apply on the shell; mobile nav labels use `--font-size-xs` (12px).
 
 ### Route convention
 
@@ -804,7 +799,7 @@ src/app/workspace/[workspaceId]/datasets/
 │   ├── datasets-route.ts
 │   └── datasets-route.test.ts
 └── components/
-    ├── datasets-section.tsx      # Sidebar + mobile list
+    ├── datasets-section.tsx      # Sidebar
     └── datasets-components.css
 
 apps/api/app/services/datasets/   # Hexagonal domain wrapping DatasetService
@@ -812,7 +807,7 @@ apps/api/app/services/datasets/   # Hexagonal domain wrapping DatasetService
 
 HTTP: `GET /api/datasets`, `GET /api/datasets/{namespace}/{name}`, `GET .../preview`, `POST /api/datasets/{namespace}/query`. Feature flag: `datasets` (on for owner/admin/member/viewer). The warehouse is process-global; a workspace uses its own namespaces (placed in it, or declared its by a template of `dataset_namespaces`), the shared ones (`shared_dataset_namespaces`) and those its offer gives (Settings › Datasets, the platform admin's to give), less what it or its organization closes: nothing else, on every path (`services/datasets/access.py`, #1935). A table created from a workspace in a new namespace places the namespace in it. What a namespace holds is the deployment's to say (`dataset_namespaces`: a name, a pattern or an owner template (`{workspace}`, `{workspace_slug}`, `{user}`), with a `label` and a `description`; and `dataset_namespace_registries`, the tables modules record their namespaces in, read by Nexus as `api` and cached; `services/datasets/namespaces.py`): the list answers it for the namespaces shown, and the namespace cards, the namespace's page and Settings › Datasets show it. Settings › Maps › Access says whether a workspace is given every deployment feed and basemap or names those it uses (`/api/maps/permissions/mode`).
 
-Mobile: `/datasets` = namespace list, `/datasets/{namespace}/{name}` = table detail.
+Mobile: desktop-only (D1 of #2094): every Datasets URL shows the desktop-only gate on a phone.
 
 ## Chat UI module
 
@@ -896,7 +891,7 @@ One place, one door, four tabs: **Platform**, **Organization**, **Workspace**, *
 - **The column lists the active level alone** (`SettingsLevelsNav`): Platform, every group the caller holds, each under its heading (Administration, System with Layers and Diagrams, Activity, Resources, Data: `platformSettingsGroups`); Organization, its sections, then "Other organizations" when the caller opens several; Workspace, its General group, then Features; Account, Profile and Appearance.
 - **Each level, its own pages' rule**: Platform, `visiblePlatformSettingsGroups` over the caller's platform actions (`GET /api/iam/admin/access`), the tab shown when it is not empty; Organization, `orgSettingsNavForRole` with the caller's role there and IAM access (an organization's settings page passes the one it read); Workspace, `useWorkspaceSettingsAccess` and `visibleSettingsGroups`; Account, `accountSettingsNav`. The tab reads "Organization" whichever organization it opens; with several, the others are listed under "Other organizations". Who sees what, person by person (platform admin, organization admin, workspace owner, delegated `iam:` at a workspace or an organization, member, viewer, system reader, user lister: their tabs, and the column of each), is `components/settings/settings-access.test.ts`: the real hooks over a fake API.
 - **By URL**, each layout keeps its own gate (Platform: the 403 page; Organization and Workspace: "You have no access to these settings"); on a refused page a caller with one level still has its column.
-- **Phone**: the list, then a page. The tabs sit at the top of the list screen and scroll sideways; a tab opens its level's list (`/settings`, `/organizations/<id>/settings`, `/workspace/<id>/settings`, `/account`); a page has the back button and no tabs. The index pages send a computer to the first page only once the viewport is known (`isMobileViewport`).
+- **Phone**: Account alone (D3 of #2094, #2100). Account is the list, then a page with the back button; there are no level tabs (the Account layout passes none on a phone). Platform, Organization and Workspace settings show the desktop-only gate under the header (`SettingsDesktopOnly` in `settings-shell-header.tsx`: back to the workspace, Help, Log out, then "Open Nexus on a larger screen to use Workspace settings" and Copy link), at every URL: each layout returns it before its inner shell mounts, so a phone starts none of the settings' reads and remembers no page (a hard load paints the server's first frame, a computer's, before the viewport is read). The index pages send a computer to the first page only once the viewport is known (`isMobileViewport`).
 - The four layouts (`app/settings/`, `app/organizations/[orgId]/settings/`, `app/workspace/[workspaceId]/settings/`, `app/account/`) share the shell; the workspace's chrome steps aside on its settings (`WorkspaceLayout`, `isWorkspaceSettingsPath`). People of a level are its **Members** (workspace, organization); the platform's accounts are **Users**. Sign-out forgets the remembered pages (`forgetSettingsPaths`, the Console's old key included).
 
 Decisions:
@@ -914,7 +909,7 @@ Decisions:
 - **Organizations** (`organizations/`, `nexus:ReadSystem`): every organization the caller may list (`GET /api/organizations`, IAM-filtered: the platform admin sees all), each with its slug, id and a link to its Organization settings. Create (name, a slug suggested from it: `POST /api/organizations`, "Slug already exists" said inline), rename inline (`PATCH /api/organizations/<id>`), delete (`DELETE /api/organizations/<id>`, `DeleteOrganization` on its container) once its name is typed back (never `confirm()`). An organization that still has workspaces is refused (409): the API names them, and the row shows its words. Calls in `organizations-api.ts`, pure helpers in `organizations-model.ts` (`PLATFORM_ORGANIZATIONS_PATH`, imported by the middleware's redirects too: `/settings/organizations` is a section, never an old link to the `organizations` table, which is at `/settings/tables/organizations`); tests `organizations-model.test.ts`, `organizations.test.ts`.
 - **Users** (`users/`, `nexus:ListUsers`): every account of the platform and the people invited who have no account yet (`GET /api/admin/users`; an invitee's row id is `invited:<email>`), with the organization Users page's table: name and email, IAM id, status ("Signed in" at least once / "Invited, not yet", and a Deactivated mark), superadmin, organizations, created; one search over every column, a filter with facets and a sort on each column, Export CSV/xlsx of the visible rows (the shared `components/settings/users-table/`: `users-table-filter.ts`, `users-table-export.ts`, which Organization settings and Nexus tables import too). A row with an IAM id opens the person's page under Users (`/settings/users/<IAM id>`, `personHref`, `platform-person.tsx`), where their roles, groups and policies at every level are seen and attached, and their "Platform access (automatic)" is read by their IAM id alone (`GET /api/admin/users/<IAM id>/access`, never the directory, #1608); the list itself shows no access. The lifecycle, each button shown for its action in `GET /api/iam/admin/access` at the platform (`USER_ACTIONS`): Invite (`nexus:InviteUser`; email, name, the provider when there are several: `POST /api/admin/users/invite`, the invitations of `services/invites`, then what was done: account made at the provider, provisioning withheld, mail sent, the provider's warning), edit the name and superadmin on or off (`nexus:UpdateUser`; `PATCH /api/admin/users/<id>`, superadmin for an account only), Deactivate and Reactivate (`nexus:SuspendUser`, `nexus:ResumeUser`; `POST …/deactivate`, `…/reactivate`: no sign-in at the identity provider and no API call, data and memberships kept), Delete (`nexus:DeleteUser`): the row reads `GET …/deletion` and says what goes (the account at the identity provider, or that a provider which manages its people keeps it; the IAM user with its attachments and groups; each membership; sessions; API keys; pending invitations) and what stays (what they wrote in the workspaces it names), shows the API's reason when it is `blocked`, and sends `DELETE …?confirm=<email>` once the email is typed back (never `confirm()`). None of it is offered on oneself (the row of the signed-in user, by Nexus or IAM id); the API refuses it too, and the last platform admin, with words the row shows. A change answers the row as it now is (with the provider's `warning`, shown under it). Calls in `users-api.ts`, pure helpers in `users-model.ts` (`PLATFORM_USERS_PATH`, imported by the middleware's redirects: `/settings/users` is a section, its old row links go to the `users` table); tests `users-model.test.ts`, `users.test.ts`.
 - **Old links** redirect in `middleware.ts` (`lib/redirects.ts`): `/settings/<table>[/<row>]` (and `<name>_table`) to `/settings/tables/...` (`/settings/users` is the Users page and `/settings/users/<IAM id>` a person's; `/settings/users/user-<hex>`, a row of the old table page, goes to `/settings/tables/users/<row>`), `/workspace/<id>/admin/system?tab=<tab>` to the System page (Access to `/settings/access`, other query parameters kept), `/settings/system/access` and `/settings/modules` (the removed Modules & features) to `/settings/access`, `/settings/roles?section=…` to the page of Access it opened (People & roles to Users, `oldAccessRedirect`), `/settings/console` (the removed Console) to `/settings`, `/workspace/<id>/admin/events` to `/settings/system/events`; Organization settings' Access and Modules & features (`/organizations/<org>/settings/access`, `/settings/modules`) to its Access › Policies (`organizations/[orgId]/settings/lib/redirects.ts`). The legacy workspace links (`/settings/members`, `/settings/policies`, `/settings/permissions`, ...) still go to the workspace.
-- **Phone**: `/settings` lists the items under the tabs, an item opens full screen with back to the list; a table's back (and close) goes to Nexus tables, a row's to its table.
+- **Phone**: the desktop-only gate at every URL (see "Settings", Phone).
 
 Decisions:
 
@@ -1045,8 +1040,9 @@ Several NEXUS surfaces use the same mobile UX: a **list screen first**, then a *
 
 One registry, `components/shell/nav-registry.ts` (`NAV_FEATURES`), builds the desktop dock (its list and Settings pinned under it), the phone's bottom bar and its More sheet. Each entry names its feature flag, its level on a phone (`mobile`: `full`, `read` or `desktop-only`, decision D1) and where a phone offers it (`phone`: `tab` or `more`). `mobileLevelOf(id)` is the level the desktop-only gate reads.
 
-- **Bottom bar:** Chat, Apps, Files, then More (D2).
+- **Bottom bar:** Chat, Apps, Files, then More (D2). A workspace that turns its Apps feature off has no Apps tab (Chat, Files, More): the entry's `phoneFlag` is read from the workspace's own flags (`usePhoneNavEntries`), so a member whose role lacks `apps` keeps the tab. The desktop dock is unchanged: it shows Apps in every case, as the Apps page lists the apps the API lets each caller open (#2115).
 - **More sheet:** every other feature that is not desktop-only, Settings last. Code, Ontology, Knowledge Graph, Datasets and Vectors stay off the phone.
+- **Desktop-only gate (#2100):** a desktop-only feature opened on a phone (a link, a shared URL, a phone held sideways) shows one screen in the shell, at every one of its URLs: the feature's icon, "Open Nexus on a larger screen to use <feature>" and a Copy link button (`components/shell/desktop-only-gate.tsx`, on the kit's `EmptyState` and `Button`; the top bar names the feature). Its page never mounts. The workspace's layout (`app/workspace/[workspaceId]/layout.tsx`) asks `desktopOnlyFeatureAt(pathname, workspaceId)` (`nav-registry.ts`): the registry's desktop-only entries, and the pages outside the dock (`DESKTOP_ONLY_PAGES`: Verticals; IDE and Lab redirect to Code). The settings levels gate in their own layouts (see "Settings", Phone). The "Feature not available" page (`not-available/`) stays the answer to a feature the workspace or the role turns off.
 - **Settings on a phone** is Account only (D3): More › Settings opens the last Account page of the tab, else `/account`; the avatar menu has no Settings row there.
 - **Installable** (D4): `app/manifest.ts` (`display: standalone`, the tenant's name, else Nexus), and the root layout's `viewport` (`viewportFit: 'cover'`, `themeColor`). With `cover`, the shell pads the safe-area insets: the top bar the top, the bottom bar (or, on a detail view, `main`) the home indicator, the shell's sides the notch of a phone in landscape. The settings root (`SettingsLayoutRoot`: Account and every settings level) pads its sides and its bottom the same way, with the same constants (`components/shell/mobile/safe-area.ts`); its header pads the top.
 
@@ -1056,11 +1052,10 @@ One registry, `components/shell/nav-registry.ts` (`NAV_FEATURES`), builds the de
 |---|---|---|---|---|
 | Maps | `/workspace/{id}/maps` | `/workspace/{id}/maps/{datasetId}` | `MapsSection` (Public / Private; Custom when populated) | Dataset canvas (Public SA layers, presence) |
 | Chat | `/workspace/{id}/chat` | `/workspace/{id}/chat/{id\|new}` | `ChatSection` (conversations) | Chat thread page |
-| Settings (any level) | `/settings`, `/organizations/{orgId}/settings`, `/workspace/{id}/settings`, `/account` | The level's page | Header (back, Settings, Help and Log out icons), the tabs of the levels the caller opens (scrolling sideways), then `SettingsLevelsNav`: the active level's pages | Section page under the header (back, its title, Help and Log out icons), no tabs; back to the level's list URL |
-| Account | `/account` | `/account/{section}` | Settings nav (`lib/nav.ts`) | Section page; the top bar's avatar opens the account menu (Account → `/account/profile`) |
+| Account | `/account` | `/account/{section}` | Header (back, Settings, Help and Log out icons), then the settings nav (`lib/nav.ts`); no level tabs | Section page under the header (back, its title); the top bar's avatar opens the account menu (Account → `/account/profile`) |
 | Files | `/workspace/{id}/files` | `/workspace/{id}/files/browse` | `FilesSection` (Drive and View pickers, search, Starred, then the views' tree) | File browser page |
-| Org settings | `/organizations/{orgId}/settings` | `/organizations/{orgId}/settings/{section}` | Settings nav (`lib/nav.ts`) | Section page |
-| Platform settings | `/settings` | `/settings/{general,organizations,users,roles,drives,system,activity,resources,data,tables}/...` | The Platform tab: every group of `settings/lib/nav.ts` with an item the caller holds | Item page; a table closes to Nexus tables |
+| Documents, Slides, Sheets | `/workspace/{id}/{documents,slides,sheets}` | `/workspace/{id}/{kind}/{slug}` (and `/new`) | The kind's section with `phoneList` (`OfficeSection`): the search, then the items, flat, each opening its page (no gallery row, no views, no files to unfold) | The item's page; back to the list |
+| Orchestrations | `/workspace/{id}/orchestrations` (any tab: overview, runs, jobs) | the same with `?job=` or `?run=` | The page itself: its tabs, the runs and the jobs | The job's page or the run; back drops the run (to its job, else the list), else the job |
 
 **URL is the source of truth.** Each module exposes a small route parser:
 
@@ -1068,16 +1063,17 @@ One registry, `components/shell/nav-registry.ts` (`NAV_FEATURES`), builds the de
 - `src/app/workspace/[workspaceId]/chat/lib/chat-route.ts` → `parseChatRoute`
 - `src/app/account/lib/account-route.ts` → `parseAccountRoute`
 - `src/app/workspace/[workspaceId]/files/lib/files-route.ts` → `parseFilesRoute`
-- `src/app/organizations/[orgId]/settings/lib/org-settings-route.ts` → `parseOrgSettingsRoute`
+- `src/lib/office-route.ts` → `parseOfficeRoute` (Documents, Slides, Sheets)
+- `src/lib/orchestrations-route.ts` → `parseOrchestrationsRoute`
 
-**Shell ownership:** On mobile, `workspace-layout.tsx` (workspace sections), `account/layout.tsx` (account), or `organizations/[orgId]/settings/layout.tsx` (org admin settings) decides list vs detail from the URL + `useIsMobile()`. List screens render the sidebar section component with `detailOnly` (workspace) or the module nav (account / org settings); detail screens render `{children}` and use back to the list URL.
+**Shell ownership:** On mobile, `workspace-layout.tsx` (workspace sections) or `account/layout.tsx` (account) decides list vs detail from the URL + `useIsMobile()`. List screens render the sidebar section component with `detailOnly` (workspace) or the module nav (account / org settings); detail screens render `{children}` and use back to the list URL.
 
-**Immersive detail:** Bottom nav hides on detail views (chat thread, files browse). List screens show `MobileBottomNav`.
+**Immersive detail:** Bottom nav hides on detail views (chat thread, files browse, a document, a run). List screens, and the desktop-only gate, show `MobileBottomNav`.
 
 ### Adding the pattern to a new sidebar section
 
 1. Add `{section}-route.ts` with `is{Section}Route` and `isDetail` (or equivalent) parsed from the pathname.
-2. In `workspace-layout.tsx`, mirror the chat/files blocks: `showMobile{Section}List`, `showMobile{Section}Detail`, render `{Section}Section detailOnly` on list.
+2. In `workspace-layout.tsx`, mirror the chat/files blocks: `showMobile{Section}List`, `showMobile{Section}Detail`, render `{Section}Section detailOnly` on list (a section that is a desktop panel too takes a phone prop, as `OfficeSection` takes `phoneList`). Where the page is already a list (Orchestrations), the shell adds only the detail.
 3. Pick a detail slug or nested route (e.g. `/files/browse`); update section nav clicks on mobile to push the detail path via `useIsMobile()`.
 4. Wire `MobileTopBar` back to the list URL; page `Header` registers the detail title via `useRegisterShellTitle`.
 5. Add colocated vitest coverage for the route parser (see `chat/lib/chat-route.test.ts`, `account-route.test.ts`, `files/lib/files-route.test.ts`).
@@ -1088,7 +1084,7 @@ One registry, `components/shell/nav-registry.ts` (`NAV_FEATURES`), builds the de
 |---|---|---|
 | Apps | Bottom nav → apps grid | `/apps` list → `/apps/{slug}` |
 | Search, Marketplace | More sheet only | Apply same list-first when promoted to primary mobile tabs |
-| Graph, Ontology, Code, Datasets, Vectors | Desktop-only on a phone (not offered) | None: the "open on a larger screen" gate |
+| Graph, Ontology, Code, Datasets, Vectors, Verticals | Desktop-only: the gate (#2100) | None |
 
 ## Testing and verification
 
