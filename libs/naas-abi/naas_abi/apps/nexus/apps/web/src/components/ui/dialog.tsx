@@ -154,7 +154,7 @@ export function Dialog({
         aria-modal="true"
         data-state="open"
         aria-label={rest['aria-label'] ?? (typeof title === 'string' ? title : undefined)}
-        aria-labelledby={rest['aria-label'] || typeof title === 'string' ? undefined : titleId}
+        aria-labelledby={rest['aria-label'] || typeof title === 'string' || bare ? undefined : titleId}
         tabIndex={-1}
         className={cn(
           'relative z-10 flex max-h-full w-full flex-col border border-border bg-background shadow-2xl outline-none animate-in zoom-in-95 fade-in duration-200',

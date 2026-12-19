@@ -1,4 +1,4 @@
-import type { MetadataRoute } from 'next';
+import type { MetadataRoute, Viewport } from 'next';
 
 /** The app's background in the light theme (`--background-hex` in globals.css), the default theme. */
 export const LIGHT_BACKGROUND = '#FCFCFC';
@@ -49,6 +49,18 @@ export function appleTouchIcon(tenant: TenantManifestBranding | null): { url: st
  */
 export function themeColorFor(resolvedTheme: string | undefined): string {
   return resolvedTheme === 'dark' ? DARK_BACKGROUND : LIGHT_BACKGROUND;
+}
+
+/**
+ * The server's `theme-color`, before the page knows its theme: the platform's default
+ * theme, or the phone's setting when the platform follows the system.
+ */
+export function viewportThemeColor(defaultTheme: string): Viewport['themeColor'] {
+  if (defaultTheme !== 'system') return themeColorFor(defaultTheme);
+  return [
+    { media: '(prefers-color-scheme: light)', color: LIGHT_BACKGROUND },
+    { media: '(prefers-color-scheme: dark)', color: DARK_BACKGROUND },
+  ];
 }
 
 /** The installed app's manifest: the tenant's name, background and logo when it has them, else Nexus. */

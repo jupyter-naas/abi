@@ -5,6 +5,7 @@ import {
   DARK_BACKGROUND,
   LIGHT_BACKGROUND,
   themeColorFor,
+  viewportThemeColor,
 } from './web-app-manifest';
 
 describe('the web app manifest', () => {
@@ -53,5 +54,14 @@ describe('the browser bar colour', () => {
     expect(themeColorFor('dark')).toBe(DARK_BACKGROUND);
     expect(themeColorFor('light')).toBe(LIGHT_BACKGROUND);
     expect(themeColorFor(undefined)).toBe(LIGHT_BACKGROUND);
+  });
+
+  it("starts from the platform's default theme, or the phone's when it follows the system", () => {
+    expect(viewportThemeColor('dark')).toBe(DARK_BACKGROUND);
+    expect(viewportThemeColor('light')).toBe(LIGHT_BACKGROUND);
+    expect(viewportThemeColor('system')).toEqual([
+      { media: '(prefers-color-scheme: light)', color: LIGHT_BACKGROUND },
+      { media: '(prefers-color-scheme: dark)', color: DARK_BACKGROUND },
+    ]);
   });
 });

@@ -12,7 +12,7 @@ import { WebSocketProvider } from '@/contexts/websocket-context';
 import { parseDevAppUrls } from '@/lib/app-html';
 import { VIEW_STORAGE_GUARD } from '@/lib/view-storage-guard';
 import { BRAND_COLOR_BOOT } from '@/lib/brand-color-cache';
-import { appleTouchIcon, themeColorFor } from '@/lib/web-app-manifest';
+import { appleTouchIcon, viewportThemeColor } from '@/lib/web-app-manifest';
 import './globals.css';
 
 const inter = localFont({
@@ -140,7 +140,7 @@ export async function generateViewport(): Promise<Viewport> {
     initialScale: 1,
     viewportFit: 'cover',
     interactiveWidget: 'resizes-content',
-    themeColor: themeColorFor(defaultTheme ?? DEFAULT_THEME),
+    themeColor: viewportThemeColor(defaultTheme ?? DEFAULT_THEME),
   };
 }
 

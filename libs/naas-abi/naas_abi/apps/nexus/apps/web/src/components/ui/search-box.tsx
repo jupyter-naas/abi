@@ -46,6 +46,7 @@ export const SearchBox = forwardRef<
         autoFocus={autoFocus}
         disabled={disabled}
         onFocus={onFocus}
+        autoComplete="off"
         onChange={(event) => onChange(event.target.value)}
         onKeyDown={(event) => {
           if (event.key === 'Escape' && value) {
