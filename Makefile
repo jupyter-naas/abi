@@ -480,6 +480,12 @@ check-package-size:
 check-advisories:
 	@ scripts/check_advisories.sh
 
+# Fail when a commit of RANGE credits an AI tool (author, co-author, footer,
+# agent session link): the check the commit-messages job runs on pull requests
+RANGE ?= origin/main..HEAD
+check-commit-messages:
+	@ python3 scripts/check_commit_messages.py $(RANGE)
+
 # Build Nexus web app to catch frontend build errors before commit
 check-nexus: deps
 	@echo ""
@@ -903,7 +909,7 @@ clean:
 # =============================================================================
 # Declare all targets as phony to avoid conflicts with files of the same name
 
-.PHONY: ollama-models check-package-size test test-local-embedded-core test-integration-core chat-abi-agent chat-naas-agent chat-ontology-agent chat-support-agent chat-qwen-agent chat-deepseek-agent chat-gemma-agent api sh lock add abi-add help uv oxigraph-up oxigraph-down oxigraph-status local-up local-up-legacy local-down dev-up dev-down dev-status dev-up-legacy container-up container-down model-up model-down model-status airgap dagster-dev dagster-up dagster-down dagster-ui dagster-logs dagster-status dagster-materialize create-module create-agent create-integration create-workflow create-pipeline create-ontology
+.PHONY: ollama-models check-package-size check-commit-messages test test-local-embedded-core test-integration-core chat-abi-agent chat-naas-agent chat-ontology-agent chat-support-agent chat-qwen-agent chat-deepseek-agent chat-gemma-agent api sh lock add abi-add help uv oxigraph-up oxigraph-down oxigraph-status local-up local-up-legacy local-down dev-up dev-down dev-status dev-up-legacy container-up container-down model-up model-down model-status airgap dagster-dev dagster-up dagster-down dagster-ui dagster-logs dagster-status dagster-materialize create-module create-agent create-integration create-workflow create-pipeline create-ontology
 
 .PHONY: test-sdk demo-sdk
 test-sdk:
