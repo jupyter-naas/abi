@@ -192,7 +192,7 @@ function NameCell({ view, entry }: { view: ServiceView; entry: ResourceEntry }) 
 
 function RowActions({ entry, onDelete }: { entry: ResourceEntry; onDelete: (entry: ResourceEntry) => void }) {
   return (
-    <span className="data-row-actions" onClick={(e) => e.stopPropagation()}>
+    <span className="data-row-actions hover-reveal" onClick={(e) => e.stopPropagation()}>
       <CopyButton value={entry.id} label="Copy id" />
       {entry.kind === 'container' && entry.actions.includes('delete') && (
         <Button

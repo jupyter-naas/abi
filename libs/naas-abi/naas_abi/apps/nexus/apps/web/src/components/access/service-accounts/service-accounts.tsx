@@ -3,7 +3,7 @@
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { KeyRound, Pause, Play, Plus, Trash2 } from 'lucide-react';
 import { IamAdminError } from '@/lib/iam-admin/api';
-import { useConfirm } from '@/components/ui/dialogs';
+import { ConfirmDialog, useConfirm } from '@/components/ui/dialogs';
 import type { KeyView, PolicyView, ServiceAccountView } from '@/lib/iam-admin/types';
 import type { AccessViewProps, PlatformViewProps } from '../access-props';
 import {
@@ -32,7 +32,7 @@ export function ServiceAccountsView({ api, can, nonce }: PlatformViewProps) {
   const [open, setOpen] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [deleting, setDeleting] = useState<ServiceAccountView | null>(null);
-  const [typed, setTyped] = useState('');
+  const deletingName = deleting ? (deleting.name ?? deleting.id) : '';
   const { secret, reveal, dismiss } = useOneTimeSecret();
   // A suspension stops an account at once (the engine's own included): asked first (UX-01).
   const { confirm, dialog: confirmDialog } = useConfirm();
@@ -231,10 +231,7 @@ export function ServiceAccountsView({ api, can, nonce }: PlatformViewProps) {
                           className="org-settings-users-remove"
                           title="Delete"
                           aria-label={`Delete ${account.name ?? account.id}`}
-                          onClick={() => {
-                            setDeleting(account);
-                            setTyped('');
-                          }}
+                          onClick={() => setDeleting(account)}
                         >
                           <Trash2 size={16} />
                         </button>
@@ -277,38 +274,24 @@ export function ServiceAccountsView({ api, can, nonce }: PlatformViewProps) {
         </table>
       </div>
       <TablePager total={list.visible.length} paged={paged} />
-      {deleting && (
-        <div className="access-sa-confirm platform-users-deletion" role="dialog" aria-label="Delete service account">
-          <p>
-            Deleting <strong>{deleting.name ?? deleting.id}</strong> revokes its keys and detaches its policies.
-            Type its name to confirm.
-          </p>
-          <input
-            className="platform-users-input"
-            aria-label="Type the name to confirm"
-            value={typed}
-            onChange={(e) => setTyped(e.target.value)}
-          />
-          <div className="access-sa-actions">
-            <button type="button" className="platform-users-button" onClick={() => setDeleting(null)}>
-              Cancel
-            </button>
-            <button
-              type="button"
-              className="platform-users-button platform-users-button-danger"
-              disabled={typed !== (deleting.name ?? deleting.id)}
-              onClick={() => {
-                const target = deleting;
-                setDeleting(null);
-                if (open === target.id) setOpen(null);
-                void act(() => api.deleteServiceAccount(target.id));
-              }}
-            >
-              Delete service account
-            </button>
-          </div>
-        </div>
-      )}
+      <ConfirmDialog
+        open={deleting !== null}
+        title="Delete service account?"
+        description={
+          <>
+            Deleting <strong>{deletingName}</strong> revokes its keys and detaches its policies.
+          </>
+        }
+        confirmText={deletingName}
+        confirmLabel="Delete service account"
+        onCancel={() => setDeleting(null)}
+        onConfirm={() => {
+          if (!deleting) return;
+          setDeleting(null);
+          if (open === deleting.id) setOpen(null);
+          void act(() => api.deleteServiceAccount(deleting.id));
+        }}
+      />
       <ServiceAccountPolicies api={api} can={can} nonce={nonce} />
     </div>
   );
