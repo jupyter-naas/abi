@@ -24,6 +24,12 @@ export function UsersReloadButton({ onReload, busy = false }: { onReload: () => 
   );
 }
 
+/** What Export offers, in its menu and in a header's ⋯ menu once it folds. */
+export const USERS_EXPORT_FORMATS: { format: UsersExportFormat; label: string }[] = [
+  { format: 'csv', label: 'CSV' },
+  { format: 'xlsx', label: 'Excel (.xlsx)' },
+];
+
 /** Users › Export: the rows the table shows (search and filters applied), as CSV or Excel. */
 export function UsersExportMenu({
   onExport,
@@ -68,12 +74,11 @@ export function UsersExportMenu({
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content align="end" sideOffset={4} className="org-settings-users-export-menu">
-          <DropdownMenu.Item className="org-settings-users-export-item" onSelect={() => onExport('csv')}>
-            CSV
-          </DropdownMenu.Item>
-          <DropdownMenu.Item className="org-settings-users-export-item" onSelect={() => onExport('xlsx')}>
-            Excel (.xlsx)
-          </DropdownMenu.Item>
+          {USERS_EXPORT_FORMATS.map(({ format, label }) => (
+            <DropdownMenu.Item key={format} className="org-settings-users-export-item" onSelect={() => onExport(format)}>
+              {label}
+            </DropdownMenu.Item>
+          ))}
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>

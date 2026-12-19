@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { authFetch } from '@/stores/auth';
+import { ToolbarItems } from '@/components/ui/toolbar';
 import { cn } from '@/lib/utils';
 import {
   Avatar,
@@ -134,43 +135,63 @@ export default function RepoPullsPage() {
 
   return (
     <div className="flex h-full flex-col">
-      {/* Filter tabs + actions */}
-      <div className="flex flex-shrink-0 items-center gap-1 border-b border-border/50 px-4 py-2">
-        {(
-          [
-            ['open', 'Open', openCount, <GitPullRequest key="o" size={14} />],
-            ['closed', 'Closed', closedCount, <GitPullRequestClosed key="c" size={14} />],
-            ['all', 'All', proposals.length, null],
-          ] as const
-        ).map(([key, label, count, icon]) => (
-          <button
-            key={key}
-            onClick={() => setFilter(key as Filter)}
-            className={cn(
-              'flex items-center gap-1.5 rounded-md px-2.5 py-1 text-sm font-medium transition-colors',
-              filter === key
-                ? 'bg-workspace-accent-10 text-foreground'
-                : 'text-muted-foreground hover:text-foreground',
-            )}
-          >
-            {icon}
-            {label}
-            <span className="text-xs text-muted-foreground">{count}</span>
-          </button>
-        ))}
-        <div className="ml-auto flex items-center gap-2">
-          <button onClick={() => void refresh()} className={cn(btnOutline, 'px-2.5 py-1 text-xs')}>
-            <RefreshCw size={14} />
-            Refresh
-          </button>
-          <button
-            onClick={() => setShowCreate((v) => !v)}
-            className={cn(btnPrimary, 'px-2.5 py-1 text-xs')}
-          >
-            <Plus size={14} />
-            New pull request
-          </button>
-        </div>
+      {/* Filter tabs + actions. What does not fit folds into ⋯: New pull request and the open filter stay. */}
+      <div className="flex flex-shrink-0 border-b border-border/50 px-4 py-2">
+        <ToolbarItems
+          label="More pull request actions"
+          className="flex-1 gap-1"
+          items={[
+            ...(
+              [
+                ['open', 'Open', openCount, GitPullRequest],
+                ['closed', 'Closed', closedCount, GitPullRequestClosed],
+                ['all', 'All', proposals.length, null],
+              ] as const
+            ).map(([key, label, count, Icon]) => ({
+              id: key,
+              node: (
+                <button
+                  onClick={() => setFilter(key)}
+                  className={cn(
+                    'flex items-center gap-1.5 rounded-md px-2.5 py-1 text-sm font-medium transition-colors',
+                    filter === key
+                      ? 'bg-workspace-accent-10 text-foreground'
+                      : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  {Icon ? <Icon size={14} /> : null}
+                  {label}
+                  <span className="text-xs text-muted-foreground">{count}</span>
+                </button>
+              ),
+              menu:
+                filter === key
+                  ? undefined
+                  : [{ id: key, label: `${label} (${count})`, icon: Icon ? <Icon size={14} /> : undefined, onSelect: () => setFilter(key) }],
+            })),
+            {
+              id: 'refresh',
+              end: true,
+              node: (
+                <button onClick={() => void refresh()} className={cn(btnOutline, 'mr-1 px-2.5 py-1 text-xs')}>
+                  <RefreshCw size={14} />
+                  Refresh
+                </button>
+              ),
+              menu: [{ id: 'refresh', label: 'Refresh', icon: <RefreshCw size={14} />, onSelect: () => void refresh() }],
+            },
+            {
+              id: 'new',
+              end: true,
+              node: (
+                <button onClick={() => setShowCreate((v) => !v)} className={cn(btnPrimary, 'px-2.5 py-1 text-xs')}>
+                  <Plus size={14} />
+                  New pull request
+                </button>
+              ),
+            },
+          ]}
+        />
       </div>
 
       {error && (
