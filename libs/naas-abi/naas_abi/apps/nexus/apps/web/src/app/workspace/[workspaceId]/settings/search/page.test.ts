@@ -203,7 +203,9 @@ describe('Workspace settings › Search', () => {
     const m = mounted;
     const save = () => m.host.querySelector('[data-action="save"]') as HTMLButtonElement;
     expect(m.host.querySelector('[data-instance-name]')?.textContent).toContain('Topics 01');
-    expect(m.host.querySelector('[data-instance-ids]')?.textContent).toBe('topic-01');
+    // Its id is behind Copy id, not printed.
+    expect(m.host.querySelector('[data-instance-ids]')).toBeNull();
+    expect(m.host.querySelector('button[aria-label="Copy id"]')).not.toBeNull();
     expect(m.host.querySelector('a[data-action="back"]')?.getAttribute('href')).toBe('/workspace/ws-1/settings/search');
     expect(save().disabled).toBe(true);
     const label = [...m.host.querySelectorAll('label')].find((l) => l.textContent?.startsWith('Label (plural'))!.querySelector('input');

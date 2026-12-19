@@ -19,8 +19,8 @@ _CODE = f"{_WEB}/app/workspace/[workspaceId]/code"
 CODE_CODE_MAP = f"""Web:
 - {_CODE}/layout.tsx, page.tsx, repos/page.tsx, new/page.tsx: Code home, repo list, new repo.
 - {_CODE}/r/[owner]/[repo]/page.tsx and layout.tsx: one repo (files, README); sibling folders branches/, commits/, pulls/ (with pulls/[number]/), actions/, workspaces/.
-- {_CODE}/branches/page.tsx, pulls/page.tsx, workspaces/page.tsx: cross-repo branches, pull requests, coding workspaces.
-- {_WEB}/app/workspace/[workspaceId]/ide/page.tsx and lab/page.tsx: embedded IDE (code-server) and lab; both map to the `code` feature.
+- {_CODE}/workspaces/page.tsx: coding workspaces (the repo's Workspaces tab reuses it); branches/ and pulls/ open the selected repo's tab (selected-repo-redirect.tsx), whose pages live under r/[owner]/[repo]/.
+- web/next.config.js redirects: the retired /ide, /lab and /review URLs open Code (workspaces/, the Code home, pulls/).
 - {_WEB}/stores/code.ts and {_WEB}/stores/platform-status.ts: selected repo, active branch, Coder runtime binding shown in the footer.
 - {_WEB}/components/shell/sidebar/code-section.tsx: Code sidebar.
 API:

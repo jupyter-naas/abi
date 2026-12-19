@@ -1,18 +1,22 @@
 'use client';
 
 import type { ReactNode, Ref } from 'react';
+import { CopyButton } from '@/app/settings/system/data/data-ui';
 import '@/app/account/profile/profile.css';
 import './instance-header.css';
 
 /**
  * The top of an instance's page (a group, a policy, a person), above its sections, as Settings
  * shows a workspace or an account: its picture at the left when it has one, its name, then its
- * id (and its slug when it has one), then what describes it (badges, a line). Its actions sit at
- * the right: the page has no header of the list above it.
+ * slug when it has one, then what describes it (badges, a line). Its id is not shown: a Copy id
+ * button beside the name gives it to whoever needs it, unless the id is what the page is about
+ * (`showId`: a graph instance's or an ontology term's IRI). Its actions sit at the right: the
+ * page has no header of the list above it.
  */
 export function InstanceHeader({
   name,
   id,
+  showId = false,
   slug,
   badge,
   meta,
@@ -25,6 +29,8 @@ export function InstanceHeader({
   name: ReactNode;
   /** Null for an instance to be (not made yet). */
   id: string | null;
+  /** Print the id under the name instead of a Copy id button (an IRI people read). */
+  showId?: boolean;
   slug?: string | null;
   /** What it is (a kind, Read only), beside its name. */
   badge?: ReactNode;
@@ -38,7 +44,7 @@ export function InstanceHeader({
   /** Where other parts of the page put their actions (a portal's target), after `actions`. */
   actionsRef?: Ref<HTMLSpanElement>;
 }) {
-  const ids = [slug ? `/${slug}` : null, id].filter(Boolean).join(' · ');
+  const ids = [slug ? `/${slug}` : null, showId ? id : null].filter(Boolean).join(' · ');
   return (
     <div className="access-instance-header" data-instance-header="">
       <div className="account-profile-avatar-section access-instance-identity">
@@ -56,6 +62,7 @@ export function InstanceHeader({
               {name}
             </h2>
             {badge}
+            {id && !showId && <CopyButton value={id} label="Copy id" />}
           </div>
           {ids && (
             <p className="account-profile-avatar-info-email access-instance-ids" data-instance-ids="">

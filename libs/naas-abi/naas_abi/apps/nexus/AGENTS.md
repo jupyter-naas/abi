@@ -405,37 +405,31 @@ The account settings surface is a self-contained module under `apps/web/src/app/
 
 ```
 src/app/account/
-├── layout.tsx                 # Shell: header, sidebar nav, org branding
-├── account-layout.css         # Layout semantic styles + responsive rules (zero Tailwind)
+├── layout.tsx                 # Shell: header, settings column, org branding (reuses org-settings-layout.css)
 ├── lib/
-│   └── nav.ts                 # accountSettingsNav + AccountSettingsNavItem type
+│   ├── nav.ts                 # accountSettingsNav + AccountSettingsNavItem type
+│   └── account-route.ts       # parseAccountRoute: the phone's list or a section
 ├── components/
 │   ├── account-components.css # Shared component styles
 │   ├── account-page-header.tsx
-│   ├── account-section-card.tsx
-│   ├── account-toggle.tsx
-│   └── account-action-row.tsx
+│   └── account-section-card.tsx
 ├── profile/                   # page.tsx + profile.tsx + profile.css
 ├── appearance/
-├── api-keys/
-├── security/
-└── notifications/
+└── api-keys/
 ```
 
 ### Shared components
 
 | Component | Purpose | Used by |
 |---|---|---|
-| `AccountPageHeader` | Title + subtitle; optional `actions` slot | All 5 routes |
-| `AccountSectionCard` | Bordered card shell (`padded`, `stack`, `flush`, `overflowHidden`) | profile, api-keys, security, notifications |
-| `AccountToggle` | Pill on/off toggle | notifications |
-| `AccountActionRow` | Icon + title + description + action button | security |
+| `AccountPageHeader` | Title + subtitle; optional `actions` slot | All 3 routes |
+| `AccountSectionCard` | Bordered card shell (`padded`, `stack`, `flush`, `overflowHidden`) | profile; the create-user and new-workspace forms |
 
 Navigation config lives in `lib/nav.ts` and is imported by `layout.tsx`.
 
 ### Responsive layout
 
-Mobile breakpoints live in `account-layout.css` (and route CSS where needed), not in `layout.tsx`. Below 768px (same threshold as `useIsMobile()` / Tailwind `md`), the sidebar becomes a horizontal scroll nav strip above full-width content. Shared components and route pages add their own `@media (max-width: 767px)` rules for stacked headers, action rows, tables, and forms.
+The account pages use the settings shell (`org-settings-layout.css`, `SettingsLevelsNav`) and its mobile list-detail pattern (see "Mobile list-detail pattern"): below 768px, `/account` is the list of account pages and a section opens full screen with a back button; on desktop `/account` opens Profile. Shared components and route pages add their own `@media (max-width: 767px)` rules for stacked headers, tables and forms.
 
 ### Route convention (unchanged)
 
@@ -549,7 +543,7 @@ Notes:
 - **Remove from organization** (Org settings › Users, the row's remove button and the user's page): someone with workspace access only (no org role) leaves every workspace of the organization in one step (`DELETE …/members/{userId}/access`, `OrganizationService.remove_from_organization`); their platform account stays, with what they hold in other organizations. A member with an org role loses the org role (`DELETE …/members/{userId}`) and keeps their workspace access, so the list is read again after a removal. An org owner is never removed this way (400: demoted first by an owner, so the last owner never leaves), nor oneself; a workspace's last owner is a 409 that names the workspace. Every change is checked by IAM before the first is made, so a refusal changes nothing. The confirm dialog says what is taken and what stays (`removalConfirmation`, `users-model.ts`).
 - **Agents:** `invite_organization_member` / `invite_workspace_member` in `naas_abi/tools/nexus_admin_tools.py` use the same create-on-invite path in-process.
 
-Web entry points: `organizations/[orgId]/settings/users/`, workspace `organization/users/`, workspace `settings/users/` (once Members: `/settings/members[/...]` redirects there). Store: `stores/organization.ts`.
+Web entry points: `organizations/[orgId]/settings/users/`, workspace `settings/users/` (once Members: `/settings/members[/...]` redirects there). The legacy workspace `organization/*` URLs only redirect to Organization Settings. Store: `stores/organization.ts`.
 
 A role change, on these pages as on a person's page, is `changeMemberRole` (`components/access/roles/role-change.ts`): the membership route of its level, the roles a page may give (`assignableRoles`) and the ones it never changes (`roleChangeable`: an owner's, one inherited from the organization, one's own). The pages keep invitations.
 
@@ -877,7 +871,7 @@ One place, one door, four tabs: **Platform**, **Organization**, **Workspace**, *
 - **Account and session**: the identity row (the dock's, the phone's top bar) opens the account menu; Account (`ACCOUNT_SETTINGS_PATH` in `components/shell/user-avatar.tsx`) opens `/account/profile`. Help (the workspace's `/help`) and Log out (`useAuthStore().logout()`, which also forgets the remembered pages, then `/auth/login`) sit at the right of the Settings header (`SettingsShellHeader`) on every page of every level; a phone shows their icons alone. Help opens to every member of the workspace, whatever features they hold (`getGatingFeatureForWorkspacePath` answers null for `/help`).
 - **Tabs**: the shell's header reads Settings, with a tab bar under it (`SettingsShellHeader`). A level has a tab only when the caller may open something there, and with one level (a plain member: Account) there is no tab bar. The active tab is the page's level, from its URL (`currentSettingsLevel`); a tab opens its level at the last page visited there (`settingsLevelReturnPath`, while that is still one of the level's pages), else at its first page. The model is pure (`settingsLevels`, `currentSettingsLevel`, `settingsTabs` in `components/settings/settings-levels.ts`), read by `useSettingsLevels` and `useSettingsTabs` (`hooks/use-settings-levels.ts`), which every layout calls once.
 - **The column lists the active level alone** (`SettingsLevelsNav`): Platform, every group the caller holds, each under its heading (Administration, System with Layers and Diagrams, Activity, Resources, Data: `platformSettingsGroups`); Organization, its sections, then "Other organizations" when the caller opens several; Workspace, its General group, then Features; Account, Profile and Appearance.
-- **Each level, its own pages' rule**: Platform, `visiblePlatformSettingsGroups` over the caller's platform actions (`GET /api/iam/admin/access`), the tab shown when it is not empty; Organization, `orgSettingsNavForRole` with the caller's role there and IAM access (an organization's settings page passes the one it read); Workspace, `useWorkspaceSettingsAccess` and `visibleSettingsGroups`; Account, `accountSettingsNavVisible`. The tab reads "Organization" whichever organization it opens; with several, the others are listed under "Other organizations". Who sees what, person by person (platform admin, organization admin, workspace owner, delegated `iam:` at a workspace or an organization, member, viewer, system reader, user lister: their tabs, and the column of each), is `components/settings/settings-access.test.ts`: the real hooks over a fake API.
+- **Each level, its own pages' rule**: Platform, `visiblePlatformSettingsGroups` over the caller's platform actions (`GET /api/iam/admin/access`), the tab shown when it is not empty; Organization, `orgSettingsNavForRole` with the caller's role there and IAM access (an organization's settings page passes the one it read); Workspace, `useWorkspaceSettingsAccess` and `visibleSettingsGroups`; Account, `accountSettingsNav`. The tab reads "Organization" whichever organization it opens; with several, the others are listed under "Other organizations". Who sees what, person by person (platform admin, organization admin, workspace owner, delegated `iam:` at a workspace or an organization, member, viewer, system reader, user lister: their tabs, and the column of each), is `components/settings/settings-access.test.ts`: the real hooks over a fake API.
 - **By URL**, each layout keeps its own gate (Platform: the 403 page; Organization and Workspace: "You have no access to these settings"); on a refused page a caller with one level still has its column.
 - **Phone**: the list, then a page. The tabs sit at the top of the list screen and scroll sideways; a tab opens its level's list (`/settings`, `/organizations/<id>/settings`, `/workspace/<id>/settings`, `/account`); a page has the back button and no tabs. The index pages send a computer to the first page only once the viewport is known (`isMobileViewport`).
 - The four layouts (`app/settings/`, `app/organizations/[orgId]/settings/`, `app/workspace/[workspaceId]/settings/`, `app/account/`) share the shell; the workspace's chrome steps aside on its settings (`WorkspaceLayout`, `isWorkspaceSettingsPath`). People of a level are its **Members** (workspace, organization); the platform's accounts are **Users**. Sign-out forgets the remembered pages (`forgetSettingsPaths`, the Console's old key included).

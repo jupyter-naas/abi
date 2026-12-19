@@ -2,7 +2,7 @@
 
 import { useMemo } from 'react';
 import { usePathname } from 'next/navigation';
-import { accountSettingsNavVisible } from '@/app/account/lib/nav';
+import { accountSettingsNav } from '@/app/account/lib/nav';
 import { orgSettingsNavForRole, type OrgSettingsNavItem } from '@/app/organizations/[orgId]/settings/lib/nav';
 import { visiblePlatformSettingsGroups } from '@/app/settings/lib/nav';
 import { organizationContainer, workspaceContainer } from '@/components/access/access-scope';
@@ -119,7 +119,7 @@ export function useSettingsLevels({ organization }: { organization?: PageOrganiz
           })
         : []);
     return settingsLevels({
-      account: accountSettingsNavVisible,
+      account: accountSettingsNav,
       workspace: workspace && workspaceGroups ? { id: workspace.id, name: workspace.name, groups: workspaceGroups } : null,
       organization: activeId
         ? { id: activeId, name: listed?.name ?? activeId, items: organizationItems, current: activeId === workspaceOrgId }
