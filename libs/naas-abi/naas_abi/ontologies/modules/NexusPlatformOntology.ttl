@@ -1214,7 +1214,7 @@ nexus:Page a owl:Class ;
     rdfs:label "Page"@en ;
     skos:altLabel "Platform Page"@en ;
     skos:definition "A generically dependent continuant representing a navigable page artifact of the Nexus platform, identified by its path and title and visited in page-view processes."@en ;
-    skos:example "/workspace/ws-ee0d7c1d56b2/lab", "/analytics"@en ;
+    skos:example "/workspace/ws-ee0d7c1d56b2/chat", "/analytics"@en ;
     rdfs:subClassOf abi:GenericallyDependentContinuant ,
         [ a owl:Restriction ;
           owl:onProperty nexus:isVisitedPageOf ;
@@ -1907,7 +1907,7 @@ nexus:page_path a owl:DatatypeProperty ;
     rdfs:domain nexus:Page, nexus:FrontEndEvent ;
     rdfs:range xsd:string ;
     skos:definition "The URL path of a page within the Nexus platform."@en ;
-    skos:example "/workspace/ws-ee0d7c1d56b2/lab", "/analytics" .
+    skos:example "/workspace/ws-ee0d7c1d56b2/chat", "/analytics" .
 
 nexus:page_title a owl:DatatypeProperty ;
     rdfs:label "page title"@en ;
