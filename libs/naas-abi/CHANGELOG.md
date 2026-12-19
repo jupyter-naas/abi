@@ -121,6 +121,76 @@
 
 <!-- version list -->
 
+## v8.13.0 (2026-12-19)
+
+### Bug Fixes
+
+- **nexus**: The Runs column title sits on the timeline's days line, above its rule
+  ([#2108](https://github.com/jupyter-naas/abi/pull/2108),
+  [`b9c16f0`](https://github.com/jupyter-naas/abi/commit/b9c16f044e83f23203205aadfd892db3319054db))
+
+### Features
+
+- **jobs**: A schedule that keeps failing pauses itself, and a probe resumes it
+  ([#2110](https://github.com/jupyter-naas/abi/pull/2110),
+  [`4b8f973`](https://github.com/jupyter-naas/abi/commit/4b8f973f582f86fb5fa1e5d09dfbc103b6df289a))
+
+
+## v8.12.0 (2026-12-19)
+
+### Bug Fixes
+
+- **nexus**: A dragged Home widget stays where it is dropped; edit and remove buttons
+  ([#2082](https://github.com/jupyter-naas/abi/pull/2082),
+  [`559679c`](https://github.com/jupyter-naas/abi/commit/559679c6b164c48206b9fedb8a62354d0569e68f))
+
+- **nexus**: Corner buttons sit in the corner, dark in light mode and light in dark mode
+  ([#2082](https://github.com/jupyter-naas/abi/pull/2082),
+  [`559679c`](https://github.com/jupyter-naas/abi/commit/559679c6b164c48206b9fedb8a62354d0569e68f))
+
+- **nexus**: Home widgets on a phone: the clock fits a small card, edit and remove show in the edit
+  mode ([#2082](https://github.com/jupyter-naas/abi/pull/2082),
+  [`559679c`](https://github.com/jupyter-naas/abi/commit/559679c6b164c48206b9fedb8a62354d0569e68f))
+
+- **nexus**: Home widgets read better on light wallpapers; touch screens show edit and remove
+  ([#2082](https://github.com/jupyter-naas/abi/pull/2082),
+  [`559679c`](https://github.com/jupyter-naas/abi/commit/559679c6b164c48206b9fedb8a62354d0569e68f))
+
+- **nexus**: The chat button is white on the workspace pages, as the Home widgets on Home
+  ([#2082](https://github.com/jupyter-naas/abi/pull/2082),
+  [`559679c`](https://github.com/jupyter-naas/abi/commit/559679c6b164c48206b9fedb8a62354d0569e68f))
+
+- **nexus**: The chat button sits above the pages' bottom toolbars
+  ([#2082](https://github.com/jupyter-naas/abi/pull/2082),
+  [`559679c`](https://github.com/jupyter-naas/abi/commit/559679c6b164c48206b9fedb8a62354d0569e68f))
+
+- **nexus**: The Recent conversations widget loads the workspace's conversations
+  ([#2082](https://github.com/jupyter-naas/abi/pull/2082),
+  [`559679c`](https://github.com/jupyter-naas/abi/commit/559679c6b164c48206b9fedb8a62354d0569e68f))
+
+### Features
+
+- **nexus**: A floating chat button on workspace pages; Add widgets stays on Home
+  ([#2082](https://github.com/jupyter-naas/abi/pull/2082),
+  [`559679c`](https://github.com/jupyter-naas/abi/commit/559679c6b164c48206b9fedb8a62354d0569e68f))
+
+- **nexus**: Drag Home widgets anywhere on the desk
+  ([#2082](https://github.com/jupyter-naas/abi/pull/2082),
+  [`559679c`](https://github.com/jupyter-naas/abi/commit/559679c6b164c48206b9fedb8a62354d0569e68f))
+
+- **nexus**: Home widgets on the desk grid, and a floating chat button
+  ([#2082](https://github.com/jupyter-naas/abi/pull/2082),
+  [`559679c`](https://github.com/jupyter-naas/abi/commit/559679c6b164c48206b9fedb8a62354d0569e68f))
+
+- **nexus**: Icons and widgets share the Home desk grid
+  ([#2082](https://github.com/jupyter-naas/abi/pull/2082),
+  [`559679c`](https://github.com/jupyter-naas/abi/commit/559679c6b164c48206b9fedb8a62354d0569e68f))
+
+- **nexus**: Widgets on the workspace Home desk
+  ([#2082](https://github.com/jupyter-naas/abi/pull/2082),
+  [`559679c`](https://github.com/jupyter-naas/abi/commit/559679c6b164c48206b9fedb8a62354d0569e68f))
+
+
 ## v8.11.2 (2026-12-18)
 
 ### Bug Fixes

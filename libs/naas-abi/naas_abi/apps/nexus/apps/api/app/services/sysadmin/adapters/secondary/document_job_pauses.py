@@ -25,6 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from typing import Any, TypeVar
 
+from naas_abi.apps.nexus.apps.api.app.services.sysadmin.jobs import JobPause
 from naas_abi.apps.nexus.apps.api.app.services.sysadmin.port import SourceUnavailable
 from naas_abi_core.engine.call_context import inside
 from naas_abi_core.services.document.DocumentPort import (
@@ -36,6 +37,26 @@ from naas_abi_core.services.document.DocumentPort import (
 T = TypeVar("T")
 # Threads reading and writing pauses: at most this many at once per API process.
 THREADS = 4
+
+
+def _text(value: Any) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def _pause(data: dict[str, Any]) -> JobPause:
+    """A pause document as the overview shows it (a host's automatic pause says why)."""
+    try:
+        failures = max(0, int(data.get("failures") or 0))
+    except (TypeError, ValueError):
+        failures = 0
+    return JobPause(
+        by=str(data.get("by") or ""),
+        at=_text(data.get("at")),
+        reason=str(data.get("reason") or ""),
+        failures=failures,
+        since=_text(data.get("since")),
+        probe_at=_text(data.get("probe_at")),
+    )
 
 
 class DocumentJobPauses:
@@ -62,17 +83,19 @@ class DocumentJobPauses:
         except Exception as exc:  # noqa: BLE001 - backend errors make the source unavailable
             raise SourceUnavailable("pauses", f"{type(exc).__name__}: {exc}") from exc
 
-    def _paused(self, module_id: str) -> set[str]:
+    def _paused(self, module_id: str) -> dict[str, JobPause]:
         view = self._view(module_id)
         try:
             page = view.find(self.collection, limit=1000)
         except CollectionNotFound:
-            return set()
+            return {}
         except Exception as exc:  # noqa: BLE001
             raise SourceUnavailable("pauses", f"{type(exc).__name__}: {exc}") from exc
-        return {doc.id for doc in page.items if (doc.data or {}).get("paused")}
+        return {
+            doc.id: _pause(doc.data or {}) for doc in page.items if (doc.data or {}).get("paused")
+        }
 
-    async def paused(self, module_id: str) -> set[str]:
+    async def paused(self, module_id: str) -> dict[str, JobPause]:
         return await self._call(self._paused, module_id)
 
     def _set(self, module_id: str, job: str, paused: bool, by: str) -> None:

@@ -29,17 +29,48 @@ def test_a_pause_is_a_document_of_the_module_and_a_resume_removes_it(tmp_path):
     root = DocumentService._for_engine(DocumentSecondaryAdapterSQLite(str(tmp_path / "d.sqlite")))
     store = DocumentJobPauses(lambda: root, PROJECT)
 
-    assert asyncio.run(store.paused("acme.jobs")) == set()
+    assert asyncio.run(store.paused("acme.jobs")) == {}
     asyncio.run(store.set_paused("acme.jobs", "nightly", True, by="u1"))
-    assert asyncio.run(store.paused("acme.jobs")) == {"nightly"}
+    found = asyncio.run(store.paused("acme.jobs"))
+    assert set(found) == {"nightly"}
+    assert found["nightly"].by == "u1" and not found["nightly"].automatic
     written = root.for_namespace("acme.jobs").get(job_pauses_collection(PROJECT), "nightly")
     assert written.data["paused"] is True and written.data["by"] == "u1"
-    assert asyncio.run(store.paused("acme.other")) == set()
+    assert asyncio.run(store.paused("acme.other")) == {}
 
     asyncio.run(store.set_paused("acme.jobs", "nightly", False, by="u1"))
-    assert asyncio.run(store.paused("acme.jobs")) == set()
+    assert asyncio.run(store.paused("acme.jobs")) == {}
     # Resuming what is not paused changes nothing.
     asyncio.run(store.set_paused("acme.jobs", "nightly", False, by="u1"))
+
+
+def test_a_pause_its_host_wrote_says_why(tmp_path):
+    root = DocumentService._for_engine(DocumentSecondaryAdapterSQLite(str(tmp_path / "d.sqlite")))
+    store = DocumentJobPauses(lambda: root, PROJECT)
+    view = root.for_namespace("acme.jobs")
+    view.ensure_collection(CollectionSpec(name=job_pauses_collection(PROJECT)))
+    view.put(
+        job_pauses_collection(PROJECT),
+        "summarize",
+        {
+            "paused": True,
+            "by": "auto",
+            "at": "2026-12-11T10:00:00+00:00",
+            "reason": "RuntimeError: 402 Payment Required",
+            "failures": 5,
+            "since": "2026-12-11T09:00:00+00:00",
+            "run_id": "summarize:42",
+        },
+    )
+
+    pause = asyncio.run(store.paused("acme.jobs"))["summarize"]
+
+    assert pause.automatic and pause.failures == 5
+    assert pause.reason == "RuntimeError: 402 Payment Required"
+    assert pause.since == "2026-12-11T09:00:00+00:00" and pause.probe_at is None
+    # Resume deletes it, as any pause.
+    asyncio.run(store.set_paused("acme.jobs", "summarize", False, by="u1"))
+    assert asyncio.run(store.paused("acme.jobs")) == {}
 
 
 class _Services:
@@ -76,6 +107,6 @@ def test_a_schedule_is_paused_and_resumed_from_a_workspace_request(tmp_path):
             await store.set_paused("acme.jobs", "nightly", True, by="u1")
             paused = await store.paused("acme.jobs")
             await store.set_paused("acme.jobs", "nightly", False, by="u1")
-            return paused, await store.paused("acme.jobs")
+            return set(paused), await store.paused("acme.jobs")
 
-    assert asyncio.run(from_the_workspace()) == ({"nightly"}, set())
+    assert asyncio.run(from_the_workspace()) == ({"nightly"}, {})

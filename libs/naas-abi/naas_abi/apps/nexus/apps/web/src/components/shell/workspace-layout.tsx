@@ -34,6 +34,7 @@ import { loadOrgBranding, resolveWorkspaceOrgId } from '@/lib/org-branding';
 import { OfficeCreateOverlay } from '@/components/office/office-create-overlay';
 // Says when a folder archive prepared in the background is ready, wherever the person is (#1786).
 import { ArchiveJobsWatcher } from '@/components/files/archive-jobs-watcher';
+import { ChatLauncher } from './chat-launcher';
 
 const AIPane = dynamic(() => import('./ai-pane').then((m) => m.AIPane), { ssr: false });
 const ActivityPane = dynamic(() => import('./activity-pane').then((m) => m.ActivityPane), { ssr: false });
@@ -443,6 +444,7 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
             <div className="relative min-h-0 flex-1 overflow-hidden">
               {children}
               <OfficeCreateOverlay />
+              <ChatLauncher />
             </div>
           </main>
 

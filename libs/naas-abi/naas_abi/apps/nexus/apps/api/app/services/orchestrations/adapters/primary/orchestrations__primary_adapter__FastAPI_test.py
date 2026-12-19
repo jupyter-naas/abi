@@ -466,3 +466,43 @@ def test_a_call_narrowed_by_its_token_is_told_apart_from_its_owner_s_session() -
         assert _narrowed(member) is False
     with use_call_context(read_only_key):
         assert _narrowed(member) is True
+
+
+def _auto_paused(world) -> None:
+    from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.in_memory_jobs import (  # noqa: E501
+        InMemoryJobPauses,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.sysadmin.jobs import JobPause
+
+    world.service._jobs._pauses = InMemoryJobPauses(
+        pauses={
+            ("acme.jobs", "nightly"): JobPause(
+                by="auto",
+                at="2026-12-11T10:00:00+00:00",
+                reason="RuntimeError: 402 Payment Required",
+                failures=5,
+                since="2026-12-11T09:00:00+00:00",
+            )
+        }
+    )
+    world.service._jobs._overview_ttl = 0
+
+
+def test_an_automatic_pause_hides_why_from_who_does_not_read_the_runs(world) -> None:
+    _auto_paused(world)
+    world.iam.allow_scope("member", NIGHTLY, world.scope)
+
+    nightly = _listed(world.client("member"))["acme.jobs/nightly"]
+
+    assert nightly["paused"] is True
+    assert nightly["pause"]["automatic"] is True and nightly["pause"]["failures"] == 5
+    assert nightly["pause"]["reason"] == ""
+
+
+def test_an_automatic_pause_says_why_to_who_reads_the_runs(world) -> None:
+    _auto_paused(world)
+    world.reads_every_run("member")
+
+    nightly = _listed(world.client("member"))["acme.jobs/nightly"]
+
+    assert nightly["pause"]["reason"] == "RuntimeError: 402 Payment Required"
