@@ -11,13 +11,9 @@ import { themeColorFor } from '@/lib/web-app-manifest';
 function ThemeColorSync() {
   const { resolvedTheme } = useTheme();
   React.useEffect(() => {
-    let meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
-    if (!meta) {
-      meta = document.createElement('meta');
-      meta.name = 'theme-color';
-      document.head.appendChild(meta);
-    }
-    meta.content = themeColorFor(resolvedTheme);
+    // The root layout's viewport always renders it (`generateViewport`).
+    const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    if (meta) meta.content = themeColorFor(resolvedTheme);
   }, [resolvedTheme]);
   return null;
 }

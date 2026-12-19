@@ -7,10 +7,8 @@ export const DARK_BACKGROUND = '#19191C';
 
 const FALLBACK_NAME = 'Nexus';
 
-/** ABI's full-size logo, the icon of a tenant with none of its own. */
-export const DEFAULT_APP_ICON = '/abi-logo-rounded.png';
-/** The same at 180 px, the size of an iPhone's home screen icon. */
-export const DEFAULT_APPLE_ICON = '/apple-touch-icon.png';
+/** ABI's logo at 180 px, the size of an iPhone's home screen icon (public/). */
+const APPLE_ICON = { url: '/apple-touch-icon.png', sizes: '180x180' };
 
 /** What the manifest reads of `GET /api/tenant`. */
 export type TenantManifestBranding = {
@@ -26,13 +24,13 @@ function tenantLogo(tenant: TenantManifestBranding | null): string | null {
 }
 
 /** The installed app's icons: the tenant's logo when it has one, else ABI's. */
-export function manifestIcons(tenant: TenantManifestBranding | null): MetadataRoute.Manifest['icons'] {
+function manifestIcons(tenant: TenantManifestBranding | null): MetadataRoute.Manifest['icons'] {
   const logo = tenantLogo(tenant);
   if (logo) return [{ src: logo, sizes: 'any', purpose: 'any' }];
   return [
     { src: '/favicon.ico', sizes: '35x35', type: 'image/png' },
-    { src: DEFAULT_APPLE_ICON, sizes: '180x180', type: 'image/png' },
-    { src: DEFAULT_APP_ICON, sizes: '1024x1024', type: 'image/png', purpose: 'any' },
+    { src: APPLE_ICON.url, sizes: APPLE_ICON.sizes, type: 'image/png' },
+    { src: '/abi-logo-rounded.png', sizes: '1024x1024', type: 'image/png', purpose: 'any' },
   ];
 }
 
@@ -42,7 +40,7 @@ export function manifestIcons(tenant: TenantManifestBranding | null): MetadataRo
  */
 export function appleTouchIcon(tenant: TenantManifestBranding | null): { url: string; sizes?: string } {
   const logo = tenantLogo(tenant);
-  return logo ? { url: logo } : { url: DEFAULT_APPLE_ICON, sizes: '180x180' };
+  return logo ? { url: logo } : APPLE_ICON;
 }
 
 /**

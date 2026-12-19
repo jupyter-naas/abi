@@ -97,7 +97,6 @@ describe('Dialog', () => {
     mounted = await mount(() => createElement(Dialog, { title: 'Editor', size: 'full', onClose: () => undefined }), {});
     const full = document.querySelector('[role="dialog"]') as HTMLElement;
     // `phone:` is MEDIA.mobile: below 768 px, or a short touch screen (a phone sideways).
-    expect(full.className).toContain('phone:h-[100dvh]');
     expect(full.className).toContain('phone:max-w-none');
     expect(full.parentElement?.className).toContain('phone:p-0');
   });

@@ -1092,6 +1092,7 @@ export function ChatInterface({
   const surfaceConversation = useSurfaceConversation(isPane ? 'pane' : 'main');
   // Use null on server to prevent hydration mismatch
   const activeConversation = mounted ? surfaceConversation : null;
+  const hasMessages = (activeConversation?.messages.length ?? 0) > 0;
   const selectedAgentData = resolveAgent(selectedAgent);
 
   useEffect(() => {
@@ -2790,7 +2791,7 @@ export function ChatInterface({
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {/* Messages / welcome: flex-1 scroll region above the pinned composer */}
       <div className="min-h-0 flex-1 overflow-auto p-4">
-        {!activeConversation || activeConversation.messages.length === 0 ? (
+        {!activeConversation || !hasMessages ? (
           <EmptyState
             selectedAgentName={selectedAgentData?.name || selectedAgent}
             logoUrl={selectedAgentData?.logoUrl ?? undefined}
@@ -2855,7 +2856,7 @@ export function ChatInterface({
       <div
         className={cn(
           'chat-composer-root mt-auto shrink-0 px-4',
-          (activeConversation?.messages.length ?? 0) > 0 && 'is-thread',
+          hasMessages && 'is-thread',
         )}
       >
         <div className="mx-auto max-w-3xl">

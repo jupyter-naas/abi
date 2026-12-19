@@ -1,3 +1,4 @@
+import { cache } from 'react';
 import type { Metadata, Viewport } from 'next';
 import localFont from 'next/font/local';
 import Script from 'next/script';
@@ -39,14 +40,27 @@ const DEFAULT_THEME = 'light';
 // Past it, a page renders with the defaults (title, light) rather than wait.
 const TENANT_FETCH_TIMEOUT_MS = 2000;
 
-async function fetchTenantBranding(): Promise<{
+type TenantBranding = {
   title: string;
   description: string | null;
   ogImageUrl: string | null;
   faviconUrl: string | null;
   logoUrl: string | null;
   defaultTheme: string | null;
-}> {
+};
+
+const FALLBACK_BRANDING: TenantBranding = {
+  title: DEFAULT_TITLE,
+  description: null,
+  ogImageUrl: null,
+  faviconUrl: null,
+  logoUrl: null,
+  defaultTheme: null,
+};
+
+// One read per request for the metadata, the viewport and the layout: a fetch with an abort
+// signal is not deduplicated by Next.
+const fetchTenantBranding = cache(async (): Promise<TenantBranding> => {
   const apiBase =
     process.env.NEXUS_INTERNAL_API_URL ||
     process.env.NEXUS_API_URL ||
@@ -60,7 +74,7 @@ async function fetchTenantBranding(): Promise<{
       signal: AbortSignal.timeout(TENANT_FETCH_TIMEOUT_MS),
     });
     if (!res.ok) {
-      return { title: DEFAULT_TITLE, description: null, ogImageUrl: null, faviconUrl: null, logoUrl: null, defaultTheme: null };
+      return FALLBACK_BRANDING;
     }
     const data = await res.json();
     return {
@@ -73,9 +87,9 @@ async function fetchTenantBranding(): Promise<{
       defaultTheme: THEMES.has(data.default_theme) ? (data.default_theme as string) : null,
     };
   } catch {
-    return { title: DEFAULT_TITLE, description: null, ogImageUrl: null, faviconUrl: null, logoUrl: null, defaultTheme: null };
+    return FALLBACK_BRANDING;
   }
-}
+});
 
 export async function generateMetadata(): Promise<Metadata> {
   const metadataBase = new URL(

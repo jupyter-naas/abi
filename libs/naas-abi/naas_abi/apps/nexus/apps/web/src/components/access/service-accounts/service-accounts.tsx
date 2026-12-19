@@ -32,6 +32,7 @@ export function ServiceAccountsView({ api, can, nonce }: PlatformViewProps) {
   const [open, setOpen] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [deleting, setDeleting] = useState<ServiceAccountView | null>(null);
+  const deletingName = deleting ? (deleting.name ?? deleting.id) : '';
   const { secret, reveal, dismiss } = useOneTimeSecret();
   // A suspension stops an account at once (the engine's own included): asked first (UX-01).
   const { confirm, dialog: confirmDialog } = useConfirm();
@@ -277,21 +278,18 @@ export function ServiceAccountsView({ api, can, nonce }: PlatformViewProps) {
         open={deleting !== null}
         title="Delete service account?"
         description={
-          deleting ? (
-            <>
-              Deleting <strong>{deleting.name ?? deleting.id}</strong> revokes its keys and detaches its policies.
-            </>
-          ) : null
+          <>
+            Deleting <strong>{deletingName}</strong> revokes its keys and detaches its policies.
+          </>
         }
-        confirmText={deleting ? (deleting.name ?? deleting.id) : undefined}
+        confirmText={deletingName}
         confirmLabel="Delete service account"
         onCancel={() => setDeleting(null)}
         onConfirm={() => {
           if (!deleting) return;
-          const target = deleting;
           setDeleting(null);
-          if (open === target.id) setOpen(null);
-          void act(() => api.deleteServiceAccount(target.id));
+          if (open === deleting.id) setOpen(null);
+          void act(() => api.deleteServiceAccount(deleting.id));
         }}
       />
       <ServiceAccountPolicies api={api} can={can} nonce={nonce} />

@@ -608,10 +608,10 @@ const mapApiConversation = (conversation: ApiConversation): Conversation => ({
 function restoreArrivedConversationAgent(
   state: WorkspaceState,
   arrived: Conversation | undefined,
-  wasKnown: boolean,
 ): Partial<WorkspaceState> {
-  if (wasKnown || !arrived?.agent || state.agentExplicitlySelected) return {};
+  if (!arrived?.agent || state.agentExplicitlySelected) return {};
   if (state.activeConversationId !== arrived.id) return {};
+  if (state.conversations.some((c) => c.id === arrived.id)) return {};
   return { selectedAgent: arrived.agent, agentExplicitlySelected: true };
 }
 
@@ -1314,11 +1314,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
           paneOpenTabIds,
           paneConversationId,
           activeConversationId,
-          ...restoreArrivedConversationAgent(
-            state,
-            active,
-            Boolean(active && existingById.has(active.id)),
-          ),
+          ...restoreArrivedConversationAgent(state, active),
         };
       });
     } catch (error) {
@@ -1371,7 +1367,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         return {
           conversations,
           ...(syncAgent ? { selectedAgent: mapped.agent } : {}),
-          ...restoreArrivedConversationAgent(state, merged, Boolean(existing)),
+          ...restoreArrivedConversationAgent(state, merged),
         };
       });
     } catch (error) {
