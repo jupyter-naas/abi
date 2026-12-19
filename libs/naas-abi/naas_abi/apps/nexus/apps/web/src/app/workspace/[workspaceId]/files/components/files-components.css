@@ -195,70 +195,10 @@
 }
 
 /* Add bottom sheet (mobile) */
-.files-add-sheet-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 250;
-  border: none;
-  background: rgb(0 0 0 / 0.4);
-  cursor: pointer;
-}
-
-.files-add-sheet-panel {
-  position: fixed;
-  inset-inline: 0;
-  bottom: 0;
-  z-index: 251;
-  border-top: 1px solid var(--border-hex);
-  background: var(--background-hex);
-  box-shadow: 0 -4px 24px rgb(0 0 0 / 0.12);
-  padding-bottom: env(safe-area-inset-bottom, 0px);
-  animation: files-add-sheet-in 0.2s ease-out;
-}
-
-@keyframes files-add-sheet-in {
-  from {
-    transform: translateY(100%);
-  }
-  to {
-    transform: translateY(0);
-  }
-}
-
-.files-add-sheet-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: var(--space-3) var(--space-4) var(--space-2);
-}
-
-.files-add-sheet-header h2 {
-  margin: 0;
-  font-size: var(--font-size-sm, 14px);
-  font-weight: var(--font-weight-semibold, 600);
-}
-
-.files-add-sheet-close {
-  display: flex;
-  height: 32px;
-  width: 32px;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  border-radius: var(--org-border-radius, var(--radius-md));
-  background: transparent;
-  color: var(--muted-foreground-hex);
-  cursor: pointer;
-}
-
-.files-add-sheet-close:hover {
-  background: var(--muted-bg-hex);
-}
-
 .files-add-sheet-actions {
   display: flex;
   flex-direction: column;
-  padding: 0 var(--space-2) var(--space-3);
+  margin: 0 calc(-1 * var(--space-3));
 }
 
 .files-add-sheet-actions button {

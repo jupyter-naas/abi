@@ -1400,7 +1400,8 @@ button.jobs-strip-cell:hover {
 
 @media (max-width: 900px) {
   .orch-overview-columns {
-    grid-template-columns: 1fr;
+    /* One column no wider than the page: a long name is cut, the status stays on screen. */
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -1451,4 +1452,92 @@ button.jobs-strip-cell:hover {
 
 .jobs-table:not(.runs-table) .jobs-name {
   min-width: 0;
+}
+
+/* A phone: the Runs and Orchestrations tables keep readable columns and scroll sideways (their
+   scroller fades the hidden side, `useTableScrollFade`); the name stays put while the rest
+   scrolls under it. */
+@media (max-width: 767px) {
+  .runs-table {
+    min-width: 720px;
+  }
+
+  /* The name column as wide as a name needs, the rest of the screen for what scrolls. */
+  .jobs-table:not(.runs-table) td.jobs-name-cell {
+    min-width: 10rem;
+  }
+
+  .jobs-table:not(.runs-table) :is(th, td):first-child,
+  .runs-table-by-job :is(th, td):first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background-color: var(--card-hex);
+  }
+
+  .jobs-table:not(.runs-table) th:first-child,
+  .runs-table-by-job th:first-child {
+    z-index: 3;
+    background-color: hsl(var(--muted));
+  }
+
+  .runs-table-by-job th:first-child {
+    width: 10rem;
+  }
+
+  /* The open run's row keeps its tint under the name too. */
+  .runs-table-by-job .runs-table-selected td:first-child {
+    background-color: var(--data-selected);
+  }
+
+  /* The frame bar on two lines: which runs, then the window and its arrows. The switches share
+     their line, so nothing drops onto a line of its own. */
+  .orch-frame-bar > [role='tablist'],
+  .orch-frame-controls {
+    width: 100%;
+  }
+
+  .orch-frame-controls {
+    flex-wrap: nowrap;
+  }
+
+  .orch-frame-controls > [role='tablist'] {
+    flex: 1;
+  }
+
+  .orch-frame-bar [role='tab'] {
+    flex: 1 1 0;
+    justify-content: center;
+    min-width: 0;
+    padding-inline: 4px;
+  }
+
+  /* A run is a phone's detail (`?run=`, lib/orchestrations-route.ts): the whole screen, any tab,
+     and the shell's back button closes it. */
+  .run-panel,
+  .run-panel-wide {
+    inset: 0;
+    width: 100%;
+    max-width: none;
+    border-left: none;
+    box-shadow: none;
+  }
+
+  .run-panel .run-panel-close {
+    display: none;
+  }
+
+  /* The timeline keeps room for its runs: the names take at most a third, cut to it. */
+  .orch-gantt-axis,
+  .orch-gantt-row {
+    grid-template-columns: minmax(0, 35%) 1fr;
+    gap: 8px;
+  }
+
+  /* Every other hour is labelled, so the labels do not run into each other (the rules stay);
+     now is its bar, unlabelled. */
+  .orch-gantt-hours .orch-gantt-mark:nth-child(even),
+  .orch-gantt-hours .orch-gantt-mark-now {
+    visibility: hidden;
+  }
 }

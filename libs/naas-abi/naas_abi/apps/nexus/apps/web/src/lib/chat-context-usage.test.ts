@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  formatUsagePercent,
   ESTIMATE_TOOL_OUTPUT_CHARS,
   QWEN_38_CONTEXT_WINDOW,
   buildContextUsage,
@@ -33,6 +34,15 @@ describe('formatCompactTokens', () => {
   it('formats thousands like Cursor', () => {
     expect(formatCompactTokens(162145)).toBe('162.1K');
     expect(formatCompactTokens(262144)).toBe('262.1K');
+  });
+});
+
+describe('formatUsagePercent', () => {
+  it('rounds, and says <1% for a started conversation below half a percent', () => {
+    expect(formatUsagePercent(0)).toBe('0%');
+    expect(formatUsagePercent(0.12)).toBe('<1%');
+    expect(formatUsagePercent(0.5)).toBe('1%');
+    expect(formatUsagePercent(42.4)).toBe('42%');
   });
 });
 

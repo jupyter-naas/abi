@@ -191,11 +191,11 @@ describe('the tabs of Settings', () => {
   const nothingVisited = () => null;
 
   it('are none with one level', () => {
-    expect(settingsTabs(settingsLevels(member), '/account/profile', { mobile: false, lastVisited: nothingVisited })).toEqual([]);
+    expect(settingsTabs(settingsLevels(member), '/account/profile', { lastVisited: nothingVisited })).toEqual([]);
   });
 
   it('are the levels, widest first, the page\'s marked and staying on the page', () => {
-    const tabs = settingsTabs(settingsLevels(all), '/settings/system/orchestrations', { mobile: false, lastVisited: nothingVisited });
+    const tabs = settingsTabs(settingsLevels(all), '/settings/system/orchestrations', { lastVisited: nothingVisited });
     expect(tabs.map((tab) => [tab.label, tab.href, tab.active])).toEqual([
       ['Platform', '/settings/system/orchestrations', true],
       ['Organization', '/organizations/acme/settings/general', false],
@@ -213,7 +213,6 @@ describe('the tabs of Settings', () => {
       organization: '/organizations/gone/settings/members',
     };
     const tabs = settingsTabs(settingsLevels(all), '/settings/general', {
-      mobile: false,
       lastVisited: (level) => visited[level] ?? null,
     });
     expect(Object.fromEntries(tabs.map((tab) => [tab.id, tab.href]))).toMatchObject({
@@ -223,11 +222,4 @@ describe('the tabs of Settings', () => {
     });
   });
 
-  it('open a level\'s list on a phone', () => {
-    const tabs = settingsTabs(settingsLevels(all), '/settings', {
-      mobile: true,
-      lastVisited: () => '/workspace/ws-1/settings/agents',
-    });
-    expect(tabs.map((tab) => tab.href)).toEqual(['/settings', '/organizations/acme/settings', '/workspace/ws-1/settings', '/account']);
-  });
 });

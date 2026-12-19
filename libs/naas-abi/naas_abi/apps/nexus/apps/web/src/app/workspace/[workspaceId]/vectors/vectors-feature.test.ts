@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { stubMatchMedia } from '@/lib/testing/match-media';
 import { mount, type Mounted } from '@/lib/testing/mount';
 import type { VectorCollection } from '@/components/vectors/vectors-types';
 
@@ -54,6 +55,7 @@ class NoResizeObserver {
 let mounted: Mounted | null = null;
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', NoResizeObserver);
+  stubMatchMedia();
   nav.push.mockClear();
   nav.path = '/workspace/ws-1/vectors';
   nav.search = '';

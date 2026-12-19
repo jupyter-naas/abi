@@ -13,7 +13,7 @@ import { useConfirm } from '@/components/ui/dialogs';
 import { useSettingsReloadGeneration } from '@/components/settings/settings-reload';
 import { ModuleLink } from '@/components/settings/module-link';
 import { usePageState } from '@/hooks/use-page-state';
-import { SettingsPageHeader, SettingsTableToolbar } from '@/components/settings/settings-ui';
+import { SettingsPageHeader, SettingsTableToolbar, settingsExportItem } from '@/components/settings/settings-ui';
 import { EmptyState } from '@/components/ui/empty-state';
 import { LoadError } from '@/components/ui/notice';
 import { Loading } from '@/components/ui/spinner';
@@ -25,7 +25,6 @@ import {
   useSettingsTable,
 } from '@/components/settings/users-table/settings-table';
 import { TablePager } from '@/components/settings/users-table/table-pager';
-import { UsersExportMenu } from '@/components/settings/users-table/users-table-actions';
 import { downloadTableExport, type UsersExportFormat } from '@/components/settings/users-table/users-table-export';
 import type { ColumnFilterState } from '@/lib/graph-query/filters';
 import { SelectAllCell, SelectRowCell, useRowSelection } from '@/components/settings/bulk-access';
@@ -207,9 +206,9 @@ export default function AgentsPage() {
         title="Agents"
         badge={catalog.ready ? countBadge(status, rows.length, 'agent') : undefined}
         description={WORKSPACE_PAGE_DESCRIPTIONS['/settings/agents']}
+        secondary={[settingsExportItem({ onExport: exportShown, disabled: table.shown.length === 0 })]}
         actions={
           <>
-            <UsersExportMenu onExport={exportShown} disabled={table.shown.length === 0} />
             {/* A page, as Create workspace: the agent's page opens once it is created. */}
             <Button onClick={() => router.push(policyHref(`/workspace/${workspaceId}/settings/agents/new`))} data-action="create">
               <Plus size={16} />

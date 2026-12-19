@@ -30,6 +30,8 @@ import {
   type SnapshotStatus,
   type SnapshotsView,
 } from './knowledge-graph-snapshots-api';
+import { headerWrap } from '@/components/ui/page-header';
+import { cn } from '@/lib/utils';
 
 const STATUS: Record<SnapshotStatus, { label: string; variant: 'success' | 'info' | 'destructive' | 'warning' }> = {
   complete: { label: 'Complete', variant: 'success' },
@@ -189,8 +191,8 @@ export function KnowledgeGraphSnapshots() {
 
   return (
     <section className="kg-snapshots mt-8 flex flex-col gap-3" aria-labelledby="kg-snapshots-title">
-      <div className="flex items-center justify-between gap-3">
-        <div>
+      <div className={cn(headerWrap.row, 'items-center gap-3')}>
+        <div className={headerWrap.text}>
           <h3 id="kg-snapshots-title" className="flex items-center gap-2 text-base font-semibold">
             <History size={16} aria-hidden="true" />
             Snapshots

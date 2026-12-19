@@ -1,0 +1,59 @@
+'use client';
+
+import { useEffect, useRef, type ReactNode } from 'react';
+import { escapeLeavesSettings } from '@/components/settings/settings-shell-header';
+import { cn } from '@/lib/utils';
+import { InShellDrawer } from './shell-panes';
+
+/**
+ * A side pane as a drawer over the content, in the tablet shell (#2101). It sits below the top
+ * bar and right of the dock, which stay usable: not a modal `Dialog`. A tap on the dimmed content
+ * closes it without acting on the page; so does Escape, unless a field, menu or dialog takes it.
+ */
+export function ShellDrawer({
+  side,
+  label,
+  onClose,
+  children,
+}: {
+  side: 'left' | 'right';
+  /** What the drawer holds, for assistive tech and its close control. */
+  label: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const close = useRef(onClose);
+  close.current = onClose;
+
+  useEffect(() => {
+    // The settings shell's test for "Escape is free": nothing open or focused takes it.
+    const onKey = (event: KeyboardEvent) => {
+      if (escapeLeavesSettings(event)) close.current();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  return (
+    <>
+      <button
+        type="button"
+        tabIndex={-1}
+        aria-label={`Close ${label}`}
+        onClick={onClose}
+        className="absolute inset-0 z-[100] cursor-default bg-black/20 animate-in fade-in duration-200 motion-reduce:animate-none"
+      />
+      <section
+        aria-label={label}
+        data-shell-drawer={side}
+        className={cn(
+          'absolute inset-y-0 z-[100] flex max-w-[calc(100%-3rem)] bg-background shadow-2xl',
+          'animate-in duration-200 motion-reduce:animate-none',
+          side === 'left' ? 'left-0 slide-in-from-left' : 'right-0 slide-in-from-right',
+        )}
+      >
+        <InShellDrawer.Provider value>{children}</InShellDrawer.Provider>
+      </section>
+    </>
+  );
+}
