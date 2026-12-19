@@ -284,7 +284,7 @@ This is the most opinionated area of the frontend. The choices below exist becau
 
 ### The design kit (`components/ui`)
 
-Every surface is built from the kit in `apps/web/src/components/ui`: buttons, badges, fields, search box, notice, empty state, loading, card, page header, toolbar, tabs, menus, tree rows, split pane, dialogs (confirm, prompt), toast. Platform Settings › Theme (`/settings/theme`) shows each one in its states; `app/settings/theme/theme-model.test.ts` fails when a kit file is not on that page.
+Every surface is built from the kit in `apps/web/src/components/ui`: buttons, the copy button, badges, fields, search box, notice, empty state, loading, card, page header, toolbar, tabs, menus, tree rows, split pane, dialogs (confirm, prompt), toast. Platform Settings › Theme (`/settings/theme`) shows each one in its states; `app/settings/theme/theme-model.test.ts` fails when a kit file is not on that page.
 
 - **Use the kit; do not rebuild it.** No feature-local toast, badge, notice, empty state, dialog shell, table chrome or search field. A variant you need goes into the kit, once, and onto the Theme page.
 - **Inside the kit: Tailwind + `cva` on the theme tokens.** Features compose kit components and lay them out (semantic CSS per the route convention below); they do not override a kit component's look.

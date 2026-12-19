@@ -19,6 +19,7 @@ export type KitEntry = {
 
 export const KIT_CATALOG: readonly KitEntry[] = [
   { module: 'button', id: 'buttons', label: 'Buttons', use: 'Every action. Primary once per view; secondary, ghost, destructive; icon buttons in toolbars. 36px in headers (md), 32px inline (sm).' },
+  { module: 'copy-button', id: 'buttons', label: 'Copy button', use: 'Copies an id, a key or a value, and a check says it is done: the "Copy id" of a page that keeps the id off screen.' },
   { module: 'badge', id: 'badges', label: 'Badges', use: 'A status, a kind, a count beside a label. Mono for identifiers.' },
   { module: 'input', id: 'fields', label: 'Inputs', use: 'Input, Select, Textarea. Always inside a Field.' },
   { module: 'checkbox', id: 'fields', label: 'Checkbox', use: 'A yes/no choice in a form or a table row; indeterminate in a select-all header.' },
