@@ -1,10 +1,16 @@
-import type { ReactNode } from 'react';
+'use client';
+
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { MoreHorizontal } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { Button, type ButtonProps } from './button';
+import { Menu, type MenuEntry } from './menu';
 
 /**
  * The bar above a pane's content: search and filters on the left, actions on the right.
  * Put the items that belong together in a `ToolbarGroup`, and a `ToolbarSeparator`
- * between groups. Use `Button size="icon"` (or `sm`) for its buttons.
+ * between groups. Use `Button size="icon"` (or `sm`) for its buttons. Controls that may not
+ * fit a narrow pane go in a `ToolbarItems`, which folds them into a ⋯ menu.
  */
 export function Toolbar({
   children,
@@ -37,4 +43,156 @@ export function ToolbarGroup({ children, className }: { children: ReactNode; cla
 
 export function ToolbarSeparator() {
   return <span role="separator" aria-orientation="vertical" className="mx-1 h-5 w-px shrink-0 bg-border" />;
+}
+
+/** One control of a `ToolbarItems` row. */
+export interface ToolbarItem {
+  id: string;
+  /** The control in the row. */
+  node: ReactNode;
+  /** Its rows in the ⋯ menu once it is folded. Left out, it never folds (the primary action). */
+  menu?: MenuEntry[];
+  /** Pushes it, and the items after it, to the row's end. */
+  end?: boolean;
+}
+
+/** The ⋯ button's width before it was ever drawn: an icon button. */
+const MORE_WIDTH = 32;
+
+/**
+ * Which items fold: none when the row fits `room`; otherwise the foldable ones, from the
+ * last, until what is left and the ⋯ button fit. Items that cannot fold stay, fit or not.
+ */
+export function foldItems(widths: number[], foldable: boolean[], room: number, gap: number, moreWidth: number): boolean[] {
+  const folded = widths.map(() => false);
+  if (widths.length === 0) return folded;
+  // Half a pixel of slack: layout widths are fractional.
+  const fits = (width: number) => width <= room + 0.5;
+  let total = widths.reduce((sum, width) => sum + width, 0) + gap * (widths.length - 1);
+  if (fits(total)) return folded;
+  total += gap + moreWidth;
+  for (let index = widths.length - 1; index >= 0 && !fits(total); index -= 1) {
+    if (!foldable[index]) continue;
+    folded[index] = true;
+    total -= widths[index] + gap;
+  }
+  return folded;
+}
+
+/**
+ * A row of controls that folds, from the last, into a ⋯ menu (the kit's `Menu`) what does
+ * not fit its width; the menu shows each folded item's `menu` rows. Give the row the room it
+ * may take (`flex-1 min-w-0` in a bar): sized by its own content, it never folds.
+ * `collapseOnPhone` folds every foldable item on a phone, whatever the room: by CSS, so the
+ * server's render is already right (a phone's page header keeps its primary action and ⋯).
+ */
+export function ToolbarItems({
+  items,
+  collapseOnPhone = false,
+  label = 'More',
+  moreVariant = 'ghost',
+  moreClassName,
+  className,
+  testId,
+}: {
+  items: ToolbarItem[];
+  collapseOnPhone?: boolean;
+  /** The ⋯ button's accessible name and tooltip. */
+  label?: string;
+  moreVariant?: ButtonProps['variant'];
+  moreClassName?: string;
+  className?: string;
+  /** Names the row; the ⋯ button is `${testId}-more`. */
+  testId?: string;
+}) {
+  const rootRef = useRef<HTMLDivElement>(null);
+  // Last drawn width of each item and of the ⋯ button: a folded item has none to read.
+  const widths = useRef(new Map<string, number>());
+  const moreWidth = useRef(MORE_WIDTH);
+  const [fitFolded, setFitFolded] = useState<ReadonlySet<string>>(() => new Set());
+  const itemsKey = items.map((item) => `${item.id}:${item.menu ? 1 : 0}`).join('|');
+
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    const measure = () => {
+      const ids: string[] = [];
+      for (const element of root.querySelectorAll<HTMLElement>(':scope > [data-toolbar-item]')) {
+        const id = element.dataset.toolbarItem ?? '';
+        ids.push(id);
+        if (element.dataset.folded === undefined) widths.current.set(id, element.getBoundingClientRect().width);
+      }
+      const more = root.querySelector<HTMLElement>(':scope > [data-toolbar-more]');
+      const drawn = more?.getBoundingClientRect().width;
+      if (drawn) moreWidth.current = drawn;
+      const foldable = new Set(items.filter((item) => item.menu).map((item) => item.id));
+      const folded = foldItems(
+        ids.map((id) => widths.current.get(id) ?? 0),
+        ids.map((id) => foldable.has(id)),
+        root.clientWidth,
+        parseFloat(getComputedStyle(root).columnGap) || 0,
+        moreWidth.current,
+      );
+      const next = new Set(ids.filter((_, index) => folded[index]));
+      setFitFolded((current) =>
+        current.size === next.size && [...next].every((id) => current.has(id)) ? current : next,
+      );
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    // The row's room, and each item's own width (a search box that widens on focus).
+    const observer = new ResizeObserver(measure);
+    observer.observe(root);
+    root.querySelectorAll(':scope > [data-toolbar-item]').forEach((element) => observer.observe(element));
+    return () => observer.disconnect();
+    // `items` is read through `itemsKey`: a new array of the same items measures nothing new.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [itemsKey]);
+
+  const isFolded = (item: ToolbarItem) => !!item.menu && fitFolded.has(item.id);
+  const phoneFolds = collapseOnPhone && items.some((item) => item.menu);
+  // On a phone the menu also holds what the CSS folds there; elsewhere it is never opened.
+  const menu = items.filter((item) => isFolded(item) || (phoneFolds && item.menu)).flatMap((item) => item.menu ?? []);
+  const firstEnd = items.findIndex((item) => item.end && !isFolded(item));
+
+  return (
+    <div ref={rootRef} className={cn('flex min-w-0 items-center gap-2', className)} data-testid={testId}>
+      {items.map((item, index) => (
+        <div
+          key={item.id}
+          data-toolbar-item={item.id}
+          data-folded={isFolded(item) ? '' : undefined}
+          // A class, not `hidden`: the attribute loses to `flex` in the cascade.
+          className={cn(
+            isFolded(item) ? 'hidden' : 'flex shrink-0 items-center',
+            phoneFolds && item.menu && 'phone:hidden',
+            index === firstEnd && 'ml-auto',
+          )}
+        >
+          {item.node}
+        </div>
+      ))}
+      {menu.length > 0 ? (
+        <div
+          data-toolbar-more=""
+          className={cn(
+            items.some(isFolded) ? 'flex' : 'hidden phone:flex',
+            'shrink-0 items-center',
+            firstEnd < 0 && items.some((item) => item.end) && 'ml-auto',
+          )}
+        >
+          <Menu
+            align="end"
+            items={menu}
+            testId={testId ? `${testId}-more` : undefined}
+            trigger={
+              <Button variant={moreVariant} size="icon" aria-label={label} title={label} className={moreClassName}>
+                <MoreHorizontal size={16} />
+              </Button>
+            }
+          />
+        </div>
+      ) : null}
+    </div>
+  );
 }
