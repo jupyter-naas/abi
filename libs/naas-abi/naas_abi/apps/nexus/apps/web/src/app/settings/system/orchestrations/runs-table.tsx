@@ -19,6 +19,7 @@ import {
   type SettingsTable,
 } from '@/components/settings/users-table/settings-table';
 import { TablePager } from '@/components/settings/users-table/table-pager';
+import { useTableScrollFade } from '@/components/database-view/table-scroll';
 import '@/app/organizations/[orgId]/settings/users/users.css';
 import { absoluteTime } from '../data/data-model';
 import { formatMs, moduleLabel, runDuration, startDelay, statusLabel, triggerLabel } from './jobs-model';
@@ -128,6 +129,7 @@ export function RunsTable({
     if (runs !== null) onCount?.(shown, total);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a callback the page remakes each render
   }, [shown, total, runs === null]);
+  const scroll = useTableScrollFade(Boolean(runs?.length));
   const byKey = new Map(jobs.map((j) => [j.key, j]));
   if (runs === null) return <Loading />;
   if (!runs.length) {
@@ -149,8 +151,8 @@ export function RunsTable({
         searchPlaceholder="Search runs..."
         meta={<SettingsTableClear table={table} />}
       />
-      <div className="org-settings-users-table-wrap">
-        <table className="org-settings-users-table jobs-table runs-table" aria-label="Runs">
+      <div ref={scroll.ref} className="org-settings-users-table-wrap table-scroll-fade table-scroll-fade-end" {...scroll.fadeProps}>
+        <table className={`org-settings-users-table jobs-table runs-table${showJob ? ' runs-table-by-job' : ''}`} aria-label="Runs">
           <SettingsTableHead table={table} />
           <tbody>
             {table.shown.length === 0 && <SettingsTableNoMatch colSpan={columns.length} noun="runs" />}

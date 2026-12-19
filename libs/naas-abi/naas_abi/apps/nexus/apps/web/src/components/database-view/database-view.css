@@ -5,3 +5,92 @@
   color: var(--workspace-accent, var(--color-primary));
   background-color: color-mix(in srgb, var(--workspace-accent, var(--color-primary)) 10%, transparent);
 }
+
+/* A wide table's scroller fades the side that hides more columns (`useTableScrollFade`, the
+ * same edges as a wide chat table): the database kit's table and the Orchestrations tables. */
+.table-scroll-fade[data-fade-end] {
+  mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent);
+}
+
+.table-scroll-fade[data-fade-start] {
+  mask-image: linear-gradient(to left, #000 calc(100% - 2rem), transparent);
+}
+
+.table-scroll-fade[data-fade-start][data-fade-end] {
+  mask-image: linear-gradient(to right, transparent, #000 2rem, #000 calc(100% - 2rem), transparent);
+}
+
+/* A phone: a table whose first column stays put while the rest scrolls under it (the
+ * Orchestrations tables, `table-scroll-fade-end`) hides nothing at its start; only its end fades. */
+@media (max-width: 767px) {
+  .table-scroll-fade.table-scroll-fade-end[data-fade-start] {
+    mask-image: none;
+  }
+
+  .table-scroll-fade.table-scroll-fade-end[data-fade-end] {
+    mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent);
+  }
+}
+
+/* A phone reads the Table view as cards: the title on its own line, the row's values under it
+ * on one muted line (a value the row lacks left out), the whole row a tap target. Sorting and
+ * filtering stay in the view bar; the column heads and the trailing hint go. */
+@media (max-width: 767px) {
+  .database-view-table {
+    overflow: visible;
+  }
+
+  .database-view-table table,
+  .database-view-table tbody {
+    display: block;
+    min-width: 0;
+  }
+
+  .database-view-table thead,
+  .database-view-table colgroup,
+  .database-view-table .database-view-trailing,
+  .database-view-table td[data-empty] {
+    display: none;
+  }
+
+  /* A filtered-out table keeps no empty frame. */
+  .database-view-table:has(tbody:empty) {
+    display: none;
+  }
+
+  .database-view-table tbody tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 6px;
+    padding: 10px 12px;
+  }
+
+  .database-view-table tbody td {
+    display: block;
+    min-width: 0;
+    padding: 0;
+  }
+
+  .database-view-table td.database-view-title {
+    flex-basis: 100%;
+    /* The title column's width (`titleWidth`) is the table's, not a card's. */
+    max-width: none !important;
+  }
+
+  .database-view-table td[data-value] {
+    max-width: 100%;
+    font-size: var(--font-size-xs);
+    color: hsl(var(--muted-foreground));
+  }
+
+  .database-view-table td[data-value]:not([data-empty]) ~ td[data-value]:not([data-empty])::before {
+    content: '·';
+    margin-right: 6px;
+  }
+
+  .database-view-table td[data-value]:not([data-empty]) ~ td[data-value]:not([data-empty]) {
+    display: flex;
+    align-items: baseline;
+  }
+}

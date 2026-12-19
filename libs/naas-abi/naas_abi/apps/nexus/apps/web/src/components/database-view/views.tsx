@@ -13,6 +13,7 @@ import '@/app/organizations/[orgId]/settings/users/users.css';
 import './database-view.css';
 import { CalendarView } from './calendar';
 import { isRecordDrag, readDraggedRecordId, startRowDrag } from './drag';
+import { useTableScrollFade } from './table-scroll';
 
 export type ViewLayout = 'gallery' | 'table' | 'list' | 'board' | 'calendar';
 
@@ -246,8 +247,11 @@ function TableRows<R, K extends string, T extends ViewLayout>({
   records, view, schema, getId, onOpen, renderValue, renderLeading, renderTableTrailing, draggableRows,
   onViewChange, facetRecords, titleWidth,
 }: RowsProps<R, K, T>) {
+  const { ref, fadeProps } = useTableScrollFade();
+  // A phone reads the rows as cards (database-view.css): the title on its line, the values
+  // under it. Wider, the table scrolls sideways when it does not fit, its hidden side faded.
   return (
-    <div className="database-view-table overflow-x-auto border border-border/50">
+    <div ref={ref} className="database-view-table table-scroll-fade overflow-x-auto border border-border/50" {...fadeProps}>
       <table className="w-full min-w-[640px] border-collapse text-sm">
         {titleWidth ? (
           <colgroup>
@@ -281,21 +285,25 @@ function TableRows<R, K extends string, T extends ViewLayout>({
               onKeyDown={(e) => e.key === 'Enter' && onOpen(record)}
               className="cursor-pointer border-b border-border/30 transition-colors last:border-0 hover:bg-muted/40 focus:bg-muted/40 focus:outline-none"
             >
-              <td className="px-3 py-2" style={titleWidth ? { maxWidth: 0 } : undefined}>
+              <td className="database-view-title px-3 py-2" style={titleWidth ? { maxWidth: 0 } : undefined}>
                 <div className="flex min-w-0 items-center gap-2" title={titleWidth ? schema.propertyText(record, schema.titleKey) : undefined}>
                   {renderLeading?.(record)}
                   <span className="truncate font-medium">{schema.propertyText(record, schema.titleKey)}</span>
                 </div>
               </td>
-              {view.visible.map((key) => (
-                <td key={key} className="max-w-[22rem] px-3 py-2">
-                  <div className="truncate" title={schema.propertyText(record, key)}>
-                    {renderValue(record, key)}
-                  </div>
-                </td>
-              ))}
+              {view.visible.map((key) => {
+                const text = schema.propertyText(record, key);
+                return (
+                  // `data-empty`: a card leaves out a value the row does not have.
+                  <td key={key} className="max-w-[22rem] px-3 py-2" data-value="" data-empty={text ? undefined : ''}>
+                    <div className="truncate" title={text}>
+                      {renderValue(record, key)}
+                    </div>
+                  </td>
+                );
+              })}
               {renderTableTrailing && (
-                <td className="px-3 py-2 text-right">{renderTableTrailing(record)}</td>
+                <td className="database-view-trailing px-3 py-2 text-right">{renderTableTrailing(record)}</td>
               )}
             </tr>
           ))}
