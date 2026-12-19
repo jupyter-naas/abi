@@ -122,7 +122,7 @@ function FilesExplorerRowMenu({
     <div className="chat-list-row-wrap" data-testid="files-explorer-row-menu">
       <div
         ref={triggerRef}
-        className="chat-list-row-menu-trigger"
+        className="chat-list-row-menu-trigger touch-target"
         onClick={(event) => {
           event.preventDefault();
           event.stopPropagation();
