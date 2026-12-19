@@ -47,9 +47,9 @@ afterEach(async () => {
 });
 
 describe('the phone bottom nav', () => {
-  it('shows Chat, Files, Apps and More, in that order: Code is desktop-only', async () => {
+  it('shows Chat, Apps, Files and More, in that order: Code is desktop-only', async () => {
     await show();
-    expect(tabs()).toEqual(['Chat', 'Files', 'Apps', 'More']);
+    expect(tabs()).toEqual(['Chat', 'Apps', 'Files', 'More']);
   });
 
   it('opens each feature on its default page when nothing is remembered', async () => {
