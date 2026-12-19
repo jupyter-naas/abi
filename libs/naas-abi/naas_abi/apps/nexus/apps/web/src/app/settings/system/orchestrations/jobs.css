@@ -1485,6 +1485,11 @@ button.jobs-strip-cell:hover {
     width: 10rem;
   }
 
+  /* The open run's row keeps its tint under the name too. */
+  .runs-table-by-job .runs-table-selected td:first-child {
+    background-color: var(--data-selected);
+  }
+
   /* The frame bar on two lines: which runs, then the window and its arrows. The switches share
      their line, so nothing drops onto a line of its own. */
   .orch-frame-bar > [role='tablist'],
