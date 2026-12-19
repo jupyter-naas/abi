@@ -5,9 +5,12 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft, HelpCircle, LogOut, Settings } from 'lucide-react';
 import { getWorkspacePath } from '@/components/shell/sidebar/utils';
+import { DesktopOnlyGate } from '@/components/shell/desktop-only-gate';
 import { useAuthStore } from '@/stores/auth';
 import { useWorkspaceStore } from '@/stores/workspace';
 import type { SettingsTab } from './settings-levels';
+import { getWorkspaceHomePath } from '@/lib/feature-access';
+import { SettingsLayoutRoot, useWorkspaceReturnPath, type SettingsBrand } from './settings-shell';
 
 // Open layers that take Esc for themselves: dialogs, menus, listboxes, popovers.
 const OPEN_LAYER =
@@ -119,5 +122,24 @@ export function SettingsShellHeader({
         </nav>
       )}
     </>
+  );
+}
+
+/**
+ * A settings level a phone does not open (D3 of #2094: Account alone): the header, to go back
+ * to the workspace, then the desktop-only gate naming the level ("Workspace settings"). A
+ * layout returns it before mounting its own reads.
+ */
+export function SettingsDesktopOnly({ label, brand }: { label: string; brand?: SettingsBrand | null }) {
+  const router = useRouter();
+  const workspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
+  const workspaceHref = useWorkspaceReturnPath(workspaceId ? getWorkspaceHomePath(workspaceId) : '/', workspaceId);
+  return (
+    <SettingsLayoutRoot brand={brand}>
+      <div className="org-settings-layout-left">
+        <SettingsShellHeader onBack={() => router.push(workspaceHref)} backAriaLabel="Back to workspace" />
+        <DesktopOnlyGate feature={{ label, icon: Settings }} />
+      </div>
+    </SettingsLayoutRoot>
   );
 }

@@ -12,8 +12,8 @@ import {
 } from '@/components/shell/settings-nav';
 import { SettingsNoAccess } from '@/components/settings/settings-no-access';
 import { SettingsLevelsNav } from '@/components/settings/settings-levels-nav';
-import { SettingsLayoutRoot, useWorkspaceReturnPath } from '@/components/settings/settings-shell';
-import { SettingsShellHeader } from '@/components/settings/settings-shell-header';
+import { SettingsLayoutRoot, useWorkspaceReturnPath, type SettingsBrand } from '@/components/settings/settings-shell';
+import { SettingsDesktopOnly, SettingsShellHeader } from '@/components/settings/settings-shell-header';
 import { useIsMobile } from '@/hooks/use-is-mobile';
 import { useRememberSettingsPath } from '@/hooks/use-remember-settings-scope';
 import { useSettingsTabs } from '@/hooks/use-settings-levels';
@@ -29,22 +29,35 @@ const SERVICE_PAGE_PATTERN = /\/settings\/services\/[^/]+$/;
 
 const INDEX_PATTERN = /^\/workspace\/[^/]+\/settings\/?$/;
 
-export default function SettingsLayout({
+export default function SettingsLayout({ children }: { children: React.ReactNode }) {
+  const workspaceId = useParams()?.workspaceId as string | undefined;
+  const theme = useWorkspaceStore((state) => state.workspaces.find((w) => w.id === workspaceId)?.theme);
+  const brand = { primary: theme?.primaryColor ?? null, accent: theme?.accentColor ?? null };
+  // A phone opens Account alone (#2100, D3): none of the settings' reads start.
+  const isMobile = useIsMobile();
+  if (isMobile) return <SettingsDesktopOnly label="Workspace settings" brand={brand} />;
+  return (
+    <WorkspaceSettingsLayout workspaceId={workspaceId} brand={brand}>
+      {children}
+    </WorkspaceSettingsLayout>
+  );
+}
+
+function WorkspaceSettingsLayout({
+  workspaceId,
+  brand,
   children,
 }: {
+  workspaceId: string | undefined;
+  brand: SettingsBrand;
   children: React.ReactNode;
 }) {
   const pathname = usePathname() ?? '';
   const router = useRouter();
-  const isMobile = useIsMobile();
-  const workspaceId = useParams()?.workspaceId as string | undefined;
-  const theme = useWorkspaceStore((state) => state.workspaces.find((w) => w.id === workspaceId)?.theme);
   const fetchWorkspaces = useWorkspaceStore((state) => state.fetchWorkspaces);
   const isFullPage = SERVICE_PAGE_PATTERN.test(pathname);
   const isIndex = INDEX_PATTERN.test(pathname);
-  const showMobileList = isMobile && isIndex;
-  const showMobileDetail = isMobile && !isIndex;
-  const { tabs, level, pagesReady } = useSettingsTabs({ mobile: isMobile });
+  const { tabs, level, pagesReady } = useSettingsTabs();
   const item = settingsItemFor(pathname);
   // General carries the workspace's features. Analytics and Access do not wait for it,
   // and they do not start that read.
@@ -91,50 +104,32 @@ export default function SettingsLayout({
     workspaceId ? getWorkspaceHomePath(workspaceId) : '/',
     workspaceId
   );
-  const handleBack = () => {
-    if (showMobileDetail && workspaceId) {
-      router.push(`/workspace/${workspaceId}/settings`);
-      return;
-    }
-    router.push(workspaceHref);
-  };
+  const handleBack = () => router.push(workspaceHref);
 
   return (
-    <SettingsLayoutRoot brand={{ primary: theme?.primaryColor ?? null, accent: theme?.accentColor ?? null }}>
+    <SettingsLayoutRoot brand={brand}>
       <div className="org-settings-layout-left">
         <SettingsShellHeader
-          detailTitle={showMobileDetail ? (item?.label ?? null) : null}
-          tabs={showMobileDetail ? undefined : tabs}
-          tabsPending={!showMobileDetail && !pagesReady}
+          tabs={tabs}
+          tabsPending={!pagesReady}
           onBack={handleBack}
-          backAriaLabel={showMobileDetail ? 'Back to settings' : 'Back to workspace'}
+          backAriaLabel="Back to workspace"
         />
 
-        <div
-          data-org-settings-body=""
-          className={
-            showMobileList
-              ? 'org-settings-layout-body org-settings-layout-body-mobile-list'
-              : showMobileDetail
-                ? 'org-settings-layout-body org-settings-layout-body-mobile-detail'
-                : 'org-settings-layout-body'
-          }
-        >
-          {!showMobileDetail && <SettingsLevelsNav level={level} mobileList={showMobileList} />}
+        <div data-org-settings-body="" className="org-settings-layout-body">
+          <SettingsLevelsNav level={level} />
 
-          {!showMobileList && (
-            <SettingsReloadProvider onReload={reload}>
-              <div className={isFullPage ? 'org-settings-layout-main settings-main-full' : 'org-settings-layout-main'}>
-                <div
-                  className={
-                    isFullPage ? 'org-settings-layout-content settings-content-full' : 'org-settings-layout-content'
-                  }
-                >
-                  {page}
-                </div>
+          <SettingsReloadProvider onReload={reload}>
+            <div className={isFullPage ? 'org-settings-layout-main settings-main-full' : 'org-settings-layout-main'}>
+              <div
+                className={
+                  isFullPage ? 'org-settings-layout-content settings-content-full' : 'org-settings-layout-content'
+                }
+              >
+                {page}
               </div>
-            </SettingsReloadProvider>
-          )}
+            </div>
+          </SettingsReloadProvider>
         </div>
       </div>
     </SettingsLayoutRoot>

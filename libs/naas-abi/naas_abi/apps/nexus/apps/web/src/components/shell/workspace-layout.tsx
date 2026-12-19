@@ -14,6 +14,7 @@ import { MobileBottomNav } from './mobile/mobile-bottom-nav';
 import { MobileMoreSheet } from './mobile/mobile-more-sheet';
 import { MobileTopBar } from './mobile/mobile-top-bar';
 import { PHONE_BOTTOM_INSET, PHONE_SIDE_INSETS } from './mobile/safe-area';
+import { navFeature } from './nav-registry';
 import { ChatExportButton } from '@/components/chat/chat-export-button';
 import {
   isMobileChatThreadOpen,
@@ -22,12 +23,13 @@ import {
 } from '@/app/workspace/[workspaceId]/chat/lib/chat-route';
 import { parseFilesRoute } from '@/app/workspace/[workspaceId]/files/lib/files-route';
 import { parseMapsRoute } from '@/app/workspace/[workspaceId]/maps/lib/maps-route';
-import { parseDatasetsRoute } from '@/app/workspace/[workspaceId]/datasets/lib/datasets-route';
+import { parseOfficeRoute } from '@/lib/office-route';
+import { parseOrchestrationsRoute } from '@/lib/orchestrations-route';
 import { useIsMobile } from '@/hooks/use-is-mobile';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { PresenceIndicator } from '@/components/presence-indicator';
 import { getWorkspacePath } from './sidebar/utils';
-import { pathNeedsAgentCatalog } from '@/lib/feature-access';
+import { isWorkspacePathAllowed, pathNeedsAgentCatalog } from '@/lib/feature-access';
 import { rememberWorkspacePath } from '@/lib/workspace-return-path';
 import { rememberFeatureRoute } from '@/lib/feature-return-path';
 import { isWorkspaceSettingsPath } from '@/lib/settings-scope-path';
@@ -56,10 +58,16 @@ const FilesSection = dynamic(() => import('./sidebar/files-section').then((m) =>
 const MapsSection = dynamic(() => import('./sidebar/maps-section').then((m) => m.MapsSection), {
   ssr: false,
 });
-const DatasetsSection = dynamic(
-  () => import('./sidebar/datasets-section').then((m) => m.DatasetsSection),
-  { ssr: false },
-);
+const DocumentsSection = dynamic(() => import('./sidebar/documents-section').then((m) => m.DocumentsSection), {
+  ssr: false,
+});
+const SlidesSection = dynamic(() => import('./sidebar/slides-section').then((m) => m.SlidesSection), {
+  ssr: false,
+});
+const SheetsSection = dynamic(() => import('./sidebar/sheets-section').then((m) => m.SheetsSection), {
+  ssr: false,
+});
+const OFFICE_LIST_SECTIONS = { documents: DocumentsSection, slides: SlidesSection, sheets: SheetsSection };
 
 interface WorkspaceLayoutProps {
   children: React.ReactNode;
@@ -279,7 +287,8 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
   }, [pathname, searchKey]);
   const mapsRoute = parseMapsRoute(pathname, searchParams);
   const { isMapsRoute, isMapView: isMapsDataset } = mapsRoute;
-  const { isDatasetsRoute, isTable: isDatasetsTable } = parseDatasetsRoute(pathname);
+  const officeRoute = parseOfficeRoute(pathname);
+  const orchestrationsRoute = parseOrchestrationsRoute(pathname, searchKey);
   const showMobileChatThread = isMobile && isMobileChatThreadOpen(chatRoute, mobilePendingChatSlug);
   const showMobileChatList = isMobile && isChatRoute && !showMobileChatThread;
   const mobileThreadConversationId = resolveMobileThreadConversationId(
@@ -287,30 +296,39 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
     mobilePendingChatSlug,
   );
   const showMobileFilesList = isMobile && isFilesRoute && !isFilesBrowse;
-  const showMobileFilesDetail = isMobile && isFilesRoute && isFilesBrowse;
   const showMobileMapsList = isMobile && isMapsRoute && !isMapsDataset;
-  const showMobileMapsDetail = isMobile && isMapsRoute && isMapsDataset;
-  const showMobileDatasetsList = isMobile && isDatasetsRoute && !isDatasetsTable;
-  const showMobileDatasetsDetail = isMobile && isDatasetsRoute && isDatasetsTable;
-  const showMobileDetail = showMobileChatThread || showMobileFilesDetail || showMobileMapsDetail || showMobileDatasetsDetail;
+  // Documents, Slides and Sheets list their items, then open one (#2100). A kind the
+  // workspace turns off goes to the page, which sends it to "Feature not available".
+  const officeAllowed =
+    !currentWorkspace ||
+    isWorkspacePathAllowed({
+      pathname: pathname ?? '',
+      role: currentWorkspace.currentUserRole,
+      workspaceFlags: currentWorkspace.featureFlags,
+    });
+  const mobileOffice = isMobile && officeRoute.kind && officeAllowed ? navFeature(officeRoute.kind) : undefined;
+  const MobileOfficeSection =
+    officeRoute.kind && mobileOffice && !officeRoute.isDetail ? OFFICE_LIST_SECTIONS[officeRoute.kind] : null;
+  // Where a detail view's back button goes (a chat thread's is the top bar's own), and what
+  // it says. Orchestrations lists on its page (overview, runs, jobs); a job or a run is the detail.
+  const mobileDetailBack: { href: string; label: string } | null = !isMobile
+    ? null
+    : isFilesRoute && isFilesBrowse
+      ? { href: getWorkspacePath(currentWorkspaceId, '/files'), label: 'Back to files' }
+      : isMapsRoute && isMapsDataset
+        ? { href: getWorkspacePath(currentWorkspaceId, '/maps'), label: 'Back to maps' }
+        : mobileOffice && officeRoute.isDetail
+          ? { href: getWorkspacePath(currentWorkspaceId, mobileOffice.href), label: `Back to ${mobileOffice.label.toLowerCase()}` }
+          : orchestrationsRoute.backHref
+            ? { href: orchestrationsRoute.backHref, label: 'Back to orchestrations' }
+            : null;
+  const showMobileDetail = showMobileChatThread || mobileDetailBack !== null;
 
   useEffect(() => {
     if (mobilePendingChatSlug && isThread) {
       setMobilePendingChatSlug(null);
     }
   }, [mobilePendingChatSlug, isThread, setMobilePendingChatSlug]);
-
-  const handleFilesListBack = () => {
-    router.replace(getWorkspacePath(currentWorkspaceId, '/files'));
-  };
-
-  const handleMapsListBack = () => {
-    router.replace(getWorkspacePath(currentWorkspaceId, '/maps'));
-  };
-
-  const handleDatasetsListBack = () => {
-    router.replace(getWorkspacePath(currentWorkspaceId, '/datasets'));
-  };
 
   // Detail views are immersive: dismiss More if it was open.
   useEffect(() => {
@@ -343,30 +361,16 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
             showMobileChatList ? 'Chat'
               : showMobileFilesList ? 'Files'
                 : showMobileMapsList ? 'Maps'
-                  : showMobileDatasetsList ? 'Datasets'
-                    : undefined
+                  : MobileOfficeSection ? mobileOffice?.label
+                    // The page registers no title: its runs and jobs are named in it.
+                    : orchestrationsRoute.isOrchestrationsRoute ? 'Orchestrations'
+                      : undefined
           }
           // The page passes its actions to the desktop Header, but mobile chrome
           // is shell-owned, so the route decides what the bar carries.
           actions={showMobileChatThread ? <ChatExportButton /> : undefined}
-          onDetailBack={
-            showMobileFilesDetail
-              ? handleFilesListBack
-              : showMobileMapsDetail
-                ? handleMapsListBack
-                : showMobileDatasetsDetail
-                  ? handleDatasetsListBack
-                  : undefined
-          }
-          detailBackLabel={
-            showMobileFilesDetail
-              ? 'Back to files'
-              : showMobileMapsDetail
-                ? 'Back to maps'
-                : showMobileDatasetsDetail
-                  ? 'Back to datasets'
-                  : undefined
-          }
+          onDetailBack={mobileDetailBack ? () => router.replace(mobileDetailBack.href) : undefined}
+          detailBackLabel={mobileDetailBack?.label}
         />
         {/* A detail view has no bottom bar: the shell clears the home indicator for it. */}
         <main
@@ -388,9 +392,9 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
               <nav className="min-h-0 flex-1 overflow-y-auto p-2">
                 <MapsSection collapsed={false} detailOnly />
               </nav>
-            ) : showMobileDatasetsList ? (
+            ) : MobileOfficeSection ? (
               <nav className="min-h-0 flex-1 overflow-y-auto p-2">
-                <DatasetsSection collapsed={false} detailOnly />
+                <MobileOfficeSection collapsed={false} detailOnly phoneList />
               </nav>
             ) : showMobileChatThread ? (
               // Flex column so ChatInterface flex-1/h-full fills the shell and the
