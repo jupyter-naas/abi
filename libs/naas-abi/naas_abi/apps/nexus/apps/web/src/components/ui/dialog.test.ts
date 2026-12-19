@@ -88,9 +88,45 @@ describe('Dialog', () => {
 
     mounted = await mount(() => createElement(Dialog, { title: 'Editor', size: 'full', onClose: () => undefined }), {});
     const full = document.querySelector('[role="dialog"]') as HTMLElement;
-    expect(full.className).toContain('max-md:h-[100dvh]');
+    expect(full.className).toContain('phone:h-[100dvh]');
     expect(full.className).not.toContain('max-md:max-h-[90dvh]');
     expect(full.className).not.toContain('100vh');
+  });
+
+  it('full takes the whole screen of a phone held either way up', async () => {
+    mounted = await mount(() => createElement(Dialog, { title: 'Editor', size: 'full', onClose: () => undefined }), {});
+    const full = document.querySelector('[role="dialog"]') as HTMLElement;
+    // `phone:` is MEDIA.mobile: below 768 px, or a short touch screen (a phone sideways).
+    expect(full.className).toContain('phone:h-[100dvh]');
+    expect(full.className).toContain('phone:max-w-none');
+    expect(full.parentElement?.className).toContain('phone:p-0');
+  });
+
+  it('bare: the content is the whole panel, and still traps focus and closes on Escape', async () => {
+    const onClose = vi.fn();
+    mounted = await mount(
+      () =>
+        createElement(
+          Dialog,
+          { title: 'PDF preview', size: 'full', bare: true, onClose },
+          createElement('a', { href: '#open' }, 'Open in new tab'),
+          createElement('button', { type: 'button', onClick: onClose }, 'Close'),
+        ),
+      {}
+    );
+    const panel = document.querySelector('[role="dialog"]') as HTMLElement;
+    expect(panel.getAttribute('aria-label')).toBe('PDF preview');
+    expect(panel.querySelector('header, footer, [data-dialog-body], [data-action="close"]')).toBeNull();
+    expect(panel.textContent).toBe('Open in new tabClose');
+
+    const [link, button] = Array.from(panel.querySelectorAll<HTMLElement>('a, button'));
+    button.focus();
+    await act(async () => void press('Tab'));
+    expect(document.activeElement).toBe(link);
+    await act(async () => void press('Tab', { shiftKey: true }));
+    expect(document.activeElement).toBe(button);
+    await act(async () => void press('Escape'));
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it('brings focus back inside when something outside took it', async () => {
