@@ -121,6 +121,21 @@
 
 <!-- version list -->
 
+## v8.13.0 (2026-12-19)
+
+### Bug Fixes
+
+- **nexus**: The Runs column title sits on the timeline's days line, above its rule
+  ([#2108](https://github.com/jupyter-naas/abi/pull/2108),
+  [`b9c16f0`](https://github.com/jupyter-naas/abi/commit/b9c16f044e83f23203205aadfd892db3319054db))
+
+### Features
+
+- **jobs**: A schedule that keeps failing pauses itself, and a probe resumes it
+  ([#2110](https://github.com/jupyter-naas/abi/pull/2110),
+  [`4b8f973`](https://github.com/jupyter-naas/abi/commit/4b8f973f582f86fb5fa1e5d09dfbc103b6df289a))
+
+
 ## v8.12.0 (2026-12-19)
 
 ### Bug Fixes
