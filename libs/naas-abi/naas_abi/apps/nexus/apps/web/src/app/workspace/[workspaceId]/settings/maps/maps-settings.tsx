@@ -22,7 +22,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { useConfirm } from '@/components/ui/dialogs';
 import { InstanceHeader } from '@/components/access/instance-header';
 import { InstanceBack } from '@/components/settings/instance-form';
-import { SettingsPageHeader, SettingsTableToolbar } from '@/components/settings/settings-ui';
+import { SettingsPageHeader, SettingsTableToolbar, settingsExportItem } from '@/components/settings/settings-ui';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Loading } from '@/components/ui/spinner';
 import { Notice } from '@/components/ui/notice';
@@ -30,7 +30,6 @@ import { Card } from '@/components/ui/card';
 import {
   SettingsTableClear, SettingsTableHead, SettingsTableNoMatch, useSettingsTable,
 } from '@/components/settings/users-table/settings-table';
-import { UsersExportMenu } from '@/components/settings/users-table/users-table-actions';
 import { downloadTableExport, type UsersExportFormat } from '@/components/settings/users-table/users-table-export';
 import { cn } from '@/lib/utils';
 import { useMapsStore } from '@/stores/maps';
@@ -414,9 +413,9 @@ function MapsSettings({ selectedFeed, selectedLayer }: { selectedFeed: string | 
         // One total: how many feeds (the Enabled column says which are shown).
         badge={`${feedEntries.length} feed${feedEntries.length === 1 ? '' : 's'}`}
         description={`${WORKSPACE_PAGE_DESCRIPTIONS['/settings/maps']}. A hidden layer is hidden for every member`}
+        secondary={[settingsExportItem({ onExport: exportFeeds, disabled: feedTable.shown.length === 0 })]}
         actions={
           <>
-            <UsersExportMenu onExport={exportFeeds} disabled={feedTable.shown.length === 0} />
             {catalogRestricted ? null : (
               <>
                 <Button variant="secondary" onClick={() => go({ feed: NEW })}>

@@ -1,12 +1,15 @@
-/* The top of an instance's page: identity at the left, actions at the right. */
+/* The top of an instance's page: identity at the left, actions at the right. When both do not
+   fit (20rem for the identity), the actions wrap under it, as the kit's PageHeader does. */
 .access-instance-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-4);
 }
 
 .access-instance-identity {
+  flex: 1 1 20rem;
   min-width: 0;
   gap: var(--space-4);
 }
@@ -40,6 +43,18 @@
   flex-shrink: 0;
   align-items: center;
   gap: var(--space-2);
+}
+
+.access-instance-actions {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+/* A phone (MEDIA.mobile): the actions take their own row, under who it is. */
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
+  .access-instance-actions {
+    flex-basis: 100%;
+  }
 }
 
 /* Its name, and beside it what it is (a badge, its text padded inside). */

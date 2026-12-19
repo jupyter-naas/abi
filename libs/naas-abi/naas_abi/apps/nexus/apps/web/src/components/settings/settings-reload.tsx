@@ -100,14 +100,19 @@ export function useSettingsReloadGeneration(): number {
 }
 
 /**
- * Reload button for settings page headers, an icon as on every Users page. Shown on the
- * cached settings pages only (Components and Members); renders nothing elsewhere or outside a
- * settings tree.
+ * The page's Reload, on the cached settings pages only (Components and Members); null
+ * elsewhere or outside a settings tree.
  */
-export function SettingsReloadButton({ className }: { className?: string }) {
+export function useSettingsReload(): Pick<SettingsReloadValue, 'reload' | 'reloading'> | null {
   const context = useContext(SettingsReloadContext);
   const pathname = usePathname();
-  if (!context || !isCachedSettingsRoute(pathname ?? '')) return null;
+  return context && isCachedSettingsRoute(pathname ?? '') ? context : null;
+}
+
+/** Reload button for settings page headers, an icon as on every Users page (`useSettingsReload`). */
+export function SettingsReloadButton({ className }: { className?: string }) {
+  const context = useSettingsReload();
+  if (!context) return null;
   return (
     <Button
       variant="secondary"

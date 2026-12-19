@@ -1,28 +1,60 @@
-import type { ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 import Link from 'next/link';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, Download, RefreshCw } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { PageHeader } from '@/components/ui/page-header';
+import type { ToolbarItem } from '@/components/ui/toolbar';
 import { SearchBox } from '@/components/ui/search-box';
-import { SettingsReloadButton } from '@/components/settings/settings-reload';
+import { SettingsReloadButton, useSettingsReload } from '@/components/settings/settings-reload';
+import { USERS_EXPORT_FORMATS, UsersExportMenu } from '@/components/settings/users-table/users-table-actions';
 
 // What only settings pages add to the kit (components/ui): Reload in the header, the table
 // toolbar and its filters, the back button. Cards, notices, empty and loading states,
 // fields and the search box are the kit's own.
 
-/** A settings page's header: the kit's PageHeader, with Reload just left of the actions. */
+/**
+ * A settings page's header: the kit's PageHeader, with Reload first of the secondary actions
+ * (in the ⋯ menu once they fold).
+ */
 export function SettingsPageHeader(props: Parameters<typeof PageHeader>[0]) {
-  return (
-    <PageHeader
-      {...props}
-      actions={
-        <>
-          <SettingsReloadButton />
-          {props.actions}
-        </>
-      }
-    />
-  );
+  const reload = useSettingsReload();
+  const reloadItem: ToolbarItem | null = reload && {
+    id: 'reload',
+    node: <SettingsReloadButton />,
+    menu: [
+      {
+        id: 'reload',
+        label: 'Reload',
+        icon: <RefreshCw size={14} />,
+        disabled: reload.reloading,
+        onSelect: () => void reload.reload(),
+      },
+    ],
+  };
+  const secondary = reloadItem ? [reloadItem, ...(props.secondary ?? [])] : props.secondary;
+  return <PageHeader {...props} secondary={secondary} />;
+}
+
+/** A header's Export (CSV or Excel) as a secondary action: an Export sub-menu once folded. */
+export function settingsExportItem(props: ComponentProps<typeof UsersExportMenu>): ToolbarItem {
+  return {
+    id: 'export',
+    node: <UsersExportMenu {...props} />,
+    menu: [
+      {
+        kind: 'submenu',
+        id: 'export',
+        label: 'Export',
+        icon: <Download size={14} />,
+        disabled: props.disabled,
+        items: USERS_EXPORT_FORMATS.map(({ format, label }) => ({
+          id: `export-${format}`,
+          label,
+          onSelect: () => props.onExport(format),
+        })),
+      },
+    ],
+  };
 }
 
 /**
