@@ -1512,6 +1512,21 @@ button.jobs-strip-cell:hover {
     padding-inline: 4px;
   }
 
+  /* A run is a phone's detail (`?run=`, lib/orchestrations-route.ts): the whole screen, any tab,
+     and the shell's back button closes it. */
+  .run-panel,
+  .run-panel-wide {
+    inset: 0;
+    width: 100%;
+    max-width: none;
+    border-left: none;
+    box-shadow: none;
+  }
+
+  .run-panel .run-panel-close {
+    display: none;
+  }
+
   /* The timeline keeps room for its runs: the names take at most a third, cut to it. */
   .orch-gantt-axis,
   .orch-gantt-row {
