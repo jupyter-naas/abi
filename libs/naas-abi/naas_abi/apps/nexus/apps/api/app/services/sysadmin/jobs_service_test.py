@@ -680,6 +680,28 @@ def test_pausing_a_schedule_is_audited_and_the_overview_says_so():
     assert audit.records[-1].action.operation == "resume"
 
 
+def test_the_overview_tells_an_automatic_pause_from_a_persons():
+    from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.in_memory_jobs import (  # noqa: E501
+        InMemoryJobPauses,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.sysadmin.jobs import JobPause
+
+    auto = JobPause(
+        by="auto", reason="RuntimeError: 402", failures=5, since="2026-12-11T09:00:00+00:00"
+    )
+    pauses = InMemoryJobPauses(pauses={("acme.jobs", "nightly"): auto})
+    service = _service(pauses=pauses, overview_ttl=0)
+
+    jobs = {j.definition.key: j for j in run(service.overview()).jobs}
+    assert jobs["acme.jobs/nightly"].paused is True
+    assert jobs["acme.jobs/nightly"].pause == auto and auto.automatic
+    assert jobs["acme.jobs/sync"].pause is None
+
+    run(service.set_paused("u1", "acme.jobs", "nightly", True))
+    jobs = {j.definition.key: j for j in run(service.overview()).jobs}
+    assert jobs["acme.jobs/nightly"].pause == JobPause(by="u1")
+
+
 def test_only_a_schedule_is_paused():
     from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.in_memory_jobs import (  # noqa: E501
         InMemoryJobPauses,
