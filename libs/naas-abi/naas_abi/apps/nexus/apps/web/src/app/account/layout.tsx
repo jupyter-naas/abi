@@ -82,7 +82,7 @@ export default function AccountLayout({
         <SettingsShellHeader
           detailTitle={showMobileDetail ? sectionLabel : null}
           tabs={showMobileDetail ? undefined : tabs}
-          tabsPending={!showMobileDetail && !pagesReady}
+          tabsPending={!isMobile && !pagesReady}
           onBack={handleBack}
           backAriaLabel={showMobileDetail ? 'Back to settings' : 'Back to workspace'}
         />

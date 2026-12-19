@@ -26,7 +26,8 @@ export function MobileMoreSheet({ open, onClose }: MobileMoreSheetProps) {
   const pathname = usePathname() ?? '';
   const currentWorkspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
   const setActivePanelSection = useWorkspaceStore((s) => s.setActivePanelSection);
-  const items = navEntries('phone-more', useFeatures());
+  const workspaceFlags = useWorkspaceStore((s) => s.getCurrentWorkspace()?.featureFlags);
+  const items = navEntries('phone-more', useFeatures(), workspaceFlags);
   const featureEntryPath = useFeatureEntryPath();
 
   useEffect(() => setMounted(true), []);

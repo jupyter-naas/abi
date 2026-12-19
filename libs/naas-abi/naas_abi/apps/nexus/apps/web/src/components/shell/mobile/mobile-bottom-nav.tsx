@@ -27,7 +27,8 @@ export function MobileBottomNav({ moreOpen, onMoreToggle }: MobileBottomNavProps
   const setActiveConversation = useWorkspaceStore((s) => s.setActiveConversation);
   const setMobilePendingChatSlug = useWorkspaceStore((s) => s.setMobilePendingChatSlug);
   const featureEntryPath = useFeatureEntryPath();
-  const tabs = navEntries('phone-tabs', useFeatures());
+  const workspaceFlags = useWorkspaceStore((s) => s.getCurrentWorkspace()?.featureFlags);
+  const tabs = navEntries('phone-tabs', useFeatures(), workspaceFlags);
 
   const handleTab = (tab: NavFeature) => {
     if (moreOpen) onMoreToggle();

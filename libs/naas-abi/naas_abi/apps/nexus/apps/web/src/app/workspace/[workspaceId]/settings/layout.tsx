@@ -13,7 +13,7 @@ import {
 import { SettingsNoAccess } from '@/components/settings/settings-no-access';
 import { SettingsLevelsNav } from '@/components/settings/settings-levels-nav';
 import { SettingsLayoutRoot, useWorkspaceReturnPath } from '@/components/settings/settings-shell';
-import { SettingsShellHeader } from '@/components/settings/settings-shell-header';
+import { SettingsDesktopOnly, SettingsShellHeader } from '@/components/settings/settings-shell-header';
 import { useIsMobile } from '@/hooks/use-is-mobile';
 import { useRememberSettingsPath } from '@/hooks/use-remember-settings-scope';
 import { useSettingsTabs } from '@/hooks/use-settings-levels';
@@ -42,8 +42,6 @@ export default function SettingsLayout({
   const fetchWorkspaces = useWorkspaceStore((state) => state.fetchWorkspaces);
   const isFullPage = SERVICE_PAGE_PATTERN.test(pathname);
   const isIndex = INDEX_PATTERN.test(pathname);
-  const showMobileList = isMobile && isIndex;
-  const showMobileDetail = isMobile && !isIndex;
   const { tabs, level, pagesReady } = useSettingsTabs({ mobile: isMobile });
   const item = settingsItemFor(pathname);
   // General carries the workspace's features. Analytics and Access do not wait for it,
@@ -76,7 +74,7 @@ export default function SettingsLayout({
   // redirects, nor a page refused, outside the set, or not decided yet.
   const resourcesDecide = !!item && (!!item.feature || !!item.kinds);
   useRememberSettingsPath(
-    item && opens === true && !outsideSet && (!resourcesDecide || resourcesStatus === 'ready') ? pathname : null
+    !isMobile && item && opens === true && !outsideSet && (!resourcesDecide || resourcesStatus === 'ready') ? pathname : null
   );
   const page =
     holdsForTabs || opens === null || (access === 'iam' && opens === false) ? null : opens === false ? (
@@ -91,50 +89,36 @@ export default function SettingsLayout({
     workspaceId ? getWorkspaceHomePath(workspaceId) : '/',
     workspaceId
   );
-  const handleBack = () => {
-    if (showMobileDetail && workspaceId) {
-      router.push(`/workspace/${workspaceId}/settings`);
-      return;
-    }
-    router.push(workspaceHref);
-  };
+  const handleBack = () => router.push(workspaceHref);
+  const brand = { primary: theme?.primaryColor ?? null, accent: theme?.accentColor ?? null };
+
+  // A phone opens Account alone (#2100, D3).
+  if (isMobile) return <SettingsDesktopOnly label="Workspace settings" brand={brand} onBack={handleBack} />;
 
   return (
-    <SettingsLayoutRoot brand={{ primary: theme?.primaryColor ?? null, accent: theme?.accentColor ?? null }}>
+    <SettingsLayoutRoot brand={brand}>
       <div className="org-settings-layout-left">
         <SettingsShellHeader
-          detailTitle={showMobileDetail ? (item?.label ?? null) : null}
-          tabs={showMobileDetail ? undefined : tabs}
-          tabsPending={!showMobileDetail && !pagesReady}
+          tabs={tabs}
+          tabsPending={!pagesReady}
           onBack={handleBack}
-          backAriaLabel={showMobileDetail ? 'Back to settings' : 'Back to workspace'}
+          backAriaLabel="Back to workspace"
         />
 
-        <div
-          data-org-settings-body=""
-          className={
-            showMobileList
-              ? 'org-settings-layout-body org-settings-layout-body-mobile-list'
-              : showMobileDetail
-                ? 'org-settings-layout-body org-settings-layout-body-mobile-detail'
-                : 'org-settings-layout-body'
-          }
-        >
-          {!showMobileDetail && <SettingsLevelsNav level={level} mobileList={showMobileList} />}
+        <div data-org-settings-body="" className="org-settings-layout-body">
+          <SettingsLevelsNav level={level} />
 
-          {!showMobileList && (
-            <SettingsReloadProvider onReload={reload}>
-              <div className={isFullPage ? 'org-settings-layout-main settings-main-full' : 'org-settings-layout-main'}>
-                <div
-                  className={
-                    isFullPage ? 'org-settings-layout-content settings-content-full' : 'org-settings-layout-content'
-                  }
-                >
-                  {page}
-                </div>
+          <SettingsReloadProvider onReload={reload}>
+            <div className={isFullPage ? 'org-settings-layout-main settings-main-full' : 'org-settings-layout-main'}>
+              <div
+                className={
+                  isFullPage ? 'org-settings-layout-content settings-content-full' : 'org-settings-layout-content'
+                }
+              >
+                {page}
               </div>
-            </SettingsReloadProvider>
-          )}
+            </div>
+          </SettingsReloadProvider>
         </div>
       </div>
     </SettingsLayoutRoot>

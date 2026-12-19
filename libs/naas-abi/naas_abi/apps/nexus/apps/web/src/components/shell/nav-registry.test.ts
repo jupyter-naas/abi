@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_NAV_ORDER } from '@/lib/sidebar-nav';
 import { mergeFeatureFlags } from '@/lib/feature-access';
-import { isNavFeaturePath, mobileLevelOf, NAV_FEATURES, navEntries, navFeature, type NavFeatureId } from './nav-registry';
+import {
+  desktopOnlyFeatureAt,
+  isNavFeaturePath,
+  mobileLevelOf,
+  NAV_FEATURES,
+  navEntries,
+  navFeature,
+  type NavFeatureId,
+} from './nav-registry';
 
 const OWNER = mergeFeatureFlags('owner', { code: true });
 const ids = (entries: { id: string }[]) => entries.map((entry) => entry.id);
@@ -67,6 +75,38 @@ describe('the navigation registry', () => {
     expect(isNavFeaturePath(graph, '/workspace/ws-1/graph/explorer', 'ws-1')).toBe(true);
     expect(isNavFeaturePath(graph, '/workspace/ws-1/graphs', 'ws-1')).toBe(false);
     expect(isNavFeaturePath(graph, '/workspace/ws-2/graph', 'ws-1')).toBe(false);
+  });
+
+  it("takes Apps off a phone when the workspace turns it off, not when the role lacks it (#2115)", () => {
+    const member = mergeFeatureFlags('member');
+    expect(member.apps).toBe(false);
+    expect(ids(navEntries('phone-tabs', member, {}))).toEqual(['chat', 'apps', 'files']);
+    const off = mergeFeatureFlags('owner', { apps: false });
+    expect(ids(navEntries('phone-tabs', off, { apps: false }))).toEqual(['chat', 'files']);
+    expect(ids(navEntries('phone-more', off, { apps: false }))).not.toContain('apps');
+    // The dock keeps it: a member opens the apps the API lets them open.
+    expect(ids(navEntries('dock', off, { apps: false }))).toContain('apps');
+  });
+
+  it('names the desktop-only feature of a page, for the gate (#2100)', () => {
+    const at = (path: string) => desktopOnlyFeatureAt(path, 'ws-1')?.label ?? null;
+    expect(at('/workspace/ws-1/code')).toBe('Code');
+    expect(at('/workspace/ws-1/code/r/acme/api/pulls/3')).toBe('Code');
+    expect(at('/workspace/ws-1/graph/explorer')).toBe('Knowledge Graph');
+    expect(at('/workspace/ws-1/graph/composer')).toBe('Knowledge Graph');
+    expect(at('/workspace/ws-1/ontology/import')).toBe('Ontology');
+    expect(at('/workspace/ws-1/datasets/sales/orders')).toBe('Datasets');
+    expect(at('/workspace/ws-1/vectors/support')).toBe('Vectors');
+    expect(at('/workspace/ws-1/verticals')).toBe('Verticals');
+    expect(desktopOnlyFeatureAt('/workspace/ws-1/code', 'ws-1')?.icon).toBe(navFeature('code')!.icon);
+  });
+
+  it('lets a phone open every other page, and leaves the settings to their layouts', () => {
+    const at = (path: string) => desktopOnlyFeatureAt(path, 'ws-1');
+    for (const path of ['/workspace/ws-1/chat', '/workspace/ws-1/documents/q3', '/workspace/ws-1/orchestrations',
+      '/workspace/ws-1/settings/general', '/workspace/ws-1/codes', '/workspace/ws-2/code']) {
+      expect(at(path), path).toBeNull();
+    }
   });
 
   it('has no entry for the workspaces directory', () => {

@@ -12,7 +12,10 @@ vi.mock('next/link', async () => {
       createElement('a', { href, ...rest }, children as never),
   };
 });
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push: (to: string) => session.pushed.push(to) }) }));
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: (to: string) => session.pushed.push(to) }),
+  usePathname: () => '/settings/general',
+}));
 vi.mock('@/stores/auth', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/stores/auth')>()),
   useAuthStore: (select: (s: unknown) => unknown) => select({ logout: session.logout }),
@@ -20,7 +23,7 @@ vi.mock('@/stores/auth', async (importOriginal) => ({
 
 import { FEATURE_KEYS, isWorkspacePathAllowed } from '@/lib/feature-access';
 import { useWorkspaceStore } from '@/stores/workspace';
-import { escapeLeavesSettings, SettingsShellHeader } from './settings-shell-header';
+import { escapeLeavesSettings, SettingsDesktopOnly, SettingsShellHeader } from './settings-shell-header';
 
 function escapeFrom(target: EventTarget): KeyboardEvent {
   const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
@@ -183,5 +186,19 @@ describe('SettingsShellHeader', () => {
     document.body.append(search);
     escapeFrom(search);
     expect(onBack).not.toHaveBeenCalled();
+  });
+});
+
+describe('SettingsDesktopOnly', () => {
+  it('keeps the header to go back to the workspace, with no tabs, and names the level in the gate (#2100)', async () => {
+    const onBack = vi.fn();
+    mounted = await mount(SettingsDesktopOnly, { label: 'Platform settings', onBack });
+    expect(mounted.host.querySelector('h1')?.textContent).toBe('Settings');
+    expect(mounted.host.querySelector('nav')).toBeNull();
+    expect(mounted.host.querySelector('[data-desktop-only-gate]')?.textContent).toContain(
+      'Open Nexus on a larger screen to use Platform settings',
+    );
+    await mounted.click(mounted.host.querySelector('button[aria-label="Back to workspace"]'));
+    expect(onBack).toHaveBeenCalledTimes(1);
   });
 });

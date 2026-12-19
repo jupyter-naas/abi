@@ -223,11 +223,7 @@ describe('the tabs of Settings', () => {
     });
   });
 
-  it('open a level\'s list on a phone', () => {
-    const tabs = settingsTabs(settingsLevels(all), '/settings', {
-      mobile: true,
-      lastVisited: () => '/workspace/ws-1/settings/agents',
-    });
-    expect(tabs.map((tab) => tab.href)).toEqual(['/settings', '/organizations/acme/settings', '/workspace/ws-1/settings', '/account']);
+  it('are none on a phone, which opens Account alone (#2100)', () => {
+    expect(settingsTabs(settingsLevels(all), '/account', { mobile: true, lastVisited: nothingVisited })).toEqual([]);
   });
 });
