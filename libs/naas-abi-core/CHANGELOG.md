@@ -24,6 +24,15 @@
 
 <!-- version list -->
 
+## v7.4.0 (2026-12-19)
+
+### Features
+
+- **jobs**: A schedule that keeps failing pauses itself, and a probe resumes it
+  ([#2110](https://github.com/jupyter-naas/abi/pull/2110),
+  [`4b8f973`](https://github.com/jupyter-naas/abi/commit/4b8f973f582f86fb5fa1e5d09dfbc103b6df289a))
+
+
 ## v7.3.1 (2026-12-18)
 
 ### Bug Fixes
