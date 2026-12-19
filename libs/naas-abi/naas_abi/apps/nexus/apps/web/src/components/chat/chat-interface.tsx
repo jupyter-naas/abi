@@ -330,7 +330,7 @@ function PdfPreviewPanel({ url, onClose, width }: { url: string; onClose: () => 
           href={url}
           target="_blank"
           rel="noopener noreferrer"
-          className="chat-touch-target flex h-7 w-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
+          className="touch-target flex h-7 w-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
           title="Open in new tab"
         >
           <ExternalLink size={14} />
@@ -338,7 +338,7 @@ function PdfPreviewPanel({ url, onClose, width }: { url: string; onClose: () => 
         <button
           type="button"
           onClick={onClose}
-          className="chat-touch-target flex h-7 w-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
+          className="touch-target flex h-7 w-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
           title="Close"
         >
           <X size={14} />
@@ -552,8 +552,9 @@ export function ChatInterface({
     const el = textareaRef.current;
     if (!el) return;
 
-    // Match Tailwind `max-h-36` (9rem). Keep in sync with textarea class.
-    const maxHeightPx = 144;
+    // The textarea's own max height: `max-h-36` (9rem), less on a phone held sideways
+    // (chat-agent-selector.css).
+    const maxHeightPx = parseFloat(getComputedStyle(el).maxHeight) || 144;
     el.style.height = 'auto';
     const nextHeight = Math.min(el.scrollHeight, maxHeightPx);
     el.style.height = `${nextHeight}px`;
@@ -1091,6 +1092,7 @@ export function ChatInterface({
   const surfaceConversation = useSurfaceConversation(isPane ? 'pane' : 'main');
   // Use null on server to prevent hydration mismatch
   const activeConversation = mounted ? surfaceConversation : null;
+  const hasMessages = (activeConversation?.messages.length ?? 0) > 0;
   const selectedAgentData = resolveAgent(selectedAgent);
 
   useEffect(() => {
@@ -2789,7 +2791,7 @@ export function ChatInterface({
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {/* Messages / welcome: flex-1 scroll region above the pinned composer */}
       <div className="min-h-0 flex-1 overflow-auto p-4">
-        {!activeConversation || activeConversation.messages.length === 0 ? (
+        {!activeConversation || !hasMessages ? (
           <EmptyState
             selectedAgentName={selectedAgentData?.name || selectedAgent}
             logoUrl={selectedAgentData?.logoUrl ?? undefined}
@@ -2851,7 +2853,12 @@ export function ChatInterface({
       </div>
 
       {/* Composer: flex sibling at column bottom (sticky as safety for scroll parents) */}
-      <div className="chat-composer-root mt-auto shrink-0 px-4">
+      <div
+        className={cn(
+          'chat-composer-root mt-auto shrink-0 px-4',
+          hasMessages && 'is-thread',
+        )}
+      >
         <div className="mx-auto max-w-3xl">
           {isPane && slidesChatContext ? (
             <>
@@ -2901,7 +2908,7 @@ export function ChatInterface({
                     <button
                       type="button"
                       onClick={() => removeImage(idx)}
-                      className="chat-touch-target absolute -right-2 -top-2 flex h-5 w-5 items-center justify-center rounded-full bg-destructive text-destructive-foreground opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
+                      className="touch-target absolute -right-2 -top-2 flex h-5 w-5 items-center justify-center rounded-full bg-destructive text-destructive-foreground opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
                       title="Remove image"
                       aria-label="Remove image"
                     >
@@ -2925,7 +2932,7 @@ export function ChatInterface({
                     <button
                       type="button"
                       onClick={() => setPendingFileAttachments((prev) => prev.filter((_, i) => i !== idx))}
-                      className="chat-touch-target ml-0.5 rounded p-0.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                      className="touch-target ml-0.5 rounded p-0.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                       aria-label="Remove attachment"
                       title="Remove attachment"
                     >
@@ -3074,7 +3081,7 @@ export function ChatInterface({
               />
               
               {/* Row 1: Textarea */}
-              <div className="relative px-4 pt-3 pb-1">
+              <div className="chat-composer-field relative px-4 pt-3 pb-1">
                 {/* Slash-command autocomplete */}
                 {showSlashMenu && (
                   <div className="absolute bottom-full left-2 right-2 z-50 mb-2 max-h-64 overflow-y-auto rounded-xl border border-border bg-popover p-1 shadow-lg">
@@ -3362,14 +3369,9 @@ export function ChatInterface({
 
     {/* Phone: the preview is a full-screen sheet, so it never shrinks the chat. */}
     {previewUrl && isMobile && (
-      <div
-        className="fixed inset-0 z-[300] flex flex-col bg-background pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
-        role="dialog"
-        aria-modal="true"
-        aria-label="PDF preview"
-      >
+      <Dialog size="full" bare title="PDF preview" onClose={closePreview}>
         {renderPreview()}
-      </div>
+      </Dialog>
     )}
 
     {/* Desktop: drag handle + side panel */}
@@ -4291,7 +4293,7 @@ function CopyMessageButton({ content }: { content: string }) {
     <button
       onClick={handleCopy}
       title="Copy message"
-      className="chat-touch-target flex h-6 w-6 items-center justify-center rounded border border-transparent transition-colors hover:border-border hover:bg-muted/40"
+      className="touch-target flex h-6 w-6 items-center justify-center rounded border border-transparent transition-colors hover:border-border hover:bg-muted/40"
     >
       {copied ? <Check size={12} className="text-emerald-600" /> : <Copy size={12} />}
     </button>
@@ -4406,7 +4408,7 @@ function ReadAloudButton({ messageId, content }: { messageId: string; content: s
       disabled={state === 'loading'}
       title={title}
       aria-label={title}
-      className={`chat-touch-target flex h-6 w-6 items-center justify-center rounded border border-transparent transition-colors hover:border-border hover:bg-muted/40 disabled:opacity-60 ${
+      className={`touch-target flex h-6 w-6 items-center justify-center rounded border border-transparent transition-colors hover:border-border hover:bg-muted/40 disabled:opacity-60 ${
         state === 'playing' ? 'text-emerald-600 border-emerald-600/40 bg-emerald-50/40' : ''
       } ${state === 'error' ? 'text-red-600' : ''}`}
     >
@@ -4620,7 +4622,7 @@ function AssistantMessageActions({
           onClick={handleLikeClick}
           disabled={busy !== null}
           title={feedback === 'like' ? 'Remove like' : 'Like'}
-          className={`chat-touch-target flex h-6 w-6 items-center justify-center rounded border border-transparent transition-colors hover:border-border hover:bg-muted/40 disabled:opacity-60 ${
+          className={`touch-target flex h-6 w-6 items-center justify-center rounded border border-transparent transition-colors hover:border-border hover:bg-muted/40 disabled:opacity-60 ${
             feedback === 'like' ? 'text-emerald-600 border-emerald-600/40 bg-emerald-50/40' : ''
           }`}
         >
@@ -4638,7 +4640,7 @@ function AssistantMessageActions({
           onClick={handleDislikeClick}
           disabled={busy !== null}
           title={feedback === 'dislike' ? 'Remove dislike' : 'Dislike'}
-          className={`chat-touch-target flex h-6 w-6 items-center justify-center rounded border border-transparent transition-colors hover:border-border hover:bg-muted/40 disabled:opacity-60 ${
+          className={`touch-target flex h-6 w-6 items-center justify-center rounded border border-transparent transition-colors hover:border-border hover:bg-muted/40 disabled:opacity-60 ${
             feedback === 'dislike' ? 'text-red-600 border-red-600/40 bg-red-50/40' : ''
           }`}
         >
@@ -4658,7 +4660,7 @@ function AssistantMessageActions({
             disabled={regenerateDisabled}
             title="Run this request again"
             aria-label="Run this request again"
-            className="chat-touch-target flex h-6 w-6 items-center justify-center rounded border border-transparent transition-colors hover:border-border hover:bg-muted/40 disabled:cursor-not-allowed disabled:opacity-40"
+            className="touch-target flex h-6 w-6 items-center justify-center rounded border border-transparent transition-colors hover:border-border hover:bg-muted/40 disabled:cursor-not-allowed disabled:opacity-40"
           >
             <RefreshCw size={12} />
           </button>

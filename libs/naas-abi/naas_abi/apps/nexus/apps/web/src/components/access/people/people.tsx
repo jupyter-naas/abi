@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { X } from 'lucide-react';
 import type { AttachmentView, PrincipalView } from '@/lib/iam-admin/types';
 import { useAuthStore } from '@/stores/auth';
+import { SearchBox } from '@/components/ui/search-box';
 import type { ScopeMember } from '../access-directory';
 import type { AccessViewProps } from '../access-props';
 import { AttachForm, type PrincipalChoice } from '../attachments/attach-form';
@@ -164,13 +165,12 @@ export function PeopleView({
   return (
     <div className="access-people">
       <div className="access-people-toolbar">
-        <input
-          type="search"
-          className="access-input access-input-grow"
-          aria-label="Filter people"
+        <SearchBox
+          className="access-input-grow"
+          label="Filter people"
           placeholder={searches ? 'Find a person by name, email or id' : 'Filter by name, email or id'}
           value={filter}
-          onChange={(e) => setFilter(e.target.value)}
+          onChange={setFilter}
         />
       </div>
       {error && <p className="access-source-note" role="alert">{error}</p>}

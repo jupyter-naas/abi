@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { cn } from '@/lib/utils';
 import {
   formatCompactTokens,
+  formatUsagePercent,
   type ContextUsageSnapshot,
   type ContextUsageTone,
 } from '@/lib/chat-context-usage';
@@ -36,7 +37,7 @@ export function ContextUsageMeter({ snapshot }: { snapshot: ContextUsageSnapshot
   const toneColor = TONE_COLOR[snapshot.tone];
   const usedLabel = `${snapshot.hasMeasuredUsage ? '' : '~'}${formatCompactTokens(snapshot.usedTokens)}`;
   const windowLabel = formatCompactTokens(snapshot.windowTokens);
-  const percentLabel = `${Math.round(snapshot.percent)}%`;
+  const percentLabel = formatUsagePercent(snapshot.percent);
 
   useEffect(() => {
     if (!open) return;
@@ -60,7 +61,7 @@ export function ContextUsageMeter({ snapshot }: { snapshot: ContextUsageSnapshot
     <div className="relative shrink-0" ref={rootRef}>
       <button
         type="button"
-        className={cn('chat-composer-action', open && 'is-active')}
+        className={cn('chat-composer-action chat-context-usage-trigger', open && 'is-active')}
         aria-label={`Context usage ${percentLabel}, ${usedLabel} of ${windowLabel} tokens`}
         aria-expanded={open}
         aria-haspopup="dialog"
@@ -96,6 +97,10 @@ export function ContextUsageMeter({ snapshot }: { snapshot: ContextUsageSnapshot
             transform={`rotate(-90 ${RING / 2} ${RING / 2})`}
           />
         </svg>
+        {/* No hover tooltip on a touch screen: the percent is written next to the ring. */}
+        <span className="chat-context-usage-label" aria-hidden>
+          {percentLabel}
+        </span>
       </button>
 
       {open && (

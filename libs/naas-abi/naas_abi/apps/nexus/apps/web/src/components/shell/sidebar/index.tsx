@@ -180,6 +180,7 @@ export function Sidebar() {
       urlSection: urlSection?.id ?? null,
       keepPanelClosed: ws.keepPanelClosedOnNextRoute,
       currentPanel: ws.activePanelSection,
+      lastPanel: ws.lastActivePanelSection,
     });
     // Tablet (#2101): the column is a drawer, closed by any navigation the dock did not start
     // (its click marked the path it left), and on a first load.

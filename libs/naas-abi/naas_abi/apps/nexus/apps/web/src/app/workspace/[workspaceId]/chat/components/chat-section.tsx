@@ -263,7 +263,7 @@ export function ChatSection({ collapsed, detailOnly }: { collapsed: boolean; det
                     <span className="chat-list-row-badge">Default</span>
                   )}
                   <div
-                    className="chat-list-row-menu-trigger"
+                    className="chat-list-row-menu-trigger touch-target"
                     onClick={(e) => {
                       e.stopPropagation();
                       setAgentMenuId(agentMenuId === agent.id ? null : agent.id);
@@ -351,7 +351,7 @@ export function ChatSection({ collapsed, detailOnly }: { collapsed: boolean; det
                     <span className="chat-list-row-skill-slug">/{skill.slug}</span>
                   </span>
                   <div
-                    className="chat-list-row-menu-trigger"
+                    className="chat-list-row-menu-trigger touch-target"
                     onClick={(e) => {
                       e.stopPropagation();
                       setSkillMenuId(skillMenuId === skill.id ? null : skill.id);
