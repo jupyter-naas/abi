@@ -38,5 +38,6 @@ describe('next.config.js retired workspace routes', () => {
     expect(to['/workspace/:workspaceId/review']).toBe('/workspace/:workspaceId/code/pulls');
     expect(to['/workspace/:workspaceId/graph/network']).toBe('/workspace/:workspaceId/graph/explorer');
     expect(to['/account/notifications']).toBe('/account/profile');
+    expect(to['/account/security']).toBe('/account/profile');
   });
 });
