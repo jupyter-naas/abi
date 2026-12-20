@@ -41,6 +41,7 @@ from naas_abi.apps.nexus.apps.api.app.services.view_as.reads_by_post import READ
 # workspace role applies. (method, path) -> why.
 ACCOUNT_ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/api/auth/me"): "the signed-in user's own profile",
+    ("GET", "/api/auth/usage"): "the signed-in user's own activity across workspaces",
     ("PATCH", "/api/auth/me"): "the signed-in user edits their own profile",
     ("POST", "/api/auth/upload-avatar"): "the signed-in user's own avatar",
     ("DELETE", "/api/auth/avatar"): "the signed-in user's own avatar",

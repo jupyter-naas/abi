@@ -22,6 +22,7 @@ from naas_abi.apps.nexus.apps.api.app.models import (
     WorkspaceModel,
 )
 from naas_abi.apps.nexus.apps.api.app.services.analytics.adapters.secondary.analytics__secondary_adapter__postgres import (  # noqa: E501
+    AccountUsageSecondaryAdapterPostgres,
     AnalyticsSecondaryAdapterPostgresEvents,
     AnalyticsSecondaryAdapterPostgresQueries,
 )
@@ -30,6 +31,7 @@ from naas_abi.apps.nexus.apps.api.app.services.analytics.port import (
     AnalyticsScope,
     RecordedEvent,
 )
+from naas_abi.apps.nexus.apps.api.app.services.analytics.usage_service import AccountUsageService
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
@@ -116,6 +118,54 @@ TODAY = resolve_period("today", "UTC", NOW)
 
 async def _count(db: AsyncSession, model) -> int:
     return (await db.execute(select(func.count()).select_from(model))).scalar_one()
+
+
+@pytest.mark.asyncio
+async def test_account_usage_is_personal_across_scopes_and_periods(db) -> None:
+    writer = AnalyticsSecondaryAdapterPostgresEvents(db)
+    # Midnight on Monday in Kolkata falls between these two UTC timestamps.
+    sunday = datetime(2026, 11, 15, 18, 20)
+    monday = sunday + timedelta(minutes=20)
+    await writer.apply_events(
+        [
+            event("sunday", at=sunday, path="/old"),
+            event("monday", at=monday, path="/home"),
+            event("another-org", workspace="ws-x", path="/home"),
+            event("account", workspace=None, name="button_clicked", path="/account/profile"),
+            event("other-person", user="bob", workspace="ws-x", path="/private"),
+        ],
+        not_before=LONG_AGO,
+    )
+    await writer.apply_legacy_events(
+        [event("historic", at=datetime(2026, 1, 1, 12), path="/home")],
+        raw_since=datetime(2026, 10, 5),
+    )
+    service = AccountUsageService(AccountUsageSecondaryAdapterPostgres(db), now=lambda: NOW)
+    week = await service.usage("alice", "this_week", "Asia/Kolkata")
+    assert (week.total_events, week.page_views) == (3, 2)
+    assert week.top_page and (week.top_page.path, week.top_page.views) == ("/home", 2)
+    assert len(week.days) == 365 and week.days[-1].date == "2026-11-19"
+    days = {day.date: day.events for day in week.days}
+    assert days["2026-01-01"] == 1
+    assert days["2026-11-15"] == days["2026-11-16"] == 1
+    assert days["2026-11-19"] == 2
+    assert days["2026-11-14"] == 0
+    assert sum(days.values()) == 5
+    assert len(week.events) == 4
+    assert [event.timestamp for event in week.events] == sorted(
+        (event.timestamp for event in week.events), reverse=True
+    )
+    assert {event.workspace_name for event in week.events} == {"Space ws-1", "Space ws-x", None}
+    assert all(event.page_path != "/private" for event in week.events)
+    month = await service.usage("alice", "this_month", "Asia/Kolkata")
+    year = await service.usage("alice", "this_year", "Asia/Kolkata")
+    assert (month.total_events, year.total_events, year.page_views) == (4, 5, 4)
+    assert week.days == month.days == year.days
+    assert week.events == month.events == year.events
+    empty = await service.usage("eve", "this_year", "Asia/Kolkata")
+    assert empty.total_events == empty.page_views == 0
+    assert empty.top_page is None and empty.events == []
+    assert all(day.events == 0 for day in empty.days)
 
 
 # -- writes ------------------------------------------------------------------------

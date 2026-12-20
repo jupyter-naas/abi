@@ -1220,6 +1220,7 @@ class AnalyticsEventModel(Base):
         Index("idx_analytics_events_org_ts", "organization_id", "timestamp"),
         Index("idx_analytics_events_ws_ts", "workspace_id", "timestamp"),
         Index("idx_analytics_events_ts", "timestamp"),
+        Index("idx_analytics_events_user_ts", "user_id", "timestamp"),
     )
 
     # sha256 of (user_id, the tracker's event_id): a replay of the same event is
@@ -1245,6 +1246,7 @@ class AnalyticsHourlyModel(Base):
         ),
         Index("idx_analytics_hourly_org_hour", "organization_id", "bucket_hour"),
         Index("idx_analytics_hourly_ws_hour", "workspace_id", "bucket_hour"),
+        Index("idx_analytics_hourly_user_hour", "user_id", "bucket_hour"),
     )
 
     bucket_hour = Column(DateTime(timezone=False), nullable=False)  # UTC, minute 0
@@ -1266,6 +1268,7 @@ class AnalyticsUserHourlyModel(Base):
         PrimaryKeyConstraint("bucket_hour", "organization_id", "workspace_id", "user_id"),
         Index("idx_analytics_user_hourly_org_hour", "organization_id", "bucket_hour"),
         Index("idx_analytics_user_hourly_ws_hour", "workspace_id", "bucket_hour"),
+        Index("idx_analytics_user_hourly_user_hour", "user_id", "bucket_hour"),
     )
 
     bucket_hour = Column(DateTime(timezone=False), nullable=False)  # UTC, minute 0

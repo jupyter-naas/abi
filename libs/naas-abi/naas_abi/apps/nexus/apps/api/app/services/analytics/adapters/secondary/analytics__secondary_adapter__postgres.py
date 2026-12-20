@@ -40,6 +40,7 @@ from naas_abi.apps.nexus.apps.api.app.models import (
     WorkspaceModel,
 )
 from naas_abi.apps.nexus.apps.api.app.services.analytics.port import (
+    AccountUsageQueryPort,
     AnalyticsEventPort,
     AnalyticsQueryPort,
     AnalyticsScope,
@@ -51,6 +52,7 @@ from naas_abi.apps.nexus.apps.api.app.services.analytics.port import (
     PeriodWindow,
     RecordedEvent,
     SessionAggregate,
+    UsageEvent,
     UserAggregate,
     WorkspaceAggregate,
 )
@@ -448,6 +450,86 @@ def _per_slot(rows: Iterable[Any], window: PeriodWindow) -> tuple[int, ...]:
         if index is not None and int(index) in found:
             found[int(index)] = int(value or 0)
     return tuple(found[i] for i in range(len(window.slots)))
+
+
+class AccountUsageSecondaryAdapterPostgres(AccountUsageQueryPort):
+    def __init__(self, db: AsyncSession) -> None:
+        self.db = db
+
+    async def usage_counts(
+        self, user_id: str, window: PeriodWindow, raw_since: datetime
+    ) -> list[tuple[str, str, int]]:
+        h = AnalyticsHourlyModel
+        e = AnalyticsEventModel
+        old = await self.db.execute(
+            select(h.event_name, h.page_path, func.sum(h.count))
+            .where(
+                h.user_id == user_id,
+                h.bucket_hour >= window.start,
+                h.bucket_hour < min(window.end, raw_since),
+            )
+            .group_by(h.event_name, h.page_path)
+        )
+        recent = await self.db.execute(
+            select(e.event_name, e.page_path, func.count())
+            .where(
+                e.user_id == user_id,
+                e.timestamp >= max(window.start, raw_since),
+                e.timestamp < window.end,
+            )
+            .group_by(e.event_name, e.page_path)
+        )
+        return [(name, path, int(count)) for name, path, count in [*old.all(), *recent.all()]]
+
+    async def usage_days(
+        self, user_id: str, window: PeriodWindow, raw_since: datetime
+    ) -> tuple[int, ...]:
+        h = AnalyticsUserHourlyModel
+        e = AnalyticsEventModel
+        old_slot = _slot(h.bucket_hour, window)
+        old = await self.db.execute(
+            select(old_slot, func.sum(h.events))
+            .where(
+                h.user_id == user_id,
+                h.bucket_hour >= window.start,
+                h.bucket_hour < min(window.end, raw_since),
+            )
+            .group_by(old_slot)
+        )
+        recent_slot = _slot(e.timestamp, window)
+        recent = await self.db.execute(
+            select(recent_slot, func.count())
+            .where(
+                e.user_id == user_id,
+                e.timestamp >= max(window.start, raw_since),
+                e.timestamp < window.end,
+            )
+            .group_by(recent_slot)
+        )
+        return tuple(
+            a + b for a, b in zip(_per_slot(old, window), _per_slot(recent, window), strict=True)
+        )
+
+    async def usage_feed(self, user_id: str, before: datetime, *, limit: int) -> list[UsageEvent]:
+        e = AnalyticsEventModel
+        w = WorkspaceModel
+        rows = await self.db.execute(
+            select(e.event_key, e.event_name, e.page_path, e.workspace_id, w.name, e.timestamp)
+            .outerjoin(w, w.id == e.workspace_id)
+            .where(e.user_id == user_id, e.timestamp < before)
+            .order_by(e.timestamp.desc(), e.event_key)
+            .limit(limit)
+        )
+        return [
+            UsageEvent(
+                event_id=key,
+                event_name=name,
+                page_path=path,
+                workspace_name=workspace_name or workspace_id or None,
+                timestamp=timestamp.isoformat(timespec="milliseconds") + "Z",
+            )
+            for key, name, path, workspace_id, workspace_name, timestamp in rows.all()
+        ]
 
 
 class AnalyticsSecondaryAdapterPostgresQueries(AnalyticsQueryPort):
