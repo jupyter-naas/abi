@@ -16,6 +16,7 @@ import {
   cellsUnder,
   clampToDesk,
   deskCells,
+  deskPitch,
   deskRows,
   dropWidget,
   fetchHomeWidgets,
@@ -115,7 +116,8 @@ export function HomeWidgets({
   const [configuring, setConfiguring] = useState<string | null>(null);
   const { confirm, dialog: confirmDialog } = useConfirm();
   const [drag, setDrag] = useState<Drag | null>(null);
-  const [columns, setColumns] = useState(10);
+  /** Columns of the desk, and their pitch: the cells stretch so the columns fill its width. */
+  const [{ columns, pitch }, setGrid] = useState({ columns: 10, pitch: DESK_PITCH });
   const layer = useRef<HTMLDivElement>(null);
   const press = useRef<Press | null>(null);
   const dragged = useRef(false);
@@ -146,7 +148,10 @@ export function HomeWidgets({
   useEffect(() => {
     const element = layer.current;
     if (!element || isMobile) return;
-    const measure = () => setColumns(deskCells(element.clientWidth - 2 * DESK_PADDING));
+    const measure = () => {
+      const width = element.clientWidth - 2 * DESK_PADDING;
+      setGrid({ columns: deskCells(width), pitch: deskPitch(width) });
+    };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
@@ -252,6 +257,7 @@ export function HomeWidgets({
         rect.top - box.top + element.scrollTop - DESK_PADDING,
         rect.width,
         rect.height,
+        pitch,
       );
       return cells ? [cells] : [];
     });
@@ -269,9 +275,9 @@ export function HomeWidgets({
       pointerId: event.pointerId,
       startX: event.clientX,
       startY: event.clientY,
-      dx: point.x - widget.x * DESK_PITCH,
-      dy: point.y - widget.y * DESK_PITCH,
-      rows: Math.max(deskRows(frame), rows),
+      dx: point.x - widget.x * pitch,
+      dy: point.y - widget.y * pitch,
+      rows: Math.max(deskRows(frame, pitch), rows),
       blocked: cornerCells(),
     };
     dragged.current = false;
@@ -289,11 +295,11 @@ export function HomeWidgets({
     if (!widget) return;
     const point = gridPoint(event);
     // The card stops at the edges of the desk: it never leaves the page.
-    const spot = clampToDesk(point.x - started.dx, point.y - started.dy, widget.size, columns, started.rows);
+    const spot = clampToDesk(point.x - started.dx, point.y - started.dy, widget.size, columns, started.rows, pitch);
     setDrag({ id: started.id, ...spot, rows: started.rows, blocked: started.blocked });
   };
 
-  const target = drag ? nearestCell(drag.left, drag.top) : null;
+  const target = drag ? nearestCell(drag.left, drag.top, pitch) : null;
   const targetOk = drag && target ? canDropWidget(current, drag.id, target.x, target.y, columns, drag.blocked) : false;
 
   const onPointerUp = () => {
@@ -480,15 +486,15 @@ export function HomeWidgets({
         data-testid="home-desk"
         className={cn('absolute inset-0 overflow-auto p-8', editing && 'pb-56')}
       >
-        <div className="relative" style={{ width: columns * DESK_PITCH - DESK_GAP, height: Math.max(0, Math.max(rows, drag?.rows ?? 0) * DESK_PITCH - DESK_GAP) }}>
+        <div className="relative" style={{ width: columns * pitch - DESK_GAP, height: Math.max(0, Math.max(rows, drag?.rows ?? 0) * pitch - DESK_GAP) }}>
           {icons.map((icon, index) => (
             <div
               key={icon.key}
               className="absolute flex justify-center transition-[left,top] duration-150"
               style={{
-                left: iconCells[index].x * DESK_PITCH,
-                top: iconCells[index].y * DESK_PITCH,
-                width: DESK_PITCH - DESK_GAP,
+                left: iconCells[index].x * pitch,
+                top: iconCells[index].y * pitch,
+                width: pitch - DESK_GAP,
               }}
             >
               {icon.node}
@@ -502,10 +508,10 @@ export function HomeWidgets({
                 targetOk ? 'border-white/80 bg-white/10' : 'border-red-400/80 bg-red-500/10',
               )}
               style={{
-                left: target.x * DESK_PITCH,
-                top: target.y * DESK_PITCH,
-                width: widgetSpan(draggedWidget.size).w * DESK_PITCH - DESK_GAP,
-                height: widgetSpan(draggedWidget.size).h * DESK_PITCH - DESK_GAP,
+                left: target.x * pitch,
+                top: target.y * pitch,
+                width: widgetSpan(draggedWidget.size).w * pitch - DESK_GAP,
+                height: widgetSpan(draggedWidget.size).h * pitch - DESK_GAP,
               }}
             />
           )}
@@ -544,10 +550,10 @@ export function HomeWidgets({
                     !dragging && 'transition-[left,top,width,height] duration-150',
                   )}
                   style={{
-                    left: dragging ? drag.left : widget.x * DESK_PITCH,
-                    top: dragging ? drag.top : widget.y * DESK_PITCH,
-                    width: w * DESK_PITCH - DESK_GAP,
-                    height: h * DESK_PITCH - DESK_GAP,
+                    left: dragging ? drag.left : widget.x * pitch,
+                    top: dragging ? drag.top : widget.y * pitch,
+                    width: w * pitch - DESK_GAP,
+                    height: h * pitch - DESK_GAP,
                   }}
                 >
                   <HomeWidgetView widget={widget} data={{ ...data, interactive: !editing }} />
