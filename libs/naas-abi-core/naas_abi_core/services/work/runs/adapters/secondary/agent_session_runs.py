@@ -44,6 +44,7 @@ reads then, not on the event's, and reads every live session again from time to 
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import logging
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Mapping
@@ -51,6 +52,7 @@ from typing import Any
 
 from naas_abi_core.engine.call_context import (
     as_service_account,
+    call_subject,
     current_call_context,
     inside,
 )
@@ -116,7 +118,9 @@ def run_state(state: AgentState) -> SessionState:
 class AgentSessionRuns:
     """`Runs` on the `agent_session` service (`AgentSessions`: the service in process, or its client).
     `project_container(workspace_id, project_id)`: the IAM container of a project, where its runs' sessions are
-    placed. `profiles`: the profile of each agent provider."""
+    placed. `profiles`: the profile of each agent provider. `forge_user(person, repository)`: makes the person's forge
+    user, which the clone of a repository needs, and gives it the access to `repository` IAM lets the person have,
+    before a session that clones one starts (sync, in the worker thread; it raises why it can't)."""
 
     def __init__(
         self,
@@ -124,11 +128,13 @@ class AgentSessionRuns:
         project_container: Callable[[str, int], str],
         profiles: Mapping[str, str] | None = None,
         repository_of: Callable[[str, int], str | None] | None = None,
+        forge_user: Callable[[str, str], None] | None = None,
     ) -> None:
         self._sessions = sessions
         self._project_container = project_container
         self._profiles = dict(profiles or {})
         self._repository_of = repository_of
+        self._forge_user = forge_user
         # What each run started here lately gave: a repeat of a start gives it again.
         self._by_run: OrderedDict[str, SessionStarted] = OrderedDict()
 
@@ -145,7 +151,7 @@ class AgentSessionRuns:
         workspace_id, project_id = spec.workspace_id, spec.project_id
         profile = self.profile_of(spec.preset.provider)
 
-        def start() -> tuple[Any, bool]:
+        def start() -> tuple[Any, bool, tuple[str, ...] | None]:
             repository = (
                 self._repository_of(workspace_id, project_id)
                 if self._repository_of is not None and spec.branch
@@ -160,6 +166,8 @@ class AgentSessionRuns:
                 if repository
                 else {}
             )
+            if repository:
+                self._ensure_forge_user(repository)
             container = self._project_container(workspace_id, project_id)
             with inside(container):
                 session = self._sessions.start(
@@ -169,18 +177,51 @@ class AgentSessionRuns:
                     prompt=_first_prompt(spec),
                     **clone,
                 )
-            return session, bool(clone)
+                keys = self._secret_keys(session, profile, workspace_id)
+            return session, bool(clone), keys
 
-        session, cloned = await _as_caller(start)
+        session, cloned, keys = await _as_caller(start)
         started = _started(session.id, spec) if cloned else SessionStarted(session.id)
+        started = dataclasses.replace(started, secret_keys=keys)
         self._remember(spec.run_id, started)
         return started
+
+    def _ensure_forge_user(self, repository: str) -> None:
+        """The caller's person's forge user and its access to `repository`, before their session clones it: its git
+        token is that forge user's. Raises SessionFailed saying why it can't be made."""
+        person = call_subject()
+        if self._forge_user is None or person is None:
+            return
+        try:
+            self._forge_user(person, repository)
+        except Exception as error:
+            raise SessionFailed(str(error)) from error
 
     def _remember(self, run_id: str, started: SessionStarted) -> None:
         """What a start gave: a repeat of that start gives it again."""
         self._by_run[run_id] = started
         while len(self._by_run) > REMEMBERED_STARTS:
             self._by_run.popitem(last=False)
+
+    def _secret_keys(
+        self, session: Any, profile: str, workspace_id: str
+    ) -> tuple[str, ...] | None:
+        """The names of the secrets the session got: its copy of the profile when the service gives it (in process),
+        else the profile as the person who started it reads it now. None when neither is read: the scan of its branch
+        then reads its profile at the landing."""
+        copy = getattr(session, "profile", None)
+        if copy is not None:
+            return tuple(dict.fromkeys(key for _env, _kind, key in copy.secrets if key))
+        try:
+            view = self._sessions.get_profile(profile, workspace_id=workspace_id)
+        except Exception:  # noqa: BLE001 - not read: the landing reads it, and stops by its name if it can't
+            log.warning(
+                "work: the secrets of profile %s were not read at a start", profile
+            )
+            return None
+        return tuple(
+            dict.fromkeys(key for key in view.profile.spec.secrets.values() if key)
+        )
 
     async def resume(
         self, session_id: str, prompt: str, task_id: int | None = None

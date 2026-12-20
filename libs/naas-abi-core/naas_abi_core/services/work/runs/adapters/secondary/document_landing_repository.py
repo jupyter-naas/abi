@@ -54,6 +54,7 @@ def landing_data(landing: TaskLanding) -> dict[str, Value]:
         "branch_note": landing.branch_note,
         "pull_number": landing.pull_number,
         "waiting": landing.waiting,
+        "acting_for": landing.acting_for,
     }
 
 
@@ -77,6 +78,7 @@ def landing_of(stored: Stored) -> TaskLanding:
         branch_note=data["branch_note"],
         pull_number=data["pull_number"],
         waiting=data["waiting"],
+        acting_for=data.get("acting_for"),
         version=stored.version,
     )
 

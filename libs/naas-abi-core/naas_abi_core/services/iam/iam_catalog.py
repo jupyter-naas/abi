@@ -13,12 +13,20 @@ from __future__ import annotations
 
 from naas_abi_core.services.document.iam_catalog import SEALS as DOCUMENT_SEALS
 from naas_abi_core.services.iam.agent_accounts import SEALS as AGENT_ACCOUNT_SEALS
-from naas_abi_core.services.iam.catalog import ActionCatalog, ActionSpec, ResourceType
+from naas_abi_core.services.iam.catalog import (
+    ActionCatalog,
+    ActionSpec,
+    ResourceType,
+    event_types,
+)
 from naas_abi_core.services.iam.IAMPorts import Seal
 from naas_abi_core.services.secret.iam_catalog import SEALS as SECRET_SEALS
 
 SERVICE = "iam"
 SUBJECT_PREFIX = "abi.iam.v1"
+# The records of the administration changes made to IAM (``IAMChangeEventOntology``, #1866),
+# and of its own changes no administrator makes (``IAMEventOntology``, #1868).
+EVENTS = "http://ontology.naas.ai/abi/iam/"
 
 
 def _action(
@@ -27,6 +35,7 @@ def _action(
     types: tuple[str, ...],
     *operations: str,
     creates: bool = False,
+    events: tuple[str, ...] = (),
 ) -> ActionSpec:
     subjects = tuple(f"{SUBJECT_PREFIX}.{operation}" for operation in operations)
     return ActionSpec(
@@ -35,6 +44,7 @@ def _action(
         resource_types=types,
         creates=creates,
         subjects=subjects,
+        events=event_types(EVENTS, *events),
     )
 
 
@@ -58,7 +68,7 @@ CATALOG = ActionCatalog(
     # 12: the accounts of the work service's agents (``agent_account``,
     # ``agent_accounts.py``): CreateAgentAccount, UpdateAgentAccount,
     # DeleteAgentAccount, in process only, sealed to ``work``.
-    version=12,
+    version=13,
     resource_types=(
         ResourceType("principal", id="opaque", placement="platform"),
         ResourceType(
@@ -130,7 +140,9 @@ CATALOG = ActionCatalog(
         _action("ListKeys", "list", ("key",), "list_keys"),
         _action("ListManifests", "list", ("manifest",), "list_manifests"),
         _action("ListPlacements", "list", ("placement",), "list_placements"),
-        _action("GetPrincipal", "read", ("principal",), "get_principal"),
+        _action(
+            "GetPrincipal", "read", ("principal",), "get_principal", "resolve_user"
+        ),
         _action(
             "GetGroup",
             "read",
@@ -145,33 +157,124 @@ CATALOG = ActionCatalog(
         _action("Explain", "read", ("principal",), "explain"),
         _action("Simulate", "read", ("principal",)),
         _action("ExchangeToken", "write", ("audience",), "exchange_token"),
-        _action("RevokeTokens", "admin", ("principal",), "revoke_tokens"),
-        _action("CreateUser", "admin", ("principal",), "ensure_user", creates=True),
+        _action(
+            "RevokeTokens",
+            "admin",
+            ("principal",),
+            "revoke_tokens",
+            events=("TokenRevocation",),
+        ),
+        _action(
+            "CreateUser",
+            "admin",
+            ("principal",),
+            "ensure_user",
+            creates=True,
+            events=("PrincipalChange",),
+        ),
         _action(
             "CreateServiceAccount",
             "admin",
             ("principal",),
             "create_service_account",
             creates=True,
+            events=("ServiceAccountChange",),
         ),
-        _action("DeletePrincipal", "admin", ("principal",), "delete_principal"),
-        _action("SuspendPrincipal", "admin", ("principal",), "suspend_principal"),
-        _action("ResumePrincipal", "admin", ("principal",), "resume_principal"),
-        _action("LinkUser", "admin", ("principal",)),
+        _action(
+            "DeletePrincipal",
+            "admin",
+            ("principal",),
+            "delete_principal",
+            events=("PrincipalChange",),
+        ),
+        _action(
+            "SuspendPrincipal",
+            "admin",
+            ("principal",),
+            "suspend_principal",
+            events=("PrincipalChange",),
+        ),
+        _action(
+            "ResumePrincipal",
+            "admin",
+            ("principal",),
+            "resume_principal",
+            events=("PrincipalChange",),
+        ),
+        _action("LinkUser", "admin", ("principal",), events=("PrincipalChange",)),
         # Seeing the product as another person, read-only: decided by
         # ``IAMService.view_as_verdict`` with the rule that the person holds no
         # more than the viewer. In process only: no subject.
-        _action("ViewAs", "admin", ("view_as",)),
-        _action("CreateGroup", "admin", ("group",), "create_group", creates=True),
-        _action("UpdateGroup", "admin", ("group",), "update_group", "mark_group"),
-        _action("DeleteGroup", "admin", ("group",), "delete_group"),
-        _action("AddGroupMember", "admin", ("group",), "add_group_member"),
-        _action("RemoveGroupMember", "admin", ("group",), "remove_group_member"),
-        _action("MapIdpGroup", "admin", ("group",), "map_idp_group"),
-        _action("UnmapIdpGroup", "admin", ("group",), "unmap_idp_group"),
-        _action("CreatePolicy", "admin", ("policy",), "create_policy", creates=True),
-        _action("UpdatePolicy", "admin", ("policy",), "update_policy"),
-        _action("DeletePolicy", "admin", ("policy",), "delete_policy"),
+        _action("ViewAs", "admin", ("view_as",), events=("ViewAsSession",)),
+        _action(
+            "CreateGroup",
+            "admin",
+            ("group",),
+            "create_group",
+            creates=True,
+            events=("GroupChange",),
+        ),
+        _action(
+            "UpdateGroup",
+            "admin",
+            ("group",),
+            "update_group",
+            "mark_group",
+            events=("GroupChange",),
+        ),
+        _action(
+            "DeleteGroup", "admin", ("group",), "delete_group", events=("GroupChange",)
+        ),
+        _action(
+            "AddGroupMember",
+            "admin",
+            ("group",),
+            "add_group_member",
+            events=("GroupMembershipChange",),
+        ),
+        _action(
+            "RemoveGroupMember",
+            "admin",
+            ("group",),
+            "remove_group_member",
+            events=("GroupMembershipChange",),
+        ),
+        _action(
+            "MapIdpGroup",
+            "admin",
+            ("group",),
+            "map_idp_group",
+            events=("GroupMembershipChange",),
+        ),
+        _action(
+            "UnmapIdpGroup",
+            "admin",
+            ("group",),
+            "unmap_idp_group",
+            events=("GroupMembershipChange",),
+        ),
+        _action(
+            "CreatePolicy",
+            "admin",
+            ("policy",),
+            "create_policy",
+            creates=True,
+            events=("PolicyChange",),
+        ),
+        _action(
+            "UpdatePolicy",
+            "admin",
+            ("policy",),
+            "update_policy",
+            events=("PolicyChange",),
+        ),
+        _action(
+            "DeletePolicy",
+            "admin",
+            ("policy",),
+            "delete_policy",
+            events=("PolicyChange",),
+        ),
         # An invitation is an attachment to someone who has not signed in yet,
         # and a bound IdP group holds one through an ABI group: both need the
         # right to attach (or detach) that policy at that scope, no more.
@@ -183,6 +286,7 @@ CATALOG = ActionCatalog(
             "attachable_policies",
             "create_pending_grant",
             "bind_idp_group",
+            events=("PolicyAttachmentChange",),
         ),
         _action(
             "DetachPolicy",
@@ -191,6 +295,7 @@ CATALOG = ActionCatalog(
             "detach_policy",
             "revoke_pending_grant",
             "unbind_idp_group",
+            events=("PolicyAttachmentChange",),
         ),
         # The identity service, at a user's sign-in: grants an invitation named.
         _action(
@@ -199,12 +304,43 @@ CATALOG = ActionCatalog(
             ("principal",),
             "claim_pending_grants",
         ),
-        _action("CreateKey", "admin", ("key",), "create_key", creates=True),
-        _action("RevokeKey", "admin", ("key",), "revoke_key"),
+        _action(
+            "CreateKey",
+            "admin",
+            ("key",),
+            "create_key",
+            creates=True,
+            events=("ServiceAccountChange",),
+        ),
+        _action(
+            "RevokeKey",
+            "admin",
+            ("key",),
+            "revoke_key",
+            events=("ServiceAccountChange",),
+        ),
         # A module submits its own manifest (builtin.module_bootstrap).
-        _action("SubmitManifest", "write", ("manifest",), "submit_manifest"),
-        _action("ApproveManifest", "admin", ("manifest",), "approve_manifest"),
-        _action("RejectManifest", "admin", ("manifest",), "reject_manifest"),
+        _action(
+            "SubmitManifest",
+            "write",
+            ("manifest",),
+            "submit_manifest",
+            events=("ManifestSubmitted",),
+        ),
+        _action(
+            "ApproveManifest",
+            "admin",
+            ("manifest",),
+            "approve_manifest",
+            events=("ManifestApproval",),
+        ),
+        _action(
+            "RejectManifest",
+            "admin",
+            ("manifest",),
+            "reject_manifest",
+            events=("ManifestApproval",),
+        ),
         _action("PutPlacement", "admin", ("placement",), "put_placement"),
         _action("DeletePlacement", "admin", ("placement",), "delete_placement"),
         # Deprecated: kept so a policy naming them never blocks the catalog;

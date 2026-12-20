@@ -4,7 +4,9 @@
 read at (0: create-only). `open` is indexed: the refresh reads the open ones of a project. The checks are nested values;
 `repository` is the `source_control` id of the repository its pull request is in. Read by task or by project: never
 every record of the platform. Shape 2: `repository`; a shape 1 record's host-based forge reads as no repository, and its
-pull request as none the work service follows (`_no_repository`).
+pull request as none the work service follows (`_no_repository`). Shape 3: `review_entered` and `reviewed`; a shape 2
+record reads with the head it last pushed as the one reviewed (`_reviewed_as_pushed`). Shape 4: `reviewed_from`; a
+shape 3 record reads with its `reviewed` as the head of the task's own branch too (`_reviewed_from_as_reviewed`).
 """
 
 from __future__ import annotations
@@ -39,9 +41,31 @@ PULL_REQUESTS = Collection(
         FieldSpec(name="task", type="int", indexed=True),
         FieldSpec(name="open", type="bool", indexed=True),
     ),
-    schema=2,
-    upcasts={1: lambda data: _no_repository(data)},
+    schema=4,
+    upcasts={
+        1: lambda data: _no_repository(data),
+        2: lambda data: _reviewed_as_pushed(data),
+        3: lambda data: _reviewed_from_as_reviewed(data),
+    },
 )
+
+
+def _reviewed_from_as_reviewed(data: dict[str, Any]) -> dict[str, Any]:
+    """A shape 3 record: the head that was reviewed is the head of the task's own branch, as it is for a pull request
+    from that branch. For a task that lands on a new branch it may be the new branch's head instead: then its branch is
+    not at it, and Done lands nothing until the task goes through the column that opens its pull request again."""
+    return {**data, "reviewed_from": data.get("reviewed")}
+
+
+def _reviewed_as_pushed(data: dict[str, Any]) -> dict[str, Any]:
+    """A shape 2 record: the head it last pushed is the one Done merged then (`pushed`), so it is the head that was
+    reviewed; a record with a pull request or such a head entered the column that opens it."""
+    pushed = data.get("pushed")
+    return {
+        **data,
+        "review_entered": data.get("number") is not None or pushed is not None,
+        "reviewed": pushed,
+    }
 
 
 def _no_repository(data: dict[str, Any]) -> dict[str, Any]:
@@ -98,6 +122,9 @@ def record_data(record: PullRequestRecord) -> dict[str, Value]:
         "moved_on_forge": record.moved_on_forge,
         "held_reason": record.held_reason,
         "held_failed": record.held_failed,
+        "review_entered": record.review_entered,
+        "reviewed": record.reviewed,
+        "reviewed_from": record.reviewed_from,
     }
 
 
@@ -130,6 +157,9 @@ def record_of(stored: Stored) -> PullRequestRecord:
         moved_on_forge=data["moved_on_forge"],
         held_reason=data["held_reason"],
         held_failed=data["held_failed"],
+        review_entered=data["review_entered"],
+        reviewed=data["reviewed"],
+        reviewed_from=data["reviewed_from"],
         version=stored.version,
     )
 

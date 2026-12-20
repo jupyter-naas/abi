@@ -4,11 +4,15 @@ from datetime import timedelta
 
 import pytest
 
+from naas_abi_core.services.work.actor import Actor
 from naas_abi_core.services.work.board.adapters.secondary.in_memory_archive_rules import (
     InMemoryArchiveRules,
 )
 from naas_abi_core.services.work.board.adapters.secondary.in_memory_board_settings import (
     InMemoryBoardSettings,
+)
+from naas_abi_core.services.work.board.adapters.secondary.in_memory_task_event_repository import (
+    InMemoryTaskEventRepository,
 )
 from naas_abi_core.services.work.board.adapters.secondary.in_memory_task_note_repository import (
     InMemoryTaskNoteRepository,
@@ -48,7 +52,40 @@ def new_board() -> TaskBoard:
         InMemoryArchiveRules(),
         InMemoryBoardSettings(),
         InMemoryWorkflowSource(),
+        events=InMemoryTaskEventRepository(),
     )
+
+
+ADA = Actor("user:ada", "Ada")
+BOB = Actor("user:bob", "Bob")
+
+
+async def test_a_task_lands_for_the_person_whose_move_put_it_into_its_column():
+    board = new_board()
+    tasks = BoardTasks(board, InMemoryRunWorkflows())
+    task = await board.create(3, "Fix login", stage="qa")
+    assert await tasks.moved_in(task.id) is None  # no move yet
+
+    await board.move(task.id, "done", by=ADA)
+    moved = await tasks.moved_in(task.id)
+    assert moved is not None and moved.by == "user:ada"
+    assert moved.at == (await board.task(task.id)).stage_since
+
+    # Bob sends it back, and the work service moves it into Done again: no person did.
+    await board.move(task.id, "qa", by=BOB)
+    back = await board.task(task.id)
+    await tasks.land_merged(
+        task.id, "done", "qa", back.stage_since, "Merged on the forge."
+    )
+    moved = await tasks.moved_in(task.id)
+    assert moved is not None and moved.by is None
+
+    await board.move(task.id, "qa", by=BOB)
+    await board.move(task.id, "done", by=BOB)
+    moved = await tasks.moved_in(task.id)
+    assert moved is not None and moved.by == "user:bob"
+    with pytest.raises(LookupError):
+        await tasks.moved_in(999)
 
 
 async def test_the_work_service_sends_a_task_back_without_counting_it_against_the_task():

@@ -54,6 +54,7 @@ from naas_abi_core.services.agent_session.ProfilePorts import (
 from naas_abi_core.services.agent_session.ProfileService import ProfileCatalog
 from naas_abi_core.services.agent_session.SessionCredentials import (
     AGENTS_LOGIN,
+    AGENTS_NO_LOGIN,
     in_person,
 )
 from naas_abi_core.services.agent_session.tests.login_support import (
@@ -298,6 +299,74 @@ def test_a_session_on_its_owners_login_holds_the_login_and_no_key(rig):
         }
     ]
     assert used[0].actor_id == rig.world.alice.id
+
+
+def test_a_session_records_the_keys_its_launches_gave_never_one_a_login_replaced(rig):
+    """The secret scan of a run's work reads the key names its sandbox got: on its
+    owner's login, not the organisation's key the login replaces; once a launch
+    on the key gave it (a resume on ``organisation``), it is recorded for good."""
+    login = rig.world.add(rig.world.alice)
+    session = rig.started(credential=login.id)
+    assert rig.service.store.get_session(session.id).keys_given == ()
+
+    _stop(rig, session.id)
+    with rig.as_(rig.world.alice):
+        rig.service.resume(session.id, credential=ORGANISATION)
+    rig.wait(session.id, SessionState.IDLE)
+    assert rig.service.store.get_session(session.id).keys_given == (ORG_KEY,)
+
+    _stop(rig, session.id)
+    with rig.as_(rig.world.alice):
+        rig.service.resume(session.id, credential=login.id)
+    rig.wait(session.id, SessionState.IDLE)
+    assert rig.service.store.get_session(session.id).keys_given == (ORG_KEY,)
+
+
+def test_a_key_its_owner_may_not_use_is_never_recorded_and_its_start_is_refused(rig):
+    """A profile slot names a key the session's owner may not ``Use``: it is
+    checked before the record, so the record never holds it, and the delivery
+    refuses the start before it gives anything. The secret scan of the work,
+    which the work service makes on its own authority, never scans for it."""
+    rig.delivery.unusable = {ORG_KEY}
+    session = rig.start(credential=ORGANISATION)
+    rig.wait(session.id, SessionState.FAILED)
+
+    assert rig.service.store.get_session(session.id).keys_given == ()
+    assert rig.held(session.id) == {}
+
+
+def test_a_restart_between_the_record_and_the_delivery_keeps_the_key(rig):
+    """The record is written before the delivery: a stop in the middle (here a
+    delivery that breaks once asked) leaves the key in the record, as it may
+    have been sent."""
+    rig.delivery.broken = True
+    session = rig.start(credential=ORGANISATION)
+    rig.wait(session.id, SessionState.FAILED)
+
+    assert rig.service.store.get_session(session.id).keys_given == (ORG_KEY,)
+
+
+def test_a_session_stored_before_the_keys_were_recorded_keeps_every_key_it_may_have_got(
+    rig,
+):
+    """A session stored before ``keys_given`` (None) may have run on the
+    organisation's key at a launch before: launched again on its owner's login,
+    it records every filled slot its owner may use, so the scan of its work
+    still checks that key (and never one they may not use)."""
+    login = rig.world.add(rig.world.alice)
+    session = rig.started(credential=ORGANISATION)
+    _stop(rig, session.id)
+    store = rig.service.store
+    store.put_session(store.get_session(session.id).but(keys_given=None))
+
+    with rig.as_(rig.world.alice):
+        rig.service.resume(session.id, credential=login.id)
+    rig.wait(session.id, SessionState.IDLE)
+    assert rig.held(session.id) == {LOGIN_ENV: f"login:{login.id}"}
+    assert store.get_session(session.id).keys_given == (ORG_KEY,)
+
+    fresh = rig.started(credential=login.id)
+    assert store.get_session(fresh.id).keys_given == ()
 
 
 def test_with_no_choice_the_first_entry_of_the_order_with_room_runs_it(rig):
@@ -657,6 +726,34 @@ def _resume_refused(rig: Rig, session_id: str, **options: Any) -> str:
     return rig.errors(session_id)[-1]["message"]
 
 
+def test_a_work_agent_s_refusal_says_what_is_true_of_its_person_s_logins(rig):
+    """It never says that the person has no login when they have one: asked to
+    run on the organisation's key, it says so; a login that cannot run it is
+    named, with its state; only with none of the kind does it say there is none."""
+    login = rig.world.add(rig.world.alice, "Work")
+    session = rig.start(context=_agent(rig, rig.world.alice))
+    rig.wait(session.id, SessionState.IDLE)
+    _stop(rig, session.id)
+    with rig.as_(rig.world.alice):
+        asked = _resume_refused(rig, session.id, credential=ORGANISATION)
+    assert "asked to run on the organisation's key" in asked
+    assert "no login" not in asked
+
+    logins = rig.service.logins
+    logins.store.put_login(
+        logins.store.get_login(login.id).but(state=LoginState.REJECTED)
+    )
+    with rig.as_(rig.world.alice):
+        unusable = _resume_refused(rig, session.id)
+    assert "'Work' is rejected" in unusable and "no login" not in unusable
+
+    with rig.as_(rig.world.alice):
+        logins.remove_login(login.id)
+        none = _resume_refused(rig, session.id)
+    assert "You have no login of the kind its program takes" in none
+    assert CLAUDE_CODE_TOKEN in none
+
+
 def test_a_work_agents_session_resumed_by_its_owner_in_person_keeps_the_rule(rig):
     """The rule is the session's (its started_by), not the caller's: its owner
     may not resume it in person on the organisation's key, and with no login of
@@ -677,6 +774,78 @@ def test_a_work_agents_session_resumed_by_its_owner_in_person_keeps_the_rule(rig
             why = _resume_refused(rig, session.id)
         assert AGENTS_LOGIN in why
         assert KEY_ENV not in rig.held(session.id)
+
+
+def _no_login(why: str) -> bool:
+    """The refusal of a work agent whose program takes no personal login: it names
+    the profile and its program."""
+    said = AGENTS_NO_LOGIN.format(profile=KEY_ONLY.name, program=KEY_ONLY.id)
+    return why == said or said in why
+
+
+def test_a_work_agent_whose_program_takes_no_login_is_refused_and_never_on_the_key(rig):
+    """A coordinator's or a Master's program takes no personal login: its start is
+    refused, saying why, and it never runs on the organisation's key, even with a
+    login of its person's (of another program). A person's own session of that
+    program still runs on the key."""
+    rig.world.add(rig.world.alice)
+    session = rig.start(context=_agent(rig, rig.world.alice), profile_id=KEY_ONLY.id)
+    rig.wait(session.id, SessionState.FAILED, SessionState.STOPPED)
+    [error] = rig.errors(session.id)
+    assert error["code"] == "no_credential"
+    assert _no_login(error["message"]), error["message"]
+    assert KEY_ENV not in rig.held(session.id)
+    _nothing_reached_a_sandbox(rig)
+
+    own = rig.started(profile_id=KEY_ONLY.id)
+    assert own.credential == ORGANISATION
+    assert rig.held(own.id) == {KEY_ENV: f"secret:{ORG_KEY}"}
+
+
+def test_a_work_agents_session_whose_program_takes_no_login_is_never_resumed_on_the_key(
+    rig,
+):
+    """The rule is the session's: a session of that program that a work agent's
+    account started (before this rule: on the key) is never resumed on the key, by
+    its owner in person or by the account; and a person's own session of it that a
+    work agent's account resumes is refused too."""
+    agent = _agent(rig, rig.world.alice)
+    before = rig.started(profile_id=KEY_ONLY.id)
+    _stop(rig, before.id)
+    stored = rig.service.store.get_session(before.id)
+    rig.service.store.put_session(
+        replace(
+            stored,
+            started_by=agent.principal.id,
+            started_by_name=agent.principal.name,
+        )
+    )
+    for context in (None, agent):
+        with rig.as_(rig.world.alice, context):
+            assert _no_login(_resume_refused(rig, before.id))
+    own = rig.started(profile_id=KEY_ONLY.id)
+    _stop(rig, own.id)
+    with rig.as_(rig.world.alice, agent):
+        assert _no_login(_resume_refused(rig, own.id))
+
+
+def test_a_work_agents_session_whose_program_takes_no_login_is_not_moved_to_the_key(
+    rig,
+):
+    """The runner's own start of the agent (a recovery, a move: ``moving``) follows
+    the session's rule too: refused, never the organisation's key."""
+    session = rig.start(context=_agent(rig, rig.world.alice), profile_id=KEY_ONLY.id)
+    session = rig.wait(session.id, SessionState.FAILED, SessionState.STOPPED)
+    for moving in (False, True):
+        with pytest.raises(CredentialRefused) as refused:
+            rig.service.session_credentials.choose(
+                session,
+                KEY_ONLY,
+                None,
+                rig.for_service("engine", rig.world.alice),
+                moving=moving,
+            )
+        assert _no_login(str(refused.value))
 
 
 def _iam_elsewhere(monkeypatch: pytest.MonkeyPatch) -> None:

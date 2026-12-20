@@ -9,7 +9,9 @@ import {
   SYSTEM_PATH,
   legacyDataPath,
   legacySystemTabPath,
+  OLD_AUDIT_PATH,
   movedActivityPath,
+  movedAuditPath,
   movedRequestsPath,
   movedTracesPath,
   systemViewPath,
@@ -35,6 +37,9 @@ const MOVED_TO_FEATURES: ReadonlyMap<string, string> = new Map([
   [`${PLATFORM_ACCESS_PATH}/datasets`, PLATFORM_FEATURE_PAGES.datasets],
   [`${PLATFORM_ACCESS_PATH}/vectors`, PLATFORM_FEATURE_PAGES.vectors],
 ]);
+
+/** The platform's old Roles & permissions (`oldAccessRedirect` sends it to Access). */
+const OLD_ROLES = /^\/settings\/roles(?:\/.*)?$/;
 
 /** The Console, whose pages are the Platform tab's again. */
 const OLD_CONSOLE_PATH = '/settings/console';
@@ -88,6 +93,8 @@ const OLD_USERS_ROW = /^\/settings\/users\/(user-[^/]+)$/;
  * - `/settings/modules` (Modules & features, removed) → Platform › Access;
  * - `/settings/console` (the Console, removed) → `/settings`;
  * - `/settings/access/{datasets,vectors}` → `/settings/features/{datasets,vectors}`, the query kept;
+ * - `/settings/access/audit` (Access › Audit, removed, #1862), `/settings/roles?section=audit` →
+ *   Activity's Events under its Administration filter (`?view=events&scope=admin`), the query kept;
  * - `/settings/<table>[/<row id>]` → `/settings/tables/<table>[/<row id>]` (`<name>_table`
  *   was the slug of a table named like a legacy workspace settings path);
  * - `/settings/users/user-<hex>` (a users row) → `/settings/tables/users/<row id>`
@@ -99,6 +106,15 @@ export function platformSettingsRedirect(pathname: string, search = ''): string 
 
   const feature = MOVED_TO_FEATURES.get(pathname.replace(/\/$/, ''));
   if (feature) return `${feature}${query}`;
+
+  // Access › Audit, removed (#1862), and an old Roles & permissions link to it: Activity's
+  // Administration filter.
+  if (
+    pathname.replace(/\/$/, '') === OLD_AUDIT_PATH ||
+    (OLD_ROLES.test(pathname) && params.get('section') === 'audit')
+  ) {
+    return movedAuditPath(params);
+  }
 
   const roles = oldAccessRedirect(pathname, search);
   if (roles) return roles;

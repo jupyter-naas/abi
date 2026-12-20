@@ -75,6 +75,8 @@ def session_to_data(session: Session) -> dict[str, Any]:
         # The account that started it for its owner (a work agent's), by id.
         "started_by": session.started_by,
         "started_by_name": session.started_by_name,
+        # The key names its launches got (names, never a value); None: not recorded.
+        "keys_given": None if session.keys_given is None else list(session.keys_given),
         "environment_id": session.environment_id,
         "repository": session.repository,
         "branch": session.branch,
@@ -207,6 +209,10 @@ def session_from_data(data: dict[str, Any], version: int) -> Session:
         # Absent in a session stored before it was recorded: its owner's.
         started_by=data.get("started_by"),
         started_by_name=data.get("started_by_name"),
+        # Absent in a session stored before it was recorded: not known.
+        keys_given=None
+        if data.get("keys_given") is None
+        else tuple(str(k) for k in data["keys_given"]),
         # Absent in a session stored before sandboxes: none.
         environment_id=data.get("environment_id"),
         repository=data.get("repository"),

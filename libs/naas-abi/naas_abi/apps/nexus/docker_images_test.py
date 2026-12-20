@@ -3,6 +3,7 @@ image serves as the `node` user."""
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -24,6 +25,17 @@ def test_nexus_image_keeps_a_supported_node_pinned_by_digest(name: str) -> None:
     major = int(match.group(1))
     assert major % 2 == 0 and major >= 24 and major not in END_OF_LIFE
     assert "pnpm@latest" not in text
+
+
+@pytest.mark.parametrize("name", ["Dockerfile", "Dockerfile.release"])
+def test_nexus_image_installs_the_pnpm_package_json_names(name: str) -> None:
+    # Node 25 and later ship without Corepack: the image installs pnpm itself,
+    # at the version package.json names, so a Node bump keeps it building.
+    text = (HERE / name).read_text()
+    package_manager = json.loads((HERE / "package.json").read_text())["packageManager"]
+    assert package_manager.startswith("pnpm@")
+    assert f"RUN npm install -g {package_manager}\n" in text
+    assert "corepack" not in text
 
 
 def test_nexus_release_image_keeps_its_server_off_root() -> None:

@@ -166,6 +166,13 @@ class CoordinatorLauncher(Protocol):
         StartRefused when the service doesn't answer."""
         ...
 
+    async def close_session(self, session_id: str) -> bool:
+        """Ends its agent session for good, for a coordinator whose person has no role left: its agent and its sandbox
+        stop, and it never resumes. Whether it closed one still open (a session the service stopped when idle is still
+        open: its sandbox stays for a resume). Closed or gone already is fine (False). Raises StartRefused when the
+        service doesn't answer or refuses."""
+        ...
+
     async def brief(self, session_id: str, text: str) -> bool:
         """Sends `text` as a prompt. False when the session waits at a request and took nothing. Raises NotDelivered
         when the service doesn't take it."""

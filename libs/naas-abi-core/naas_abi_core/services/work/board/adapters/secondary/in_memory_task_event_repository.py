@@ -84,6 +84,15 @@ class InMemoryTaskEventRepository:
             if event.task_id == task_id and event.op == op
         ]
 
+    async def set_head(self, task_id: int, event_id: str, head: str) -> bool:
+        for place, event in enumerate(self._events):
+            if event.id == event_id and event.task_id == task_id:
+                if event.head is not None:
+                    return False
+                self._events[place] = dataclasses.replace(event, head=head)
+                return True
+        return False
+
     async def unsettled(self, project_id: int) -> list[TaskEvent]:
         return [
             event

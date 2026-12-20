@@ -1,0 +1,241 @@
+"""Review rounds in the stage engine: a task sent back to its builder gets the head of its branch read on the forge and
+recorded on the round; its builder is told the round's note and that head, and its next reviewers read the changes since
+it."""
+
+import asyncio
+import dataclasses
+from datetime import timedelta
+
+import pytest
+
+from naas_abi_core.services.work.runs.domain.briefs import round_head, since_round
+from naas_abi_core.services.work.runs.domain.models import ForgeInfo
+from naas_abi_core.services.work.runs.domain.service_test import (
+    BRANCH,
+    NO_REVIEWERS,
+    STANDARD,
+    T0,
+    WEB,
+    all_sessions,
+    at_rest,
+    brief_of,
+    moved,
+    setup,
+    started_for,
+    task,
+)
+
+pytestmark = pytest.mark.anyio
+
+HEAD = "c0ffee" + "1" * 34
+REPOSITORY = "github:acme/web"
+SENT = T0 + timedelta(
+    hours=1
+)  # when the task was sent back: its `stage_since` in In progress
+
+
+class Rounds:
+    """The board's rounds as the stage engine records and reads them: the head of each task's latest round."""
+
+    def __init__(self) -> None:
+        self.recorded: list[tuple] = []
+        self.latest: dict[int, str] = {}
+
+    async def record_head(self, task_id, source, target, at, head):
+        self.recorded.append((task_id, source, target, at, head))
+        self.latest[task_id] = head
+        return True
+
+    async def latest_head(self, task_id):
+        return self.latest.get(task_id)
+
+
+class Heads:
+    """The forge's branches: `found` for each branch asked for, or `fails` raised. `held`: whether a branch still holds
+    a commit asked about."""
+
+    def __init__(self, found=HEAD, fails=None, held=True) -> None:
+        self.found, self.fails, self.held = found, fails, held
+        self.asked: list[tuple[str, str]] = []
+        self.checked: list[tuple[str, str, str]] = []
+
+    async def head(self, repository, branch):
+        self.asked.append((repository, branch))
+        if self.fails is not None:
+            raise self.fails
+        return self.found
+
+    async def holds(self, repository, branch, commit):
+        self.checked.append((repository, branch, commit))
+        return self.held
+
+
+async def sent_back(heads, workflow=NO_REVIEWERS, project=None):
+    """A built task, reviewed and sent back to its builder with a note."""
+    rounds = Rounds()
+    w = await setup(
+        task(stage="ready"),
+        workflow=workflow,
+        project=project or dataclasses.replace(WEB, forge=ForgeInfo(REPOSITORY)),
+        rounds=rounds,
+        heads=heads,
+    )
+    await moved(w, "in_progress")
+    [build] = await all_sessions(w)
+    at_rest(w, build)
+    await moved(w, "review")
+    w.tasks.note("you", "## Findings\n- `login.py:12` leaks the token")
+    await moved(w, "in_progress", entered=SENT)
+    return w, rounds, build
+
+
+async def test_a_task_sent_back_records_its_branch_s_head_and_its_builder_is_told_it():
+    heads = Heads()
+
+    w, rounds, build = await sent_back(heads)
+
+    assert heads.asked == [(REPOSITORY, BRANCH)]
+    assert rounds.recorded == [(12, "review", "in_progress", SENT, HEAD)]
+    assert heads.checked == [(REPOSITORY, BRANCH, HEAD)]  # the branch still holds it
+    [(resumed, note)] = w.sessions.resumed
+    assert resumed == build.session_id
+    assert note.startswith(
+        "Task #12 is back in In progress, sent back from Review, with these notes"
+    )
+    assert "`login.py:12` leaks the token" in note
+    assert round_head(HEAD) in note
+    assert f"`git diff {HEAD}..HEAD`" in note
+
+
+async def test_a_forward_move_or_a_move_back_into_a_column_that_does_not_build_reads_no_head():
+    heads = Heads()
+    rounds = Rounds()
+    w = await setup(
+        task(stage="ready"),
+        workflow=NO_REVIEWERS,
+        project=dataclasses.replace(WEB, forge=ForgeInfo(REPOSITORY)),
+        rounds=rounds,
+        heads=heads,
+    )
+    await moved(w, "in_progress")
+    await moved(w, "review")
+    await moved(w, "security")
+    await moved(w, "review")
+
+    assert (heads.asked, rounds.recorded) == ([], [])
+
+
+async def test_a_forge_that_fails_records_nothing_and_the_builder_still_resumes():
+    w, rounds, build = await sent_back(Heads(fails=ConnectionError("no answer")))
+
+    assert rounds.recorded == []
+    [(resumed, note)] = w.sessions.resumed
+    assert resumed == build.session_id
+    assert "This round starts at" not in note
+
+
+async def test_a_branch_the_forge_lacks_or_a_project_with_no_repository_records_nothing():
+    _, rounds, _ = await sent_back(Heads(found=None))
+    assert rounds.recorded == []
+
+    heads = Heads()
+    _, rounds, _ = await sent_back(heads, project=WEB)
+    assert (heads.asked, rounds.recorded) == ([], [])
+
+
+async def test_a_new_build_of_a_task_sent_back_is_told_the_round_s_head():
+    rounds = Rounds()
+    rounds.latest[12] = HEAD
+    heads = Heads()
+    w = await setup(
+        task(stage="ready"),
+        workflow=NO_REVIEWERS,
+        project=dataclasses.replace(WEB, forge=ForgeInfo(REPOSITORY)),
+        rounds=rounds,
+        heads=heads,
+    )
+
+    await moved(w, "in_progress")
+
+    [build] = await all_sessions(w)
+    assert round_head(HEAD) in brief_of(w, build)
+    assert heads.checked == [(REPOSITORY, BRANCH, HEAD)]
+
+
+async def test_a_round_s_head_the_branch_no_longer_holds_is_not_told():
+    # The branch was rebased, or made again by a new build: a diff since the old head would not be the round's.
+    rounds = Rounds()
+    rounds.latest[12] = HEAD
+    w = await setup(
+        task(stage="ready"),
+        workflow=NO_REVIEWERS,
+        project=dataclasses.replace(WEB, forge=ForgeInfo(REPOSITORY)),
+        rounds=rounds,
+        heads=Heads(held=False),
+    )
+
+    await moved(w, "in_progress")
+
+    [build] = await all_sessions(w)
+    assert "This round starts at" not in brief_of(w, build)
+
+
+async def test_a_slow_read_records_its_head_on_the_round_of_its_own_move():
+    first_read = asyncio.Event()
+
+    class Slow(Heads):
+        """The first read waits until the task was sent back again; the second answers at once."""
+
+        async def head(self, repository, branch):
+            self.asked.append((repository, branch))
+            if len(self.asked) == 1:
+                await first_read.wait()
+                return HEAD
+            return "f" * 40
+
+    rounds = Rounds()
+    w = await setup(
+        task(stage="ready"),
+        workflow=NO_REVIEWERS,
+        project=dataclasses.replace(WEB, forge=ForgeInfo(REPOSITORY)),
+        rounds=rounds,
+        heads=Slow(),
+    )
+    await moved(w, "in_progress")
+    [build] = await all_sessions(w)
+    at_rest(w, build)
+    await moved(w, "review")
+    later = SENT + timedelta(seconds=5)
+
+    previous = w.tasks.put_in("in_progress")
+    w.service.task_moved(12, "in_progress", previous, None, SENT)
+    await asyncio.sleep(0.05)  # the first read waits
+    w.tasks.put_in("review")
+    w.service.task_moved(12, "review", "in_progress")
+    await asyncio.sleep(0.05)
+    previous = w.tasks.put_in("in_progress")
+    w.service.task_moved(12, "in_progress", previous, None, later)
+    await asyncio.sleep(0.05)
+    first_read.set()
+    await w.service.settled()
+
+    assert sorted(rounds.recorded, key=lambda r: r[3]) == [
+        (12, "review", "in_progress", SENT, HEAD),
+        (12, "review", "in_progress", later, "f" * 40),
+    ]
+
+
+async def test_the_next_reviewer_reads_what_changed_since_the_round_s_head():
+    heads = Heads()
+    w, _, _ = await sent_back(heads, workflow=STANDARD)
+    [first_review] = started_for(w, "review")
+    reviewer = next(r for r in await all_sessions(w) if r.agent == "review")
+    at_rest(w, reviewer)
+    at_rest(w, *[r for r in await all_sessions(w) if r.agent == "build"])
+    w.sessions.resumed.clear()
+
+    await moved(w, "review")
+
+    resumed = dict(w.sessions.resumed)
+    assert first_review is not None
+    assert since_round(HEAD) in resumed[reviewer.session_id]

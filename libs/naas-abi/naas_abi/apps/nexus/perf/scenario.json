@@ -23,13 +23,13 @@
           "path": "/api/search/topics/{id}/results?workspace_id={ws}&q={q}&offset=0&limit=20",
           "note": "SPARQL over the workspace's graphs, cached a day server-side"
         },
-        { "name": "search.files", "path": "/api/files/?path=&workspace_id={ws}&scope=workspace&limit=50&search={q}" },
-        { "name": "search.datasets", "path": "/api/datasets/?workspace_id={ws}" },
-        { "name": "search.agents", "path": "/api/agents/?workspace_id={ws}" },
-        { "name": "search.conversations", "path": "/api/chat/conversations?workspace_id={ws}&limit=200" },
-        { "name": "search.documents", "path": "/api/documents/projects?workspace_id={ws}" },
-        { "name": "search.slides", "path": "/api/slides/projects?workspace_id={ws}" },
-        { "name": "search.sheets", "path": "/api/sheets/projects?workspace_id={ws}" }
+        { "name": "search.files", "path": "/api/files/?path=&workspace_id={ws}&scope=workspace&limit=50&search={q}", "feature": "files" },
+        { "name": "search.datasets", "path": "/api/datasets/?workspace_id={ws}", "feature": "datasets" },
+        { "name": "search.agents", "path": "/api/agents/?workspace_id={ws}", "feature": "agents" },
+        { "name": "search.conversations", "path": "/api/chat/conversations?workspace_id={ws}&limit=200", "feature": "chat" },
+        { "name": "search.documents", "path": "/api/documents/projects?workspace_id={ws}", "feature": "documents" },
+        { "name": "search.slides", "path": "/api/slides/projects?workspace_id={ws}", "feature": "slides" },
+        { "name": "search.sheets", "path": "/api/sheets/projects?workspace_id={ws}", "feature": "sheets" }
       ]
     },
     "apps": {

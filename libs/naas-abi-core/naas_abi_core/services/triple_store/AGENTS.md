@@ -27,6 +27,8 @@ CRUD + SPARQL facade over RDF named graphs. Publishes domain events on every mut
 
 ```python
 class ITripleStorePort:
+    union_default_graph: bool = False        # the default graph is the union of the named graphs
+    supports_graph_management: bool = True   # False: fs / object_storage (no graph names)
     def insert(triples: Graph, graph_name: URIRef)
     def remove(triples: Graph, graph_name: URIRef)
     def get() -> Graph
@@ -76,6 +78,11 @@ load_schemas(filepaths)                                  # parallel, max 8 worke
 remove_schema(filepath)                                  # → publishes SchemaRemoved
 get_schema_graph() -> Graph
 ```
+
+Snapshots of every named graph to object storage, and their restore, are the
+`triple_store_snapshot` service over this one ([AGENTS.md](../triple_store_snapshot/AGENTS.md)):
+it reads `export`, writes back through `insert` after `clear_graph`, and refuses
+a store whose `supports_graph_management` is `False`.
 
 ## Schema loading
 

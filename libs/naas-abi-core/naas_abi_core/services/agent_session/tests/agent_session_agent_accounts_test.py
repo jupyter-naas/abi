@@ -33,7 +33,13 @@ from naas_abi_core.services.agent_session.ontologies.modules.AgentSessionEventOn
     AgentSessionStarted,
 )
 from naas_abi_core.services.agent_session.tests.machine_support import RecordedEvents
+from naas_abi_core.services.agent_session.tests.own_logins import (
+    login_catalog,
+    login_services,
+    own_login,
+)
 from naas_abi_core.services.agent_session.tests.support import (
+    FAKE,
     build,
     wait_request,
     wait_state,
@@ -77,7 +83,16 @@ class World:
         self.iam._register_catalog(NEXUS)
         self.h = IAMHarness(self.iam)
         self.events = RecordedEvents()
-        self.service = wire(build(tmp_path), self.iam, events=self.events)
+        # A coordinator runs on its person's own login: the fake program takes one, and Alice has one.
+        self.service = wire(
+            build(
+                tmp_path,
+                profiles=login_catalog(FAKE),
+                **login_services(lambda: datetime.now(UTC)),
+            ),
+            self.iam,
+            events=self.events,
+        )
         self.offers = _Offers()
         self.service.register_offer_check(self.offers)
         self.workspace = self.h.register("ws-1", ORG)
@@ -99,6 +114,7 @@ class World:
         with self.h.as_(actor="api", on_behalf_of=self.alice):
             self.account = self.accounts.switch_on(self.name, [self.project])
         self.consent = Consent(by=self.alice.id)
+        self.login = own_login(self.service, self.alice)
 
     def as_person(self, person, container: str | None = None):
         context = self.h.context(actor="api", on_behalf_of=person)
@@ -157,6 +173,8 @@ def test_a_start_by_its_coordinator_is_the_person_s_session(world):
     assert world.offers.seen[-1].principal.id == world.alice.id
     assert world.offers.seen[-1].on_behalf_of is None
     wait_state(world.service, session.id, "idle")
+    # On her own login, never the organisation's key.
+    assert world.service.store.get_session(session.id).credential == world.login.id
     # The person reads and acts on it as on any of their sessions.
     with world.as_person(world.alice):
         assert world.service.get(session.id).owner == world.alice.id

@@ -290,17 +290,25 @@ class Conversations:
     # Writing to a coordinator
 
     async def message(
-        self, key: CoordinatorKey, author: str, text: str, by: str
+        self,
+        key: CoordinatorKey,
+        author: str,
+        text: str,
+        by: str,
+        in_person: bool = True,
     ) -> LogEntry:
         """A message from its person (`by`, their principal id; `author`, their name): kept with its author, and sent to
-        the coordinator, marked "From <author>:", once it takes input (it starts if need be). Raises OutOfScope (another
+        the coordinator, marked "From <author>:", once it takes input (it starts if need be). Written `in_person` (not by
+        an agent or a key acting for them), it starts it after a failed start too. Raises OutOfScope (another
         person's coordinator), StartRefused (off, can't start: nothing is kept), CoordinatorNotFound or
         InvalidRequest."""
         if by != key.person:
             raise OutOfScope(NOT_YOUR_COORDINATOR)
         text = message_text(text)
         author = author_name(author)
-        await self._coordinators.wake(key, from_sender(author, text), message=True)
+        await self._coordinators.wake(
+            key, from_sender(author, text), message=True, again=in_person
+        )
         return await self.add(
             NewEntry(key, EntryKind.YOU, text, self._clock(), author=author)
         )
@@ -311,12 +319,14 @@ class Conversations:
         reason: str,
         task_id: int | None = None,
         message: bool = False,
+        again: bool = False,
     ) -> CoordinatorState:
         """The work service's wake: a wait (about `task_id`), a quiet project, what routing hands it. What woke it goes
         in its log too. It checks no person, as no person calls it: its callers wake the coordinator a wait or a project
-        of its person's chain goes to. A person wakes their coordinator by writing to it (`message`, which checks them).
-        Raises as `Coordinators.wake`."""
-        state = await self._coordinators.wake(key, reason, task_id, message)
+        of its person's chain goes to. A person wakes their coordinator by writing to it (`message`, which checks them),
+        or with its Wake (`again`, checked by its caller): either starts it again after a failed session. Raises as
+        `Coordinators.wake`."""
+        state = await self._coordinators.wake(key, reason, task_id, message, again)
         await self.add(
             NewEntry(
                 key, EntryKind.WOKE, reason.strip(), self._clock(), task_id=task_id

@@ -228,6 +228,11 @@ class LoginService(Logins):
         # Called with a login id and ``removed`` or ``replaced`` once its token
         # ends: the service stops the agents that run on it (never raises).
         self.on_token_end: Callable[[str, str], object] | None = None
+        # Each called with an owner's principal id once their logins may run
+        # more than before (a login added, a token replaced, a new order, a
+        # usage reading that found room): a work agent refused for want of a
+        # login may start again (never raises). In process only.
+        self._logins_changed: list[Callable[[str], object]] = []
 
     # -- who ----------------------------------------------------------------------
 
@@ -406,6 +411,7 @@ class LoginService(Logins):
             )
             self._change_order(owner, kind, lambda entries: (*entries, login_id))
         self._activity(LOGIN_ADDED, login)
+        self._tell_changed(owner)
         return self._view(login, key_id)
 
     def replace_token(
@@ -448,6 +454,7 @@ class LoginService(Logins):
                 login = self._write(login, change)
         self._activity(LOGIN_TOKEN_REPLACED, login)
         self._token_ended(login.id, "replaced")
+        self._tell_changed(login.owner)
         return self._view(login, key_id)
 
     # -- other writes ------------------------------------------------------------------
@@ -504,6 +511,7 @@ class LoginService(Logins):
                     f"and {ORGANISATION!r} at most once"
                 )
             order = self._change_order(owner, kind, lambda _entries: wanted)
+        self._tell_changed(owner)
         return order
 
     def _change_order(
@@ -579,6 +587,8 @@ class LoginService(Logins):
             except StoredLoginNotFound:
                 raise LoginNotFoundError(login.id) from None
         self._out_entry(before, login, now)
+        if login.usage_available and not before.usage_available:
+            self._tell_changed(login.owner)
         return self._view(login, key_id)
 
     # -- the usage limit (in process only: the runner's) ---------------------------------
@@ -800,6 +810,22 @@ class LoginService(Logins):
             logger.warning(
                 f"agent_session: a login's activity entry failed ({type(exc).__name__})"
             )
+
+    def on_logins_changed(self, listener: Callable[[str], object]) -> None:
+        """``listener`` is called with an owner's principal id once their
+        logins may run more than before: a login added, a token replaced, a
+        new order, a usage reading that found room again. In process only."""
+        self._logins_changed.append(listener)
+
+    def _tell_changed(self, owner: str) -> None:
+        for listener in list(self._logins_changed):
+            try:
+                listener(owner)
+            except Exception as exc:  # noqa: BLE001 - the write is done
+                logger.warning(
+                    "agent_session: a listener of login changes failed "
+                    f"({type(exc).__name__})"
+                )
 
     def _token_ended(self, login_id: str, reason: str) -> None:
         hook = self.on_token_end

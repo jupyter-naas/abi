@@ -143,7 +143,7 @@ from naas_abi_core.services.work.master.adapters.secondary.runs_master_projects 
 )
 from naas_abi_core.services.work.master.domain.agent import MasterAgent
 from naas_abi_core.services.work.master.domain.master import Master
-from naas_abi_core.services.work.master.domain.models import MasterKey
+from naas_abi_core.services.work.master.domain.models import MasterKey, MasterRequest
 from naas_abi_core.services.work.master.ports import (
     AgentLauncher,
     ApiDispatcher,
@@ -174,6 +174,7 @@ log = logging.getLogger(__name__)
 NOT_ACTING = "It stopped: {why}."
 NOT_A_MEMBER = "its person no longer has a role in the organisation"
 COORDINATOR_HALTED = "its coordinator stopped: {why}"
+COORDINATOR_NOT_ACTING = "its coordinator may no longer act for its person: {why}"
 ROLE_UNREAD = "its person's role in the organisation could not be read at {checks} rights checks in a row"
 # The rights checks in a row whose read of a person's role fails before their live Masters stop: a lasting failure (a
 # principal deleted) never keeps a Master live on the person's login.
@@ -214,6 +215,8 @@ class OrganisationContext:
 
 
 Rights = Callable[[CoordinatorKey], Awaitable[str | None]]
+# Whether a person has a role in the organisation (workspace None), or in a workspace of it or org-wide.
+Member = Callable[[str, str | None], bool]
 
 
 @dataclass(frozen=True)
@@ -228,6 +231,9 @@ class OrganisationBinding:
     account can act: each call is refused, `NotActing`, saying why).
     `project_container(project_id)` and `organisation_container(org)`: IAM's containers, for the agents' reach.
     `rights(ctx)`: why a coordinator may no longer act for its person, None while it may (None: never asked).
+    `person_rights(ctx)`: the same for its person alone (a role where it is, the right to have it), whatever its
+    account's state: asked at an approval, where the steps run as the approver, and for a coordinator switched off
+    with open requests (None: never asked). Each raises on a read error, which decides nothing.
     `notifications`: the people's "Needs you" inbox (the notification service; None: no item is sent).
     `workspace_container(workspace_id)`: IAM's container of a workspace, for an item that names no project.
     `master_git`: where the Masters run git (`SandboxMasterGit` on the agent sessions' sandboxes; in memory when
@@ -248,6 +254,7 @@ class OrganisationBinding:
         default_factory=lambda: AgentSessionsBinding(RefusingRuns())
     )
     rights: Callable[[OrganisationContext], Rights | None] = lambda ctx: None
+    person_rights: Callable[[OrganisationContext], Rights | None] = lambda ctx: None
     accounts: AgentAccounts | None = None
     act_as_engine: bool = True
     history: History | None = None
@@ -263,11 +270,14 @@ class OrganisationBinding:
     action_rights: Callable[[OrganisationContext], ActionRights | None] = lambda ctx: (
         None
     )
-    # Whether a person still has a role in the organisation (at it, or in one of its workspaces), asked in a worker
-    # thread at each rights check: the live Masters of a person who has none are stopped. None: never asked.
-    members: Callable[[OrganisationContext], Callable[[str], bool] | None] = (
-        lambda ctx: None
-    )
+    # Why the caller may not merge into a repository a task lands in (repository, pull request number), None when they
+    # may: asked in a request approver's call before a step that lands the task. None: never asked.
+    merge_rights: Callable[[str | None, int | None], str | None] | None = None
+    # Whether a person still has a role in the organisation (at it, or in one of its workspaces), or with a workspace
+    # in that workspace (or org-wide), asked in a worker thread: at each rights check, the live Masters of a person who
+    # has none are stopped; a wait on a person with none where it is goes to the approvers. Raises on a read error.
+    # None: never asked.
+    members: Callable[[OrganisationContext], Member | None] = lambda ctx: None
 
 
 @dataclass
@@ -301,14 +311,24 @@ class OrganisationWork:
     timings: OrganisationTimings
     workspaces: set[str] = field(default_factory=set)
     # `OrganisationBinding.members`: whether a person still has a role in the organisation.
-    member: Callable[[str], bool] | None = None
+    member: Member | None = None
+    # `OrganisationBinding.person_rights`: for a coordinator switched off with open requests.
+    person_rights: Rights | None = None
     # The rights checks in a row that could not read a person's role, by person.
     _role_unread: dict[str, int] = field(default_factory=dict)
+    # The Masters ended once their person had no role left, by key and session: not read or closed again.
+    _masters_ended: set[tuple[Any, str | None]] = field(default_factory=set)
     _open: list[Wait] = field(default_factory=list)
     # The accounts of coordinators switched off whose suspension IAM did not make: suspended again at each check.
     _not_suspended: set[str] = field(default_factory=set)
     _loops: list[asyncio.Task[None]] = field(default_factory=list)
     _started: bool = False
+
+    def __post_init__(self) -> None:
+        # A Master ended because its person left never runs again, also when its session is resumed from outside.
+        self.master_agent.revivable = lambda key, session_id: (
+            (key, session_id) not in self._masters_ended
+        )
 
     # Life
 
@@ -405,10 +425,13 @@ class OrganisationWork:
     # The agent sessions
 
     def knows(self, session_id: str) -> bool:
-        """Whether the session is one of its coordinators', threads' or Masters'."""
+        """Whether the session is one of its coordinators', threads' or Masters', live or saved not live: a stopped one
+        may be started again from outside (a prompt on the agent sessions page), and its report is looked at."""
         return (
             session_id in self.coordinators.live_sessions()
             or session_id in self.master_agent.sessions()
+            or any(s.session_id == session_id for s in self.coordinators.saved())
+            or any(s.session_id == session_id for s in self.master_agent.saved())
         )
 
     def reported(self, session_id: str) -> None:
@@ -416,6 +439,11 @@ class OrganisationWork:
         at now."""
         self.coordinators.sessions_changed({session_id})
         self.master_agent.sessions_changed([session_id])
+
+    def logins_changed(self, person: str) -> None:
+        """The person's logins may run more than before: their refusals for want of a login no longer stand."""
+        self.coordinators.logins_changed(person)
+        self.master_agent.logins_changed(person)
 
     def agent_facts(self, since: datetime) -> list[AgentFact]:
         """Its live coordinators' and Masters' sessions, as the waits read them: each one's last known state."""
@@ -537,7 +565,8 @@ class OrganisationWork:
 
     async def check_rights(self) -> None:
         """Each coordinator switched on whose person may no longer have it act for them (`rights`) is halted, with
-        the reason. The accounts a switch-off did not suspend are suspended again first."""
+        the reason, and its open requests go stale with it (nothing of them runs, whoever approves). The accounts a
+        switch-off did not suspend are suspended again first."""
         await self._suspend_again()
         if self.rights is None:
             return
@@ -556,26 +585,60 @@ class OrganisationWork:
                 key, NOT_ACTING.format(why=why), config
             ):
                 log.info("work host: %s stops: %s", key, why)
-        await self._stop_masters_of_people_gone()
-
-    async def _stop_masters_of_people_gone(self) -> None:
-        """A live Master stops when it is no longer its person's to run: every Master (a person's own, and each of
-        their coordinators') of a person with no role left in the organisation (`member`), whose role could not be
-        read at `ROLE_UNREAD_CHECKS` checks in a row, and a coordinator's Master whose coordinator is halted. IAM's
-        personal grant alone reaches a person's Masters anywhere; their tool calls are refused already, and this ends
-        their sessions too. The log says why."""
+                closed = await self.requests.stale_of(key, why)
+                if closed:
+                    log.info("work host: %s requests of %s went stale", closed, key)
+        await self._close_requests_of_people_gone({config.key for config in configs})
         roles: dict[str, str | None] = {}
-        for master in sorted(
-            self.master_agent.sessions().values(), key=lambda m: m.key
-        ):
+        await self._stop_masters_of_people_gone(roles)
+        await self._end_coordinators_of_people_gone(roles)
+        denied = await self.master.close_gone()
+        if denied:
+            log.info("work host: %s Master requests of people gone were denied", denied)
+
+    async def _stop_masters_of_people_gone(self, roles: dict[str, str | None]) -> None:
+        """A Master is no longer its person's to run:
+        - every Master (a person's own, and each of their coordinators') of a person with no role left in the
+          organisation (IAM answered so: `member`) ends: its agent session closes, so that its agent and its sandbox
+          stop and it never resumes (`MasterAgent.end`), a Master stopped before whose session is still open too. One
+          ended is remembered by its session, so later checks neither read nor close it again; a new start of it is
+          checked again;
+        - a live Master of a person whose role could not be read at `ROLE_UNREAD_CHECKS` checks in a row only stops,
+          as a stop it can be started again: a read error ends nothing for good;
+        - a live coordinator's Master whose coordinator is halted stops.
+        IAM's personal grant alone reaches a person's Masters anywhere; their tool calls are refused already, and this
+        ends their sessions too. The log says why. One that does not stop or end is asked again at the next check.
+        `roles`: each person's role as read at this check (`_role_gone`), shared with the coordinators'."""
+        live = {m.key for m in self.master_agent.sessions().values()}
+        for master in self.master_agent.saved():
             key = master.key
-            why = self._coordinator_halted(key)
-            if why is None:
-                if key.person not in roles:
-                    roles[key.person] = await self._role_gone(key.person)
-                why = roles[key.person]
-            if why is None:
+            if (key, master.session_id) in self._masters_ended and key not in live:
                 continue
+            if key.person not in roles:
+                roles[key.person] = await self._role_gone(key.person)
+            why = roles[key.person]
+            if why == NOT_A_MEMBER:
+                try:
+                    closed = await self.master_agent.end(key)
+                except Exception:
+                    log.warning(
+                        "work host: the Master %s did not end", key, exc_info=True
+                    )
+                    continue
+                self._masters_ended.add((key, master.session_id))
+                if closed:
+                    log.info(
+                        "work host: the Master %s ends, its session closed: %s",
+                        key,
+                        why,
+                    )
+                continue
+            if key not in live:
+                continue
+            if why is None:
+                why = self._coordinator_halted(key)
+                if why is None:
+                    continue
             try:
                 if key.personal:
                     await self.master_agent.stop(key.person)
@@ -585,6 +648,55 @@ class OrganisationWork:
                 log.warning("work host: the Master %s did not stop", key, exc_info=True)
                 continue
             log.info("work host: the Master %s stops: %s", key, why)
+
+    async def _end_coordinators_of_people_gone(
+        self, roles: dict[str, str | None]
+    ) -> None:
+        """Every coordinator (switched on, halted or off) of a person with no role left in the organisation (IAM
+        answered so: `member`) has its agent sessions closed, its main session's and its threads' (`Coordinators.end`):
+        their agents and sandboxes stop, and they never resume. A halt or a switch-off of a person who keeps a role
+        only stops them, as before. A role not read closes nothing. A coordinator ended keeps no session, so later
+        checks have nothing to close; one that does not close is asked again at the next check. `roles`: shared with
+        the Masters' check."""
+        keys = {s.key for s in self.coordinators.saved() if s.session_id}
+        for key in sorted(keys, key=str):
+            if key.person not in roles:
+                roles[key.person] = await self._role_gone(key.person)
+            if roles[key.person] != NOT_A_MEMBER:
+                continue
+            try:
+                closed = await self.coordinators.end(key)
+            except Exception:
+                log.warning("work host: %s did not end", key, exc_info=True)
+                continue
+            if closed:
+                log.info(
+                    "work host: %s ends, its sessions closed: %s", key, NOT_A_MEMBER
+                )
+
+    async def _close_requests_of_people_gone(
+        self, checked: set[CoordinatorKey]
+    ) -> None:
+        """The open requests of a coordinator not checked above (switched off, or halted before) whose person may no
+        longer have it act for them (`person_rights`) go stale with why: their "Needs you" items close, so nothing
+        reaches a person who left. A right not read decides nothing: asked again at the next check."""
+        if self.person_rights is None:
+            return
+        keys = {request.key for request in await self.requests.open()} - checked
+        for key in sorted(keys, key=str):
+            halted = self.coordinators.halted(key)
+            try:
+                why = halted if halted is not None else await self.person_rights(key)
+            except Exception:
+                log.exception("work host: the right of %s was not read", key)
+                continue
+            if why is None:
+                continue
+            closed = await self.requests.stale_of(key, why)
+            if closed:
+                log.info(
+                    "work host: %s requests of %s went stale: %s", closed, key, why
+                )
 
     def _coordinator_halted(self, key: MasterKey) -> str | None:
         """Why a coordinator's Master stops with its coordinator: the halt's reason; None for a person's own."""
@@ -602,7 +714,7 @@ class OrganisationWork:
         if member is None:
             return None
         try:
-            has_role = await asyncio.to_thread(member, person)
+            has_role = await asyncio.to_thread(member, person, None)
         except Exception:
             failed = self._role_unread[person] = self._role_unread.get(person, 0) + 1
             log.exception("work host: the role of %s was not read (%d)", person, failed)
@@ -773,16 +885,19 @@ def compose_organisation(
     master_cell: list[MasterAgent] = []
     coordinator_masters = AgentCoordinatorMasters(lambda: master_cell[0])
     approvers = binding.approvers(context)
+    rights = binding.rights(context)
+    person_rights = binding.person_rights(context)
     requests = Requests(
         request_store,
         coordinators,
         conversations,
         places,
-        OrganisationRequestTasks(scope),
+        OrganisationRequestTasks(scope, binding.merge_rights),
         clock=clock,
         every=timings.requests_every,
         masters=coordinator_masters,
         approvers=approvers,
+        rights=person_rights,
     )
     proposals = Proposals(
         proposal_store,
@@ -860,6 +975,26 @@ def compose_organisation(
     )
     master_cell.append(master_agent)
     context.master_agent = master_agent
+    member = binding.members(context)
+
+    async def master_gone(request: MasterRequest) -> str | None:
+        """Why a Master's request may not run: its coordinator is halted, or its person may no longer have it act for
+        them (`person_rights`: a role where it is, the right); for a person's own, they have no role left in the
+        organisation. Raises on a read error, which decides nothing."""
+        key = request.master
+        if not key.personal:
+            coordinator = CoordinatorKey(Kind(key.kind.value), key.id, key.person)
+            halted = coordinators.halted(coordinator)
+            if halted is not None:
+                return COORDINATOR_HALTED.format(why=halted)
+            if person_rights is not None and (why := await person_rights(coordinator)):
+                return COORDINATOR_NOT_ACTING.format(why=why)
+            return None
+        if member is None:
+            return None
+        has_role = await asyncio.to_thread(member, key.person, None)
+        return None if has_role else NOT_A_MEMBER
+
     master = Master(
         master_sessions,
         request_log,
@@ -871,6 +1006,7 @@ def compose_organisation(
         agents=master_agent,
         approvers=approvers,
         gates=OrganisationStageGates(scope),
+        gone=master_gone,
     )
 
     needs_you = NeedsYou(
@@ -885,6 +1021,7 @@ def compose_organisation(
         master=master,
         clock=clock,
         every=timings.needs_you_every,
+        member=member,
     )
 
     # Who hears whom.
@@ -919,9 +1056,10 @@ def compose_organisation(
         BoardTaskProposals(proposals, session_owner=owner),
         acting,
         binding.accounts,
-        binding.rights(context),
+        rights,
         timings,
-        member=binding.members(context),
+        member=member,
+        person_rights=person_rights,
     )
     waits_cell.append(work.open_waits)
     context.open_waits = work.open_waits

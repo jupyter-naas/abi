@@ -1,0 +1,37 @@
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix dc: <http://purl.org/dc/terms/> .
+@prefix dc11: <http://purl.org/dc/elements/1.1/> .
+@prefix abi: <http://ontology.naas.ai/abi/> .
+@prefix organization: <http://ontology.naas.ai/abi/organization/> .
+
+# The changes an organization's administrators make to its email domains (added,
+# verified, changed, removed). Recorded like every other abi:AdminChange (requested,
+# then succeeded or failed; no record, no change); Access › Audit lists them.
+# Decision: docs/adr/20261209_activity_permissions_bridge.md, S6 (#1868).
+
+abi:OrganizationEventOntology a owl:Ontology ;
+  dc:title "Organization Event Ontology"@en ;
+  dc:description "Events recorded for the administration changes made to an organization: its email domains."@en ;
+  dc:license <https://creativecommons.org/licenses/by/4.0/> ;
+  owl:imports <http://ontology.naas.ai/abi/IAMChangeEventOntology>, <http://ontology.naas.ai/abi/ActionOntology> ;
+  abi:pythonPackage    "naas_abi.apps.nexus.apps.api.app.services.organizations" ;
+  abi:ontologyResource "ontologies/modules/OrganizationEventOntology.ttl" ;
+  abi:pythonResource   "ontologies/modules/OrganizationEventOntology.py" ;
+  dc11:date "2026-12-09"^^xsd:date .
+
+# DomainChange: an email domain of the organization added, verified, changed
+# (the identity provider its sign-ins go to) or removed.
+organization:DomainChange a owl:Class ;
+    rdfs:label "DomainChange"@en ;
+    rdfs:subClassOf abi:AdminChange ;
+    abi:realizesAction
+        <http://ontology.naas.ai/abi/action/nexus/AddOrganizationDomain>,
+        <http://ontology.naas.ai/abi/action/nexus/RemoveOrganizationDomain>,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateOrganizationDomain>,
+        <http://ontology.naas.ai/abi/action/nexus/VerifyOrganizationDomain> ;
+    skos:definition "An administration change to an organization's email domains: a domain added, verified, changed or removed."@en .
+

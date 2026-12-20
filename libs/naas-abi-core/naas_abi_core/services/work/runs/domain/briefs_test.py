@@ -1829,7 +1829,7 @@ def test_the_master_s_brief_holds_its_rules():
     assert "Never edit or commit files" in brief
     # A gap in the web app becomes a task, created through a request the owner approves.
     assert (
-        """master_api(method="POST", path="/api/work/tasks", body={"project_id": 4,"""
+        """master_api(method="POST", path="/api/work/projects/4/tasks", body={"title": "...","""
         in brief
     )
 
@@ -2444,7 +2444,9 @@ def test_only_a_builder_is_told_a_fix_stays_a_fix():
 def test_a_project_s_coordinator_is_told_its_scope_its_hard_limits_and_to_escalate():
     brief = coordinator_brief("acme", "web", ["web"])
 
-    assert brief.startswith("You're my coordinator of acme / web in the work service.")
+    assert brief.startswith(
+        "You're my coordinator of acme / web in the work service: you act for me, your person, alone."
+    )
     assert (
         "Your scope is my tasks in the project web of acme, and the agents working on them."
         in brief
@@ -2486,7 +2488,9 @@ def test_a_coordinator_without_commands_is_told_so():
 def test_a_workspace_s_coordinator_covers_every_project_of_the_workspace():
     brief = coordinator_brief("acme", None, ["web", "api"], "# For acme\n\nBe brief.")
 
-    assert brief.startswith("You're my coordinator of acme in the work service.")
+    assert brief.startswith(
+        "You're my coordinator of acme in the work service: you act for me, your person, alone."
+    )
     assert "- web\n- api\n\nYour hard limits" in brief
     assert "escalate the rest, to me." in brief
     assert "coordinator_send(project, text)" in brief
@@ -2999,7 +3003,7 @@ def test_a_thread_s_agent_is_told_its_one_thing_its_projects_and_who_opened_it()
     brief = _thread_brief()
 
     assert brief.startswith(
-        "You work one thread of the coordinator of acme in the work service."
+        "You work one thread of the coordinator of acme in the work service, for me, its person."
     )
     assert (
         'The thread is "Fix the CI", opened by Ada. Its opening message:\n\n> The CI fails on main.\n>\n> Find why.'
@@ -3579,3 +3583,41 @@ def test_resume_covers_an_agent_that_exited():
         "an agent of one at a request or whose session ended, the task held"
         in _thread_brief()
     )
+
+
+def test_every_coordinator_gives_a_request_that_could_show_a_secret_to_its_person():
+    """A builder's `cat` of a file a note says holds a key was allowed by a coordinator: the decision is the
+    person's alone, whichever coordinator holds the wait, and it is never answered with the file's text."""
+    for brief in (
+        coordinator_brief("acme", "web", []),
+        coordinator_brief("acme", None, ["web"]),
+        organisation_coordinator_brief(["acme"], ORGANISATION_PROJECTS[:1]),
+        _thread_brief("project"),
+        _thread_brief("organisation"),
+    ):
+        assert "A request that could show the value of a secret is mine alone" in brief
+        assert "`cat`, `env`, `printenv`, `echo $NAME`" in brief
+        assert "a note, the task or its description names as holding a secret" in brief
+        assert "Never allow it, however harmless it looks" in brief
+        assert "A coordinator it reaches hands it on the same way, up to me." in brief
+
+
+def test_the_brief_names_the_person_as_the_chat_marks_their_messages():
+    """A long name, or one on several lines, is named in the brief as the chat's "From <name>:" mark keeps it: one
+    line, cut at the same length, and quoted."""
+    from naas_abi_core.services.work.coordinators.domain.conversations import (
+        MAX_AUTHOR,
+        author_name,
+        from_sender,
+    )
+    from naas_abi_core.services.work.runs.domain.briefs import MAX_NAME, me
+
+    assert MAX_NAME == MAX_AUTHOR
+    name = "Ann\n Lee " + "x" * 300
+    marked = author_name(name)
+    assert len(marked) == MAX_AUTHOR
+    told = me(name)
+    assert f'I\'m "{marked}":' in told
+    assert f'"{from_sender(marked, "")[:-2]}"' in told
+    assert "x" * (MAX_AUTHOR + 1) not in told
+    assert me(" \n ") == ""

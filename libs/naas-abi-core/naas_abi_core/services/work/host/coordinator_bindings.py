@@ -141,7 +141,9 @@ STEP_ACTIONS = {
     "land": "work:LandTask",
     "move": "work:MoveTask",
     "lift-hold": "work:StartRun",
-    "landing": "work:UpdateTask",
+    # Landing on or off decides whether the task lands, and off keeps a failed landing's work: a person's own choice of
+    # it is a landing's (no direct operation turns it, and a discard needs `work:LandTask`).
+    "landing": "work:LandTask",
     "git": "work:LandTask",
     "approve": "work:ApproveStage",  # `approve:<column>`: a move over a gate (`approvers.APPROVE`)
 }
@@ -150,6 +152,7 @@ API_ACTIONS = (
     ("POST", "/notes", "work:AddNote"),
     ("POST", "/move", "work:MoveTask"),
     ("POST", "/approve", "work:ApproveStage"),
+    ("POST", "/land", "work:LandTask"),
     ("POST", "/archive", "work:ArchiveTask"),
     ("POST", "/unarchive", "work:ArchiveTask"),
     ("POST", "/links", "work:LinkTasks"),

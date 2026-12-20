@@ -27,6 +27,7 @@ import nats
 import nats.micro
 from google.protobuf.message import DecodeError, Message
 from naas_abi_core import logger
+from naas_abi_core.engine.call_context import call_subject
 from naas_abi_core.engine.nats_auth import TokenVerifier
 from naas_abi_core.engine.nats_dispatch import DomainRPCDispatcher
 from naas_abi_core.engine.nats_rpc import (
@@ -330,6 +331,11 @@ class SourceControlPrimaryAdapterNATS(ServicePrimary):
             name="ensure_user",
             subject=f"{SUBJECT_PREFIX}.ensure_user",
             handler=self._handle_ensure_user,
+        )
+        await service.add_endpoint(
+            name="own_forge_user",
+            subject=f"{SUBJECT_PREFIX}.own_forge_user",
+            handler=self._handle_own_forge_user,
         )
         await service.add_endpoint(
             name="ensure_repo",
@@ -720,6 +726,26 @@ class SourceControlPrimaryAdapterNATS(ServicePrimary):
             external_id=req.external_id, email=req.email, username=req.username
         )
         return source_control_pb2.EnsureUserResponse(user_id=user_id)
+
+    async def _handle_own_forge_user(self, request: Request) -> None:
+        await self._handle(
+            request,
+            source_control_pb2.OwnForgeUserRequest,
+            source_control_pb2.OwnForgeUserResponse,
+            self._call_own_forge_user,
+        )
+
+    def _call_own_forge_user(
+        self, req: source_control_pb2.OwnForgeUserRequest
+    ) -> source_control_pb2.OwnForgeUserResponse:
+        # The principal is the verified caller's, never a request field.
+        del req
+        if isinstance(self._adapter, SourceControlService):
+            username = self._adapter.own_forge_user()
+        else:
+            subject = call_subject()
+            username = self._adapter.find_user(external_id=subject) if subject else None
+        return source_control_pb2.OwnForgeUserResponse(username=username or "")
 
     def _on_forge(self, method: str, forge: str, **values: object) -> Any:
         """``method`` of the wrapped service with the request's ``forge``

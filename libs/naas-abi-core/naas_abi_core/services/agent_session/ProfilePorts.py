@@ -812,6 +812,14 @@ class CredentialDelivery(ABC):
     # organisation's key.
     takes_logins: bool = False
 
+    def usable(self, session: Session, profile: Profile) -> tuple[str, ...] | None:
+        """The keys of the profile's slots that the session's owner may ``Use``
+        now (``secret:Use``, as ``launch`` would check it): asked before the
+        launch records them and before anything is sent. A key outside it is
+        refused by the delivery and never reaches the sandbox. None: the
+        adapter cannot tell (each slot counts)."""
+        return None
+
     @abstractmethod
     def launch(self, session: Session, profile: Profile) -> dict[str, str]:
         """The profile's secrets, on the organisation's key. A credential of

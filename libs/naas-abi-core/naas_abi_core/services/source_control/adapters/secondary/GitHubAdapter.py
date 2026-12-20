@@ -17,7 +17,7 @@ import posixpath
 import re
 import threading
 import time
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
@@ -93,6 +93,15 @@ COMPARE_MAX_FILES = 300
 # How often get_proposal reads again while GitHub computes ``mergeable``.
 MERGEABLE_READS = 3
 MERGEABLE_PAUSE_SECONDS = 1.0
+# Just after a push, GitHub can answer a merge with 405 "Base branch was
+# modified. Review and try the merge again." or "Pull Request is not
+# mergeable" while it still shows the head from before the push: nothing
+# merged. After each such 405, ``merge`` reads the pull request (another
+# head: ``ProposalHeadChangedError``; ``mergeable`` false:
+# ``MergeConflictError``), waits the next of these (seconds) and sends the
+# same merge again, still pinned. Any other 405 (a branch rule) has no wait.
+MERGE_RETRY_WAITS = (0.5, 1.0, 2.0, 4.0)
+_MERGE_RETRY_REASONS = ("base branch was modified", "pull request is not mergeable")
 # How often upsert_files starts again when the branch moved under it.
 TREE_WRITE_ATTEMPTS = 3
 MAX_REDIRECTS = 3
@@ -1471,7 +1480,42 @@ class GitHubAdapter(ISourceControlAdapter):
     ) -> MergeResult:
         if method not in _MERGE_METHODS:
             raise ValidationError(f"Unknown merge method: {method!r}")
-        pull = self._pull(repo_id, number)
+        self._mergeable_on(repo_id, number, self._pull(repo_id, number), head_sha)
+        payload: dict[str, Any] = {"merge_method": method}
+        if head_sha is not None:
+            # GitHub merges only while the head is that commit (else 409).
+            payload["sha"] = head_sha
+        waits = iter(MERGE_RETRY_WAITS)
+        while True:
+            try:
+                result = self._on(
+                    "PUT",
+                    repo_id,
+                    f"/pulls/{int(number)}/merge",
+                    json=payload,
+                    not_found=ProposalNotFoundError,
+                )
+                break
+            except SourceControlError as exc:
+                if exc.status == 409:
+                    if head_sha is not None:
+                        raise ProposalHeadChangedError(str(exc), status=409) from None
+                    raise MergeConflictError(str(exc), status=409) from None
+                if exc.status != 405:
+                    raise
+                self._after_refused_merge(repo_id, number, head_sha, exc, waits)
+        result = result if isinstance(result, dict) else {}
+        return MergeResult(
+            merged=bool(result.get("merged", True)),
+            sha=result.get("sha"),
+            message=result.get("message"),
+        )
+
+    def _mergeable_on(
+        self, repo_id: str, number: int, pull: dict, head_sha: str | None
+    ) -> bool | None:
+        """``mergeable`` of an open pull request whose head is ``head_sha``
+        (when given): else the error of a merge that cannot be."""
         if pull.get("state") != "open":
             state = (
                 "merged" if pull.get("merged_at") or pull.get("merged") else "closed"
@@ -1482,34 +1526,36 @@ class GitHubAdapter(ISourceControlAdapter):
             raise ProposalHeadChangedError(
                 f"{repo_id}#{int(number)}: the head is not {head_sha}"
             )
-        payload: dict[str, Any] = {"merge_method": method}
-        if head_sha is not None:
-            # GitHub merges only while the head is that commit (else 409).
-            payload["sha"] = head_sha
-        try:
-            result = self._on(
-                "PUT",
-                repo_id,
-                f"/pulls/{int(number)}/merge",
-                json=payload,
-                not_found=ProposalNotFoundError,
-            )
-        except SourceControlError as exc:
-            if exc.status == 409:
-                if head_sha is not None:
-                    raise ProposalHeadChangedError(str(exc), status=409) from None
-                raise MergeConflictError(str(exc), status=409) from None
-            if exc.status == 405:
-                if self._pull(repo_id, number).get("mergeable") is False:
-                    raise MergeConflictError(str(exc), status=405) from None
-                raise MergeBlockedError(str(exc), status=405) from None
-            raise
-        result = result if isinstance(result, dict) else {}
-        return MergeResult(
-            merged=bool(result.get("merged", True)),
-            sha=result.get("sha"),
-            message=result.get("message"),
+        mergeable = pull.get("mergeable")
+        return mergeable if isinstance(mergeable, bool) else None
+
+    def _after_refused_merge(
+        self,
+        repo_id: str,
+        number: int,
+        head_sha: str | None,
+        refused: SourceControlError,
+        waits: Iterator[float],
+    ) -> None:
+        """After a 405 (nothing merged), reads the pull request: its head is
+        not ``head_sha``: ``ProposalHeadChangedError``; ``mergeable`` is
+        false: ``MergeConflictError``. Else, when GitHub can still work on a
+        push (``_MERGE_RETRY_REASONS``), waits the next of
+        ``MERGE_RETRY_WAITS`` and returns: the caller sends the same merge
+        again, still pinned to ``head_sha``. After the last wait, or for any
+        other 405: ``MergeBlockedError`` with GitHub's reason."""
+        pull = self._pull(repo_id, number)
+        if self._mergeable_on(repo_id, number, pull, head_sha) is False:
+            raise MergeConflictError(str(refused), status=405) from None
+        reason = str(refused).lower()
+        wait = (
+            next(waits, None)
+            if any(text in reason for text in _MERGE_RETRY_REASONS)
+            else None
         )
+        if wait is None:
+            raise MergeBlockedError(str(refused), status=405) from None
+        self._sleep(wait)
 
     # -- repository tokens --------------------------------------------------
 

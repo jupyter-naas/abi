@@ -124,6 +124,14 @@ identity.end_session_url("acme", id_token_hint=..., post_logout_redirect_uri=...
   platform administrator's (Nexus's Platform settings › Users: rename, deactivate, reactivate,
   delete): Nexus calls as `api` on their behalf, so their own rights bound the call; `api`
   holds both in its enumerated statements, a module needs a grant.
+- **Events** (`ontologies/modules/IdentityEventOntology.ttl`). `identity:SignIn`: the
+  service records each interactive sign-in in `exchange_code` (signed in, failed with its
+  code, refused to a suspended or deleted user) and a refresh refused to such a user;
+  best effort, never a token, an email or an error's message. A relying party records
+  `identity:SignIn` only for a refusal of its own the service never saw (Nexus:
+  `expired_request`, `browser_mismatch`, `email_in_use`), and `identity:SignOut` when a
+  person ends their session there (#1941): both realize `identity:SignIn` (revocation
+  and end-session are its operations), which names them back (`SIGN_OUT_EVENTS`).
 - **Pending grants.** `authenticate` (so a code exchange and a refresh too) calls
   `iam.claim_pending_grants` for the user it resolved, as the engine: what an invitation
   granted that email on that provider attaches at the first sign-in with it verified

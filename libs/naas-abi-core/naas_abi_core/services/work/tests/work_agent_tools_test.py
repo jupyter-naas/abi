@@ -11,6 +11,8 @@ call of Mia's, a module's delegation for her or a work agent's own account gets 
 
 from __future__ import annotations
 
+import dataclasses
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -33,15 +35,20 @@ from naas_abi_core.services.iam import agent_accounts
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_core.services.iam.tests.authorization_contract import nats_server
 from naas_abi_core.services.iam.tests.iam_harness import statement
+from naas_abi_core.services.iam.tests.iam_harness import workspace as workspace_scope
 from naas_abi_core.services.work.actor import Actor
 from naas_abi_core.services.work.adapters.secondary.WorkSecondaryAdapterNATSClient import (
     WorkSecondaryAdapterNATSClient,
 )
+from naas_abi_core.services.work.coordinators.adapters.secondary.board_task_agents import (
+    BoardTaskAgents,
+)
+from naas_abi_core.services.work.coordinators.domain import ops
 from naas_abi_core.services.work.coordinators.domain.models import (
     organisation_key,
     project_key,
 )
-from naas_abi_core.services.work.host.agent_tools import NOT_ONE
+from naas_abi_core.services.work.host.agent_tools import NOT_ONE, tools_of
 from naas_abi_core.services.work.master.domain.models import MasterSettings
 from naas_abi_core.services.work.runs.domain.agent_tools import (
     COORDINATOR,
@@ -354,9 +361,439 @@ def test_a_master_stops_once_its_person_has_no_role_left_in_the_organisation(wor
     wait_for(live, what="Mia's Master")
     world.on_loop(check)
     assert live()
+    session_id = world.on_loop(lambda: org.master_agent.state(mia)).session_id
     world.h.grant(mia, statement("Deny", ["work:ListProjects"], ["*"]))
     world.on_loop(check)
     assert not live()
+    # Its agent session closes too, not only the record: its agent and its sandbox stop, and it never resumes.
+    with as_service_account("engine"):
+        assert world.agent.get(session_id).state.value == "closed"
+
+
+def test_a_master_ended_is_neither_read_nor_closed_again_and_a_new_start_is_checked(
+    world, monkeypatch
+):
+    """Once a Master of a person who left has ended, the next checks neither read its person's role for it nor close
+    it again. A new start of it (a new session) is checked again."""
+    mia = world.people["mia"].id
+    with world.as_("ada"):
+        project = world.work.create_project(WS, NewProject("home"))
+    org = world.on_loop(lambda: world.host.organisation(ORG))
+
+    async def start() -> Any:
+        await org.master_agent.configure(MasterSettings(project.id))
+        return await org.master_agent.start(Actor(mia, "Mia"))
+
+    async def check() -> None:
+        await org.check_rights()
+
+    def live() -> bool:
+        return world.on_loop(lambda: org.master_agent.state(mia)).live
+
+    ends: list[Any] = []
+    reads: list[str] = []
+    end, role_gone = org.master_agent.end, org._role_gone
+
+    async def counted_end(key: Any) -> bool:
+        ends.append(key)
+        return await end(key)
+
+    async def counted_role_gone(person: str) -> str | None:
+        reads.append(person)
+        return await role_gone(person)
+
+    gone = {"on": False}
+    member = org.member
+
+    def role(person: str, workspace: str | None) -> bool:
+        return not gone["on"] and member(person, workspace)
+
+    monkeypatch.setattr(org.master_agent, "end", counted_end)
+    monkeypatch.setattr(org, "_role_gone", counted_role_gone)
+    monkeypatch.setattr(org, "member", role)
+    world.on_loop(start, "mia")
+    wait_for(live, what="Mia's Master")
+    first = world.on_loop(lambda: org.master_agent.state(mia)).session_id
+    gone["on"] = True
+    for _ in range(3):
+        world.on_loop(check)
+    assert not live()
+    assert (len(ends), reads.count(mia)) == (1, 1)
+    with as_service_account("engine"):
+        assert world.agent.get(first).state.value == "closed"
+
+    gone["on"] = False  # she has a role again, and starts a new Master
+    world.on_loop(start, "mia")
+    wait_for(live, what="Mia's new Master")
+    second = world.on_loop(lambda: org.master_agent.state(mia)).session_id
+    assert second != first
+    gone["on"] = True
+    world.on_loop(check)
+    assert not live()
+    assert len(ends) == 2
+    with as_service_account("engine"):
+        assert world.agent.get(second).state.value == "closed"
+
+
+def test_a_master_whose_account_may_no_longer_act_is_closed_by_the_work_service(
+    world, monkeypatch
+):
+    """The account of a person who left may no longer act for them (its delegation is refused): the work service's own
+    account closes the Master's session (`CloseSession` for the owner, on a work project's sessions only)."""
+    mia = world.people["mia"].id
+    with world.as_("ada"):
+        project = world.work.create_project(WS, NewProject("home"))
+    org = world.on_loop(lambda: world.host.organisation(ORG))
+
+    async def start() -> Any:
+        await org.master_agent.configure(MasterSettings(project.id))
+        return await org.master_agent.start(Actor(mia, "Mia"))
+
+    def state() -> Any:
+        return world.on_loop(lambda: org.master_agent.state(mia))
+
+    world.on_loop(start, "mia")
+    wait_for(lambda: state().live, what="Mia's Master")
+    session_id = state().session_id
+    acting = org.master_agent._launcher._acting
+
+    async def refused(*args: Any, **kwargs: Any) -> Any:
+        raise PermissionDeniedError("work:ActAs", "mia", message="Mia left")
+
+    monkeypatch.setattr(acting, "master", refused)
+    world.h.grant(mia, statement("Deny", ["work:ListProjects"], ["*"]))
+
+    async def check() -> None:
+        await org.check_rights()
+
+    world.on_loop(check)
+    assert not state().live
+    with as_service_account("engine"):
+        assert world.agent.get(session_id).state.value == "closed"
+
+
+def test_a_master_stopped_before_its_person_left_has_its_open_session_closed(world):
+    """A Master its person stopped waits idle for a resume: once they have no role left, its session closes too."""
+    mia = world.people["mia"].id
+    with world.as_("ada"):
+        project = world.work.create_project(WS, NewProject("home"))
+    org = world.on_loop(lambda: world.host.organisation(ORG))
+
+    async def start() -> Any:
+        await org.master_agent.configure(MasterSettings(project.id))
+        return await org.master_agent.start(Actor(mia, "Mia"))
+
+    async def check() -> None:
+        await org.check_rights()
+
+    def state() -> Any:
+        return world.on_loop(lambda: org.master_agent.state(mia))
+
+    world.on_loop(start, "mia")
+    wait_for(lambda: state().live, what="Mia's Master")
+    session_id = state().session_id
+    world.on_loop(lambda: org.master_agent.stop(mia), "mia")
+    with as_service_account("engine"):
+        assert (
+            world.agent.get(session_id).state.value != "closed"
+        )  # it waits for a resume
+    world.h.grant(mia, statement("Deny", ["work:ListProjects"], ["*"]))
+    world.on_loop(check)
+    with as_service_account("engine"):
+        assert world.agent.get(session_id).state.value == "closed"
+
+
+def test_a_master_the_service_stopped_when_idle_is_closed_once_its_person_left(world):
+    """The agent session service stops an idle agent (`stopped`): the work service reads that as ended, but the session
+    keeps its sandbox for a resume. Once its person has no role left, it closes too, so that its sandbox goes."""
+    mia = world.people["mia"].id
+    with world.as_("ada"):
+        project = world.work.create_project(WS, NewProject("home"))
+    org = world.on_loop(lambda: world.host.organisation(ORG))
+
+    async def start() -> Any:
+        await org.master_agent.configure(MasterSettings(project.id))
+        return await org.master_agent.start(Actor(mia, "Mia"))
+
+    async def check() -> None:
+        await org.check_rights()
+
+    def agent_state() -> str:
+        with as_service_account("engine"):
+            return world.agent.get(session_id).state.value
+
+    world.on_loop(start, "mia")
+    wait_for(
+        lambda: world.on_loop(lambda: org.master_agent.state(mia)).live,
+        what="Mia's Master",
+    )
+    session_id = world.on_loop(lambda: org.master_agent.state(mia)).session_id
+    wait_for(lambda: agent_state() == "idle", what="Mia's Master idle")
+    runner = world.agent.runner
+    runner.settings = dataclasses.replace(runner.settings, idle_stop_seconds=0)
+    runner._call(runner._stop_idle())
+    wait_for(lambda: agent_state() == "stopped", what="the idle stop")
+    world.h.grant(mia, statement("Deny", ["work:ListProjects"], ["*"]))
+    world.on_loop(check)
+    assert agent_state() == "closed"
+
+
+def _remove_from_workspace(world: World, who: str) -> None:
+    """As a workspace admin removes a member: their role there is detached. No Deny, no stand-in: their agents'
+    accounts stay and can still be minted, but those accounts may no longer read their sessions."""
+    with world.as_("ada"):
+        assert world.h.iam.detach_policy(
+            "builtin.member", world.people[who].id, workspace_scope(WS, ORG)
+        )
+
+
+def _agent_state(world: World, session_id: str) -> str:
+    with as_service_account("engine"):
+        return world.agent.get(session_id).state.value
+
+
+def test_a_master_of_a_person_removed_from_the_workspace_is_closed_once(
+    world, monkeypatch
+):
+    """Mia is removed from her only workspace: her live Master's agent session closes (its sandbox goes) at the next
+    check, though her Master's account may no longer read it (the work service closes it). Later checks do not close
+    it again."""
+    mia = world.people["mia"].id
+    with world.as_("ada"):
+        project = world.work.create_project(WS, NewProject("home"))
+    org = world.on_loop(lambda: world.host.organisation(ORG))
+
+    async def start() -> Any:
+        await org.master_agent.configure(MasterSettings(project.id))
+        return await org.master_agent.start(Actor(mia, "Mia"))
+
+    async def check() -> None:
+        await org.check_rights()
+
+    ends: list[bool] = []
+    end = org.master_agent.end
+
+    async def counted_end(key: Any) -> bool:
+        ends.append(await end(key))
+        return ends[-1]
+
+    monkeypatch.setattr(org.master_agent, "end", counted_end)
+    world.on_loop(start, "mia")
+    wait_for(
+        lambda: world.on_loop(lambda: org.master_agent.state(mia)).live,
+        what="Mia's Master",
+    )
+    session_id = world.on_loop(lambda: org.master_agent.state(mia)).session_id
+    _remove_from_workspace(world, "mia")
+    world.on_loop(check)
+    assert _agent_state(world, session_id) == "closed"
+    assert ends == [True]
+    world.on_loop(check)
+    assert ends == [True]
+
+
+def test_a_master_stopped_when_idle_of_a_person_removed_from_the_workspace_is_closed(
+    world,
+):
+    """The service stopped Mia's idle Master (its sandbox kept for a resume); then she is removed from her only
+    workspace: the next check closes its session."""
+    mia = world.people["mia"].id
+    with world.as_("ada"):
+        project = world.work.create_project(WS, NewProject("home"))
+    org = world.on_loop(lambda: world.host.organisation(ORG))
+
+    async def start() -> Any:
+        await org.master_agent.configure(MasterSettings(project.id))
+        return await org.master_agent.start(Actor(mia, "Mia"))
+
+    async def check() -> None:
+        await org.check_rights()
+
+    world.on_loop(start, "mia")
+    wait_for(
+        lambda: world.on_loop(lambda: org.master_agent.state(mia)).live,
+        what="Mia's Master",
+    )
+    session_id = world.on_loop(lambda: org.master_agent.state(mia)).session_id
+    wait_for(lambda: _agent_state(world, session_id) == "idle", what="idle")
+    runner = world.agent.runner
+    runner.settings = dataclasses.replace(runner.settings, idle_stop_seconds=0)
+    runner._call(runner._stop_idle())
+    wait_for(lambda: _agent_state(world, session_id) == "stopped", what="the idle stop")
+    _remove_from_workspace(world, "mia")
+    world.on_loop(check)
+    assert _agent_state(world, session_id) == "closed"
+
+
+def test_a_coordinator_of_a_person_removed_from_the_workspace_has_its_session_closed(
+    world,
+):
+    """Mia is removed from her only workspace: her coordinator halts, and its agent session closes too (its sandbox
+    goes), though its account may no longer read it. Its saved session is dropped: a later start is a fresh one."""
+    _project, key, session_id = _coordinator(world)
+    org = world.on_loop(lambda: world.host.organisation(ORG))
+
+    async def check() -> None:
+        await org.check_rights()
+
+    _remove_from_workspace(world, "mia")
+    world.on_loop(check)
+    assert org.coordinators.halted(key) is not None
+    assert _agent_state(world, session_id) == "closed"
+    assert not [s for s in org.coordinators.saved() if s.key == key and s.session_id]
+    closes = [
+        attrs
+        for _, action, attrs in world.history.records
+        if action == "coordinator_closed"
+    ]
+    assert [(c["coordinator"], c["session_id"]) for c in closes] == [
+        (str(key), session_id)
+    ]
+    world.on_loop(check)  # nothing left to close
+    assert (
+        len([a for _, a, _ in world.history.records if a == "coordinator_closed"]) == 1
+    )
+
+
+def test_a_coordinator_switched_off_keeps_its_session_while_its_person_has_a_role(
+    world,
+):
+    """A switch-off of a person who keeps a role only stops their coordinator: its session stays, and a check of the
+    rights closes nothing."""
+    _project, key, session_id = _coordinator(world)
+    org = world.on_loop(lambda: world.host.organisation(ORG))
+
+    async def check() -> None:
+        await org.check_rights()
+
+    _switch_off(world, key)
+    world.on_loop(check)
+    assert _agent_state(world, session_id) != "closed"
+    assert [s for s in org.coordinators.saved() if s.key == key and s.session_id]
+
+
+def _switch_off(world: World, key: Any) -> None:
+    """Its person switches their coordinator off, in their own call."""
+
+    async def switch() -> Any:
+        org = await world.host.organisation(ORG)
+        return await org.switch(key, False, by=key.person)
+
+    world.on_loop(switch, "mia")
+
+
+def _idle_stop(
+    world: World, session_id: str, until: Callable[[], bool] = lambda: True
+) -> None:
+    """The agent session service stops the idle agent (`stopped`): its sandbox stays for a resume. Until `until` holds
+    too: a coordinator with a reason waiting sends it, and that prompt resumes its session; the next sweep stops it."""
+    runner = world.agent.runner
+    runner.settings = dataclasses.replace(runner.settings, idle_stop_seconds=0)
+
+    def stopped() -> bool:
+        # Its agent may take a turn between two looks (its coordinator's brief): the service's next sweep stops it.
+        if _agent_state(world, session_id) == "idle":
+            runner._call(runner._stop_idle())
+        return _agent_state(world, session_id) == "stopped" and until()
+
+    wait_for(stopped, what="the idle stop")
+
+
+def _tools(world: World, session_id: str, who: str = "mia") -> list[str]:
+    return tools_of(world.host.organisations.values(), session_id, world.people[who].id)
+
+
+def test_a_master_resumed_from_outside_after_an_idle_stop_gets_its_work_tools(world):
+    """Mia's Master stopped when idle; she then prompts its session on the agent sessions page: the service resumes
+    it, and it is her Master again, with its work tools, without a Start."""
+    mia = world.people["mia"].id
+    with world.as_("ada"):
+        project = world.work.create_project(WS, NewProject("home"))
+    org = world.on_loop(lambda: world.host.organisation(ORG))
+
+    async def start() -> Any:
+        await org.master_agent.configure(MasterSettings(project.id))
+        return await org.master_agent.start(Actor(mia, "Mia"))
+
+    def live() -> bool:
+        return world.on_loop(lambda: org.master_agent.state(mia)).live
+
+    world.on_loop(start, "mia")
+    wait_for(live, what="Mia's Master")
+    session_id = world.on_loop(lambda: org.master_agent.state(mia)).session_id
+    assert any(name.startswith("master_") for name in _tools(world, session_id))
+    _idle_stop(world, session_id, until=lambda: not live())
+    assert _tools(world, session_id) == []
+    with world.as_("mia"):
+        world.agent.prompt(session_id, "Read the board")
+    wait_for(live, what="the Master live again")
+    assert world.on_loop(lambda: org.master_agent.state(mia)).session_id == session_id
+    assert any(name.startswith("master_") for name in _tools(world, session_id))
+
+
+def test_new_closes_the_earlier_conversation_of_a_master(world):
+    """Mia stops her Master (its session waits for a resume), then asks for a new one: the earlier session closes, so
+    its sandbox goes, and the new one runs."""
+    mia = world.people["mia"].id
+    with world.as_("ada"):
+        project = world.work.create_project(WS, NewProject("home"))
+    org = world.on_loop(lambda: world.host.organisation(ORG))
+
+    async def start() -> Any:
+        await org.master_agent.configure(MasterSettings(project.id))
+        return await org.master_agent.start(Actor(mia, "Mia"))
+
+    def state() -> Any:
+        return world.on_loop(lambda: org.master_agent.state(mia))
+
+    world.on_loop(start, "mia")
+    wait_for(lambda: state().live, what="Mia's Master")
+    first = state().session_id
+    world.on_loop(lambda: org.master_agent.stop(mia), "mia")
+    assert _agent_state(world, first) != "closed"
+    world.on_loop(lambda: org.master_agent.new(Actor(mia, "Mia")), "mia")
+    wait_for(
+        lambda: state().live and state().session_id != first, what="the new Master"
+    )
+    assert _agent_state(world, first) == "closed"
+
+
+def test_a_coordinator_resumed_from_outside_after_an_idle_stop_gets_its_work_tools(
+    world,
+):
+    """Mia's coordinator stopped when idle; she then prompts its session on the agent sessions page: it is her
+    coordinator again, with its work tools."""
+    _project, _key, session_id = _coordinator(world)
+    org = world.on_loop(lambda: world.host.organisation(ORG))
+
+    def live() -> bool:
+        return session_id in org.coordinators.live_sessions()
+
+    assert any(name.startswith("coordinator_") for name in _tools(world, session_id))
+    _idle_stop(world, session_id, until=lambda: not live())
+    with world.as_("mia"):
+        world.agent.prompt(session_id, "Look at the board")
+    wait_for(live, what="the coordinator live again")
+    assert any(name.startswith("coordinator_") for name in _tools(world, session_id))
+
+
+def test_a_coordinator_switched_off_never_comes_back_by_a_prompt_from_outside(world):
+    """Mia switches her coordinator off; a prompt to its session on the agent sessions page runs, but it is not her
+    coordinator again, and gets no work tools. (Her own Stop alone does not keep it out: her prompt makes it hers
+    again, as a wake does.)"""
+    _project, key, session_id = _coordinator(world)
+    org = world.on_loop(lambda: world.host.organisation(ORG))
+    _switch_off(world, key)
+    _idle_stop(world, session_id)
+    with world.as_("mia"):
+        world.agent.prompt(session_id, "Look at the board")
+    wait_for(
+        lambda: _agent_state(world, session_id) in ("running", "idle"),
+        what="the prompt's turn",
+    )
+    world.on_loop(lambda: org.coordinators.settled())
+    assert session_id not in org.coordinators.live_sessions()
+    assert _tools(world, session_id) == []
 
 
 def _live_master(world: World, start: Any, read: Any) -> tuple[Any, Any, Any]:
@@ -380,7 +817,8 @@ def test_a_master_stops_once_its_person_s_role_is_not_read_at_several_checks_in_
     world, monkeypatch
 ):
     """A lasting failure to read a person's role (a principal deleted) never keeps their Master live on their login:
-    it stops at the `ROLE_UNREAD_CHECKS`-th check in a row that fails, not before. A read that works again resets it."""
+    it stops at the `ROLE_UNREAD_CHECKS`-th check in a row that fails, not before. A read that works again resets it.
+    A read error ends nothing for good: the Master only stops, its session is never closed, and it resumes."""
     from naas_abi_core.services.work.host import organisation as host_organisation
 
     mia = world.people["mia"].id
@@ -397,10 +835,10 @@ def test_a_master_stops_once_its_person_s_role_is_not_read_at_several_checks_in_
     member = org.member
     failing = {"on": True}
 
-    def unread(person: str) -> bool:
+    def unread(person: str, workspace: str | None) -> bool:
         if failing["on"]:
             raise RuntimeError("no such principal")
-        return member(person)
+        return member(person, workspace)
 
     monkeypatch.setattr(org, "member", unread)
     for _ in range(host_organisation.ROLE_UNREAD_CHECKS - 1):
@@ -411,8 +849,20 @@ def test_a_master_stops_once_its_person_s_role_is_not_read_at_several_checks_in_
     for _ in range(host_organisation.ROLE_UNREAD_CHECKS - 1):
         world.on_loop(check)
     assert live()
+    session_id = world.on_loop(lambda: org.master_agent.state(mia)).session_id
     world.on_loop(check)
     assert not live()
+    # A read error ends nothing for good: only a stop, which can be started again. Its session stays open (its
+    # sandbox stays), also at more checks that fail and after a read that works again.
+    for _ in range(host_organisation.ROLE_UNREAD_CHECKS):
+        world.on_loop(check)
+    failing["on"] = False
+    world.on_loop(check)
+    with as_service_account("engine"):
+        assert world.agent.get(session_id).state.value != "closed"
+    world.on_loop(lambda: start(org), "mia")
+    wait_for(live, what="Mia's Master again")
+    assert world.on_loop(lambda: org.master_agent.state(mia)).session_id == session_id
 
 
 def test_a_coordinator_s_master_stops_with_its_coordinator(world):
@@ -716,3 +1166,31 @@ def test_a_coordinator_may_not_do_what_its_person_may_not(world, tool, denied):
     assert shown.task.stage == "scoping"
     assert not any("Checked." in n.body for n in shown.notes)
     assert titles == {"Plan it"}
+
+
+@pytest.mark.parametrize(
+    ("tool", "verb"),
+    [
+        ("coordinator_retry_landing", "retry_landing"),
+        ("coordinator_reopen_pr", "reopen_pull"),
+    ],
+)
+def test_an_admin_s_coordinator_lands_nothing_itself(world, monkeypatch, tool, verb):
+    """Ada may land her task herself, but her coordinator may not: its account never holds `work:LandTask`, whoever its
+    person is. Its retry of a landing, or its reopen of a pull request, is refused, says to ask a request with a `land`
+    step, and reaches no landing."""
+    reached: list[int] = []
+
+    async def landing(self: Any, task_id: int) -> Any:
+        reached.append(task_id)
+
+    monkeypatch.setattr(BoardTaskAgents, verb, landing)
+    # As if its landing had failed (no forge here): the op's own check of the landing lets it through.
+    monkeypatch.setattr(ops, "_check_retry", lambda task: None)
+    project, _key, session = _coordinator(world, "ada")
+    with world.as_("ada"):
+        task = world.work.create_task(project.id, NewTask("Ship it", stage="done"))
+
+    with pytest.raises(WorkInvalid, match="a request that has a `land` step"):
+        _tool(world, "ada", session, tool, task=task.id)
+    assert reached == []

@@ -172,7 +172,7 @@ export function MasterPanel({
                   <span className="work-coordinators-meta">
                     Request {request.id}
                     {request.master !== 'Master' ? ` · ${request.master}` : ''}
-                    {request.yours ? '' : ` · Master of ${request.person}`}
+                    {request.yours ? '' : ` · Master of ${request.person_name ?? 'another person'}`}
                     {request.needs.length > 0 ? ` · needs ${request.needs.join(', ')}` : ''}
                     {request.status !== null ? ` · answered ${request.status}` : ''}
                     {request.error ? ` · ${request.error}` : ''}

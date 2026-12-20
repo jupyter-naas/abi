@@ -62,8 +62,13 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from naas_abi_core.engine.call_context import (
+    CallContext,
+    as_service_account,
     call_subject,
     current_call_context,
+    service_account,
+    use_call_context,
+    user,
     vouched_by_first_party,
 )
 from naas_abi_core.services.document.DocumentPort import VersionConflict
@@ -81,9 +86,11 @@ from naas_abi_core.services.iam.names import (
 from naas_abi_core.services.ServiceBase import ServiceBase
 from naas_abi_core.services.work.actor import Actor
 from naas_abi_core.services.work.board.domain import models as board_models
+from naas_abi_core.services.work.board.domain.comments import line_comments
 from naas_abi_core.services.work.board.domain.workflow import crosses_a_gate
 from naas_abi_core.services.work.host import agent_tools as host_agent_tools
 from naas_abi_core.services.work.host.composition import (
+    LandingBinding,
     RecipeBinding,
     WorkspaceWork,
     profile_names,
@@ -95,6 +102,12 @@ from naas_abi_core.services.work.host.host import (
     UNAVAILABLE,
     Ticked,
     WorkHost,
+)
+from naas_abi_core.services.work.host.landing_rules import (
+    landing_target as _landing_target,
+)
+from naas_abi_core.services.work.host.landing_rules import (
+    lands_on_entering as _lands_on_entering,
 )
 from naas_abi_core.services.work.host.lease import LEASE_SECONDS
 from naas_abi_core.services.work.host.run_events import RunEventStream, replay_from
@@ -108,6 +121,7 @@ from naas_abi_core.services.work.iam_catalog import (
     WORKFLOW,
 )
 from naas_abi_core.services.work.projects.domain import models as project_models
+from naas_abi_core.services.work.projects.domain.models import repository_ok
 from naas_abi_core.services.work.runs.domain import models as run_models
 from naas_abi_core.services.work.runs.domain.agent_tools import NAME as TOOL_NAME
 from naas_abi_core.services.work.schedules.adapters.secondary.iam_owner_access import (
@@ -133,6 +147,8 @@ from naas_abi_core.services.work.WorkPorts import (
     File,
     FileContent,
     History,
+    Landing,
+    LineComment,
     Link,
     NewProject,
     NewSchedule,
@@ -140,6 +156,9 @@ from naas_abi_core.services.work.WorkPorts import (
     Note,
     Project,
     ProjectChanges,
+    PullRequest,
+    PullRequestCheck,
+    ReviewRound,
     Run,
     Schedule,
     ScheduleChanges,
@@ -147,15 +166,20 @@ from naas_abi_core.services.work.WorkPorts import (
     ScheduleFile,
     ScheduleFileContent,
     ScheduleRun,
+    SendBack,
+    SentBack,
     Task,
     TaskChanges,
     TaskDetail,
+    TaskDiff,
+    TaskLanding,
     TaskState,
     WorkBusy,
     WorkConflict,
     WorkError,
     WorkInvalid,
     WorkNotFound,
+    WorkRefused,
     WorkUnavailable,
 )
 from naas_abi_core.services.work.WorkPorts import (
@@ -207,6 +231,7 @@ _INVALID: tuple[type[BaseException], ...] = (
 MAX_PREVIEW = 20
 # Why a coordinator stops when its person may no longer have it act for them.
 LOST_RIGHT = "its person no longer holds work:ConfigureCoordinator on it"
+NO_ROLE = "its person has no role in its workspace or organisation any more"
 
 
 class WorkService(CoordinatorOperations, ServiceBase):
@@ -235,6 +260,71 @@ class WorkService(CoordinatorOperations, ServiceBase):
         self._coordinator_profile = coordinator_profile
         self._master_profile = master_profile
         self._guard = ServiceGuard.of(CATALOG, self)
+        self._workspace_names: Callable[[str], str | None] | None = None
+
+    def use_workspace_names(self, names: Callable[[str], str | None]) -> None:
+        """How the host names its workspaces (Nexus: the names in its database), for what agents read: the
+        coordinators' and the Masters' briefs, and the places they name. `names` takes a workspace's id and gives its
+        name, or None; it is called on a worker thread. Without it, or when it fails, a workspace is named by its id."""
+        self._workspace_names = names
+
+    def _workspace_label(self, workspace_id: str) -> str:
+        """The workspace's name for an agent (`use_workspace_names`), its id when there is none. Never raises: a name is
+        never a reason to refuse a start."""
+        names = self._workspace_names
+        if names is not None:
+            try:
+                name = names(workspace_id)
+            except Exception:
+                log.warning(
+                    "No name read for workspace %s: its id names it",
+                    workspace_id,
+                    exc_info=True,
+                )
+                name = None
+            name = " ".join((name or "").split())
+            if name:
+                return name
+        return workspace_id
+
+    def _workspace_label_for(self, person: str, workspace_id: str) -> str | None:
+        """The name an agent of `person` gives a workspace: its name (`use_workspace_names`) where the person has a role
+        (in the workspace or its organisation); else None, and the agent keeps the id: it never learns the name of a
+        workspace its person can't see. A role not read gives None."""
+        names = self._workspace_names
+        if names is None:
+            return None
+        try:
+            seen = self._member(
+                self.organisation_of(workspace_id), workspace_id, person=person
+            )
+        except Exception:
+            log.warning(
+                "No role read for %s in %s: its id names it",
+                person,
+                workspace_id,
+                exc_info=True,
+            )
+            return None
+        if not seen:
+            return None
+        name = self._workspace_label(workspace_id)
+        return name if name != workspace_id else None
+
+    def _person_label(self, person: str) -> str:
+        """The name a person's messages to their coordinators and Masters come marked with ("From <name>:"): the
+        display name IAM keeps, else IAM's name of them; "" when IAM has none or does not answer. Never raises: a name is
+        never a reason to refuse a start."""
+        iam = self._iam()
+        if iam is None:
+            return ""
+        try:
+            with as_service_account("engine"):
+                record = iam.get_principal(person)
+        except Exception:
+            log.warning("No name read for %s", person, exc_info=True)
+            return ""
+        return str(record.display_name or record.name or "")
 
     def set_services(self, services: IEngine.Services) -> None:
         super().set_services(services)
@@ -291,6 +381,13 @@ class WorkService(CoordinatorOperations, ServiceBase):
             if services.agent_session_available()
             else None
         )
+        heads = None
+        if services.source_control_available():
+            from naas_abi_core.services.work.runs.adapters.secondary.source_control_heads import (
+                SourceControlBranchHeads,
+            )
+
+            heads = SourceControlBranchHeads(services.source_control)
         host = WorkHost(
             WorkStore.on(services.document, OutboxChangeEvents()),
             own_storage(services.object_storage),
@@ -307,6 +404,8 @@ class WorkService(CoordinatorOperations, ServiceBase):
             organisations=self.organisation_binding(
                 services.agent_session if sessions is not None else None, sessions
             ),
+            landing=self.landing_binding(),
+            heads=heads,
         )
         if sessions is not None and services.bus_available():
             from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs import (
@@ -416,6 +515,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
                 coordinator_profile=self._coordinator_profile,
                 master_profile=self._master_profile,
                 repository_of=self._project_repository,
+                forge_user=self._ensure_forge_user,
             )
 
         def master_git(ctx: OrganisationContext) -> Any:
@@ -441,6 +541,9 @@ class WorkService(CoordinatorOperations, ServiceBase):
         take = getattr(agent_sessions, "take_waits_with", None)
         if callable(take):
             take(self._takes_session_wait)
+        told = getattr(agent_sessions, "on_logins_changed", None)
+        if callable(told):
+            told(self._logins_changed)
         if agent_sessions is not None:
             offered: Any = ProfileOfferedModels(
                 lambda workspace: AgentSessionProfiles(
@@ -472,7 +575,13 @@ class WorkService(CoordinatorOperations, ServiceBase):
                 return session.chat if session is not None else None
 
             return ActingCoordinatorLauncher(
-                RunsCoordinatorLauncher(agents_of(ctx)), ctx.acting, resolve
+                RunsCoordinatorLauncher(
+                    agents_of(ctx),
+                    person_name=self._person_label,
+                    workspace_name=self._workspace_label_for,
+                ),
+                ctx.acting,
+                resolve,
             )
 
         def agent_launcher(ctx: OrganisationContext) -> Any:
@@ -493,7 +602,12 @@ class WorkService(CoordinatorOperations, ServiceBase):
                 return None
 
             return ActingAgentLauncher(
-                RunsAgentLauncher(agents_of(ctx), OrganisationProjects(ctx.scope)),
+                RunsAgentLauncher(
+                    agents_of(ctx),
+                    OrganisationProjects(ctx.scope),
+                    person_name=self._person_label,
+                    workspace_name=self._workspace_label_for,
+                ),
                 ctx.acting,
                 resolve,
                 key_of,
@@ -559,7 +673,10 @@ class WorkService(CoordinatorOperations, ServiceBase):
                 lambda project_id: iam.container(SERVICE, PROJECT, str(project_id)),
             )
 
-        def rights(ctx: OrganisationContext) -> Any:
+        def rights(ctx: OrganisationContext, person_only: bool = False) -> Any:
+            """`lost(key)`: why a coordinator may no longer act for its person: its account can't act, its person has
+            no role where it is, or no longer holds the right to it. `person_only`: its person's part alone, at an
+            approval (the steps run as the approver) and for a coordinator switched off. A read error raises."""
             if not in_process:
                 return None
             assert iam is not None
@@ -597,20 +714,33 @@ class WorkService(CoordinatorOperations, ServiceBase):
                 )
 
             def member(key: Any) -> bool:
-                """An organisation coordinator is its person's while they have a role in the organisation
-                (`_member`): IAM's personal grant alone reaches it anywhere."""
-                return key.kind.value != "organisation" or self._member(
-                    str(key.id), person=key.person
-                )
+                """A coordinator is its person's while they have a role where it is (`_member`, for them): an
+                organisation coordinator in the organisation (IAM's personal grant alone reaches it anywhere); a
+                workspace's or a project's in its workspace, or org-wide. A project or a workspace that is gone is not
+                decided here."""
+                kind = key.kind.value
+                if kind == "organisation":
+                    return self._member(str(key.id), person=key.person)
+                try:
+                    workspace = (
+                        str(key.id)
+                        if kind == "workspace"
+                        else self._project_workspace(int(key.id))
+                    )
+                    organisation = self.organisation_of(workspace)
+                except WorkNotFound:
+                    return True
+                return self._member(organisation, workspace, person=key.person)
 
             async def lost(key: Any) -> str | None:
-                try:
-                    await ctx.acting.coordinator(key)
-                except NotActing as refused:
-                    return WHY.get(refused.reason, refused.reason)
-                if not await asyncio.to_thread(
-                    holds, key
-                ) or not await asyncio.to_thread(member, key):
+                if not person_only:
+                    try:
+                        await ctx.acting.coordinator(key)
+                    except NotActing as refused:
+                        return WHY.get(refused.reason, refused.reason)
+                if not await asyncio.to_thread(member, key):
+                    return NO_ROLE
+                if not await asyncio.to_thread(holds, key):
                     return LOST_RIGHT
                 return None
 
@@ -642,6 +772,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
             approvers=approvers,
             task_sessions=task_sessions,
             rights=rights,
+            person_rights=lambda ctx: rights(ctx, person_only=True),
             accounts=AgentAccounts(iam, self._history) if in_process else None,
             # Only with no IAM at all does a call act as the engine; an IAM elsewhere refuses each call.
             act_as_engine=iam is None,
@@ -652,8 +783,13 @@ class WorkService(CoordinatorOperations, ServiceBase):
             workspace_container=self._workspace_container,
             master_git=master_git,
             action_rights=action_rights,
+            merge_rights=self._merge_refusal,
             members=lambda ctx: (
-                (lambda person: self._member(ctx.organisation, person=person))
+                (
+                    lambda person, workspace: self._member(
+                        ctx.organisation, workspace, person=person
+                    )
+                )
                 if in_process
                 else None
             ),
@@ -686,6 +822,13 @@ class WorkService(CoordinatorOperations, ServiceBase):
         except WorkNotFound:
             return None
 
+    def _logins_changed(self, person: str) -> None:
+        """`agent_session`'s listener of login changes: the host starts again the person's work agents refused for want
+        of a login. Nothing without a host here."""
+        host = self._host
+        if host is not None:
+            host.logins_changed(person)
+
     async def _takes_session_wait(self, session: Any) -> bool:
         """`agent_session`'s `WaitTaker`: whether the host takes the wait of the request that opens on the session
         (`WorkHost.takes_session_wait`), awaited on the runner's loop. False when this process has no host."""
@@ -693,6 +836,161 @@ class WorkService(CoordinatorOperations, ServiceBase):
         if host is None:
             return False
         return await host.takes_session_wait(session.id, session.owner)
+
+    def landing_binding(self) -> LandingBinding | None:
+        """How tasks land: on the engine's `source_control` service, forge only, each call as the caller of the work
+        operation; the secret scan on its secret service, as the work service's own check (its account, which holds
+        `secret:Scan` only), with the keys the project's runs got (`Session.keys_given`, else the run's record), each
+        scan recorded with the person who moved the task. None without `source_control`: no task lands."""
+        services = self.services
+        if not services.source_control_available():
+            return None
+        from naas_abi_core.services.work.runs.adapters.secondary.call_acting import (
+            CallActing,
+        )
+        from naas_abi_core.services.work.runs.adapters.secondary.run_secret_keys import (
+            RunSecretKeys,
+        )
+        from naas_abi_core.services.work.runs.adapters.secondary.secret_service_scan import (
+            SecretServiceScan,
+        )
+
+        secrets = services.secret if services.secret_available() else None
+        sessions = (
+            services.agent_session if services.agent_session_available() else None
+        )
+        names = profile_names(self._profiles)
+
+        def scan(workspace: str, runs: Any) -> Any:
+            if secrets is None:
+                return None
+            from naas_abi_core.services.iam.roles import WORK_ACCOUNT
+
+            keys = RunSecretKeys(
+                runs,
+                names.profile_of,
+                self._profile_secrets(sessions, workspace),
+                given=self._keys_given(sessions),
+                usable=self._usable_keys(secrets, sessions, workspace),
+            )
+            return SecretServiceScan(
+                secrets,
+                keys,
+                authority=lambda: as_service_account(WORK_ACCOUNT),
+                record=lambda scanned: self._record(
+                    "scan_branch", workspace, **scanned
+                ),
+            )
+
+        return LandingBinding(services.source_control, scan=scan, acting=CallActing())
+
+    def _usable_keys(
+        self, secrets: Any, sessions: Any | None, workspace: str
+    ) -> Callable[[str | None, Sequence[str]], tuple[tuple[str, ...], tuple[str, ...]]]:
+        """For keys a run's session did not record (`RunSecretKeys.usable`): those its starter may `Use`, checked for
+        them as their sandbox's delivery checks it (the engine for the session's owner, in its start's container); a
+        key they may not use was refused, never sent, and is not scanned. With no starter known (no session, or one not
+        read), the person who moves the task: a key they may not use stops the scan by its name. No value is read."""
+
+        def check(owner: str, container: str | None, keys: Sequence[str]) -> set[str]:
+            context = dataclasses.replace(
+                current_call_context(),
+                principal=service_account("engine"),
+                on_behalf_of=user(owner),
+                container=container,
+                audience=None,
+                token_id=None,
+                token_issued_at=None,
+                scope=None,
+                delegated_token=None,
+            )
+            with use_call_context(context):
+                return set(secrets.usable(list(keys)))
+
+        def usable(
+            session_id: str | None, keys: Sequence[str]
+        ) -> tuple[tuple[str, ...], tuple[str, ...]]:
+            session = self._read_session(sessions, session_id)
+            if session is not None:
+                may = check(session.owner, getattr(session, "container", None), keys)
+                return tuple(key for key in keys if key in may), ()
+            person = call_subject()
+            may = (
+                check(person, self._workspace_name(workspace), keys)
+                if person is not None
+                else set()
+            )
+            return (
+                tuple(key for key in keys if key in may),
+                tuple(key for key in keys if key not in may),
+            )
+
+        return usable
+
+    @staticmethod
+    def _read_session(sessions: Any | None, session_id: str | None) -> Any | None:
+        """A run's session, read as the work service's account (it reads every session under a `work:project`); None
+        when there is none, or it is not read."""
+        if sessions is None or not session_id:
+            return None
+        from naas_abi_core.services.iam.roles import WORK_ACCOUNT
+
+        try:
+            with as_service_account(WORK_ACCOUNT):
+                return sessions.get(session_id)
+        except Exception:  # noqa: BLE001 - not read: the caller decides
+            log.warning("work: agent session %s was not read", session_id)
+            return None
+
+    def _keys_given(
+        self, sessions: Any | None
+    ) -> Callable[[str], tuple[str, ...] | None] | None:
+        """The key names a run's session got, as its launches recorded them (`Session.keys_given`), read as the work
+        service's account (it reads every session under a `work:project`); None when not recorded or not read: the
+        scan then takes the keys the run recorded at its start. None without `agent_session`."""
+        if sessions is None:
+            return None
+
+        def read(session_id: str) -> tuple[str, ...] | None:
+            # Not read: the keys the run recorded stand, for those its starter may use.
+            session = self._read_session(sessions, session_id)
+            given = getattr(session, "keys_given", None)
+            return None if given is None else tuple(given)
+
+        return read
+
+    def _profile_secrets(
+        self, sessions: Any | None, workspace: str
+    ) -> Callable[[str], Mapping[str, str] | None]:
+        """A profile's secret slots (slot to key: names, never a value), read as the caller inside the workspace's IAM
+        container; None when it is not read: gone, not the caller's to read, or no `agent_session` service."""
+        from naas_abi_core.engine.call_context import inside
+        from naas_abi_core.services.agent_session.AgentSessionPorts import (
+            InvalidProfileError,
+            ProfileNotFoundError,
+        )
+        from naas_abi_core.services.iam.IAMPorts import ResourceNotFoundError
+
+        def read(profile: str) -> Mapping[str, str] | None:
+            if sessions is None:
+                return None
+            try:
+                with inside(self._workspace_name(workspace)):
+                    view = sessions.get_profile(profile, workspace_id=workspace)
+            except (
+                ProfileNotFoundError,
+                InvalidProfileError,
+                ResourceNotFoundError,
+                PermissionDeniedError,
+                WorkNotFound,
+            ):
+                return None
+            except Exception:  # not read: the scan stops by the profile's name
+                log.exception("work: the secrets of profile %s were not read", profile)
+                return None
+            return dict(view.profile.spec.secrets)
+
+        return read
 
     def owner_access(self) -> IAMOwnerAccess | None:
         """Whether a schedule's owner works on a project: `work:CreateTask` there, asked of IAM's authorizer for the
@@ -758,6 +1056,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
             self._project_container,
             self._profiles,
             repository_of=self._project_repository,
+            forge_user=self._ensure_forge_user,
         )
 
     def recipe_binding(self, sessions: Any | None) -> RecipeBinding:
@@ -784,6 +1083,90 @@ class WorkService(CoordinatorOperations, ServiceBase):
         return self._in(
             workspace_id, lambda work: work.projects.project(project_id)
         ).repository
+
+    def _ensure_forge_user(self, person: str, repository: str) -> None:
+        """The person's forge user, which the clone of `repository` in their session's sandbox needs (its git token is
+        the forge user's), and its access to `repository`, as the web app's direct session start gives them: the user
+        made with the email and the name IAM has for them, vouched by the `api` account for them (when they have none:
+        the one bound to them is read from the forge at each clone, `_forge_user_of`), then the access by `source_control`'s one rule (`grant_repository_access`, at each clone):
+        write or read as IAM lets the person themself (never their agent's account), granted as `api`. Nothing to do
+        without `source_control` or IAM. Raises WorkInvalid when IAM has no email for them, the forge refuses, or IAM
+        lets them not even read the repository."""
+        services = self.services
+        iam = self._iam()
+        if iam is None or not services.source_control_available():
+            return
+        username = self._forge_user_of(person, iam)
+        if not username:
+            return
+        from naas_abi_core.services.source_control.repo_access import (
+            RepositoryAccessRefused,
+            grant_repository_access,
+        )
+
+        try:
+            with use_call_context(CallContext(principal=user(person))):
+                grant_repository_access(
+                    services.source_control, iam, repository, username
+                )
+        except RepositoryAccessRefused:
+            raise WorkInvalid(
+                f"Cloning {repository} needs the right to read it, which you do not have: ask an administrator for "
+                "access to the project's repository."
+            ) from None
+        except Exception as error:
+            raise WorkInvalid(
+                f"The forge did not give your forge user access to {repository}: {error}"
+            ) from error
+
+    def _forge_user_of(self, person: str, iam: Any) -> str | None:
+        """The forge user bound to the person now (`_ensure_forge_user`), read from the forge at each clone, never
+        kept: a rename by the web app (which names it after the person's profile) is followed, and no name another
+        principal took since is ever granted anything. Made when they have none, with the name IAM has for them; an
+        existing one is never renamed here. None for a principal that is not a user."""
+        services = self.services
+        with as_service_account("engine"):
+            record = iam.get_principal(person)
+        if record.kind != "user":
+            return None
+        context = dataclasses.replace(
+            current_call_context(),
+            principal=service_account("api"),
+            on_behalf_of=user(person),
+            delegated_token=None,
+        )
+        try:
+            with use_call_context(context):
+                bound = services.source_control.own_forge_user()
+        except Exception as error:
+            raise WorkInvalid(
+                f"The forge did not say which forge user is yours, which cloning the project's repository needs: "
+                f"{error}"
+            ) from error
+        if bound:
+            return str(bound)
+        email = (record.email or "").strip()
+        if not email:
+            raise WorkInvalid(
+                "Cloning the project's repository needs your forge user, which is made with your email: "
+                "your account has none."
+            )
+        username = forge_username(record.display_name or "", email)
+        try:
+            with use_call_context(context):
+                services.source_control.ensure_user(
+                    external_id=person, email=email, username=username
+                )
+                bound = services.source_control.own_forge_user()
+        except Exception as error:
+            raise WorkInvalid(
+                f"The forge did not make your forge user, which cloning the project's repository needs: {error}"
+            ) from error
+        if not bound:
+            raise WorkInvalid(
+                "The forge made no forge user for you, which cloning the project's repository needs."
+            )
+        return str(bound)
 
     def _project_container(self, workspace_id: str, project_id: int) -> str:
         """The IAM container of a project of the workspace, where its runs' sessions are placed."""
@@ -820,6 +1203,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
             ),
             f"No workspace {workspace_id}",
         )
+        self._check_repository(new.repository, workspace_id)
         created = self._in(
             workspace_id,
             lambda work: work.projects.add_project(
@@ -830,6 +1214,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
                 use_organisation=new.use_organisation,
                 pull_requests=new.pull_requests,
                 default_branch=new.default_branch,
+                repository=new.repository,
             ),
         )
         iam = self._guard.iam
@@ -865,6 +1250,14 @@ class WorkService(CoordinatorOperations, ServiceBase):
             lambda: self._project_name(project_id, workspace),
             f"No project {project_id}",
         )
+        if changes.repository is not None:
+            stored = self._in(
+                workspace, lambda work: work.projects.project(project_id)
+            ).repository
+            if changes.repository.strip() != (stored or ""):
+                # Only a new repository is checked: a form that sends each field saves its other changes when the
+                # placement of the stored one moved, or its editor no longer reads it.
+                self._check_repository(changes.repository, workspace)
 
         async def update(work: WorkspaceWork) -> project_models.Project:
             # One write of the project, its workflow with it: the workflow is kept (not deleted) from its check to
@@ -890,6 +1283,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
                     pull_requests=changes.pull_requests,
                     issues=changes.issues,
                     default_branch=changes.default_branch,
+                    repository=changes.repository,
                 )
 
         updated = self._stored(
@@ -1123,15 +1517,21 @@ class WorkService(CoordinatorOperations, ServiceBase):
         card, workspace = self._task_place(task_id)
         self._require_task("MoveTask", card, workspace)
 
-        async def gate(work: WorkspaceWork) -> tuple[str, bool]:
+        async def gate(
+            work: WorkspaceWork,
+        ) -> tuple[str, bool, tuple[str | None, int | None] | None]:
             task = await work.board.task(task_id)
-            return task.stage, crosses_a_gate(
-                await work.board.workflow_of(task), task.stage, stage
+            workflow = await work.board.workflow_of(task)
+            return (
+                task.stage,
+                crosses_a_gate(workflow, task.stage, stage),
+                await _lands_on_entering(work, task, workflow, stage),
             )
 
-        current, crosses = self._in(workspace, gate)
+        current, crosses, lands = self._in(workspace, gate)
         if crosses:
             self._require_task("ApproveStage", card, workspace)
+        self._require_landing(lands, card, workspace)
         moved = self._stored(
             lambda: self._in(
                 workspace,
@@ -1155,7 +1555,9 @@ class WorkService(CoordinatorOperations, ServiceBase):
         card, workspace = self._task_place(task_id)
         self._require_task("ApproveStage", card, workspace)
 
-        async def approve(work: WorkspaceWork) -> tuple[str, board_models.Task]:
+        async def gate(
+            work: WorkspaceWork,
+        ) -> tuple[str, str, tuple[str | None, int | None] | None]:
             task = await work.board.task(task_id)
             workflow = await work.board.workflow_of(task)
             gates = [
@@ -1172,10 +1574,19 @@ class WorkService(CoordinatorOperations, ServiceBase):
                     if not gates
                     else f"#{task_id} waits for you on {len(gates)} moves: name the stage."
                 )
-            moved = await work.board.move(
-                task_id, gates[0].target, by=_actor(), expect=task.stage
+            target = gates[0].target
+            return (
+                task.stage,
+                target,
+                await _lands_on_entering(work, task, workflow, target),
             )
-            return task.stage, moved
+
+        current, target, lands = self._in(workspace, gate)
+        self._require_landing(lands, card, workspace)
+
+        async def approve(work: WorkspaceWork) -> tuple[str, board_models.Task]:
+            moved = await work.board.move(task_id, target, by=_actor(), expect=current)
+            return current, moved
 
         source, moved = self._stored(
             lambda: self._in(workspace, approve), lambda: self._task_version(task_id)
@@ -1228,6 +1639,115 @@ class WorkService(CoordinatorOperations, ServiceBase):
             "add_note", workspace, project=card.project_id, task=task_id, note=note.id
         )
         return _note(note)
+
+    # Changes and review rounds
+
+    def get_changes(self, task_id: int, since: int | None = None) -> TaskDiff:
+        """`GetTask` here; the forge's reads (`ListBranches`, `GetDiff`) are `source_control`'s to check, as the
+        caller. Where the changes are comes from the stored runs and project, never from the request."""
+        card, workspace = self._task_place(task_id)
+        self._require_task("GetTask", card, workspace)
+
+        async def place(
+            work: WorkspaceWork,
+        ) -> tuple[run_models.ChangesPlace | run_models.NoChanges, str | None, Any]:
+            project = await work.projects.project(card.project_id)
+            rounds = await work.board.rounds(task_id) if since is not None else []
+            try:
+                found: Any = await work.runs.changes_place(task_id)
+            except run_models.NoChanges as none:
+                found = none
+            return found, project.repository, rounds
+
+        found, repository, rounds = self._in(workspace, place)
+        if isinstance(found, run_models.NoChanges):
+            return TaskDiff(
+                task_id, nothing=found.kind, reason=str(found), commit=found.commit
+            )
+        if not repository:
+            return TaskDiff(
+                task_id,
+                branch=found.branch,
+                nothing="no_repository",
+                reason="The project names no repository: its changes are not on a forge the work service reads.",
+            )
+        start: tuple[int, str] | None = None
+        if since is not None:
+            chosen = next((r for r in rounds if r.number == since), None)
+            if chosen is None:
+                raise WorkInvalid(f"Task #{task_id} has no round {since}.")
+            if chosen.head is None:
+                raise WorkInvalid(
+                    f"Round {since} of task #{task_id} has no head: the branch wasn't read when it was sent back. "
+                    "Read the whole diff instead."
+                )
+            start = (since, chosen.head)
+        if not self.services_wired or not self.services.source_control_available():
+            raise WorkUnavailable(
+                "This engine has no source_control service: a task's changes can't be read here."
+            )
+        from naas_abi_core.services.work.host.task_changes import forge_changes
+
+        return forge_changes(
+            self.services.source_control, task_id, repository, found, start
+        )
+
+    def list_rounds(self, task_id: int) -> list[ReviewRound]:
+        card, workspace = self._task_place(task_id)
+        self._require_task("GetTask", card, workspace)
+
+        async def read(
+            work: WorkspaceWork,
+        ) -> tuple[list[board_models.Round], list[board_models.TaskNote]]:
+            return await work.board.rounds(task_id), await work.board.notes(task_id)
+
+        rounds, notes = self._in(workspace, read)
+        by_id = {note.id: note for note in notes}
+        return [_round(r, by_id.get(r.note_id) if r.note_id else None) for r in rounds]
+
+    def send_back(self, task_id: int, review: SendBack) -> SentBack:
+        """One note signed by the caller, with its line comments (the rules of `board/domain/comments.py`), then the
+        task's move into its workflow's build column: `AddNote` and `MoveTask`. The key is kept per project."""
+        card, workspace = self._task_place(task_id)
+        self._require_task("AddNote", card, workspace)
+        self._require_task("MoveTask", card, workspace)
+        key = (
+            f"{KEY_PREFIX}/{card.project_id}/{review.idempotency_key}"
+            if review.idempotency_key
+            else None
+        )
+
+        async def send(work: WorkspaceWork) -> board_models.Reviewed:
+            comments = line_comments(
+                {
+                    "path": c.path,
+                    # An empty side (proto3's default, an SDK comment with none) is the new side.
+                    "side": c.side or "new",
+                    "line": c.line,
+                    "end_line": c.end_line if c.end_line is not None else c.line,
+                    "commit": c.commit,
+                    "text": c.text,
+                    "body": c.body,
+                }
+                for c in review.comments
+            )
+            return await work.board.review(
+                task_id, review.body, comments, send_back=True, by=_actor(), key=key
+            )
+
+        note, moved, repeated = self._stored(
+            lambda: self._in(workspace, send), lambda: self._task_version(task_id)
+        )
+        if not repeated:  # a repeat did nothing to audit
+            self._record(
+                "send_back",
+                workspace,
+                project=card.project_id,
+                task=task_id,
+                note=note.id,
+                target=moved.stage,
+            )
+        return SentBack(_note(note), _task(moved, workspace), repeated)
 
     def add_file(self, task_id: int, name: str, content_type: str, data: bytes) -> File:
         card, workspace = self._task_place(task_id)
@@ -1315,6 +1835,182 @@ class WorkService(CoordinatorOperations, ServiceBase):
             task=task_id,
             other=other_id,
         )
+
+    # Landing
+
+    def get_landing(self, task_id: int) -> TaskLanding:
+        card, workspace = self._task_place(task_id)
+        self._require_task("GetTask", card, workspace)
+
+        async def read(work: WorkspaceWork) -> TaskLanding:
+            if work.landing is None or work.pulls is None:
+                return TaskLanding(task_id, lands=card.lands)
+            landing = await work.landing.landing(task_id)
+            record = await work.pulls.pull_request(task_id)
+            return TaskLanding(
+                task_id,
+                _landing(landing) if landing is not None else None,
+                _pull_request(record) if record is not None else None,
+                opening=work.pulls.opening(task_id),
+                starting=work.landing.landing_starting(task_id),
+                lands=card.lands,
+            )
+
+        return self._in(workspace, read)
+
+    def land_task(self, task_id: int, reopen: bool = False) -> Landing:
+        card, workspace = self._task_place(task_id)
+        self._require_task("LandTask", card, workspace)
+        repository, number = self._in(
+            workspace, lambda work: _landing_target(work, card)
+        )
+        self._require_merge(repository, number)
+
+        async def land(work: WorkspaceWork) -> run_models.TaskLanding:
+            return await _served(work.landing).land(task_id, reopen=reopen)
+
+        started = self._in(workspace, land)
+        self._record(
+            "land_task",
+            workspace,
+            project=card.project_id,
+            task=task_id,
+            reopen=reopen,
+        )
+        return _landing(started)
+
+    def discard_landing(self, task_id: int) -> Landing:
+        card, workspace = self._task_place(task_id)
+        self._require_task("LandTask", card, workspace)
+        discarding = self._in(
+            workspace, lambda work: _served(work.landing).discard(task_id)
+        )
+        self._record(
+            "discard_landing", workspace, project=card.project_id, task=task_id
+        )
+        return _landing(discarding)
+
+    def open_pull_request(self, task_id: int) -> TaskLanding:
+        card, workspace = self._task_place(task_id)
+        self._require_task("LandTask", card, workspace)
+        self._in(workspace, lambda work: _served(work.pulls).retry(task_id))
+        self._record(
+            "open_pull_request", workspace, project=card.project_id, task=task_id
+        )
+        return self.get_landing(task_id)
+
+    def _require_landing(
+        self,
+        lands: tuple[str | None, int | None] | None,
+        card: board_models.Task,
+        workspace: str,
+    ) -> None:
+        """A move into the column that lands lands the task as its mover: they need `LandTask`, and may merge into
+        its repository."""
+        if lands is None:
+            return
+        self._require_task("LandTask", card, workspace)
+        self._require_merge(*lands)
+
+    def _require_merge(self, repository: str | None, number: int | None) -> None:
+        """The caller may merge pull requests into the repository the task lands in (`source_control:Merge`): else the
+        landing would fail at its last step. On its pull request (`number`) when it has one, else on the repository's
+        next one (`proposal/<repo>/-`)."""
+        iam = self._iam()
+        if iam is None or repository is None:
+            return
+        from naas_abi_core.services.source_control.iam_catalog import (
+            CATALOG as SOURCE_CONTROL,
+        )
+        from naas_abi_core.services.source_control.SourceControlService import (
+            repo_key,
+        )
+
+        name = ServiceGuard.of(SOURCE_CONTROL, self).name(
+            "proposal",
+            [repo_key(repository), str(number) if number is not None else NEW_ID],
+        )
+        if not iam.authorize("source_control:Merge", name).allowed:
+            raise WorkRefused(
+                f"You may not merge pull requests into {repository} (source_control:Merge), so the task can't "
+                "land: ask an administrator of its workspace.",
+                action="source_control:Merge",
+                resource=name,
+            )
+
+    def _merge_refusal(self, repository: str | None, number: int | None) -> str | None:
+        """Why the caller may not merge into the repository a task lands in, None when they may: a request's step that
+        lands a task asks it in its approver's call, as their own move or Land does (`_require_merge`)."""
+        try:
+            self._require_merge(repository, number)
+        except WorkRefused as refused:
+            return str(refused)
+        return None
+
+    def _check_repository(self, repository: str | None, workspace: str) -> None:
+        """A project may name `repository` only when the caller reads it in `source_control`: its branches, as the
+        caller. A repository of a named forge (`github:acme/app`) must also be placed in the project's workspace (a
+        platform admin places it there with `iam:PutPlacement`). None or empty: nothing to check."""
+        if repository is None or not repository.strip():
+            return
+        repo = repository.strip()
+        if not repository_ok(repo):
+            return  # the catalog refuses its shape, with the reason
+        services = self.services if self.services_wired else None
+        if services is None or not services.source_control_available():
+            raise WorkInvalid(
+                "This engine has no source_control service: a project's repository can't be set here."
+            )
+        from naas_abi_core.services.iam.IAMPorts import IAMError
+        from naas_abi_core.services.source_control.iam_catalog import (
+            CATALOG as SOURCE_CONTROL,
+        )
+        from naas_abi_core.services.source_control.names import split_repo_id
+        from naas_abi_core.services.source_control.SourceControlPorts import (
+            RepoNotFoundError,
+            SourceControlError,
+        )
+        from naas_abi_core.services.source_control.SourceControlService import (
+            repo_key,
+        )
+
+        unread = (
+            f"{repo} isn't in source control, or you may not read it: ask an administrator to give you access, or "
+            "choose another repository."
+        )
+        try:
+            branches = services.source_control.list_branches(repo_id=repo)
+        except (RepoNotFoundError, IAMError):
+            raise WorkInvalid(unread) from None
+        except SourceControlError as exc:
+            if exc.status in (502, 503, 504):
+                raise WorkUnavailable(
+                    f"{repo} did not answer: try again shortly."
+                ) from exc
+            raise WorkInvalid(f"{repo}'s branches can't be listed: {exc}") from exc
+        except (OSError, TimeoutError) as exc:
+            raise WorkUnavailable(f"{repo} did not answer: try again shortly.") from exc
+        if not branches:
+            raise WorkInvalid(
+                f"You may not list the branches of {repo}, or it has none: its tasks could not land."
+            )
+        parts = split_repo_id(repo)
+        iam = self._iam()
+        if parts is None or not parts[0] or iam is None:
+            return
+        canonical = ServiceGuard.of(SOURCE_CONTROL, self).canonical_id(
+            "repo", repo_key(repo)
+        )
+        placement = iam.placement_of("source_control", canonical)
+        container = self._workspace_name(workspace)
+        if placement is None or not (
+            placement.container == container
+            or placement.container.startswith(f"{container}/")
+        ):
+            raise WorkInvalid(
+                f"{repo} is not placed in this workspace: a platform administrator places a repository of the forge "
+                f"{parts[0]} in a workspace before its projects use it."
+            )
 
     # Runs
 
@@ -2495,6 +3191,59 @@ def _project(project: project_models.Project) -> Project:
         project.issues,
         project.default_branch,
         project.version,
+        project.repository,
+    )
+
+
+def _served(found: T | None) -> T:
+    """The landing's domain of a workspace; `WorkInvalid` when this engine lands nothing (no `source_control`)."""
+    if found is None:
+        raise WorkInvalid(
+            "Tasks don't land here: the engine has no source_control service."
+        )
+    return found
+
+
+def _landing(landing: run_models.TaskLanding) -> Landing:
+    return Landing(
+        landing.task_id,
+        landing.status.value,
+        landing.branch,
+        landing.started_at,
+        base=landing.base,
+        commit=landing.commit,
+        error=landing.error,
+        ended_at=landing.ended_at,
+        git_refused=landing.git_refused,
+        pull_request=landing.pull_request,
+        pull_number=landing.pull_number,
+        waiting=landing.waiting,
+        branch_note=landing.branch_note,
+        version=landing.version,
+    )
+
+
+def _pull_request(record: run_models.PullRequestRecord) -> PullRequest:
+    return PullRequest(
+        record.task_id,
+        number=record.number,
+        url=record.url,
+        state=record.state.value if record.state is not None else None,
+        repository=record.forge.repository if record.forge is not None else None,
+        head=record.head,
+        base=record.base,
+        head_commit=record.head_commit,
+        mergeable=record.mergeable,
+        checks=tuple(
+            PullRequestCheck(check.name, check.state.value, check.link)
+            for check in record.checks
+        ),
+        reason=record.reason,
+        failed=record.failed,
+        read_at=record.read_at,
+        updated_at=record.updated_at,
+        held_reason=record.held_reason,
+        version=record.version,
     )
 
 
@@ -2533,6 +3282,29 @@ def _note(note: board_models.TaskNote) -> Note:
         note.created_at,
         note.by.id if note.by else None,
         note.by.name if note.by else None,
+        tuple(
+            LineComment(
+                c.path, c.line, c.commit, c.text, c.body, c.side.value, c.end_line
+            )
+            for c in note.comments
+        ),
+    )
+
+
+def _round(
+    found: board_models.Round, note: board_models.TaskNote | None
+) -> ReviewRound:
+    return ReviewRound(
+        found.number,
+        found.task_id,
+        found.author,
+        found.at,
+        found.source,
+        found.target,
+        found.by.id if found.by else None,
+        found.by.name if found.by else None,
+        found.head,
+        _note(note) if note is not None else None,
     )
 
 
@@ -2711,3 +3483,17 @@ def _schedule(
         files=tuple(_schedule_file(f) for f in schedule.files),
         version=schedule.version,
     )
+
+
+def forge_username(name: str, email: str) -> str:
+    """A person's forge user name, as the web app makes it: their name, else their email's local part, in the letters
+    a forge takes."""
+
+    def slug(raw: str) -> str:
+        return (
+            re.sub(r"[^a-z0-9._-]+", "-", raw.strip().lower())
+            .strip("-._")[:39]
+            .strip("-._")
+        )
+
+    return slug(name) or slug(email.split("@", 1)[0]) or "abi-user"

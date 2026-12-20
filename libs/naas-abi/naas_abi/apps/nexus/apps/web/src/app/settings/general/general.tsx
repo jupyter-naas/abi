@@ -15,6 +15,7 @@ import { authFetch } from '@/stores/auth';
 import {
   configuredColors,
   PLATFORM_GENERAL_DRAFT,
+  platformAccentChoices,
   platformColorChoices,
   platformColors,
   platformColorsRequest,
@@ -294,12 +295,13 @@ export default function PlatformGeneralPage() {
             >
               <div data-platform-colors="accent">
                 <ColorChoices
-                  choices={platformColorChoices(site)}
+                  choices={platformAccentChoices(site)}
                   value={colors.accent_color}
                   onChange={(color) => draft.set({ accent_color: color, customized: true })}
                   custom
                   disabled={!canEdit || saving}
                   size={16}
+                  accent
                 />
               </div>
             </Field>

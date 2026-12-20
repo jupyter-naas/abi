@@ -333,6 +333,14 @@ const NODES_DEF = [
     links: [{ label: 'Dagster UI', port: 3001, path: '/' }],
   },
 
+  {
+    id: 'jaeger', label: 'Jaeger', group: 'ui',
+    type: 'Tracing',
+    desc: 'Jaeger v2 — traces of the engine and the Nexus API, kept on disk for 7 days. Also in Nexus, System > Traces.',
+    status: 'local',
+    links: [{ label: 'Jaeger UI', port: 16686, path: '/' }],
+  },
+
   // ── CUSTOM MODULES ────────────────────────────────────────────────────────
   // These nodes are populated from the abi00-modules package loaded by the
   // project's config.yaml. Add your own modules here following the same shape.
@@ -359,6 +367,8 @@ const EDGES_DEF = [
   { from: 'abi-api', to: 'dagster' },
   { from: 'dagster', to: 'minio'   },
   { from: 'dagster', to: 'postgres' },
+  // core ↔ tracing
+  { from: 'abi-api', to: 'jaeger' },
   // nexus ↔ data
   { from: 'nexus', to: 'postgres' },
   { from: 'nexus', to: 'redis'    },

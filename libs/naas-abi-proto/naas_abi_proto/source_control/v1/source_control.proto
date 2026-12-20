@@ -19,6 +19,7 @@
 //
 // Subjects:
 //   abi.svc.source_control.v1.ensure_user
+//   abi.svc.source_control.v1.own_forge_user
 //   abi.svc.source_control.v1.ensure_repo
 //   abi.svc.source_control.v1.list_repos
 //   abi.svc.source_control.v1.delete_repo
@@ -256,6 +257,21 @@ message EnsureUserResponse {
     string user_id = 1;
     abi.common.v1.CallError error = 2;
   }
+}
+
+// ---------------------------------------------------------------------------
+// own_forge_user: the forge user bound to the call's user (or the calling
+// service account) now. No field names a principal: the server reads it from
+// the verified credentials, so a caller reads only its own.
+// ---------------------------------------------------------------------------
+
+message OwnForgeUserRequest {
+  abi.common.v1.CallContext context = 1;
+}
+message OwnForgeUserResponse {
+  optional abi.common.v1.CallError error = 1;
+  // Empty: no forge user is bound to the principal yet.
+  string username = 2;
 }
 
 // ---------------------------------------------------------------------------

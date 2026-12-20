@@ -11,6 +11,7 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from naas_abi_core.services.source_control.adapters.secondary.GitHubAdapter import (
+    MERGE_RETRY_WAITS,
     GitHubAdapter,
 )
 from naas_abi_core.services.source_control.SourceControlPorts import (
@@ -1665,6 +1666,145 @@ def test_merge_405_otherwise_is_blocked_with_githubs_reason() -> None:
     session = _merge_session(FakeResponse(405, {"message": reason}))
     with pytest.raises(MergeBlockedError, match="approving review is required"):
         _adapter(session).merge(repo_id="o/r", number=7)
+
+
+# GitHub's 405 answers to a merge pinned to a head just after a push to the
+# branch, while the pull request still shows the head from before the push.
+_PUSH_405S = [
+    "Base branch was modified. Review and try the merge again.",
+    "Pull Request is not mergeable",
+]
+MOVED = "c" * 40
+
+
+@pytest.mark.parametrize("reason", _PUSH_405S)
+def test_merge_405_after_a_push_is_head_changed_once_the_head_moves(reason) -> None:
+    session = FakeSession()
+    session.on(
+        "GET",
+        "/repos/o/r/pulls/7",
+        # The read before the merge, and the read after the first 405: GitHub
+        # still shows the head that was read. Then the push's head.
+        FakeResponse(200, _PULL),
+        FakeResponse(200, {**_PULL, "mergeable": None}),
+        FakeResponse(
+            200, {**_PULL, "mergeable": None, "head": {"ref": "feature", "sha": MOVED}}
+        ),
+    )
+    session.on(
+        "PUT", "/repos/o/r/pulls/7/merge", FakeResponse(405, {"message": reason})
+    )
+    waits: list[float] = []
+    with pytest.raises(ProposalHeadChangedError, match=f"the head is not {HEAD}"):
+        _adapter(session, sleep=waits.append).merge(
+            repo_id="o/r", number=7, head_sha=HEAD
+        )
+    assert waits == [MERGE_RETRY_WAITS[0]]
+    assert session.count("PUT", "/repos/o/r/pulls/7/merge") == 2
+    assert all(
+        call["json"] == {"merge_method": "merge", "sha": HEAD}
+        for call in session.calls
+        if call["method"] == "PUT"
+    )
+
+
+@pytest.mark.parametrize("reason", _PUSH_405S)
+def test_merge_405_after_a_push_then_409_is_head_changed(reason) -> None:
+    session = _merge_session(
+        FakeResponse(405, {"message": reason}),
+        FakeResponse(
+            409,
+            {"message": "Head branch was modified. Review and try the merge again."},
+        ),
+    )
+    with pytest.raises(ProposalHeadChangedError, match="Head branch was modified"):
+        _adapter(session).merge(repo_id="o/r", number=7, head_sha=HEAD)
+    assert session.count("PUT", "/repos/o/r/pulls/7/merge") == 2
+
+
+@pytest.mark.parametrize("reason", _PUSH_405S)
+def test_merge_405_after_a_push_of_a_conflict_is_a_merge_conflict(reason) -> None:
+    session = FakeSession()
+    session.on(
+        "GET",
+        "/repos/o/r/pulls/7",
+        FakeResponse(200, _PULL),
+        FakeResponse(200, {**_PULL, "mergeable": None}),
+        FakeResponse(200, {**_PULL, "mergeable": False}),
+    )
+    session.on(
+        "PUT", "/repos/o/r/pulls/7/merge", FakeResponse(405, {"message": reason})
+    )
+    with pytest.raises(MergeConflictError, match=reason.split(".")[0]):
+        _adapter(session).merge(repo_id="o/r", number=7, head_sha=HEAD)
+    assert session.count("PUT", "/repos/o/r/pulls/7/merge") == 2
+
+
+@pytest.mark.parametrize("reason", _PUSH_405S)
+@pytest.mark.parametrize("head_sha", [HEAD, None])
+def test_merge_after_a_transient_405_merges_on_the_same_head(reason, head_sha) -> None:
+    session = _merge_session(
+        FakeResponse(405, {"message": reason}),
+        FakeResponse(405, {"message": reason}),
+        FakeResponse(200, {"sha": "m" * 40, "merged": True}),
+        pull={**_PULL, "mergeable": None},
+    )
+    waits: list[float] = []
+    result = _adapter(session, sleep=waits.append).merge(
+        repo_id="o/r", number=7, head_sha=head_sha
+    )
+    assert (result.merged, result.sha) == (True, "m" * 40)
+    assert waits == list(MERGE_RETRY_WAITS[:2])
+    puts = [call["json"] for call in session.calls if call["method"] == "PUT"]
+    pinned = {"sha": head_sha} if head_sha else {}
+    assert puts == [{"merge_method": "merge", **pinned}] * 3
+
+
+@pytest.mark.parametrize("reason", _PUSH_405S)
+def test_merge_405_after_every_wait_is_blocked_with_githubs_reason(reason) -> None:
+    session = _merge_session(FakeResponse(405, {"message": reason}))
+    waits: list[float] = []
+    with pytest.raises(MergeBlockedError, match=reason.split(".")[0]) as refused:
+        _adapter(session, sleep=waits.append).merge(
+            repo_id="o/r", number=7, head_sha=HEAD
+        )
+    assert refused.value.status == 405
+    assert waits == list(MERGE_RETRY_WAITS)
+    assert (
+        session.count("PUT", "/repos/o/r/pulls/7/merge") == len(MERGE_RETRY_WAITS) + 1
+    )
+
+
+def test_merge_405_of_a_branch_rule_is_blocked_with_no_wait() -> None:
+    reason = (
+        "Repository rule violations found\n\nChanges must be made through a merge queue"
+    )
+    session = _merge_session(FakeResponse(405, {"message": reason}))
+    waits: list[float] = []
+    with pytest.raises(MergeBlockedError, match="merge queue"):
+        _adapter(session, sleep=waits.append).merge(
+            repo_id="o/r", number=7, head_sha=HEAD
+        )
+    assert waits == []
+    assert session.count("PUT", "/repos/o/r/pulls/7/merge") == 1
+
+
+def test_merge_405_of_a_pull_request_closed_meanwhile_is_blocked() -> None:
+    session = FakeSession()
+    session.on(
+        "GET",
+        "/repos/o/r/pulls/7",
+        FakeResponse(200, _PULL),
+        FakeResponse(200, {**_PULL, "state": "closed"}),
+    )
+    session.on(
+        "PUT",
+        "/repos/o/r/pulls/7/merge",
+        FakeResponse(405, {"message": "Pull Request is not mergeable"}),
+    )
+    with pytest.raises(MergeBlockedError, match="is closed"):
+        _adapter(session).merge(repo_id="o/r", number=7, head_sha=HEAD)
+    assert session.count("PUT", "/repos/o/r/pulls/7/merge") == 1
 
 
 @pytest.mark.parametrize("merged_at", [None, "2026-01-01T00:00:00Z"])

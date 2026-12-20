@@ -59,6 +59,7 @@ from naas_abi_core.services.coding_environment.ontologies.modules.CodingEnvironm
     WorkspaceStopped,
 )
 from naas_abi_core.services.iam.guard import ServiceGuard
+from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_core.services.iam.listing import ResourceLister, named_lister
 from naas_abi_core.services.iam.names import UNRESOLVED, parse_container
 from naas_abi_core.services.ServiceBase import ServiceBase
@@ -95,6 +96,9 @@ class _RepoToken:
     token: str = field(repr=False)
     expires_at: datetime | None
     context: CallContext = field(repr=False)
+    # A renewal IAM refused (the owner lost a right): it is not tried again. The token stays until its end, and is
+    # still revoked with the sandbox.
+    renewable: bool = True
 
 
 def _end_of(expires_at: str | None) -> datetime | None:
@@ -186,6 +190,9 @@ class CodingEnvironmentService(ServiceBase):
         # The repository token of each sandbox of this process (environment id).
         self._repo_tokens: dict[str, _RepoToken] = {}
         self._repo_tokens_lock = threading.Lock()
+        # One lock for each sandbox: a renewal, a renewal on adopt and a delete of the same sandbox run one at a
+        # time, so none keeps a token the other revoked or replaced.
+        self._sandbox_token_locks: dict[str, threading.Lock] = {}
 
     def set_services(self, services: IEngine.Services) -> None:
         super().set_services(services)
@@ -628,22 +635,33 @@ class CodingEnvironmentService(ServiceBase):
             grant = self._adapter.git_grant(workspace_id=workspace_id)
             if grant is None or grant.kind != GIT_REPO_TOKEN:
                 return
-            with self._repo_tokens_lock:
-                held = self._repo_tokens.get(workspace_id)
-            if held is not None and not self._due(held, datetime.now(UTC)):
-                return
-            self._renew(workspace_id, grant.repository, held)
+            with self._sandbox_token_lock(workspace_id):
+                with self._repo_tokens_lock:
+                    held = self._repo_tokens.get(workspace_id)
+                if held is not None and not self._due(held, datetime.now(UTC)):
+                    return
+                self._renew(workspace_id, grant.repository, held)
         except Exception as exc:  # noqa: BLE001 - the sandbox is still taken
             logger.warning(
                 f"coding_environment: the git token of {workspace_id} was not "
                 f"renewed ({type(exc).__name__})"
             )
 
+    def _sandbox_token_lock(self, workspace_id: str) -> threading.Lock:
+        with self._repo_tokens_lock:
+            return self._sandbox_token_locks.setdefault(workspace_id, threading.Lock())
+
     @staticmethod
     def _due(held: _RepoToken, now: datetime) -> bool:
-        return held.expires_at is not None and (
-            held.expires_at - now <= REPO_TOKEN_RENEW_BEFORE
+        return (
+            held.renewable
+            and held.expires_at is not None
+            and (held.expires_at - now <= REPO_TOKEN_RENEW_BEFORE)
         )
+
+    @staticmethod
+    def _ended(held: _RepoToken, now: datetime) -> bool:
+        return held.expires_at is not None and held.expires_at <= now
 
     def _renew(
         self, workspace_id: str, repository: str, held: _RepoToken | None
@@ -680,42 +698,71 @@ class CodingEnvironmentService(ServiceBase):
         """Renew each repository token of this process's sandboxes that ends
         in less than ``REPO_TOKEN_RENEW_BEFORE``, as the call that minted it
         (the sandbox's owner): a refusal (the owner lost the right) leaves the
-        token to its end. The ids of the sandboxes renewed. In process only:
-        the engine's ``agent_session`` calls it from its checks."""
+        token to its end, and it is not tried again. A token past its end is
+        forgotten: there is nothing left to renew or to revoke. The ids of the
+        sandboxes renewed. In process only: the engine's ``agent_session``
+        calls it from its checks.
+
+        Each sandbox's renewal holds its lock, as its delete and its renewal on
+        adopt do, and reads the token again under it: a token that a delete
+        revoked, or that another renewal replaced, meanwhile is left as it is."""
         now = datetime.now(UTC)
         with self._repo_tokens_lock:
+            for workspace_id, token in list(self._repo_tokens.items()):
+                if self._ended(token, now):
+                    del self._repo_tokens[workspace_id]
             due = [
-                (workspace_id, held)
-                for workspace_id, held in self._repo_tokens.items()
-                if self._due(held, now)
+                (workspace_id, token)
+                for workspace_id, token in self._repo_tokens.items()
+                if self._due(token, now)
             ]
         renewed: list[str] = []
-        for workspace_id, held in due:
-            try:
-                with use_call_context(held.context):
-                    self._renew(workspace_id, held.repository, held)
-                renewed.append(workspace_id)
-            except WorkspaceNotFoundError:
+        for workspace_id, seen in due:
+            with self._sandbox_token_lock(workspace_id):
                 with self._repo_tokens_lock:
-                    self._repo_tokens.pop(workspace_id, None)
-            except Exception as exc:  # noqa: BLE001 - tried again at the next check
-                logger.warning(
-                    f"coding_environment: the git token of {workspace_id} was not "
-                    f"renewed ({type(exc).__name__})"
-                )
+                    held = self._repo_tokens.get(workspace_id)
+                if held is not seen:
+                    continue  # deleted, or renewed by another call, meanwhile
+                try:
+                    with use_call_context(held.context):
+                        self._renew(workspace_id, held.repository, held)
+                    renewed.append(workspace_id)
+                except WorkspaceNotFoundError:
+                    with self._repo_tokens_lock:
+                        self._repo_tokens.pop(workspace_id, None)
+                except PermissionDeniedError as exc:
+                    # Refused: tried no more. The token stays until its end and goes with the sandbox.
+                    with self._repo_tokens_lock:
+                        if self._repo_tokens.get(workspace_id) is held:
+                            self._repo_tokens[workspace_id] = replace(
+                                held, renewable=False
+                            )
+                    logger.warning(
+                        f"coding_environment: the git token of {workspace_id} was not "
+                        f"renewed ({type(exc).__name__}); it is not tried again and "
+                        "ends at its expiry"
+                    )
+                except Exception as exc:  # noqa: BLE001 - tried again at the next check
+                    logger.warning(
+                        f"coding_environment: the git token of {workspace_id} was not "
+                        f"renewed ({type(exc).__name__})"
+                    )
         return renewed
 
     def _forget_repo_token(self, workspace_id: str) -> None:
         """The sandbox goes: its repository token is revoked as the call that
         minted it (a revocation only takes a right away), whoever deletes the
         sandbox. A token this process does not hold (a restart) ends at its
-        expiry."""
-        with self._repo_tokens_lock:
-            held = self._repo_tokens.pop(workspace_id, None)
-        if held is None:
-            return
-        with use_call_context(held.context):
-            self._revoke_repo_token(held.repository, held.token)
+        expiry. It waits for a renewal of the sandbox that runs: the token it
+        revokes is the one the sandbox holds after it."""
+        with self._sandbox_token_lock(workspace_id):
+            with self._repo_tokens_lock:
+                held = self._repo_tokens.pop(workspace_id, None)
+                self._sandbox_token_locks.pop(workspace_id, None)
+            if held is None:
+                return
+            with use_call_context(held.context):
+                self._revoke_repo_token(held.repository, held.token)
 
     def _revoke_git_tokens(self, names: list[str], *, strict: bool) -> None:
         if not names:

@@ -259,18 +259,36 @@ def _system() -> CallContext:
     )
 
 
-async def _stop_as(inner: Any, session_id: str, context: CallContext | None) -> None:
-    """A stop as the agent's account; one it may no longer make (its person lost the right to the place) is the
-    system's."""
+async def _stop_as(
+    inner: Any,
+    session_id: str,
+    context: CallContext | None,
+    close: bool = False,
+    closer: str = "close",
+) -> Any:
+    """A stop (`close`: a close, and whether it closed one still open) as the agent's account; one it may no longer
+    make (its person lost the right to the place) is the system's. `closer`: the inner launcher's close. A close by the account that closed nothing is
+    asked again of the system: an account whose person left may no longer read the session, and the service answers
+    that refused read as a session it doesn't know, never as an error."""
+    end = getattr(inner, closer) if close else inner.stop
     if context is not None:
         try:
             with use_call_context(context):
-                await inner.stop(session_id)
-            return
-        except (PermissionDeniedError, SessionFailed, SessionUnavailable) as refused:
-            log.info("work: %s stops as the system: %s", session_id, refused)
+                result = await end(session_id)
+            if result or not close:
+                return result
+            log.info(
+                "work: %s closes as the system: its account closed nothing", session_id
+            )
+        except (
+            PermissionDeniedError,
+            SessionFailed,
+            SessionUnavailable,
+            MasterRefused,
+        ) as refused:
+            log.info("work: %s ends as the system: %s", session_id, refused)
     with use_call_context(_system()):
-        await inner.stop(session_id)
+        return await end(session_id)
 
 
 class _Sessions:
@@ -366,6 +384,37 @@ class ActingCoordinatorLauncher:
                 thread=chat.thread,
                 session_id=session_id,
             )
+
+    async def close_session(self, session_id: str) -> bool:
+        """As `stop`, but its agent session closes: its sandbox is removed, and it never resumes. Its account's close,
+        else the system's (`_stop_as`): the account of a person who left may no longer read the session. Whether it
+        closed one still open."""
+        chat = await self._sessions.of(session_id)
+        context: CallContext | None = None
+        if chat is not None:
+            try:
+                context = await self._context(chat)
+            except CANT_MINT as refused:
+                log.info("work: %s closes as the system: %s", chat, _why(refused))
+        try:
+            closed = bool(
+                await _stop_as(
+                    self._inner, session_id, context, close=True, closer="close_session"
+                )
+            )
+        except (PermissionDeniedError, SessionFailed, SessionUnavailable) as failed:
+            raise StartRefused(f"It couldn't be closed: {failed}") from None
+        if closed:
+            self._acting.record(
+                "coordinator_closed"
+                if chat is None or chat.thread is None
+                else "thread_closed",
+                context or _system(),
+                coordinator=str(chat.coordinator) if chat is not None else None,
+                thread=chat.thread if chat is not None else None,
+                session_id=session_id,
+            )
+        return closed
 
     async def brief(self, session_id: str, text: str) -> bool:
         chat = await self._sessions.of(session_id)
@@ -469,6 +518,26 @@ class ActingAgentLauncher:
             self._acting.record(
                 "master_stopped", context, master=str(found[0]), session_id=session_id
             )
+
+    async def close(self, session_id: str) -> bool:
+        """As `stop`, but its agent session closes: its sandbox is removed, and it never resumes. Its account's close,
+        else the system's: the account of a person who left may no longer act. Whether it closed one still open."""
+        found = await self._sessions.of(session_id)
+        context: CallContext | None = None
+        if found is not None:
+            try:
+                context = await self._acting.master(found[0], found[1], False)
+            except CANT_MINT as refused:
+                log.info("work: a Master closes as the system: %s", _why(refused))
+        closed = bool(await _stop_as(self._inner, session_id, context, close=True))
+        if closed:
+            self._acting.record(
+                "master_closed",
+                context or _system(),
+                master=str(found[0]) if found is not None else None,
+                session_id=session_id,
+            )
+        return closed
 
     async def brief(self, session_id: str, text: str) -> bool:
         found = await self._sessions.of(session_id)

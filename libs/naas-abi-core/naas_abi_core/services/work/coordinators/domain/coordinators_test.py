@@ -275,6 +275,58 @@ async def test_a_coordinator_resumes_its_last_conversation(parts):
     assert parts.launcher.briefs == [("session-1", "a task is blocked")]
 
 
+async def test_a_resumed_conversation_is_the_coordinator_s_before_the_service_answers(
+    parts,
+):
+    """Its agent may start and list its work tools before the service's answer to the resume comes back: its session
+    is this coordinator's from the start, or its tool list is empty and stays so."""
+    parts.sessions = InMemoryCoordinatorSessions(
+        replace(LIVE, live=False, session_id="session-1")
+    )
+    coordinators = parts.coordinators()
+    seen: list[set[str]] = []
+    launch = parts.launcher.launch
+
+    async def slow(asked):
+        seen.append(set(coordinators.live_sessions()))
+        return await launch(asked)
+
+    parts.launcher.launch = slow
+    await woken(coordinators)
+
+    assert seen == [{"session-1"}]
+    assert set(coordinators.live_sessions()) == {"session-1"}
+
+
+@pytest.mark.parametrize("how", ["halt", "off"])
+async def test_a_resume_halted_or_switched_off_before_the_service_answers_is_no_longer_the_coordinator_s(
+    parts, how
+):
+    """A resumed session counts as its coordinator's from the start, but not once the coordinator is halted or switched
+    off: its agent gets no work tools, before or after the service answers."""
+    parts.sessions = InMemoryCoordinatorSessions(
+        replace(LIVE, live=False, session_id="session-1")
+    )
+    coordinators = parts.coordinators()
+    seen: list[set[str]] = []
+    launch = parts.launcher.launch
+
+    async def slow(asked):
+        seen.append(set(coordinators.live_sessions()))
+        if how == "halt":
+            await coordinators.halt(WEB, "It stopped: its person left the workspace.")
+        else:
+            await coordinators.configure(replace(ON, enabled=False), by="ann")
+        seen.append(set(coordinators.live_sessions()))
+        return await launch(asked)
+
+    parts.launcher.launch = slow
+    await woken(coordinators)
+
+    assert seen == [{"session-1"}, set()]
+    assert coordinators.live_sessions() == {}
+
+
 @pytest.mark.parametrize(
     "before",
     [
@@ -320,6 +372,148 @@ async def test_a_conversation_whose_session_failed_or_was_closed_starts_fresh(
     assert not (await coordinators.state(WEB)).live
     await woken(coordinators, "again")
     assert all(launch.resume != "session-1" for launch in parts.launcher.launches[2:])
+
+
+@pytest.mark.parametrize("by", ["again", "logins"])
+async def test_a_coordinator_whose_agent_never_starts_says_why_and_waits_for_a_change(
+    parts, by
+):
+    """Each of its agent sessions fails at once, in a way a retry cannot clear (no login of its person can run its
+    program): the first failure ends it, its state says why, and nothing starts it again by itself, neither the
+    service's reports, the sweep (before its 30-minute check), nor a wake of the work service: else each failure starts a
+    fresh session at once, over and over. A change starts it again, fresh: its person adds a login, or writes to it,
+    or wakes it (`again`; their message passes it too: `conversations_test`)."""
+    why = "No login of yours can run this profile"
+    parts.launcher.refusing = why
+    coordinators = parts.coordinators()
+
+    await woken(coordinators)
+    coordinators.sessions_changed({FIRST})
+    await coordinators.settled()
+    for _ in range(3):
+        parts.clock.now += 590  # checked again only after 30 minutes
+        await coordinators.tick()
+        await coordinators.settled()
+    await woken(coordinators, "news of task 7")  # a wake of the work service
+
+    assert len(parts.launcher.launches) == 1
+    state = await coordinators.state(WEB)
+    assert not state.live and not state.starting
+    assert state.error is not None and f"{why}." in state.error
+    assert state.queued == 2  # what woke it waits for its next start
+
+    parts.launcher.refusing = None
+    if by == "logins":
+        coordinators.logins_changed("bob")  # another person's: nothing changes
+        await coordinators.settled()
+        assert len(parts.launcher.launches) == 1
+        coordinators.logins_changed("ann")
+        await coordinators.settled()
+    else:
+        await woken(coordinators, "Ann: try again", **{by: True})
+
+    assert len(parts.launcher.launches) == 2
+    assert (
+        parts.launcher.launches[-1].resume is None
+    )  # the failed conversation never runs again
+    state = await coordinators.state(WEB)
+    assert state.live and state.error is None
+
+
+async def test_a_coordinator_whose_session_failed_otherwise_waits_longer_each_time(
+    parts,
+):
+    """Its agent session failed for a reason a retry may clear: it starts again by itself, but only after a wait that
+    doubles each time, and its state says when."""
+    coordinators = parts.coordinators()
+    await woken(coordinators)
+
+    for wait, session in ((30, FIRST), (60, "session-6")):
+        parts.launcher.report(session, SessionState.FAILED, error="The sandbox broke")
+        coordinators.sessions_changed({session})
+        await coordinators.settled()
+        starts = len(parts.launcher.launches)
+        state = await coordinators.state(WEB)
+        assert not state.live
+        assert state.error is not None and "The sandbox broke." in state.error
+        assert f"{wait} seconds" in state.error or "1 minute" in state.error
+
+        await woken(coordinators, "news")  # too early: it waits
+        parts.clock.now += wait - 1
+        await coordinators.tick()
+        await coordinators.settled()
+        assert len(parts.launcher.launches) == starts
+
+        parts.clock.now += 1
+        await coordinators.tick()
+        await coordinators.settled()
+        assert len(parts.launcher.launches) == starts + 1
+        assert parts.launcher.launches[-1].resume is None
+
+
+async def test_a_lasting_refusal_is_checked_again_every_30_minutes(parts):
+    """A change this process is not told of (logins offered in the workspace, its profile, logins in another process):
+    with reasons waiting, the sweep starts it once after 30 minutes; refused again, it waits 30 minutes more."""
+    parts.launcher.refusing = "Logins are not offered here"
+    coordinators = parts.coordinators()
+    await woken(coordinators)
+    for _ in range(2):
+        session = f"session-{4 + len(parts.launcher.launches)}"
+        coordinators.sessions_changed({session})
+        await coordinators.settled()
+        starts = len(parts.launcher.launches)
+        parts.clock.now += 30 * 60 - 1
+        await coordinators.tick()
+        await coordinators.settled()
+        assert len(parts.launcher.launches) == starts
+        parts.clock.now += 1
+        await coordinators.tick()
+        await coordinators.settled()
+        assert len(parts.launcher.launches) == starts + 1
+    coordinators.sessions_changed({f"session-{4 + len(parts.launcher.launches)}"})
+    await coordinators.settled()
+    assert "every 30 minutes" in ((await coordinators.state(WEB)).error or "")
+
+
+async def test_a_session_that_starts_then_fails_waits_longer_each_time_on_the_runs_launcher(
+    parts,
+):
+    """On the real launcher, a new session reports `starting` first: that is no start yet. Each one that then fails
+    waits twice as long as the one before (30 s, 60 s, 120 s), never 30 s again and again."""
+    from naas_abi_core.services.work.coordinators.adapters.secondary.runs_coordinator_launcher import (
+        RunsCoordinatorLauncher,
+    )
+    from naas_abi_core.services.work.runs.adapters.secondary.in_memory_runs import (
+        InMemoryRuns,
+    )
+
+    runs = InMemoryRuns()
+    runs.start_state = SessionState.STARTING
+    parts.launcher = RunsCoordinatorLauncher(runs, parts.clock)
+    coordinators = parts.coordinators()
+    await woken(coordinators)
+    await coordinators.settled()
+
+    for wait in (30, 60, 120):
+        session = list(runs.sessions)[-1]
+        assert runs.sessions[session].state is SessionState.STARTING
+        coordinators.sessions_changed({session})  # the service reports it starting
+        await coordinators.settled()
+        runs.fail_session(session, "The sandbox broke")
+        coordinators.sessions_changed({session})
+        await coordinators.settled()
+        starts = len(runs.started)
+
+        await woken(coordinators, "news")  # too early: it waits
+        parts.clock.now += wait - 1
+        await coordinators.tick()
+        await coordinators.settled()
+        assert len(runs.started) == starts, wait
+
+        parts.clock.now += 1
+        await coordinators.tick()
+        await coordinators.settled()
+        assert len(runs.started) == starts + 1, wait
 
 
 async def test_a_conversation_gone_with_no_reason_waiting_sleeps_and_is_not_refused(
@@ -795,7 +989,11 @@ async def test_a_failed_start_says_why_and_keeps_what_woke_it(parts):
     # Back to its last conversation, which the next start resumes.
     assert await parts.sessions.get(WEB) == before
 
+    # A wake of the work service waits after a failed start, then starts it.
     await woken(coordinators, "second")
+    assert len(parts.launcher.launches) == 1
+    parts.clock.now += 30
+    await woken(coordinators, "third")
 
     assert parts.launcher.launches[1].resume == "session-1"
     assert briefs(parts) == ["a task is blocked"]  # one at a time, oldest first
@@ -1520,3 +1718,72 @@ async def test_a_switch_saved_is_heard_even_when_what_follows_it_fails():
     assert heard == [(WEB, False)] and changes
     assert await coordinators.switched_on() == set()
     await coordinators.close()
+
+
+# A session started again from outside (a prompt on the agent sessions page)
+
+
+async def _stopped_by_the_service(parts, coordinators):
+    await woken(coordinators, "first")
+    await idle(parts, coordinators)
+    parts.launcher.idle_stop(FIRST)
+    coordinators.sessions_changed({FIRST})
+    await coordinators.settled()
+    assert FIRST not in coordinators.live_sessions()
+
+
+async def test_a_coordinator_the_service_stopped_is_live_again_once_its_session_runs_again(
+    parts,
+):
+    coordinators = parts.coordinators()
+    await _stopped_by_the_service(parts, coordinators)
+
+    parts.launcher.resume_outside(FIRST)
+    await reported(parts, coordinators, SessionState.RUNNING)
+
+    assert FIRST in coordinators.live_sessions()
+    assert (await coordinators.state(WEB)).live
+    assert len(parts.launcher.launches) == 1  # no start of its own
+
+
+@pytest.mark.parametrize("why", ["halted", "off"])
+async def test_a_coordinator_halted_or_switched_off_never_comes_back_by_a_resume_from_outside(
+    parts, why
+):
+    coordinators = parts.coordinators()
+    await _stopped_by_the_service(parts, coordinators)
+    if why == "halted":
+        await coordinators.halt(WEB, "It stopped: its person left the workspace.")
+    else:
+        await coordinators.configure(replace(ON, enabled=False), by="ann")
+
+    parts.launcher.resume_outside(FIRST)
+    await reported(parts, coordinators, SessionState.RUNNING)
+
+    assert FIRST not in coordinators.live_sessions()
+
+
+async def test_end_closes_every_session_of_a_coordinator_and_forgets_them(parts):
+    """Its person has no role left: its session closes (a session the service stopped is still open: it closes too),
+    and none is kept to resume."""
+    coordinators = parts.coordinators()
+    await _stopped_by_the_service(parts, coordinators)
+
+    assert await coordinators.end(WEB)
+    assert parts.launcher.closes == [FIRST]
+    assert not [s for s in coordinators.saved() if s.session_id]
+    assert not await coordinators.end(WEB)  # nothing left to close
+    assert parts.launcher.closes == [FIRST]
+
+
+async def test_end_that_the_service_does_not_answer_keeps_the_session_for_the_next_check(
+    parts,
+):
+    coordinators = parts.coordinators()
+    await woken(coordinators, "first")
+    parts.launcher.answers = False
+
+    with pytest.raises(StartRefused):
+        await coordinators.end(WEB)
+
+    assert [s.session_id for s in coordinators.saved()] == [FIRST]

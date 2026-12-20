@@ -10,7 +10,9 @@ that forge's in-memory adapter with ``<owner>/<name>``."""
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+import threading
+import time
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -62,6 +64,7 @@ class ForgeRouting:
         self.refuse_mint = False  # the caller lost MintRepoToken
         self.minted: list[str] = []
         self.revoked: list[str] = []
+        self.on_mint: Callable[[], None] | None = None  # runs before each mint
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._default, name)
@@ -76,6 +79,8 @@ class ForgeRouting:
             raise NotImplementedError(f"{forge} mints no repository token")
         if self.refuse_mint:
             raise PermissionDeniedError("MintRepoToken refused")
+        if self.on_mint is not None:
+            self.on_mint()
         self.minted.append(repo_id)
         return adapter.mint_repo_token(
             repo_id=local, permission=permission, ttl_seconds=ttl_seconds
@@ -314,16 +319,109 @@ def test_a_token_that_is_not_due_is_not_renewed(world):
     assert _token(world, env) == old
 
 
-def test_a_refused_renewal_leaves_the_token_to_its_end(world, always_due):
+def test_a_refused_renewal_leaves_the_token_to_its_end_and_is_not_tried_again(
+    world, always_due
+):
     alice = _owner(world, "alice")
     env = _provision(world, alice, repository="github:acme/app")
     old = _token(world, env)
     world.sc.refuse_mint = True
     assert world.ce.renew_git_credentials() == []
     assert _token(world, env) == old and world.sc.active("github:acme/app", old)
-    assert any(
-        "was not renewed (PermissionDeniedError)" in line for line in world.lines
+    warned = [line for line in world.lines if "was not renewed" in line]
+    assert len(warned) == 1 and "(PermissionDeniedError)" in warned[0]
+    world.sc.refuse_mint = False  # even once the right is back: the owner asks again
+    assert world.ce.renew_git_credentials() == []
+    assert world.sc.minted == ["github:acme/app"]  # the provision's only
+    assert len([line for line in world.lines if "was not renewed" in line]) == 1
+    with _for(world, alice):
+        world.ce.delete(workspace_id=env)
+    assert not world.sc.active("github:acme/app", old)  # still revoked with the sandbox
+
+
+def test_a_token_past_its_end_is_forgotten(world, always_due):
+    import dataclasses
+    from datetime import UTC, datetime, timedelta
+
+    alice = _owner(world, "alice")
+    env = _provision(world, alice, repository="github:acme/app")
+    tokens = world.ce._repo_tokens
+    tokens[env] = dataclasses.replace(
+        tokens[env], expires_at=datetime.now(UTC) - timedelta(minutes=1)
     )
+    assert world.ce.renew_git_credentials() == []
+    assert env not in tokens and world.sc.minted == ["github:acme/app"]
+
+
+def _held_mint(world: World) -> tuple[threading.Event, threading.Event]:
+    """The next mint waits: `minting` is set once it started, and it goes on once `go` is set."""
+    minting, go = threading.Event(), threading.Event()
+
+    def hold() -> None:
+        world.sc.on_mint = None
+        minting.set()
+        assert go.wait(10)
+
+    world.sc.on_mint = hold
+    return minting, go
+
+
+def test_a_delete_during_a_renewal_revokes_the_new_token(world, always_due):
+    alice = _owner(world, "alice")
+    env = _provision(world, alice, repository="github:acme/app")
+    old = _token(world, env)
+    minting, go = _held_mint(world)
+    renewal = threading.Thread(target=world.ce.renew_git_credentials)
+    renewal.start()
+    assert minting.wait(10)
+
+    def delete() -> None:
+        with _for(world, alice):
+            world.ce.delete(workspace_id=env)
+
+    deleting = threading.Thread(target=delete)
+    deleting.start()
+    time.sleep(0.2)  # the delete waits for the renewal's lock
+    assert deleting.is_alive()
+    go.set()
+    renewal.join(10)
+    deleting.join(10)
+    assert not renewal.is_alive() and not deleting.is_alive()
+    assert world.sc.minted == ["github:acme/app", "github:acme/app"]
+    assert env not in world.ce._repo_tokens
+    assert (
+        world.sc.revoked.count("github:acme/app") == 2
+    )  # the old token and the new one
+    assert not world.sc.active("github:acme/app", old)
+
+
+def test_two_renewals_at_once_mint_one_token(world, always_due):
+    alice = _owner(world, "alice")
+    env = _provision(world, alice, repository="github:acme/app")
+    old = _token(world, env)
+    minting, go = _held_mint(world)
+    results: list[list[str]] = []
+    first = threading.Thread(
+        target=lambda: results.append(world.ce.renew_git_credentials())
+    )
+    first.start()
+    assert minting.wait(10)
+    second = threading.Thread(
+        target=lambda: results.append(world.ce.renew_git_credentials())
+    )
+    second.start()
+    time.sleep(0.2)  # it read the same token as due, and waits for the lock
+    go.set()
+    first.join(10)
+    second.join(10)
+    assert sorted(results) == [[], [env]]
+    assert world.sc.minted == ["github:acme/app", "github:acme/app"]  # one renewal
+    new = _token(world, env)
+    assert new != old and world.sc.active("github:acme/app", new)
+    assert not world.sc.active("github:acme/app", old)
+    with _for(world, alice):
+        world.ce.delete(workspace_id=env)
+    assert not world.sc.active("github:acme/app", new)
 
 
 def test_after_a_restart_a_sandbox_taken_again_gets_a_new_token(world):

@@ -6,8 +6,9 @@ and the issues they read. The git ports (`Landing`, `BaseUpdates`, `RetargetGit`
 which nothing binds: landing is forge only."""
 
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Sequence
+from contextlib import AbstractContextManager
 from datetime import datetime
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 from naas_abi_core.services.work.actor import Actor
 from naas_abi_core.services.work.runs.domain.models import (
@@ -26,6 +27,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     LandSpec,
     MergedResult,
     MergedSpec,
+    MovedIn,
     NoteInfo,
     OfferedModel,
     ProjectInfo,
@@ -37,6 +39,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     RetargetSpec,
     Run,
     SecretInfo,
+    SessionFailure,
     SessionStart,
     SessionStarted,
     SessionState,
@@ -95,6 +98,30 @@ class Runs(Protocol):
         """Whether the work service took the wait of every open request of the session as it opened: the agent session
         service recorded it with each request, and opened no "Needs you" item for any (`Session.taken_requests`).
         False with no open request, or for a session it doesn't know. Raises SessionUnavailable as `state` does."""
+        ...
+
+
+@runtime_checkable
+class SessionCloser(Protocol):
+    """The work agents' sessions (`AgentSessionAgents`) close too: a Master no longer its person's to run (they left)
+    has its agent and its sandbox stopped for good."""
+
+    async def close(self, session_id: str) -> bool:
+        """Closes the session: its agent stops, its waits close and its sandbox is removed; it never resumes. Whether
+        it closed one still open, as the agent session service reads it: one it stopped when idle (`state` reads it
+        `CLOSED`) is still open, its sandbox kept for a resume. One closed already, or gone, is nothing to close
+        (False). Raises SessionFailed."""
+        ...
+
+
+@runtime_checkable
+class SessionFailures(Protocol):
+    """Why an agent session failed (`SessionState.FAILED`: its agent never started, for example no login of its person
+    can run it), as the agent session service said it. The work agents' launchers read it, so a coordinator or a Master
+    that cannot start shows why."""
+
+    async def failure(self, session_id: str) -> SessionFailure | None:
+        """Its last error, with its code; None when it gave none, or when it can't be read."""
         ...
 
 
@@ -332,6 +359,42 @@ class TaskSource(Protocol):
         """The task's branch landed. Raises LookupError for a task deleted."""
         ...
 
+    async def moved_in(self, task_id: int) -> MovedIn | None:
+        """The newest move of the task into the column it is in, as its history says, with the person who made it;
+        None when none is recorded. A task that lands once its links lift lands for that person, when nothing landed it
+        since and the link was there before. Raises LookupError."""
+        ...
+
+
+class RoundRecords(Protocol):
+    """The review rounds of the board's tasks (`board.TaskBoard.rounds`): a move that sent a task back into a column
+    that builds. The stage engine records the head of the task's branch on each one, and tells it in briefs."""
+
+    async def record_head(
+        self, task_id: int, source: str, target: str, at: datetime, head: str
+    ) -> bool:
+        """On the round whose move from `source` to `target` the task made at `at` (its `stage_since` there): False
+        when there is no such round, or it has a head."""
+        ...
+
+    async def latest_head(self, task_id: int) -> str | None:
+        """The head of the task's latest round: None when it has no round, or its latest has no head."""
+        ...
+
+
+class BranchHeads(Protocol):
+    """The head commit of a branch on the forge: `source_control`, as the caller of the work operation."""
+
+    async def head(self, repository: str, branch: str) -> str | None:
+        """None when the repository has no such branch (the agent never pushed it). Raises when the forge does not
+        answer, or the caller may not read the repository."""
+        ...
+
+    async def holds(self, repository: str, branch: str, commit: str) -> bool:
+        """Whether `branch` holds `commit` (the commit is the branch's head or one of its ancestors): False when the
+        branch was rebased or made again since, is gone, or the forge no longer has the commit. Raises as `head`."""
+        ...
+
 
 class WorkflowSource(Protocol):
     """The workflows tasks follow, as runs read them: the workflows domain's, through an adapter. Shared tests in
@@ -381,7 +444,7 @@ class Lands(Protocol):
 
     async def land(self, spec: LandSpec) -> LandResult:
         """Raises GitRefused (the landing agent can clear the way: a branch it did not push), LandingFailed,
-        SandboxUnreachable."""
+        SandboxUnreachable, and HeadNotReviewed when the branch is not at `spec.pin`."""
         ...
 
     async def discard(self, spec: DiscardSpec) -> DiscardResult:
@@ -389,7 +452,8 @@ class Lands(Protocol):
         ...
 
     async def push(self, spec: PushSpec) -> PushResult:
-        """Raises GitRefused, LandingFailed, SandboxUnreachable."""
+        """Raises GitRefused, LandingFailed, SandboxUnreachable, and HeadNotReviewed when a branch with work is not at
+        `spec.pin`."""
         ...
 
     async def merged(self, spec: MergedSpec) -> MergedResult:
@@ -689,9 +753,13 @@ class SecretScan(Protocol):
     secret value enters the work service. `SecretServiceScan` binds it; `InMemorySecretScan` is for tests. Shared tests
     in `adapters/contracts/secret_scan_contract.py`."""
 
-    async def held(self, project_id: int, texts: Sequence[str]) -> tuple[str, ...]:
+    async def held(
+        self, project_id: int, texts: Sequence[str], branch: str | None = None
+    ) -> tuple[str, ...]:
         """The names of the secrets given to the project's agents whose value is in one of `texts`, each once; () for a
-        project without secrets. Raises SecretsUnopened, by name, when it can't scan some of them."""
+        project without secrets. `branch`: the branch the texts come from: only the secrets of the agents that worked
+        on it count (`SecretServiceScan` with `RunSecretKeys`). Raises SecretsUnopened, by name, when it can't scan some
+        of them."""
         ...
 
 
@@ -738,6 +806,20 @@ class Forges(Protocol):
 
     async def set_base(self, forge: ForgeInfo, number: int, base: str) -> None:
         """Changes the branch an open one merges into."""
+        ...
+
+
+class Acting(Protocol):
+    """Whom a landing acts for. Each step of a landing is the person's: the caller of the move or of the Retry that
+    started it. A landing that waits for the checks of its pull request when the work service stops goes on at its
+    next start for the same person. The domain keeps the person's id only; the host knows how to act for them."""
+
+    def who(self) -> str | None:
+        """The person the current call acts for (a principal id); None for no person (the engine, an account)."""
+        ...
+
+    def acting_for(self, person: str) -> AbstractContextManager[object]:
+        """A block in which each call acts for `person`, as their own calls do."""
         ...
 
 

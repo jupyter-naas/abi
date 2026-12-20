@@ -16,11 +16,13 @@ subjects with the upload's ``write``, ``GetTask`` without it. A run's events tra
 operations of ``WorkPorts.WorkSchedules``; ``UpdateSchedule`` covers a hand over and a run now (its task is the
 schedule owner's, not the caller's). A schedule's file bytes travel on the transfer stream too (operations
 ``add_schedule_file`` and ``read_schedule_file``): ``UpdateSchedule`` names its subjects with the upload's ``write``,
-``GetSchedule`` without it. The coordinators' and Masters' subjects name the operations of
+``GetSchedule`` without it. ``GetTask`` names a task's landing read (``get_landing``) too; ``LandTask`` names its
+landing writes (land, retry, reopen and retry, discard, open the pull request again). The coordinators' and Masters'
+subjects name the operations of
 ``WorkPorts.WorkCoordinators``: ``GetCoordinator`` its reads (the lists of requests too, whose items the service
 keeps to the caller's own and to those that name the caller as an approver), ``TalkToCoordinator`` a message, a read
-mark, a wake, a thread opened or closed, and a Master's Start, New and Stop. The landing and import subjects are
-named now; their operations come with the tasks that serve them.
+mark, a wake, a thread opened or closed, and a Master's Start, New and Stop. The import subjects are named now;
+their operations come with the tasks that serve them.
 
 A coordinator is personal, as an agent session is: ``coordinator/<person>/<key>``, placed in its project, its
 workspace or its organisation; a person's Master is ``master/<person>``, placed in its organisation. The person of the
@@ -160,12 +162,24 @@ CATALOG = ActionCatalog(
             "read",
             TASK,
             "get_task",
+            "get_landing",
+            "get_changes",
+            "list_rounds",
             streams=(*DOWNLOAD, *EVENTS),
-            description="Read a task with its notes, files, links, history and runs, and the events of its runs.",
+            description="Read a task with its notes, files, links, history and runs, the events of its runs, its "
+            "landing and pull request, its changes and its review rounds.",
         ),
         _action("CreateTask", "write", TASK, "create_task", creates=True),
         _action("UpdateTask", "write", TASK, "update_task"),
-        _action("MoveTask", "write", TASK, "move_task"),
+        _action(
+            "MoveTask",
+            "write",
+            TASK,
+            "move_task",
+            "send_back",
+            description="Move a task to another column, or send it back with a note (send_back, which needs "
+            "AddNote too).",
+        ),
         _action("ArchiveTask", "write", TASK, "archive_task", "unarchive_task"),
         _action("AddNote", "write", TASK, "add_note"),
         _action("AddFile", "write", TASK, "remove_file", streams=UPLOAD),
@@ -185,7 +199,9 @@ CATALOG = ActionCatalog(
             "admin",
             TASK,
             "land_task",
-            description="Land a task's work, or retry or discard its landing.",
+            "discard_landing",
+            "open_pull_request",
+            description="Land a task's work, or retry or discard its landing, or open its pull request again.",
         ),
         # Workflows.
         _action("ListWorkflows", "list", WORKFLOW, "list_workflows"),

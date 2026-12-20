@@ -63,7 +63,12 @@ decision, then narrowed by the workspace's offer (`offer_of`).
    - While IAM is not there, both are `off`.
 
    The SDK's app host keeps the two fields only when discovery verified a user **and** the
-   verified actor is Nexus's service account (`api`). Otherwise it clears them. It hands
+   verified actor speaks for Nexus. Otherwise it clears them. The actor is Nexus's service
+   account (`api`), or the host's own account: Nexus calls an app for a signed-in user with
+   a delegation addressed to the host, and IAM's token exchange names the module whose
+   host it is as the actor, never `api` (#2000 amendment). Only a first-party identity
+   exchanges a delegation for another account, and discovery checks it is addressed to
+   this host. It hands
    them to the app as `request.scope["abi"]["files"]`. `naas_abi_sdk.drives`
    (`may_use_platform_files(request, write=)`, `may_use_org_files`, `drive_mode`) reads
    them. An empty or unknown mode, from an older Nexus for example, reads `off`.

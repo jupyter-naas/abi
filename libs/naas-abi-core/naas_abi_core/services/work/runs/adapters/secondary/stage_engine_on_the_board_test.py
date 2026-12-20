@@ -123,7 +123,9 @@ class StageEngineOnTheBoard:
         source = BoardTasks(board, InMemoryRunWorkflows())
         engine = RunService(source, Projects(), sessions, runs, clock=lambda: T0)
         board.on_link(
-            lambda task, agent: engine.agent_linked(task.id, agent.session_id)
+            lambda task, agent: engine.agent_linked(
+                task.id, agent.session_id, by_hand=task.stays[agent].by_hand
+            )
         )
         board.on_unlink(
             lambda task, agent: engine.agent_unlinked(task.id, agent.session_id)

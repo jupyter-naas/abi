@@ -1,0 +1,94 @@
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix dc: <http://purl.org/dc/terms/> .
+@prefix dc11: <http://purl.org/dc/elements/1.1/> .
+@prefix abi: <http://ontology.naas.ai/abi/> .
+@prefix doc: <http://ontology.naas.ai/abi/document/> .
+
+doc:DocumentEventOntology a owl:Ontology ;
+  dc:title "Document Event Ontology"@en ;
+  dc:description "Events emitted by the DocumentService when collections or documents are changed. Metadata only: never a document's data. The core's own namespaces (naas_abi_core.*: the activity log, the engine's agent memory) emit none."@en ;
+  dc:license <https://creativecommons.org/licenses/by/4.0/> ;
+  owl:imports <http://ontology.naas.ai/abi/EventService>, <http://ontology.naas.ai/abi/ActionOntology> ;
+  abi:pythonPackage    "naas_abi_core.services.document" ;
+  abi:ontologyResource "ontologies/modules/DocumentEventOntology.ttl" ;
+  abi:pythonResource   "ontologies/modules/DocumentEventOntology.py" ;
+  dc11:date "2026-12-09"^^xsd:date .
+
+# CollectionEnsured: published after DocumentService.ensure_collection() succeeds.
+doc:CollectionEnsured a owl:Class ;
+    rdfs:label "CollectionEnsured"@en ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/document/EnsureCollection> ;
+    skos:definition "An event recorded when a document collection is ensured (declared, or its declaration confirmed)."@en .
+
+# CollectionDropped: published after DocumentService.drop_collection() succeeds.
+doc:CollectionDropped a owl:Class ;
+    rdfs:label "CollectionDropped"@en ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/document/DropCollection> ;
+    skos:definition "An event recorded when a document collection is dropped with its documents."@en .
+
+# DocumentsPut: published after DocumentService.put() or put_batch() succeeds, one per collection.
+doc:DocumentsPut a owl:Class ;
+    rdfs:label "DocumentsPut"@en ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/document/Put> ;
+    skos:definition "An event recorded when documents of a collection are written (created or replaced)."@en .
+
+# DocumentsDeleted: published after DocumentService.delete() succeeds.
+doc:DocumentsDeleted a owl:Class ;
+    rdfs:label "DocumentsDeleted"@en ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/document/Delete> ;
+    skos:definition "An event recorded when documents are removed from a collection."@en .
+
+# DocumentStoreError: published when a change against the document store raises.
+doc:DocumentStoreError a owl:Class ;
+    rdfs:label "DocumentStoreError"@en ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction
+        <http://ontology.naas.ai/abi/action/document/Delete>,
+        <http://ontology.naas.ai/abi/action/document/DropCollection>,
+        <http://ontology.naas.ai/abi/action/document/EnsureCollection>,
+        <http://ontology.naas.ai/abi/action/document/Put> ;
+    skos:definition "An event recorded when a document store change raises an exception."@en .
+
+doc:namespace a owl:DatatypeProperty ;
+    rdfs:label "namespace"@en ;
+    rdfs:domain doc:CollectionEnsured, doc:CollectionDropped, doc:DocumentsPut, doc:DocumentsDeleted, doc:DocumentStoreError ;
+    rdfs:range xsd:string ;
+    skos:definition "Name of the document namespace the operation targeted."@en .
+
+doc:collectionName a owl:DatatypeProperty ;
+    rdfs:label "collection name"@en ;
+    rdfs:domain doc:CollectionEnsured, doc:CollectionDropped, doc:DocumentsPut, doc:DocumentsDeleted, doc:DocumentStoreError ;
+    rdfs:range xsd:string ;
+    skos:definition "Name of the document collection the operation targeted."@en .
+
+doc:documentCount a owl:DatatypeProperty ;
+    rdfs:label "document count"@en ;
+    rdfs:domain doc:DocumentsPut, doc:DocumentsDeleted ;
+    rdfs:range xsd:integer ;
+    skos:definition "Number of documents the operation changed."@en .
+
+doc:documentId a owl:DatatypeProperty ;
+    rdfs:label "document id"@en ;
+    rdfs:domain doc:DocumentsPut, doc:DocumentsDeleted ;
+    rdfs:range xsd:string ;
+    skos:definition "Identifier of the document the operation changed, when it changed one."@en .
+
+doc:operation a owl:DatatypeProperty ;
+    rdfs:label "operation"@en ;
+    rdfs:domain doc:DocumentStoreError ;
+    rdfs:range xsd:string ;
+    skos:definition "Name of the document store operation that failed (e.g. 'put', 'drop_collection')."@en .
+
+doc:errorType a owl:DatatypeProperty ;
+    rdfs:label "error type"@en ;
+    rdfs:domain doc:DocumentStoreError ;
+    rdfs:range xsd:string ;
+    skos:definition "Class name of the exception the document store raised; its message is not recorded, as it may quote document data."@en .

@@ -53,6 +53,11 @@ class RequestNotFound(RequestRefused, LookupError):
     """No request of that number."""
 
 
+class RightsUnread(RequestRefused):
+    """The right of the coordinator's person could not be read at an approval: nothing changed, the request is still
+    open; approve it again later."""
+
+
 class NoMaster(CoordinatorError):
     """`coordinator_master_send` with no live Master of its own."""
 
@@ -266,6 +271,9 @@ class RequestTask:
     # The moves that approve a stage on its workflow, as (from, to) column ids (`workflow.crosses_a_gate`): such a
     # move needs `approve:<column>` too.
     gates: frozenset[tuple[str, str]] = frozenset()
+    # Whether it would land on entering the column that lands, landing on or off aside, as the person's own move reads
+    # it: False when the engine lands no task, it landed already, it is archived, or it has no repository.
+    landable: bool = True
 
     def column(self, wanted: str) -> ColumnView | None:
         """A column by its id, or by its label in any case."""
@@ -278,28 +286,44 @@ class RequestTask:
         return next((c.label for c in self.columns if c.id == column_id), column_id)
 
 
-def step_rights(step: Step, stage: str, task: RequestTask | None) -> tuple[str, ...]:
-    """The rights `step` needs from the column `stage`, as `RequestApprovers` checks them: its own name, and
+def step_rights(
+    step: Step, stage: str, task: RequestTask | None, lands: bool | None = None
+) -> tuple[str, ...]:
+    """The rights `step` needs from the column `stage`, as `RequestApprovers` checks them: its own name;
     `approve:<column>` for a move that approves a stage on the task's workflow, as a person's own move needs
-    `work:ApproveStage` there too."""
-    if (
-        step.kind is StepKind.MOVE
-        and step.column is not None
-        and task is not None
-        and (stage, step.column) in task.gates
-    ):
-        return (str(step), approve_right(step.column))
-    return (str(step),)
+    `work:ApproveStage` there too; and `land` for a move into the column that lands while landing is on (`lands`;
+    None: the task's own) and the task would land (`RequestTask.landable`), which lands the task, as a person's own
+    move needs `work:LandTask` there too."""
+    needed = [str(step)]
+    if step.kind is StepKind.MOVE and step.column is not None and task is not None:
+        if (stage, step.column) in task.gates:
+            needed.append(approve_right(step.column))
+        on = task.lands if lands is None else lands
+        if (
+            on
+            and task.landable
+            and step.column != stage
+            and any(c.lands and c.id == step.column for c in task.columns)
+        ):
+            needed.append(StepKind.LAND.value)
+    return tuple(needed)
 
 
 def rights(
     steps: tuple[Step, ...], stage: str, task: RequestTask | None
 ) -> tuple[str, ...]:
     """The rights a request's steps need, in order from the column `stage` it was asked in: each move leaves the task
-    in its column for the next step."""
+    in its column for the next step, and a step that turns landing on or off counts for the next moves."""
     needed: list[str] = []
+    lands = task.lands if task is not None else None
     for step in steps:
-        needed.extend(r for r in step_rights(step, stage, task) if r not in needed)
+        needed.extend(
+            r for r in step_rights(step, stage, task, lands) if r not in needed
+        )
         if step.kind is StepKind.MOVE and step.column is not None:
             stage = step.column
+        elif step.kind is StepKind.LANDING_ON:
+            lands = True
+        elif step.kind is StepKind.LANDING_OFF:
+            lands = False
     return tuple(needed)

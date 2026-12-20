@@ -26,6 +26,7 @@ class InMemoryTaskNoteRepository:
         from_task_id: int | None = None,
         comments: Sequence[LineComment] = (),
         by: Actor | None = None,
+        key: str | None = None,
     ) -> TaskNote:
         note = TaskNote(
             next(self._ids),
@@ -37,9 +38,15 @@ class InMemoryTaskNoteRepository:
             from_task_id,
             tuple(comments),
             by,
+            key,
         )
         self._notes.append((project_id, note))
         return note
+
+    async def of_key(self, task_id: int, key: str) -> TaskNote | None:
+        return next(
+            (n for _, n in self._notes if n.task_id == task_id and n.key == key), None
+        )
 
     async def of_task(self, task_id: int) -> list[TaskNote]:
         return [note for _, note in self._notes if note.task_id == task_id]

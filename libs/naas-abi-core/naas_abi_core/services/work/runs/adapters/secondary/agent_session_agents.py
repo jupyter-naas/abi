@@ -24,6 +24,7 @@ from typing import Any
 
 from naas_abi_core.engine.call_context import as_service_account, inside
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    FINAL_STATES,
     Answer,
     EventKind,
     SessionNotFoundError,
@@ -40,6 +41,7 @@ from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs impo
 from naas_abi_core.services.work.runs.domain.models import (
     Phase,
     SessionFailed,
+    SessionFailure,
     SessionStart,
     SessionStarted,
     SessionState,
@@ -64,6 +66,7 @@ UNCLEAR = "The answer names none of the request's options: {options}."
 REQUESTS = (EventKind.PERMISSION, EventKind.QUESTION)
 # The events of a run session that `session` reads at most, newest last.
 MAX_EVENTS = 200
+FAILURE_EVENTS = 20  # the last events of a failed session, where its error is
 
 
 class AgentSessionAgents(AgentSessionRuns):
@@ -88,9 +91,14 @@ class AgentSessionAgents(AgentSessionRuns):
         coordinator_profile: str | None = None,
         master_profile: str | None = None,
         repository_of: Callable[[str, int], str | None] | None = None,
+        forge_user: Callable[[str, str], None] | None = None,
     ) -> None:
         super().__init__(
-            sessions, project_container, profiles, repository_of=repository_of
+            sessions,
+            project_container,
+            profiles,
+            repository_of=repository_of,
+            forge_user=forge_user,
         )
         self._workspace_container = workspace_container
         self._home = home
@@ -123,6 +131,7 @@ class AgentSessionAgents(AgentSessionRuns):
                 repository = self._repository_of(spec.workspace_id, spec.project_id)
                 if repository:
                     clone = {"repository": repository}
+                    self._ensure_forge_user(repository)
             with inside(container_of()):
                 return self._sessions.start(
                     workspace_id=workspace_id,
@@ -181,16 +190,56 @@ class AgentSessionAgents(AgentSessionRuns):
             return
         await self.cancel(session_id)
 
-    async def state(self, session_id: str) -> SessionState | None:
+    async def close(self, session_id: str) -> bool:
+        """Its agent stops, its waits close and its sandbox is removed (`AgentSessions.close`): it never resumes.
+        Whether it closed one still open. Read as the service reads it, not as `state` does: one it stopped when idle
+        (`stopped`, which `state` reads `CLOSED`) keeps its sandbox for a resume, so it closes too. One closed already,
+        failed, or gone, is nothing to close."""
+        session = await self._session(session_id)
+        if session is None or session.state in FINAL_STATES:
+            return False
+        await _as_caller(lambda: self._sessions.close(session_id))
+        return True
+
+    async def _session(self, session_id: str) -> Any:
+        """The session, read as the caller; None when the service doesn't know it."""
         try:
-            session = await _as_caller(lambda: self._sessions.get(session_id))
+            return await _as_caller(lambda: self._sessions.get(session_id))
         except SessionUnavailable:
             raise
         except SessionFailed as failed:
             if isinstance(failed.__cause__, SessionNotFoundError):
                 return None
             raise SessionUnavailable(str(failed)) from failed.__cause__
-        return run_state(session.state)
+
+    async def state(self, session_id: str) -> SessionState | None:
+        session = await self._session(session_id)
+        return None if session is None else run_state(session.state)
+
+    async def failure(self, session_id: str) -> SessionFailure | None:
+        """Why the session failed: the message and the code of its last `error` event (a start refused for want of a
+        login says why), read as the caller. None when it has none, or when it can't be read."""
+
+        def read() -> SessionFailure | None:
+            session = self._sessions.get(session_id)
+            events = self._sessions.events(
+                session_id,
+                after_seq=max(0, session.last_seq - FAILURE_EVENTS),
+                limit=FAILURE_EVENTS,
+            )
+            for event in reversed(list(events)):
+                if event.kind is EventKind.ERROR:
+                    return SessionFailure(
+                        str(event.data.get("message") or "").strip() or None,
+                        str(event.data.get("code") or "") or None,
+                    )
+            return None
+
+        try:
+            return await _as_caller(read)
+        except (SessionFailed, SessionUnavailable):
+            log.warning("Why agent session %s failed was not read", session_id)
+            return None
 
 
 def _first_prompt(spec: SessionStart) -> str:

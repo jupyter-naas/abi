@@ -28,6 +28,7 @@ from naas_abi_core.services.iam.IAMPorts import (
     FilterResult,
     GrantableCatalog,
     GroupMapping,
+    IAMNotFoundError,
     IdpBinding,
     IIAMService,
     KeyKind,
@@ -171,6 +172,13 @@ class IAMSecondaryAdapterNATSClient(NatsRPCClient, IIAMService):
 
     def get_principal(self, principal_id: str) -> PrincipalRecord:
         response = self._request("get_principal", principal_id=principal_id)
+        return codec.principal_from_pb(response.principal)
+
+    def resolve_user(self, user_id: str) -> PrincipalRecord | None:
+        try:
+            response = self._request("resolve_user", user_id=user_id)
+        except IAMNotFoundError:
+            return None
         return codec.principal_from_pb(response.principal)
 
     def list_principals(

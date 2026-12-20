@@ -24,7 +24,7 @@ import contextlib
 import json
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -68,6 +68,7 @@ from naas_abi_core.services.work.master.domain.models import (
     RequestChanged,
     RequestNotFound,
     RequestState,
+    RightsUnread,
 )
 from naas_abi_core.services.work.master.domain.routes import check_route, route_of
 from naas_abi_core.services.work.master.domain.views import (
@@ -184,13 +185,17 @@ class Master:
         lease: timedelta = RUN_LEASE,
         approvers: RequestApprovers | None = None,
         gates: StageGates | None = None,
+        gone: Callable[[MasterRequest], Awaitable[str | None]] | None = None,
     ) -> None:
         """`wait` is how long a write waits for an admin's answer before handing back its id. `coordinators`: what
         `master_coordinator_*` reaches (none: it is refused). `agents`: the Masters' lives, which `finish` ends (none: it
         is refused). `poll`: how often a wait reads its request again, for an answer another process gave. `lease`: how long this
         process holds a request it runs; it renews the hold every quarter of it. `approvers`: the rights a request needs;
         without them, its Master's person alone answers a request. `gates`: whether a move or a run start approves a
-        stage, which needs `approve:<column>` too (none: no write is read as one)."""
+        stage, which needs `approve:<column>` too (none: no write is read as one). `gone(request)`: why its Master no
+        longer acts for its person (they have no role left, its coordinator is halted), None while it does: such a
+        request is denied, at an approval and by `close_gone` (none: never asked)."""
+        self._gone = gone
         self._sessions = sessions
         self._requests = requests
         self._api = api
@@ -583,8 +588,8 @@ class Master:
         return None
 
     async def _handed_over(self, request: MasterRequest) -> str | None:
-        """Why the request's write may no longer run: a task it names is not its Master's person's now. None when it
-        names no task, or each is still theirs."""
+        """Why the request's write may no longer run: a task it names is not its Master's person's now (or is gone).
+        None when it names no task, or each is still theirs. Raises RightsUnread when a task can't be read."""
         match request.action:
             case GitAction(place, _):
                 named: tuple[int, ...] = (
@@ -602,8 +607,14 @@ class Master:
         for task_id in named:
             try:
                 owner = _task_of(await self._board.show(task_id)).get("owner_id")
-            except MasterError:
-                owner = None
+            except InvalidRequest:
+                owner = None  # no such task: not its person's
+            except MasterError as fault:
+                # A read error (the work API did not answer) decides nothing: the request stays pending.
+                raise RightsUnread(
+                    f"Request {request.id}: task {task_id} could not be read now, so nothing changed and it is still "
+                    "pending: approve it again later."
+                ) from fault
             if owner != request.master.person:
                 return HANDED_OVER.format(task=task_id, person=request.master.person)
         return None
@@ -644,7 +655,9 @@ class Master:
         a task that is no longer its person's (handed over since it was asked) never runs: it is denied, and says why."""
         asked = await self._get(request_id)
         await self._may(asked, by, approve=True)
-        if (gone := await self._handed_over(asked)) is not None:
+        if (
+            gone := await self._gone_now(asked) or await self._handed_over(asked)
+        ) is not None:
             log.info("request %s: %s", request_id, gone)
             request = await self._decide(request_id, RequestState.DENIED, gone, by)
             self._settle(request.id)
@@ -659,6 +672,46 @@ class Master:
         )
         self._settle(request.id)
         return request
+
+    async def _gone_now(self, request: MasterRequest) -> str | None:
+        """`gone`, asked at an approval. A read error decides nothing: RightsUnread, and the request stays pending."""
+        if self._gone is None:
+            return None
+        try:
+            return await self._gone(request)
+        except Exception as fault:
+            log.exception(
+                "request %s: whether its Master acts for its person was not read",
+                request.id,
+            )
+            raise RightsUnread(
+                f"Request {request.id}: whether its Master still acts for its person could not be read now, so "
+                "nothing changed and it is still pending: approve it again later."
+            ) from fault
+
+    async def close_gone(self) -> int:
+        """Each pending request whose Master no longer acts for its person (`gone`) is denied with why, by the work
+        service: nothing of it runs, and its "Needs you" item closes. The number denied here. A request whose `gone`
+        can't be read stays pending (a read error decides nothing): the next check asks again."""
+        if self._gone is None:
+            return 0
+        count = 0
+        for request in await self.pending():
+            try:
+                why = await self._gone(request)
+                if why is None:
+                    continue
+                denied = await self._decide(request.id, RequestState.DENIED, why)
+            except InvalidRequest:
+                continue  # answered or expired meanwhile
+            except Exception:
+                log.exception(
+                    "request %s was not closed for its gone person", request.id
+                )
+                continue
+            self._settle(denied.id)
+            count += 1
+        return count
 
     async def deny(
         self, request_id: int, comment: str | None = None, *, by: Actor

@@ -436,6 +436,28 @@ async def test_two_threads_run_at_once_stop_when_idle_and_resume_their_own_conve
     assert not (await setup.sessions.get(WEB, second.id)).live  # the other sleeps on
 
 
+async def test_only_its_person_s_own_message_starts_again_a_thread_s_agent_refused_for_good(
+    setup,
+):
+    """A thread's agent that never starts, in a way a retry cannot clear: a message written for its person but not in
+    person (an agent's session key, a personal API key) queues and starts nothing; their own message starts it."""
+    coordinators, threads = setup.build()
+    setup.launcher.refusing = "No login of yours can run this profile"
+    thread = await opened(threads, coordinators)
+    coordinators.sessions_changed({"session-5"})
+    await coordinators.settled()
+    assert len(setup.launcher.launches) == 1
+
+    setup.launcher.refusing = None
+    await threads.message(WEB, thread.id, "Ada", "Any news?", "ann", in_person=False)
+    await coordinators.settled()
+    assert len(setup.launcher.launches) == 1
+
+    await threads.message(WEB, thread.id, "Ada", "Try again.", "ann")
+    await coordinators.settled()
+    assert len(setup.launcher.launches) == 2
+
+
 async def test_a_thread_with_a_message_it_hasn_t_answered_doesn_t_stop(setup):
     coordinators, threads = setup.build()
     thread = await opened(threads, coordinators)

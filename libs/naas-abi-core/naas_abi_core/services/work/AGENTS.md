@@ -333,7 +333,9 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
   resume, a lasting refusal of the stop (`RunRefused`, `RunNotFound`), or a follow-up that finds it no longer due
   clears it; a refusal clears only the due that was tried again. A state that cannot be read (`SessionUnavailable`)
   counts as busy: the agent gets its `stop_wait` before the stop. A helper that is asked to wind down and whose state
-  cannot be read is not taken to have its note: its wait goes on.
+  cannot be read is not taken to have its note: its wait goes on. Leaving a column, the helper's wind-down and the
+  stop of each session share one deadline, `stop_wait` after the move (`_stop_on_leaving`): an agent that keeps its
+  turn is cancelled then, not after a wind-down and a stop that each wait `stop_wait`.
 - **Profiles.** `services.work.profiles` (`EngineConfiguration_WorkService.py`) gives the `agent_session` profile of
   each agent provider; a provider it does not name is a profile id itself. The configuration always maps `claude` to
   `claude-code`, Claude Code's built-in profile, unless it names `claude` itself (`DEFAULT_PROFILES`,
@@ -379,15 +381,23 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
   `question`, `permission_answer`, `question_answer`), to `WorkHost.session_reported`, from the bus's thread: a
   request that opens on a session that already waits, or an answer that leaves another request open, changes no
   state, but changes which of its open requests the work service took (`Runs.taken`), which the host reads again at
-  each report of a waiting session. The host
+  each report of a waiting session. The host reads each report in its own background on its loop (`_report`):
+  `settled` and `stop` wait for it, as for the read of a session it now follows. The host
   follows the sessions its workspaces started or resumed (`_Followed`; `Runs.resume` takes the run's `task_id` for
   that) and calls `RunService.report` (as the engine) for each: it reads the session's state then and acts on it
   (`session_changed`). A report of a session it does not follow yet is dropped, so the host reads each session once as it
   starts following it (`_followed`, as a report): the agent may ask before its start returns to the host (a busy
   loop), and then reports nothing more while it waits. While a run start or resume is in flight, the answer whether
   the work service takes a request's wait (`takes_session_wait`) waits for it, at most `FOLLOW_SECONDS` (1.5 s,
-  under the agent sessions' own `TAKE_SECONDS`), so that the wait is its coordinator's. A sweep that reads a session
-  for the first time reads the waits again too. Delivery is at least once, in no set order, and a message can be lost, so each handler acts
+  under the agent sessions' own `TAKE_SECONDS`), so that the wait is its coordinator's. Each sweep also reads every
+  followed live session again for the waits (`_see_run`), also one it read before: a lost report (for example the
+  one after the person answers a request) leaves the waits on the old state only until the next sweep. The waits read
+  again when a state read differs from the last one, when a session is read for the first time, and when a session is
+  no longer followed (its wait closes). A report and a sweep can read one session at the same time: each read takes a
+  number as it starts, and a read older than the last one written changes nothing (`_read_run`), so a sweep's slow
+  read of a request never writes over the report of its answer. Once it took a request's wait, the host reads the session itself until it sees it wait with
+  its requests taken (`_see_taken`: at most `TAKEN_READS` reads, `TAKEN_READ_SECONDS` apart): its coordinator is
+  woken then even when the bus's report of the request is lost or late. Delivery is at least once, in no set order, and a message can be lost, so each handler acts
   on the state it reads then and is idempotent: a report of a state the run has already changes nothing, and a run
   still `starting` is left to its start. `report` reads and changes one session at a time, so that a change is never
   made from a state older than the last one read. `RunService._catch_up` reads the state once after a start or a
@@ -395,7 +405,9 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
   adoption and each sweep, reads every live run's session again: a run that fails to read is logged and the others
   go on, and a project that fails is logged too. The host then forgets the sessions it followed before that read
   whose runs ended, and only after a read of every project: a session started or resumed during the read stays
-  followed.
+  followed, and so does one started or resumed since the last read (`WorkHost._fresh`) that no run of its task
+  names yet, once: a start writes the run's session after it returns, so a read in between does not find it.
+  Forgotten, it would lose its waits (its request's wait, taken for its coordinator, would reach no one).
 - **The events of a run** are its session's while the run had it: `Work.run_events(task_id, run_id, after_seq)`
   checks `work:GetTask` as the caller and reads them as the `work` account (`WorkHost.session_events`,
   `AgentSessionRuns.events`), from the run's last start or resume (`Run.asked_at`, on the wire `TaskRun.asked_at`)
@@ -536,28 +548,84 @@ composed (the host tests that need none).
 - **History.** Each start, stop and prompt of a coordinator, a thread's agent or a Master is recorded
   (`coordinator_started`, `coordinator_stopped`, `coordinator_prompted`, `thread_*`, `master_*`) with its account and
   its person, beside the accounts' own records.
+- **Labels.** A coordinator's label, and the title of each of its sessions, name its workspace by its id
+  ("Coordinator · ws-1/web"): the work service keeps no workspace's name. Nexus's routes show the name instead, with
+  one rule for the coordinators panel and the Agents page (`apps/nexus/.../work/coordinator_labels.py`). The Agents
+  page names only the session's own workspace (`name_own`): a session's owner chooses its title, and a session runs
+  only in a workspace its start was allowed in.
+- **Names in the briefs.** A fresh brief of a coordinator, a thread's agent and a Master names its person ("I'm
+  "<name>": my messages to you come marked "From <name>:""), so that it acts on their messages: the name IAM keeps for
+  them (`WorkService._person_label`), quoted, on one line and cut at `MAX_NAME` (the chat's `MAX_AUTHOR`), as the
+  chat marks their messages. It names each workspace where
+  its person has a role (in the workspace or org-wide) by its name, and any other by its id
+  (`WorkService._workspace_label_for`), so an agent never learns the name of a workspace its person can't see. The
+  names come from the host (`WorkService.use_workspace_names`: Nexus gives its own at start,
+  `coordinator_labels.install_workspace_names`). A name or a role not read keeps the id: a name never refuses a
+  start. The labels keep the ids (above).
 - **A right lost.** At each adoption (before the coordinators adopt), each minute, and on demand
   (`OrganisationWork.check_rights`), each coordinator switched on is checked: its account acts for its person, and its
-  person holds `work:ConfigureCoordinator` on it. If not, it is halted (`Coordinators.halt`): its session and its
-  threads' stop, its state's error says why, and nothing starts it again (a wake, a look, an adoption's restart of a
-  cut start) until its person switches it again; what woke it waits. A halt is in memory: each adoption checks the
+  person has a role where it is (`_member` for them: in its workspace or org-wide for a project's or a workspace's, in
+  the organisation for the organisation's) and holds `work:ConfigureCoordinator` on it. If not, it is halted
+  (`Coordinators.halt`): its session and its threads' stop, its state's error says why, and nothing starts it again (a
+  wake, a look, an adoption's restart of a cut start) until its person switches it again; what woke it waits. Its open
+  requests go stale with the reason (`Requests.stale_of`; each tick settles any left), so nothing of them runs and
+  their "Needs you" items close; a halted coordinator is not woken by their outcome. An approval asks again the
+  person's part alone (`OrganisationBinding.person_rights`: a role where it is, the right; never the account's state,
+  as the steps run as the approver, so a coordinator switched off since does not stop it) before any step runs: a
+  request approved between the role change and the next check goes stale too. The same check closes the open requests
+  of a coordinator it did not check (switched off, or halted before) whose person may no longer have it act for them.
+  A Master's pending request whose person has no role left, or whose coordinator is halted or may no longer act for its
+  person, is denied with why (`Master(gone=...)`, at an approval and by `Master.close_gone` at each check). A wait on a
+  person with no role where it is (its workspace, or org-wide) goes to the request approvers of its project, never to
+  them (`NeedsYou(member=...)`).
+- **A read error decides nothing.** Each of these checks raises when IAM, the store or the work API can't be read, and
+  then changes nothing: the check skips that coordinator or request until the next one; an approval is refused this
+  time only (`RightsUnread`, the service's `WorkUnavailable`), and the request stays open or pending, also when the
+  task it names can't be read (`Master._handed_over`); a wait's item stays where the last answer read put it. Only a
+  Master's life has a count: it stops when the role is not read at `ROLE_UNREAD_CHECKS` checks in a row (below), and
+  can be started again. A halt is in memory: each adoption checks the
   rights again before anything starts. It halts only the config it read (`halt(..., read)`): one its person switched
   again meanwhile runs on. The same check stops a live Master that is no longer its person's to run: every Master
   (a person's own, and each of their coordinators') of a person with no role left in the organisation
   (`OrganisationBinding.members`, read in that person's own context), or whose role could not be read at
   `ROLE_UNREAD_CHECKS` checks in a row (a principal deleted), and a coordinator's Master whose coordinator is halted.
-  The log says why.
+  These only stop: a stop can be started again, so a read error ends nothing for good. Only when IAM answers that
+  the person has no role left (`NOT_A_MEMBER`) does a Master end. A Master of a person with no role left ends (`MasterAgent.end`): its agent session closes, not only its turn, so its
+  agent and its sandbox stop and it never resumes; a Master its person stopped before, whose session still waits idle
+  for a resume, is closed too, and so is one whose session the agent session service stopped when idle (`stopped`:
+  the work service reads it as ended, but its sandbox stays for a resume). So the close is asked of the agent session
+  service, which reads the session's own state, not of `seen` (`AgentLauncher.close`, `SessionCloser.close` say
+  whether they closed one still open). The close is the Master's account's, else the work service's own (`CloseSession` for
+  the owner, on a work project's sessions only): the account of a person who left may no longer act. Its account may
+  still be minted, but no longer read the session: the agent session service answers that refused read as a session
+  it does not know, and the close closes nothing, with no error. So a close by the account that closed nothing is asked
+  again as the work service (`_stop_as`), and `MasterAgent.end` returns what the close did. One that does not close
+  is asked again at the next check. One ended is remembered by its session (`_masters_ended`): later checks neither
+  read its person's role for it nor close it again, and a new start of it is checked again. The log says why.
+  The same check closes the agent sessions of every coordinator of a person with no role left (`NOT_A_MEMBER`), its
+  main session's and its threads', live or not (`Coordinators.end`, `CoordinatorLauncher.close_session`, the same
+  fallback to the work service): their agents and sandboxes stop, and no session is kept to resume, so later checks
+  have nothing to close. A halt or a switch-off of a person who keeps a role, and a role not read, only stop them, as
+  before.
+- **New closes the earlier conversation.** A person's New (`MasterAgent.new`) closes the earlier session of their
+  Master, live or stopped, so its sandbox goes; a close that fails is logged, and the fresh one starts all the same.
+- **A session started again from outside.** A prompt to a stopped session on the agent sessions page makes the agent
+  session service resume it; its agent lists its tools as it starts, and keeps that list for the life of its process.
+  So the organisation follows the reports of its saved sessions that are not live too (`OrganisationWork.knows`), and
+  `sessions_changed` takes such a Master or coordinator back as live (`_back`): only when the service says its agent
+  starts (or runs again, for a session the service had stopped itself), never one the work service is starting, and
+  never a coordinator halted, switched off or of a thread closed (`_wanted`), nor a Master ended because its person
+  left (`MasterAgent.revivable`, set by the host). Each of its tool calls is still checked as before.
 
 **Not composed yet**, each with what binds it later:
 
 | Port | Now | Later |
 |---|---|---|
-| `board.ArchiveRules` | `InMemoryArchiveRules`: nothing lands, so a final task archives | `LandingArchiveRules` on the landing service |
-| `board.Landings`, `board.Retargets`, `runs.Lands`, `runs.Forges`, `runs.Retargeting`, `runs.SecretScan`, `runs.TaskIssues` | None: no task lands, no pull request opens | Landing in the host: `SourceControlLands`, `SourceControlForges`, `SourceControlRetargeting` on the engine's `source_control` service, `SecretServiceScan` on its secret service (see "Landing on `source_control`") |
+| `board.ArchiveRules` | `InMemoryArchiveRules` on an engine with no `source_control` (nothing lands, so a final task archives); `LandingArchiveRules` with it (see "Landing in the host") | - |
+| `board.Landings` (the agents' landing tools), `runs.TaskIssues` | None | The agents' task tools; the issue sources |
 | `runs.OfferedModels` | Composed for the coordinators' and Masters' recipes only (`OfferCoordinatorModels`, `OfferMasterModels` on `ProfileOfferedModels`) | The stage recipes' model catalog |
 | `runs.RecipeSource` (`StageRecipes`, `runs.RecipeRepository`) | None: each agent runs its workflow recipe, with the task's choice | The routes of a project's own recipes and a task's choices; `ModelCatalog` on `ProfileOfferedModels` |
 | `workflows.SeedSource` | `InMemorySeedSource`: the Standard defaults | Workspace settings |
-| `projects.BranchLister` | None | `SourceControlBranchLister` on the engine's `source_control` service |
 | `runs.SecretSource`, `board.ProjectSecrets`, `board.TaskSecrets` | None | The secret service |
 | The operations of coordinators, waits and Masters | Composed and run by the host (see "The organisations"); no operation of `Work` reaches them | Their own operations of `Work`, and the agents' tools |
 | `coordinators.CoordinatorSecrets` | `NamedCoordinatorSecrets` lists none: the secret service has no levels yet; it never gives a value | The secret service's levels (organisation, workspace, project) and descriptions |
@@ -640,6 +708,108 @@ while the last one is open (`Schedules.fire`, "The schedules' documents").
   partitions: one event in each, with its write there (the new document in the new project, the old one `deleted`).
   The due index is the platform's: its writes make no event. Nexus's change stream sends a `schedules` document to
   who may `ListSchedules` on that schedule (Nexus `AGENTS.md`, "Work").
+
+## Landing in the host
+
+On an engine with `source_control` (`WorkService.landing_binding`, a `LandingBinding`), `compose` binds the landing of
+each workspace (see "Landing on `source_control`" for the adapters): `PullRequestService` and `LandingService` (with
+`PullLanding`) on `SourceControlForges`, `SourceControlLands` (with the scan) and `DocumentPullRequestRepository`;
+`RetargetService` on `SourceControlRetargeting`; the board's `LandingArchiveRules` and `RunsRetargets`; the stage
+engine's `landings` and `pulls`; `RunsLandingStatus` with the pull requests; the catalog's `SourceControlBranchLister`.
+With no `source_control`, none is bound: no task lands, no pull request opens, and the landing operations are
+`WorkInvalid`.
+
+**Listeners** (`_follow_landing`). A move: `PullRequestService.task_moved` (entering the column that opens a pull
+request, QA on Standard, opens or updates it) and `LandingService.task_moved` (entering the column that lands, Done,
+lands it). A delete forgets both. A task's landing switch: `LandingService.landing_chosen` and the stage engine's. A
+lifted `lands` link: `LandingService.links_lifted`. The landing tells the stage engine when it starts and when it fails
+(`landing_started`, `landing_failed`), and the links when a task landed (`TaskOrder.task_landed`). Each listener runs
+in the move's own call, and what it starts in the background copies that call's `CallContext`: the pull request opens,
+and the task lands, as the person who moved it (for an agent's move, its call's). A pull request with `pull_requests`
+off: Done opens it and merges it at once.
+
+**Times.** `LandingBinding.stop_wait` (120 s) goes to the stage engine and to the landing: the engine stops the agents
+of the column a task leaves (a QA helper's wind-down included) by `stop_wait` after the move, and a landing waits
+`stop_wait + stop_grace` (30 s, for the cancel and its record) for the task's agents to stop before it fails with "An
+agent session still works in its sandbox". With no binding, the engine keeps its own `STOP_WAIT` (120 s).
+
+**Who acts.** A move or an approval into the column that lands, of a task that lands in a repository, needs
+`work:LandTask` on the task, and `source_control:Merge` on the repository's pull request (its own when it has one,
+else `proposal/<repo>/-`): refused before the move with `WorkRefused` (`WORK_REFUSED` on NATS, a 403 with its reason in
+Nexus), never after. `land_task` checks the same. Each landing records whom it acts for (`TaskLanding.acting_for`,
+from `runs.Acting`, bound by `CallActing` to the call's user). After a restart, a landing that waited for the checks of
+its pull request goes on as the engine acting for that person (`on_behalf_of`): their rights decide, and a person who
+is no longer active is refused. One with no person fails, for a Retry. A move into Done of a task that landed already
+lands nothing, and needs no `LandTask`.
+
+**Decision: a task that lands once its links lift.** A task moved into Done while a `lands` link holds it lands when
+the link lifts, for the person whose move put it into Done (`TaskSource.moved_in`: the newest move into its column in
+its history, made by hand), never for the caller that lifted the link (the refresh, as `work`, when a pull request
+merged by hand; another person who landed the task it waited for; a person who changed a link, with `LinkTasks`
+only). That person's rights stand for the landing their held move asked for, and for nothing more
+(`LandingService._lift_refusal`):
+- A landing that started since that move (it ran, failed or kept the work) stays as it is: a lift changes nothing,
+  and only a Retry (`LandTask` and `Merge`, as the person who asks) lands it. So a link added and removed on a task
+  whose landing failed lands nothing.
+- A lift by a link made after that move (`TaskLink.created_at`, given to `on_lift` listeners) lends no one's rights:
+  it fails for a Retry.
+- A held task (`hold_reason`: a hold only the owner lifts) fails for a Retry, as `land(allow_held=False)` refuses it.
+- No person (an agent or the work service moved it in): it fails for a Retry.
+Removing the link that held the task at the move lands it for the mover: that move asked for its landing, and the
+link only put it off.
+
+**Decision: the secret keys of a scan.** The scan's keys are the names of the secrets the agent sessions of the
+branch's runs got (`RunSecretKeys`): each launch of a session's agent records the names it gave on the session
+(`Session.keys_given`): on its person's own login, not the organisation's key that the login replaces, and only keys
+the session's owner may `Use`, recorded before the delivery (a key the delivery refuses before it sends anything is
+never recorded; a restart in the middle keeps one that may have been sent). A new session starts with none; one stored
+before the names were recorded starts, at its first launch since, from every filled slot of its profile that its
+owner may use, as an earlier launch may have given any of them. Where the session records none (stored before and not
+launched since, on an enrolled machine, read over NATS, whose message does not carry the names, or not read), each
+run's names from its start (`Run.secret_keys`, from the session's copy of its profile, or the profile as its starter
+reads it) count only for the keys its starter (the session's owner) may `Use`, checked for them as the delivery checks
+it (`RunSecretKeys.usable`): a slot naming a key they may not use was refused, never sent, and the work service never
+scans it. With no starter known (no session, or one not read), the keys are checked for the person who moves the task,
+and a key they may not use stops the landing by its name. The runs of a branch: each task with a run on it, and the tasks
+cut from those (a subtask lands onto its family branch). So a profile deleted later, or a personal profile of another
+member, stops no landing: the lander reads no profile. A run with no keys recorded (started before they were, or a
+start that could not read them) has its profile's as the lander reads it now; a profile not read then stops the
+landing by its name, and the way out is a Retry by someone who may read it, or the profile made again with the same
+id and slots. Not in the keys: the bot token of a forge that mints no repository token (`coding_environment`'s
+`token_secret`).
+
+**In the holder of the work lease only.** The adoption of a workspace adopts its landings (`LandingService.adopt`:
+it reads the board of each project; a landing cut short fails for a Retry, one waiting for checks goes on). Then the
+pull request refresh starts (`PullRequestService.start`, every `REFRESH_EVERY` seconds, the projects side by side,
+each project's records one by one) as the work service's account (`work`): `builtin.work` gives it
+`source_control:GetProposal`, `ListChecks`, `ListBranches` and `GetDiff`, and nothing more. A pull request merged on
+the forge moves its task into Done (as the account); its branch delete is then refused, and becomes a note. `stop`
+ends the refresh, and cuts the landings waiting for checks (`LandingService.stop_waiting`: their records stay, and the
+next adoption goes on with them); a fence cancels all of it. A workspace composed while the host stops starts no
+refresh, and its landings stop at their wait.
+
+**Decision: the reads of the work account, and who sees a pull request.** `builtin.work`'s four `source_control`
+reads are on every resource (`"*"`): the repository of a project is set at run time, and IAM has no condition that
+names "a repository placed in a workspace". The account reads only, and only the refresh acts as it; a placement
+condition in IAM would let the policy name placed repositories only. `get_landing` gives each reader of the task
+(`GetTask`) the state of its pull request and its checks, also one who may not read the repository: they are part of
+the task's landing, as its board shows it. Who may not see them may not read the task. The landing's wait for checks is its own
+(`runs.LandingWait`, the domain's `_Wait`).
+
+**Operations** (`Work`, NATS, the SDK and Nexus): `get_landing` (`GetTask`: the task's `Landing` and `PullRequest`,
+whether one is on its way, and `lands`: whether its landing is on), `land_task` (`LandTask`: land, retry, or with `reopen` reopen and retry),
+`discard_landing` (`LandTask`) and `open_pull_request` (`LandTask`: open or update it again, in the background). Each
+starts the work and answers at once; the records change as it goes, and each change is a `work.changed` event of
+`task_landings` or `pull_requests` (the change stream sends them to who may list the task). A project's `repository`
+(`NewProject`, `ProjectChanges`: empty clears it) needs `UpdateProject` (or `CreateProject`), and the caller must list
+its branches in `source_control`; a repository of a named forge must also be placed in the project's workspace
+(`iam:PutPlacement`, a platform admin's). An update that sends the stored repository again checks nothing. `pull_requests` turns on and off with `UpdateProject` too.
+
+**Notes for a host.** GitHub's "Automatically delete head branches" deletes a task's branch when its pull request
+merges by hand: a new-branch task then finds no branch at Done. A landing with `pull_requests` off, and a family
+landing, merge with `LandingBinding.merge_method` (`merge` by default): give the method the repository allows when it
+allows only squash or rebase. A project with a repository on an engine whose `agent_session` runs in no sandbox fails
+each run at its start (`AgentSessionRuns`: a clone needs a sandbox).
 
 ## NATS
 
@@ -767,8 +937,8 @@ ids count per project.
 | `task_cards` | `<task>` | What the board shows, about 1 KB: stage, rank, title, agents, `stage_ops`, `family_ops`, the body it names. Its version is the task's version. Unique: `idempotency_key`, and `schedule_id` with `scheduled_for` |
 | `task_bodies` | `<task>:<nonce>` | Description, summary, choices, `after`, stays, edge counts, votes. Never changed: a save writes a new body, then the card naming it, then deletes the old one |
 | `task_agents` | `<agent session>` | The task an agent works on. Written before the card that names the agent; counts while that card names it, and for `LEASE` (60 s) after it was written, since its card may be on the way. Only the writer that made it undoes it (its nonce) |
-| `task_events` | `<task>:<seq>`, or `<task>:<version>:<op>:e<n>` | A task's history. An event of a change is written create-only and marked real after the card |
-| `task_notes`, `task_note_comments` | `<project>:<note>`, then `:<n>` | A note with its comments; above 1.5 MB, the comments are documents of their own, written first |
+| `task_events` | `<task>:<seq>`, or `<task>:<version>:<op>:e<n>` | A task's history. An event of a change is written create-only and marked real after the card. A move that sends the task back to its build column is a review round: `sent_back`, the round's `note_id`, and the `head` of its branch, written once after the move (`_schema` 2; a shape-1 event reads as no round) |
+| `task_notes`, `task_note_comments` | `<project>:<note>`, then `:<n>` | A note with its comments; above 1.5 MB, the comments are documents of their own, written first. `key`: the idempotency key of the send-back that wrote it, found again by `of_key` (`_schema` 2; a shape-1 note has none) |
 | `task_files`, `task_uploads` | `<file>`, `<upload>` | File metadata; an agent's upload. Bytes in object storage: `work/files/<project>/<file>`, parts `work/uploads/<project>/<upload>/…` |
 | `task_links` | `<task>` | A task's own links to the tasks it comes after (at most 10), with `comes_after_ids` and `after_projects` for reads the other way |
 | `board_settings` | `<workspace>`, `platform` | A workspace's board settings, over the platform's defaults |
@@ -860,7 +1030,10 @@ Runs are read by task or by project: no read takes every run of the platform.
 - **The stage engine** (`RunService`) starts, prompts, resumes, cancels and stops agent sessions through the `Runs`
   port, and follows the board (its listeners) and the agent sessions (`session_changed`, the `RunEvents` port). A
   run's agent session id is its only link to the agent: the sandbox, its checkout and the agent's events are the
-  `agent_session` service's.
+  `agent_session` service's. Only a link made by hand (`AgentStay.by_hand`) becomes a run of origin `linked`
+  (`agent_linked`): a session the engine started has its run already. That run may have stopped before the link is
+  heard (the task left the column while its agent started), and a `linked` run made from it would keep the next
+  column's agents from starting.
 - **A start from Ready.** You start an agent of the next column while the task waits for you: the board moves the task
   and calls back between the move's events and its card (`TaskBoard.begin`'s `in_flight`), where the engine writes the
   run create-only with the move's op. Each attempt of the move writes its own run; the engine marks real the one the
@@ -877,7 +1050,8 @@ Runs are read by task or by project: no read takes every run of the platform.
   API's composition runs one.
 - **Landing.** `LandingService` lands a task that enters the column that lands (Done, on Standard): with git through
   `Lander`, or through its pull request (`PullLanding`) when its project has a forge and pull requests on. Entering
-  QA opens or updates the pull request (`PullRequestService`); a refresh reads the open ones project by project. Each
+  QA opens or updates the pull request (`PullRequestService`); a refresh reads the open ones project by project. Done
+  merges only the head that was reviewed at QA (see "Landing on `source_control`", "The head that Done merges"). Each
   service keeps one lock per task within a process, and reads a record under that lock before it saves it. A landing
   or a record saved by another process since it was read is not overwritten (`LandingChanged`, `PullRequestChanged`):
   the service logs it, and a caller that would go on with the saved record stops there. A Retry or a discard is
@@ -901,9 +1075,73 @@ Runs are read by task or by project: no read takes every run of the platform.
 Landing is forge only: no git runs in the work service. The agent commits and pushes its task's branch from its own
 sandbox; QA opens a pull request on the forge, and Done merges it. No sandbox has to be alive at QA or at Done.
 
+**The head that Done merges.** Done merges only the head that was reviewed: the first head of the task's branch read
+in the task's last stay in the column that opens its pull request (QA on Standard). The record holds the review as a
+fact, not only as `pushed`: `PullRequestRecord.review_entered` (the stay started a review) and `reviewed` (the head it
+read; None until a read finds the branch). `pushed` stays the lease of the next push. The guard fails closed:
+
+- Each entry into the column (`PullRequestService.task_moved`) starts a new review: it saves `review_entered` and
+  forgets the old `reviewed` before anything is pushed. The first head that the stay reads becomes `reviewed`, whatever
+  comes of it: a pull request, nothing ahead of the target, no target on the remote, or a failed open after the read
+  (`Lands.push` gives the branch's head with `nothing` and `unpushed` too). An entry that failed before any read (the
+  push step itself failed, or the branch is missing) leaves `reviewed` None: the next `open` or `retry` in the same
+  stay reads the head, and it becomes `reviewed`. The reviewed head is the head the stay read, also when the pull
+  request could not be updated at it: the reviewer sees the branch in the Changes tab, which reads the branch, not the
+  forge's pull request. An entry that gives the task no pull request (the project names no
+  repository, pull requests are off, a subtask, landing off) starts no review and forgets both, unless the record has a
+  pull request the work service follows.
+- A re-open in the column (`open`, `retry`) never moves a `reviewed` that the stay already read: a branch at another
+  head fails the record with the reason, and nothing is opened or updated. The refresh never changes it either: a push
+  during QA shows as the record's `head_commit`.
+- Done reads the branch's head again (`Lands.push`), right after the secret scan and before "nothing to land" or "not
+  pushed". A record that started a review, or has a pull request the work service follows, needs `reviewed` equal to
+  that head. Otherwise nothing merges: the landing fails with "PR #N's head moved after the review at <sha>: it is <sha>
+  now, so nothing merged", "The task's branch moved after the review at …" (no pull request yet), or "… has no head
+  that was reviewed" (`HeadNotReviewed`). Nothing is published, so `pushed` and `reviewed` do not change. A branch put
+  back onto its target before the task entered the column again was read there, so it ends as "nothing to land", as
+  before. The pull request on the forge follows its branch, so it shows the new head (and `read_for_landing` keeps it
+  as `head_commit`): a person could still merge it there by hand.
+- `PullLanding.takes` treats a record that started a review as taken, even with no pull request number: it never
+  falls back to a merge of the branch as it is now (`Lands.land`), even when pull requests were turned off or the
+  project names no repository after the review. The landing fails with the reason, and the text says to fix it (the
+  target branch must exist), then Retry, or to move the task to QA again.
+- The merge is pinned to that head (`merge(head_sha=...)`): a push between Done's read and the merge is refused by the
+  forge, and the landing fails with "PR #N's head moved after it was read at <sha>". A forge that still shows another
+  head after `head_tries` reads fails the same way (a Retry helps only if the forge was slow). A record with no head
+  that the work service pushed merges nothing.
+- After a failure a Retry refuses again, since the record still holds the head that was reviewed. The text says what
+  to do: move the task back to QA (or send it back), which reviews the new head, then move it to Done again. A task
+  with a pull request whose project turned pull requests off, or names no repository, gets no new review in QA: its
+  text says to turn them on again (or name the repository again) first.
+- Only a task that never started a review (`pull_requests` off at QA, or QA skipped) has no head that was reviewed:
+  Done opens the pull request and merges it at once, pinned to the head it reads. Done saves that head as `reviewed`
+  when it opens the pull request, so a Retry (failing checks, a slow forge) or a resume after a restart merges only it. A record from before repositories (a
+  number, no repository) counts as none. A record of shape 2 reads with `reviewed` = `pushed` (`_reviewed_as_pushed`).
+- A task that lands on a new branch: QA puts its branch onto the new branch (`SourceControlLands._put`), so `reviewed`
+  is the new branch's head, a merge commit after the first round. The record also keeps `reviewed_from`, the head of
+  the task's own branch read with it (`PushResult.branch_commit`; the same commit as `reviewed` for any other task).
+  - A re-open in QA pins the push to it (`PushSpec.pin`): a branch with work at another head is put nowhere
+    (`HeadNotReviewed` before `_put`), and the record fails with the reason, as above.
+  - Done lands such a task through `Lands.land`, its pull request left open, as before, but pinned
+    (`PullLanding.reviewed`, `LandSpec.pin`): a task branch at another head, gone, or put back onto the new branch,
+    merges nothing and fails with "The task's branch moved after the review at …" (`HeadNotReviewed`, before "nothing
+    to land"); one that started a review and read no head fails with "… has no head that was reviewed", before
+    `Lands.land` reads anything. The merge onto the new branch is pinned to that head (`head_sha`), and a push between
+    the read and the merge fails the same way. Pull requests turned off after the review change nothing of this.
+    Only a new-branch task that started no review lands its branch as it is now: one that never entered QA, or
+    whose origin branch the work service doesn't know (no `made_from`, no `new_from`), as QA opens no pull request for
+    it and starts no review.
+  - The git `Lander` (not bound) can't hold a landing to a head: it refuses a pinned `LandSpec` or `PushSpec`
+    (LandingFailed), so a composition that binds it never merges an unpinned head.
+  - A record of shape 3 reads with `reviewed_from` = `reviewed` (`_reviewed_from_as_reviewed`): for a new-branch task
+    whose new branch took the work as a merge, the branch is not at it, and Done lands nothing until QA again.
+
 **The repository.** `Project.repository` is the `source_control` id of the repository the project's tasks land in:
 `acme/app` on the default forge, `github:acme/app` on a named forge. None: it names none, and nothing of it lands.
-The catalog checks its shape only (`repository_ok`); the service layer checks that the caller may read it. A project
+The catalog checks its shape only (`repository_ok`); the service layer checks that the caller may read it. The shape is
+`coding_environment`'s rule (`CodingEnvironmentPorts.repository_ok`), copied, since the domain imports no service: a
+project names only a repository a build can clone. `projects/domain/repository_id_test.py` and
+`coding_environment/tests/repository_id_test.py` hold the same cases. A project
 document of shape 1 (a forge detected from its git remote, its reason, its time, the host confirmed for its token)
 reads as one with no repository (`_schema` 2, `upcasts`). `ForgeInfo` and `PullRequestRecord.forge` hold the repository
 id (`ForgeInfo.forge_name`: the named forge, None for the default one). A pull request record of shape 1 reads with no
@@ -917,7 +1155,7 @@ source_control_branch_lister.py`, `runs/adapters/secondary/secret_service_scan.p
 | Port | Adapter | What it does |
 |---|---|---|
 | `runs.Forges` | `SourceControlForges` | `detect`: the project's repository, or "no repository" with the reason. `open_or_update`: the open proposal for the same head and target, else `create_proposal`; `update_proposal` when the title or the body changed. `pull_request`: `get_proposal` (its `head_sha`) and `list_checks`, as the forges' adapters map check states (a success whose conclusion is `skipped` or `neutral` is SKIPPED). `mergeable` is True when the forge says it merges, else None, never False: `source_control`'s False is a conflict or much else (a pipeline running, approvals missing, a draft, a forge still checking), so the refresh never sends a task back for a conflict it can't tell; Done's merge does (`MergeConflictError`). `merge`: a failing check is named first, then `merge(head_sha=...)`: `ProposalHeadChangedError` is `PullHeadChanged`, `MergeConflictError` is `PullConflict`, `MergeBlockedError` is the forge's reason. `close` (its comment first, best effort), `reopen`, `set_base`: `update_proposal` |
-| `runs.Lands` | `SourceControlLands` | `push`: the head of the task's branch (`list_branches`); none is `unpushed` ("the agent did not push its branch"); nothing ahead of the target (`get_diff`) is `nothing`; a value of a secret is `secrets_found`. A new-branch task's work goes to its new branch: made at the task's head when the forge lacks it, else, while it is where the work service put it (`lease`), the task's branch merges into it through a proposal pinned to the head; the new branch is never deleted, as it is the head of the task's pull request, which GitHub and Forgejo close when its head branch goes. A conflict there is git's refusal (merge the new branch into the task's branch, push again), and the proposal that tried it is closed. `land` (Done with pull requests off, a subtask onto its family branch, a new-branch task onto its new branch): a base the forge lacks is made from `create_from` (`create_branch`), then a proposal is opened and merged at once with `head_sha`; a conflict is `conflict`; the task's branch is deleted after. `merged`: deletes the task's branch (gone already is fine), unless it holds more than what merged or someone pushed to it since. After a merge (and when there is nothing to land), a branch the forge does not delete (protected, a delete the caller may not make, no answer) is a note on the landing, never a failure: the work landed, and a Retry would fail the same way. `discard`: deletes the task's branch, and a new branch that holds nothing its origin lacks; the landing service closes the pull request |
+| `runs.Lands` | `SourceControlLands` | `push`: the head of the task's branch (`list_branches`); none is `unpushed` ("the agent did not push its branch"); nothing ahead of the target (`get_diff`) is `nothing`; a value of a secret is `secrets_found`. A new-branch task's work goes to its new branch: made at the task's head when the forge lacks it, else, while it is where the work service put it (`lease`), the task's branch merges into it through a proposal pinned to the head (with `pin`, only while the task's branch is at that head: else `HeadNotReviewed`, and nothing is put there); `branch_commit` is the head of the task's branch it read; the new branch is never deleted, as it is the head of the task's pull request, which GitHub and Forgejo close when its head branch goes. A conflict there is git's refusal (merge the new branch into the task's branch, push again), and the proposal that tried it is closed. `land` (Done with pull requests off, a subtask onto its family branch, a new-branch task onto its new branch): a base the forge lacks is made from `create_from` (`create_branch`), then a proposal is opened and merged at once with `head_sha`; with `pin`, a task's branch at another head, or gone, lands nothing (`HeadNotReviewed`, before "nothing to land" and before a branch the agent did not push is git's refusal), and a push between the read and the merge is `HeadNotReviewed` too; a conflict is `conflict`; the task's branch is deleted after. `merged`: deletes the task's branch (gone already is fine), unless it holds more than what merged or someone pushed to it since. After a merge (and when there is nothing to land), a branch the forge does not delete (protected, a delete the caller may not make, no answer) is a note on the landing, never a failure: the work landed, and a Retry would fail the same way. `discard`: deletes the task's branch, and a new branch that holds nothing its origin lacks; the landing service closes the pull request |
 | `runs.Retargeting` | `SourceControlRetargeting` | The new target must be a branch of the repository (`list_branches`), or, for a new branch, is made from the old one. An `origin/` before either name is dropped: the forge has branches, not remotes. The runs and the landings record it; `PullRequestService.rebase` moves an open pull request onto it (`set_base`), and one the forge does not move keeps why on its record until the next push moves it |
 | `runs.SecretScan` | `SecretServiceScan` | The secret service's scan (`Secret.scan`) of the texts, with the keys of the secrets given to the project's agents |
 | `projects.BranchLister` | `SourceControlBranchLister` | The repository's branches (`list_branches`); `fetch` reads nothing more |
@@ -925,7 +1163,16 @@ source_control_branch_lister.py`, `runs/adapters/secondary/secret_service_scan.p
 **The caller.** Each `source_control` call and each scan runs with the `CallContext` of the work operation: the adapter
 calls the sync service in a worker thread (`asyncio.to_thread` copies the context). The domain holds no context. No
 token passes: `source_control` holds each forge's login, and IAM decides each step (the person who moves a task to
-Done needs `source_control:Merge` on the repository, and `secret:Scan` on the project's secrets).
+Done needs `source_control:Merge` on the repository). The scan is the one exception: it is the work service's own check,
+so each call of `Secret.scan` runs as the work service's account (`work`, which holds `secret:Scan` and no `Get` or
+`Use`), and the person who moves or lands the task needs no `secret:Scan`. Only the landing path asks it (before a pull
+request opens and before anything lands), over the files the branch brings, for the keys the task's runs got: only
+keys their starters may `Use` (see "the secret keys of a scan"), never from the caller: no route, tool or request
+gives a scan its keys or its texts. So the work service never tests a branch for a key that the people involved could
+not hand to a sandbox. Each scan is recorded with the person
+who moved the task (`scan_branch`: the keys, those found, those not scannable; names only). A finding gives the key, the
+commit and the file, never the value. A scan that fails opens nothing and lands nothing. A person's direct call of
+`Secret.scan` still needs their own `secret:Scan`.
 
 **The scan.** Before a pull request opens and before anything lands, the lines each changed file adds since the target
 (the patch's `+` lines, or the whole file at the branch's head when the forge gives no patch, or a patch with no hunk,
@@ -937,6 +1184,10 @@ repository or head still stops the landing. A file the forge gives with a size b
 scanned: it stops the landing, by its path. A file list the forge cut (`Diff.truncated`: GitHub at 300
 files, GitLab's overflow) stops it: nothing opens and nothing lands, as a file left out could hold a value. A
 found key stops it: the result names the secret and the file, never the value, and the task goes back to its builder.
+The agent pushed the branch before the scan, so the value is on the forge already, in the branch and in an open pull
+request of the task (a rewrite does not take old commits off the forge: GitHub keeps `refs/pull/N/head`). The note says
+so, names the pull request, asks for the secret to be rotated first, and tells the builder to rewrite the branch in its
+sandbox and push it again (`--force-with-lease`).
 No secret value enters the work service: the secret service compares. A key it cannot scan (gone, or not the caller's
 to scan) stops the landing too, by name (`SecretsUnopened`). The scan takes at most `MAX_SCAN_KEYS` keys and
 `MAX_SCAN_CHARACTERS` characters a call: the adapter sends the keys in batches, and the texts in pieces of half that
@@ -944,8 +1195,10 @@ size, a long text in pieces that overlap. The secret service scans for a user on
 `CallContext` (the engine alone) scans nothing, and stops by name.
 
 **A conflict** on the forge merges nothing: the landing ends `CONFLICT` and the task goes back to its builder, with a
-note to rebase the branch onto the forge's target in its sandbox and push it again (`--force-with-lease`). It is not a
-git refusal: no landing agent starts.
+note to rebase the branch onto the forge's target in its sandbox and push it again (`--force-with-lease`). The note
+gives what the forge said of the conflict (`PullConflict.detail`, `LandResult.conflict_detail`, on one line and at most
+`CONFLICT_DETAIL` characters): Forgejo names the paths changed on both sides. It is not a git refusal: no landing agent
+starts.
 
 **Not bound** (forge-only landing does not use them): `runs.Landing`, `runs.BaseUpdates`, `runs.RetargetGit`, and the
 git steps `Lander` and `Retargeter` over them.
@@ -962,6 +1215,60 @@ patches, checks, conflicts, merge refusals, cut file lists, a diff with each com
 protected branches, a proposal closed with its head branch), behind one `SourceControlService(default, forges={"github": ...})`, which routes `name:owner/repo` ids. The `SecretScan` contract runs
 on `InMemorySecretScan` and on `SecretServiceScan` over the secret service. `runs/domain/landing_scenario_test.py` runs
 the board, the landing and the pull requests on these adapters, on both forges.
+
+## Changes and review rounds
+
+People read a task's changes on the forge, and send the task back to its builder with line comments, one round at a
+time.
+
+**A round** is a move of the task back into a column of its workflow that builds, from a column after it (by a person,
+by an agent, or by a send-back). The board marks the move's event (`sent_back`) and names the round's note (`note_id`):
+the note given, else the newest note the same person or agent wrote in the column it leaves. No forge call runs under
+the board's lock. The stage engine hears the move (`task_moved`), reads the head of the task's branch on the forge as
+the mover (`runs.BranchHeads`, bound to `SourceControlBranchHeads`: `list_branches`, at most `ROUND_HEAD_SECONDS`), and
+records it on the round (`runs.RoundRecords`, bound to `BoardRounds`: `TaskBoard.record_round_head`, written once) before
+the builder starts or resumes. The round is the one of that move: the listener passes the task's new `stage_since`, and
+the move's event has the same time, so a slow read never writes its head on a later round between the same columns.
+The builder's brief and resume note say the round's head (`round_head`); the next reviewers read `git diff <head>..HEAD`
+first (`since_round`). A head is told only while the branch the brief names still holds it (`BranchHeads.holds`): after
+a rebase, or on a new branch of a new build, the brief names none. A head that can't be read (no repository, no branch
+on the forge, no answer) leaves the round with none: the reviewers read the whole diff. `Work.list_rounds` gives each round's
+number, who sent the task back and when, its head and its note.
+
+**A send-back** (`Work.send_back`, `AddNote` and `MoveTask`) writes one note with its `LineComment`s (the rules of
+`board/domain/comments.py`; `end_line` defaults to `line`) and moves the task into the column its workflow builds in
+(`TaskBoard.review(..., send_back=True)`). With an idempotency key (kept per project), the note carries the key and the
+move takes an op id made from it: a repeat finds the note (`of_key`) and the move done, and writes nothing; a repeat
+after a lost move moves the task with the same note, unless the task changed since the first call (it entered a
+column after the note, or was saved after the lost move's events read it): that later change wins. A repeat that does
+nothing gives `SentBack.repeated` (`Reviewed.repeated` on the board): the service records no audit and the route
+announces no change. A comment with no side (proto3's empty string) is on the new side. A comment the board refuses
+writes nothing and moves nothing.
+
+**The changes** (`Work.get_changes`, `GetTask`): the runs domain gives where they are (`changes_place`: the build's
+branch, or the family branch, and its base); the project's repository says which forge. `host/task_changes.py` reads
+the branches and the diff through `source_control` in the caller's thread, as the caller (`source_control` checks
+`ListBranches` and `GetDiff`): from the head of the base branch now (an `origin/` before it is dropped; not the commit
+the task was cut at: the forge compares from the merge base, so the diff is the same until the branch merges its base
+again), or, with `since`, from that round's head, to the head of the task's branch. Since a round, the branch must
+still hold that head (`holds_commit`: the reverse compare, from the branch's head to the old head, lists no file).
+Forges keep the commits a rebase leaves, so without that check a diff from the old head would succeed and show the
+base's changes as the round's. Each file gives its path, old path, status, additions,
+deletions and patch. The limits (`runs/domain/changes.py`): `MAX_FILES` (300) files, then `truncated` (also when the
+forge cut its own list); `MAX_FILE_PATCH` (256 KiB) of one file's patch and `MAX_PATCHES` (2 MiB) of all of them, in
+UTF-8 bytes: a file past a limit has no patch and `too_large`. A binary file (git's "Binary files … differ" or "GIT
+binary patch" line, no hunk) has no patch and `binary`. GitHub's compare gives no patch at all for a binary file: there
+it has neither a patch nor `binary`, as a file whose patch GitHub left out. Nothing to show gives `nothing` with its reason: `NoChanges`'
+kinds (`nothing`, `landed` with its commit, `gone`), `no_repository` (the project names none) and `unpushed` (the
+forge has no such branch). A repository the caller may not read, a missing base, a round with no head or one the
+branch no longer holds (a rebase, or a branch made again) are `WorkInvalid`; a forge that does not answer is `WorkUnavailable`; a refused
+`GetDiff` is IAM's `PermissionDeniedError`.
+
+**Tests.** `board/domain/rounds_test.py` (the rounds on the board, the keyed send-back), `runs/domain/rounds_test.py`
+(the head read and told), `runs/domain/changes_test.py` (the limits), and `WorkService_changes_test.py` (the service on
+`InMemoryRuns` and the in-memory forges, both forges, SQLite and PostgreSQL: a diff, a diff since a round, a diff since
+a round the branch was rebased after, each limit, a send-back whose builder is told the note and the head, a repeat that
+records nothing, and the IAM checks).
 
 ## The coordinators' documents
 
@@ -1022,14 +1329,44 @@ and each document id that holds its key, holds the person: a principal id as `ca
   (`check_rights`). Otherwise the start fails with
   the reason and the conversation is kept. A switch-off and on never brings back
   a session that is closed or failed.
+- **A start that fails.** A session whose agent never started (`FAILED`) is seen with why (`SessionFailures`: its
+  last `error` event, read as the caller; `SeenAgent.error`, `lasting`), and the coordinator, a thread's agent or a
+  coordinator's Master forgets it (its next start is fresh) and shows that reason. A refusal that a retry cannot clear
+  (`LASTING_FAILURES`: `no_credential`, logins not offered or not usable: no login of its person, a program that takes
+  none) stops every start by itself: a change starts it again at once (the person adds a login or one gets room again
+  in this process, `LoginService.on_logins_changed`; the settings change), and so does the person's own act, in person:
+  their message, thread message or Wake (an agent's session key or a personal API key acting for them is not their
+  act), their approval of a coordinator's request for a Master. A change this process is not told of (logins offered
+  in the workspace, the profile, logins in another process) is checked every 30 minutes (`LASTING_RECHECK`): one start
+  by itself, with reasons waiting, or the coordinator's next request for a Master. A message of another agent (the
+  person's Master, a coordinator above, a notice) only queues. `login_not_in_person` is not lasting: it says who made
+  the call, not what the person has. Any other failure waits before the next start by itself: 30 s, doubled each time,
+  at most 30 min (`RETRY_FIRST`, `RETRY_LIMIT`). The count goes back to 0 only once an agent really started (ready, at
+  work, waiting or idle: `SeenAgent.up`), never for a session still starting, which a real launcher reports first. A
+  person's own Master that failed to start says why, and Start starts a fresh one.
+- **Tools from the start of a resume.** The agent of a resumed session may list its MCP tools before the service's
+  answer to the resume reaches the work service: the session a start resumes is the coordinator's or the Master's
+  (`live_sessions`, `sessions`) from the start of the resume, so its tool list is never empty. It is marked under the
+  chat's lock as the start is decided; a resume that fails gives it up, and so does a stop (a switch-off, a halt, a
+  thread's end), and a halted coordinator's is never listed: its agent then gets no work tools.
 - **Requests.** `RequestApprovers` (`approvers.py`), asked per step, gives who may settle a request: its person, and
   the project's holders of `work:ApproveRequest` too when a step needs a right the person doesn't hold (then only they
   approve it); the organisation's holders when the project has none. A request that nobody could approve is refused
   when it is asked (`Approvers.nobody`), never left open until it goes stale. The request records `by`, and each step runs as the approver (`RequestTasks` gets their `Actor`), never
   as the coordinator. A request needs the rights of its person's own action: a move over a gate
   (`board.domain.workflow.crosses_a_gate`, QA to Done on Standard) needs `approve:<column>` (`work:ApproveStage`) as
-  well as `move:<column>`; the request's task gives its gates (`RequestTask.gates`), and a request of more than one step
-  counts each move from where the step before left the task. Each step is checked again for its approver just before
+  well as `move:<column>`; a move into the column that lands while landing is on lands the task, so it needs `land`
+  (`work:LandTask`) as well, as the person's own move there does (`request_models.step_rights`), but only when the
+  task would land, as the person's own move reads it (`RequestTask.landable`, `host/landing_rules.py`: a landing
+  service, a repository, not landed, not archived). `landing:on` and `landing:off` need `work:LandTask` too: they
+  decide whether the task lands, and off keeps a failed landing's work (a discard needs `LandTask`). The request's
+  task gives its gates (`RequestTask.gates`), and a request of more than one step counts each move from where the step
+  before left the task, and each `landing:on` or `landing:off` for the moves after it. A `land` step and a move that
+  lands run the workspace's landing service (`organisation_adapters._land`, `LandingService.land` with the request's
+  `expect`) in the approver's call: each forge call is the approver's. Before such a step changes anything, the
+  approver's `source_control:Merge` on the task's repository is checked (`OrganisationBinding.merge_rights`,
+  `WorkService._require_merge`), as their own move or Land checks it up front: without it the step is refused
+  (`failed`, saying why). Without a landing service (no `source_control`) a `land` step is refused, saying why. Each step is checked again for its approver just before
   it runs (`approvers.lacking`): a right they lost, or never held, stops the step and the rest (`failed`, saying which
   right). A step that names a task is checked on that task's own resource (`work:task/<id>`), as the person's own
   action on it is: a Deny on that task alone counts.
@@ -1038,7 +1375,15 @@ and each document id that holds its key, holds the person: a principal id as `ca
   domains in process, so the host asks IAM first, in the tool call's context (the agent's account for its person: the
   account's policy and the person's rights), with the action the person's direct call needs (`MoveTask`, `CreateTask`,
   `StartRun`, `AddNote`, `LinkTasks`; `IamActionRights`, `CheckedTaskAgents`, `Proposals(rights=)`). A refusal says
-  which right, and nothing changes. The work service's own filing of a proposal (its fallback) is not checked so. A request whose task was handed over goes stale. A coordinator's Master request is the step
+  which right, and nothing changes. Its `retry-landing` and `reopen-pr` (a failed landing, a pull request closed on
+  the forge) are checked for `work:LandTask` on the task, as the person's own Retry and Open again are. The agent's
+  account never holds `work:LandTask` (`iam/agent_accounts.NEVER_ACTIONS`), so with IAM both are refused for every
+  person, admins too, and the refusal says to ask a request with a `land` step: its approver lands the task. They are
+  bound to the landing and pull request services all the same, so that a check without IAM (no IAM in the engine)
+  runs them; a held task's landing is never retried (only its owner lifts a hold); without those services (no
+  `source_control`) both are refused, saying why. If an agent's account is ever given `LandTask`, a landing it starts
+  must record that account as whom it acts for (`runs/domain/landing.py`), not the person. The work service's own filing of
+  a proposal (its fallback) is not checked so. A request whose task was handed over goes stale. A coordinator's Master request is the step
   `master`.
 
 | Collection | Id | Partition | What |
@@ -1186,7 +1531,20 @@ in a worker thread. It never raises: a failure is a warning with the key alone, 
   one, so the approvers settle it; it never fails another request's list or approval. Each write is
   checked again for its approver as it runs, a `master_git` one too. `master_settings` stays per organisation, an Org Admin's: its project is the home
   project.
-- A Master's write is a `work` API call through the `ApiDispatcher` port; it never writes a document itself.
+- A Master's write is a `work` API call through the `ApiDispatcher` port; it never writes a document itself. Its
+  routes are `api_routes.ROUTES`: its brief lists them, and `GET /api/work/routes` gives them to it; a test compares
+  each with the dispatcher and the web API's router. A `PATCH` that names a field it does not change (`stage`,
+  `column`, `archived`...) is refused with the route that changes it (`unknown_fields`), in the dispatcher and the
+  web API alike.
+- The work service makes a person's forge user before their session clones a repository (a build run, a Master), as
+  the web app's direct session start does: with IAM's email and name for them, for them, vouched by the `api`
+  account (`WorkService._ensure_forge_user`), when they have none: the forge user bound to them is read from the forge at
+  each clone (`SourceControlService.own_forge_user`), never kept in the process, and never renamed here, so a rename by
+  the web app is followed and a name another principal took since gets nothing. Then, at each clone, it gives that user
+  the access IAM lets the person
+  themself have on the project's repository, by `source_control`'s one rule (`repo_access.grant_repository_access`:
+  write, or read when they may only read, granted as `api`); a person who may not even read it gets no access, and
+  the start fails saying so. Nothing takes the access away when the right is lost (see `source_control`'s AGENTS.md).
 - Approve, deny and expire are a CAS on the request's version: a request is answered once across processes. A save
   with an output writes the output, then the request, through `WorkStore.write`.
 - One `MasterAgent` per organisation writes its `master_sessions` (no CAS on them).
@@ -1281,6 +1639,47 @@ DOCUMENT_TEST_POSTGRES_DSN='postgresql://localhost/test' make test-work-core
   `work_store` in another.
 - Domain tests use the in-memory adapters.
 - PR CI runs `make test-work-core` on Python 3.11 and 3.12 with a PostgreSQL 17 service.
+- A test with one work host gives it a lease of 10 s. Each renewal goes through the store's threads: on a loaded
+  runner, a 1 s lease runs out before its renewal, and the host stops serving (`WorkUnknown`). Only the tests of a
+  handover between hosts, and those of the host's own tick loop (`host/schedules_tick_test.py`), keep short leases.
+- `host/landing_host_test.py` runs the landing in the host through `WorkService`, with IAM and `source_control` over
+  in-memory forges (the default one and `github`): QA opens the pull request and Done merges it, pull requests off,
+  whom a landing acts for and its restart while it waits for checks, `LandTask` and `source_control:Merge` refused, a
+  read-only cap, a repository its admin reads and one of a named forge placed in the workspace, and the refresh as the
+  `work` account (it reads, and may not write). The Nexus routes do the same on a serving engine and a client engine
+  (`work__primary_adapter__FastAPI_landing_test.py`).
+- **The landing from end to end.** `tests/landing_world.py` wires the work host as the engine does (`AgentSessionRuns`
+  with `repository_of`, `SourceControlBranchHeads`, `LandingBinding`), with IAM and the `agent_session` service on the
+  fake ACP agent. Its sandboxes run no git: each records what it clones, and the build's push is a
+  `source_control.upsert_files` on the task's branch, as the person its session is for, while its turn holds
+  (`hold`). QA has its helper, which starts on entry: the fake agent holds its turn on the word "wait" of the
+  helper's notes, until leaving QA stops it. Five scenarios:
+  - `lands_after_a_review_round`: Ready → In progress (the build pushes; the agent moves the task to Review) →
+    Security → QA (the pull request opens at the pushed head) → a send-back with a line comment (the round records
+    the head; the builder is told the note, the comment and the head) → a new push (the changes since round 1 are
+    that push) → QA (the same pull request, at the new head) → Done (one merge as the mover, pinned to the new head,
+    the head that was reviewed; the branch is deleted; the task has landed).
+  - `lands_once_the_qa_helper_stopped`: the QA helper's turn still runs at the move to Done. Leaving QA stops it
+    `stop_wait` after the move at most; Done waits for that and lands the task, with no Retry, and merges only
+    once the helper stopped.
+  - `a_push_after_the_review_merges_nothing`: a push after QA and before Done. Done finds a head that was not
+    reviewed, nothing merges, and the landing fails with "PR #N's head moved after the review at …". A Retry refuses
+    again. Back to QA (the pull request is updated at the new head), then Done lands the new head.
+  - `a_push_after_the_read_merges_nothing`: a push after the landing read the head and before its merge. The forge
+    refuses the merge pinned to the old head, nothing merges, and the landing fails with "PR #N's head moved after
+    it was read at …". A Retry refuses (the push was not reviewed); back to QA, then Done lands the new head.
+  - `a_new_branch_task_with_a_push_after_the_review_merges_nothing`: a task that lands on a new branch (chosen on
+    the board, `choose_target`, as the service has no operation for it yet). QA makes the new branch at the task's
+    head and opens its pull request into main. A push after QA: Done merges nothing onto the new branch and fails
+    with "The task's branch moved after the review at …"; a Retry refuses again. Back to QA (the new branch takes the
+    new head, pinned to it), then Done lands it, with the pull request left open for others.
+
+  `host/landing_end_to_end_test.py` runs them on the in-memory forges (the default one and `github`), on SQLite and
+  PostgreSQL, in CI. `host/landing_live_test.py` runs them on live scratch repositories: Forgejo as the default forge,
+  GitHub as the named forge `github` and gitlab.com as the named forge `gitlab`, each beside an in-memory default
+  forge. Each runs only when the variables of its adapter's own live test are set (see the file), and skips
+  otherwise. Each run writes its own file on a branch of its own, and closes its pull request and deletes its branch
+  when it fails.
 - `tests/work_contract.py` is the generic contract of `Work`: `tests/work__service__generic_test.py` binds it to the
   service in process and to the NATS client over a local `nats-server` (skipped without one; CI's job "Kernel services
   and their NATS clients over a real broker" runs it, and fails a skip). `tests/work_nats_test.py` checks the error
@@ -1372,19 +1771,14 @@ by the host: see "The organisations" and the table below):
 | `workflows.TaskPlaces` | `BoardTaskPlaces` joins it to the board, composed by the host; its `still()` holds one process only: the work lease's |
 | `board.WorkflowSource` cache | `CatalogWorkflowSource` keeps the workflows it read until its own process's catalog changes them: only the holder of the work lease changes them |
 | `workflows.SeedSource` | Workspace settings, with the API |
-| `projects.BranchLister` | `SourceControlBranchLister` (`InMemoryBranchLister` for tests) |
 | `projects.WorkflowDefaults` | `CatalogWorkflowDefaults` joins it to the workflows catalog; composed by the host |
 | `runs.Landing`, `runs.BaseUpdates`, `runs.RetargetGit` | Not bound: landing is forge only (`InMemoryLanding`, `InMemoryBaseUpdates`, `InMemoryRetargetGit` for the tests of `Lander` and `Retargeter`) |
-| `runs.Lands`, `runs.Retargeting` | `SourceControlLands`, `SourceControlRetargeting` |
-| `runs.Forges` | `SourceControlForges` (`InMemoryForges` for tests) |
-| `runs.SecretScan` | `SecretServiceScan`, with the keys of the secrets given to a project's agents (`InMemorySecretScan` for tests) |
 | `runs.TaskIssues` | The issue sources, by repository id |
-| `runs.LandingWait` | The landing service's own wait (`InMemoryLandingWait` for tests) |
 | `runs.OfferedModels` | `ProfileOfferedModels`: composed for the coordinators' and Masters' recipes; the stage recipes' model catalog comes later |
 | `runs.SecretSource` | The secret service: the names of a project's secrets |
 | `runs.TaskSource`, `runs.ProjectSource`, `runs.WorkflowSource` | Already joined (`BoardTasks`, `CatalogProjects`, `CatalogRunWorkflows`); composed by the host |
 | `board.ColumnSessions`, `board.TargetRules` | Already joined to the runs (`RunsColumnSessions`, `RunsTargetRules`); composed by the host |
-| `board.ArchiveRules`, `board.LandingStatus`, `board.Landings`, `board.Retargets` | Already joined to landing (`LandingArchiveRules`, `RunsLandingStatus`, `RunsLandings`, `RunsRetargets`); the host composes `RunsLandingStatus`, the others come with landing |
+| `board.Landings` | Already joined to landing (`RunsLandings`); the agents' task tools compose it |
 | `board.ProjectSecrets`, `board.TaskSecrets` | The secret service and the grants of secrets to sandboxes |
 | `board.AgentTaskServer`, `board.AgentTaskClient` | Replaced by `WorkService.agent_task` (in process, for ABI's MCP route): see "The call for agents" |
 | `board.ProjectLabels`, `board.ProjectDirectory`, `board.WorkflowSource` | Already joined (`CatalogProjectDirectory`, `CatalogWorkflowSource`, and the host's labels over every workspace it composed); composed by the host |

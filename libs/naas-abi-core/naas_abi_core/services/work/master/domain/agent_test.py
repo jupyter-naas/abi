@@ -229,6 +229,32 @@ async def test_starting_resumes_the_last_conversation():
     assert await parts.sessions.get(OWNER) == replace(LIVE, session_id="session-3")
 
 
+async def test_a_resumed_conversation_is_the_master_s_before_the_service_answers():
+    """Its agent may start and list its work tools before the service's answer to the resume comes back: its session
+    is this Master's from the start, or its tool list is empty and stays so. A resume that fails gives it up."""
+    parts = Parts(SETTINGS, replace(LIVE, live=False, session_id="session-3"))
+    agent = parts.agent()
+    seen: list[set[str]] = []
+    launch = parts.launcher.launch
+
+    async def slow(asked):
+        seen.append(set(agent.sessions()))
+        return await launch(asked)
+
+    parts.launcher.launch = slow
+    await started(agent)
+    assert seen == [{"session-3"}]
+    assert set(agent.sessions()) == {"session-3"}
+
+    await agent.stop("usr_ada")
+    await agent.settled()
+    parts.launcher.failure = "The agent session service did not answer."
+    await agent.start(by=ADA)
+    await agent.settled()
+    assert seen[-1] == {"session-3"} and agent.sessions() == {}
+    await agent.close()
+
+
 @pytest.mark.parametrize(
     "before",
     [
@@ -439,27 +465,50 @@ async def test_after_a_restart_a_start_asked_again_that_fails_says_why_and_start
 # New and Stop
 
 
-async def test_new_stops_the_live_master_and_starts_a_fresh_conversation():
+async def test_new_closes_the_live_master_and_starts_a_fresh_conversation():
     parts = Parts(SETTINGS, replace(LIVE, session_id="session-2"))
+    parts.launcher.report("session-2", AgentState.IDLE)
     agent = parts.agent()
 
     await agent.new(by=ADA)
     await agent.settled()
 
-    assert parts.launcher.stops == ["session-2"]
+    assert parts.launcher.closes == ["session-2"] and parts.launcher.stops == []
     assert parts.launcher.launches == [FRESH]
     assert await parts.sessions.get(OWNER) == LIVE
 
 
-async def test_new_without_a_live_master_starts_fresh_even_with_a_conversation_to_resume():
+async def test_new_without_a_live_master_closes_the_conversation_it_could_resume():
     parts = Parts(SETTINGS, replace(LIVE, live=False, session_id="session-3"))
     agent = parts.agent()
 
     await agent.new(by=ADA)
     await agent.settled()
 
-    assert parts.launcher.stops == []
+    assert parts.launcher.stops == [] and parts.launcher.closes == ["session-3"]
     assert parts.launcher.launches[0].resume is None
+
+
+async def test_new_starts_fresh_when_the_earlier_session_does_not_close():
+    """The service does not answer the close of the earlier session: it is logged, and the fresh one starts."""
+    parts = Parts(SETTINGS, replace(LIVE, live=False, session_id="session-3"))
+    agent = parts.agent()
+    closes = parts.launcher.close
+
+    async def no_answer(session_id: str) -> bool:
+        parts.launcher.answers = False
+        try:
+            return await closes(session_id)
+        finally:
+            parts.launcher.answers = True
+
+    parts.launcher.close = no_answer
+
+    await agent.new(by=ADA)
+    await agent.settled()
+
+    assert parts.launcher.launches[0].resume is None
+    assert (await agent.state("usr_ada")).live
 
 
 async def test_new_is_refused_before_the_live_master_stops_when_nothing_can_start():
@@ -551,13 +600,109 @@ async def test_a_session_that_ended_ends_the_master(parts):
     agent = parts.agent()
     await started(agent)
 
-    parts.launcher.report("session-5", AgentState.FAILED)
+    parts.launcher.report("session-5", AgentState.CLOSED)
     agent.sessions_changed({"session-5"})
     await agent.settled()
 
     assert (await agent.state("usr_ada")).live is False and (
         await agent.state("usr_ada")
     ).resumes
+
+
+async def test_a_master_the_service_stopped_is_live_again_once_its_session_runs_again(
+    parts,
+):
+    """The service stopped Mia's idle Master: it is no longer live, and no agent of hers. Then someone prompts the
+    session from outside (the agent sessions page): the service reports it running, and it is her Master again."""
+    agent = parts.agent()
+    await started(agent)
+
+    parts.launcher.report("session-5", AgentState.CLOSED)
+    agent.sessions_changed({"session-5"})
+    await agent.settled()
+    assert agent.sessions() == {}
+
+    parts.launcher.report("session-5", AgentState.RUNNING)
+    agent.sessions_changed({"session-5"})
+    await agent.settled()
+    assert list(agent.sessions()) == ["session-5"]
+    assert (await agent.state("usr_ada")).live
+
+
+async def test_a_master_its_person_stopped_is_live_again_only_once_its_session_starts(
+    parts,
+):
+    """Ada stops her Master: a late report of its old turn does not make it live again; a prompt from outside, which
+    the service reports as starting its agent, does."""
+    agent = parts.agent()
+    await started(agent)
+    await agent.stop("usr_ada")
+
+    parts.launcher.report("session-5", AgentState.IDLE)
+    agent.sessions_changed({"session-5"})
+    await agent.settled()
+    assert agent.sessions() == {}
+
+    parts.launcher.report("session-5", AgentState.STARTING)
+    agent.sessions_changed({"session-5"})
+    await agent.settled()
+    assert list(agent.sessions()) == ["session-5"]
+
+
+async def test_a_master_the_host_refuses_never_comes_back_by_a_resume_from_outside(
+    parts,
+):
+    """The host refuses one ended because its person left (`revivable`): their session started from outside is no
+    Master of theirs."""
+    agent = parts.agent()
+    agent.revivable = lambda key, session_id: False
+    await started(agent)
+    parts.launcher.report("session-5", AgentState.CLOSED)
+    agent.sessions_changed({"session-5"})
+    await agent.settled()
+
+    parts.launcher.report("session-5", AgentState.STARTING)
+    agent.sessions_changed({"session-5"})
+    await agent.settled()
+    assert agent.sessions() == {}
+
+
+async def test_new_closes_the_earlier_session_also_when_it_was_stopped(parts):
+    """Ada stops her Master, then asks for a new conversation: the earlier session closes (its sandbox goes), not only
+    stops."""
+    agent = parts.agent()
+    await started(agent)
+    await agent.stop("usr_ada")
+
+    await agent.new(ADA)
+    await agent.settled()
+
+    assert "session-5" in parts.launcher.closes
+    assert (await agent.state("usr_ada")).session_id != "session-5"
+
+
+async def test_a_session_that_failed_says_why_and_start_starts_a_fresh_one(parts):
+    """Its agent never started (no login of its person can run it): the panel says why, and Start does not try to
+    pick that conversation up again, which never runs: it starts a fresh one."""
+    agent = parts.agent()
+    await started(agent)
+
+    parts.launcher.report(
+        "session-5", AgentState.FAILED, error="No login of yours can run this profile"
+    )
+    agent.sessions_changed({"session-5"})
+    await agent.settled()
+
+    state = await agent.state("usr_ada")
+    assert (state.live, state.resumes) == (False, False)
+    assert state.error is not None
+    assert "No login of yours can run this profile." in state.error
+
+    state = await started(agent)
+
+    assert parts.launcher.launches[-1].resume is None
+    state = await agent.state("usr_ada")
+    assert state.live and state.error is None
 
 
 async def test_a_master_just_started_has_time_to_show_up(parts):
@@ -909,9 +1054,72 @@ async def test_a_coordinator_s_master_the_service_refuses_says_why_and_is_told(p
         (MasterLife.STARTING, None),
         (MasterLife.FAILED, "It couldn't start: the provider is not logged in"),
     ]
-    # It can be asked for again.
+    # It can be asked for again, after a wait: never at once, or a start that keeps failing would loop.
+    with pytest.raises(StartRefused, match="not logged in"):
+        await started_for(agent)
+    parts.now += 30
     await started_for(agent)
     assert (await agent.coordinator(ACME.key)).live
+
+
+async def test_a_coordinator_s_master_refused_for_want_of_a_login_waits_for_a_change(
+    parts,
+):
+    """Its session failed in a way a retry cannot clear (no login of its person can run it): its coordinator's next
+    requests for a Master are refused at once, saying why, however long after, until a change: its person's logins
+    change, or the Master's settings."""
+    agent = parts.agent()
+    await started_for(agent)
+    parts.launcher.report(
+        "session-5",
+        AgentState.FAILED,
+        error="No login of yours can run this profile",
+        lasting=True,
+    )
+    agent.sessions_changed({"session-5"})
+    await agent.settled()
+
+    state = await agent.coordinator(ACME.key)
+    assert not state.live and state.ended is MasterEnd.FAILED
+    assert (
+        state.error is not None
+        and "No login of yours can run this profile." in state.error
+    )
+    starts = len(parts.launcher.launches)
+    parts.now += 30 * 60 - 1  # checked again only after 30 minutes
+    with pytest.raises(StartRefused, match="No login of yours"):
+        await started_for(agent)
+    agent.logins_changed("usr_bob")  # another person's logins: nothing changes
+    with pytest.raises(StartRefused, match="No login of yours"):
+        await started_for(agent)
+    assert len(parts.launcher.launches) == starts
+
+    agent.logins_changed(ACME.key.person)
+    await started_for(agent)
+    assert (await agent.coordinator(ACME.key)).live
+
+
+async def test_a_lasting_refusal_of_a_coordinator_s_master_is_checked_again_every_30_minutes(
+    parts,
+):
+    """A change this process is not told of (logins offered in the workspace, the profile, logins in another process):
+    after 30 minutes its coordinator's next request starts one again; refused again, it waits 30 minutes more."""
+    agent = parts.agent()
+    await started_for(agent)
+    for session in ("session-5", "session-6"):
+        parts.launcher.report(
+            session, AgentState.FAILED, error="Logins are not offered", lasting=True
+        )
+        agent.sessions_changed({session})
+        await agent.settled()
+        starts = len(parts.launcher.launches)
+        parts.now += 30 * 60 - 1
+        with pytest.raises(StartRefused, match="not offered"):
+            await started_for(agent)
+        parts.now += 1
+        await started_for(agent)
+        assert len(parts.launcher.launches) == starts + 1
+    await agent.close()
 
 
 async def test_finish_saves_the_outcome_ends_its_answers_then_stops_its_session(parts):
@@ -1368,3 +1576,98 @@ async def test_after_a_restart_an_ended_master_whose_session_is_gone_stops_nothi
     await agent.settled()
 
     assert parts.launcher.stops == []
+
+
+async def test_a_coordinator_s_master_that_starts_then_fails_waits_longer_each_time_on_the_runs_launcher(
+    parts,
+):
+    """On the real launcher, a new session reports `starting` first: that is no start yet. Each Master of the
+    coordinator that then fails waits twice as long as the one before (30 s, 60 s, 120 s) before its coordinator's
+    next request starts one, never 30 s again and again."""
+    from naas_abi_core.services.work.master.adapters.secondary.runs_agent_launcher import (
+        RunsAgentLauncher,
+    )
+    from naas_abi_core.services.work.runs.adapters.secondary.in_memory_runs import (
+        InMemoryRuns,
+    )
+    from naas_abi_core.services.work.runs.domain.models import (
+        ProjectInfo,
+        SessionState,
+    )
+
+    class Projects:
+        async def project(self, project_id: int) -> ProjectInfo:
+            return ProjectInfo(project_id, "web", "acme", (), workspace_id="w1")
+
+    runs = InMemoryRuns()
+    runs.start_state = SessionState.STARTING
+    parts.launcher = RunsAgentLauncher(runs, Projects(), clock=lambda: parts.now)
+    agent = parts.agent()
+    await started_for(agent)
+
+    for wait in (30, 60, 120):
+        session = list(runs.sessions)[-1]
+        agent.sessions_changed({session})  # the service reports it starting
+        await agent.settled()
+        runs.fail_session(session, "The sandbox broke")
+        agent.sessions_changed({session})
+        await agent.settled()
+        assert not (await agent.coordinator(ACME.key)).live
+        starts = len(runs.started)
+
+        parts.now += wait - 1
+        with pytest.raises(StartRefused):
+            await started_for(agent)
+        assert len(runs.started) == starts, wait
+        parts.now += 1
+        await started_for(agent)
+        assert len(runs.started) == starts + 1, wait
+    await agent.close()
+
+
+async def test_a_person_s_approval_starts_a_coordinator_s_master_after_a_failed_start(
+    parts,
+):
+    """A coordinator's Master has no Start of its own: the approval of its request is its person's act, and starts it
+    again at once, after a lasting refusal too. A start with no approver still waits for a change."""
+    agent = parts.agent()
+    await started_for(agent)
+    parts.launcher.report(
+        "session-5",
+        AgentState.FAILED,
+        error="No login of yours can run this profile",
+        lasting=True,
+    )
+    agent.sessions_changed({"session-5"})
+    await agent.settled()
+    with pytest.raises(StartRefused):
+        await started_for(agent)
+
+    await agent.start_for(ACME, 13, WHY, by=ADA)
+    await agent.settled()
+    assert (await agent.coordinator(ACME.key)).live
+    await agent.close()
+
+
+async def test_a_resume_stopped_before_the_service_answers_is_no_longer_the_master_s():
+    """A resumed session counts as its Master's from the start, but not once it is stopped (its person's Stop waits
+    for the start; a stop inside the service may not): its agent gets no work tools."""
+    parts = Parts(SETTINGS, replace(LIVE, live=False, session_id="session-3"))
+    agent = parts.agent()
+    seen: list[set[str]] = []
+    launch = parts.launcher.launch
+
+    async def slow(asked):
+        seen.append(set(agent.sessions()))
+        key = agent.person("usr_ada")
+        async with agent._runtime(key).lock:
+            await agent._stop(key)
+        seen.append(set(agent.sessions()))
+        return await launch(asked)
+
+    parts.launcher.launch = slow
+    await agent.start(by=ADA)
+    await agent.settled()
+
+    assert seen == [{"session-3"}, set()]
+    await agent.close()

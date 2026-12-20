@@ -194,14 +194,18 @@ async def test_a_coordinator_s_subtask_is_asked_on_a_new_task_of_the_project(
 async def test_a_coordinator_lands_nothing_its_person_may_not_land(
     monkeypatch, verb, call
 ):
-    """A landing tried again, or a pull request opened again, needs its person's `LandTask` on the task."""
+    """A landing tried again, or a pull request opened again, needs `LandTask` on the task, as its person's own Retry
+    does. The agent's account never holds it: the refusal says to ask a request with a `land` step."""
     inner = Recording()
     monkeypatch.setattr(organisation_adapters, "task_agents", lambda *a: inner)
     denied = Rights("LandTask")
     agents = organisation_adapters.CheckedTaskAgents(TaskScope(), None, denied)  # type: ignore[arg-type]
 
-    with pytest.raises(organisation_adapters.ActionRefused, match="work:LandTask"):
+    with pytest.raises(
+        organisation_adapters.ActionRefused, match="work:LandTask"
+    ) as refused:
         await call(agents)
+    assert "a request that has a `land` step" in str(refused.value)
     assert inner.ran == [] and denied.asked == [("LandTask", 7, 44)]
 
     allowed = organisation_adapters.CheckedTaskAgents(TaskScope(), None, Rights())  # type: ignore[arg-type]

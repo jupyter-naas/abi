@@ -65,8 +65,9 @@ workspace, it records none.
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime
-from typing import Any, Protocol, cast
+from typing import Any, Protocol, TypeVar, cast
 
 from fastapi import APIRouter, Depends, Path, Query
 from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
@@ -87,6 +88,15 @@ from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary.work__prima
 from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary.work__primary_adapter__models import (  # noqa: E501
     MAX_ID,
     SHORT,
+)
+from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary.work__primary_adapter__people import (  # noqa: E501
+    PeopleNames,
+    get_people_names,
+)
+from naas_abi.apps.nexus.apps.api.app.services.work.coordinator_labels import (
+    WorkspaceNames,
+    get_workspace_names,
+    namer,
 )
 from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.port import (
     WORK_COORDINATOR,
@@ -118,6 +128,8 @@ from naas_abi_core.services.work.WorkPorts import (
     WorkCoordinators,
 )
 from pydantic import BaseModel, ConfigDict, Field
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     dependencies=[Depends(get_current_user_required)], route_class=KernelRoute, responses=ERRORS
@@ -350,10 +362,13 @@ class MasterResponse(_Response):
 class MasterRequestResponse(_Response):
     """A Master's write request: ``action`` (``kind`` ``api``: ``method``, ``path``,
     ``body``; ``git``: ``project_id``, ``task_id``, ``argv``), ``why``, and how it ended
-    (``status``, ``code``, ``error``; its output from ``/output`` when ``has_output``)."""
+    (``status``, ``code``, ``error``; its output from ``/output`` when ``has_output``).
+    ``person_name``: its person's name, as the workspace's notes name people (null for
+    one the caller may not see)."""
 
     id: int
     person: str
+    person_name: str | None = None
     master: str
     action: dict[str, Any]
     why: str
@@ -428,6 +443,32 @@ def _coordinators(service: Work = Depends(_service)) -> CoordinatorWork:
     return cast(CoordinatorWork, service)
 
 
+# The work service names a coordinator by its workspace's id ("Coordinator · ws-1/web"):
+# it keeps no workspace's name. The routes name it as Nexus does now (``coordinator_labels``).
+LABELS = ("label", "coordinator", "master")
+R = TypeVar("R", bound=BaseModel)
+
+
+async def _named(names: WorkspaceNames, items: list[R]) -> list[R]:
+    """``items`` with each coordinator's label naming its workspace by its name. A name
+    that is not read leaves the id: the names are a hint, never a failure."""
+    name = await namer(names, [getattr(item, field, None) for item in items for field in LABELS])
+    return [
+        item.model_copy(
+            update={
+                field: name(getattr(item, field))
+                for field in LABELS
+                if isinstance(getattr(item, field, None), str)
+            }
+        )
+        for item in items
+    ]
+
+
+async def _one_named(names: WorkspaceNames, item: R) -> R:
+    return (await _named(names, [item]))[0]
+
+
 async def _coordinator(
     service: CoordinatorWork, user: User, key: str, workspace_id: str | None
 ) -> tuple[Coordinator, str]:
@@ -482,12 +523,15 @@ async def list_coordinators(
     workspace_id: str = OfWorkspace,
     user: User = Depends(get_current_user_required),
     service: CoordinatorWork = Depends(_coordinators),
+    names: WorkspaceNames = Depends(get_workspace_names),
 ) -> CoordinatorList:
     """The caller's coordinators seen from the workspace: the organisation's, the
     workspace's, then each of its projects', on or off."""
     await _require_feature(user, workspace_id)
     found = await _call(service.list_coordinators, workspace_id)
-    return CoordinatorList(items=[CoordinatorResponse.model_validate(c) for c in found])
+    return CoordinatorList(
+        items=await _named(names, [CoordinatorResponse.model_validate(c) for c in found])
+    )
 
 
 @router.get(
@@ -499,13 +543,14 @@ async def list_coordinator_requests(
     workspace_id: str = OfWorkspace,
     user: User = Depends(get_current_user_required),
     service: CoordinatorWork = Depends(_coordinators),
+    names: WorkspaceNames = Depends(get_workspace_names),
 ) -> CoordinatorRequestList:
     """The open requests the caller settles in the workspace's organisation: their own
     coordinators', and those that name them as a request approver."""
     await _require_feature(user, workspace_id)
     found = await _call(service.list_coordinator_requests, workspace_id)
     return CoordinatorRequestList(
-        items=[CoordinatorRequestResponse.model_validate(r) for r in found]
+        items=await _named(names, [CoordinatorRequestResponse.model_validate(r) for r in found])
     )
 
 
@@ -519,6 +564,7 @@ async def approve_coordinator_request(
     workspace_id: str = OfWorkspace,
     user: User = Depends(get_current_user_required),
     service: CoordinatorWork = Depends(_coordinators),
+    names: WorkspaceNames = Depends(get_workspace_names),
 ) -> CoordinatorRequestResponse:
     """Runs its steps, each as the caller's own."""
     await _require_feature(user, workspace_id)
@@ -530,7 +576,7 @@ async def approve_coordinator_request(
         f"Approved request {settled.id}: {settled.says}",
         settled.coordinator,
     )
-    return CoordinatorRequestResponse.model_validate(settled)
+    return await _one_named(names, CoordinatorRequestResponse.model_validate(settled))
 
 
 @router.post(
@@ -544,6 +590,7 @@ async def decline_coordinator_request(
     workspace_id: str = OfWorkspace,
     user: User = Depends(get_current_user_required),
     service: CoordinatorWork = Depends(_coordinators),
+    names: WorkspaceNames = Depends(get_workspace_names),
 ) -> CoordinatorRequestResponse:
     await _require_feature(user, workspace_id)
     settled = await _call(
@@ -556,7 +603,7 @@ async def decline_coordinator_request(
         f"Declined request {settled.id}: {settled.says}",
         settled.coordinator,
     )
-    return CoordinatorRequestResponse.model_validate(settled)
+    return await _one_named(names, CoordinatorRequestResponse.model_validate(settled))
 
 
 # -- one coordinator ---------------------------------------------------------------------
@@ -572,9 +619,10 @@ async def get_coordinator(
     workspace_id: str | None = Query(default=None, min_length=1, max_length=SHORT),
     user: User = Depends(get_current_user_required),
     service: CoordinatorWork = Depends(_coordinators),
+    names: WorkspaceNames = Depends(get_workspace_names),
 ) -> CoordinatorResponse:
     found, _ = await _coordinator(service, user, key, workspace_id)
-    return CoordinatorResponse.model_validate(found)
+    return await _one_named(names, CoordinatorResponse.model_validate(found))
 
 
 @router.put(
@@ -588,6 +636,7 @@ async def configure_coordinator(
     workspace_id: str | None = Query(default=None, min_length=1, max_length=SHORT),
     user: User = Depends(get_current_user_required),
     service: CoordinatorWork = Depends(_coordinators),
+    names: WorkspaceNames = Depends(get_workspace_names),
 ) -> CoordinatorResponse:
     """Switch the caller's coordinator on (their consent that it acts for them) or off,
     and set its recipe (left out: the default of its kind)."""
@@ -597,8 +646,9 @@ async def configure_coordinator(
         summary = "Switched on" if done.enabled else "Switched off"
     else:
         summary = "Recipe set"
-    await _coordinator_changed(workspace, _me(user), done.key, summary, done.label)
-    return CoordinatorResponse.model_validate(done)
+    response = await _one_named(names, CoordinatorResponse.model_validate(done))
+    await _coordinator_changed(workspace, _me(user), done.key, summary, response.label)
+    return response
 
 
 @router.get(
@@ -677,11 +727,13 @@ async def wake_coordinator(
     workspace_id: str | None = Query(default=None, min_length=1, max_length=SHORT),
     user: User = Depends(get_current_user_required),
     service: CoordinatorWork = Depends(_coordinators),
+    names: WorkspaceNames = Depends(get_workspace_names),
 ) -> CoordinatorResponse:
     _, workspace = await _coordinator(service, user, key, workspace_id)
     woken = await _call(service.wake_coordinator, key)
-    await _coordinator_changed(workspace, _me(user), woken.key, "Woken", woken.label)
-    return CoordinatorResponse.model_validate(woken)
+    response = await _one_named(names, CoordinatorResponse.model_validate(woken))
+    await _coordinator_changed(workspace, _me(user), woken.key, "Woken", response.label)
+    return response
 
 
 @router.get(
@@ -846,12 +898,17 @@ async def list_master_requests(
     workspace_id: str = OfWorkspace,
     user: User = Depends(get_current_user_required),
     service: CoordinatorWork = Depends(_coordinators),
+    names: WorkspaceNames = Depends(get_workspace_names),
+    people: PeopleNames = Depends(get_people_names),
 ) -> MasterRequestList:
     """The caller's Masters' latest write requests, and the pending ones that name the
     caller as a request approver."""
     await _require_feature(user, workspace_id)
     found = await _call(service.list_master_requests, workspace_id)
-    return MasterRequestList(items=[MasterRequestResponse.model_validate(r) for r in found])
+    items = [MasterRequestResponse.model_validate(r) for r in found]
+    who = await people(user, workspace_id, (item.person for item in items))
+    items = [item.model_copy(update={"person_name": who.get(item.person)}) for item in items]
+    return MasterRequestList(items=await _named(names, items))
 
 
 async def _answer(

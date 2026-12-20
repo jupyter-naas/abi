@@ -64,6 +64,7 @@ const REFUSED_WHEN_ARCHIVED: ReadonlySet<string> = new Set<WorkAction>([
   'AddFile',
   'LinkTasks',
   'StartRun',
+  'LandTask',
 ]);
 
 /** The caller's actions that apply to `task` as it is now: an archived task takes few writes. */

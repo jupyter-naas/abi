@@ -43,6 +43,20 @@ BRANCH = "work/12-fix-login"
 SPEC = LandSpec(12, 1, BRANCH, "main")
 
 
+async def test_a_spec_pinned_to_the_head_that_was_reviewed_lands_and_pushes_nothing():
+    """This git lander can't hold a landing to a head: a composition that binds it never merges an unpinned head."""
+    git = InMemoryLanding()
+
+    with pytest.raises(LandingFailed, match="head that was reviewed"):
+        await Lander(git).land(dataclasses.replace(SPEC, pin="1" * 40))
+    with pytest.raises(LandingFailed, match="head that was reviewed"):
+        await Lander(git).push(
+            PushSpec(12, 1, BRANCH, "main", head="feat/new", pin="1" * 40)
+        )
+
+    assert git.calls == []
+
+
 async def test_a_branch_is_rebased_fast_forwarded_pushed_then_cleaned_up():
     git = InMemoryLanding()
 

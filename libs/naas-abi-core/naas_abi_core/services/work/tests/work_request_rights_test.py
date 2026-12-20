@@ -110,6 +110,7 @@ def test_a_member_s_move_over_the_gate_goes_to_the_admins_and_runs_as_the_approv
     request = _ask(world, "mia", session, task, ["move:done"])
 
     mine = _listed(world, "mia", request)
+    # No `source_control` here: the move lands nothing, so it needs no right to land, as her own move would not.
     assert (mine.needs, mine.yours, mine.may_approve) == (
         ("approve:done",),
         True,
@@ -134,7 +135,7 @@ def test_a_member_s_move_over_the_gate_goes_to_the_admins_and_runs_as_the_approv
         _closed(world, who, keyed)
 
 
-@pytest.mark.parametrize("steps", [["move:security"], ["landing:off"], ["lift-hold"]])
+@pytest.mark.parametrize("steps", [["move:security"], ["lift-hold"]])
 def test_a_member_s_step_that_approves_nothing_is_hers_alone(world, steps):
     project = _project(world)
     task = _task_in_qa(world, "mia", project)
@@ -147,6 +148,46 @@ def test_a_member_s_step_that_approves_nothing_is_hers_alone(world, steps):
     with world.as_("mia"):
         settled = world.work.approve_coordinator_request(WS, request)
     assert settled.state == "approved", settled.outcome
+
+
+def _no_gate_at_done(world: World) -> None:
+    """The Standard workflow with no gate at Done: the agents move a task from QA to Done, no one approves it."""
+    with as_service_account("engine"):
+        standard = next(w for w in world.work.list_workflows(WS) if w.default)
+        edges = [
+            {**edge, "by": "agents"}
+            if (edge["from"], edge["to"]) == ("qa", "done")
+            else edge
+            for edge in standard.definition["edges"]
+        ]
+        world.work.update_workflow(
+            WS, standard.id, {**standard.definition, "edges": edges}, standard.version
+        )
+
+
+def test_a_member_s_landing_switch_goes_to_the_admins(world):
+    """Landing off decides whether a task lands, and keeps a failed landing's work: it needs the right to land, as a
+    landing does. On a workflow with no gate at Done, Mia's request to switch landing off and move her task into Done
+    goes to the admins: she may not settle it alone, and the task stays in QA until Ada approves it."""
+    _admins(world)
+    _no_gate_at_done(world)
+    project = _project(world)
+    task = _task_in_qa(world, "mia", project)
+    session = _coordinator(world, "mia", project)
+
+    request = _ask(world, "mia", session, task, ["landing:off", "move:done"])
+
+    mine = _listed(world, "mia", request)
+    assert (mine.needs, mine.may_approve) == (("landing:off",), False)
+    assert _listed(world, "ada", request).may_approve
+    with world.as_("mia"), pytest.raises(PermissionDeniedError, match="needs a right"):
+        world.work.approve_coordinator_request(WS, request)
+    assert _stage(world, task) == "qa"
+
+    with world.as_("ada"):
+        settled = world.work.approve_coordinator_request(WS, request)
+    assert settled.state == "approved", settled.outcome
+    assert _stage(world, task) == "done"
 
 
 def test_an_admin_s_move_over_the_gate_is_hers_alone(world):

@@ -36,13 +36,19 @@ from fastapi.testclient import TestClient
 from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import User, get_current_user_required
 from naas_abi.apps.nexus.apps.api.app.core.config import FeatureFlagsConfig
 from naas_abi.apps.nexus.apps.api.app.core.feature_flags import KNOWN_FEATURE_KEYS
-from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.testing import AsHeaderUser
+from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.testing import (
+    AsHeaderUser,
+    FixedWorkspaceNames,
+)
 from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
 from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary import (
     work__primary_adapter__coordinators as coordinator_routes,
 )
 from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary import (
     work__primary_adapter__FastAPI as routes,
+)
+from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary import (
+    work__primary_adapter__review as review_routes,
 )
 from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary import (
     work__primary_adapter__schedules as schedule_routes,
@@ -195,25 +201,68 @@ def document_root(tmp_path: Path, kind: str = "sqlite") -> Iterator[DocumentServ
 
 @contextmanager
 def served_work(
-    nexus: NexusIam, root: DocumentService, tmp_path: Path, *, organisations: bool = False
+    nexus: NexusIam,
+    root: DocumentService,
+    tmp_path: Path,
+    source_control: Any = None,
+    *,
+    sessions: Any = None,
+    organisations: bool = False,
 ) -> Iterator[WorkService]:
     """The core service, serving (it holds the work lease), wired with the test's IAM.
-    ``organisations``: with each organisation's coordinators and Masters (no agent
-    session service: each start is refused, saying why)."""
+    ``source_control``: a ``source_control`` service (in-memory forges) its tasks land
+    on, with short waits, and where their changes and the heads of their review rounds
+    are read; None: no task lands. ``sessions``: the agent sessions of its runs (None:
+    each start is refused). ``organisations``: with each organisation's coordinators and
+    Masters (no agent session service: each start is refused, saying why)."""
     store = WorkStore(root.for_namespace(NAMESPACE), OutboxChangeEvents())
     objects = ObjectStorageService(ObjectStorageSecondaryAdapterFS(str(tmp_path / "objects")))
+    landing = None
+    heads = None
+    if source_control is not None:
+        from naas_abi_core.services.work.host.composition import LandingBinding
+        from naas_abi_core.services.work.runs.adapters.secondary.call_acting import CallActing
+        from naas_abi_core.services.work.runs.adapters.secondary.in_memory_secret_scan import (
+            InMemorySecretScan,
+        )
+        from naas_abi_core.services.work.runs.adapters.secondary.source_control_heads import (  # noqa: E501
+            SourceControlBranchHeads,
+        )
+
+        source_control.set_services(IEngine.Services(iam=nexus.iam))
+        landing = LandingBinding(
+            source_control,
+            scan=lambda workspace, runs: InMemorySecretScan({}),
+            acting=CallActing(),
+            refresh_every=0.05,
+            check_every=0.01,
+            head_every=0.001,
+            head_tries=3,
+            checks_grace=0.003,
+            stop_wait=1.0,
+            poll=0.001,
+        )
+        heads = SourceControlBranchHeads(source_control)
     holder: list[WorkService] = []
-    # No test here waits for the lease to expire: a lease long enough that a slow renewal on a busy runner never
-    # fences the host during a test.
     of: dict[str, Any] = (
         {"organisation_of": lambda workspace: holder[0].organisation_of(workspace)}
         if organisations
         else {}
     )
-    host = WorkHost(store, objects, lease_seconds=TEST_LEASE_SECONDS, **of)
+    # No test here waits for the lease to expire: a lease long enough that a slow renewal on a busy runner never
+    # fences the host during a test.
+    host = WorkHost(
+        store,
+        objects,
+        sessions=sessions,
+        lease_seconds=TEST_LEASE_SECONDS,
+        landing=landing,
+        heads=heads,
+        **of,
+    )
     service = WorkService(host, InMemoryHistory())
     holder.append(service)
-    service.set_services(IEngine.Services(iam=nexus.iam))
+    service.set_services(IEngine.Services(iam=nexus.iam, source_control=source_control))
     if organisations:
         host.bind_organisations(service.organisation_binding())
     host.start()
@@ -261,15 +310,21 @@ def directory() -> Directory:
 
 
 def build_app(
-    nexus: NexusIam, service: Any, hub: Any = None, users: Directory | None = None
+    nexus: NexusIam,
+    service: Any,
+    hub: Any = None,
+    users: Directory | None = None,
+    workspace_names: dict[str, str] | None = None,
 ) -> FastAPI:
     """The work routes for ``service``; ``hub``: the process's ``ChangeHub``; ``users``:
-    Nexus's users (``directory()`` when not given)."""
+    Nexus's users (``directory()`` when not given); ``workspace_names``: Nexus's names of
+    workspaces, by id (none when not given: a label keeps the id)."""
     app = FastAPI()
     if hub is not None:
         app.state.work_changes = hub
     app.include_router(routes.router, prefix=PREFIX)
     app.include_router(schedule_routes.router, prefix=PREFIX)
+    app.include_router(review_routes.router, prefix=PREFIX)
     app.include_router(coordinator_routes.router, prefix=PREFIX)
     app.add_middleware(AsHeaderUser, nexus=nexus)
 
@@ -283,6 +338,8 @@ def build_app(
     # The names read only IAM's roles of the workspace's service: it reads no store.
     workspaces = WorkspaceService(adapter=None)  # type: ignore[arg-type]
     app.dependency_overrides[get_people_names] = lambda: PeopleNames(people, workspaces)
+    named = FixedWorkspaceNames(dict(workspace_names or {}))
+    app.dependency_overrides[coordinator_routes.get_workspace_names] = lambda: named
     return app
 
 

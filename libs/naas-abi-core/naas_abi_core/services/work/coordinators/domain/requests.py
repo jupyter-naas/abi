@@ -85,6 +85,7 @@ from naas_abi_core.services.work.coordinators.domain.request_models import (
     RequestRefused,
     RequestState,
     RequestTask,
+    RightsUnread,
     Step,
     StepKind,
     parse_step,
@@ -167,11 +168,15 @@ class Requests:
         every: float = TICK_SECONDS,
         masters: CoordinatorMasters | None = None,
         approvers: RequestApprovers | None = None,
+        rights: Callable[[CoordinatorKey], Awaitable[str | None]] | None = None,
     ) -> None:
         """`masters`: the coordinators' Masters, which an approved Master's request starts. Without them, no
         coordinator asks for one. `approvers`: the rights each step needs; without them, its person alone settles a
-        request, and may do each step."""
+        request, and may do each step. `rights(key)`: why its coordinator may no longer act for its person (its person
+        left, lost the right, or their account can't act), None while it may: checked again at each approval, so a
+        request of a person who lost their role is never run (None: never asked)."""
         self._masters = masters
+        self._rights = rights
         self._approvers = approvers
         self._store = store
         self._coordinators = coordinators
@@ -465,6 +470,12 @@ class Requests:
         async with self._lock_of(await self.get(request_id)):
             request = await self._open(request_id)
             await self._may(request, by, approve=True)
+            gone = await self._not_acting(request.key)
+            if gone is not None:
+                # Its person may no longer have it act for them: nothing runs, whoever approves.
+                settled = await self._settle(request, RequestState.STALE, gone, 0, by)
+                await self._ended(settled)
+                return settled
             if request.for_master:
                 # Logged and its wake queued under its coordinator's lock, which its Master's life waits on
                 # (`master_lock`): a start that fails, or runs, at once is told after "approved", never before.
@@ -541,13 +552,55 @@ class Requests:
         )
 
     async def _coordinator_off(self, key: CoordinatorKey) -> str | None:
-        """Why a Master's request can't be approved any more: its coordinator switched off, or gone. None
+        """Why a Master's request can't be approved any more: its coordinator switched off, halted, or gone. None
         otherwise."""
+        if (halted := self._coordinators.halted(key)) is not None:
+            return _halted(halted)
         try:
             state = await self._coordinators.state(key)
         except CoordinatorNotFound:
             return "its coordinator is gone"
         return None if state.enabled else "its coordinator was switched off"
+
+    async def _not_acting(self, key: CoordinatorKey) -> str | None:
+        """Why no request of this coordinator may run any more: it is halted (`Coordinators.halt`), or its person may
+        no longer have it act for them (`rights`, asked now). None while it may. Raises RightsUnread when the right
+        can't be read: nothing is decided then."""
+        if (halted := self._coordinators.halted(key)) is not None:
+            return _halted(halted)
+        if self._rights is None:
+            return None
+        try:
+            why = await self._rights(key)
+        except Exception as fault:
+            # A read error decides nothing: the request stays open, and the next approval asks again.
+            log.exception("the right of %s was not read at an approval", key)
+            raise RightsUnread(
+                "The right of its coordinator's person could not be read now, so nothing changed and the request is "
+                "still open: approve it again later."
+            ) from fault
+        return None if why is None else _halted(why)
+
+    async def stale_of(self, key: CoordinatorKey, why: str) -> int:
+        """Each open request of a coordinator that may no longer act for its person goes stale, with `why`: nothing of
+        it runs, and its "Needs you" item closes. The number settled here."""
+        count = 0
+        for request in await self._store.open(key):
+            try:
+                async with self._lock_of(request):
+                    current = await self._store.get(request.id)
+                    if current is None or current.state is not RequestState.OPEN:
+                        continue
+                    settled = await self._settle(
+                        current, RequestState.STALE, _halted(why), 0
+                    )
+                await self._ended(settled)
+                count += 1
+            except Exception:
+                log.exception(
+                    "request %s did not go stale with its coordinator", request.id
+                )
+        return count
 
     def master_lock(self, key: CoordinatorKey):
         """The lock of a coordinator's Master requests: its Master's life is told under it too (`Masters.told`),
@@ -854,6 +907,12 @@ class Requests:
         main chat logging the outcome too, so it sits where that session acts on it. A coordinator switched off isn't
         woken, nor are its threads, which is logged: waking it would only show it refused as off."""
         try:
+            if self._coordinators.halted(request.key) is not None:
+                log.info(
+                    "request %s: its coordinator is halted, so it isn't woken",
+                    request.id,
+                )
+                return
             if not (await self._coordinators.state(request.key)).enabled:
                 log.info(
                     "request %s: its coordinator is switched off, so it isn't woken",
@@ -962,13 +1021,20 @@ class Requests:
     # Settling, by the work service
 
     async def tick(self) -> None:
-        """An open request whose task was archived or deleted goes stale, and a Master's request whose coordinator
-        was switched off. Then the sweep runs what settled requests still owe."""
+        """An open request whose task was archived or deleted goes stale, each request of a halted coordinator, and a
+        Master's request whose coordinator was switched off. Then the sweep runs what settled requests still owe."""
         try:
             await self.sweep()
         except Exception:
             log.exception("sweeping the requests' follow-ups failed")
+        halted: set[CoordinatorKey] = set()
         for request in await self._store.open():
+            why = self._coordinators.halted(request.key)
+            if why is not None:
+                if request.key not in halted:
+                    halted.add(request.key)
+                    await self.stale_of(request.key, why)
+                continue
             if request.for_master:
                 await self._tick_master(request)
                 continue
@@ -1211,3 +1277,10 @@ def _talking(request: CoordinatorRequest) -> str:
         f"makes waits for your person's approval too. It ends with its outcome, which reaches you, after "
         f"{MASTER_IDLE_MINUTES} minutes idle, or when your person stops it: you're told which."
     )
+
+
+def _halted(why: str) -> str:
+    """The outcome of a request whose coordinator may no longer act for its person (`why`: a halt's reason, "It
+    stopped: ...", or the reason the check gives)."""
+    why = why.removeprefix("It stopped: ").rstrip(".")
+    return f"its coordinator stopped acting for its person: {why}"

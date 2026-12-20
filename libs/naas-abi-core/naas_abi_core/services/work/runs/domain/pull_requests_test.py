@@ -25,6 +25,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     CheckState,
     ForgeInfo,
     GitRefused,
+    HeadNotReviewed,
     LandingFailed,
     LandingStatus,
     ProjectInfo,
@@ -140,14 +141,26 @@ class Lander:
         self.result = result
         self.fail = fail
         self.pushes: list[PushSpec] = []
-        self.commit = COMMIT
+        self.commit = COMMIT  # the head of the task's branch
+        self.put: str | None = (
+            None  # a new branch's head once the branch is put onto it; None: made at the branch
+        )
 
     async def push(self, spec):
         self.pushes.append(spec)
         if self.fail is not None:
             raise self.fail
-        return self.result or PushResult(
-            "origin", spec.head or spec.branch, spec.base, self.commit
+        if self.result is not None:
+            return self.result
+        if spec.pin is not None and self.commit != spec.pin:
+            raise HeadNotReviewed(None, spec.pin, self.commit)
+        commit = (self.put or self.commit) if spec.head else self.commit
+        return PushResult(
+            "origin",
+            spec.head or spec.branch,
+            spec.base,
+            commit,
+            branch_commit=self.commit,
         )
 
 
@@ -279,11 +292,15 @@ async def test_a_value_of_a_secret_stops_the_pull_request_and_sends_the_task_bac
     assert w.tasks.sent_back == ["in_progress"]
     [note] = w.tasks.notes
     assert (
-        "commit c0ffee000001 holds the value of STRIPE_KEY in `app.py`, so nothing was pushed"
-        in note
+        "commit c0ffee000001 holds the value of STRIPE_KEY in `app.py`. The value is on the forge already, in "
+        "branch work/12-fix-login: the agent pushed it before the scan" in note
     )
+    assert "pull request #" not in note  # none was open
+    assert "Rotate STRIPE_KEY first: give it a new value where it is issued" in note
     assert (
-        "git reset --soft $(git merge-base main HEAD)" in note
+        "`git fetch`, then `git reset --soft $(git merge-base origin/main HEAD)`"
+        in note
+        and "push the branch (`git push --force-with-lease`)" in note
         and "`task.move review`" in note
     )
     assert "fake-stripe-value" not in note
@@ -311,8 +328,12 @@ async def test_a_secret_found_after_a_send_back_keeps_the_pull_request_and_the_n
     w.lander.commit = "feedfacecafe0123456789abcdef0123456789ab"
     w.world.push(BRANCH, w.lander.commit)
     w.tasks.change(stage="qa")
+    w.service.task_moved(
+        12, "qa", "in_progress"
+    )  # back in QA: the new head is the one reviewed now
+    await w.service.settled()
 
-    again = await w.service.open(12)
+    again = await w.pulls.get(12)
 
     assert [spec.lease for spec in w.lander.pushes] == [None, COMMIT, COMMIT]
     assert (again.number, again.reason, again.pushed) == (1, None, w.lander.commit)
@@ -429,6 +450,69 @@ async def test_a_new_branch_task_pushes_its_work_as_the_new_branch_and_opens_it_
         PushSpec(12, 10, BRANCH, "develop", "125-fix-login", repository="acme/web")
     ]
     assert (record.head, record.base, record.pushed_head) == ("125-fix-login", "develop", "125-fix-login")  # fmt: skip
+
+
+NEW = "125-fix-login"
+REBASED = "feedfacecafe0123456789abcdef0123456789ab"
+MERGE = "7" * 40  # the new branch once the task's branch merged into it
+
+
+async def new_branch_in_qa():
+    """A task that lands on a new branch, made from develop: it entered QA with its branch at COMMIT, and the new
+    branch took it as a merge commit."""
+    lander = Lander()
+    lander.put = MERGE
+    w = await setup(
+        dataclasses.replace(BUILD, base=NEW), lander=lander, target=NEW, new_branch=True, new_from="develop",
+        made_from="develop",
+    )  # fmt: skip
+    w.world.push(NEW, MERGE)
+    record = await entered_qa(w)
+    assert lander.pushes[-1].pin is None  # an entry starts a review: nothing pins it
+    assert (record.number, record.pushed, record.reviewed, record.reviewed_from) == (1, MERGE, MERGE, COMMIT)  # fmt: skip
+    return w
+
+
+def updates(w) -> int:
+    return sum(1 for call in w.world.calls if call[0] == "open_or_update")
+
+
+async def test_a_re_open_of_a_new_branch_task_puts_nothing_of_a_branch_that_moved_after_the_review():
+    w = await new_branch_in_qa()
+    before = updates(w)
+    w.lander.commit = REBASED  # pushed after the review
+
+    record = await w.service.open(12)
+
+    assert w.lander.pushes[-1].pin == COMMIT
+    assert record.failed and record.reason == (
+        "The task's branch moved after the review at 1a2b3c4d: it is feedface now, so nothing was opened or "
+        "updated: a re-open keeps the head that was reviewed. Send the task back (or move it out of QA), then move "
+        "it to QA again for a review of the new head."
+    )
+    assert (record.pushed, record.reviewed, record.reviewed_from) == (MERGE, MERGE, COMMIT)  # fmt: skip
+    assert updates(w) == before
+
+    # A retry keeps it too.
+    await w.service.retry(12)
+    await w.service.settled()
+    retried = await w.pulls.get(12)
+    assert retried.failed and retried.reviewed_from == COMMIT and updates(w) == before
+
+    # Entering QA again reviews the new head.
+    w.lander.put = "6" * 40
+    entered = await entered_qa(w, previous="in_progress")
+    assert w.lander.pushes[-1].pin is None
+    assert (entered.failed, entered.reviewed, entered.reviewed_from) == (False, "6" * 40, REBASED)  # fmt: skip
+
+
+async def test_a_re_open_of_a_new_branch_task_at_the_head_reviewed_updates_its_pull_request():
+    w = await new_branch_in_qa()
+
+    record = await w.service.open(12)
+
+    assert w.lander.pushes[-1].pin == COMMIT
+    assert (record.failed, record.reviewed, record.reviewed_from) == (False, MERGE, COMMIT)  # fmt: skip
 
 
 async def test_a_parent_pushes_its_family_branch():

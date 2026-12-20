@@ -45,6 +45,11 @@ class RequestNotFound(MasterError, LookupError):
     pass
 
 
+class RightsUnread(MasterError):
+    """Whether the Master still acts for its person could not be read at an approval: nothing changed, the request is
+    still pending; approve it again later."""
+
+
 class GitUnavailable(MasterError):
     """The sandbox can't run git for the Master now."""
 
@@ -272,6 +277,10 @@ class SeenAgent:
 
     state: AgentState = AgentState.STARTING
     since: float = 0.0
+    # A failed session (its agent never started): why, as the service said it; None when it said nothing.
+    error: str | None = None
+    # That failure is one a retry cannot clear (no login of its person can run it, …): only a change does.
+    lasting: bool = False
 
     @property
     def ready(self) -> bool:
@@ -281,6 +290,21 @@ class SeenAgent:
     @property
     def ended(self) -> bool:
         return self.state in (AgentState.CLOSED, AgentState.FAILED)
+
+    @property
+    def failed(self) -> bool:
+        """Its agent never started: it never runs again, and a new start is a fresh one."""
+        return self.state is AgentState.FAILED
+
+    @property
+    def up(self) -> bool:
+        """Its agent really started (ready, at work, waiting or idle): not one still starting, nor one that failed."""
+        return self.state in (
+            AgentState.READY,
+            AgentState.RUNNING,
+            AgentState.WAITING,
+            AgentState.IDLE,
+        )
 
 
 @dataclass(frozen=True)

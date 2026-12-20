@@ -4,7 +4,8 @@
  * (`DELETE`). Kept apart from `general-model.ts`, which the middleware reads.
  */
 
-import { PRESET_COLORS } from '@/stores/workspace';
+import { ACCENT_PRESET_COLORS, PRESET_COLORS } from '@/stores/workspace';
+import { readableAccentChoices } from '@/lib/accent-contrast';
 import type { ColorChoice } from '@/components/settings/color-choices';
 import type { SiteIdentity } from './general-model';
 
@@ -46,6 +47,20 @@ export function platformColorChoices(site: SiteIdentity): ColorChoice[] {
     ...own,
     ...PRESET_COLORS.filter((p) => !own.some((o) => o.value.toLowerCase() === p.value.toLowerCase())),
   ];
+}
+
+/**
+ * The accents offered: the configuration's colors that read on white, then the accent
+ * presets (the API refuses a new accent that does not read on white).
+ */
+export function platformAccentChoices(site: SiteIdentity): ColorChoice[] {
+  const configured = configuredColors(site);
+  const all = [
+    { name: 'Configured accent', value: configured.accent_color },
+    { name: 'Configured primary', value: configured.primary_color },
+    ...ACCENT_PRESET_COLORS,
+  ].filter((c, i, list) => c.value && list.findIndex((o) => o.value.toLowerCase() === c.value.toLowerCase()) === i);
+  return readableAccentChoices(all);
 }
 
 /** How the page saves: both colors (`PUT`), or back to the configuration's (`DELETE`). */

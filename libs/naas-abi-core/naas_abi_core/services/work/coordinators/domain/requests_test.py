@@ -46,6 +46,7 @@ from naas_abi_core.services.work.coordinators.domain.request_models import (
     RequestNotFound,
     RequestRefused,
     RequestState,
+    RightsUnread,
     Step,
     StepKind,
 )
@@ -1142,8 +1143,9 @@ async def test_a_move_over_a_gate_needs_the_right_to_approve_the_stage(shared):
     asked = await shared.ask(gated, ["move:done"])
 
     who = await shared.requests.approvers(asked)
+    # Done lands the task, with landing on: as her own move there would, it needs the right to land too.
     assert (who.needs, who.others) == (
-        ("approve:done",),
+        ("approve:done", "land"),
         frozenset({"user:5", "user:6"}),
     )
     with pytest.raises(RequestRefused, match="needs a right ann doesn't hold"):
@@ -1159,7 +1161,7 @@ async def test_a_move_over_a_gate_needs_the_right_to_approve_the_stage(shared):
         3, "in_progress", owner_id="ann", gates=frozenset({("review", "done")})
     )
     asked = await shared.ask(two, ["move:review", "move:done"])
-    assert (await shared.requests.approvers(asked)).needs == ("approve:done",)
+    assert (await shared.requests.approvers(asked)).needs == ("approve:done", "land")
     plain = await shared.ask(
         shared.tasks.add(3, "in_progress", owner_id="ann"), ["move:review"]
     )
@@ -1198,7 +1200,7 @@ async def test_a_step_is_checked_on_its_own_task_as_the_approver_s_own_action_is
     # The person's own right, denied on the task: the request needs an approver.
     shared.approvers.denied.add(("ann", shared.review, "move:done"))
     other = await shared.ask(shared.review, ["move:done"])
-    assert (await shared.requests.approvers(other)).needs == ("move:done",)
+    assert (await shared.requests.approvers(other)).needs == ("move:done", "land")
 
 
 async def test_who_settles_a_request_is_named_and_each_step_is_theirs():
@@ -1312,3 +1314,58 @@ async def test_the_sweep_runs_what_a_stop_after_the_settle_left_once_its_lease_p
         f"Ada approved your request {request.id} on #{desk.done} ({request.says}). Turned landing off."
     ]
     assert await desk.store.owed() == []
+
+
+async def test_a_halted_coordinator_s_open_requests_go_stale_and_its_wake_waits(desk):
+    """Its person may no longer have it act for them: the next tick settles each of its open requests stale, with the
+    reason; nothing of them runs, and a halted coordinator is not woken by their outcome."""
+    asked = await desk.ask()
+    assert await desk.coordinators.halt(WEB, "It stopped: its person left.")
+    await desk.requests.tick()
+
+    stale = await desk.requests.get(asked.id)
+    assert stale.state is RequestState.STALE
+    assert (
+        stale.outcome
+        == "its coordinator stopped acting for its person: its person left"
+    )
+    assert await desk.requests.open(WEB) == []
+    assert desk.tasks.done == [] and desk.tasks.landed == []
+
+
+async def test_a_right_not_read_at_an_approval_decides_nothing(desk):
+    """A read error of the person's right refuses this approval only: the request stays open, nothing runs, and the
+    next approval, with the right read, runs it."""
+    asked = await desk.ask()
+    reads: list[str] = []
+
+    async def rights(key) -> str | None:
+        reads.append(str(key))
+        if len(reads) == 1:
+            raise RuntimeError("IAM did not answer")
+        return None  # she still may
+
+    desk.requests._rights = rights
+    with pytest.raises(RightsUnread, match="still open"):
+        await desk.requests.approve(asked.id, by=ANN)
+    assert (await desk.requests.get(asked.id)).state is RequestState.OPEN
+    assert desk.tasks.done == []
+
+    approved = await desk.requests.approve(asked.id, by=ANN)
+    assert approved.state is RequestState.APPROVED
+    assert len(reads) == 2
+
+
+async def test_an_approval_asks_the_right_of_the_coordinator_s_person_again(desk):
+    """Between the role change and the next check of the rights, an approval finds the person may no longer have
+    their coordinator act for them: the request goes stale, and its steps never run."""
+    asked = await desk.ask()
+
+    async def rights(key):
+        return "its person has no role in its workspace or organisation any more"
+
+    desk.requests._rights = rights
+    settled = await desk.requests.approve(asked.id, by=ANN)
+    assert settled.state is RequestState.STALE
+    assert "no role in its workspace" in settled.outcome
+    assert desk.tasks.done == [] and desk.tasks.landed == []

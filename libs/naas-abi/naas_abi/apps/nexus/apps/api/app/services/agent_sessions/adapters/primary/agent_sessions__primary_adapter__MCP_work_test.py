@@ -52,7 +52,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
 from naas_abi.apps.nexus.apps.api.app.services.identity_events.middleware import (
     RequestIdentityMiddleware,
 )
-from naas_abi.apps.nexus.apps.api.app.services.work.testing import work_iam
+from naas_abi.apps.nexus.apps.api.app.services.work.testing import PEOPLE, work_iam
 from naas_abi_core.engine.call_context import (
     CallContext,
     as_service_account,
@@ -94,7 +94,15 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
 from naas_abi_core.services.agent_session.AgentSessionRunner import RunnerSettings
 from naas_abi_core.services.agent_session.AgentSessionService import AgentSessionService
 from naas_abi_core.services.agent_session.McpKeyPorts import ASK, COORDINATOR, MASTER
+from naas_abi_core.services.agent_session.ProfilePorts import SecretSlot
 from naas_abi_core.services.agent_session.ProfileService import ProfileCatalog
+from naas_abi_core.services.agent_session.tests.own_logins import (
+    KEY_ENV,
+    LOGIN,
+    ORG_KEY,
+    add_login,
+    login_services,
+)
 from naas_abi_core.services.document.DocumentService import DocumentService
 from naas_abi_core.services.notification.adapters.secondary.NotificationMemoryStore import (  # noqa: E501
     NotificationMemoryStore,
@@ -155,15 +163,21 @@ def _profiles() -> ProfileCatalog:
     """``run`` on the fake agent, which acts only on ``permission`` (its brief also
     says "ask": one request per turn); ``coordinator`` and ``master`` on the same
     agent, which acts only on ``meta`` (it echoes the briefs and the wakes, so a
-    test's calls are the only ones) and gives ABI's tools no permission request."""
+    test's calls are the only ones) and gives ABI's tools no permission request. A
+    coordinator and a Master run on their person's own login, so the work agent's
+    program takes one."""
     program = replace(FAKE_PROGRAM, tools_meta=ALLOW_ABI)
     work_agent = replace(
-        program, id="fake-work", name="Fake work agent", env={"FAKE_ACP_WORDS": "meta"}
+        program,
+        id="fake-work",
+        name="Fake work agent",
+        env={"FAKE_ACP_WORDS": "meta"},
+        secrets=(SecretSlot(name="model_key", env=KEY_ENV, provider="fake-key", logins=(LOGIN,)),),
     )
     run_agent = replace(
         program, id="fake-run", name="Fake run agent", env={"FAKE_ACP_WORDS": "permission"}
     )
-    on_work_agent = replace(FAKE_SPEC, program="fake-work")
+    on_work_agent = replace(FAKE_SPEC, program="fake-work", secrets={"model_key": ORG_KEY})
     return ProfileCatalog(
         programs=[program, work_agent, run_agent],
         builtins=[
@@ -329,7 +343,9 @@ def world(request: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iter
     with work_iam() as nexus, document_root(tmp_path, kind) as root:
         previous = credentials.configure_iam(lambda: nexus.iam)
         bus = LocalBus()
-        delivery = CredentialDeliveryInMemoryAdapter()
+        clock = FakeClock(datetime.now(UTC))
+        logins = login_services(clock.now)
+        delivery = logins.pop("credentials")
         notifications = NotificationService(NotificationMemoryStore(), gate=OpenGate())
         profiles = _profiles()
         agent = AgentSessionService(
@@ -345,11 +361,15 @@ def world(request: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iter
             offers=OfferCheckStaticAdapter(),
             credentials=delivery,
             mcp_keys=McpSessionKeyIAMAdapter(nexus.iam),
-            clock=FakeClock(datetime.now(UTC)),
+            clock=clock,
+            **logins,
         )
         agent.set_services(
             IEngine.Services(iam=nexus.iam, document=root, notification=notifications)
         )
+        for name in PEOPLE:  # each person's own login, for their coordinators and Master
+            with _as_person(nexus, name):
+                add_login(agent)
         work, history = _served_work(nexus, root, tmp_path, agent, bus, notifications)
         served = Served(_app(agent, work))
         agent.mcp_url = agent.runner.mcp_url = served.url + MCP_PATH
@@ -407,6 +427,16 @@ def _served_work(
 # -- helpers ---------------------------------------------------------------------------
 
 
+def _as_person(nexus: NexusIam, name: str) -> Any:
+    """Nexus's api for name, as on a signed-in route."""
+    iam = nexus.iam
+    with as_service_account("api"):
+        person = iam.user_name(iam.get_principal(principal_of(nexus, name)))
+    return use_call_context(
+        CallContext(principal=service_account("api"), on_behalf_of=user(person))
+    )
+
+
 def _project(world: World, name: str = "web") -> Any:
     with world.as_("ada"):
         return world.work.create_project(WS, NewProject(name))
@@ -423,7 +453,7 @@ def _switch_on(world: World, key: CoordinatorKey, who: str) -> None:
     world.on_loop(switch, who)
 
 
-def _coordinator_session(world: World, key: CoordinatorKey) -> str:
+def _coordinator_session(world: World, key: CoordinatorKey, run: str | None = None) -> str:
     """The coordinator's live session. On a time-out, the failure says what was seen: the coordinator's state (live,
     starting, its session, the reason of a refused or failed start), whether it is halted, and its agent session's
     state, so that a failure in CI explains itself."""
@@ -441,7 +471,26 @@ def _coordinator_session(world: World, key: CoordinatorKey) -> str:
             what="the coordinator's live session",
         )
     except AssertionError as timed_out:
-        raise AssertionError(f"{timed_out}; seen: {_coordinator_seen(world, key)}") from None
+        seen = _coordinator_seen(world, key) + (_run_seen(world, run) if run else "")
+        raise AssertionError(f"{timed_out}; seen: {seen}") from None
+
+
+def _run_seen(world: World, run: str) -> str:
+    """Whether the host serves, and its lease's term. What it saw of a run's session: whether it follows it, its last
+    read state and whether it took its requests' waits, the session's state and taken requests, and the open waits."""
+    host = world.host
+    # A lease lost under load drops what the host followed, until it adopts again.
+    serving = f"; host: serving={host.serving} term={host._lease.term}"
+    try:
+        stored = world.agent.store.get_session(run)
+        waits = host._waits.open() if host._waits is not None else None
+        return (
+            f"{serving}; run: followed={run in host._following} seen={host._run_seen.get(run)!r} "
+            f"state={stored.state.value} taken={stored.taken_requests!r} "
+            f"open_waits={[(w.kind.value, w.task_id) for w in waits] if waits is not None else None}"
+        )
+    except Exception as failed:  # noqa: BLE001 - what was seen, whatever it is
+        return f"{serving}; run: unread ({failed!r})"
 
 
 def _coordinator_seen(world: World, key: CoordinatorKey) -> str:
@@ -585,7 +634,7 @@ def test_a_wait_its_coordinator_escalates_is_its_persons_one_item(world: World):
     # The build asks first: a time-out here is the run's, not the coordinator's.
     wait_for(lambda: world.events(run, EventKind.PERMISSION), what="the build's permission request")
     org = world.organisation()
-    session = _coordinator_session(world, key)
+    session = _coordinator_session(world, key, run)
     wait_for(
         lambda: (
             org.routing.held().get(key) == 1

@@ -545,10 +545,17 @@ class Threads:
     # Writing in one
 
     async def message(
-        self, key: CoordinatorKey, thread_id: int, author: str, text: object, by: str
+        self,
+        key: CoordinatorKey,
+        thread_id: int,
+        author: str,
+        text: object,
+        by: str,
+        in_person: bool = True,
     ) -> LogEntry:
         """A message in the thread from its coordinator's person (`by`, their principal id, always given; `author`, their
-        name), typed into its agent marked "From <author>:" (it starts, resuming its conversation, if need be). A
+        name), typed into its agent marked "From <author>:" (it starts, resuming its conversation, if need be). Written
+        `in_person` (not by an agent or a key acting for them), it starts its agent after a failed start too. A
         wrapped-up or closed thread opens again first, unless the cap is full or one of its tasks has another open thread
         now. Raises OutOfScope (another person), ThreadRefused, StartRefused (its coordinator off, its session refused:
         nothing is kept), CoordinatorNotFound or InvalidRequest."""
@@ -564,7 +571,11 @@ class Threads:
                 await self._reopen(before)
             try:
                 await self._coordinators.wake_thread(
-                    key, thread_id, from_sender(author, text), message=True
+                    key,
+                    thread_id,
+                    from_sender(author, text),
+                    message=True,
+                    again=in_person,
                 )
             except CoordinatorError:
                 if not before.is_open:

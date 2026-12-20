@@ -1333,7 +1333,7 @@ async def test_you_post_a_review_without_moving_the_task(board):
     board.on_note(lambda t, note: heard.append((t.id, note.author)))
     board.on_move(lambda moved, before: heard.append("moved"))
 
-    note, same = await board.review(task.id, "  Mostly fine.  ", [LINES, REMOVED])
+    note, same, _ = await board.review(task.id, "  Mostly fine.  ", [LINES, REMOVED])
 
     assert (note.author, note.kind, note.body, note.comments) == (
         "you",
@@ -1356,7 +1356,7 @@ async def test_you_send_a_task_back_to_its_build_column_with_your_review(board, 
     board.on_note(lambda t, note: heard.append(t.stage))
     clock[0] = T0 + timedelta(minutes=5)
 
-    note, back = await board.review(task.id, None, [LINES], send_back=True)
+    note, back, _ = await board.review(task.id, None, [LINES], send_back=True)
 
     assert (back.stage, back.stage_since, back.in_progress_since, back.send_backs) == (
         "in_progress",
@@ -1375,7 +1375,9 @@ async def test_you_send_a_task_back_to_its_build_column_with_your_review(board, 
 async def test_a_review_that_sends_back_needs_no_gate_findings_nor_counts(board, stage):
     task = await board.create(1, "t", stage=stage)
 
-    _, back = await board.review(task.id, "Please change the name.", [], send_back=True)
+    _, back, _ = await board.review(
+        task.id, "Please change the name.", [], send_back=True
+    )
 
     assert back.stage == "in_progress"
 

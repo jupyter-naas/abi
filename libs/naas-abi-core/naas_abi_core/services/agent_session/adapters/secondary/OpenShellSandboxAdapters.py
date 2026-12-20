@@ -74,8 +74,10 @@ from naas_abi_core.services.agent_session.sandbox_files import (
     under,
 )
 from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
+    WorkspaceNotFoundError,
     repository_folder,
 )
+from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 
 # Where a sandbox's files are, and where a repository is cloned
 # (``/sandbox/<name>``): coding_environment's OpenShell adapter.
@@ -143,6 +145,27 @@ def acting_for(session: Session) -> CallContext:
         container=session.container,
         trace_id=current_call_context().trace_id,
     )
+
+
+def _delete_ended(service: Any, environment_id: str, owner: CallContext) -> None:
+    """Deletes the sandbox of a session that ended (closed, failed, or gone), for its owner (``owner``). One its owner
+    may no longer delete (they lost the right to their environments, as a person who left: a sandbox they may not see
+    is not found to them) is deleted by the engine alone: the agent session service made it for the session, and
+    cleans it up. Raises when that delete fails too (a sandbox gone already is not found)."""
+    try:
+        with use_call_context(owner):
+            service.delete(workspace_id=environment_id)
+        return
+    except (PermissionDeniedError, WorkspaceNotFoundError):
+        pass
+    with use_call_context(
+        CallContext(
+            principal=service_account("engine"),
+            container=owner.container,
+            trace_id=owner.trace_id,
+        )
+    ):
+        service.delete(workspace_id=environment_id)
 
 
 class _CodingEnvironment:
@@ -223,12 +246,14 @@ class SessionSandboxesOpenShellAdapter(_CodingEnvironment, SessionSandboxes):
     def delete(self, session: Session) -> None:
         """The session's sandbox: by its recorded id, or, when the session has
         none (a start that failed or was closed before ``ensure`` returned),
-        the owner's marked sandbox of the session's name."""
+        the owner's marked sandbox of the session's name. One its owner may no
+        longer delete goes as the engine's (``_delete_ended``)."""
         service = self.service
-        with use_call_context(acting_for(session)):
-            environment_id = session.environment_id
-            if not environment_id:
-                name = self.name_of(session.id)
+        owner = acting_for(session)
+        environment_id = session.environment_id
+        if not environment_id:
+            name = self.name_of(session.id)
+            with use_call_context(owner):
                 environment_id = next(
                     (
                         environment.id
@@ -238,8 +263,8 @@ class SessionSandboxesOpenShellAdapter(_CodingEnvironment, SessionSandboxes):
                     ),
                     None,
                 )
-            if environment_id:
-                service.delete(workspace_id=environment_id)
+        if environment_id:
+            _delete_ended(service, environment_id, owner)
 
     def renew_credentials(self) -> list[str]:
         """Renew the repository tokens of named forges that end soon
@@ -278,13 +303,14 @@ class SessionSandboxesOpenShellAdapter(_CodingEnvironment, SessionSandboxes):
                 continue
             owner = environment.owner
             try:
-                with use_call_context(
+                _delete_ended(
+                    service,
+                    environment.id,
                     CallContext(
                         principal=service_account("engine"),
                         on_behalf_of=user(owner) if owner else None,
-                    )
-                ):
-                    service.delete(workspace_id=environment.id)
+                    ),
+                )
                 deleted.append(session_id)
             except Exception as exc:  # noqa: BLE001 - one sandbox never stops the rest
                 logger.warning(
@@ -336,6 +362,19 @@ class CredentialDeliveryOpenShellAdapter(_CodingEnvironment, CredentialDelivery)
                 f"Session {session.id} has no sandbox to give credentials to"
             )
         return session.environment_id
+
+    def usable(self, session: Session, profile: Profile) -> tuple[str, ...] | None:
+        """As ``grant_secret`` checks ``secret:Use``: for the session's owner,
+        in its start's container. None without the secret service."""
+        if not getattr(self.service, "services_wired", False):
+            return None  # grant_secret refuses the launch then
+        services = self.service.services
+        if not services.secret_available():
+            return None
+        with use_call_context(acting_for(session)):
+            return tuple(
+                services.secret.usable([key for _e, _p, key in profile.secrets])
+            )
 
     def launch(self, session: Session, profile: Profile) -> dict[str, str]:
         # Before anything: no grant_secret for a session on a machine.

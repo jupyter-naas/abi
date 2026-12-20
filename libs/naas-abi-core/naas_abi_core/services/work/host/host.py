@@ -12,6 +12,11 @@ each workspace that has projects and adopts what a stopped process left (`Worksp
 `RunService.adopt`, the links); only then does it serve. A workspace it meets later is composed and adopted at its
 first call. While it serves, it runs the sweep rules (`WorkspaceWork.sweep`) every `sweep_seconds`.
 
+With a `LandingBinding`, each workspace it composes lands its tasks: its adoption adopts the landings
+(`LandingService.adopt`), and its open pull requests are read every `refresh_every` seconds, project by project
+(`PullRequestService.start`), as the work service's own account (`work`), which may only read the forge
+(`builtin.work`). Only here, in the holder of the work lease: a fence cancels the loop, and `stop` ends it first.
+
 The host follows the agent sessions of its runs (`RunEvents`): the `agent_session` service reports a change of a
 session's state (`session_reported`, from its bus topic), and the host reads that state and gives it to the stage
 engine (`RunService.session_changed`). The sessions it follows are those its workspaces' stage engines started, and
@@ -51,6 +56,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, TypeVar
 
 from naas_abi_core.engine.call_context import as_service_account
+from naas_abi_core.services.iam.roles import WORK_ACCOUNT
 from naas_abi_core.services.object_storage.ObjectStorageService import (
     ObjectStorageService,
 )
@@ -59,6 +65,7 @@ from naas_abi_core.services.work.board.adapters.secondary.document_task_reposito
 )
 from naas_abi_core.services.work.board.domain.models import Task
 from naas_abi_core.services.work.host.composition import (
+    LandingBinding,
     RecipeBinding,
     WorkspaceWork,
     compose,
@@ -85,7 +92,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     SessionState,
     SessionUnavailable,
 )
-from naas_abi_core.services.work.runs.ports import Runs
+from naas_abi_core.services.work.runs.ports import BranchHeads, Runs
 from naas_abi_core.services.work.schedules.adapters.secondary.document_schedule_jobs import (
     SCHEDULE_JOBS,
     DocumentScheduleJobs,
@@ -122,6 +129,10 @@ SWEEP_SECONDS = 300.0
 # How long the answer whether the work service takes a request's wait waits for the run starts in flight: a request may
 # open before the start that follows its session returns. Under the agent sessions' own limit (`TAKE_SECONDS`, 2 s).
 FOLLOW_SECONDS = 1.5
+# A request whose wait the host took: the host reads its session again until it sees it wait, at most TAKEN_READS
+# times, TAKEN_READ_SECONDS apart (5 s), not only through the bus's report of it, which can be lost or late.
+TAKEN_READS = 20
+TAKEN_READ_SECONDS = 0.25
 CALL_SECONDS = 120.0  # an operation that takes longer is given up on
 CANCEL_SECONDS = (
     5.0  # at stop, how long cancelled work has to end before the lease goes
@@ -197,8 +208,13 @@ class WorkHost:
         revision: Callable[[], int] | None = None,
         recipes: RecipeBinding | None = None,
         organisations: OrganisationBinding | None = None,
+        landing: LandingBinding | None = None,
+        heads: BranchHeads | None = None,
     ) -> None:
-        """`sessions`: the agent sessions of runs (`RefusingRuns` by default). `organisation_of`: a workspace's
+        """`landing`: how tasks land (`source_control`); None: no task lands.
+        `sessions`: the agent sessions of runs (`RefusingRuns` by default). `heads`: the branches of projects'
+        repositories on the forge (`SourceControlBranchHeads`), read for the head of each review round (None: rounds
+        record no head). `organisation_of`: a workspace's
         organisation, read in a worker thread (IAM's container of the workspace). `owner`: this process's id in the
         lease. `tick_seconds`: how often its own loop ticks the schedules; None: never (the kernel job does).
         `owners`: whether a schedule's owner works on its project (None: they always do); `revision`: IAM's
@@ -208,6 +224,8 @@ class WorkHost:
         (`OrganisationBinding`); None: none is composed."""
         self.recipes = recipes or RecipeBinding()
         self._binding = organisations
+        self.landing = landing
+        self._heads = heads
         self._store = store
         self._objects = objects
         self._sessions = sessions or RefusingRuns()
@@ -244,6 +262,9 @@ class WorkHost:
         self._expiry: asyncio.TimerHandle | None = None
         # The agent sessions of runs it follows: (workspace, task) by session id.
         self._following: dict[str, tuple[str, int]] = {}
+        # The sessions a start or a resume followed since the last read of their workspace's runs: the start writes the
+        # run's session after it returns, so a read meanwhile does not name it yet (`_follow_up` keeps them once).
+        self._fresh: set[str] = set()
         self._ticking: asyncio.Lock | None = None  # one tick at a time
         self._looped_tick: asyncio.Task[None] | None = None
         self._next_tick = 0.0
@@ -267,6 +288,10 @@ class WorkHost:
         # The last state of each run's agent session it follows, since when, its owner, and whether the work service
         # took the waits of its open requests (`Runs.taken`): the waits' facts.
         self._run_seen: dict[str, tuple[SessionState, datetime, str | None, bool]] = {}
+        # The reads of those sessions, numbered as each starts (`_read_run`), and the number of the read that last
+        # wrote each session's state: a read older than the last one written changes nothing.
+        self._run_reads = 0
+        self._run_written: dict[str, int] = {}
 
     # Life
 
@@ -421,11 +446,22 @@ class WorkHost:
                     owners=self._owners.in_workspace(workspace)
                     if isinstance(self._owners, IAMOwnerAccess)
                     else self._owners,
+                    landing=self.landing,
+                    heads=self._heads,
                 )
                 await work.adopt()
                 self._workspaces[workspace] = work
                 self._organisation_of_workspace[workspace] = organisation
                 self._watch_board(work)
+                if self._closing:
+                    # Composed while the host stops (`_close` stopped the workspaces it knew): no refresh, and its
+                    # landings that wait for checks stop at their wait.
+                    await work.stop_refresh()
+                else:
+                    # The refresh reads the forge as the work service's account: never as the caller that composed
+                    # it. Its start makes its task at once: `_close`, which sets `_closing` first, stops it.
+                    with as_service_account(WORK_ACCOUNT):
+                        await work.start_refresh()
                 try:
                     await self._follow_up(workspace, work)
                 except Exception:
@@ -582,10 +618,14 @@ class WorkHost:
         for session_id, (state, since, owner, taken) in list(self._run_seen.items()):
             if session_id not in self._following:
                 del self._run_seen[session_id]
+                self._run_written.pop(session_id, None)
                 continue
             fact = agent_fact(session_id, state, since, owner=owner, taken=taken)
             if fact is not None:
                 facts.append(fact)
+        # A session read as gone has a read number and no fact: it goes once the host no longer follows it.
+        for session_id in [s for s in self._run_written if s not in self._following]:
+            del self._run_written[session_id]
         for org in list(self._organisations.values()):
             facts.extend(org.agent_facts(now))
         return facts
@@ -605,14 +645,19 @@ class WorkHost:
             )
 
     async def _read_run(self, session_id: str, task_id: int) -> None:
+        """Reads the session and records what it read, unless a read that started after this one recorded first: a
+        report and a sweep read the same session at the same time, and an older read never writes over a newer
+        one (a sweep's read of a request that an answer, reported meanwhile, closed)."""
+        self._run_reads += 1
+        read = self._run_reads
         state = await self._sessions.state(session_id)
         if state is None:
+            if self._run_written.get(session_id, 0) > read:
+                return  # a newer read recorded the session while this one read it
             self._run_seen.pop(session_id, None)
+            self._run_written[session_id] = read
             return
         before = self._run_seen.get(session_id)
-        since = (
-            before[1] if before is not None and before[0] is state else self._clock()
-        )
         owner = (
             before[2]
             if before is not None
@@ -625,7 +670,16 @@ class WorkHost:
             if state is SessionState.WAITING
             else False
         )
+        if self._run_written.get(session_id, 0) > read:
+            return  # a newer read recorded the session while this one read it
+        before = self._run_seen.get(session_id)  # as it is now
+        since = (
+            before[1] if before is not None and before[0] is state else self._clock()
+        )
+        if before is not None:
+            owner = before[2]
         self._run_seen[session_id] = (state, since, owner, taken)
+        self._run_written[session_id] = read
 
     async def _run_taken(
         self,
@@ -696,9 +750,26 @@ class WorkHost:
         if org is None:
             return False
         card = await self.task(task_id)
-        return card is not None and org.takes_wait(
+        takes = card is not None and org.takes_wait(
             session_id, task_id, card.project_id, owner, card.owner_id
         )
+        if takes:
+            self._background(self._see_taken(session_id), settles=False)
+        return takes
+
+    async def _see_taken(self, session_id: str) -> None:
+        """The host took the wait of a request that opens now: it reads the session (as a report) until it sees it
+        wait with its requests taken, so that its coordinator is woken now, even when the bus's report of the request
+        is lost or late (else: at the next sweep). At most `TAKEN_READS` reads; a later report reads it as before."""
+        for _ in range(TAKEN_READS):
+            await asyncio.sleep(TAKEN_READ_SECONDS)
+            if not self.serving or session_id not in self._following:
+                return
+            with as_service_account("engine"):
+                await self._reported(session_id)
+            seen = self._run_seen.get(session_id)
+            if seen is not None and seen[0] is SessionState.WAITING and seen[3]:
+                return
 
     def _route_wait(self, wait: Wait) -> Route:
         organisation = (
@@ -877,11 +948,15 @@ class WorkHost:
                 failed,
             )
 
-    def _background(self, work: Coroutine[object, object, None]) -> asyncio.Task[None]:
-        """Work of the host's own, in a task of its own on the loop: `stop` waits for it as for a call."""
+    def _background(
+        self, work: Coroutine[object, object, None], settles: bool = True
+    ) -> asyncio.Task[None]:
+        """Work of the host's own, in a task of its own on the loop: `stop` waits for it as for a call. `settles`:
+        `settled` waits for it too."""
         task = asyncio.get_running_loop().create_task(work)
         self._calls.add(task)  # type: ignore[arg-type]
-        self._side.add(task)
+        if settles:
+            self._side.add(task)
 
         def ended(done: asyncio.Task[None]) -> None:
             self._calls.discard(done)  # type: ignore[arg-type]
@@ -962,7 +1037,30 @@ class WorkHost:
         ):
             return
         with as_service_account("engine"):
-            asyncio.run_coroutine_threadsafe(self._reported(session_id), loop)
+            loop.call_soon_threadsafe(self._report, session_id)
+
+    def logins_changed(self, person: str) -> None:
+        """The person's logins may run more than before (one added, a token replaced, room again): from any thread.
+        Their coordinators, threads' agents and coordinators' Masters refused for want of a login may start again."""
+        loop = self._loop
+        if loop is None or not self.serving:
+            return
+        with as_service_account("engine"):
+            loop.call_soon_threadsafe(self._logins_changed, person)
+
+    def _logins_changed(self, person: str) -> None:
+        if not self.serving:
+            return
+        for org in list(self._organisations.values()):
+            try:
+                org.logins_changed(person)
+            except Exception:
+                log.exception("work host: a change of logins was not told")
+
+    def _report(self, session_id: str) -> None:
+        """A report, read in the host's background on its loop: `settled` and `stop` wait for it."""
+        if self.serving:
+            self._background(self._reported(session_id))
 
     async def _reported(self, session_id: str) -> None:
         if not self.serving:
@@ -991,25 +1089,45 @@ class WorkHost:
     async def _follow_up(self, workspace: str, work: WorkspaceWork) -> None:
         """Follows the workspace's live sessions, each one's state read again (`WorkspaceWork.follow_up`). It forgets
         only what it followed before the read, and only after a complete read: a session started or resumed during the
-        read stays followed, and so do those of a project that could not be read."""
+        read stays followed, and so do those of a project that could not be read. A session started or resumed since the
+        last read (`_fresh`) that no run of its task names yet stays followed too, once: its start writes the run's
+        session after it returns, so a read meanwhile does not find it. One that a run names, and no longer as live (it
+        ended), is forgotten as before.
+
+        It reads each live session again for the waits too (`_see_run`), also one it read before: a lost report (for
+        example the one after the person answers a request) leaves the waits on the old state until the sweep. The
+        waits read again when a state differs from the one they had, and when a session is no longer followed (its
+        wait closes)."""
         before = {
             session_id: place
             for session_id, place in self._following.items()
             if place[0] == workspace
         }
         live, complete = await work.follow_up()
+        changed = False
         for session_id, place in before.items() if complete else ():
             if session_id not in live and self._following.get(session_id) is place:
+                if session_id in self._fresh:
+                    self._fresh.discard(session_id)
+                    if not await _named(work, session_id, place[1]):
+                        continue  # its start has not written its run yet: kept, once
+                    if self._following.get(session_id) is not place:
+                        continue  # started again during the read
                 del self._following[session_id]
-        unseen = False
+                changed = True
         for session_id, task_id in live.items():
+            self._fresh.discard(session_id)
             self._following[session_id] = (workspace, task_id)
-            if self._binding is not None and session_id not in self._run_seen:
+            if self._binding is not None:
+                seen = self._run_seen.get(session_id)
                 await self._see_run(session_id, task_id)
-                unseen = True
-        if unseen:
-            # A session read here for the first time may hold a wait (a report of it came before it was followed):
-            # the waits read it now, not at the next change.
+                # A session read here for the first time may hold a wait (a report of it came before it was
+                # followed); one read before may have changed with no report.
+                changed = (
+                    changed or seen is None or self._run_seen.get(session_id) != seen
+                )
+        if changed:
+            # The waits read the states now, not at the next change.
             self._waits_poke()
 
     def _follows_soon(self) -> Callable[[], None]:
@@ -1028,6 +1146,7 @@ class WorkHost:
         """A session the host starts following now: read once, as a report is (`_reported`). Its agent may have asked
         before the start recorded it (a busy loop): that report was dropped, and the agent, waiting on its answer,
         reports nothing more. In the background, as the engine: the start returns first."""
+        self._fresh.add(session_id)
         if not self.serving:
             return
         with as_service_account("engine"):
@@ -1035,15 +1154,21 @@ class WorkHost:
 
     async def settled(self) -> None:
         """Waits for the work the domains and the host started in the background (tests, `stop`): the check of the
-        owners, the sync of a workspace composed late."""
-        while self._side:
-            await asyncio.wait(list(self._side))
-        for work in list(self._workspaces.values()):
-            await work.settled()
-        if self._waits is not None:
-            await self._waits.settled()
-        for org in list(self._organisations.values()):
-            await org.settled()
+        owners, the sync of a workspace composed late, the read of a session it now follows or that the bus reported
+        (each report given before the call). Again until none is left:
+        a domain's work can start the host's (a run's start ends, and the host reads its session). Not the reads of a
+        session whose request wait it took (`_see_taken`): `stop` waits for them as for a call."""
+        while True:
+            while self._side:
+                await asyncio.wait(list(self._side))
+            for work in list(self._workspaces.values()):
+                await work.settled()
+            if self._waits is not None:
+                await self._waits.settled()
+            for org in list(self._organisations.values()):
+                await org.settled()
+            if not self._side:
+                return
 
     def run_settled(self) -> None:
         """`settled`, from another thread (tests)."""
@@ -1135,6 +1260,7 @@ class WorkHost:
         self._ready = False
         self._workspaces = {}
         self._following = {}
+        self._fresh = set()
         # The organisations' loops, wakes and starts are cancelled below with every other task: their agent sessions
         # keep running, for the next holder of the lease to adopt.
         self._organisations = {}
@@ -1142,6 +1268,7 @@ class WorkHost:
         self._organising = {}
         self._waits = None
         self._run_seen = {}
+        self._run_written = {}
         self._composing = None
         self._job = None
         self._looped_tick = None
@@ -1180,6 +1307,7 @@ class WorkHost:
         workspace whose adoption fails is adopted again at its first call."""
         self._workspaces = {}
         self._following = {}
+        self._fresh = set()
         self._organisations = {}
         self._organisation_of_workspace = {}
         self._waits = None
@@ -1296,6 +1424,8 @@ class WorkHost:
         self._ready = False  # no new call
         loop = asyncio.get_running_loop()
         deadline = loop.time() + timeout
+        for work in list(self._workspaces.values()):
+            await work.stop_refresh()
         ongoing = [*self._calls, *([self._job] if self._job is not None else [])]
         if ongoing:
             _, late = await asyncio.wait(ongoing, timeout=timeout)
@@ -1395,6 +1525,13 @@ class _HostScope:
             return None
         work = await self._in_organisation(found[0])
         return None if work is None else (work, found[1])
+
+
+async def _named(work: WorkspaceWork, session_id: str, task_id: int) -> bool:
+    """Whether a run of the task names the session: once its start wrote the run."""
+    return any(
+        run.session_id == session_id for run in await work.runs.sessions(task_id)
+    )
 
 
 class _Followed:

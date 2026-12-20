@@ -31,6 +31,7 @@ from naas_abi_core.services.work.coordinators.domain.models import (
     project_key,
     workspace_key,
 )
+from naas_abi_core.services.work.runs.domain.models import SessionState
 from naas_abi_core.services.work.tests import work_coordinators_test as coordinators
 from naas_abi_core.services.work.tests.work_coordinators_test import (
     ORG,
@@ -202,6 +203,111 @@ def test_a_wait_a_coordinator_escalates_is_one_item_that_the_answer_closes(world
     # Mia had this one item, never the agent session's own.
     [had] = _items(world, "mia", "recent")
     assert had.key == item.key and not had.is_open
+
+
+def test_a_wait_whose_answer_s_report_is_lost_closes_at_the_sweep(world):
+    """The bus loses the report of Mia's answer, on a session that the host read before: the sweep reads the session
+    again, so the wait and its item close with no other report."""
+    project = _project(world)
+    _asking(world.work)
+    key = project_key(project.id, world.people["mia"].id)
+    _switch(world, "mia", f"project:{project.id}")
+    task, run, request_id = _run_asking(world, "mia", project)
+    _held_by(world, key)
+    _taken(world, run, (request_id,))
+    _escalate(world, _live(world, key), task.id)
+    [item] = wait_for(lambda: _items(world, "mia"), what="Mia's item")
+
+    assert world.bus is not None
+    world.bus.drop_from_now()
+    world.host.run_settled()  # the reports given before are read
+    _answer(world, run, request_id)
+    wait_for(
+        lambda: not world.agent.store.get_session(run).open_requests,
+        what="the answer to be recorded",
+    )
+    world.host.run_settled()
+    # No report of the answer reached the host: the waits still read the session as waiting, and the item is open.
+    assert world.host._run_seen[run][0] is SessionState.WAITING
+    assert [i.key for i in _items(world, "mia")] == [item.key]
+
+    async def sweep() -> None:
+        host = world.host
+        await host._follow_up(WS, await host.workspace(WS))
+
+    world.on_loop(sweep)
+    assert world.host._run_seen[run][0] is not SessionState.WAITING
+    _closed(world, "mia", item.key)
+
+
+def test_a_sweep_s_read_older_than_a_report_never_writes_over_it(world, monkeypatch):
+    """A sweep reads Mia's session while it waits at her request, and is slow to end its read: meanwhile she answers,
+    and the report of the answer closes the wait and its item. The sweep's read began before that report's: it
+    changes nothing, so the wait does not open again on a request that is answered."""
+    import asyncio
+    import threading
+
+    from naas_abi_core.services.work.waits.domain.models import WaitKind
+
+    project = _project(world)
+    _asking(world.work)
+    key = project_key(project.id, world.people["mia"].id)
+    _switch(world, "mia", f"project:{project.id}")
+    task, run, request_id = _run_asking(world, "mia", project)
+    _held_by(world, key)
+    _taken(world, run, (request_id,))
+    _escalate(world, _live(world, key), task.id)
+    [item] = wait_for(lambda: _items(world, "mia"), what="Mia's item")
+    world.host.run_settled()
+
+    # The sweep's read of whether the request was taken (it was: the request is open) ends only once told.
+    sessions = world.host._sessions
+    original = sessions.taken
+    entered, go = threading.Event(), threading.Event()
+    held = {"reads": 1}
+
+    async def slow(session_id: str) -> bool:
+        found = await original(session_id)
+        if session_id == run and held["reads"]:
+            held["reads"] -= 1
+            entered.set()
+            await asyncio.to_thread(go.wait, 20.0)
+        return found
+
+    monkeypatch.setattr(sessions, "taken", slow)
+
+    async def sweep() -> None:
+        host = world.host
+        await host._follow_up(WS, await host.workspace(WS))
+
+    sweeping = threading.Thread(target=world.on_loop, args=(sweep,))
+    sweeping.start()
+    try:
+        assert entered.wait(20.0), "the sweep's read of the waiting session"
+        _answer(world, run, request_id)
+        _closed(world, "mia", item.key)  # the report of the answer closed the wait
+        wait_for(
+            lambda: world.host._run_seen[run][0] is not SessionState.WAITING,
+            what="the report of the answer",
+        )
+    finally:
+        go.set()
+        sweeping.join(30.0)
+    assert not sweeping.is_alive()
+    world.host.run_settled()
+
+    assert world.host._run_seen[run][0] is not SessionState.WAITING
+
+    async def blocked() -> list[Any]:
+        assert world.host._waits is not None
+        return [
+            w
+            for w in world.host._waits.open()
+            if w.session_id == run and w.kind is WaitKind.BLOCKED
+        ]
+
+    assert world.on_loop(blocked) == []
+    assert _items(world, "mia") == []
 
 
 def _escalated_with_the_agent_sessions_item(
@@ -423,9 +529,12 @@ def test_a_wait_on_a_task_with_no_owner_goes_to_the_request_approvers(world):
     assert _items(world, "mia") == [] and _items(world, "max") == []
 
 
-def _held_follow(monkeypatch: Any, until: Any) -> None:
-    """The host follows a run's session only once `until(session_id)` is true (at most 20 s): its start returns late,
-    as on a busy loop, while the session's agent goes on."""
+def _held_follow(
+    monkeypatch: Any, until: Any, reads: bool = True, then: float = 0.2
+) -> None:
+    """The host follows a run's session only once `until(session_id)` is true (at most 20 s), and `then` seconds
+    after: its start returns late, as on a busy loop, while the session's agent goes on. `reads`: `until` reads the
+    store (in a thread); else it is asked on the loop, so the start returns as soon as it is true."""
     import asyncio
 
     from naas_abi_core.services.work.host import host as host_module
@@ -441,11 +550,15 @@ def _held_follow(monkeypatch: Any, until: Any) -> None:
 
             async def start(self, spec: Any) -> Any:
                 started = await inner.start(spec)
-                for _ in range(400):
-                    if await asyncio.to_thread(until, started.session_id):
+                for _ in range(2000):
+                    if (
+                        await asyncio.to_thread(until, started.session_id)
+                        if reads
+                        else until(started.session_id)
+                    ):
                         break
-                    await asyncio.sleep(0.05)
-                await asyncio.sleep(0.2)
+                    await asyncio.sleep(0.01)
+                await asyncio.sleep(then)
                 return started
 
         self._sessions = Held()
@@ -470,7 +583,10 @@ def test_a_request_that_opens_before_the_host_follows_its_session_is_still_its_c
         return await takes(session_id, owner)
 
     monkeypatch.setattr(world.host, "takes_session_wait", recording)
-    _held_follow(monkeypatch, lambda session_id: session_id in asked)
+    # The start returns once the work service was asked: well within the time the answer waits for it.
+    _held_follow(
+        monkeypatch, lambda session_id: session_id in asked, reads=False, then=0.0
+    )
     project = _project(world)
     _asking(world.work)
     key = project_key(project.id, world.people["mia"].id)
@@ -503,3 +619,39 @@ def test_a_report_that_came_before_the_host_followed_its_session_is_not_lost(
     _run_asking(world, "mia", project)
     assert asked["request"]
     _held_by(world, key)
+
+
+def test_a_taken_wait_reaches_its_coordinator_when_the_bus_loses_the_request_s_report(
+    world, monkeypatch
+):
+    """The work service took the wait of the build's request: the host reads the session itself until it sees it
+    wait, so the coordinator is woken at once although the bus lost every report of the run's session (else: at the
+    next sweep, 300 s)."""
+    from naas_abi_core.services.work.runs.adapters.secondary import agent_session_runs
+
+    host = world.host
+
+    def lossy(self: Any, topic: str, routing_key: str, payload: bytes) -> None:
+        with self._lock:
+            subscribers = [cb for t, cb in self._subscribers if t == topic]
+        for callback in subscribers:
+            if isinstance(
+                getattr(callback, "__self__", None),
+                agent_session_runs.AgentSessionRunEvents,
+            ):
+                session_id = agent_session_runs.decode_event(payload).session_id
+                if not any(
+                    org.knows(session_id) for org in list(host._organisations.values())
+                ):
+                    continue  # a run's report, lost on its way to the work service
+            callback(payload)
+
+    monkeypatch.setattr(coordinators.LocalBus, "publish", lossy)
+    project = _project(world)
+    _asking(world.work)
+    key = project_key(project.id, world.people["mia"].id)
+    _switch(world, "mia", f"project:{project.id}")
+    _task, run, request_id = _run_asking(world, "mia", project)
+    _held_by(world, key)
+    _taken(world, run, (request_id,))
+    assert _items(world, "mia") == []

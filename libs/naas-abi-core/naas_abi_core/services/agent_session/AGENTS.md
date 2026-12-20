@@ -501,6 +501,12 @@ when the owner lost the right (no sandbox, a `start_failed` error).
   it stays. The template is not checked: a sandbox made before a change of
   it goes too. A session that cannot be read keeps its sandbox. A refused
   list is a warning: the next lease tries again.
+- **A sandbox whose owner left still goes** (`_delete_ended`): the close and
+  the sweep delete a session's sandbox for its owner first. One its owner may
+  no longer delete (a person with no role left: their sandbox is not found to
+  them) goes as the engine's own, as the service made it for a session that
+  has ended. Its grants go with it. Without this, a person who left would
+  keep a running sandbox.
 
 **The agent process** (`AgentTransportOpenShellAdapter`):
 `coding_environment.open_process` with argv `[command, *args]`, the launch
@@ -1632,7 +1638,14 @@ tools, reach the agent through `CredentialDelivery`: `launch(session,
 profile)` gives the environment values for the slots (`LaunchSpec.secret_env`,
 never in a `repr`, never written), `mcp_headers(session, key)` the headers of
 ABI's MCP server, `rotate(session, key)` a renewed key, `revoke(session)` when
-the agent stops.
+the agent stops. `usable(session, profile)`: the slots' keys the session's
+owner may `Use` now (`Secret.usable`, no value read), as the delivery checks
+it; None when the adapter cannot tell. Each launch asks it first, then records
+on the session the usable keys it may give (`Session.keys_given`, added to
+earlier launches', but the slot a person's login replaces), then delivers. So a
+key the delivery refuses before it sends anything is never in the record, and a
+restart between the record and the delivery keeps a key that may have been
+sent. The work service's secret scan of the session's work reads that record.
 The local adapter reads the secret service by name, for single-user
 development only. **A shared deployment's adapter resolves each secret name
 in the session's workspace, for the session's owner**: a workspace admin
@@ -1906,14 +1919,16 @@ IAM; the guard is described in [`services/iam/AGENTS.md`](../iam/AGENTS.md).
 - **Only the owner acts.** A write by anyone else, a platform admin included,
   is `NotOwnerError` (a `PermissionDeniedError`; over NATS, a
   `PermissionDeniedError`); a platform admin lists every session and reads
-  it. One exception: a `Cancel` by a built-in account of `CANCELS_FOR_OWNERS`
-  (the work service's `work`), in process and for no user, needs only its IAM
-  grant. In process, a built-in account's principal id is its name
+  it. One exception: a `Cancel` or a `CloseSession` by a built-in account of
+  `CANCELS_FOR_OWNERS` (the work service's `work`), in process and for no user,
+  needs only its IAM grant. In process, a built-in account's principal id is its name
   (`as_service_account`); a token carries the stored account's id, so a
   remote caller, or an account that only has the name, is not one of them. `builtin.work` gives that account `GetSession`,
-  `ReadEvents` and `Cancel` on the sessions under a `work:project` (a run's
-  session), so the work service stops a run and gives its events to whoever
-  may read the task; it never prompts, answers, resumes or closes a session.
+  `ReadEvents`, `Cancel` and `CloseSession` on the sessions under a
+  `work:project` (a run's session, a Master's), so the work service stops a run
+  and gives its events to whoever may read the task, and closes the Master of a
+  person who left when that Master's own account may no longer act; it never
+  prompts, answers or resumes a session.
 - A session the caller cannot see: `SessionNotFoundError` (404); one it sees
   but cannot act on: `PermissionDeniedError` (403).
 - `machine/<owner principal id>/<machine id>` is **personal** too, at the
@@ -2545,8 +2560,13 @@ the order is passed over); a session recorded on the organisation's key moves
 to a login at its next start. With none that can run it (no login, none with
 room, logins not offered in the workspace, a delivery that gives no login), the
 start is refused with the reason (`AGENTS_LOGIN`; `no_credential`,
-`usage_limit` or `login_not_offered`). The runner's own moves (`moving`) keep
-to the person's logins as for any session.
+`usage_limit` or `login_not_offered`). A profile whose program takes no
+personal login at all is refused for a work agent too (`AGENTS_NO_LOGIN`,
+`no_credential`, naming the profile and its program), at its start, a resume
+and a recovery or move of the runner: there is no exception that runs a work
+agent on the organisation's key. A person's own session of such a program
+still runs on the key. The runner's own moves (`moving`) keep to the person's
+logins as for any session.
 
 **In the sandbox.** The OpenShell delivery (`takes_logins`) grants the
 login with `coding_environment.grant_login` as the provider type of the

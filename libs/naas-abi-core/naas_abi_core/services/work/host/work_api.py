@@ -7,10 +7,11 @@ read) runs as the call's own context: the agent's account for its person when th
 
 **The routes.** The routes the agents read, over every workspace of the organisation: `GET /api/work/board` (the
 tasks, the projects, the agent sessions of each task, and the open waits of the caller's person on those tasks), `GET /api/work/projects`, and
-`GET /api/work/tasks/{id}`. The task writes the web app makes: `POST /api/work/projects/{id}/tasks`,
-`PATCH /api/work/tasks/{id}`, `POST /api/work/tasks/{id}/notes`, `.../move`, `.../approve`, `.../archive`,
-`.../unarchive`, `.../links`, `DELETE .../links/{other}`, `POST .../runs`, `POST .../runs/{run}/stop`. Any other route
-is 404. A task or a project of another organisation is 404 too, also when the body names it (a link's `other_id`, a
+`GET /api/work/tasks/{id}`, and `GET /api/work/routes` (the routes it serves, `api_routes.ROUTES`). The task writes the
+web app makes: `POST /api/work/projects/{id}/tasks`, `PATCH /api/work/tasks/{id}`, `POST /api/work/tasks/{id}/notes`,
+`.../move`, `.../approve`, `.../land`, `.../archive`, `.../unarchive`, `.../links`, `DELETE .../links/{other}`,
+`POST .../runs`, `POST .../runs/{run}/stop`. Any other route is 404. A PATCH whose body names a field it doesn't change
+(a `stage`, which a move changes) is refused (422), naming the route that does it: never 200 with nothing changed. A task or a project of another organisation is 404 too, also when the body names it (a link's `other_id`, a
 move's `before`): nothing is written then. A task's `links` are URLs, not tasks.
 
 The `Work` service is sync and runs its operations on the host's loop: each call here runs in a worker thread, so the
@@ -37,6 +38,7 @@ from naas_abi_core.engine.call_context import (
 )
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_core.services.work.actor import Actor
+from naas_abi_core.services.work.api_routes import ROUTES, unknown_fields
 from naas_abi_core.services.work.master.domain.models import ApiReply
 from naas_abi_core.services.work.master.domain.routes import check_route, route_of
 from naas_abi_core.services.work.WorkPorts import (
@@ -52,7 +54,9 @@ from naas_abi_core.services.work.WorkPorts import (
 
 TASK = re.compile(r"^/api/work/tasks/(\d+)(?:/(\w+)(?:/([\w-]+)(?:/(\w+))?)?)?$")
 PROJECT_TASKS = re.compile(r"^/api/work/projects/(\d+)/tasks$")
-NOT_HERE = "No such route of the work API here."
+NOT_HERE = "No such route of the work API here: GET /api/work/routes lists the routes you may call."
+# The fields a PATCH of a task changes.
+TASK_FIELDS = ("title", "description", "links", "summary", "versions")
 
 
 class WorkApiDispatcher:
@@ -120,6 +124,12 @@ class WorkApiDispatcher:
             return self._board()
         if method == "GET" and route == "/api/work/projects":
             return {"projects": self._projects()}
+        if method == "GET" and route == "/api/work/routes":
+            return {
+                "routes": [
+                    {"method": r.method, "path": r.path, "does": r.does} for r in ROUTES
+                ]
+            }
         if (found := PROJECT_TASKS.match(route)) is not None and method == "POST":
             project_id = int(found.group(1))
             self._in_organisation(work.get_project(project_id).workspace_id)
@@ -143,6 +153,9 @@ class WorkApiDispatcher:
         if what is None and method == "GET":
             return detail
         if what is None and method == "PATCH":
+            refused = unknown_fields("/api/work/tasks/{task_id}", body, TASK_FIELDS)
+            if refused is not None:
+                raise WorkInvalid(refused)
             return work.update_task(
                 task_id,
                 TaskChanges(
@@ -167,6 +180,8 @@ class WorkApiDispatcher:
             )
         if what == "approve" and other is None:
             return work.approve_stage(task_id, body.get("stage"))
+        if what == "land" and other is None:
+            return work.land_task(task_id, bool(body.get("reopen", False)))
         if what == "archive" and other is None:
             return work.archive_task(task_id)
         if what == "unarchive" and other is None:

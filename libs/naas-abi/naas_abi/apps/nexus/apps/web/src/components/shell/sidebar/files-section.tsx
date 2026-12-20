@@ -40,6 +40,7 @@ import {
   normalizeExplorerPath,
 } from './files-explorer';
 import { FilesExplorerTree } from './files-explorer-tree';
+import { FilesRecents } from './files-recents';
 import { useOntologyTreeKeyboard } from '@/hooks/use-ontology-tree-keyboard';
 
 const EXPLORER_ROW_TYPO = 'files-explorer-list-row';
@@ -492,7 +493,9 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
 
   // File → Refresh (TopNav) refreshes the page listing; the tree reloads here.
   const reloadTreeRef = useRef<() => void>(() => {});
+  const [recentsRefresh, setRecentsRefresh] = useState(0);
   reloadTreeRef.current = () => {
+    setRecentsRefresh((value) => value + 1);
     // Which views are open is asked again too (a policy may have changed).
     void useFileViewsStore.getState().load(currentWorkspaceId ?? '', { force: true });
     loadGeneration.current += 1;
@@ -780,6 +783,18 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
             </div>
           )}
         </div>
+
+        {viewFolderList.some((folder) => folder.source === 'workspace-files') ? (
+          <FilesRecents
+            key={currentWorkspaceId ?? ''}
+            workspaceId={currentWorkspaceId}
+            query={explorerQuery}
+            refreshKey={recentsRefresh}
+            rowClassName={cn(rowPadClass, EXPLORER_ROW_TYPO)}
+            iconSize={iconSize}
+            onOpen={(file) => openFile('workspace-files', file)}
+          />
+        ) : null}
 
         {isFileViewSource(viewChoice) ? (
           renderTree(viewChoice, 0)

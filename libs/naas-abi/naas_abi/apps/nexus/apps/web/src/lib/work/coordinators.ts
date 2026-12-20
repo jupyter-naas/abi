@@ -139,6 +139,8 @@ export interface MasterState {
 export interface MasterRequest {
   id: number;
   person: string;
+  /** Its person's name, as the workspace names people; null for one the caller may not see. */
+  person_name?: string | null;
   master: string;
   /** `{kind: 'api', method, path, body}` or `{kind: 'git', project_id, task_id, argv}`. */
   action: Record<string, unknown>;

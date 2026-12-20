@@ -308,6 +308,29 @@ def test_the_activity_log_has_add_replace_and_remove_with_metadata_only(world):
         }
 
 
+def test_its_listeners_hear_whose_logins_may_run_more(world):
+    """An add, a new token and a new order tell the listeners whose logins may run
+    more than before (the work service starts again a coordinator refused for want
+    of a login); a rename or a removal tells nothing. A listener that fails breaks
+    no write."""
+    heard: list[str] = []
+
+    def broken(owner: str) -> None:
+        raise RuntimeError("a listener that fails")
+
+    world.service.on_logins_changed(broken)
+    world.service.on_logins_changed(heard.append)
+    login = world.add(world.alice, "Work")
+    assert heard == [world.alice.id]
+    logins = world.service.logins
+    with as_user(world.alice):
+        logins.replace_token(login.id, fake_token("y"))
+        logins.set_order(CLAUDE_CODE_TOKEN, [ORGANISATION, login.id])
+        logins.rename_login(login.id, "Renamed")
+        logins.remove_login(login.id)
+    assert heard == [world.alice.id] * 3
+
+
 # -- usage readings -----------------------------------------------------------------
 
 

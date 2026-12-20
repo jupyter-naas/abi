@@ -29,7 +29,9 @@ shows on their own key. The session records that account (``started_by``),
 so every start, resume or recovery of it follows this rule, whoever calls
 (its owner in person too). With no login of the person that can run it (none,
 none with room, logins not offered, an engine that gives no login), it is
-refused, saying why (``AGENTS_LOGIN``).
+refused, saying why (``AGENTS_LOGIN``). One whose program takes no personal
+login at all is refused too (``AGENTS_NO_LOGIN``): no exception runs it on the
+organisation's key.
 
 This module imports no adapter.
 """
@@ -78,7 +80,26 @@ NOT_OFFERED = "Your own logins are not offered in this workspace"
 # Why a work agent (a coordinator, a thread's agent, a Master) did not start.
 AGENTS_LOGIN = (
     "A coordinator or a Master runs on its person's own login, never on the "
-    "organisation's key, and no login of yours can run it."
+    "organisation's key."
+)
+# Why it does not run now, after ``AGENTS_LOGIN``: each says what is true of
+# the person's logins, never that they have none when they have one.
+AGENTS_KEY_ASKED = (
+    "It was asked to run on the organisation's key: choose one of your logins, "
+    "or none to run on the first of your order that has room."
+)
+AGENTS_NO_LOGIN_OF_KIND = (
+    "You have no login of the kind its program takes ({kinds}): add one in "
+    "Account › Logins."
+)
+AGENTS_LOGINS_UNUSABLE = (
+    "Your logins of the kind its program takes cannot run it: {logins}. Paste "
+    "the token again in Account › Logins."
+)
+AGENTS_NO_LOGIN = (
+    "A coordinator or a Master runs on its person's own login, never on the "
+    "organisation's key, and the program of profile {profile} ({program}) "
+    "takes no personal login: choose a profile whose program takes one."
 )
 NO_ORGANISATION_KEY = (
     "This profile has no organisation key: choose one of your own logins"
@@ -292,7 +313,17 @@ class SessionCredentials:
             return None
         kinds = login_kinds(profile)
         if not kinds:
-            return ORGANISATION_KEY  # its program takes no login
+            # Its program takes no login: the organisation's key, never for a
+            # work agent's session (a start, a resume, a recovery or a move).
+            if self._agents_session(session, context):
+                raise CredentialRefused(
+                    "no_credential",
+                    AGENTS_NO_LOGIN.format(
+                        profile=profile.name or profile.id,
+                        program=profile.program or profile.id,
+                    ),
+                )
+            return ORGANISATION_KEY
         org = organisation_key(profile)
         if not moving and self._agents_session(session, context):
             return self._agents_login(session, kinds, choice)
@@ -359,7 +390,9 @@ class SessionCredentials:
         organisation's key: with no login that can run it, it is refused,
         saying why (``AGENTS_LOGIN``)."""
         if choice == ORGANISATION:
-            raise CredentialRefused("no_credential", AGENTS_LOGIN)
+            raise CredentialRefused(
+                "no_credential", f"{AGENTS_LOGIN} {AGENTS_KEY_ASKED}"
+            )
         if not self._offered(session.container):
             raise CredentialRefused(
                 "login_not_offered", f"{AGENTS_LOGIN} {NOT_OFFERED}"
@@ -387,6 +420,7 @@ class SessionCredentials:
                 return Credential(login.id, login)
         now = self.clock.now()
         out: list[Login] = []
+        unusable: list[Login] = []
         for kind in kinds:
             for entry in self.logins.order_for_session(
                 kind, session_owner=session.owner
@@ -398,12 +432,19 @@ class SessionCredentials:
                     return Credential(entry.id, entry)
                 if entry.state == LoginState.OUT:
                     out.append(entry)
+                else:
+                    unusable.append(entry)
         if out:
             raise self._usage_limit(out)
-        raise CredentialRefused(
-            "no_credential",
-            f"{AGENTS_LOGIN} Add one in Account › Logins, or paste its token again.",
-        )
+        if unusable:
+            why = AGENTS_LOGINS_UNUSABLE.format(
+                logins=", ".join(
+                    f"{login.name!r} is {login.state.value}" for login in unusable
+                )
+            )
+        else:
+            why = AGENTS_NO_LOGIN_OF_KIND.format(kinds=", ".join(kinds))
+        raise CredentialRefused("no_credential", f"{AGENTS_LOGIN} {why}")
 
     @staticmethod
     def _organisation(org: bool) -> Credential:

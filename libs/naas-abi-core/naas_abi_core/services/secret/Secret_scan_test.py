@@ -257,3 +257,24 @@ def test_without_iam_the_scan_reads_the_adapters():
     assert secrets.scan([TOKEN], [f"x{TOKEN_VALUE}x"]) == (TOKEN,)
     with pytest.raises(ResourceNotFoundError):
         secrets.scan(["NO_SUCH_KEY"], ["x"])
+
+
+def test_usable_names_the_keys_a_first_party_service_may_hand_on_for_its_user():
+    """``usable``: the keys ``use`` would give a value for, without reading one
+    out. For a user, those both they and the first-party service may ``Use``
+    and that hold a value; for no user, or another actor, none."""
+    secrets, h, _adapter = _service()
+    alice, bob = h.user("alice"), h.user("bob")
+    _may(h, alice.id, (TOKEN, PEM, "MISSING_KEY"), "Use")
+    _may(h, bob.id, (TOKEN,), "Scan")  # Scan is not Use
+
+    with h.as_(actor="engine", on_behalf_of=alice):
+        usable = secrets.usable([TOKEN, PEM, OTHER, "MISSING_KEY", "bad key"])
+    assert usable == (TOKEN, PEM)  # OTHER: not hers to use; MISSING_KEY: no value
+    _no_value_in(usable)
+    with h.as_(actor="engine", on_behalf_of=bob):
+        assert secrets.usable([TOKEN]) == ()
+    with h.as_(alice):  # the user alone, not a first-party service for her
+        assert secrets.usable([TOKEN]) == ()
+    with as_service_account("engine"):  # for no user
+        assert secrets.usable([TOKEN]) == ()

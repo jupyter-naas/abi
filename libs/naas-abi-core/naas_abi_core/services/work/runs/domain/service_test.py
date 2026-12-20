@@ -166,7 +166,7 @@ class Tasks:
             )
             self.stays[session_id] = (stage, since)
             self.acting[session_id] = agent
-            self.on_link(task_id, session_id)
+            self.on_link(task_id, session_id, by_hand=stage is None)
 
     async def unlink_agent(self, task_id, session_id):
         task = await self.task(task_id)
@@ -336,6 +336,8 @@ async def setup(
     pulls=None,
     waiting=False,
     profiles=None,
+    rounds=None,
+    heads=None,
 ):
     """`waiting`: started and resumed sessions stop at a request before they take their prompt. `profiles`: the
     engine's map from agent providers to profiles."""
@@ -364,6 +366,8 @@ async def setup(
         secrets=secrets if secrets is not None else InMemorySecretSource(),
         pulls=pulls,
         profiles=profiles,
+        rounds=rounds,
+        heads=heads,
     )
     # Wired as the API's composition does with the board.
     source.on_link = service.agent_linked
@@ -385,9 +389,9 @@ async def started(w, agent="build", task_id=12) -> Run:
     return await w.runs.get(run.id)
 
 
-async def moved(w, stage, task_id=12, since=None):
+async def moved(w, stage, task_id=12, since=None, entered=None):
     previous = w.tasks.put_in(stage, task_id)
-    w.service.task_moved(task_id, stage, previous, since)
+    w.service.task_moved(task_id, stage, previous, since, entered)
     await w.service.settled()
 
 
@@ -2485,6 +2489,33 @@ async def test_a_helper_asking_you_to_allow_its_teardown_waits_for_you():
     assert "it is in In progress now" in w.sessions.prompted[0][1]
 
 
+async def test_a_helper_that_keeps_its_turn_is_stopped_one_stop_wait_after_the_move():
+    """The wind-down and the stop share one deadline: a helper that never ends its turn is cancelled `stop_wait` after
+    the task left QA, not twice that. The landing waits that long, and a little more, for the task's agents."""
+    w = await setup(task(stage="ready"), stop_wait=0.5)
+    await in_qa(w)
+    helper = await started(w, "qa")
+    assert (await w.sessions.state(helper.session_id)) is SessionState.RUNNING
+    loop = asyncio.get_running_loop()
+    moved_at = loop.time()
+
+    w.service.task_moved(12, "done", w.tasks.put_in("done"))  # its turn goes on
+    await w.service.settled()
+    took = loop.time() - moved_at
+
+    [(sid, _)] = w.sessions.prompted  # it was asked to wind down first
+    assert sid == helper.session_id
+    stopped = await session(w, helper.id)
+    assert (stopped.status, stopped.end_reason) == (
+        RunStatus.STOPPED,
+        "the task left QA",
+    )
+    assert w.sessions.stopped[-1] == helper.session_id  # in its turn
+    assert 0.5 <= took < 0.9, (
+        took
+    )  # the wind-down's wait and then the stop's wait took 1.0
+
+
 async def test_a_helper_that_can_t_be_told_is_stopped_as_it_is_and_says_why():
     w = await setup(task(stage="ready"))
     await in_qa(w)
@@ -2904,6 +2935,34 @@ async def test_a_session_that_comes_live_after_its_task_left_its_column_ends_at_
         RunStatus.STOPPED,
         "the task left In progress while its agent was starting",
     )
+
+
+async def test_a_session_linked_after_its_task_left_its_column_is_not_taken_for_one_linked_by_hand():
+    """The work service links the session it started before it sees that the task left: the link is its own, and
+    stopping the session ends it. The next column's agents start: no session linked by hand keeps the task."""
+    w = await setup(task(stage="ready"))
+    start, save = w.sessions.start, w.runs.save
+
+    async def slow_start(spec):
+        started_session = await start(spec)
+        w.tasks.put_in("review")  # the task moves on while its agent starts
+        return started_session
+
+    async def slow_save(run):
+        if run.origin is Origin.LINKED:
+            # A slow write, as on a database: the unlink that stopping the session made is heard before it ends.
+            for _ in range(20):
+                await asyncio.sleep(0)
+        return await save(run)
+
+    w.sessions.start, w.runs.save = slow_start, slow_save
+    await moved(w, "in_progress")
+    w.sessions.start = start
+    w.service.task_moved(12, "review", "in_progress")
+    await w.service.settled()
+
+    assert [spec.agent for spec in w.sessions.started] == ["build", "review"]
+    assert [r.origin for r in await all_sessions(w)] == [Origin.STARTED] * 2
 
 
 # Subtasks

@@ -12,7 +12,11 @@ import pytest
 from naas_abi_core.services.work.runs.adapters.secondary.agent_session_agents import (
     AgentSessionAgents,
 )
-from naas_abi_core.services.work.runs.domain.models import Phase, SessionStart
+from naas_abi_core.services.work.runs.domain.models import (
+    Phase,
+    SessionFailure,
+    SessionStart,
+)
 from naas_abi_core.services.work.runs.domain.providers import AgentPreset
 
 
@@ -183,3 +187,126 @@ def test_a_workspace_coordinator_s_session_not_found_is_gone_only_when_its_accou
         asyncio.run(agents.resume("s1", ""))
     assert isinstance(refused.value, SessionGone) is gone
     assert "agent" in sessions.readers
+
+
+class FailedSessions:
+    """A session whose agent never started: its last `error` event says why, as the agent session service writes it.
+    `readable` False: the caller may not read it."""
+
+    def __init__(self, events: list[Any], readable: bool = True) -> None:
+        self._events = events
+        self._readable = readable
+
+    def get(self, session_id: str) -> Any:
+        if not self._readable:
+            from naas_abi_core.services.agent_session.AgentSessionPorts import (
+                SessionNotFoundError,
+            )
+
+            raise SessionNotFoundError(session_id)
+        return SimpleNamespace(id=session_id, last_seq=len(self._events))
+
+    def events(self, session_id: str, after_seq: int = 0, limit: int = 0) -> Any:
+        return [e for e in self._events if e.seq > after_seq][:limit]
+
+
+def _event(seq: int, kind: Any, **data: Any) -> Any:
+    from datetime import UTC, datetime
+
+    from naas_abi_core.services.agent_session.AgentSessionPorts import SessionEvent
+
+    return SessionEvent("s1", seq, datetime.now(UTC), kind, data)
+
+
+@pytest.mark.parametrize(
+    ("code", "lasting"),
+    [
+        ("no_credential", True),
+        ("login_not_offered", True),
+        ("login_not_usable", True),
+        # It says who made the call (a recovery not in person), not what the person has: the next start may work.
+        ("login_not_in_person", False),
+        ("sandbox_failed", False),
+        (None, False),
+    ],
+)
+def test_only_a_refusal_no_retry_clears_is_lasting(code, lasting):
+    assert SessionFailure("It couldn't start", code).lasting is lasting
+
+
+def test_why_a_work_agent_s_session_failed_is_its_last_error():
+    """A coordinator or a Master that cannot start shows why: the message of its session's last `error` event (a
+    start refused for want of a login names it). None with no error, or for a session the caller can't read."""
+    from naas_abi_core.services.agent_session.AgentSessionPorts import EventKind
+
+    why = "No login of yours can run this profile."
+    events = [
+        _event(1, EventKind.STATUS, state="starting"),
+        _event(2, EventKind.ERROR, code="no_credential", message=why),
+        _event(3, EventKind.STATUS, state="failed"),
+    ]
+    failure = asyncio.run(_agents(FailedSessions(events)).failure("s1"))  # type: ignore[arg-type]
+    assert failure is not None
+    assert (failure.reason, failure.code, failure.lasting) == (
+        why,
+        "no_credential",
+        True,
+    )
+    assert (
+        asyncio.run(_agents(FailedSessions(events[:1])).failure("s1")) is None  # type: ignore[arg-type]
+    )
+    assert (
+        asyncio.run(
+            _agents(FailedSessions(events, readable=False)).failure("s1")  # type: ignore[arg-type]
+        )
+        is None
+    )
+
+
+def test_a_session_that_clones_a_repository_makes_its_person_s_forge_user_first():
+    """The clone's git token is the person's forge user's: the work service makes it before a Master's session that
+    clones the project's repository starts, for the person the agent acts for. A session with no clone makes none.
+    When it can't be made, nothing starts, and the start says why."""
+    import dataclasses
+
+    from naas_abi_core.engine.call_context import (
+        current_call_context,
+        service_account,
+        use_call_context,
+        user,
+    )
+    from naas_abi_core.services.work.runs.domain.models import SessionFailed
+
+    made: list[tuple[str, str]] = []
+    sessions = CloningSessions()
+
+    def make(person: str, repository: str) -> None:
+        made.append((person, repository))
+
+    def agents(forge_user: Any) -> AgentSessionAgents:
+        return AgentSessionAgents(
+            sessions,
+            lambda workspace, project: f"{workspace}/work:project/{project}",
+            lambda workspace: workspace,
+            _home,
+            repository_of=lambda workspace, project: "acme/work",
+            forge_user=forge_user,
+        )
+
+    context = dataclasses.replace(
+        current_call_context(),
+        principal=service_account("work-agent-master"),
+        on_behalf_of=user("usr_mia"),
+    )
+    with use_call_context(context):
+        asyncio.run(agents(make).start(_start(Phase.MASTER, "m1")))
+        asyncio.run(agents(make).start(_start(Phase.COORDINATOR, "c1")))
+    assert made == [("usr_mia", "acme/work")]  # with its access to the repository
+    assert len(sessions.starts) == 2
+
+    def refused(person: str, repository: str) -> None:
+        raise ValueError("your account has no email")
+
+    with use_call_context(context), pytest.raises(SessionFailed, match="no email"):
+        asyncio.run(agents(refused).start(_start(Phase.MASTER, "m2")))
+    assert len(sessions.starts) == 2

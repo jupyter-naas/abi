@@ -65,18 +65,36 @@ class Project:
 
 # A `source_control` repository id: an optional forge name and a colon, then `<owner>/<name>`, where the owner may hold
 # GitLab's subgroups (`gitlab:group/sub/app`). `source_control` checks it again, and says whether it exists.
-REPOSITORY_ID = re.compile(
-    r"(?:[a-z][a-z0-9-]{0,31}:)?[A-Za-z0-9_.][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_.][A-Za-z0-9_.-]*)+"
-)
-MAX_REPOSITORY_ID = 300
+# The rule of a `source_control` repository id, as `coding_environment` checks it before a sandbox clones it
+# (`CodingEnvironmentPorts.repository_ok`): a project names only a repository its build can start on. A copy, since the
+# domain imports no service; both tests hold the same cases.
+MAX_OWNER_SEGMENTS = 20  # on a named forge (GitLab's subgroups); the default forge's owner is one segment
+MAX_SEGMENT = 100
+FORGE_NAME = re.compile(r"[a-z][a-z0-9-]{0,31}")
+
+
+def _segment_ok(part: str) -> bool:
+    return bool(
+        part
+        and len(part) <= MAX_SEGMENT
+        and part[0] not in ".-"
+        and all(c.isascii() and (c.isalnum() or c in "._-") for c in part)
+    )
 
 
 def repository_ok(value: str) -> bool:
-    """Whether `value` has the shape of a `source_control` repository id; no segment is `.` or `..`."""
-    if len(value) > MAX_REPOSITORY_ID or not REPOSITORY_ID.fullmatch(value):
+    """Whether `value` is a `source_control` repository id: `<owner>/<name>` on the default forge,
+    `<forge>:<owner>/<name>` on a named forge, where the owner can have up to `MAX_OWNER_SEGMENTS` segments. Each segment
+    is 1 to 100 letters, digits, `.`, `_`, `-`, and does not start with `.` or `-` (git and a shell read none as an
+    option)."""
+    if not isinstance(value, str):
         return False
-    path = value.split(":", 1)[-1]
-    return all(segment not in (".", "..") for segment in path.split("/"))
+    forge, sep, local = value.rpartition(":")
+    if sep and not FORGE_NAME.fullmatch(forge):
+        return False
+    parts = local.split("/")
+    most = MAX_OWNER_SEGMENTS + 1 if sep else 2
+    return 2 <= len(parts) <= most and all(_segment_ok(part) for part in parts)
 
 
 class InstructionLevel(StrEnum):

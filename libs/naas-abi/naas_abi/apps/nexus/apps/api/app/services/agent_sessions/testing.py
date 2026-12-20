@@ -48,9 +48,13 @@ from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.adapters.primary i
 from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.adapters.primary import (
     agent_sessions__primary_adapter__terminal as terminal_routes,
 )
+from naas_abi.apps.nexus.apps.api.app.services.coding_environment.adapters.primary.coding_environment__primary_adapter__guard import (  # noqa: E501
+    get_iam,
+)
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.testing import principal_of
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import SERVICE, WORKSPACE
 from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
+from naas_abi.apps.nexus.apps.api.app.services.work.coordinator_labels import get_workspace_names
 from naas_abi_core.engine.call_context import (
     CallContext,
     as_service_account,
@@ -363,15 +367,27 @@ class CookieNameSignIn(terminal_routes.TerminalSignIn):
         return self._caller(caller.secret)
 
 
+class FixedWorkspaceNames:
+    """Nexus's workspace names, by id: ``workspaces``."""
+
+    def __init__(self, workspaces: dict[str, str]) -> None:
+        self.workspaces = workspaces
+
+    async def __call__(self, ids: Any) -> dict[str, str]:
+        return {one: self.workspaces[one] for one in ids if one in self.workspaces}
+
+
 def build_app(
     nexus: NexusIam,
     service: AgentSessionService | None,
     *,
     source_control: Any = None,
     sign_in: CookieNameSignIn | None = None,
+    workspace_names: dict[str, str] | None = None,
 ) -> FastAPI:
     """``source_control``: the service a start with a repository ensures the
     caller's forge user with (none: the deployment has no source control).
+    ``workspace_names``: Nexus's names of workspaces, by id (none by default).
     ``sign_in``: the terminal socket's (a ``CookieNameSignIn`` of its own when
     not given; ``app.state.terminal_sign_in``)."""
     app = FastAPI()
@@ -395,6 +411,9 @@ def build_app(
     app.dependency_overrides[get_current_user_required] = signed_in
     app.dependency_overrides[routes.get_agent_session_service] = lambda: service
     app.dependency_overrides[routes._get_source_control_service] = lambda: source_control
+    app.dependency_overrides[get_iam] = lambda: nexus.iam
+    named = FixedWorkspaceNames(dict(workspace_names or {}))
+    app.dependency_overrides[get_workspace_names] = lambda: named
     return app
 
 

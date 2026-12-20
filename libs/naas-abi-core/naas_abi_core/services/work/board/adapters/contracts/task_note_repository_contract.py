@@ -165,3 +165,27 @@ class TaskNoteRepositoryContract:
             [theirs],
         )
         assert await repository.of_project(3) == []
+
+    async def test_a_note_written_with_a_key_is_found_by_it_in_its_task_only(
+        self, repository
+    ):
+        keyed = await repository.add(
+            1,
+            12,
+            "you",
+            NoteKind.NOTE,
+            "Fix it",
+            T0,
+            comments=[NEW],
+            by=Actor("user:3", "Ada"),
+            key="send-back-1",
+        )
+        await repository.add(1, 12, "you", NoteKind.NOTE, "other", T0)
+
+        found = await repository.of_key(12, "send-back-1")
+        assert found == keyed
+        assert found is not None and found.key == "send-back-1"
+        assert found.comments == (NEW,)
+        assert await repository.of_key(12, "send-back-2") is None
+        assert await repository.of_key(13, "send-back-1") is None
+        assert [n.key for n in await repository.of_task(12)] == ["send-back-1", None]

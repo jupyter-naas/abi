@@ -196,12 +196,11 @@ def test_an_app_link_keeps_off_module_routes(
     guard refuses it, whatever ``Host`` the request names."""
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
-    from naas_abi_core.apps.api import abi_api_key_auth
+    from naas_abi_core.apps.api import app_html_auth
     from naas_abi_core.apps.api.module_routes import mount_module_apis
 
-    monkeypatch.setenv("ABI_API_KEY", "deployment-key")
     monkeypatch.setattr(
-        abi_api_key_auth,
+        app_html_auth,
         "_EXTRA_APP_HTML_TOKEN_VALIDATORS",
         [app_html_access.validate_app_html_jwt],
     )

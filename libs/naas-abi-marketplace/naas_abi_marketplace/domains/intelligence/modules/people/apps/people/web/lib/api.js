@@ -24,6 +24,18 @@ async function postForm(path, form) {
   );
 }
 
+/** A JSON write (PUT, POST), under the same session as the reads. */
+async function sendJson(path, method, body) {
+  return readJson(
+    path,
+    await fetch(apiPath(path), {
+      method,
+      headers: { ...nexusAuthHeaders(), "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  );
+}
+
 async function readJson(path, response) {
   const body = await response.json().catch(() => null);
   if (!response.ok) {
@@ -60,6 +72,23 @@ export function fetchSuggestions(query) {
 
 export function fetchPerson(slug) {
   return getJson(`/people/${encodeURIComponent(slug)}`);
+}
+
+/** Show a person under another name; "" takes them back to their source's name. */
+export function updatePersonLabel(slug, label) {
+  return sendJson(`/people/${encodeURIComponent(slug)}/label`, "PUT", { label });
+}
+
+/** Two people side by side before `other` is merged into `slug`. */
+export function fetchMergePreview(slug, other) {
+  return getJson(
+    `/people/${encodeURIComponent(slug)}/merge-preview?other=${encodeURIComponent(other)}`,
+  );
+}
+
+/** Merge `body.other` into `slug`, the person kept. */
+export function mergePeople(slug, body) {
+  return sendJson(`/people/${encodeURIComponent(slug)}/merge`, "POST", body);
 }
 
 /** The person graph page's data, built live from the graph, opened on this person. */

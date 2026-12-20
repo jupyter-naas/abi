@@ -30,6 +30,7 @@
 //
 // Subjects:
 //   abi.svc.event.v1.append
+//   abi.svc.event.v1.append_many
 //   abi.svc.event.v1.query
 //   abi.svc.event.v1.max_seq
 //   abi.svc.event.v1.get_cursor
@@ -65,6 +66,26 @@ message AppendRequest {
 message AppendResponse {
   oneof result {
     StoredEvent event = 1;
+    abi.common.v1.CallError error = 2;
+  }
+}
+
+// Several events in one call and one transaction (IEventAdapter.append_many):
+// what a per-process queue sends, such as the action log of IAM enforcement
+// (#1865). All are stored or none; each keeps its own id, type and timestamp.
+message NewEvent {
+  string event_id = 1;
+  string event_type = 2;
+  string timestamp = 3;
+  bytes payload = 4;
+}
+message AppendManyRequest {
+  abi.common.v1.CallContext context = 1;
+  repeated NewEvent events = 2;
+}
+message AppendManyResponse {
+  oneof result {
+    StoredEvents events = 1;
     abi.common.v1.CallError error = 2;
   }
 }

@@ -23,6 +23,19 @@ export function moduleRowHref(workspaceId: string, module: string): string {
   return module ? `${page}?module=${encodeURIComponent(module)}` : page;
 }
 
+/** The action that uses each kind, the one an offer grants (`module_scopes.USE_ACTION` of the
+ *  engine): what a kind's row shows the events of (#1869). */
+export const MODULE_USE_ACTION: Record<OfferKind, string> = {
+  agents: 'module:UseAgent',
+  apps: 'module:OpenApp',
+  workflows: 'module:RunWorkflow',
+  pipelines: 'module:RunPipeline',
+  jobs: 'module:RunJob',
+};
+
+/** The catalog the Modules page reads what its actions emit of. */
+export const MODULE_EMITS_SERVICES = ['module'];
+
 export type ModuleOffer = 'whole' | 'items' | 'none';
 export const MODULE_OFFER_LABELS: Record<ModuleOffer, string> = {
   whole: 'Whole module',

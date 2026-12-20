@@ -48,6 +48,7 @@ from collections.abc import (
     Coroutine,
     Iterable,
     Iterator,
+    Sequence,
 )
 from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeoutError
@@ -2002,9 +2003,13 @@ class AcpRunner:
                     "The profile needs secrets, and this engine delivers no credentials"
                 )
             return {}
+        # First what its owner may use (no value read), then the record, then the
+        # delivery: a restart in the middle never loses a key that was sent.
+        usable = await asyncio.to_thread(self.credentials.usable, live.session, profile)
         if credential is None or not credential.is_login:
             # Before the call: a launch that fails after a grant is revoked too.
             live.credentials_given = True
+            self._keys_given(live, profile, None, usable)
             return await asyncio.to_thread(
                 self.credentials.launch, live.session, profile
             )
@@ -2013,7 +2018,9 @@ class AcpRunner:
         session = live.session
         grant = await asyncio.to_thread(chooser.launch, credential, session, profile)
         live.credentials_given = True
+        replaced = grant.replaces
         try:
+            self._keys_given(live, profile, replaced, usable)
             env = await asyncio.to_thread(
                 self.credentials.launch_login, session, profile, grant
             )
@@ -2021,6 +2028,40 @@ class AcpRunner:
             del grant  # the token: no reference stays in this frame
         await asyncio.to_thread(chooser.used, credential, session)
         return env
+
+    def _keys_given(
+        self,
+        live: _Live,
+        profile: Profile,
+        replaced: str | None,
+        usable: Sequence[str] | None,
+    ) -> None:
+        """Records on the session the key names this launch may give its agent,
+        before it gives anything: each of the profile's filled slots that its
+        owner may ``Use`` (``usable``, from ``CredentialDelivery.usable``; None:
+        the adapter cannot tell, each slot), but the one a person's login
+        replaces (``replaced``), added to those of its earlier launches. The
+        secret scan of its work reads them (as the work service's own check):
+        it never scans a key the owner may not use, which the delivery refuses
+        before it sends anything. Recorded before the delivery, so a restart in
+        the middle keeps a key that may have been sent. A session stored before
+        they were recorded (None) may have got any usable one at a launch
+        before: it starts from those, never from nothing."""
+        may = None if usable is None else set(usable)
+        slots = tuple(
+            key for _env, _provider, key in profile.secrets if may is None or key in may
+        )
+        given = tuple(
+            key
+            for env, _provider, key in profile.secrets
+            if env != replaced and (may is None or key in may)
+        )
+        before = live.session.keys_given
+        if before is None:
+            before = slots
+        keys = tuple(dict.fromkeys((*before, *given)))
+        if live.session.keys_given is None or keys != before:
+            self._save(live, keys_given=keys)
 
     async def _choose_credential(self, live: _Live, profile: Profile) -> None:
         """The credential of this start of the agent (``SessionCredentials``),

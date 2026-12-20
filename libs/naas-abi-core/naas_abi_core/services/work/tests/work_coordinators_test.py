@@ -43,10 +43,12 @@ from naas_abi_core.services.agent_session.AgentSessionService import (
 from naas_abi_core.services.agent_session.iam_catalog import (
     CATALOG as AGENT_SESSION_CATALOG,
 )
-from naas_abi_core.services.agent_session.tests.support import FAKE, build
-from naas_abi_core.services.agent_session.tests.support import (
-    catalog as profile_catalog,
+from naas_abi_core.services.agent_session.tests.own_logins import (
+    login_catalog,
+    login_services,
+    own_login,
 )
+from naas_abi_core.services.agent_session.tests.support import FAKE, build
 from naas_abi_core.services.iam import agent_accounts
 from naas_abi_core.services.iam.adapters.secondary.IAMStoreMemory import IAMStoreMemory
 from naas_abi_core.services.iam.IAMService import IAMService
@@ -102,12 +104,29 @@ class LocalBus:
     def __init__(self) -> None:
         self._subscribers: list[tuple[str, Callable[[bytes], None]]] = []
         self._lock = threading.Lock()
+        self._idle = threading.Condition(self._lock)
+        self._delivering = 0
+        self.dropping = False  # a bus can lose messages
 
     def publish(self, topic: str, routing_key: str, payload: bytes) -> None:
         with self._lock:
+            if self.dropping:
+                return
             subscribers = [cb for t, cb in self._subscribers if t == topic]
-        for callback in subscribers:
-            callback(payload)
+            self._delivering += 1
+        try:
+            for callback in subscribers:
+                callback(payload)
+        finally:
+            with self._lock:
+                self._delivering -= 1
+                self._idle.notify_all()
+
+    def drop_from_now(self) -> None:
+        """It loses every message from now on, once the ones it delivers now are given."""
+        with self._idle:
+            self.dropping = True
+            assert self._idle.wait_for(lambda: self._delivering == 0, 10.0)
 
     def subscribe(
         self, topic: str, routing_key: str, callback: Callable[[bytes], None]
@@ -126,6 +145,7 @@ class World:
     # The people's inbox, for a module that sets `NEEDS_YOU_INBOX = True`: the agent sessions' waits and the work
     # service's items go to it. Else None, and the agent sessions' waits are only recorded.
     notifications: NotificationService | None = None
+    bus: LocalBus | None = None  # the bus of the agent sessions' reports
 
     @property
     def host(self) -> WorkHost:
@@ -178,7 +198,9 @@ def world(request, work_store, object_storage, tmp_path) -> Iterator[World]:
     h.attach("builtin.admin", people["ada"].id, workspace)
 
     bus = LocalBus()
-    profiles_ = profile_catalog(FAKE, QUIET)
+    # Coordinators and Masters run on their person's own login: the fake programs take one, and each person has one
+    # (below). A run's session, started for its person, runs on the organisation's key.
+    profiles_ = login_catalog(FAKE, QUIET)
     notifications = (
         NotificationService(NotificationMemoryStore(), gate=OpenGate())
         if getattr(request.module, "NEEDS_YOU_INBOX", False)
@@ -189,16 +211,20 @@ def world(request, work_store, object_storage, tmp_path) -> Iterator[World]:
         if notifications is not None
         else {}
     )
+    clock = FakeClock(datetime.now(UTC))
     agent = build(
         tmp_path,
         offers=OfferCheckStaticAdapter(),
         publisher=LivePublisherBusAdapter(bus),
         profiles=profiles_,
-        clock=FakeClock(datetime.now(UTC)),
+        clock=clock,
         settings=RunnerSettings(idle_check_seconds=0, idle_stop_seconds=600),
+        **login_services(clock.now),
         **inbox,
     )
     agent.set_services(IEngine.Services(iam=iam, notification=notifications))
+    for person in people.values():
+        own_login(agent, person)
     agent.start_runner("engine-1")
 
     holder: list[WorkService] = []
@@ -230,7 +256,7 @@ def world(request, work_store, object_storage, tmp_path) -> Iterator[World]:
     host.start()
     wait_for(lambda: host.serving, what="the work lease")
     try:
-        yield World(h, work, agent, history, people, notifications)
+        yield World(h, work, agent, history, people, notifications, bus)
     finally:
         host.stop()
         agent.stop_runner()
@@ -350,7 +376,70 @@ def test_a_coordinator_whose_person_left_the_workspace_stops_with_the_reason(wor
 
     state = world.on_loop(lambda: org.coordinators.state(key))
     assert not state.live
-    assert state.error is not None and "ConfigureCoordinator" in state.error
+    assert state.error is not None and "no role in its workspace" in state.error
+
+
+def test_a_coordinator_with_no_login_of_its_person_fails_once_and_starts_again_with_one(
+    world,
+):
+    """Its person has no login its program can run on: its session is refused (`no_credential`), and that is the
+    only one: the coordinator does not start again by itself, its state says why, and a wake of the work service
+    starts nothing. Its person adds a login: it starts again at once, and runs."""
+    from naas_abi_core.services.agent_session.AgentSessionPorts import (
+        SessionState as AgentState,
+    )
+    from naas_abi_core.services.agent_session.tests.machine_support import as_user
+
+    with world.as_("ada"):
+        project = world.work.create_project(WS, NewProject("web"))
+    mia = world.people["mia"]
+    with as_user(mia):
+        for login in world.agent.logins.list_logins().logins:
+            world.agent.logins.remove_login(login.id)
+    key = project_key(project.id, mia.id)
+    _switch_on(world, key, "mia")
+    org = world.on_loop(lambda: world.host.organisation(ORG))
+
+    async def wake(reason: str) -> Any:
+        return await org.coordinators.wake(key, reason)
+
+    world.on_loop(lambda: wake("Look at the board"))
+    [failed] = wait_for(
+        lambda: [
+            s
+            for s in _coordinator_sessions(world, project.id)
+            if s.state is AgentState.FAILED
+        ],
+        what="the refused session",
+    )
+    state = wait_for(
+        lambda: (
+            st
+            if (st := world.on_loop(lambda: org.coordinators.state(key))).error
+            and not st.live
+            else None
+        ),
+        what="the reason in its state",
+    )
+    assert "login" in state.error
+    world.on_loop(lambda: wake("News of a task"))
+    for _ in range(3):
+        world.on_loop(org.coordinators.tick)
+    time.sleep(1.0)
+    assert [s.id for s in _coordinator_sessions(world, project.id)] == [failed.id]
+
+    own_login(world.agent, mia)
+
+    running = wait_for(
+        lambda: [
+            s
+            for s in _coordinator_sessions(world, project.id)
+            if s.id != failed.id and s.state is not AgentState.FAILED
+        ],
+        what="a new session once she has a login",
+    )
+    assert len(running) == 1
+    wait_for(lambda: world.on_loop(lambda: org.coordinators.state(key)).live)
 
 
 def _live(world: World, session_ids: set[str]) -> set[str]:
