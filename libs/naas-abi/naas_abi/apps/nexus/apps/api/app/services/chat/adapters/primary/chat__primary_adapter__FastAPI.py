@@ -62,6 +62,12 @@ from naas_abi.apps.nexus.apps.api.app.services.chat.chat_ingestion_jobs import (
 from naas_abi.apps.nexus.apps.api.app.services.chat.chat_ingestion_worker import (
     publish_chat_ingestion_job,
 )
+from naas_abi.apps.nexus.apps.api.app.services.chat.desktop_browser import (
+    DesktopBrowserDecision,
+    DesktopBrowserRequest,
+    answer_site_research,
+    choose_browser_tool,
+)
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares, guard
 from naas_abi.apps.nexus.apps.api.app.services.provider_runtime import check_ollama_status
@@ -349,6 +355,23 @@ async def get_ingestion_job_status(
     )
 
 
+@router.post("/desktop-browser/tool", dependencies=[declares("SendMessage")])
+async def desktop_browser_tool(
+    request: DesktopBrowserRequest,
+    current_user: User = Depends(get_current_user_required),
+    db: AsyncSession = Depends(get_db),
+) -> DesktopBrowserDecision:
+    if not request.workspace_id:
+        raise HTTPException(status_code=400, detail="workspace_id is required")
+    with bind_registry(db) as registry:
+        await authorize_turn(registry.chat, request, current_user)
+    try:
+        return await asyncio.wait_for(choose_browser_tool(request), timeout=12)
+    except Exception:
+        logger.warning("Desktop browser tool routing failed", exc_info=True)
+        return DesktopBrowserDecision()
+
+
 @router.post("/complete", dependencies=[declares("SendMessage")])
 async def complete_chat(
     request: ChatRequest,
@@ -359,6 +382,44 @@ async def complete_chat(
         await authorize_turn(registry.chat, request, current_user)
         await bind_turn_agents(registry, request, current_user)
         try:
+            if request.desktop_research:
+                answer = await asyncio.wait_for(answer_site_research(request), timeout=90)
+                now = datetime.now(UTC).replace(tzinfo=None)
+                conversation_id = await registry.chat.get_or_create_conversation(
+                    current_user.id,
+                    request.conversation_id,
+                    request.workspace_id,
+                    request.message,
+                    request.agent,
+                    now,
+                )
+                await registry.chat.create_message(
+                    current_user.id,
+                    conversation_id,
+                    "user",
+                    request.message,
+                    now,
+                )
+                message_id = await registry.chat.create_message(
+                    current_user.id,
+                    conversation_id,
+                    "assistant",
+                    answer,
+                    now,
+                    request.agent,
+                )
+                await db.commit()
+                return ChatResponse(
+                    conversation_id=conversation_id,
+                    message=Message(
+                        id=message_id,
+                        conversation_id=conversation_id,
+                        role="assistant",
+                        content=answer,
+                        agent=request.agent,
+                        created_at=now,
+                    ),
+                )
             result = await registry.chat.complete_chat_request(
                 user_id=current_user.id,
                 request=to_complete_chat_input(request=request),

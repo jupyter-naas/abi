@@ -1,0 +1,8 @@
+{
+  "name": "abi-desktop",
+  "version": "0.0.4",
+  "private": true,
+  "main": "src/main.cjs",
+  "scripts": { "start": "electron ." },
+  "devDependencies": { "electron": "45.7.0" }
+}

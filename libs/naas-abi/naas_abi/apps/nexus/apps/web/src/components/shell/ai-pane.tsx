@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { History, MessageSquare, MoreHorizontal, Plus, X } from 'lucide-react';
+import { Globe, History, MessageSquare, MoreHorizontal, Plus, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { downloadConversationTranscript } from '@/lib/chat-transcript-export';
 import { usePathname, useSearchParams } from 'next/navigation';
@@ -21,6 +21,7 @@ import {
   getPaneSurfaceForPath,
 } from '@/lib/feature-office-agents';
 import { ColumnResizeHandle } from '@/components/ui/split-pane';
+import { DesktopBrowserPanel } from '@/components/chat/desktop-browser-panel';
 import dynamic from 'next/dynamic';
 
 const ChatInterface = dynamic(
@@ -36,8 +37,10 @@ const ChatInterface = dynamic(
 export function AIPane() {
   const [mounted, setMounted] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
+  const [draftTabOpen, setDraftTabOpen] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [showOverflow, setShowOverflow] = useState(false);
+  const paneRef = useRef<HTMLElement>(null);
   const dragStartX = useRef(0);
   const dragStartWidth = useRef(0);
   const isDraggingRef = useRef(false);
@@ -45,8 +48,41 @@ export function AIPane() {
 
   const contextPanelOpen = useWorkspaceStore((s) => s.contextPanelOpen);
   const toggleContextPanel = useWorkspaceStore((s) => s.toggleContextPanel);
-  const aiPaneWidth = useWorkspaceStore((s) => s.aiPaneWidth);
-  const setAiPaneWidth = useWorkspaceStore((s) => s.setAiPaneWidth);
+  const panelMode = useWorkspaceStore((s) => s.contextPanelMode);
+  const setPanelMode = useWorkspaceStore((s) => s.setContextPanelMode);
+  const desktopBrowser = mounted && window.abiDesktop?.browserCommand ? window.abiDesktop : undefined;
+  const showBrowser = Boolean(desktopBrowser && panelMode === 'browser');
+  const showChooser = panelMode === 'choose' || (panelMode === 'browser' && !desktopBrowser);
+  const showChat = !showBrowser && !showChooser;
+  const [browserState, setBrowserState] = useState<AbiBrowserState>({ tabs: [] });
+  const [browserError, setBrowserError] = useState(false);
+  const activeBrowserTab = browserState.tabs.find((tab) => tab.id === browserState.activeTab);
+
+  useEffect(() => {
+    if (!desktopBrowser) return;
+    let live = true;
+    const update = (state: AbiBrowserState) => { if (live) setBrowserState(state); };
+    const stop = desktopBrowser.onBrowserState(update);
+    void desktopBrowser.browserCommand('state').then((state) => {
+      if (state) update(state);
+    }).catch(() => { if (live) setBrowserError(true); });
+    return () => { live = false; stop(); };
+  }, [desktopBrowser]);
+
+  async function browserTab(command: 'new' | 'select' | 'close', id?: number) {
+    if (!desktopBrowser) return;
+    setBrowserError(false);
+    try {
+      await desktopBrowser.browserCommand(command, id);
+      if (command !== 'close') setPanelMode('browser');
+      if (command === 'new') {
+        await desktopBrowser.browserCommand('navigate', 'https://www.google.com/');
+      }
+    } catch {
+      setBrowserError(true);
+    }
+  }
+  const [paneWidth, setPaneWidth] = useState<number>();
   const paneConversationId = useWorkspaceStore((s) => s.paneConversationId);
   const setPaneConversationId = useWorkspaceStore((s) => s.setPaneConversationId);
   const paneOpenTabIds = useWorkspaceStore((s) => s.paneOpenTabIds);
@@ -82,7 +118,12 @@ export function AIPane() {
     const onMove = (e: MouseEvent) => {
       if (!isDraggingRef.current) return;
       const delta = dragStartX.current - e.clientX;
-      setAiPaneWidth(dragStartWidth.current + delta);
+      const availableWidth = paneRef.current?.parentElement?.clientWidth;
+      if (availableWidth === undefined) return;
+      const handleWidth = paneRef.current?.previousElementSibling?.getBoundingClientRect().width ?? 0;
+      const maxWidth = availableWidth - handleWidth;
+      const width = Math.min(dragStartWidth.current + delta, maxWidth);
+      setPaneWidth(Math.max(Math.min(320, maxWidth * 0.4), width));
     };
     const onUp = () => {
       if (!isDraggingRef.current) return;
@@ -99,7 +140,7 @@ export function AIPane() {
       document.body.style.cursor = '';
       document.body.style.userSelect = '';
     };
-  }, [setAiPaneWidth]);
+  }, []);
 
   useEffect(() => {
     if (!showHistory && !showOverflow) return;
@@ -119,15 +160,16 @@ export function AIPane() {
       isDraggingRef.current = true;
       setIsDragging(true);
       dragStartX.current = e.clientX;
-      dragStartWidth.current = aiPaneWidth;
+      dragStartWidth.current = paneRef.current?.getBoundingClientRect().width ?? 0;
       document.body.style.cursor = 'col-resize';
       document.body.style.userSelect = 'none';
     },
-    [aiPaneWidth]
+    []
   );
 
   const handleNewChat = () => {
     const ws = useWorkspaceStore.getState();
+    setDraftTabOpen(true);
     setPaneConversationId(null);
     // New blank pane chat: restore this section's agent (or the workspace
     // default) unless the user picked another agent in the selector
@@ -194,36 +236,43 @@ export function AIPane() {
   return (
     <>
       {isDragging && <div className="fixed inset-0 z-50 cursor-col-resize" />}
-      <ColumnResizeHandle onMouseDown={handleDragStart} label="Drag to resize chat pane" isActive={isDragging} />
+      <ColumnResizeHandle onMouseDown={handleDragStart} label="Drag to resize side panel" isActive={isDragging} />
       <aside
-        className="flex h-full shrink-0 flex-col border-l border-border/50 bg-background"
-        style={{ width: aiPaneWidth }}
+        ref={paneRef}
+        className="flex h-full max-w-[calc(100%-0.125rem)] shrink-0 flex-col border-l border-border/50 bg-background"
+        style={{ width: paneWidth ?? '40%' }}
         data-ai-pane="true"
       >
         <div className="flex h-10 shrink-0 items-stretch border-b border-border/50">
           <div
             className="flex min-w-0 flex-1 items-stretch overflow-x-auto"
             role="tablist"
-            aria-label="Open chats"
+            aria-label="Side panel tabs"
           >
-            {showNewChatTab && (
+            {showNewChatTab && (draftTabOpen || showChat || openTabs.length > 0) && (
               <div
                 role="tab"
-                aria-selected
+                aria-selected={showChat}
                 className={cn(
                   'group/tab relative flex max-w-[160px] shrink-0 items-center gap-1 border-r border-border/50 pl-3 pr-1 text-xs',
                   'bg-background text-foreground'
                 )}
               >
-                <span className="flex min-w-0 flex-1 items-center gap-1.5 py-2">
+                <button type="button" onClick={() => setPanelMode('chat')} className="flex min-w-0 flex-1 items-center gap-1.5 py-2">
                   <MessageSquare size={12} className="shrink-0 text-muted-foreground" />
                   <span className="truncate font-medium">New chat</span>
-                </span>
+                </button>
                 <button
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
-                    toggleContextPanel();
+                    setDraftTabOpen(false);
+                    if (openTabs.length > 0) {
+                      openPaneTab(openTabs[0].id);
+                      setPanelMode('chat');
+                    } else {
+                      setPanelMode('choose');
+                    }
                   }}
                   className="rounded p-0.5 text-muted-foreground opacity-70 transition-opacity hover:bg-muted hover:text-foreground group-hover/tab:opacity-100 focus-visible:opacity-100"
                   style={{ borderRadius: 'var(--org-border-radius, 0px)' }}
@@ -235,7 +284,7 @@ export function AIPane() {
               </div>
             )}
             {openTabs.map((tab) => {
-              const active = paneConversationId === tab.id;
+              const active = showChat && paneConversationId === tab.id;
               return (
                 <div
                   key={tab.id}
@@ -250,7 +299,7 @@ export function AIPane() {
                 >
                   <button
                     type="button"
-                    onClick={() => openPaneTab(tab.id)}
+                    onClick={() => { openPaneTab(tab.id); setPanelMode('chat'); }}
                     className="min-w-0 flex-1 truncate py-2 text-left font-medium"
                     title={tab.title}
                   >
@@ -276,16 +325,41 @@ export function AIPane() {
                 </div>
               );
             })}
+            {desktopBrowser && browserState.tabs.map((tab) => {
+              const active = showBrowser && tab.id === browserState.activeTab;
+              return (
+                <div key={tab.id} role="tab" aria-selected={active}
+                  className={cn(
+                    'group/tab flex max-w-[160px] shrink-0 items-center gap-1 border-r border-border/50 pl-3 pr-1 text-xs',
+                    active ? 'bg-background text-foreground' : 'bg-muted/30 text-muted-foreground hover:bg-muted/50 hover:text-foreground',
+                  )}>
+                  <button type="button" onClick={() => void browserTab('select', tab.id)}
+                    className="flex min-w-0 items-center gap-1.5 py-2 font-medium" title={tab.title}>
+                    <Globe size={12} className="shrink-0" />
+                    <span className="truncate">{tab.title}</span>
+                  </button>
+                  <button type="button" onClick={() => void browserTab('close', tab.id)}
+                    className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                    aria-label={`Fermer ${tab.title}`}>
+                    <X size={12} />
+                  </button>
+                </div>
+              );
+            })}
           </div>
 
           <div className="relative flex shrink-0 items-center gap-0.5 px-1.5" ref={controlsRef}>
             <button
               type="button"
-              onClick={handleNewChat}
+              onClick={() => {
+                setShowHistory(false);
+                setShowOverflow(false);
+                setPanelMode('choose');
+              }}
               className="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
               style={{ borderRadius: 'var(--org-border-radius, 0px)' }}
-              title="New chat"
-              aria-label="New chat"
+              title="Add tab"
+              aria-label="Add tab"
             >
               <Plus size={16} />
             </button>
@@ -297,6 +371,7 @@ export function AIPane() {
               }}
               className={cn(
                 'rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground',
+                !showChat && 'hidden',
                 showHistory && 'bg-muted text-foreground'
               )}
               style={{ borderRadius: 'var(--org-border-radius, 0px)' }}
@@ -314,6 +389,7 @@ export function AIPane() {
               }}
               className={cn(
                 'rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground',
+                !showChat && 'hidden',
                 showOverflow && 'bg-muted text-foreground'
               )}
               style={{ borderRadius: 'var(--org-border-radius, 0px)' }}
@@ -329,8 +405,8 @@ export function AIPane() {
               onClick={toggleContextPanel}
               className="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
               style={{ borderRadius: 'var(--org-border-radius, 0px)' }}
-              title="Close chat pane"
-              aria-label="Close chat pane"
+              title="Close side panel"
+              aria-label="Close side panel"
             >
               <X size={16} />
             </button>
@@ -413,7 +489,25 @@ export function AIPane() {
             )}
           </div>
         </div>
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        {showChooser && (
+          <div className="grid min-h-0 flex-1 place-content-center px-6" aria-label="Choose a tab type">
+            <div className="grid w-56 gap-1">
+              <button type="button" onClick={() => { handleNewChat(); setPanelMode('chat'); }}
+                className="flex items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-muted focus-visible:bg-muted">
+                <MessageSquare size={16} /> Side chat
+              </button>
+              {desktopBrowser && <button type="button" onClick={() => void browserTab('new')}
+                className="flex items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-muted focus-visible:bg-muted">
+                <Globe size={16} /> Browser
+              </button>}
+            </div>
+          </div>
+        )}
+        {browserError && <p role="alert" className="px-3 py-2 text-xs text-destructive">Impossible de modifier les onglets.</p>}
+        {showBrowser && desktopBrowser && (
+          <DesktopBrowserPanel bridge={desktopBrowser} dragging={isDragging} active={activeBrowserTab} />
+        )}
+        <div className={cn('min-h-0 flex-1 flex-col overflow-hidden', showChat ? 'flex' : 'hidden')}>
           <ChatInterface surface="pane" />
         </div>
       </aside>

@@ -155,8 +155,8 @@ export function TopNav() {
               'hover:bg-muted hover:text-foreground',
               panelOpen ? 'bg-muted text-foreground' : 'text-muted-foreground'
             )}
-            title="Toggle Abi chat pane (⌘K)"
-            aria-label="Toggle Abi chat pane"
+            title="Toggle side panel (⌘K)"
+            aria-label="Toggle side panel"
             aria-pressed={panelOpen}
           >
             <PanelRight size={14} />

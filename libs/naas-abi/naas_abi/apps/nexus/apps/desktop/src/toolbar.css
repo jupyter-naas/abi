@@ -1,0 +1,6 @@
+:root { color-scheme: light dark; font: 14px system-ui, sans-serif; }
+body { margin: 0; padding: 18px; background: Canvas; color: CanvasText; }
+form { display: flex; align-items: center; gap: 8px; }
+button, input { font: inherit; border: 1px solid GrayText; border-radius: 6px; padding: 6px 9px; }
+input { flex: 1; min-width: 0; }
+output { display: block; margin-top: 8px; }

@@ -1,8 +1,9 @@
 'use client';
 
+import { browser_open, chooseBrowserTool, researchActiveSite } from '@/lib/desktop-browser-tools';
 import React, { useState, useRef, useEffect, useMemo, useCallback, useLayoutEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { Send, Plus, Bot, AlertCircle, Brain, ChevronDown, X, ArrowUp, ExternalLink, HardDrive, RefreshCw, Mic, Check, Loader2, Wrench, Copy, FileText, ThumbsUp, ThumbsDown, Volume2, Square, Columns2 } from 'lucide-react';
+import { Send, Plus, Bot, AlertCircle, Brain, ChevronDown, X, ArrowUp, ExternalLink, HardDrive, RefreshCw, Mic, Check, Loader2, Wrench, Copy, FileText, ThumbsUp, ThumbsDown, Volume2, Square, Columns2, Globe } from 'lucide-react';
 import Image from 'next/image';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import ReactMarkdown from 'react-markdown';
@@ -470,6 +471,11 @@ export function ChatInterface({
   const isPane = surface === 'pane';
   const [mounted, setMounted] = useState(false);
   const [input, setInputValue] = useState('');
+  const browserOpen = useWorkspaceStore((s) => s.contextPanelOpen && s.contextPanelMode === 'browser');
+  const [readingDesktopTab, setReadingDesktopTab] = useState(false);
+  const [desktopTabError, setDesktopTabError] = useState<string | null>(null);
+  const readingDesktopTabRef = useRef(false);
+  const desktopBrowser = mounted ? window.abiDesktop : undefined;
   const [isLoading, setIsLoading] = useState(false);
   const [requestSentAt, setRequestSentAt] = useState<number | null>(null);
   const isSubmittingRef = useRef(false);
@@ -998,6 +1004,42 @@ export function ChatInterface({
       if (typingTimeoutRef.current) {
         clearTimeout(typingTimeoutRef.current);
       }
+    }
+  };
+
+  const attachActiveDesktopTab = async () => {
+    if (!desktopBrowser || readingDesktopTabRef.current || isSubmittingRef.current) return;
+    readingDesktopTabRef.current = true;
+    setReadingDesktopTab(true);
+    setDesktopTabError(null);
+    const conversation = readSurfaceConversationId();
+    const workspace = useWorkspaceStore.getState().currentWorkspaceId;
+    const sameChat = () =>
+      textareaRef.current !== null &&
+      readSurfaceConversationId() === conversation &&
+      useWorkspaceStore.getState().currentWorkspaceId === workspace;
+
+    try {
+      const page = await desktopBrowser.readActiveTab();
+      if (!sameChat()) return;
+      const draft = suggestionPreviewRef.current ? '' : textareaRef.current?.value.trimEnd();
+      const pageContext = [
+        `[Page web jointe] ${page.title || page.url}`,
+        page.url,
+        '',
+        page.text,
+        ...(page.truncated ? ['[Extrait tronqué]'] : []),
+        '[/Page web jointe]',
+      ].join('\n');
+      handleInputChange(draft ? `${draft}\n\n${pageContext}` : pageContext);
+      focusChatInput();
+    } catch {
+      if (sameChat()) {
+        setDesktopTabError('Impossible de joindre cet onglet. Ouvre une page et attends la fin du chargement.');
+      }
+    } finally {
+      readingDesktopTabRef.current = false;
+      setReadingDesktopTab(false);
     }
   };
 
@@ -1731,7 +1773,7 @@ export function ChatInterface({
     regenerateOf?: string
   ) => {
     e?.preventDefault();
-    if (isSubmittingRef.current) return;
+    if (isSubmittingRef.current || readingDesktopTabRef.current) return;
     const sourceText = messageOverride !== undefined ? messageOverride : input;
     if ((!sourceText.trim() && attachedImages.length === 0 && pendingFileAttachments.length === 0) || isLoading) return;
     isSubmittingRef.current = true;
@@ -1864,6 +1906,89 @@ export function ChatInterface({
         existingConversationBeforeSend;
     }
 
+    const browserTurn = workspaceIdForSend ? {
+      message: sourceText,
+      workspace_id: workspaceIdForSend,
+      conversation_id: existingConversationBeforeSend.isDraft ? undefined : conversationId,
+      agent: effectiveAgent || 'aia',
+    } : undefined;
+    const desktopRequest = desktopBrowser?.browserCommand && !isPane && !regenerateOf &&
+      browserTurn && sourceText.trim() && !sourceText.trimStart().startsWith('/') &&
+      attachedImages.length === 0 && pendingFileAttachments.length === 0
+      ? await chooseBrowserTool(desktopBrowser, getApiBase(), browserTurn).catch(() => undefined)
+      : undefined;
+    let desktopPageContext: string | undefined;
+    if (desktopRequest && desktopBrowser && browserTurn) {
+      if (desktopRequest.tool === 'browser_open') {
+        addMessage(conversationId, { role: 'user', content: sourceText.trim() });
+        handleInputChange('');
+        const workspace = useWorkspaceStore.getState();
+        workspace.setContextPanelOpen(true, 'browser');
+        try {
+          await browser_open(desktopBrowser, desktopRequest.url);
+          addMessage(conversationId, {
+            role: 'assistant',
+            agent: effectiveAgent,
+            content: `Page ouverte dans le navigateur : ${desktopRequest.url}`,
+          });
+        } catch {
+          addMessage(conversationId, { role: 'system', content: 'Impossible d’ouvrir cette page.' });
+        } finally {
+          isSubmittingRef.current = false;
+        }
+        return;
+      }
+
+      try {
+        const pages = await researchActiveSite(desktopBrowser, getApiBase(), browserTurn);
+        if (pages.length > 1) {
+          setIsLoading(true);
+          try {
+            const response = await authFetch(`${getApiBase()}/api/chat/complete`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                ...browserTurn,
+                conversation_id: conversationId,
+                desktop_research: pages.slice(-2).reverse().map((page, index) => ({
+                  url: page.url,
+                  title: page.title,
+                  text: page.text.slice(0, index === 0 ? 5000 : 800),
+                })),
+              }),
+              signal: AbortSignal.timeout(95_000),
+            });
+            if (!response.ok) throw new Error('Research answer failed');
+            const result = await response.json();
+            bindConversation(result.conversation_id);
+            await loadConversationMessages(result.conversation_id);
+            setInput('');
+          } catch {
+            addMessage(conversationId, { role: 'system', content: 'Impossible de générer la réponse à partir des pages consultées.' });
+          } finally {
+            setIsLoading(false);
+            isSubmittingRef.current = false;
+          }
+          return;
+        }
+        desktopPageContext = [
+          ...pages.slice(-2).reverse().map((page, index) => [
+            `[Source consultée] ${page.title || page.url}`,
+            page.url,
+            page.text.slice(0, index === 0 ? 5000 : 800),
+            '[/Source consultée]',
+          ].join('\n')),
+          `Demande : ${sourceText.trim()}. Réponds dans la langue de la demande à partir des sources ci-dessus. Cite en Markdown les liens exacts des pages qui appuient la réponse. Si les pages ne contiennent pas l’information, précise ce qui manque.`,
+        ].join('\n\n');
+      } catch {
+        addMessage(conversationId, { role: 'user', content: sourceText.trim() });
+        addMessage(conversationId, { role: 'system', content: 'Ouvre une page web et attends la fin de son chargement.' });
+        handleInputChange('');
+        isSubmittingRef.current = false;
+        return;
+      }
+    }
+
     // ---- Slash commands: /skills, /create-skill <desc>, /<skill_slug> [args] ----
     // The compact "/command" the user typed is what gets displayed, persisted, and
     // sent to the model as-is — the agent already knows how to handle it from the
@@ -1919,7 +2044,7 @@ export function ChatInterface({
     // Add user message with images and file attachments
     addMessage(conversationId, {
       role: 'user',
-      content: sourceText.trim() || (attachedImages.length > 0 ? 'What is in this image?' : ''),
+      content: desktopPageContext ?? (sourceText.trim() || (attachedImages.length > 0 ? 'What is in this image?' : '')),
       images: currentImages.length > 0 ? currentImages : undefined,
       fileAttachments: currentFileAttachments.length > 0 ? currentFileAttachments : undefined,
       // Flags the duplicate so later turns don't send the model the same
@@ -1927,7 +2052,7 @@ export function ChatInterface({
       ...(regenerateOf ? { replayedPrompt: true, regenerateOf } : {}),
     });
 
-    const userMessage = sourceText.trim() || (currentImages.length > 0 ? 'What is in this image?' : '');
+    const userMessage = desktopPageContext ?? (sourceText.trim() || (currentImages.length > 0 ? 'What is in this image?' : ''));
     const conversationAfterSend = useWorkspaceStore
       .getState()
       .conversations.find((conversation) => conversation.id === conversationId);
@@ -3183,6 +3308,22 @@ export function ChatInterface({
                       <Plus size={20} />
                     </button>
 
+                    {desktopBrowser?.browserCommand && browserOpen && !isPane && (
+                      <button
+                        type="button"
+                        className="chat-composer-action"
+                        disabled={readingDesktopTab || isLoading}
+                        onClick={() => void attachActiveDesktopTab()}
+                        title={desktopTabError ?? 'Joindre l’onglet actif'}
+                        aria-label="Joindre l’onglet actif"
+                      >
+                        {readingDesktopTab ? <Loader2 size={16} className="animate-spin" /> : <Globe size={16} />}
+                      </button>
+                    )}
+                    {browserOpen && desktopTabError && (
+                      <span role="alert" className="text-xs text-destructive">{desktopTabError}</span>
+                    )}
+
                     <ContextUsageMeter snapshot={contextUsage} />
 
                     {/* My Files picker */}
@@ -3373,7 +3514,7 @@ export function ChatInterface({
     )}
 
     {/* Desktop: drag handle + side panel */}
-    {previewUrl && !isMobile && (
+    {previewUrl && !isMobile && !(desktopBrowser?.browserCommand && browserOpen) && (
       <>
         {/* Resize handle — 8 px hit-area with a 1 px visible line in the centre */}
         <div
