@@ -8,7 +8,7 @@ import { DatasetSchemaList } from '@/components/datasets/dataset-schema';
 import { formatCount } from '../data-model';
 import type { ResourceDetail, ResourceEntry } from '../data-types';
 import { Badge } from '@/components/ui/badge';
-import { CopyButton } from '../data-ui';
+import { CopyButton } from '@/components/ui/copy-button';
 import { DataGrid } from '@/components/datasets/data-grid';
 import { csvDropName, csvProblem } from '@/components/datasets/dataset-csv';
 import type { ServiceView } from './types';

@@ -42,6 +42,37 @@ async def record(db: AsyncSession, name: str, report: Mapping[str, Any]) -> None
         await db.rollback()  # another process recorded it first
 
 
+async def report_of(db: AsyncSession, name: str) -> dict[str, Any] | None:
+    """The report recorded with ``name``; None when nothing is."""
+    await db.execute(text(_MARKER_TABLE))
+    found = (
+        await db.execute(text("SELECT report FROM iam_migrations WHERE name = :n"), {"n": name})
+    ).first()
+    if found is None:
+        return None
+    try:
+        report = json.loads(found[0] or "{}")
+    except ValueError:
+        return {}
+    return report if isinstance(report, dict) else {}
+
+
+async def rewrite(db: AsyncSession, name: str, report: Mapping[str, Any]) -> None:
+    """Record ``name`` with ``report``, in place of what was recorded with it (a move's
+    state between starts, such as its attempts)."""
+    await db.execute(text(_MARKER_TABLE))
+    await db.execute(text("DELETE FROM iam_migrations WHERE name = :n"), {"n": name})
+    await db.execute(
+        text("INSERT INTO iam_migrations (name, applied_at, report) VALUES (:n, :at, :r)"),
+        {
+            "n": name,
+            "at": datetime.now(UTC).replace(tzinfo=None),
+            "r": json.dumps(dict(report)),
+        },
+    )
+    await db.commit()
+
+
 async def access_policies(db: AsyncSession) -> dict[str, str]:
     """``{container: access policy id}`` of every organization and workspace Nexus
     recorded (``container_defaults``)."""

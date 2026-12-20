@@ -247,6 +247,48 @@ class RepoTokenRevoked(_SourceControlEvent):
     repo_id: Annotated[str, Field(description="Repository id (owner/name).")] | None = None
 
 
+class GitTokenRevoked(_SourceControlEvent):
+    """A git token of a forge user was revoked, by its name: whose and which,
+    never the token."""
+
+    _class_uri: ClassVar[str] = f"{_NS}GitTokenRevoked"
+    _name: ClassVar[str] = "GitTokenRevoked"
+    _property_uris: ClassVar[dict] = _common_uris(
+        {"username": f"{_NS}username", "token_name": f"{_NS}tokenName"}
+    )
+    _object_properties: ClassVar[set[str]] = set()
+
+    username: Annotated[str, Field(description="Forge username the token was for.")] | None = None
+    token_name: Annotated[str, Field(description="Name of the token revoked.")] | None = None
+
+
+class ProposalUpdated(_SourceControlEvent):
+    """A change proposal was closed, reopened, moved to another target branch,
+    or had its title or body changed. The record names what changed, never the
+    body's text."""
+
+    _class_uri: ClassVar[str] = f"{_NS}ProposalUpdated"
+    _name: ClassVar[str] = "ProposalUpdated"
+    _property_uris: ClassVar[dict] = _common_uris(
+        {
+            "repo_id": f"{_NS}repoId",
+            "number": f"{_NS}number",
+            "state": f"{_NS}state",
+            "target_branch": f"{_NS}targetBranch",
+            "title": f"{_NS}title",
+            "changed": f"{_NS}changed",
+        }
+    )
+    _object_properties: ClassVar[set[str]] = set()
+
+    repo_id: Annotated[str, Field(description="Repository id (owner/name).")] | None = None
+    number: Annotated[int, Field(description="Proposal number within the repository.")] | None = None
+    state: Annotated[str, Field(description="The new state (open or closed), if it changed.")] | None = None
+    target_branch: Annotated[str, Field(description="The new target branch, if it changed.")] | None = None
+    title: Annotated[str, Field(description="The new title, if it changed.")] | None = None
+    changed: Annotated[str, Field(description="What changed, comma-separated: state, target_branch, title, body.")] | None = None
+
+
 # Rebuild models to resolve forward references
 ProposalOpened.model_rebuild()
 ReviewSubmitted.model_rebuild()
@@ -254,6 +296,8 @@ ProposalMerged.model_rebuild()
 ProposalMergeBlocked.model_rebuild()
 RepoTokenMinted.model_rebuild()
 RepoTokenRevoked.model_rebuild()
+GitTokenRevoked.model_rebuild()
+ProposalUpdated.model_rebuild()
 RepoChange.model_rebuild()
 BranchChange.model_rebuild()
 FilesCommitted.model_rebuild()

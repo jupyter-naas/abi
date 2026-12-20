@@ -57,6 +57,7 @@ from naas_abi_core.services.agent_session.MachinePorts import (
     new_code,
 )
 from naas_abi_core.services.agent_session.ontologies.modules.AgentSessionEventOntology import (
+    AllMachinesListed,
     MachineEnrolled,
     MachineRemoved,
 )
@@ -330,7 +331,17 @@ class MachineService(Machines):
         limit: int = 50,
         include_removed: bool = False,
     ) -> MachinePage:
-        return self._page("ListAllMachines", None, cursor, limit, include_removed)
+        page = self._page("ListAllMachines", None, cursor, limit, include_removed)
+        if page.items:
+            # An administrator read every person's machines: how many, not which.
+            self._emit(
+                AllMachinesListed(
+                    user=call_subject(),
+                    include_removed=include_removed,
+                    count=len(page.items),
+                )
+            )
+        return page
 
     def get(self, machine_id: str) -> Machine:
         return self._check("GetMachine", machine_id)

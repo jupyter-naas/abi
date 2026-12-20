@@ -87,6 +87,11 @@ _ENTRIES: list[PlatformTableEntry] = [
         ),
         ("workspaces", "Workspaces", "Workspaces with their organization and owner."),
         (
+            "workspace_home_widgets",
+            "Workspace Home widgets",
+            "Each workspace's Home layout: its widgets in order, shared by its members.",
+        ),
+        (
             "workspace_members",
             "Workspace members",
             "Workspace members (roles are IAM's attachments, not rows here).",

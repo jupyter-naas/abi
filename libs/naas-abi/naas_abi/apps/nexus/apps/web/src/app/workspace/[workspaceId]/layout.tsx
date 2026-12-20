@@ -7,6 +7,7 @@ import { GraphExportResume } from '@/components/graph/graph-export-resume';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { selectSession, useAuthStore } from '@/stores/auth';
 import { useWebPassReady } from '@/lib/use-web-pass-ready';
+import { FeatureRouteLoading } from '@/components/shell/feature-route-loading';
 
 export default function WorkspaceIdLayout({
   children,
@@ -64,7 +65,7 @@ export default function WorkspaceIdLayout({
         if (slugRes.ok) {
           const row = (await slugRes.json()) as { id?: string };
           if (row?.id && !cancelled) {
-            const suffix = (pathname || '').replace(`/workspace/${workspaceId}`, '') || '/chat';
+            const suffix = (pathname || '').replace(`/workspace/${workspaceId}`, '') || '/home';
             router.replace(`/workspace/${row.id}${suffix}${search}`);
             return;
           }
@@ -73,7 +74,10 @@ export default function WorkspaceIdLayout({
         // Unknown slug: fall through to the first workspace.
       }
 
-      if (list.length === 0) return;
+      // A run its cleanup cancelled (a remount, as when the mobile shell takes
+      // over, or a newer list) must not bounce: the run that replaced it
+      // resolves the same URL.
+      if (cancelled || list.length === 0) return;
       const fallback = list[0];
       router.replace(
         `${getWorkspaceSwitchPath({
@@ -113,7 +117,8 @@ export default function WorkspaceIdLayout({
   return (
     <>
       {pathNeedsGraphExport(pathname) && <GraphExportResume workspaceId={workspaceId} />}
-      {webPassReady ? children : null}
+      {/* The shell is there; its content says it loads until the pass is in hand (#2063). */}
+      {webPassReady ? children : <FeatureRouteLoading />}
     </>
   );
 }

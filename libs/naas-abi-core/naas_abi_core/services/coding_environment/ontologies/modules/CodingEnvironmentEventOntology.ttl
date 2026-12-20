@@ -57,6 +57,30 @@ ce:WorkspaceProvisionFailed a owl:Class ;
     rdfs:label "Workspace Provision Failed"@en ;
     rdfs:comment "A provision attempt failed."@en .
 
+ce:SandboxProcessOpened a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/coding_environment/Exec> ;
+    rdfs:label "Sandbox Process Opened"@en ;
+    rdfs:comment "A process was started in a sandbox, with its input and output streamed to the caller. The record names the program and counts its arguments, never the arguments or the environment."@en .
+
+ce:CredentialGranted a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/coding_environment/GrantSecret> ;
+    rdfs:label "Credential Granted"@en ;
+    rdfs:comment "A credential was given to one sandbox: a secret, a credential of the caller's own, or a person's own login. The record names where the value comes from, never the value."@en .
+
+ce:CredentialRotated a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/coding_environment/GrantSecret> ;
+    rdfs:label "Credential Rotated"@en ;
+    rdfs:comment "A credential a sandbox holds got a new value. The record never holds the value."@en .
+
+ce:CredentialRevoked a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/coding_environment/GrantSecret> ;
+    rdfs:label "Credential Revoked"@en ;
+    rdfs:comment "A credential was detached from a sandbox and deleted."@en .
+
 #################################################################
 #    Data properties
 #################################################################
@@ -77,3 +101,17 @@ ce:tokenExpiresAt a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "t
     skos:definition "Expiry of the scoped per-user token minted by a workspace access granted event, when known."@en .
 ce:message a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "message"@en ;
     skos:definition "String representation of the error that made a workspace provision attempt fail."@en .
+ce:program a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "program"@en ;
+    skos:definition "The program a sandbox process runs: the base name of its first argument."@en .
+ce:argumentCount a owl:DatatypeProperty ; rdfs:range xsd:integer ; rdfs:label "argument count"@en ;
+    skos:definition "How many arguments followed the program of a sandbox process. The arguments themselves are never recorded."@en .
+ce:tty a owl:DatatypeProperty ; rdfs:range xsd:boolean ; rdfs:label "tty"@en ;
+    skos:definition "Whether a sandbox process got a terminal."@en .
+ce:provider a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "provider"@en ;
+    skos:definition "The credential provider of a sandbox that a credential is attached under."@en .
+ce:profile a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "profile"@en ;
+    skos:definition "The provider profile a credential was granted with."@en .
+ce:credentialKind a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "credential kind"@en ;
+    skos:definition "Where a granted credential comes from: secret (the secret service), credential (the caller's own) or login (a person's own login)."@en .
+ce:source a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "source"@en ;
+    skos:definition "The secret's key or the caller's label of a granted credential; never its value."@en .

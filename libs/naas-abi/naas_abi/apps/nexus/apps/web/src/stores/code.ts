@@ -8,6 +8,9 @@ import { authFetch } from '@/stores/auth';
  * and is shared between the section panel (selector) and the pages. */
 interface CodeState {
   selectedRepoId: string;
+  /** The workspace whose default repository was asked for (found or not): with no
+   *  selection after it, that workspace has no repository to open. Not persisted. */
+  defaultRepoCheckedFor: string;
   /** Active git ref when browsing a repo (real Forgejo branch, not navbar fake). */
   activeBranch: string | null;
   /** Bound Coder workspace name when one is selected / running for the repo. */
@@ -49,6 +52,7 @@ export const useCodeStore = create<CodeState>()(
   persist(
     (set, get) => ({
       selectedRepoId: '',
+      defaultRepoCheckedFor: '',
       activeBranch: null,
       coderWorkspace: null,
       coderPhase: null,
@@ -108,6 +112,8 @@ export function useEnsureSelectedRepo(workspaceId: string): string {
         if (data?.repo_id) setSelectedRepoId(data.repo_id);
       } catch {
         // ignore: pages fall back to the server default repo
+      } finally {
+        useCodeStore.setState({ defaultRepoCheckedFor: workspaceId });
       }
     })();
   }, [workspaceId, selectedRepoId, setSelectedRepoId]);

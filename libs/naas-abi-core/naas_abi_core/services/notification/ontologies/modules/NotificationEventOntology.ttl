@@ -1,0 +1,77 @@
+@prefix abi: <http://ontology.naas.ai/abi/> .
+@prefix nt: <http://ontology.naas.ai/abi/notification/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix dc: <http://purl.org/dc/terms/> .
+
+nt:NotificationEventOntology a owl:Ontology ;
+    dc:title "Notification Event Ontology"@en ;
+    dc:description "Audit events of the notification service: a notification sent or closed by a producer, and a person's reads, closed waits, preferences, push devices and tests. Each event type names the action whose operation records it. No event holds a notification's title or body, a push endpoint or a key."@en ;
+    owl:imports <http://ontology.naas.ai/abi/EventService>, <http://ontology.naas.ai/abi/ActionOntology> .
+
+#################################################################
+#    Notification audit events (subclasses of abi:LogProcess)
+#################################################################
+
+nt:NotificationSent a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/notification/Notify> ;
+    rdfs:label "Notification Sent"@en ;
+    rdfs:comment "A producer put a notification in a person's inbox: its id, category, key and producer, never its title or body."@en .
+
+nt:NotificationsClosed a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/notification/Close> ;
+    rdfs:label "Notifications Closed"@en ;
+    rdfs:comment "A producer closed the open items of one of its keys, for every recipient: the key and how many."@en .
+
+nt:NotificationsRead a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/notification/MarkRead> ;
+    rdfs:label "Notifications Read"@en ;
+    rdfs:comment "A person marked items of their inbox read: how many."@en .
+
+nt:NotificationWaitClosed a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/notification/CloseWait> ;
+    rdfs:label "Notification Wait Closed"@en ;
+    rdfs:comment "A person closed a wait of their inbox that its producer made closable by its recipient."@en .
+
+nt:NotificationPreferencesSet a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/notification/SetPreferences> ;
+    rdfs:label "Notification Preferences Set"@en ;
+    rdfs:comment "A person changed their Email and Push switches: the categories it names."@en .
+
+nt:PushDeviceAdded a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/notification/AddDevice> ;
+    rdfs:label "Push Device Added"@en ;
+    rdfs:comment "A person added a push device: its id, never its endpoint or its keys."@en .
+
+nt:PushDeviceRemoved a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/notification/RemoveDevice> ;
+    rdfs:label "Push Device Removed"@en ;
+    rdfs:comment "A person removed a push device: its id."@en .
+
+nt:NotificationTestSent a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/notification/SendTest> ;
+    rdfs:label "Notification Test Sent"@en ;
+    rdfs:comment "A person sent a test wait to their own inbox."@en .
+
+#################################################################
+#    Data properties
+#################################################################
+
+nt:user a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "user"@en .
+nt:notificationId a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "notification id"@en .
+nt:category a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "category"@en .
+nt:key a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "key"@en .
+nt:producer a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "producer"@en .
+nt:container a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "container"@en .
+nt:count a owl:DatatypeProperty ; rdfs:range xsd:integer ; rdfs:label "count"@en .
+nt:categories a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "categories"@en .
+nt:deviceId a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "device id"@en .

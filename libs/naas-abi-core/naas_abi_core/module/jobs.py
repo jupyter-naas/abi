@@ -74,6 +74,7 @@ try:
             timeout: timedelta | None = None,
             max_attempts: int = 1,
             skip_if_running: bool = False,
+            auto_pause: bool = True,
         ) -> JobDescriptor:
             """``declare_job`` for a workflow: ``async handler(ctx, inp)`` (a
             ``FlowContext``), or a sync ``handler(ctx, inp)`` that the engine runs
@@ -89,6 +90,7 @@ try:
                 "timeout": timeout,
                 "max_attempts": max_attempts,
                 "skip_if_running": skip_if_running,
+                "auto_pause": auto_pause,
             }
             from naas_abi_sdk.jobs import is_async_callable
 

@@ -82,15 +82,19 @@ iam:GroupMembershipChange a owl:Class ;
     skos:definition "An administration change to who belongs to an IAM group: a member added or removed, an identity provider group mapped to it or unmapped."@en .
 
 # ServiceAccountChange: a service account created, a key created, rotated (a
-# new key, the old one revoked) or revoked.
+# new key, the old one revoked) or revoked; a work agent's account made, its
+# reach changed, suspended or deleted, which IAM records itself.
 iam:ServiceAccountChange a owl:Class ;
     rdfs:label "ServiceAccountChange"@en ;
     rdfs:subClassOf abi:AdminChange ;
     abi:realizesAction
+        <http://ontology.naas.ai/abi/action/iam/CreateAgentAccount>,
         <http://ontology.naas.ai/abi/action/iam/CreateKey>,
         <http://ontology.naas.ai/abi/action/iam/CreateServiceAccount>,
-        <http://ontology.naas.ai/abi/action/iam/RevokeKey> ;
-    skos:definition "An administration change that creates a service account, or creates, rotates or revokes one of its keys."@en .
+        <http://ontology.naas.ai/abi/action/iam/DeleteAgentAccount>,
+        <http://ontology.naas.ai/abi/action/iam/RevokeKey>,
+        <http://ontology.naas.ai/abi/action/iam/UpdateAgentAccount> ;
+    skos:definition "An administration change that creates a service account, or creates, rotates or revokes one of its keys; or that makes a work agent's account, changes its reach, suspends it or deletes it."@en .
 
 # PrincipalChange: a principal suspended, resumed or deleted; a user created
 # (its first sign-in, or its profile refreshed) or linked to one more identity,

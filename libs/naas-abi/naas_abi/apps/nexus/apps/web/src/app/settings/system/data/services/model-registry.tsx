@@ -6,7 +6,7 @@ import { Cpu, Layers, Sparkles, Star } from 'lucide-react';
 import { formatCount, parseJson } from '../data-model';
 import type { ResourceDetail, ResourceEntry } from '../data-types';
 import { Badge } from '@/components/ui/badge';
-import { CopyButton } from '../data-ui';
+import { CopyButton } from '@/components/ui/copy-button';
 import { JsonTree } from '../viewers/json-tree';
 import type { ServiceView } from './types';
 

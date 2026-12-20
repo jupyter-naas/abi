@@ -1,5 +1,6 @@
 'use client';
 
+import { getWorkspaceHomePath } from '@/lib/feature-access';
 import { useEffect, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { useWorkspaceStore } from '@/stores/workspace';
@@ -29,7 +30,7 @@ export default function AccountLayout({
     (state) => state.workspaces.find((w) => w.id === state.currentWorkspaceId)?.organizationId,
   );
   const [borderRadius, setBorderRadius] = useState('0');
-  const { tabs, level } = useSettingsTabs({ mobile: isMobile });
+  const { tabs, level, pagesReady } = useSettingsTabs({ mobile: isMobile });
 
   // Every account page opens; the index is the phone's list, never reopened.
   useRememberSettingsPath(sectionLabel ? pathname : null);
@@ -60,7 +61,7 @@ export default function AccountLayout({
   }, [currentWorkspaceId, workspaceOrgId]);
 
   const workspaceHref = useWorkspaceReturnPath(
-    currentWorkspaceId ? `/workspace/${currentWorkspaceId}/chat` : '/',
+    currentWorkspaceId ? getWorkspaceHomePath(currentWorkspaceId) : '/',
     currentWorkspaceId
   );
 
@@ -81,6 +82,7 @@ export default function AccountLayout({
         <SettingsShellHeader
           detailTitle={showMobileDetail ? sectionLabel : null}
           tabs={showMobileDetail ? undefined : tabs}
+          tabsPending={!showMobileDetail && !pagesReady}
           onBack={handleBack}
           backAriaLabel={showMobileDetail ? 'Back to settings' : 'Back to workspace'}
         />

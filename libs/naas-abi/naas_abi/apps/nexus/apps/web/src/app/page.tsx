@@ -1,5 +1,6 @@
 'use client';
 
+import { getWorkspaceHomePath } from '@/lib/feature-access';
 import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuthStore } from '@/stores/auth';
@@ -23,7 +24,7 @@ export default function Home() {
     if (!user || !checked) return;
     const targetWorkspaceId = currentWorkspaceId || workspaces[0]?.id;
     if (targetWorkspaceId) {
-      router.replace(`/workspace/${targetWorkspaceId}/chat`);
+      router.replace(getWorkspaceHomePath(targetWorkspaceId));
     } else {
       router.replace('/no-workspace');
     }

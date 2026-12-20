@@ -104,6 +104,24 @@ describe('Workspace settings › Ontologies (resource access)', () => {
     expect([...mounted.host.querySelectorAll('button')].map((b) => b.textContent)).not.toContain('Save changes');
   });
 
+  it('offers every ontology, including future ones, in one save; taking one back names the others (#2016)', async () => {
+    mounted = await mount(ResourceAccessEditor, { workspaceId: 'ws-1', kind: 'ontologies' });
+    await mounted.flush();
+    const every = () =>
+      [...mounted!.host.querySelectorAll('label')]
+        .find((l) => l.textContent === 'Every ontology, including future ontologies')!
+        .querySelector('input') as HTMLInputElement;
+    expect(every().checked).toBe(false);
+    await mounted.click(every());
+    await mounted.flush();
+    expect(PUTS[0]).toMatchObject({ revision: 1, policy: { enabled: ['onto-02'], every: true } });
+    expect(notice()).toBe('Every ontology is enabled, including future ontologies.');
+    // Every row reads enabled under it.
+    expect(
+      [...mounted.host.querySelectorAll<HTMLInputElement>('[aria-label^="Enable Ontology"]')].every((box) => box.checked),
+    ).toBe(true);
+  });
+
   it("says it sets the workspace's own ontologies when another policy is picked in the column", async () => {
     mounted = await mount(ResourceAccessEditor, { workspaceId: 'ws-1', kind: 'ontologies', policyPicked: true });
     await mounted.flush();
@@ -168,5 +186,28 @@ describe('Workspace settings › Graphs (resource access)', () => {
     );
     await mounted.flush();
     expect(PUTS[1]).toMatchObject({ revision: 2, policy: { read_all: true } });
+  });
+});
+
+describe('Workspace settings › Graphs keeps its place (#2067)', () => {
+  it('says "Read all graphs: on." in a line held from the first render: the table does not move', async () => {
+    mounted = await mount(ResourceAccessEditor, { workspaceId: 'ws-1', kind: 'graphs' });
+    await mounted.flush();
+    const line = mounted.host.querySelector('[data-status-line]');
+    expect(line).not.toBeNull();
+    expect(notice()).toBeNull();
+    const table = mounted.host.querySelector('table');
+    // What precedes the table, before the change.
+    const before = [...mounted.host.querySelectorAll('*')].indexOf(table!);
+
+    const readAll = [...mounted.host.querySelectorAll('label')]
+      .find((l) => l.textContent === 'Read all graphs, including future graphs')!
+      .querySelector('input')!;
+    await mounted.click(readAll);
+    await mounted.flush();
+    expect(notice()).toBe('Read all graphs: on.');
+    // The same line says it: nothing was inserted above the table.
+    expect(mounted.host.querySelector('[data-status-line]')).toBe(line);
+    expect([...mounted.host.querySelectorAll('*')].indexOf(mounted.host.querySelector('table')!)).toBe(before);
   });
 });

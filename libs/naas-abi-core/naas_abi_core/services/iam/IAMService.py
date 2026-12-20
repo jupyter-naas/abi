@@ -2404,6 +2404,7 @@ class IAMService(IIAMService, PolicySource):
         if record.status != "active":
             record = self.store.update_principal(replace(record, status="active"))
         self._changed()
+        self._emit_agent_account("create_agent_account", record, len(reach))
         return record
 
     def set_agent_account_reach(
@@ -2414,8 +2415,10 @@ class IAMService(IIAMService, PolicySource):
         record, account = self._agent_account("iam:UpdateAgentAccount", account_id)
         if record.status == "deleted":
             raise IAMConflictError(f"The account {record.name} is deleted")
-        self._write_agent_policy(account, record, self._agent_reach(account, reach))
+        reach = self._agent_reach(account, reach)
+        self._write_agent_policy(account, record, reach)
         self._changed()
+        self._emit_agent_account("set_agent_account_reach", record, len(reach))
         return record
 
     def suspend_agent_account(self, account_id: str) -> PrincipalRecord:
@@ -2429,6 +2432,7 @@ class IAMService(IIAMService, PolicySource):
             return record
         updated = self.store.update_principal(replace(record, status="suspended"))
         self._changed()
+        self._emit_agent_account("suspend_agent_account", updated)
         return updated
 
     def delete_agent_account(self, account_id: str) -> PrincipalRecord:
@@ -2444,7 +2448,24 @@ class IAMService(IIAMService, PolicySource):
         if self._find_policy(policy_id) is not None:
             self._delete_managed(policy_id)
         self._changed()
+        self._emit_agent_account("delete_agent_account", updated)
         return updated
+
+    def _emit_agent_account(
+        self, operation: str, record: PrincipalRecord, reach: int | None = None
+    ) -> None:
+        """A work agent's account made, changed or deleted
+        (``iam:ServiceAccountChange``): its id and name, and how many containers
+        it reaches; never a key or a policy."""
+        detail = f"account {record.name}"
+        if reach is not None:
+            detail += f", reach of {reach} container(s)"
+        own_events.emit(
+            self.events,
+            lambda: own_events.service_account_change(
+                operation, record.id, detail=detail
+            ),
+        )
 
     def _agent_account(
         self, action: str, account_id: str

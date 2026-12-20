@@ -29,6 +29,15 @@ from naas_abi_core.services.dataset.DatasetPort import ColumnSpec, DatasetSpec
 from naas_abi_core.services.dataset.DatasetService import DatasetService
 
 SALARY = 123456.0
+SHARED = ["timesheets", "hr"]
+
+
+def share(monkeypatch) -> None:
+    """The deployment shares ``SHARED`` (``shared_dataset_namespaces``), as
+    ``shared_repo_grants`` grants them."""
+    from naas_abi.apps.nexus.apps.api.app.core.config import settings
+
+    monkeypatch.setattr(settings, "shared_dataset_namespaces", list(SHARED))
 
 
 def shared_world(tmp_path):
@@ -51,7 +60,7 @@ def populate(nexus, datasets) -> None:
     nexus.grant("member", "member", scope)
     nexus.deny("member", ["nexus:*"], ["abi:nexus:dataset/hr", "abi:nexus:dataset/hr/*"], scope)
     with as_service_account("engine"):
-        nexus.iam.set_platform_grants(shared_repo_grants("abi/monorepo", ["timesheets", "hr"]))
+        nexus.iam.set_platform_grants(shared_repo_grants("abi/monorepo", SHARED))
     datasets.set_services(IEngine.Services(iam=nexus.iam))
     with as_service_account("engine"):
         for namespace, name, column in (("timesheets", "hours", "hours"), ("hr", "pay", "salary")):
@@ -70,7 +79,8 @@ def populate(nexus, datasets) -> None:
 
 
 @pytest.fixture
-def http(tmp_path):
+def http(tmp_path, monkeypatch):
+    share(monkeypatch)
     nexus, datasets = shared_world(tmp_path)
     with nexus.installed():
         populate(nexus, datasets)

@@ -12,6 +12,9 @@ only where it belongs:
 | coding    | a coding environment's key or its ``abi:delegated:coding`` token  | the OpenAI gateway, ``/api/v1/*``            |
 | agent-    | an agent session's MCP key or its ``abi:delegated:agent-session`` | ABI's MCP route of agent sessions,           |
 | session   | token                                                             | ``/api/agent-sessions/mcp``, and nothing else|
+| relying-  | a person's token for a registered third-party app                 | the OpenAI gateway, ``/api/v1/*``, and the   |
+| app       | (``abi:delegated:relying-app``, #2046), bought at ``/api/iam/token``   | file reads: ``GET /api/files/`` (list) and     |
+|           | with the person's ID token and the app's service key              | ``GET /api/files/raw/*`` (download)            |
 
 Everything else is refused here: an app-html link, a preview link, a remote app
 grant (they open their own routes, ``apps/links.py``), an agent delegation (it
@@ -25,6 +28,12 @@ nothing.
 A session-only route is one that must never be reached with a key: the account
 (``/api/auth/*``), the IAM administration and the API-key management
 (``/api/iam/*``).
+
+A relying app's token is the person's, narrowed to the app's scope (its
+``abi_scope``, so what the person may do there and nothing the app does not reach)
+and bound to the app (its ``resource``, the app's id, which must still name a
+registered, enabled app). It is honoured on the routes above only, never by
+default: a route that does not name the kind refuses it, the WebSocket too.
 """
 
 from __future__ import annotations
@@ -43,6 +52,7 @@ from naas_abi_core.engine.nats_auth import (
     API_KEY_AUDIENCE,
     CODING_AUDIENCE,
     PERSONAL_KEY_PREFIX,
+    RELYING_APP_AUDIENCE,
     SESSION_AUDIENCE,
     InvalidServiceTokenError,
     JWKSVerifier,
@@ -55,17 +65,19 @@ from naas_abi_core.services.iam.IAMPorts import (
     TokenExchange,
 )
 
-CredentialKind = Literal["session", "api-key", "coding", "agent-session"]
+CredentialKind = Literal["session", "api-key", "coding", "agent-session", "relying-app"]
 SESSION: CredentialKind = "session"
 API_KEY: CredentialKind = "api-key"
 CODING: CredentialKind = "coding"
 AGENT_SESSION: CredentialKind = "agent-session"
+RELYING_APP: CredentialKind = "relying-app"
 
 _KIND_OF_AUDIENCE: dict[str, CredentialKind] = {
     SESSION_AUDIENCE: SESSION,
     API_KEY_AUDIENCE: API_KEY,
     CODING_AUDIENCE: CODING,
     AGENT_SESSION_AUDIENCE: AGENT_SESSION,
+    RELYING_APP_AUDIENCE: RELYING_APP,
 }
 
 
@@ -91,16 +103,32 @@ GATEWAY_PREFIX = "/api/v1/"
 API_PREFIX = "/api/"
 # ABI's MCP route for the agents of agent sessions: their session keys only.
 AGENT_SESSION_MCP_PATH = "/api/agent-sessions/mcp"
+# The file reads a relying app's token takes: the list of a folder, a download.
+FILES_LIST_PATHS = ("/api/files", "/api/files/")
+FILES_DOWNLOAD_PREFIX = "/api/files/raw/"
+_READS = ("GET", "HEAD")
 
 
-def accepted_kinds(path: str) -> frozenset[CredentialKind]:
-    """The kinds of credential the route at ``path`` accepts."""
+def _file_read(path: str, method: str | None) -> bool:
+    if (method or "").upper() not in _READS:
+        return False
+    return path in FILES_LIST_PATHS or (
+        path.startswith(FILES_DOWNLOAD_PREFIX) and len(path) > len(FILES_DOWNLOAD_PREFIX)
+    )
+
+
+def accepted_kinds(path: str, method: str | None = None) -> frozenset[CredentialKind]:
+    """The kinds of credential the route at ``path`` accepts, for a request of
+    ``method`` (None: a WebSocket, or a caller that does not say; then no file
+    read, so no relying app)."""
     if path in (AGENT_SESSION_MCP_PATH, AGENT_SESSION_MCP_PATH + "/"):
         return frozenset({AGENT_SESSION})
     if path.startswith(GATEWAY_PREFIX):
-        return frozenset({SESSION, API_KEY, CODING})
+        return frozenset({SESSION, API_KEY, CODING, RELYING_APP})
     if path.startswith(SESSION_ONLY_PREFIXES):
         return frozenset({SESSION})
+    if _file_read(path, method):
+        return frozenset({SESSION, API_KEY, RELYING_APP})
     if path.startswith(API_PREFIX):
         return frozenset({SESSION, API_KEY})
     return frozenset({SESSION})
@@ -116,7 +144,8 @@ class Credential:
     # The token's ``abi_scope``: a list of Allow statements that narrows what
     # the user may do through it (None: not narrowed).
     scope: tuple[dict[str, Any], ...] | None = None
-    # What it is bound to: a coding environment's sidecar, an agent session.
+    # What it is bound to: a coding environment's sidecar, an agent session,
+    # a relying app's id.
     resource: str | None = None
     token_id: str | None = None
     # When the token it came from expires (epoch seconds); None for a cookie.
@@ -214,6 +243,8 @@ def _credential_of(claims: TokenClaims) -> Credential | None:
     kind = _KIND_OF_AUDIENCE.get(claims.audience)
     if kind is None or claims.actor is not None or claims.kind != "user":
         return None  # a delegation (acting for someone) is not a user's own
+    if kind == RELYING_APP and not _relying_app_bound(claims):
+        return None
     return Credential(
         kind=kind,
         user_id=claims.subject,
@@ -223,6 +254,24 @@ def _credential_of(claims: TokenClaims) -> Credential | None:
         token_id=claims.token_id,
         expires_at=claims.expires_at,
     )
+
+
+def _relying_app_bound(claims: TokenClaims) -> bool:
+    """A relying app's token is narrowed (a scope) and bound to an app that is
+    still registered and enabled, with the scope it has now: removing or
+    disabling the app, or changing its scope, ends its tokens at once."""
+    from naas_abi.apps.nexus.apps.api.app.services.relying_apps.registry import app_named
+    from naas_abi_core.services.iam.tokens import normalize_scope
+
+    if not claims.scope or not claims.resource:
+        return False
+    app = app_named(claims.resource)
+    if app is None:
+        return False
+    try:
+        return normalize_scope(list(claims.scope)) == normalize_scope(app.scope_claim())
+    except ValueError:
+        return False
 
 
 def _engine_credential(token: str) -> Credential | None:

@@ -1,4 +1,6 @@
 import type { Config } from 'tailwindcss';
+import plugin from 'tailwindcss/plugin';
+import { BREAKPOINTS, MEDIA } from './src/lib/breakpoints';
 
 const config: Config = {
   darkMode: ['class'],
@@ -9,6 +11,12 @@ const config: Config = {
   ],
   theme: {
     extend: {
+      // The shared breakpoints (src/lib/breakpoints.ts): phone is `max-md:`, tablet `md:max-lg:`,
+      // desktop `lg:`. Same values as Tailwind's defaults, so sm, xl and 2xl stay as they are.
+      screens: {
+        md: `${BREAKPOINTS.tablet}px`,
+        lg: `${BREAKPOINTS.desktop}px`,
+      },
       colors: {
         border: 'hsl(var(--border))',
         input: 'hsl(var(--input))',
@@ -78,7 +86,15 @@ const config: Config = {
       },
     },
   },
-  plugins: [],
+  plugins: [
+    plugin(({ addVariant }) => {
+      // `coarse:` applies on a touch screen, at any width (40 px targets, 16 px fields).
+      addVariant('coarse', `@media ${MEDIA.coarse}`);
+      // `phone:` applies where the mobile shell does (`useIsMobile`): below 768 px, or a
+      // phone held sideways.
+      addVariant('phone', `@media ${MEDIA.mobile}`);
+    }),
+  ],
 };
 
 export default config;

@@ -141,15 +141,10 @@ describe('Vectors in the sidebar', () => {
     expect(railIds(mounted.host)).toContain('datasets');
   });
 
-  it('shows Vectors in the mobile sheet only with the feature', async () => {
+  it('keeps Vectors out of the mobile sheet: it is desktop-only on a phone (#2094, D1)', async () => {
     setWorkspace('viewer');
     mounted = await mount(MobileMoreSheet, { open: true, onClose: vi.fn() });
-    expect(document.body.textContent).toContain('Vectors');
-    await mounted.unmount();
-    document.body.innerHTML = '';
-
-    setWorkspace('viewer', { vectors: false });
-    mounted = await mount(MobileMoreSheet, { open: true, onClose: vi.fn() });
+    expect(document.body.textContent).toContain('Home');
     expect(document.body.textContent).not.toContain('Vectors');
   });
 

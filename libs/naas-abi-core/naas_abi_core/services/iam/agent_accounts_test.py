@@ -521,3 +521,46 @@ def test_an_org_admin_sets_the_coordinator_settings_of_the_organisation(world):
     world.h.attach(roles.ADMIN, org_admin.id, world.organisation)
     assert world.h.allowed("work:UpdateCoordinatorSettings", settings, org_admin)
     assert not world.h.allowed("work:UpdateCoordinatorSettings", settings, world.alice)
+
+
+class _Events:
+    def __init__(self) -> None:
+        self.emitted: list = []
+
+    def emit(self, event) -> None:
+        self.emitted.append(event)
+
+
+def test_each_change_of_an_account_is_recorded_by_iam_never_a_key(world):
+    events = _Events()
+    world.iam.events = events
+    account = world.make(world.alice)
+    with as_service_account(roles.WORK_ACCOUNT):
+        world.iam.set_agent_account_reach(account.id, [world.p3])
+        world.iam.suspend_agent_account(account.id)
+        world.iam.suspend_agent_account(account.id)  # no change: no record
+        world.iam.delete_agent_account(account.id)
+        world.iam.delete_agent_account(account.id)  # no change: no record
+
+    assert [type(e).__name__ for e in events.emitted] == ["ServiceAccountChange"] * 4
+    assert [e.operation for e in events.emitted] == [
+        "create_agent_account",
+        "set_agent_account_reach",
+        "suspend_agent_account",
+        "delete_agent_account",
+    ]
+    for event in events.emitted:
+        assert (event.resource_id, event.phase) == (account.id, "succeeded")
+        assert event.target_service == "iam"
+        assert account.name in (event.detail or "")
+    assert events.emitted[0].detail.endswith("reach of 1 container(s)")
+
+
+def test_a_refused_change_of_an_account_records_nothing(world):
+    account = world.make(world.alice)
+    admin = world.h.user("root")
+    events = _Events()
+    world.iam.events = events
+    with world.h.as_(admin), pytest.raises((PermissionDeniedError, IAMNotFoundError)):
+        world.iam.delete_agent_account(account.id)
+    assert events.emitted == []

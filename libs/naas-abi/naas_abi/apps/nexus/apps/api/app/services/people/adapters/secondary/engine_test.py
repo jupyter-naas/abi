@@ -316,6 +316,35 @@ async def test_a_workspace_admin_changes_a_level_everywhere_audited_and_a_member
 
 
 @pytest.mark.asyncio
+async def test_a_level_changes_to_and_from_external_viewer_audited(people):
+    """#2047: the people service takes External viewer as any level, both ways."""
+    service = await people.open()
+    nexus = people.nexus
+    await MEMBERSHIPS.grant("viewer", "viewer", nexus.ws2.container)
+    levels = LEVELS.get(nexus.iam)
+    people.audit.clear()
+
+    assert (
+        await service.set_level(user_id="viewer", level="external_viewer", by=_by("wadmin"))
+        == "viewer"
+    )
+    assert await MEMBERSHIPS.level_of("viewer") == "external_viewer"
+    assert {(c.action, c.group_id, c.by) for c in people.audit} == {
+        ("iam:AddGroupMember", levels.external_viewers, "wadmin"),
+        ("iam:RemoveGroupMember", levels.viewers, "wadmin"),
+    }
+    # Leaving External viewer opens each of their workspaces: wadmin administers ws-1
+    # only, the person is in ws-2 too; their organization's admin may.
+    with pytest.raises(GrantNotHeldError):
+        await service.set_level(user_id="viewer", level="member", by=_by("wadmin"))
+    assert await MEMBERSHIPS.level_of("viewer") == "external_viewer"
+    assert await service.set_level(user_id="viewer", level="member", by=_by("oadmin")) == (
+        "external_viewer"
+    )
+    assert await MEMBERSHIPS.level_of("viewer") == "member"
+
+
+@pytest.mark.asyncio
 async def test_an_org_only_person_joins_the_organizations_people(people):
     service = await people.open()
     result = await service.create_or_link(

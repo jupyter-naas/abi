@@ -45,7 +45,8 @@ Each domain is hexagonal:
 | `WorkPorts.py` | The primary port `Work` (sync), its plain models and errors, and the `History` port |
 | `WorkService.py` | `Work` and `WorkSchedules` in the process that holds the work lease: the IAM checks, then the domains on the host |
 | `WorkScheduleJobs.py` | The kernel job `work_schedules`: the schedules' tick each minute (see "Schedules on jobs") |
-| `iam_catalog.py` | The `work` action catalog: its types, actions, levels and NATS subjects |
+| `iam_catalog.py` | The `work` action catalog: its types, actions, levels, NATS subjects and audit events |
+| `ontologies/modules/WorkEventOntology.{ttl,py}` | The audit events: one event type for each write and admin action, and the operations that record each |
 | `adapters/` | `Work` over NATS: the contract and its error codes (`work_nats_contract.py`), the models on the wire (`work_codec.py`), the primary adapter (`primary/`) and the client (`secondary/WorkSecondaryAdapterNATSClient.py`) |
 | `host/` | The host: the composition of a workspace (`composition.py`), the work lease (`lease.py`), the loop, the adoption, the sweeps and the schedules' tick (`host.py`), `History` adapters (`history.py`), the agents' accounts, their consent and delegation (`agent_accounts.py`), the composition of an organisation's coordinators, waits routing and Masters (`organisation.py`, `organisation_adapters.py`), who each agent call runs as (`agent_acting.py`), the work API in process (`work_api.py`), the coordinators' offers, approvers and secrets (`coordinator_bindings.py`) and the places of the "Needs you" items (`needs_you_places.py`) |
 | `store/change_events.py` | The change event of each write of a project's or a workspace's documents, and of an organisation's documents of one person |
@@ -250,7 +251,18 @@ The relay publishes it on `outbox_topic("naas_abi_core.services.work")` with the
   and the earlier writes of that partition have no event either. A reader that must not miss a change also reads
   the documents again from time to time.
 
-**The IAM catalog** (`iam_catalog.py`, service `work`, version 2, subjects `abi.svc.work.v1.<operation>`): `project`
+**Audit events** (`ontologies/modules/WorkEventOntology`, catalog version 4): each write and admin action names one
+event type in `ActionSpec.events` (`EVENTS_OF`), and that type names the action back (`abi:realizesAction`). The
+operations that the action authorizes record it, with `operation` naming which (`OPERATION_EVENTS`):
+`WorkService._record` emits the event of each operation it records in the history, by the call's subject; a
+coordinator's checked write for its person (`CheckedTaskAgents`) emits `coordinator_<write>` (a move, a create, a
+subtask, a note, a link, a run start, a landing); a work agent's tool call that writes emits `call_tool` with the
+tool's name (`TalkToCoordinator`). Ids only: never a title, a description, a note's or a message's text, a file's
+content or a tool's arguments. A refused call emits nothing, and an event that fails never undoes its operation.
+`ImportProject` names `WorkProjectImported`: its operation is not served yet, and records it when it is. `scan_branch`
+(the engine's secret scan of a landing) authorizes no work action and records no event.
+
+**The IAM catalog** (`iam_catalog.py`, service `work`, version 4, subjects `abi.svc.work.v1.<operation>`): `project`
 is a container in `nexus:workspace` that takes its workspace's roles (`parent_roles`): a Viewer of the workspace
 reads the board, a Member creates and moves tasks and starts runs, a Workspace Admin manages projects, edits
 workflows and approves stages. Tasks and schedules are placed in their project, workflows in their workspace.

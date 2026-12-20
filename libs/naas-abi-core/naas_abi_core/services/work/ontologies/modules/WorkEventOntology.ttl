@@ -1,0 +1,203 @@
+@prefix abi: <http://ontology.naas.ai/abi/> .
+@prefix work: <http://ontology.naas.ai/abi/work/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix dc: <http://purl.org/dc/terms/> .
+
+work:WorkEventOntology a owl:Ontology ;
+    dc:title "Work Event Ontology"@en ;
+    dc:description "Audit events of the work service: projects, tasks, notes, files, links, landings, runs, workflows, schedules, coordinators and Masters, their requests and settings. Each event type names the action whose operation records it; its operation says which operation. Ids only: no event holds a title, a description, a note's or a message's text, a file's content or a tool's arguments."@en ;
+    owl:imports <http://ontology.naas.ai/abi/EventService>, <http://ontology.naas.ai/abi/ActionOntology> .
+
+#################################################################
+#    Work audit events (subclasses of abi:LogProcess)
+#################################################################
+
+work:WorkProjectCreated a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/work/CreateProject> ;
+    rdfs:label "Work Project Created"@en ;
+    rdfs:comment "A person created a project in a workspace."@en .
+
+work:WorkProjectUpdated a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/work/UpdateProject> ;
+    rdfs:label "Work Project Updated"@en ;
+    rdfs:comment "A person changed a project."@en .
+
+work:WorkProjectDeleted a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/work/DeleteProject> ;
+    rdfs:label "Work Project Deleted"@en ;
+    rdfs:comment "A person deleted a project with its tasks."@en .
+
+work:WorkProjectImported a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/work/ImportProject> ;
+    rdfs:label "Work Project Imported"@en ;
+    rdfs:comment "A person imported a project from another tracker. Its operation is not served yet: the import records this event when it is."@en .
+
+work:WorkTaskCreated a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/work/CreateTask> ;
+    rdfs:label "Work Task Created"@en ;
+    rdfs:comment "A person, or a coordinator for its person, made a task or a subtask."@en .
+
+work:WorkTaskUpdated a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/work/UpdateTask> ;
+    rdfs:label "Work Task Updated"@en ;
+    rdfs:comment "A person changed a task's fields."@en .
+
+work:WorkTaskMoved a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/work/MoveTask> ;
+    rdfs:label "Work Task Moved"@en ;
+    rdfs:comment "A person, or a coordinator for its person, moved a task to another stage, or sent it back with a note."@en .
+
+work:WorkStageApproved a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/work/ApproveStage> ;
+    rdfs:label "Work Stage Approved"@en ;
+    rdfs:comment "A person approved the stage of a task that needs an approval."@en .
+
+work:WorkTaskArchived a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/work/ArchiveTask> ;
+    rdfs:label "Work Task Archived"@en ;
+    rdfs:comment "A person archived a task, or took it out of the archive."@en .
+
+work:WorkTaskDeleted a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/work/DeleteTask> ;
+    rdfs:label "Work Task Deleted"@en ;
+    rdfs:comment "A person deleted a task."@en .
+
+work:WorkNoteAdded a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/work/AddNote> ;
+    rdfs:label "Work Note Added"@en ;
+    rdfs:comment "A person, or a coordinator for its person, added a note to a task: its id, never its text."@en .
+
+work:WorkTaskFileChanged a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/work/AddFile> ;
+    rdfs:label "Work Task File Changed"@en ;
+    rdfs:comment "A person added a file to a task, or removed one: its id, never its content."@en .
+
+work:WorkTasksLinked a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/work/LinkTasks> ;
+    rdfs:label "Work Tasks Linked"@en ;
+    rdfs:comment "A person, or a coordinator for its person, linked two tasks, or removed their link."@en .
+
+work:WorkLandingChanged a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/work/LandTask> ;
+    rdfs:label "Work Landing Changed"@en ;
+    rdfs:comment "A person, or a coordinator for its person, landed a task's branch, retried or discarded its landing, or opened its pull request again."@en .
+
+work:WorkRunStarted a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/work/StartRun> ;
+    rdfs:label "Work Run Started"@en ;
+    rdfs:comment "A person, or a coordinator for its person, started, restarted, resumed or reminded an agent on a task."@en .
+
+work:WorkRunStopped a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/work/StopRun> ;
+    rdfs:label "Work Run Stopped"@en ;
+    rdfs:comment "A person stopped a run of a task."@en .
+
+work:WorkWorkflowCreated a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/work/CreateWorkflow> ;
+    rdfs:label "Work Workflow Created"@en ;
+    rdfs:comment "A person created a workflow in a workspace."@en .
+
+work:WorkWorkflowUpdated a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/work/UpdateWorkflow> ;
+    rdfs:label "Work Workflow Updated"@en ;
+    rdfs:comment "A person changed a workflow, or made it the workspace's default."@en .
+
+work:WorkWorkflowDeleted a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/work/DeleteWorkflow> ;
+    rdfs:label "Work Workflow Deleted"@en ;
+    rdfs:comment "A person deleted a workflow."@en .
+
+work:WorkScheduleCreated a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/work/CreateSchedule> ;
+    rdfs:label "Work Schedule Created"@en ;
+    rdfs:comment "A person created a schedule in a project."@en .
+
+work:WorkScheduleUpdated a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/work/UpdateSchedule> ;
+    rdfs:label "Work Schedule Updated"@en ;
+    rdfs:comment "A person changed, paused, resumed, ran now or handed over a schedule, or added or removed one of its files."@en .
+
+work:WorkScheduleDeleted a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/work/DeleteSchedule> ;
+    rdfs:label "Work Schedule Deleted"@en ;
+    rdfs:comment "A person deleted a schedule."@en .
+
+work:WorkCoordinatorConfigured a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/work/ConfigureCoordinator> ;
+    rdfs:label "Work Coordinator Configured"@en ;
+    rdfs:comment "A person switched their own coordinator on or off."@en .
+
+work:WorkCoordinatorTalk a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/work/TalkToCoordinator> ;
+    rdfs:label "Work Coordinator Talk"@en ;
+    rdfs:comment "A person, or a session of their coordinator or Master, acted on that agent: a message, a wake, a thread opened or closed, a Master started, renewed or stopped, or a tool called. Ids and the tool's name, never a message's text or a tool's arguments."@en .
+
+work:WorkRequestAnswered a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/work/ApproveRequest> ;
+    rdfs:label "Work Request Answered"@en ;
+    rdfs:comment "A person approved or declined a request of a coordinator or a Master."@en .
+
+work:WorkCoordinatorSettingsUpdated a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/work/UpdateCoordinatorSettings> ;
+    rdfs:label "Work Coordinator Settings Updated"@en ;
+    rdfs:comment "An organisation's admin changed Settings > Coordinators."@en .
+
+#################################################################
+#    Data properties
+#################################################################
+
+work:user a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "user"@en .
+work:operation a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "operation"@en .
+work:workspaceId a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "workspace id"@en .
+work:projectId a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "project id"@en .
+work:taskId a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "task id"@en .
+work:runId a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "run id"@en .
+work:workflowId a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "workflow id"@en .
+work:scheduleId a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "schedule id"@en .
+work:noteId a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "note id"@en .
+work:fileId a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "file id"@en .
+work:otherTaskId a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "other task id"@en .
+work:linkKind a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "link kind"@en .
+work:source a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "source"@en .
+work:target a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "target"@en .
+work:reopen a owl:DatatypeProperty ; rdfs:range xsd:boolean ; rdfs:label "reopen"@en .
+work:coordinator a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "coordinator"@en .
+work:person a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "person"@en .
+work:threadId a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "thread id"@en .
+work:entryId a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "entry id"@en .
+work:requestNumber a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "request number"@en .
+work:state a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "state"@en .
+work:enabled a owl:DatatypeProperty ; rdfs:range xsd:boolean ; rdfs:label "enabled"@en .
+work:owner a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "owner"@en .
+work:organisation a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "organisation"@en .
+work:homeProject a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "home project"@en .
+work:sessionId a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "session id"@en .
+work:tool a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "tool"@en .

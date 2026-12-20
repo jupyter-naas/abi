@@ -6,7 +6,7 @@
 
 Unified interface for reading / writing secrets across multiple backends. The service composes a **list** of adapters: `get` consults them in order (first hit wins), `set` / `remove` propagate to all, `list` merges (earlier adapters override later ones).
 
-Emits `SecretSet` / `SecretRemoved` / `SecretError` events.
+Emits `SecretSet` / `SecretRemoved` / `SecretError` / `SecretUsed` / `SecretScanned` events. No event holds a value or a scanned text: `SecretUsed` names the key, `SecretScanned` the keys scanned and the keys found.
 
 ## Files
 
@@ -24,7 +24,7 @@ secret/
 │   ├── Base64Secret.py
 │   ├── NaasSecret.py
 │   └── DotenvSecretSecondaryAdaptor.py
-└── ontologies/        # SecretSet, SecretRemoved, SecretError
+└── ontologies/        # SecretSet, SecretRemoved, SecretError, SecretUsed, SecretScanned
 ```
 
 ## Port (`SecretPorts.py`)
@@ -51,8 +51,8 @@ get(key, default=None) -> str                       # first adapter that returns
 set(key, value)                                     # writes to all adapters; → SecretSet
 remove(key)                                         # removes from all adapters; → SecretRemoved
 list() -> Dict[str, str | None]                     # merged view (earlier overrides later)
-use(key) -> str | None                              # in process only: hand a value on, unread
-scan(keys, texts) -> tuple[str, ...]                # in process only: the keys whose value is in texts
+use(key) -> str | None                              # in process only: hand a value on, unread; → SecretUsed
+scan(keys, texts) -> tuple[str, ...]                # in process only: the keys whose value is in texts; → SecretScanned
 ```
 
 ## Available Adapters

@@ -386,8 +386,8 @@ in-process and uses the `bus:` adapter below.
 - Keep changes scoped; avoid broad refactors unless requested.
 - Preserve existing architecture patterns over stylistic rewrites.
 - If unsure, follow nearest module conventions.
-- When a change introduces or updates an architecture-level decision (boundaries, ownership, cross-cutting configuration, major tradeoffs), write it into the nearest `AGENTS.md` (Decision / Consequences). Do not add narrative docs under `docs/`.
-- Product docs live at https://docs.naas.ai. Do not revive a docs site or ADR tree in this repository.
+- When a change introduces or updates an architecture-level decision (boundaries, ownership, cross-cutting configuration, major tradeoffs), record it as an ADR in `docs/adr/YYYYMMDD_topic.md` (Status, Date, Context, Decision, Consequences) and point to it from the nearest `AGENTS.md`. Do not add other narrative docs under `docs/`.
+- Product docs live at https://docs.naas.ai. Do not revive a docs site in this repository.
 
 ## Decision: PyPI size limit and package-size budget
 

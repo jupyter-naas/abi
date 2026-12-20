@@ -36,9 +36,11 @@ from naas_abi_core.services.source_control.ontologies.modules.SourceControlEvent
     CommentAdded,
     FilesCommitted,
     GitTokenMinted,
+    GitTokenRevoked,
     ProposalMergeBlocked,
     ProposalMerged,
     ProposalOpened,
+    ProposalUpdated,
     RepoChange,
     RepoTokenMinted,
     RepoTokenRevoked,
@@ -438,9 +440,12 @@ class SourceControlService(ServiceBase):
             # A facade: the owner it calls mints for the call's principal.
             return self._adapter.mint_revocable_git_token(user_id=user_id or "")
         principal, username = self._own_forge_user("MintGitToken")
-        return self._adapter.mint_revocable_git_token(
+        token = self._adapter.mint_revocable_git_token(
             user_id=username, external_id=principal
         )
+        # Whose token, never the token.
+        self.__publish_event(GitTokenMinted(username=username))
+        return token
 
     def revoke_git_token(self, *, name: str, user_id: str | None = None) -> None:
         """Revoke a git token of the call's principal's own forge user, by its
@@ -450,11 +455,16 @@ class SourceControlService(ServiceBase):
         _check_token_name(name)
         if not self._guard.enforcing:
             self._adapter.revoke_git_token(user_id=user_id or "", name=name)
+            self.__publish_event(
+                GitTokenRevoked(username=user_id or None, token_name=name)
+            )
             return
         principal, username = self._own_forge_user("RevokeGitToken")
         self._adapter.revoke_git_token(
             user_id=username, name=name, external_id=principal
         )
+        # Whose token and which, never the token.
+        self.__publish_event(GitTokenRevoked(username=username, token_name=name))
 
     def _own_forge_user(self, action: str) -> tuple[str, str]:
         """The call's principal and its forge user, once ``action`` is allowed
@@ -882,7 +892,7 @@ class SourceControlService(ServiceBase):
         if body is not None and not isinstance(body, str):
             raise _invalid("body", body)
         adapter, local = self._on_proposal("UpdateProposal", repo_id, number)
-        return adapter.update_proposal(
+        updated = adapter.update_proposal(
             repo_id=local,
             number=number,
             state=state,
@@ -890,6 +900,28 @@ class SourceControlService(ServiceBase):
             title=title,
             body=body,
         )
+        changed = [
+            name
+            for name, value in (
+                ("state", state),
+                ("target_branch", target_branch),
+                ("title", title),
+                ("body", body),
+            )
+            if value is not None
+        ]
+        # What changed, never the body's text.
+        self.__publish_event(
+            ProposalUpdated(
+                repo_id=repo_id,
+                number=number,
+                state=state,
+                target_branch=target_branch,
+                title=title,
+                changed=",".join(changed),
+            )
+        )
+        return updated
 
     def list_proposals(self, *, repo_id: str, state: str = "open") -> list[Proposal]:
         adapter, local = self._visible_repo(repo_id)

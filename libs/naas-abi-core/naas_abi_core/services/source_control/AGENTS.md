@@ -42,6 +42,11 @@ records a revoke request that the forge accepted, not that a token was active.
   `RepoToken`'s repr (and the SDK's) hides it, and the audit events
   (`RepoTokenMinted`, `RepoTokenRevoked`) hold the repository, the permission
   and the end, never the token. Over NATS it is only in the reply to its caller.
+  The same holds for a forge user's git tokens: `GitTokenMinted` (also from
+  `mint_revocable_git_token`) names the forge user, and `GitTokenRevoked` the
+  forge user and the token's name.
+- `update_proposal` records `ProposalUpdated`: the new state, target branch and
+  title, and the names of the fields that changed (`changed`), never the body.
 - Adapters: InMemory gives a random fake token and records it until it is
   revoked. GitHub (`auth: app`) mints an installation token limited to that
   repository (see "GitHub adapter"). GitLab with `repo_tokens: true` mints a
@@ -329,8 +334,10 @@ Anything else is `ValidationError` (422) before IAM or the adapter sees it. The
 adapters keep the same property on their own: the Forgejo adapter percent-encodes
 every segment it builds from a value and refuses a URL that would leave
 `/api/v1/repos/{owner}/{name}/`; the local git adapter writes only inside the
-repository's tree, never in `.git` or through a symbolic link, puts
-`--end-of-options` and `--` before refs and paths, and runs every git command with
+repository's tree, never in `.git` or through a symbolic link, refuses a ref that
+starts with `-` before git runs, puts `--end-of-options` before refs (except in
+`checkout`, where git 2.43 would read the `--` that follows as a second ref) and
+`--` before paths, and runs every git command with
 `core.hooksPath=/dev/null` and `core.fsmonitor=false`. Tests:
 `tests/source_control_names_test.py`.
 

@@ -292,6 +292,11 @@ coordinator (`project:3`, `workspace:w1`, `organisation:o1`) or the thread.
   (another owner than the person, a key not revoked, a group, an attachment but its own policy)
   is never taken over: it is renamed `previous-<id>/<name>` with all it holds (no longer of an
   agent's form, so an admin manages it again), and the agent's account is made new.
+- **IAM records each change itself** (`own_events`): `iam:ServiceAccountChange`, operation
+  `create_agent_account`, `set_agent_account_reach`, `suspend_agent_account` or
+  `delete_agent_account`, with the account's id (`resource_id`), its name and the number of
+  containers it reaches (`detail`); never a key or a policy. A suspend or a delete that changes
+  nothing records nothing.
 - **Its one managed policy** (`agent.<account id>`), which IAM writes from its form and its
   **reach** (one to 64 registered containers of its organisation: a Master's is its organisation
   alone, a thread's are projects; a thread's follows its tasks to another project with
@@ -2323,8 +2328,13 @@ add a permission.
   plus `groups` and `session_id`. Nexus names its users this way, because its
   sessions are not engine tokens. Service-account keys (`abi_sk_`) are not exchanged
   here: they use `abi.iam.v1.token`.
-- **Audiences.** `abi:session` and `abi:delegated:{agent,app,preview,coding,api-key}`
-  (`nats_auth.EXCHANGE_AUDIENCES`). Never back to `abi:session` (an IdP's token
+- **Audiences.** `abi:session`, `abi:delegated:{agent,app,preview,coding,api-key}` and
+  `abi:delegated:relying-app` (`nats_auth.EXCHANGE_AUDIENCES`). A relying app's token
+  (#2046) is made only from a first-party vouching (`…:session` subject, so only for
+  `api` or `engine`), with a `resource` (the app's id), a non-empty `scope` (the app's)
+  and no `groups` (`TokenExchanger._check_relying_app`); it is not in
+  `DELEGATED_AUDIENCES`, so no kernel verifier accepts it and an `abi:session` token
+  (`…:jwt` subject) is never exchanged into it. Nexus honours it on its gateway and file reads only. Never back to `abi:session` (an IdP's token
   only); never from one delegated audience to another; an `abi:session` token goes
   to every delegated one; a key goes to its own audience only (a personal key to
   `api-key`, a coding-environment key to `coding`). Key exchange

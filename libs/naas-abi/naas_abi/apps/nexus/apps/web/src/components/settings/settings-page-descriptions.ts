@@ -120,7 +120,6 @@ export const ACCOUNT_PAGE_DESCRIPTIONS: Record<string, string> = {
   '/account/profile': 'Your name, photo and contact details',
   '/account/appearance': 'Light or dark theme',
   '/account/api-keys': 'Your keys to call the API',
-  '/account/security': 'Password and sign-in',
   '/account/notifications': 'What you are told, and how',
   '/account/machines': 'Your computers that run agent sessions',
   '/account/logins': 'Your own subscription logins for agent sessions',

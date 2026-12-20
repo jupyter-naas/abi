@@ -1,4 +1,4 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import localFont from 'next/font/local';
 import Script from 'next/script';
 import { AnalyticsPageTracker } from '@/components/analytics-page-tracker';
@@ -12,6 +12,7 @@ import { WebSocketProvider } from '@/contexts/websocket-context';
 import { parseDevAppUrls } from '@/lib/app-html';
 import { VIEW_STORAGE_GUARD } from '@/lib/view-storage-guard';
 import { BRAND_COLOR_BOOT } from '@/lib/brand-color-cache';
+import { DARK_BACKGROUND, LIGHT_BACKGROUND } from '@/lib/web-app-manifest';
 import './globals.css';
 
 const inter = localFont({
@@ -37,8 +38,8 @@ const DEFAULT_APPLE_ICON = '/icons/app/apple-touch-icon.png';
 
 const THEMES = new Set(['light', 'dark', 'system']);
 // The theme of a browser that has none stored yet, when the platform sets none.
-const DEFAULT_THEME = 'dark';
-// Past it, a page renders with the defaults (title, dark) rather than wait.
+const DEFAULT_THEME = 'light';
+// Past it, a page renders with the defaults (title, light) rather than wait.
 const TENANT_FETCH_TIMEOUT_MS = 2000;
 
 async function fetchTenantBranding(): Promise<{
@@ -108,17 +109,28 @@ export async function generateMetadata(): Promise<Metadata> {
     icons: {
       icon: iconUrl,
       shortcut: iconUrl,
+      // The home screen icon of an iPhone: the 180 px touch icon, not the 35 px favicon.
       apple: faviconUrl || DEFAULT_APPLE_ICON,
     },
-    // Installable: the manifest reads the tenant's name and colors at request time.
-    manifest: '/manifest.webmanifest',
-    appleWebApp: {
-      capable: true,
-      title: appName,
-      statusBarStyle: 'default',
-    },
+    // Added to the home screen, it opens full screen (`app/manifest.ts`), named after the tenant.
+    appleWebApp: { capable: true, title: appName },
   };
 }
+
+// `cover`: the page runs under the notch and the home indicator, so the safe-area insets
+// the phone shell pads with (`env(safe-area-inset-*)`) are no longer 0. The browser's bar
+// takes the page's background. `resizes-content`: Android's keyboard shrinks the page (by
+// default it only covers it), so a bottom sheet and its field stay above the keyboard.
+export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
+  viewportFit: 'cover',
+  interactiveWidget: 'resizes-content',
+  themeColor: [
+    { media: '(prefers-color-scheme: light)', color: LIGHT_BACKGROUND },
+    { media: '(prefers-color-scheme: dark)', color: DARK_BACKGROUND },
+  ],
+};
 
 function getServerRuntimeConfig() {
   return {
