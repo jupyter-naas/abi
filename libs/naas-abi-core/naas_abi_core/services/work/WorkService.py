@@ -110,6 +110,7 @@ from naas_abi_core.services.work.iam_catalog import (
     TASK,
     WORKFLOW,
 )
+from naas_abi_core.services.work.ontologies.modules.WorkEventOntology import work_event
 from naas_abi_core.services.work.projects.domain import models as project_models
 from naas_abi_core.services.work.projects.domain.models import repository_ok
 from naas_abi_core.services.work.runs.domain import models as run_models
@@ -773,6 +774,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
             workspace_container=self._workspace_container,
             master_git=master_git,
             action_rights=action_rights,
+            audit=self._audit,
             merge_rights=self._merge_refusal,
             members=lambda ctx: (
                 (
@@ -2263,7 +2265,12 @@ class WorkService(CoordinatorOperations, ServiceBase):
                 self.host.organisations.values(), session_id, tool, arguments, caller
             )
 
-        return _plain_json(self._run(called))
+        answer = _plain_json(self._run(called))
+        known = host_agent_tools.TOOLS.get(tool)
+        if known is not None and not known.reads:
+            # A tool that writes, as its history entry: its name, never its arguments or its answer.
+            self._audit("call_tool", {"session": session_id, "tool": tool})
+        return answer
 
     def _agent(self, session_id: str, action: str) -> host_agent_tools.AgentFound:
         """The live agent of the session, once the caller holds `action` on it with their own call's context: on its
@@ -2918,6 +2925,23 @@ class WorkService(CoordinatorOperations, ServiceBase):
     def _record(self, action: str, workspace: str, **attributes: Any) -> None:
         if self._history is not None:
             self._history.record(action, {"workspace": workspace, **attributes})
+        self._audit(action, {"workspace": workspace, **attributes})
+
+    def _audit(self, operation: str, attributes: dict[str, Any]) -> None:
+        """The audit event of `operation` (`WorkEventOntology`): the ids of `attributes` only. Never raised: the
+        operation is done."""
+        try:
+            event = work_event(operation, attributes, call_subject())
+            if (
+                event is not None
+                and self.services_wired
+                and self.services.events_available()
+            ):
+                self.services.events.emit(event)
+        except Exception as exc:  # noqa: BLE001 - an audit never undoes the operation
+            log.warning(
+                "work: the audit event of %s failed (%s)", operation, type(exc).__name__
+            )
 
 
 # An agent session's id, as the `agent_session` service makes them.

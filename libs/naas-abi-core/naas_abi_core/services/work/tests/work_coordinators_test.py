@@ -146,6 +146,8 @@ class World:
     # service's items go to it. Else None, and the agent sessions' waits are only recorded.
     notifications: NotificationService | None = None
     bus: LocalBus | None = None  # the bus of the agent sessions' reports
+    # The work service's audit events (`EventService.emit`).
+    audit: list[Any] = dataclasses.field(default_factory=list)
 
     @property
     def host(self) -> WorkHost:
@@ -182,6 +184,14 @@ def _asking(work: WorkService, prompt: str = ASKS) -> None:
 QUIET = dataclasses.replace(
     FAKE, id="fake-quiet", env={**FAKE.env, "FAKE_ACP_WORDS": "meta"}
 )
+
+
+class _Audit:
+    def __init__(self, emitted: list[Any]) -> None:
+        self.emitted = emitted
+
+    def emit(self, event: Any) -> None:
+        self.emitted.append(event)
 
 
 @pytest.fixture
@@ -250,13 +260,20 @@ def world(request, work_store, object_storage, tmp_path) -> Iterator[World]:
         master_profile=quiet,
     )
     holder.append(work)
-    work.set_services(IEngine.Services(iam=iam, notification=notifications))
+    audit: list[Any] = []
+    work.set_services(
+        IEngine.Services(
+            iam=iam,
+            notification=notifications,
+            events=_Audit(audit),  # type: ignore[arg-type]
+        )
+    )
     host.bind_organisations(work.organisation_binding(agent, runs))
     AgentSessionRunEvents(bus).follow(host.session_reported)
     host.start()
     wait_for(lambda: host.serving, what="the work lease")
     try:
-        yield World(h, work, agent, history, people, notifications, bus)
+        yield World(h, work, agent, history, people, notifications, bus, audit)
     finally:
         host.stop()
         agent.stop_runner()
