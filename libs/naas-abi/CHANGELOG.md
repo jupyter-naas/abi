@@ -121,6 +121,21 @@
 
 <!-- version list -->
 
+## v8.16.0 (2026-12-20)
+
+### Features
+
+- **nexus**: Trace in-process IAM gateway calls
+  ([#2127](https://github.com/jupyter-naas/abi/pull/2127),
+  [`5206d38`](https://github.com/jupyter-naas/abi/commit/5206d3800e2148ecbcc47779b2a9e7d07a3d4050))
+
+### Performance Improvements
+
+- **iam**: Bound repeated matching and scope restriction in grantable
+  ([#2127](https://github.com/jupyter-naas/abi/pull/2127),
+  [`5206d38`](https://github.com/jupyter-naas/abi/commit/5206d3800e2148ecbcc47779b2a9e7d07a3d4050))
+
+
 ## v8.15.0 (2026-12-19)
 
 ### Bug Fixes
