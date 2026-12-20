@@ -111,3 +111,30 @@ def test_a_view_with_use_in_gives_the_secret_of_the_engines_own_service():
     with h.as_(alice):
         # Only a first-party service for a user, as on the owner.
         assert view.use(KEY) is None
+
+
+class _Events:
+    def __init__(self) -> None:
+        self.published: list = []
+
+    def emit(self, event) -> None:
+        self.published.append(event)
+
+
+def test_a_use_that_gives_the_value_is_recorded_by_its_key_never_its_value():
+    adapter = MemorySecrets()
+    adapter.values[KEY] = VALUE
+    iam, events = contract_iam(), _Events()
+    secrets = wire(Secret([adapter]), iam, events=events)
+    h = IAMHarness(iam)
+    alice, bob = h.user("alice"), h.user("bob")
+    _may(h, alice.id, "Use")
+    with h.as_(actor="api", on_behalf_of=bob):
+        assert secrets.use(KEY) is None  # refused: nothing recorded
+    assert events.published == []
+    with h.as_(actor="api", on_behalf_of=alice):
+        assert secrets.use(KEY) == VALUE
+
+    (used,) = events.published
+    assert type(used).__name__ == "SecretUsed" and used.key == KEY
+    assert VALUE not in used.model_dump_json()
