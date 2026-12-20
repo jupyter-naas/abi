@@ -56,6 +56,8 @@ SESSION_AUDIENCE = "abi:session"
 # * api-key: a personal API key.
 # * agent-session: the MCP key of one agent session, for the session's user.
 #   Key-only: no session and no vouched user is exchanged for it.
+# A relying app's token (``RELYING_APP_AUDIENCE``) is a user's too, but not one
+# of these: see below.
 AGENT_AUDIENCE = "abi:delegated:agent"
 APP_AUDIENCE = "abi:delegated:app"
 PREVIEW_AUDIENCE = "abi:delegated:preview"
@@ -73,8 +75,15 @@ DELEGATED_AUDIENCES = (
 # Delegated audiences that only a key of their own buys: a session token or a
 # user a first party vouches for is never exchanged for one of them.
 KEY_ONLY_AUDIENCES = (AGENT_SESSION_AUDIENCE,)
+# A third-party web app registered with Nexus (a client portal) calling the
+# OpenAI gateway as the person signed in to it (#2046): the person's own token,
+# narrowed to the app's scope and bound to the app (``resource``). Only a
+# first-party service (Nexus) makes one, for a person an identity provider
+# vouched for to that app; it is not a delegated audience, so no session or
+# delegation is ever exchanged into it and it is exchanged into nothing.
+RELYING_APP_AUDIENCE = "abi:delegated:relying-app"
 # What token exchange may issue; key exchange issues none of these.
-EXCHANGE_AUDIENCES = (SESSION_AUDIENCE, *DELEGATED_AUDIENCES)
+EXCHANGE_AUDIENCES = (SESSION_AUDIENCE, *DELEGATED_AUDIENCES, RELYING_APP_AUDIENCE)
 # What every kernel NATS endpoint accepts: a service's own token, or a module
 # acting for a user.
 KERNEL_AUDIENCES = (NATS_AUDIENCE, AGENT_AUDIENCE)

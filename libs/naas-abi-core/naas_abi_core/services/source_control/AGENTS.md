@@ -329,8 +329,10 @@ Anything else is `ValidationError` (422) before IAM or the adapter sees it. The
 adapters keep the same property on their own: the Forgejo adapter percent-encodes
 every segment it builds from a value and refuses a URL that would leave
 `/api/v1/repos/{owner}/{name}/`; the local git adapter writes only inside the
-repository's tree, never in `.git` or through a symbolic link, puts
-`--end-of-options` and `--` before refs and paths, and runs every git command with
+repository's tree, never in `.git` or through a symbolic link, refuses a ref that
+starts with `-` before git runs, puts `--end-of-options` before refs (except in
+`checkout`, where git 2.43 would read the `--` that follows as a second ref) and
+`--` before paths, and runs every git command with
 `core.hooksPath=/dev/null` and `core.fsmonitor=false`. Tests:
 `tests/source_control_names_test.py`.
 

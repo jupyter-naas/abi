@@ -5,7 +5,8 @@ import { AlertTriangle, ArrowUpRight, X } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
-import { CopyButton, Hint } from '../data/data-ui';
+import { Hint } from '../data/data-ui';
+import { CopyButton } from '@/components/ui/copy-button';
 import { formatSpanMs, groupAttributes, selfTime, serviceColor } from './traces-model';
 import type { Scalar, Span, Trace } from './traces-types';
 

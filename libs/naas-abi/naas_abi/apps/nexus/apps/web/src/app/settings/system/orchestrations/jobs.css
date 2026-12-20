@@ -1295,9 +1295,10 @@ button.jobs-strip-cell:hover {
   z-index: 4;
 }
 
+/* On the days' line, above their rule (the hours' marks start 4px down too). */
 .orch-gantt-col-title {
-  align-self: end;
-  padding-bottom: 4px;
+  align-self: start;
+  padding-top: 4px;
   font-size: 10px;
   font-weight: var(--font-weight-semibold);
   letter-spacing: 0.06em;

@@ -24,8 +24,13 @@ describe('the names of the access model (S2, #1585)', () => {
     expect(orgPeopleGroupName('Acme')).toBe('Acme people');
   });
 
-  it('has three generic level policies, written once', () => {
-    expect(LEVEL_POLICIES.map((p) => p.name)).toEqual(['Viewer access', 'Member access', 'Workspace admin access']);
+  it('has four generic level policies, written once', () => {
+    expect(LEVEL_POLICIES.map((p) => p.name)).toEqual([
+      'External viewer access',
+      'Viewer access',
+      'Member access',
+      'Workspace admin access',
+    ]);
     expect(levelPolicyOf({ name: 'Member access' })?.level).toBe('member');
     expect(levelPolicyOf({ name: 'Sales access' })).toBeNull();
   });
@@ -36,6 +41,7 @@ describe('the names of the access model (S2, #1585)', () => {
     expect(levelSummary('member')).toMatch(/chat/);
     expect(levelSummary('member')).toMatch(/member model set/);
     expect(levelSummary('admin')).toMatch(/every model/i);
+    expect(levelSummary('external_viewer')).toMatch(/portal/);
   });
 
   it('lists the two capability groups', () => {
@@ -53,6 +59,7 @@ describe('what a group is', () => {
   it('else its name and owner', () => {
     expect(groupKind(group('Members'))).toBe('level');
     expect(groupKind(group('Viewers'))).toBe('level');
+    expect(groupKind(group('External viewers'))).toBe('level');
     expect(groupKind(group('Sales workspace', { owner_scope: W }))).toBe('workspace');
     expect(groupKind(group('Sales admins', { owner_scope: W }))).toBe('workspace-admins');
     expect(groupKind(group('Acme admins', { owner_scope: O }))).toBe('org-admins');

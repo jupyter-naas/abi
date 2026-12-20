@@ -369,7 +369,7 @@ export function ServiceAccountPolicies({ api, can, nonce }: PlatformViewProps) {
             <Fragment key={policy.id}>
               <tr data-sa-policy={policy.id} {...rowOpener(() => setOpen(open === policy.id ? null : policy.id))}>
                 <td>
-                  <NameCell name={policy.name} detail={policy.id} />
+                  <NameCell name={policy.name} />
                 </td>
                 <td>{policy.document.statements.length}</td>
               </tr>

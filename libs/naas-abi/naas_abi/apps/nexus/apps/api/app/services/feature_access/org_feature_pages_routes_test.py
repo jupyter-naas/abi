@@ -240,6 +240,12 @@ def test_an_organization_offers_every_ontology_file_or_some(api, nexus, acme_org
     _ok(api.put(f"{ORG}/offer/ontologies", json=back, headers=ROOT))
     assert ontologies_offer.has_every_file(_access_document(nexus, acme_org))
     assert offer_of(_access_document(nexus, acme_org)).ontologies == frozenset()
+    # ``*``, as a workspace's page names every file (#2016): off names each, on is every.
+    _ok(api.put(f"{ORG}/offer/ontologies", json={"changes": {"*": False}}, headers=OLIVIA))
+    assert not ontologies_offer.has_every_file(_access_document(nexus, acme_org))
+    assert offer_of(_access_document(nexus, acme_org)).ontologies == set(FILES)
+    _ok(api.put(f"{ORG}/offer/ontologies", json={"changes": {"*": True}}, headers=ROOT))
+    assert ontologies_offer.has_every_file(_access_document(nexus, acme_org))
 
 
 @pytest.mark.asyncio

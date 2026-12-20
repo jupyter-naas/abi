@@ -135,3 +135,14 @@ def test_an_in_engine_ontology_still_matches_by_file_name_and_path_suffix() -> N
     path = "/app/naas_abi/ontologies/modules/FooOntology.ttl"
     assert ontology_matches_seed(path, "naas_abi", ["FooOntology.ttl"]) is True
     assert ontology_matches_seed(path, "naas_abi", ["modules/FooOntology.ttl"]) is True
+
+
+def test_every_ontology_names_every_file_remote_ones_too() -> None:
+    """``*`` (``EVERY_ONTOLOGY``): every file, the ones added later too (#2016)."""
+    assert ontology_matches_seed("/x/ontologies/modules/Any.ttl", "example", ["*"])
+    assert ontology_matches_seed("module/acme/Foo.ttl", "acme", [" * "])
+    items = [
+        SimpleNamespace(path="/a/ontologies/A.ttl", module_name="a"),
+        SimpleNamespace(path="module/b/B.ttl", module_name="b"),
+    ]
+    assert filter_ontology_catalog(items, ["*"]) == items

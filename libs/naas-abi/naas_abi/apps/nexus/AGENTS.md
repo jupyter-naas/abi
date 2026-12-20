@@ -481,11 +481,19 @@ secrets (`secrets_encryption_key`, `NEXUS_SECRETS_KEY`).
 ### Credentials: which kind goes where
 
 Every credential has a kind (its audience) and Nexus honours it only where it belongs
-(`services/auth/credentials.py`, `accepted_kinds(path)`): a **session** (the cookie, or an `abi:session`
-token the engine issued) everywhere and on the WebSocket; a **personal API key** (`abi_pk_...`) on `/api/*`
-except the session-only prefixes `/api/auth/` and `/api/iam/`; a **coding environment's key** at the OpenAI
-gateway (`/api/v1/*`) alone; an **agent session's key** on ABI's MCP route of agent sessions
-(`/api/agent-sessions/mcp`) alone, which takes no other kind. App links, previews and remote-app grants are IAM grants (`abi_gk_...`, eight
+(`services/auth/credentials.py`, `accepted_kinds(path, method)`): a **session** (the cookie, or an
+`abi:session` token the engine issued) everywhere and on the WebSocket; a **personal API key** (`abi_pk_...`)
+on `/api/*` except the session-only prefixes `/api/auth/` and `/api/iam/`; a **coding environment's key** at
+the OpenAI gateway (`/api/v1/*`) alone; an **agent session's key** on ABI's MCP route of agent sessions
+(`/api/agent-sessions/mcp`) alone, which takes no other kind; a **relying app's token** of a person (`relying-app`,
+`abi:delegated:relying-app`, #2046) at the OpenAI gateway (`/api/v1/*`) and on the file reads only
+(`GET|HEAD /api/files/`, the list, and `/api/files/raw/*`, the download), never on another route nor the
+WebSocket. That token is bought at `POST /api/iam/token` by a third-party app registered in `relying_apps`
+(`services/relying_apps/`) with the person's ID token and the app's service key; it is the person's
+narrowed to the app's current scope, bound to the app (`resource`), ten minutes at most, and ends at once
+when the app is disabled or its scope changes. Its refused grants are rate-limited per person, never per
+address (a portal's exchanges all come from its server). ADR
+`docs/adr/20261217_third_party_app_tokens.md`. App links, previews and remote-app grants are IAM grants (`abi_gk_...`, eight
 hours, revocable) that open their own routes and are never sessions. The table, the key rules and the
 delegations Nexus makes over NATS for the signed-in user are in
 `apps/api/app/services/oidc/AGENTS.md` ("Credentials: which kind goes where"). Personal API keys:
@@ -506,7 +514,9 @@ Footer labels must say **Business workspace** and **Code workspace**. Canonical 
 
 ### Platform status footer
 
-`WorkspaceLayout` always mounts `apps/web/src/components/shell/platform-status-footer.tsx` (desktop + mobile): **User / Business workspace / Repo / Branch / Code workspace** (+ **Saved** / **Unsaved changes** when relevant) on the left; **Refresh + API** on the right. Code workspace label links to the Coder dashboard URL from runtime binding (`https://coder…/@owner/name`) when available. Navbar must not show a fake branch selector or duplicate API chip. Slides registers Refresh via `SlidesStatusBar` (null render; no second footer) and publishes `deckDirty` / `coderUiUrl` through `stores/slides.ts`. Code syncs repo/branch/Coder through `stores/code.ts` and `stores/platform-status.ts`.
+`WorkspaceLayout` mounts `apps/web/src/components/shell/platform-status-footer.tsx` in the desktop shell only: **User / Business workspace / Repo / Branch / Code workspace** (+ **Saved** / **Unsaved changes** when relevant) on the left; **Refresh + API** on the right. Code workspace label links to the Coder dashboard URL from runtime binding (`https://coder…/@owner/name`) when available. Navbar must not show a fake branch selector or duplicate API chip. Slides registers Refresh via `SlidesStatusBar` (null render; no second footer) and publishes `deckDirty` / `coderUiUrl` through `stores/slides.ts`. Code syncs repo/branch/Coder through `stores/code.ts` and `stores/platform-status.ts`.
+
+Decision (#2095): a phone (the mobile shell: below 768 px, or a phone in landscape) has no footer. Its slots are Code and Slides editing context, desktop-only or read-only on a phone; Saved / Unsaved only shows there; and a phone that loses the API learns it from the page that failed. Nothing of it moved to the phone's top bar.
 
 ## Frontend
 
@@ -544,19 +554,100 @@ An administrator sees Nexus as another person, read-only, in one workspace (serv
 - **Decision: the person replaces the viewer in the store, not beside it.** Consequences: no component needs to know about views to show the person; a component that must act as the viewer (Stop, sign-out) reads `viewer` or uses the session as it is.
 - Tests: `lib/view-flag.test.ts` (flag, guard script, storages, middleware), `stores/auth-view.test.ts`, `components/view-as/*.test.ts`, `components/access/people/{person,view-as-control}.test.ts`, `contexts/websocket-context.test.ts`.
 
+### Decision: data reads are bounded (#2065)
+
+`authFetch` set no timeout: during an API outage a read nobody answered kept its page loading for ever (Ontology stayed on "Loading ontologies…" for more than 40 s), and the page's own error state and Try again were never reached.
+
+Decision:
+
+- A GET or HEAD through `authFetch` waits `READ_TIMEOUT_MS` (30 s) for the API's answer, then fails with `ReadTimeoutError` ("The API did not answer within 30 s.", beside the page's Try again). The bound covers the wait for the answer (its headers), not the reading of its body: a long download or a stream that has answered is not cut. The caller's own signal still aborts the request, body included: the two are joined with `AbortSignal.any`, so nothing is added to a signal a poll reuses.
+- Writes have no default bound: a write cut short in the browser may still land on the server. Reads sent by POST (`reads_by_post.py`: SPARQL, the graph explorer) are not bounded either, as on main: a follow-up.
+- A read known to be long names its bound where it is made: `authFetch(url, {}, { timeoutMs: LONG_READ_TIMEOUT_MS })` (10 min) for the ontology export (Ontology › Export, a created ontology's download), the folder archive (Files), the Sheets XLSX export, the graph export (`stores/graph-export.ts`) and the PDF preview of Office files (Files, converted by the server for up to 60 s). `timeoutMs: null` waits for ever.
+- Streams (Live traffic, the Activity feed) use `fetch` directly and are not affected.
+
+Consequences:
+
+- A page whose read fails shows its error state; a retry (its Try again) reads again once the API is back, without a reload. A failed answer is not kept by `resource-cache` nor the ontology list, and `permission-cache` keeps a transient failure 2 seconds at most, so the retry asks the API.
+- A legitimate read slower than 30 s to answer now fails: give it its own bound where it is made, rather than raising the default.
+- Tests: `stores/auth-read-timeout.test.ts` (the bound, writes, named bounds, body not cut, caller abort), `components/ontology/use-ontology-inventory.test.ts` (error after the bound, Try again after recovery).
+
+### Decision: Settings content does not move under the pointer (#2067)
+
+On zen.naas.ai, Workspace settings › Files pushed its rows down when "Unsaved changes" appeared (the next click landed on the row below), Graphs did the same with "Read all graphs: on.", Workspace › General opened scrolled down to Desktop wallpaper, and the level tabs appeared late and grew the header.
+
+Decision:
+
+- The unsaved-changes bar (`.org-settings-general-draft`, `general.css`) floats at the bottom of the window (`position: fixed`, opaque, above the page): every page that shows it (the General pages, Files, the instance forms, the batch bar of the settings tables, which shares it) moves nothing when it comes and goes. Files draws it after its rows.
+- A settings page's one-line status ("3 agents enabled.") is the kit's `StatusLine` (`components/ui/status-line.tsx`): there, one line tall, from the first render; `marker` names the message (`data-<marker>`) while there is one.
+- While the tabs' reads are in flight (`useSettingsTabs().pagesReady`), `SettingsShellHeader` holds the tab bar (`tabsPending`, `aria-busy`), so the header has its final height from the first render.
+- The wallpaper editor takes the focus to its URL field only when the user picks From URL; opening on an external wallpaper shows it as the desk does and stages nothing, so the page opens at its top and nothing waits to be saved. A plain wheel scrolls the page; Ctrl + scroll zooms (`wheelZoomStep`).
+
+Consequences:
+
+- A bar shown over the content could cover the last row: while one shows, `.org-settings-layout-main` adds room at its end, so the page scrolls clear of it. Settings › Features can show both bars (levels changed, then rows selected): the batch bar then sits above the unsaved one (`body:has(...)`), so Discard stays in reach.
+- The graph individual page (outside Settings) shares the bar: on a phone it floats over the bottom of its content.
+- An external wallpaper is framed after Load (it is then staged), not on opening.
+- A user with a single level loses the held bar once the reads answer (the only shift left).
+- Not done here: the Access pages' own notices (`access-policy-notice`, `access-source-note`) and error notices still take their line when they appear.
+- Tests: `components/ui/status-line.test.ts`, `organizations/[orgId]/settings/general/general-draft-layout.test.ts` (the CSS rule), the `#2067` cases of `settings-shell-header.test.ts`, `resource-access.test.ts` (Graphs), `settings/files/workspace-files.test.ts`, `home/components/background-image-editor.test.ts` (General).
+
+### Decision: a rail click shows the new feature loading at once (#2063)
+
+A rail click left the previous feature on screen until the next route rendered (up to ~4 s for Search on zen.naas.ai): no workspace feature route had a `loading.tsx`, rail items were `<button>`s (no URL on hover, no new tab), and the `[workspaceId]` layout rendered nothing until the web pass was in hand.
+
+Decision:
+
+- One `loading.tsx` for the workspace's features, at `app/workspace/[workspaceId]/loading.tsx`, rendering `FeatureRouteLoading` (`components/shell/feature-route-loading.tsx`, the kit's `Loading`). Next keys it by the feature's segment: it shows at once when another feature opens, and never inside one. A feature's own `loading.tsx` would also replace its page on every move inside it (a chat thread, `/chat/new` to the new thread, a graph tab, a folder): `feature-route-loading.test.ts` fails when a feature folder has one. `settings` keeps its own (a shell of its own).
+- Rail items (the dock and Settings under it) are `<a href>` to the route a click opens (`getDefaultPath`), `draggable={false}`. A plain press still navigates on pointer up with the rail's logic (panels, drag to reorder) and the click is prevented, so the page does not reload; Enter (a click no pointer began) navigates too. A middle or modified press is left to the browser: a new tab or window. The More menu stays a menu of buttons.
+- The `[workspaceId]` layout shows `FeatureRouteLoading` instead of nothing while the web pass is fetched.
+- A direct URL shows the shell (rail, header) once the session is known, not after the workspaces are read: `app/workspace/layout.tsx` puts "Loading your workspaces…" (or "The platform is starting… retrying") in its content until they are, then the page, mounted once. Until the workspace is known the shell keeps the platform's colors (the tenant's, painted before the app runs): `shellBrandColors` (`components/shell/shell-brand.ts`) gives none, so neither Nexus's own green nor a remembered wrong color is painted. The full-screen `PlatformLoader` remains while the session is checked.
+
+Consequences:
+
+- Checked in a production build: Search to Maps with the page's code held back shows "Loading…" at 200 ms; Graph explorer to network keeps the explorer until the next page is ready.
+- Until the workspaces are read, the current workspace is the one the URL names (`app/workspace/layout.tsx`, `workspaceIdOfPath`), not the one this browser last used: its colors and rail links, never another workspace's.
+- A middle press no longer navigates in the same tab (it used to: the pointer up navigated whatever the button).
+- The rule "never a shell without the client's colors" becomes "never a shell in colors that are not the client's": the platform's until the workspace's are known. On a first visit the rail lists no feature until the workspaces answer.
+- Tests: `app/workspace/[workspaceId]/feature-route-loading.test.ts`, `components/shell/sidebar/rail-links.test.ts`, `app/workspace/layout-shell-first.test.ts`, `components/shell/shell-brand.test.ts`.
+
 ## Web styling conventions
 
 This is the most opinionated area of the frontend. The choices below exist because NEXUS is a **tenant-branded product UI**, not a single-theme internal tool.
 
 ### The design kit (`components/ui`)
 
-Every surface is built from the kit in `apps/web/src/components/ui`: buttons, badges, fields, search box, notice, empty state, loading, card, page header, toolbar, tabs, menus, tree rows, split pane, dialogs (confirm, prompt), toast. Platform Settings › Theme (`/settings/theme`) shows each one in its states; `app/settings/theme/theme-model.test.ts` fails when a kit file is not on that page.
+Every surface is built from the kit in `apps/web/src/components/ui`: buttons, the copy button, badges, fields, search box, notice, empty state, loading, card, page header, toolbar, tabs, menus, tree rows, split pane, dialogs (confirm, prompt), toast. Platform Settings › Theme (`/settings/theme`) shows each one in its states; `app/settings/theme/theme-model.test.ts` fails when a kit file is not on that page.
 
 - **Use the kit; do not rebuild it.** No feature-local toast, badge, notice, empty state, dialog shell, table chrome or search field. A variant you need goes into the kit, once, and onto the Theme page.
 - **Inside the kit: Tailwind + `cva` on the theme tokens.** Features compose kit components and lay them out (semantic CSS per the route convention below); they do not override a kit component's look.
 - **`components/settings/settings-ui.tsx` is settings-only**: `SettingsPageHeader` (PageHeader + Reload), the table toolbar and filters, `settingsTable`, `countLabel`.
 - `toast()` from `ui/toast` (one `<Toaster />` in the root layout), `useConfirm` / `usePrompt` from `ui/dialogs` instead of `window.confirm` / `alert` / `prompt`.
 - Decision record: `docs/adr/20261125_nexus_design_kit.md`.
+
+### Responsive kit (#2097)
+
+- **One set of breakpoints**, in `lib/breakpoints.ts`: phone below 768 px, tablet 768 to 1023 px, desktop from 1024 px, and `coarse` (a touch screen, any width). Tailwind reads `md` and `lg` from there (`max-md:` phone, `md:max-lg:` tablet, `lg:` desktop) and adds the `coarse:` variant and the `phone:` variant (`MEDIA.mobile`, the mobile shell's query: below 768 px, or a phone held sideways). CSS files write the same queries as they are (listed at the top of the responsive block of `app/globals.css`). In TS, `useViewport()` (`lib/use-viewport.ts`) returns `{ size, coarse, landscape }` from the same media queries; it renders the desktop on the server, as `useIsMobile()` does. Do not add a new width threshold; the older ones in feature CSS (480, 640, 720, 900, 1000, 1100, 1180 px) are to move onto these.
+- **Touch screens** (`@media (pointer: coarse)`, `app/globals.css`): every `input`, `textarea` and `select` is 16 px (iOS zooms the page on a smaller field; rich-text editors keep their sizes), kit fields are 40 px tall, and kit buttons, icon buttons, checkboxes, radios, tabs and menu triggers carry `touch-target`: a 40 px hit area around a control that keeps its look. Use `touch-target` on a small control of your own.
+- **No hover**: a control shown only on hover (`opacity-0 group-hover:opacity-100`) also takes `hover-reveal`, which shows it where there is no hover (`TreeRow` actions).
+- **`Dialog` is a bottom sheet on a phone** (full width, from the bottom, `dvh` heights, above the home indicator); `size="full"` takes the whole screen. Tablets and desktops keep the centered card. A new overlay uses `Dialog`, not its own `role="dialog"` shell.
+
+### Decision: a list says loading, empty or failed, never one for another (#2064)
+
+A list rendered its empty state and its count badge from what it held, whatever its read was doing: "0 agents, No agents configured" while 41 agents were being read, counts that changed as the second half of a page's reads landed (Modules 25 → 35), "No orchestrations" after a failed read.
+
+Decision:
+
+- `lib/list-status.ts`: `listStatus({ loading, error, count })` is `loading`, `error`, `empty` or `ready`; a page derives it from **every** read its rows depend on (the roster and the module catalog, the offer and what modules publish). `countBadge(status, …)` gives the header's count only when the status is `empty` or `ready`: no number while a read is in flight.
+- The empty state shows only for `empty`. A failed first read shows the kit's `LoadError` (`components/ui/notice.tsx`: an error `Notice` with Try again, which reads again), not an empty list. An error after the rows are read (a save, a read again after a save) stays a `Notice` above the table, which keeps its rows.
+- Rows held from an earlier read (a persisted roster, topics already in the store) show while they are read again: they are an answer, not a guess.
+- A bulk change writes once where the API takes a batch: Settings › Search sends its features and engines in one `PUT …/offer/search-sources` (`topicsApi.setScopesEnabled`, at most `SCOPE_CHANGES_MAX` = 50 per write), then its topics one by one.
+
+Consequences:
+
+- Applied to Workspace settings › Agents, Modules, Orchestrations, Search and Organization › Workspaces. Other lists keep their own logic until they are moved to it; a new list uses it.
+- A store that swallows a failed read (the agents store) is read as failed when the read is done and nothing is held for the scope. The agents store forgets when a workspace was read once it empties the roster for it (a switch), so an earlier read is never taken for the one in flight.
+- An error after rows are shown (a read again of Search's topics, Organization › Workspaces' member counts) keeps the rows: a notice above them, or the column left unknown.
+- Tests: `lib/list-status.test.ts`, the `#2064` cases of `settings/agents/page.test.ts`, `settings/modules/modules.test.ts`, `settings/search/page.test.ts`, `settings/orchestrations/workflows-loading.test.ts`, `organizations/[orgId]/settings/workspaces/workspaces-loading.test.ts`.
 
 ### Why semantic CSS for product surfaces
 
@@ -646,20 +737,18 @@ The account settings surface is a self-contained module under `apps/web/src/app/
 
 ```
 src/app/account/
-├── layout.tsx                 # Shell: header, sidebar nav, org branding
-├── account-layout.css         # Layout semantic styles + responsive rules (zero Tailwind)
+├── layout.tsx                 # Shell: header, settings column, org branding (reuses org-settings-layout.css)
 ├── lib/
-│   └── nav.ts                 # accountSettingsNav + AccountSettingsNavItem type
+│   ├── nav.ts                 # accountSettingsNav + AccountSettingsNavItem type
+│   └── account-route.ts       # parseAccountRoute: the phone's list or a section
 ├── components/
 │   ├── account-components.css # Shared component styles
 │   ├── account-page-header.tsx
-│   ├── account-section-card.tsx
-│   ├── account-toggle.tsx
-│   └── account-action-row.tsx
+│   └── account-section-card.tsx
 ├── profile/                   # page.tsx + profile.tsx + profile.css
 ├── appearance/
 ├── api-keys/
-├── security/
+├── logins/
 ├── notifications/
 └── machines/                  # enrolled machines; reuses api-keys.css
 ```
@@ -668,16 +757,14 @@ src/app/account/
 
 | Component | Purpose | Used by |
 |---|---|---|
-| `AccountPageHeader` | Title + subtitle; optional `actions` slot | All 5 routes |
-| `AccountSectionCard` | Bordered card shell (`padded`, `stack`, `flush`, `overflowHidden`) | profile, api-keys, security, notifications |
-| `AccountToggle` | Pill on/off toggle | notifications |
-| `AccountActionRow` | Icon + title + description + action button | security |
+| `AccountPageHeader` | Title + subtitle; optional `actions` slot | All 3 routes |
+| `AccountSectionCard` | Bordered card shell (`padded`, `stack`, `flush`, `overflowHidden`) | profile; the create-user and new-workspace forms |
 
 Navigation config lives in `lib/nav.ts` and is imported by `layout.tsx`.
 
 ### Responsive layout
 
-Mobile breakpoints live in `account-layout.css` (and route CSS where needed), not in `layout.tsx`. Below 768px (same threshold as `useIsMobile()` / Tailwind `md`), the sidebar becomes a horizontal scroll nav strip above full-width content. Shared components and route pages add their own `@media (max-width: 767px)` rules for stacked headers, action rows, tables, and forms.
+The account pages use the settings shell (`org-settings-layout.css`, `SettingsLevelsNav`) and its mobile list-detail pattern (see "Mobile list-detail pattern"): below 768px, `/account` is the list of account pages and a section opens full screen with a back button; on desktop `/account` opens Profile. Shared components and route pages add their own `@media (max-width: 767px)` rules for stacked headers, tables and forms.
 
 ### Route convention (unchanged)
 
@@ -791,7 +878,7 @@ Notes:
 - **Remove from organization** (Org settings › Users, the row's remove button and the user's page): someone with workspace access only (no org role) leaves every workspace of the organization in one step (`DELETE …/members/{userId}/access`, `OrganizationService.remove_from_organization`); their platform account stays, with what they hold in other organizations. A member with an org role loses the org role (`DELETE …/members/{userId}`) and keeps their workspace access, so the list is read again after a removal. An org owner is never removed this way (400: demoted first by an owner, so the last owner never leaves), nor oneself; a workspace's last owner is a 409 that names the workspace. Every change is checked by IAM before the first is made, so a refusal changes nothing. The confirm dialog says what is taken and what stays (`removalConfirmation`, `users-model.ts`).
 - **Agents:** `invite_organization_member` / `invite_workspace_member` in `naas_abi/tools/nexus_admin_tools.py` use the same create-on-invite path in-process.
 
-Web entry points: `organizations/[orgId]/settings/users/`, workspace `organization/users/`, workspace `settings/users/` (once Members: `/settings/members[/...]` redirects there). Store: `stores/organization.ts`.
+Web entry points: `organizations/[orgId]/settings/users/`, workspace `settings/users/` (once Members: `/settings/members[/...]` redirects there). The legacy workspace `organization/*` URLs only redirect to Organization Settings. Store: `stores/organization.ts`.
 
 A role change, on these pages as on a person's page, is `changeMemberRole` (`components/access/roles/role-change.ts`): the membership route of its level, the roles a page may give (`assignableRoles`) and the ones it never changes (`roleChangeable`: an owner's, one inherited from the organization, one's own). The pages keep invitations.
 
@@ -872,7 +959,7 @@ src/app/workspace/[workspaceId]/maps/
 src/app/api/maps/                 # Maps-owned proxies (gdacs, nws, nhc, flights, gulf-strikes, news, …)
 ```
 
-Sidebar expand state: `stores/maps.ts` (`nexus-maps` persist). Feature flag: `maps` (enabled by default for owner/admin/member/viewer baselines). Mobile: `/maps` = library list, `/maps/{id}` = canvas detail. Workspace nav default order is Home, Apps, Lab, Files (then Chat, Search, Maps, ...). Icons reorder by drag; Settings stays pinned. The left nav is the dock: default width matches the feature column (256px), drag the dotted handle to resize (down to icon-only). The workspace mark at the top of the dock opens the Workspaces column (search, recents, full list). The avatar at the bottom of the dock (below Settings, `DockProfile`) opens the account menu; Account opens `/account/profile`. It is session chrome, not a feature column. Desktop header does not show a user avatar. Home (`/home`) is the desktop canvas: no column. `background_image_url` on the workspace theme (module public asset, rewritten to `/modules/...`) paints the desk. When that URL is missing, the desk is `#0a0a0a`. White theme color is never the desk. The hero overlay sits on the photo only. Icons: Chat and Files when those features are on, then enabled installed apps and starred files. App landing (middleware `/`, login, workspace switch) remains Chat (`/chat`).
+Sidebar expand state: `stores/maps.ts` (`nexus-maps` persist). Feature flag: `maps` (enabled by default for owner/admin/member/viewer baselines). Mobile: `/maps` = library list, `/maps/{id}` = canvas detail. Workspace nav default order is `DEFAULT_NAV_ORDER` (`lib/sidebar-nav.ts`: Home, Search, Chat, Tasks, Apps, ...). Icons reorder by drag; Settings stays pinned. The left nav is the dock: default width matches the feature column (256px), drag the dotted handle to resize (down to icon-only). The workspace mark at the top of the dock opens the Workspaces column (search, recents, full list). The avatar at the bottom of the dock (below Settings, `DockProfile`) opens the account menu; Account opens `/account/profile`. It is session chrome, not a feature column. Desktop header does not show a user avatar. Home (`/home`) is the desktop canvas: no column. `background_image_url` on the workspace theme (module public asset, rewritten to `/modules/...`) paints the desk. When that URL is missing, the desk is `#0a0a0a`. White theme color is never the desk. The hero overlay sits on the photo only. Icons: Chat and Files when those features are on, then enabled installed apps and starred files. App landing (middleware `/`, login, workspace switch) remains Chat (`/chat`).
 
 ## Files UI module
 
@@ -1037,7 +1124,7 @@ src/app/workspace/[workspaceId]/datasets/
 apps/api/app/services/datasets/   # Hexagonal domain wrapping DatasetService
 ```
 
-HTTP: `GET /api/datasets`, `GET /api/datasets/{namespace}/{name}`, `GET .../preview`, `POST /api/datasets/{namespace}/query`. Feature flag: `datasets` (on for owner/admin/member/viewer). The warehouse is process-global; workspace membership is required but tables are not isolated per workspace. Write/drop is not exposed.
+HTTP: `GET /api/datasets`, `GET /api/datasets/{namespace}/{name}`, `GET .../preview`, `POST /api/datasets/{namespace}/query`. Feature flag: `datasets` (on for owner/admin/member/viewer). The warehouse is process-global; a workspace uses its own namespaces (placed in it, or declared its by a template of `dataset_namespaces`), the shared ones (`shared_dataset_namespaces`) and those its offer gives (Settings › Datasets, the platform admin's to give), less what it or its organization closes: nothing else, on every path (`services/datasets/access.py`, #1935). A table created from a workspace in a new namespace places the namespace in it. What a namespace holds is the deployment's to say (`dataset_namespaces`: a name, a pattern or an owner template (`{workspace}`, `{workspace_slug}`, `{user}`), with a `label` and a `description`; and `dataset_namespace_registries`, the tables modules record their namespaces in, read by Nexus as `api` and cached; `services/datasets/namespaces.py`): the list answers it for the namespaces shown, and the namespace cards, the namespace's page and Settings › Datasets show it. Settings › Maps › Access says whether a workspace is given every deployment feed and basemap or names those it uses (`/api/maps/permissions/mode`).
 
 Mobile: `/datasets` = namespace list, `/datasets/{namespace}/{name}` = table detail.
 
@@ -1083,7 +1170,15 @@ Route parsing lives in `lib/chat-route.ts` and is imported by `workspace-layout.
 
 ### Cited links
 
-An answer's sources are every `http(s)` URL of its text, its tool outputs and its sources, so text an agent read chooses them. `components/chat/citation-frames.ts` decides how they are framed: a page of this app or of the API is never framed (it opens in a new tab), the hidden embeddability probe is `sandbox=""` (no script, an origin of its own), and the preview panel's sandbox never holds `allow-same-origin`. Tests: `citation-frames.test.ts`.
+An answer's sources are every `http(s)` URL of its text, its tool outputs and its sources, so text an agent read chooses them. A PDF opens in the PDF viewer (`components/chat/citation-frames.ts`, `isPdfUrl`); any other link opens in a new tab, and nothing is framed. **Nothing leaves the browser for a link the person did not open:** no existence probe (HEAD/GET) and no hidden embeddability frame (#2096). They told every cited site the person's IP on each render, and the frame probe could never succeed (a sandboxed cross-origin frame shows no document), so every page already went to a new tab. Do not bring them back. Tests: `citation-frames.test.ts`.
+
+### Chat on a phone (#2096)
+
+- The PDF preview is a full-screen sheet below 768 px (`useIsMobile`), the resizable side panel above.
+- Markdown tables (`components/chat/chat-table.tsx`) scroll instead of squeezing: numbers and short cells stay on one line (`isCompactCell`), prose cells keep a minimum width, and the side that hides columns fades (`useScrollEdges`, `.chat-scroll-fade`). A link whose text is a URL wraps after its separators (`url-wrap.tsx`).
+- Suggestions are a chip row above the composer on a phone (`SuggestionsBlock compact`); the disclaimer is an "i" in the toolbar on a small or short screen (`composer-disclaimer.tsx`).
+- Small chat controls take `.chat-touch-target` (`chat-components.css`), and every row's "⋮" (`.chat-list-row-menu-trigger`) has the same rule: a 40×40 hit area on a coarse pointer, same look. Controls revealed on hover also show on `(hover: none)`.
+- The composer reads "Auto" on a new chat only; in a conversation it names the agent that answers (`agentTriggerLabel`).
 
 ### Semantic CSS
 
@@ -1424,7 +1519,7 @@ One place, one door, four tabs: **Platform**, **Organization**, **Workspace**, *
 - **Account and session**: the identity row (the dock's, the phone's top bar) opens the account menu; Account (`ACCOUNT_SETTINGS_PATH` in `components/shell/user-avatar.tsx`) opens `/account/profile`. Help (the workspace's `/help`) and Log out (`useAuthStore().logout()`, which also forgets the remembered pages, then `/auth/login`) sit at the right of the Settings header (`SettingsShellHeader`) on every page of every level; a phone shows their icons alone. Help opens to every member of the workspace, whatever features they hold (`getGatingFeatureForWorkspacePath` answers null for `/help`).
 - **Tabs**: the shell's header reads Settings, with a tab bar under it (`SettingsShellHeader`). A level has a tab only when the caller may open something there, and with one level (a plain member: Account) there is no tab bar. The active tab is the page's level, from its URL (`currentSettingsLevel`); a tab opens its level at the last page visited there (`settingsLevelReturnPath`, while that is still one of the level's pages), else at its first page. The model is pure (`settingsLevels`, `currentSettingsLevel`, `settingsTabs` in `components/settings/settings-levels.ts`), read by `useSettingsLevels` and `useSettingsTabs` (`hooks/use-settings-levels.ts`), which every layout calls once.
 - **The column lists the active level alone** (`SettingsLevelsNav`): Platform, every group the caller holds, each under its heading (Administration, System with Layers and Diagrams, Activity, Resources, Data: `platformSettingsGroups`); Organization, its sections, then "Other organizations" when the caller opens several; Workspace, its General group, then Features; Account, Profile and Appearance.
-- **Each level, its own pages' rule**: Platform, `visiblePlatformSettingsGroups` over the caller's platform actions (`GET /api/iam/admin/access`), the tab shown when it is not empty; Organization, `orgSettingsNavForRole` with the caller's role there and IAM access (an organization's settings page passes the one it read); Workspace, `useWorkspaceSettingsAccess` and `visibleSettingsGroups`; Account, `accountSettingsNavVisible`. The tab reads "Organization" whichever organization it opens; with several, the others are listed under "Other organizations". Who sees what, person by person (platform admin, organization admin, workspace owner, delegated `iam:` at a workspace or an organization, member, viewer, system reader, user lister: their tabs, and the column of each), is `components/settings/settings-access.test.ts`: the real hooks over a fake API.
+- **Each level, its own pages' rule**: Platform, `visiblePlatformSettingsGroups` over the caller's platform actions (`GET /api/iam/admin/access`), the tab shown when it is not empty; Organization, `orgSettingsNavForRole` with the caller's role there and IAM access (an organization's settings page passes the one it read); Workspace, `useWorkspaceSettingsAccess` and `visibleSettingsGroups`; Account, `accountSettingsNav`. The tab reads "Organization" whichever organization it opens; with several, the others are listed under "Other organizations". Who sees what, person by person (platform admin, organization admin, workspace owner, delegated `iam:` at a workspace or an organization, member, viewer, system reader, user lister: their tabs, and the column of each), is `components/settings/settings-access.test.ts`: the real hooks over a fake API.
 - **By URL**, each layout keeps its own gate (Platform: the 403 page; Organization and Workspace: "You have no access to these settings"); on a refused page a caller with one level still has its column.
 - **Phone**: the list, then a page. The tabs sit at the top of the list screen and scroll sideways; a tab opens its level's list (`/settings`, `/organizations/<id>/settings`, `/workspace/<id>/settings`, `/account`); a page has the back button and no tabs. The index pages send a computer to the first page only once the viewport is known (`isMobileViewport`).
 - The four layouts (`app/settings/`, `app/organizations/[orgId]/settings/`, `app/workspace/[workspaceId]/settings/`, `app/account/`) share the shell; the workspace's chrome steps aside on its settings (`WorkspaceLayout`, `isWorkspaceSettingsPath`). People of a level are its **Members** (workspace, organization); the platform's accounts are **Users**. Sign-out forgets the remembered pages (`forgetSettingsPaths`, the Console's old key included).
@@ -1600,7 +1695,18 @@ The core `notification` service (`libs/naas-abi-core/naas_abi_core/services/noti
 
 Several NEXUS surfaces use the same mobile UX: a **list screen first**, then a **detail screen** with back navigation. Desktop keeps the two-column sidebar + content layout unchanged.
 
-**Breakpoint:** `768px`, via `useIsMobile()` / `MOBILE_BREAKPOINT_PX` in `src/hooks/use-is-mobile.ts` (same threshold as Tailwind `md`).
+**Breakpoint:** `768px` (Tailwind `md`), and a phone in landscape: `MEDIA.mobile` in `src/lib/breakpoints.ts` (`mobileMediaQuery()`) is `(max-width: 767px), (max-height: 500px) and (pointer: coarse)`. `useIsMobile()` (`src/hooks/use-is-mobile.ts`) and the Tailwind `phone:` variant read it there. CSS that keys on `max-width: 767px` alone (or `max-md:`) still sees a landscape phone as wide.
+
+**First paint.** The workspace shell never renders on the server (it waits for the session), so `useIsMobile()` (a `useSyncExternalStore` on the media query) answers the viewport in the shell's first render: a phone never paints the desktop tree. A component that hydrates server HTML still starts `false`, like the server.
+
+### Phone navigation (#2094)
+
+One registry, `components/shell/nav-registry.ts` (`NAV_FEATURES`), builds the desktop dock (its list and Settings pinned under it), the phone's bottom bar and its More sheet. Each entry names its feature flag, its level on a phone (`mobile`: `full`, `read` or `desktop-only`, decision D1) and where a phone offers it (`phone`: `tab` or `more`). `mobileLevelOf(id)` is the level the desktop-only gate reads.
+
+- **Bottom bar:** Chat, Apps, Files, then More (D2).
+- **More sheet:** every other feature that is not desktop-only, Settings last. Code, Ontology, Knowledge Graph, Datasets and Vectors stay off the phone.
+- **Settings on a phone** is Account only (D3): More › Settings opens the last Account page of the tab, else `/account`; the avatar menu has no Settings row there.
+- **Installable** (D4): `app/manifest.ts` (`display: standalone`, the tenant's name, else Nexus), and the root layout's `viewport` (`viewportFit: 'cover'`, `themeColor`). With `cover`, the shell pads the safe-area insets: the top bar the top, the bottom bar (or, on a detail view, `main`) the home indicator, the shell's sides the notch of a phone in landscape. The settings root (`SettingsLayoutRoot`: Account and every settings level) pads its sides and its bottom the same way, with the same constants (`components/shell/mobile/safe-area.ts`); its header pads the top.
 
 ### Contract
 
@@ -1642,9 +1748,9 @@ Several NEXUS surfaces use the same mobile UX: a **list screen first**, then a *
 
 | Section | Mobile today | Suggested detail route |
 |---|---|---|
-| Graph / Knowledge | Bottom nav → network view directly | `/graph` list → `/graph/network` (partial; graph has sub-views) |
 | Apps | Bottom nav → apps grid | `/apps` list → `/apps/{slug}` |
-| Ontology, Lab, Code, Search, Marketplace, Settings | More sheet only | Apply same list-first when promoted to primary mobile tabs |
+| Search, Marketplace | More sheet only | Apply same list-first when promoted to primary mobile tabs |
+| Graph, Ontology, Code, Datasets, Vectors | Desktop-only on a phone (not offered) | None: the "open on a larger screen" gate |
 
 ## Testing and verification
 
@@ -1714,7 +1820,7 @@ The API stays the authority: nothing here decides access, and a cached answer is
 
 Not yet bounded (proposed follow-ups): Nexus tables (`core/platform_tables.py`: a `COUNT(*)` per table on the list, up to 5,000 unordered rows filtered in the browser; needs server-side pagination/filter/sort with a separate full-export path), the Platform and Organization Users lists and Organization Workspaces (whole directories, client-side filtering), the Access holders list (`people.tsx`, one group detail per holding group), and a person's role targets (`person.tsx` `memberAt`, a scope's whole member list to find one person). Tests: `iam_admin/adapters/primary/iam_admin__primary_adapter__FastAPI_batched_reads_test.py` (counts equal the details per viewer and scope, none where refused or outside a view, 500 groups paged, batches equal one-by-one per viewer, bounds, name lookups counted), `accounts__primary_adapter__FastAPI_test.py` (access by IAM id, deleted account), `organizations/service_test.py` (60 workspaces in one pass equal to one read each, another organization's holders not named, one member read alone), web `lib/iam-admin/batched.test.ts` (request counts and URLs through the real client), `groups.test.ts`, `person.test.ts`, `platform-access.test.ts`.
 
-**Settings loading and runtime lifecycle (#1609).** A Settings page loads the code it shows, and what it leaves stops. *Splits* (`next/dynamic`, besides the System views and the explorer that already loaded on open): each page of Access loads its own view (`components/access/access-page.tsx`: Policies, Groups, Service accounts, Module approvals, Simulator, Audit); Analytics keeps Overview and its small tabs in the page and loads Chats and one user's detail on open (`components/analytics/analytics-section.tsx`; the other tabs are under 1 kB compressed, where a chunk costs more than it saves); a service page loads its own `ServiceView` and stylesheet (`data/services/registry.ts`: `loadServiceView`, `useServiceView`, one import per service, the registry itself imported beside the explorer), while the sidebar and Recent changes name and draw a service from `lib/nav.ts`/`lib/service-pages.ts` without its view; a view whose code fails to load says so and never falls back to the generic view (which would not mask a secret). Measured with `pnpm build` (gzip): platform Access pages 186 → 151 kB first load, organization Access 177 → 142 kB, workspace Access and a user's page 203 → 173 kB; analytics 153 → 148 kB; the explorer import 97.9 → 82.0 kB plus 1–11 kB for the open service. Every route pays about +1 kB (webpack's runtime lists the new chunks). *Prefetch*: the Settings column's links prefetch on intent (pointer, focus, touch: `SettingsNavItem`, `prefetch={false}` plus `router.prefetch`), never every link of the column in view. A route prefetch loads code and the route's payload and runs no effect; no data prefetch exists, and any later one must use declared safe reads (`defineResource`) and never agent reconciliation (`ensureAgentsSynced`, `POST /api/agents/sync`), secret reveals, key creation, streams or mutations. *Polling*: System views read through `usePoll` (`useSystemResource`): one call at a time, the next `intervalMs` after the previous settles, none while hidden or closed; Refresh or another path aborts the pending call (`loadSystem(path, fetcher, signal)`) and its answer, or one for another path, is never shown. The Events tail (`stores/events.ts`, shared by the feed and the graph) is single-flight too: a timer after each settled read, none while paused, hidden or without a viewer (the last unsubscribe clears the timer and aborts the read; the rows stay for the return); a filter change, Clear or a new identity aborts the read in flight and drops its answer. *Bounds*: the Events id set holds the ids of the rows held and no other (trimmed rows are forgotten; at most `MAX_EVENTS` from the live tail, Load older can add more until the next live rows trim them); the service views loaded are at most one per service. *GPU*: Layers releases its WebGL context on leave (`forceContextLoss` after disposing geometries, materials and textures); the Events graph schedules no frame after dispose. The Jobs failure badge (`useJobFailures` in the Platform layout, one poll a minute shared with the Jobs page) and the shared Events feed are kept. Tests: `system/system-resource.test.ts` (no overlap, closed view, stale Refresh and path), `stores/events-lifecycle.test.ts` (no overlap, paused/hidden/unwatched, aborted filters, bounded ids), `components/access/access-page-split.test.ts` and the first test of `analytics-section.test.ts` (which modules a page evaluates), `data/explorer.test.ts` (loading, then the view; others unloaded), `components/settings/settings-nav-prefetch.test.ts`. Remaining limits: the Layers scene still renders every frame while open (browsers pause it in a hidden tab); System views keep their last answer in component state for the life of the page; a route prefetch on intent still loads that page's code; Maps' image URL cache (`use-authed-image-url.ts`) is outside Settings and unbounded; the browser benchmark (#1603) was not rerun for this change.
+**Settings loading and runtime lifecycle (#1609).** A Settings page loads the code it shows, and what it leaves stops. *Splits* (`next/dynamic`, besides the System views and the explorer that already loaded on open): each page of Access loads its own view (`components/access/access-page.tsx`: Policies, Groups, Service accounts, Module approvals, Simulator, Audit); Analytics keeps Overview and its small tabs in the page and loads Chats and one user's detail on open (`components/analytics/analytics-section.tsx`; the other tabs are under 1 kB compressed, where a chunk costs more than it saves); a service page loads its own `ServiceView` and stylesheet (`data/services/registry.ts`: `loadServiceView`, `useServiceView`, one import per service, the registry itself imported beside the explorer), while the sidebar and Recent changes name and draw a service from `lib/nav.ts`/`lib/service-pages.ts` without its view; a view whose code fails to load says so and never falls back to the generic view (which would not mask a secret). Measured with `pnpm build` (gzip): platform Access pages 186 → 151 kB first load, organization Access 177 → 142 kB, workspace Access and a user's page 203 → 173 kB; analytics 153 → 148 kB; the explorer import 97.9 → 82.0 kB plus 1–11 kB for the open service. Every route pays about +1 kB (webpack's runtime lists the new chunks). *Prefetch*: the Settings column's links prefetch on intent (pointer, focus, touch: `SettingsNavItem`, `prefetch={false}` plus `router.prefetch`), never every link of the column in view; so do the Open links of Organization › Workspaces (#2066: 4 route prefetches on render for 4 workspaces before, none after). A route prefetch loads code and the route's payload and runs no effect; no data prefetch exists, and any later one must use declared safe reads (`defineResource`) and never agent reconciliation (`ensureAgentsSynced`, `POST /api/agents/sync`), secret reveals, key creation, streams or mutations. *Polling*: System views read through `usePoll` (`useSystemResource`): one call at a time, the next `intervalMs` after the previous settles, none while hidden or closed; Refresh or another path aborts the pending call (`loadSystem(path, fetcher, signal)`) and its answer, or one for another path, is never shown. The Events tail (`stores/events.ts`, shared by the feed and the graph) is single-flight too: a timer after each settled read, none while paused, hidden or without a viewer (the last unsubscribe clears the timer and aborts the read; the rows stay for the return); a filter change, Clear or a new identity aborts the read in flight and drops its answer. *Bounds*: the Events id set holds the ids of the rows held and no other (trimmed rows are forgotten; at most `MAX_EVENTS` from the live tail, Load older can add more until the next live rows trim them); the service views loaded are at most one per service. *GPU*: Layers releases its WebGL context on leave (`forceContextLoss` after disposing geometries, materials and textures); the Events graph schedules no frame after dispose. The Jobs failure badge (`useJobFailures` in the Platform layout, one poll a minute shared with the Jobs page) and the shared Events feed are kept. Tests: `system/system-resource.test.ts` (no overlap, closed view, stale Refresh and path), `stores/events-lifecycle.test.ts` (no overlap, paused/hidden/unwatched, aborted filters, bounded ids), `components/access/access-page-split.test.ts` and the first test of `analytics-section.test.ts` (which modules a page evaluates), `data/explorer.test.ts` (loading, then the view; others unloaded), `components/settings/settings-nav-prefetch.test.ts`. Remaining limits: the Layers scene still renders every frame while open (browsers pause it in a hidden tab); System views keep their last answer in component state for the life of the page; a route prefetch on intent still loads that page's code; Maps' image URL cache (`use-authed-image-url.ts`) is outside Settings and unbounded; the browser benchmark (#1603) was not rerun for this change.
 
 ## Conventional commits
 

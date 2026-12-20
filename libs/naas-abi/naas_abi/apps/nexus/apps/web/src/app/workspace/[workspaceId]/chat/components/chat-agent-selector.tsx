@@ -9,6 +9,7 @@ import { useAgentList } from '@/components/chat/use-agent-list';
 import { useWorkspaceStore } from '@/stores/workspace';
 import type { Agent } from '@/stores/agents';
 import { useModelsStore, modelDisplayName } from '@/stores/models';
+import { agentTriggerLabel } from './chat-agent-selector-utils';
 import './chat-agent-selector.css';
 
 function AutoToggle({
@@ -90,6 +91,7 @@ export function ChatAgentSelector({
   const activeAgent =
     usableAgents.find((a) => a.id === selectedAgent) || defaultAgent;
   const autoMode = !agentExplicitlySelected;
+  const inConversation = useWorkspaceStore((s) => Boolean(s.activeConversationId));
 
   useEffect(() => {
     setMounted(true);
@@ -216,16 +218,13 @@ export function ChatAgentSelector({
   const activeModelId = activeAgent ? defaultModelFor(activeAgent) : null;
   const activeModelLabel = modelDisplayName(catalogModels, activeModelId) ?? activeModelId;
 
-  // Pane surface: always show the resolved agent name (workspace default).
-  // After an explicit pick, show the agent (and model). Auto is only the
-  // workspace default before the user chooses.
-  const triggerLabel = isPane
-    ? activeAgent?.name ?? 'Agent'
-    : autoMode
-      ? 'Auto'
-      : activeAgent && activeModelLabel && selectableModels(activeAgent).length > 1
-        ? `${activeAgent.name} · ${activeModelLabel}`
-        : activeAgent?.name ?? 'Agent';
+  const triggerLabel = agentTriggerLabel({
+    isPane,
+    autoMode,
+    inConversation,
+    agentName: activeAgent?.name,
+    modelLabel: activeAgent && selectableModels(activeAgent).length > 1 ? activeModelLabel : null,
+  });
 
   if (!mounted || !activeAgent) {
     return null;
@@ -383,7 +382,7 @@ export function ChatAgentSelector({
         title={
           isPane
             ? activeAgent.name
-            : autoMode
+            : autoMode && !inConversation
               ? 'Auto: workspace default agent'
               : triggerLabel
         }

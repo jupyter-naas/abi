@@ -31,6 +31,7 @@ export const SearchBox = forwardRef<
       className={cn(
         'flex min-w-0 items-center gap-2 border border-input bg-background text-muted-foreground',
         size === 'sm' ? 'h-8 px-2 text-xs' : 'h-9 px-3 text-sm',
+        'coarse:h-auto',
         className
       )}
     >
@@ -50,14 +51,14 @@ export const SearchBox = forwardRef<
         }}
         placeholder={placeholder}
         aria-label={label ?? placeholder}
-        className="min-w-0 flex-1 border-0 bg-transparent p-0 text-foreground shadow-none outline-none ring-0 placeholder:text-muted-foreground focus:outline-none focus:ring-0 focus-visible:ring-0 [&::-webkit-search-cancel-button]:hidden"
+        className="min-w-0 flex-1 border-0 bg-transparent p-0 coarse:h-10 text-foreground shadow-none outline-none ring-0 placeholder:text-muted-foreground focus:outline-none focus:ring-0 focus-visible:ring-0 [&::-webkit-search-cancel-button]:hidden"
       />
       {value ? (
         <button
           type="button"
           onClick={() => onChange('')}
           aria-label="Clear search"
-          className="inline-flex shrink-0 items-center text-muted-foreground hover:text-foreground"
+          className="touch-target inline-flex shrink-0 items-center text-muted-foreground hover:text-foreground"
         >
           <X size={size === 'sm' ? 12 : 14} />
         </button>

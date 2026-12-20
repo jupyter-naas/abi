@@ -5,7 +5,7 @@ import './vector-store.css';
 import { Quote, ScatterChart } from 'lucide-react';
 import { formatCount } from '../data-model';
 import type { ResourceDetail, ResourceEntry } from '../data-types';
-import { CopyButton } from '../data-ui';
+import { CopyButton } from '@/components/ui/copy-button';
 import { VectorBars, VectorView } from '../viewers/vector-view';
 import type { Level, ServiceView } from './types';
 import { VECTOR_TEMPLATE, parseSample, textExcerpt, validateVectorDocument } from './vector-store-model';

@@ -38,6 +38,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
     SERVICE,
     nexus_resource,
     scoped_resource,
+    statement_parts,
     workspace_of,
 )
 from naas_abi.apps.nexus.apps.api.app.services.maps.permissions.permissions__schema import (
@@ -46,7 +47,6 @@ from naas_abi.apps.nexus.apps.api.app.services.maps.permissions.permissions__sch
     KIND_LAYOUT,
     MapsAssignment,
 )
-from naas_abi_core.services.iam.policy import MAX_PATTERNS
 
 KINDS = (KIND_LAYOUT, KIND_BASEMAP)
 # What a given item lets W's people do: list and read it (Viewers do no more); its
@@ -133,18 +133,6 @@ def closed_of(name: str) -> tuple[str, str] | None:
 # -- the statements ----------------------------------------------------------------------
 
 
-def _parts(sid: str, effect: str, actions: list[str], resources: list[str]) -> list[dict]:
-    return [
-        {
-            "sid": f"{sid}{start // MAX_PATTERNS + 1}" if start else sid,
-            "effect": effect,
-            "actions": list(actions),
-            "resources": resources[start : start + MAX_PATTERNS],
-        }
-        for start in range(0, len(resources), MAX_PATTERNS)
-    ]
-
-
 def _kind_of(name: str) -> str | None:
     found = parse(name) or closed_of(name)
     return found[0] if found else None
@@ -157,10 +145,10 @@ def statements(maps: Iterable[str], closed: Iterable[str]) -> list[dict[str, Any
     found: list[dict[str, Any]] = []
     for kind in KINDS:
         names = sorted(n for n in maps if _kind_of(n) == kind)
-        found += _parts(GIVEN_SID[kind], "Allow", ACTIONS[kind], names)
+        found += statement_parts(GIVEN_SID[kind], "Allow", ACTIONS[kind], names)
     for kind in KINDS:
         names = sorted(n for n in closed if _kind_of(n) == kind)
-        found += _parts(CLOSED_SID[kind], "Deny", ACTIONS[kind], names)
+        found += statement_parts(CLOSED_SID[kind], "Deny", ACTIONS[kind], names)
     return found
 
 
@@ -245,6 +233,43 @@ def with_item(
     return {"maps": frozenset(maps), "maps_closed": frozenset(closed)}
 
 
+def with_mode(
+    fields: Mapping[str, Any] | Any, kind: str, *, every: bool, seeds: Iterable[str]
+) -> dict[str, Any]:
+    """The Maps fields with the deployment items of ``kind`` given every one (``every``) or
+    by name (#1935), what the workspace uses unchanged: by name, each of ``seeds`` (the
+    deployment's items of the kind) it uses now is named and "every" goes (a narrowing:
+    one added later is not given); its closures stay (lifting one is the platform admin's).
+    Every one: "every" is given and each seed it did not name is closed (only who holds
+    every item gives it: the platform admin). Other workspaces' items are kept."""
+    maps, closed = set(_get(fields, "maps")), set(_get(fields, "maps_closed"))
+    assignment = assignment_of(fields)
+    seeds = sorted(set(seeds))
+    used = {item for item in seeds if assignment.gives_platform(kind, item)}
+    named = {platform_name(kind, item) for item in seeds} | {
+        platform_name(kind, item) for k, item in assignment.platform if k == kind
+    }
+    if every:
+        maps -= named
+        maps.add(every_name(kind))
+        closed |= {closed_name(kind, item) for item in seeds if item not in used}
+    else:
+        maps.discard(every_name(kind))
+        maps |= {platform_name(kind, item) for item in used}
+    return {"maps": frozenset(maps), "maps_closed": frozenset(closed)}
+
+
+def mode_of(fields: Mapping[str, Any] | Any, kind: str, seeds: Iterable[str]) -> dict[str, Any]:
+    """Settings › Maps › Access of ``kind``: whether every deployment item is given, and
+    which of ``seeds`` the workspace uses (A to Z)."""
+    assignment = assignment_of(fields)
+    return {
+        "every": kind in assignment.every,
+        "used": sorted(item for item in set(seeds) if assignment.gives_platform(kind, item)),
+        "seeds": sorted(set(seeds)),
+    }
+
+
 def summary(fields: Mapping[str, Any] | Any) -> dict[str, Any]:
     """What the offer editor shows of the Maps part, by kind (``feeds``, ``basemaps``):
     whether every deployment item is given, how many by name and how many it closes, and
@@ -276,10 +301,12 @@ __all__ = [
     "every_name",
     "every_platform_map",
     "fields_of",
+    "mode_of",
     "parse",
     "platform_name",
     "shared_name",
     "statements",
     "summary",
     "with_item",
+    "with_mode",
 ]

@@ -82,7 +82,7 @@ class ImportReport:
     created_emails: list[str] = field(default_factory=list)
 
 
-_LEVELS = ("viewer", "member")
+_LEVELS = ("viewer", "member", "external_viewer")
 
 
 def _legacy_role(kind: str, slug: str, membership: dict[str, Any], email: str) -> str:

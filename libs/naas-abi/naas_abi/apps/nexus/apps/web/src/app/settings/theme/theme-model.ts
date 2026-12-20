@@ -19,13 +19,15 @@ export type KitEntry = {
 
 export const KIT_CATALOG: readonly KitEntry[] = [
   { module: 'button', id: 'buttons', label: 'Buttons', use: 'Every action. Primary once per view; secondary, ghost, destructive; icon buttons in toolbars. 36px in headers (md), 32px inline (sm).' },
+  { module: 'copy-button', id: 'buttons', label: 'Copy button', use: 'Copies an id, a key or a value, and a check says it is done: the "Copy id" of a page that keeps the id off screen.' },
   { module: 'badge', id: 'badges', label: 'Badges', use: 'A status, a kind, a count beside a label. Mono for identifiers. CountBadge: a count or a dot on an icon button.' },
   { module: 'input', id: 'fields', label: 'Inputs', use: 'Input, Select, Textarea. Always inside a Field.' },
   { module: 'checkbox', id: 'fields', label: 'Checkbox', use: 'A yes/no choice in a form or a table row; indeterminate in a select-all header.' },
   { module: 'field', id: 'fields', label: 'Field', use: 'Label, control, hint or error. Replaces SettingsField, .org-settings-field, .account-profile-field.' },
   { module: 'search-box', id: 'search', label: 'Search box', use: 'The one search field: neutral border on focus, clear button, Escape clears.' },
-  { module: 'notice', id: 'notices', label: 'Notice', use: 'Inline success, error, warning or info line. Replaces SettingsNotice and the Data explorer notice.' },
+  { module: 'notice', id: 'notices', label: 'Notice', use: 'Inline success, error, warning or info line, with an optional action at its right; LoadError is the error line of a read that failed, with Try again. Replaces SettingsNotice and the Data explorer notice.' },
   { module: 'empty-state', id: 'empty', label: 'Empty state', use: 'A list, table or pane with nothing in it. Framed on a page, plain in a pane.' },
+  { module: 'status-line', id: 'notices', label: 'Status line', use: 'The one-line status of a settings page (a change saved, said): one line tall from the first render, so a message never moves the content below.' },
   { module: 'spinner', id: 'loading', label: 'Loading', use: 'Spinner inside buttons and rows; Loading for a pane or a page.' },
   { module: 'progress', id: 'loading', label: 'Progress', use: 'How far along a long task is (an archive being prepared); without figures, that it is going on.' },
   { module: 'card', id: 'cards', label: 'Card', use: 'A titled block of a page. Replaces SettingsSection and the System section.' },

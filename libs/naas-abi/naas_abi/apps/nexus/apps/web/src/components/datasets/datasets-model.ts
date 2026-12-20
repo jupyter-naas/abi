@@ -1,6 +1,6 @@
 /** The datasets dashboard's figures: filters, groups, totals and how they read. */
 import { formatUpdated } from './dataset-table-model';
-import type { DatasetInfo, DatasetsFilters } from './datasets-types';
+import type { DatasetInfo, DatasetNamespaceAbout, DatasetsFilters } from './datasets-types';
 
 /** The tables kept by the namespace picker (none picked: every namespace) and the search
  *  (a table's name, its namespace or one of its columns, every word). */
@@ -90,6 +90,31 @@ export function formatMo(bytes: number | null | undefined): string {
 
 export function plural(count: number, one: string, many: string = `${one}s`): string {
   return `${COUNT.format(count)} ${count === 1 ? one : many}`;
+}
+
+/** What the deployment says of each namespace (`namespaces` of the list), put on its tables. */
+export function withNamespaceAbout(tables: DatasetInfo[], about: DatasetNamespaceAbout[]): DatasetInfo[] {
+  if (about.length === 0) return tables;
+  const said = new Map(about.map((entry) => [entry.namespace, entry]));
+  return tables.map((table) => {
+    const entry = said.get(table.namespace);
+    return entry
+      ? { ...table, namespace_label: entry.label ?? null, namespace_description: entry.description ?? null }
+      : table;
+  });
+}
+
+/** A namespace's label and description, from its tables (the first that carries each). */
+export function namespaceAbout(tables: DatasetInfo[]): { label: string | null; description: string | null } {
+  return {
+    label: tables.find((t) => t.namespace_label)?.namespace_label ?? null,
+    description: tables.find((t) => t.namespace_description)?.namespace_description ?? null,
+  };
+}
+
+/** A namespace's description: the deployment's, else its tables and rows. */
+export function namespaceDescription(tables: DatasetInfo[]): string {
+  return namespaceAbout(tables).description ?? namespaceSubtitle(tables);
 }
 
 /** "3 tables · 12,480 rows" (a namespace card's subtitle); rows unknown: "3 tables". */

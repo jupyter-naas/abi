@@ -27,3 +27,23 @@ describe('next.config.js security settings', () => {
     }
   });
 });
+
+describe('next.config.js retired workspace routes', () => {
+  it('sends each retired page to the one that replaced it, query kept by Next', async () => {
+    const config = require('../next.config.js');
+    const redirects: { source: string; destination: string }[] = await config.redirects();
+    const to = Object.fromEntries(redirects.map((r) => [r.source, r.destination]));
+    expect(to['/workspace/:workspaceId/ide']).toBe('/workspace/:workspaceId/code/workspaces');
+    expect(to['/workspace/:workspaceId/lab']).toBe('/workspace/:workspaceId/code');
+    expect(to['/workspace/:workspaceId/review']).toBe('/workspace/:workspaceId/code/pulls');
+    expect(to['/workspace/:workspaceId/graph/network']).toBe('/workspace/:workspaceId/graph/explorer');
+    expect(to['/org/:orgSlug/workspace/:workspaceId/ide']).toBe('/org/:orgSlug/workspace/:workspaceId/code/workspaces');
+    expect(to['/org/:orgSlug/workspace/:workspaceId/lab']).toBe('/org/:orgSlug/workspace/:workspaceId/code');
+    expect(to['/org/:orgSlug/workspace/:workspaceId/review']).toBe('/org/:orgSlug/workspace/:workspaceId/code/pulls');
+    expect(to['/org/:orgSlug/workspace/:workspaceId/graph/network']).toBe(
+      '/org/:orgSlug/workspace/:workspaceId/graph/explorer',
+    );
+    expect(to['/account/notifications']).toBeUndefined();
+    expect(to['/account/security']).toBe('/account/profile');
+  });
+});

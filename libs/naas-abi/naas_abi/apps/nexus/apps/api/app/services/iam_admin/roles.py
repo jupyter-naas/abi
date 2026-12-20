@@ -4,7 +4,7 @@ roles planned, and the routes' shared part.
 A member's Role at a workspace is the groups they are in and the policies attached to
 them there (``Memberships.roles_at``). Changing it asks for the groups and policies
 wanted; ``plan_role_change`` says what that means, or why it cannot be: their level
-(Members or Viewers, one choice for every workspace they work in), whether they
+(Members, Viewers or External viewers, one choice for every workspace they work in), whether they
 administer the workspace, the other groups to join or leave, the policies to attach or
 detach. The workspace's own group never moves here (removing someone takes them out),
 nor what is managed elsewhere (their organization's people and admins).
@@ -36,11 +36,21 @@ class RoleGroups:
     members: str | None = None
     viewers: str | None = None
     elsewhere: frozenset[str] = frozenset()
+    external_viewers: str | None = None
+
+    def by_level(self) -> tuple[tuple[str | None, str], ...]:
+        """Each level group and its level, the higher first."""
+        return (
+            (self.members, "member"),
+            (self.viewers, "viewer"),
+            (self.external_viewers, "external_viewer"),
+        )
 
 
 @dataclass(frozen=True)
 class RoleChange:
-    """``level``: "member", "viewer", None (no level any more) or ``KEEP``. ``admin``:
+    """``level``: "member", "viewer", "external_viewer", None (no level any more) or
+    ``KEEP``. ``admin``:
     True, False, or None (unchanged)."""
 
     level: str | None = KEEP
@@ -65,25 +75,21 @@ def plan_role_change(
     at) changes. ``reaches_otherwise``: another role gives them the workspace (an
     organization's or the platform's admin). ``RoleChangeRefused``: two levels, a
     Viewer who administers, or someone left with nothing to use there."""
-    levels = {g for g in (groups.members, groups.viewers) if g}
+    levels = {g for g, _level in groups.by_level() if g}
     if len(wanted_groups & levels) > 1:
-        raise RoleChangeRefused("Pick one level: Members or Viewers")
+        raise RoleChangeRefused("Pick one level: Members, Viewers or External viewers")
     admin_wanted = bool(groups.admins) and groups.admins in wanted_groups
-    if admin_wanted and groups.viewers in wanted_groups:
+    if admin_wanted and wanted_groups & {g for g in (groups.viewers, groups.external_viewers) if g}:
         raise RoleChangeRefused("A workspace admin is a Member: a Viewer administers nothing")
 
     def level_in(held: set[str]) -> str | None:
-        if groups.members and groups.members in held:
-            return "member"
-        if groups.viewers and groups.viewers in held:
-            return "viewer"
-        return None
+        return next((level for g, level in groups.by_level() if g and g in held), None)
 
     level_now, level_wanted = level_in(current_groups), level_in(wanted_groups)
     if not (level_wanted or admin_wanted or wanted_policies or reaches_otherwise):
         raise RoleChangeRefused(
-            "They would use nothing in this workspace: keep a level (Members or Viewers), "
-            "the admins group or a policy"
+            "They would use nothing in this workspace: keep a level (Members, Viewers or "
+            "External viewers), the admins group or a policy"
         )
     fixed = {g for g in (groups.own, groups.admins) if g} | levels | set(groups.elsewhere)
     admin_now = bool(groups.admins) and groups.admins in current_groups
@@ -107,7 +113,8 @@ def plan_role_change(
 
 
 class RoleOptionView(BaseModel):
-    """A group or a policy a member's Role may hold: ``kind`` "level" (Members, Viewers:
+    """A group or a policy a member's Role may hold: ``kind`` "level" (Members, Viewers,
+    External viewers:
     ``level``), "own" (the container's own group, never removed there), "admins", "group"
     (a capability group, a workspace's group at an organization, one an admin made) or
     "policy". A workspace's group at an organization names it (``workspace``), and
@@ -187,6 +194,7 @@ async def role_groups_of(scope: str) -> RoleGroups:
         members=found.members,
         viewers=found.viewers,
         elsewhere=found.elsewhere,
+        external_viewers=found.external_viewers,
     )
 
 
@@ -202,7 +210,11 @@ async def role_options(
     the container's own and admins groups, ``more`` (an organization's workspaces'
     groups), the other groups ``user`` lists at ``listed_at`` (None: the platform's),
     and the policies ``user`` may attach there. What is managed elsewhere is left out."""
-    from naas_abi.apps.nexus.apps.api.app.services.iam.levels import MEMBERS, VIEWERS
+    from naas_abi.apps.nexus.apps.api.app.services.iam.levels import (
+        EXTERNAL_VIEWERS,
+        MEMBERS,
+        VIEWERS,
+    )
     from naas_abi.apps.nexus.apps.api.app.services.iam_admin.runtime import (
         get_iam_admin_service,
     )
@@ -215,6 +227,7 @@ async def role_options(
     for group_id, name, level in (
         (groups.members, MEMBERS, "member"),
         (groups.viewers, VIEWERS, "viewer"),
+        (groups.external_viewers, EXTERNAL_VIEWERS, "external_viewer"),
     ):
         if group_id:
             options.append(RoleOptionView(kind="level", id=group_id, name=name, level=level))
@@ -304,7 +317,7 @@ async def change_roles(
     service = get_iam_admin_service()
     handled = await seats(change, held)
     if change.level is None:
-        for level_group in (groups.members, groups.viewers):
+        for level_group, _level in groups.by_level():
             if level_group and level_group in held:
                 await iam_answer(service.remove_member(user, level_group, principal_id))
     for group_id in change.join:

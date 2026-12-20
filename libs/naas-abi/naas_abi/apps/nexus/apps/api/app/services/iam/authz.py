@@ -630,7 +630,20 @@ class Authz:
                 or not (await self._decide(ctx, "nexus:UseFeature", switch)).allowed
             ):
                 return Decision(False, False, "feature_disabled")
-        return await self._decide(ctx, scope.action(action), scope.resource(container))
+        decision = await self._decide(ctx, scope.action(action), scope.resource(container))
+        if decision.allowed and not await self._portal_offers(ctx, scope, container):
+            return replace(decision, allowed=False, reason="implicit_deny")
+        return decision
+
+    async def _portal_offers(self, ctx: CallContext, scope: ModuleScope, container: str) -> bool:
+        """False for an External viewer (#2047) allowed a module scope W no longer
+        offers. Their agent and app come from a portal's own policy, attached at W,
+        outside W's bound ("<W> access"): the offer is checked here, when used, so an
+        agent or an app W stops offering is no longer its portals'. Anyone else's allow
+        is IAM's alone (a level's is bounded already)."""
+        if _offered(await self.offer_of(container), scope):
+            return True
+        return not await _is_external_viewer(ctx)
 
     async def allowed_scope(self, scope: ModuleScope, **target: Any) -> bool:
         return (await self.decide_scope(scope, **target)).allowed
@@ -723,7 +736,7 @@ class Authz:
         if upgrading() or (feature is not None and not feature_exists(feature)):
             return None
 
-        def allows(container: str) -> bool:
+        def allows(container: str) -> Any:
             iam = runtime.iam()
             with use_call_context(ctx):
                 if (
@@ -733,13 +746,30 @@ class Authz:
                         nexus_resource("feature", container=container, id=feature),
                     ).allowed
                 ):
-                    return False
-                return iam.authorize(scope.action(), scope.resource(container)).allowed
+                    return None
+                return iam.authorize(scope.action(), scope.resource(container))
 
         for org, workspace in workspaces:
-            if await run_in_threadpool(allows, workspace_container(org, workspace)):
+            container = workspace_container(org, workspace)
+            decision = await run_in_threadpool(allows, container)
+            if (
+                decision is not None
+                and decision.allowed
+                and await self._portal_offers(ctx, scope, container)
+            ):
                 return workspace
         return None
+
+
+async def _is_external_viewer(ctx: CallContext) -> bool:
+    """Whether the user ``ctx`` acts for (or is) has the External viewer level."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam.levels import EXTERNAL_VIEWER
+    from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import MEMBERSHIPS
+
+    person = ctx.on_behalf_of or (ctx.principal if ctx.principal.kind == "user" else None)
+    if person is None:
+        return False
+    return await MEMBERSHIPS.level_of(str(person.id)) == EXTERNAL_VIEWER
 
 
 def _offered(offer: Any, scope: ModuleScope) -> bool:

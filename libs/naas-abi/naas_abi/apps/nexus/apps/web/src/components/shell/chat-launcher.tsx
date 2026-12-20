@@ -1,0 +1,110 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import { usePathname } from 'next/navigation';
+import { MessageSquare } from 'lucide-react';
+import { useIsMobile } from '@/hooks/use-is-mobile';
+import { getFeatureForWorkspacePath } from '@/lib/feature-access';
+import { cn } from '@/lib/utils';
+import { useWorkspaceStore } from '@/stores/workspace';
+import { isWorkspaceHome } from './home-route';
+
+/** Distance of the corner buttons from the page's right and bottom edges (px). */
+export const CORNER_GAP = 16;
+/** The chat button's side (px). */
+const SIZE = 44;
+/** Right offset for a page's own corner button, left of the chat button (px). */
+export const CHAT_LAUNCHER_INSET = CORNER_GAP + SIZE + 8;
+/** Raised above a bottom toolbar of the page (a table's pagination is 52 px). */
+const RAISED_BOTTOM = 80;
+
+/**
+ * The look of the floating corner buttons on Home (chat, Add widgets): dark as the Home
+ * widgets in light mode, light in dark mode.
+ */
+export const CORNER_BUTTON_CLASS =
+  'bg-black/55 text-white shadow-lg backdrop-blur-md transition-colors hover:bg-black/70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary/60 dark:bg-white/85 dark:text-neutral-900 dark:hover:bg-white';
+
+/** Whether the launcher shows: not on a phone, not while the pane is open, not on Chat. */
+export function showsChatLauncher(params: { isMobile: boolean; paneOpen: boolean; pathname: string | null }): boolean {
+  if (params.isMobile || params.paneOpen) return false;
+  return getFeatureForWorkspacePath(params.pathname || '') !== 'chat';
+}
+
+/** Elsewhere, over a page's white surface: white in light mode, light in dark mode too. */
+const PAGE_BUTTON_CLASS =
+  'border border-border bg-white text-neutral-900 shadow-lg transition-colors hover:bg-neutral-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary/60 dark:border-transparent dark:bg-white/85 dark:hover:bg-white';
+
+const INTERACTIVE = 'button, a, input, select, textarea, [role="button"]';
+
+/** Whether something clickable of the page lies under the corner the button takes. */
+function cornerTaken(button: HTMLElement): boolean {
+  const host = button.parentElement;
+  if (!host) return false;
+  const box = host.getBoundingClientRect();
+  const right = box.right - CORNER_GAP;
+  const bottom = box.bottom - CORNER_GAP;
+  const points = [
+    [right - SIZE / 2, bottom - SIZE / 2],
+    [right - SIZE + 4, bottom - 4],
+    [right - 4, bottom - SIZE + 4],
+  ];
+  return points.some(([x, y]) =>
+    document.elementsFromPoint(x, y).some((el) => !button.contains(el) && el.closest(INTERACTIVE) !== null),
+  );
+}
+
+/**
+ * The floating chat button in the bottom right corner of a workspace page: it opens the
+ * Abi pane, as TopNav's pane toggle (and ⌘K) does, so that chatting is seen at a glance.
+ * Hidden while the pane is open, on the Chat pages (they are the chat) and on a phone
+ * (its bottom bar has Chat). It moves up when the page has something clickable in that
+ * corner (a table's pagination); on Home it stays in the corner, beside Add widgets.
+ */
+export function ChatLauncher() {
+  const isMobile = useIsMobile();
+  const pathname = usePathname();
+  const contextPanelOpen = useWorkspaceStore((s) => s.contextPanelOpen);
+  const toggleContextPanel = useWorkspaceStore((s) => s.toggleContextPanel);
+  const currentWorkspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
+  const onHome = isWorkspaceHome(pathname, currentWorkspaceId);
+  const [mounted, setMounted] = useState(false);
+  const [raised, setRaised] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => setMounted(true), []);
+
+  const shown = mounted && showsChatLauncher({ isMobile, paneOpen: contextPanelOpen, pathname });
+
+  useEffect(() => {
+    setRaised(false);
+    if (!shown || onHome) return;
+    // Pages render their bottom toolbars after their data: look again for a moment.
+    const check = () => {
+      if (button.current) setRaised(cornerTaken(button.current));
+    };
+    check();
+    const timer = window.setInterval(check, 1000);
+    window.addEventListener('resize', check);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('resize', check);
+    };
+  }, [shown, onHome, pathname]);
+
+  if (!shown) return null;
+
+  return (
+    <button
+      ref={button}
+      type="button"
+      onClick={toggleContextPanel}
+      title="Chat with Abi (⌘K)"
+      aria-label="Open the Abi chat pane"
+      data-testid="chat-launcher"
+      style={{ right: CORNER_GAP, bottom: raised ? RAISED_BOTTOM : CORNER_GAP, width: SIZE, height: SIZE }}
+      className={cn('absolute z-40 flex items-center justify-center', onHome ? CORNER_BUTTON_CLASS : PAGE_BUTTON_CLASS)}
+    >
+      <MessageSquare size={18} />
+    </button>
+  );
+}

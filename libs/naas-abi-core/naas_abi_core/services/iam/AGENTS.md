@@ -2323,8 +2323,13 @@ add a permission.
   plus `groups` and `session_id`. Nexus names its users this way, because its
   sessions are not engine tokens. Service-account keys (`abi_sk_`) are not exchanged
   here: they use `abi.iam.v1.token`.
-- **Audiences.** `abi:session` and `abi:delegated:{agent,app,preview,coding,api-key}`
-  (`nats_auth.EXCHANGE_AUDIENCES`). Never back to `abi:session` (an IdP's token
+- **Audiences.** `abi:session`, `abi:delegated:{agent,app,preview,coding,api-key}` and
+  `abi:delegated:relying-app` (`nats_auth.EXCHANGE_AUDIENCES`). A relying app's token
+  (#2046) is made only from a first-party vouching (`…:session` subject, so only for
+  `api` or `engine`), with a `resource` (the app's id), a non-empty `scope` (the app's)
+  and no `groups` (`TokenExchanger._check_relying_app`); it is not in
+  `DELEGATED_AUDIENCES`, so no kernel verifier accepts it and an `abi:session` token
+  (`…:jwt` subject) is never exchanged into it. Nexus honours it on its gateway and file reads only. Never back to `abi:session` (an IdP's token
   only); never from one delegated audience to another; an `abi:session` token goes
   to every delegated one; a key goes to its own audience only (a personal key to
   `api-key`, a coding-environment key to `coding`). Key exchange

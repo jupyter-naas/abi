@@ -1280,6 +1280,21 @@ class WorkspaceActivityModel(Base):
 # ============================================
 
 
+class WorkspaceHomeWidgetsModel(Base):
+    """The widgets of a workspace's Home desk (migration 0083): one JSON layout,
+    written by its admins, read by its members."""
+
+    __tablename__ = "workspace_home_widgets"
+
+    workspace_id = Column(String, ForeignKey("workspaces.id", ondelete="CASCADE"), primary_key=True)
+    layout = Column(Text, nullable=False, default="[]")
+    updated_at = Column(
+        DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
+    )
+    # No foreign key: a removed account's last edit stays as it was.
+    updated_by = Column(String(255), nullable=True)
+
+
 class FileArchiveJobModel(Base):
     """A folder archive a person asked for: built into object storage by a worker,
     downloaded by them until ``expires_at``. Datetimes are naive UTC."""

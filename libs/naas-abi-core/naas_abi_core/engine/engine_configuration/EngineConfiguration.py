@@ -452,6 +452,38 @@ class NATSJobsRetentionConfiguration(BaseModel):
         )
 
 
+class NATSJobsAutoPauseConfiguration(BaseModel):
+    """A schedule that keeps failing pauses itself (``JobAutoPause``).
+
+    After ``failures`` failed scheduled runs in a row (skipped and cancelled ones
+    passed over) spanning at least ``min_span_minutes``, the job's host pauses its
+    schedule, as a platform admin would in Orchestrations. Every
+    ``probe_every_hours`` one tick runs anyway: when it succeeds, the job resumes.
+    A pause a person set is never probed. ``enabled: false`` pauses nothing (the
+    automatic pauses already written are still probed); a job opts out with
+    ``auto_pause=False``. Applies to the jobs this engine hosts; SDK modules
+    hosting their own use the defaults.
+    """
+
+    enabled: bool = True
+    failures: int = Field(default=5, ge=1)
+    min_span_minutes: float = Field(default=60, ge=0, allow_inf_nan=False)
+    probe_every_hours: float = Field(default=6, gt=0, allow_inf_nan=False)
+
+    def to_auto_pause(self) -> Any:
+        """The SDK ``JobAutoPause``."""
+        from datetime import timedelta
+
+        from naas_abi_sdk.jobs import JobAutoPause
+
+        return JobAutoPause(
+            enabled=self.enabled,
+            failures=self.failures,
+            min_span=timedelta(minutes=self.min_span_minutes),
+            probe_every=timedelta(hours=self.probe_every_hours),
+        )
+
+
 class NATSJobsConfiguration(BaseModel):
     """Engine-hosted module jobs (JetStream message schedules, NATS >= 2.14).
 
@@ -469,6 +501,9 @@ class NATSJobsConfiguration(BaseModel):
     )
     retention: NATSJobsRetentionConfiguration = Field(
         default_factory=NATSJobsRetentionConfiguration
+    )
+    auto_pause: NATSJobsAutoPauseConfiguration = Field(
+        default_factory=NATSJobsAutoPauseConfiguration
     )
 
 

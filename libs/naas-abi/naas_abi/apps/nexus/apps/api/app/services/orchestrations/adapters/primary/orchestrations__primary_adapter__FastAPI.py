@@ -258,6 +258,9 @@ async def overview(
         shown["last_run"] = summary(view.last_run, access) if view.last_run else None
         shown["recent"] = [summary(r, access) for r in view.recent]
         shown["last_skipped"] = summary(view.last_skipped, access) if view.last_skipped else None
+        if shown.get("pause") and not access.can_read_runs:
+            # Why it paused is its last error: only for who reads its runs.
+            shown["pause"] = {**shown["pause"], "reason": ""}
         jobs.append(
             {
                 **shown,

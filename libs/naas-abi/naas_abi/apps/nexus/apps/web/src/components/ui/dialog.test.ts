@@ -77,6 +77,22 @@ describe('Dialog', () => {
     expect(outer).not.toHaveBeenCalled();
   });
 
+  it('is a bottom sheet on a phone, and the whole screen when full', async () => {
+    mounted = await mount(() => createElement(Dialog, { title: 'Rename', onClose: () => undefined }), {});
+    const panel = document.querySelector('[role="dialog"]') as HTMLElement;
+    expect(panel.parentElement?.className).toContain('max-md:items-end');
+    expect(panel.className).toContain('max-md:max-w-none');
+    expect(panel.className).toContain('max-md:max-h-[90dvh]');
+    expect(panel.className).toContain('max-w-md');
+    await mounted.unmount();
+
+    mounted = await mount(() => createElement(Dialog, { title: 'Editor', size: 'full', onClose: () => undefined }), {});
+    const full = document.querySelector('[role="dialog"]') as HTMLElement;
+    expect(full.className).toContain('max-md:h-[100dvh]');
+    expect(full.className).not.toContain('max-md:max-h-[90dvh]');
+    expect(full.className).not.toContain('100vh');
+  });
+
   it('brings focus back inside when something outside took it', async () => {
     const outside = document.createElement('button');
     document.body.append(outside);
