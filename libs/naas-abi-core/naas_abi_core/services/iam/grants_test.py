@@ -756,6 +756,30 @@ def test_what_a_broader_held_pattern_embeds_costs_no_search(monkeypatch):
     assert {a.resources for c in found for a in c.actions} == {("${scope}/*",)}
 
 
+def test_grantable_matches_actions_independently_of_workspace_count(monkeypatch):
+    platform = _allow(["*"], ["*"])
+    registry = _registry()
+    expected = Holdings([_side(platform)], registry).grantable("abi:")
+    count = 0
+    matches = grants.matches
+
+    def counted(pattern, action):
+        nonlocal count
+        count += 1
+        return matches(pattern, action)
+
+    monkeypatch.setattr(grants, "matches", counted)
+    statements = [platform]
+    for n in range(100):
+        scope = container_name("nexus", "workspace", f"w{n}", parent=O)
+        statements.append(_allow(["nexus:*"], [f"{scope}/*"]))
+        statements.append(_deny(["unused:*"], [f"{scope}/*"]))
+
+    assert Holdings([_side(*statements)], registry).grantable("abi:") == expected
+    # Two distinct Allow action tuples and one Deny tuple.
+    assert count <= 3 * sum(len(c.actions) for c in registry.all())
+
+
 def test_with_no_user_a_user_variable_is_held_by_no_one():
     statement = _grant(
         ["triple_store:Query"],

@@ -12,6 +12,7 @@ the caller already holds (the ones in a list they may read).
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import replace
 from typing import Any, cast
 
@@ -42,12 +43,13 @@ from naas_abi_core.services.iam.names import (
     top_container,
     within,
 )
+from naas_abi_sdk.telemetry import internal_span
 
 
 class _BoundIam:
-    """IAM, every call of it made as ``context``."""
+    """Trace each IAM call, using the bound context or the ambient caller."""
 
-    def __init__(self, iam: Any, context: CallContext) -> None:
+    def __init__(self, iam: Any, context: CallContext | None) -> None:
         self._iam = iam
         self._context = context
 
@@ -57,16 +59,19 @@ class _BoundIam:
             return target
 
         def call(*args: Any, **kwargs: Any) -> Any:
-            with use_call_context(self._context):
+            with (
+                use_call_context(self._context) if self._context is not None else nullcontext(),
+                internal_span(f"iam/{name}"),
+            ):
                 return target(*args, **kwargs)
 
         return call
 
 
 class EngineIamGateway(IamGateway):
-    def _iam(self) -> Any:
+    def _iam(self, context: CallContext | None = None) -> _BoundIam:
         try:
-            return runtime.iam()
+            return _BoundIam(runtime.iam(), context)
         except runtime.IAMUnavailableError as exc:
             raise IamUnavailableError(str(exc)) from exc
 
@@ -77,7 +82,7 @@ class EngineIamGateway(IamGateway):
             # Nobody is signed in: IAM decides for an anonymous caller, who holds nothing.
             raise PermissionDeniedError(message="Sign in to manage permissions")
         acting = replace(context, principal=caller, on_behalf_of=None)
-        return cast(IIAMService, _BoundIam(self._iam(), acting))
+        return cast(IIAMService, self._iam(acting))
 
     def catalogs(self) -> CatalogRegistry:
         registry = getattr(self._iam(), "catalogs", None)
