@@ -18,6 +18,9 @@ What a domain hears from another:
   lands the task (`LandingService`, through `PullLanding`), a change of a started task's branch is checked on the forge
   and moves its pull request (`RunsRetargets`), and the board archives what landed (`LandingArchiveRules`). The landing
   tells the stage engine when it starts and when git refuses it, and the links when a task landed.
+- the operations of a run's agent on its own task (`AgentTaskOps`, which `WorkService.agent_task` calls) go through the
+  board, take its files through `AgentUploads`, read the links (`TaskOrder`) and where the work stands
+  (`RunsLandingStatus`), and land nothing: landing is not an agent's operation yet (`RefusingLandings`).
 
 The ports of later phases stay on in-memory or refusing adapters (the work service's `AGENTS.md`, "Host").
 """
@@ -76,15 +79,17 @@ from naas_abi_core.services.work.board.adapters.secondary.runs_retargets import 
 from naas_abi_core.services.work.board.adapters.secondary.runs_target_rules import (
     RunsTargetRules,
 )
+from naas_abi_core.services.work.board.domain.agent_ops import AgentTaskOps
 from naas_abi_core.services.work.board.domain.board import TaskBoard
 from naas_abi_core.services.work.board.domain.models import (
     AfterKind,
     AgentLink,
+    InvalidTask,
     Task,
     TaskLink,
 )
 from naas_abi_core.services.work.board.domain.task_order import TaskOrder
-from naas_abi_core.services.work.board.domain.uploads import IDLE
+from naas_abi_core.services.work.board.domain.uploads import IDLE, AgentUploads
 from naas_abi_core.services.work.board.ports import ProjectLabels
 from naas_abi_core.services.work.projects.adapters.secondary.catalog_workflow_defaults import (
     CatalogWorkflowDefaults,
@@ -227,6 +232,17 @@ class RecipeBinding:
         return self.names.profile_of(CLAUDE)
 
 
+# Why an agent's `land` is refused: landing is not an operation of agents yet.
+NO_AGENT_LANDING = "An agent does not land its task here: the work service lands it."
+
+
+class RefusingLandings:
+    """`Landings` that land nothing: an agent's `land` is refused."""
+
+    async def land(self, task_id: int, agent: AgentLink) -> None:
+        raise InvalidTask(NO_AGENT_LANDING)
+
+
 @dataclass(frozen=True)
 class LandingBinding:
     """How the workspaces' tasks land: forge only, on `source_control` (the engine's sync `SourceControlService`, or a
@@ -275,6 +291,8 @@ class WorkspaceWork:
     pulls: PullRequestService | None = None
     # The task landings' records (the organisation's coordinators read them).
     landings: LandingRepository | None = None
+    # The operations of the agents of the workspace's runs on their own tasks (`WorkService.agent_task`).
+    agent_ops: AgentTaskOps | None = None
     _project_locks: dict[int, asyncio.Lock] = field(default_factory=dict)
     # The adapters that join this board to the coordinators, the waits and the Masters of its organisation, made at
     # their first use (`organisation_adapters.py`).
@@ -517,6 +535,15 @@ def compose(
         )
         landed.append((landing_service, pull_requests, retarget))
         _follow_landing(board, order, engine, landing_service, pull_requests)
+    agent_ops = AgentTaskOps(
+        board,
+        RefusingLandings(),
+        RunsLandingStatus(
+            run_repository, landings, pull_repository if landing else None
+        ),
+        uploads=AgentUploads(board, files, clock=clock),
+        order=order,
+    )
     return WorkspaceWork(
         workspace,
         organisation,
@@ -532,6 +559,7 @@ def compose(
         landing_service,
         pull_requests,
         landings,
+        agent_ops,
     )
 
 

@@ -34,6 +34,9 @@ from naas_abi_core.services.agent_session.adapters.secondary.session_codec impor
 from naas_abi_core.services.agent_session.adapters.secondary.SessionStoreDocumentAdapter import (
     SessionStoreDocumentAdapter,
 )
+from naas_abi_core.services.agent_session.adapters.secondary.SessionStoreInMemoryAdapter import (
+    SessionStoreInMemoryAdapter,
+)
 from naas_abi_core.services.agent_session.adapters.secondary.StaticAdapters import (
     FakeClock,
 )
@@ -52,9 +55,12 @@ from naas_abi_core.services.agent_session.McpKeyPorts import (
     COORDINATOR,
     LIST_AGENTS,
     MASTER,
+    WORK_TOOLS,
     mcp_resource,
     mcp_scope,
     parse_mcp_resource,
+    project_of,
+    session_tools,
     workspace_of,
 )
 from naas_abi_core.services.agent_session.ontologies.modules.AgentSessionEventOntology import (
@@ -346,6 +352,161 @@ def test_a_session_in_no_workspace_keeps_its_container_and_gets_no_feature():
     platform = SimpleNamespace(id="ses_1", owner="usr_alice", container=None)
     assert len(mcp_scope(platform, (ASK,))) == 1  # type: ignore[arg-type]
     assert mcp_scope(platform, (LIST_AGENTS,))[1]["resources"] == PLATFORM_TOOLS  # type: ignore[arg-type]
+
+
+# -- the Work tools of a session in a project -----------------------------------------
+
+PROJECT = f"{WS}/work:project/7"
+WORK_TOOL_NAMES = (
+    "task_show",
+    "task_note",
+    "task_move",
+    "task_approve",
+    "task_describe",
+    "task_summary",
+    "task_family",
+    "task_files",
+    "task_attach",
+    "task_new",
+    "task_subtask",
+    "task_split",
+    "task_workflow",
+)
+TASK_ACTIONS = [
+    "work:GetTask",
+    "work:AddNote",
+    "work:UpdateTask",
+    "work:MoveTask",
+    "work:AddFile",
+    "work:CreateTask",
+]
+
+
+def test_the_work_tools_are_the_thirteen_operations_on_a_task():
+    assert WORK_TOOLS == WORK_TOOL_NAMES
+
+
+def test_the_project_of_a_container():
+    assert project_of(PROJECT) == PROJECT
+    assert project_of(f"{PROJECT}/files:folder/x") == PROJECT
+    for none in (None, "", "abi:", WS, "abi:nexus:organization/org-1", "not a name"):
+        assert project_of(none) is None
+
+
+def test_a_session_in_a_project_gets_the_work_tools_also_with_no_profile_tools():
+    in_project = SimpleNamespace(container=PROJECT)
+    in_workspace = SimpleNamespace(container=WS)
+    no_tools = replace(FAKE, tools=())
+    assert session_tools(in_project, no_tools) == WORK_TOOLS  # type: ignore[arg-type]
+    assert session_tools(in_project, TOOLED) == (LIST_AGENTS, ASK, *WORK_TOOLS)  # type: ignore[arg-type]
+    assert session_tools(in_project, None) == WORK_TOOLS  # type: ignore[arg-type]
+    # In a workspace: its profile's tools only.
+    assert session_tools(in_workspace, no_tools) == ()  # type: ignore[arg-type]
+    assert session_tools(in_workspace, TOOLED) == (LIST_AGENTS, ASK)  # type: ignore[arg-type]
+    # A work agent has no task of its own: its group's tools only.
+    for group in (COORDINATOR, MASTER):
+        worker = replace(FAKE, tools=(group, ASK))
+        assert session_tools(in_project, worker) == (group, ASK)  # type: ignore[arg-type]
+
+
+def test_the_key_of_a_session_in_a_project_may_act_on_its_tasks_use_work_and_its_files():
+    """The work service checks the owner's action on the task before a Work
+    tool: the key allows those actions on the project and below it (its tasks,
+    and a new task there), the check of the workspace's `work` feature and no
+    other feature, and a file into or from the session's own sandbox."""
+    session = SimpleNamespace(id="ses_1", owner="usr_alice", container=PROJECT)
+    scope = mcp_scope(session, WORK_TOOLS)  # type: ignore[arg-type]
+    own = f"{PROJECT}/agent_session:session/usr_alice/ses_1"
+    assert list(scope) == [
+        {"effect": "Allow", "actions": SESSION_STATEMENT_ACTIONS, "resources": [own]},
+        {
+            "effect": "Allow",
+            "actions": TASK_ACTIONS,
+            "resources": [PROJECT, f"{PROJECT}/*"],
+        },
+        {
+            "effect": "Allow",
+            "actions": ["agent_session:AddFile", "agent_session:ReadFile"],
+            "resources": [own],
+        },
+        {
+            "effect": "Allow",
+            "actions": ["nexus:UseFeature"],
+            "resources": [
+                f"{WS}/nexus:feature/agent_session",
+                f"{WS}/nexus:feature/work",
+            ],
+        },
+    ]
+    # With the profile's tools too: the workspace statement stays as it was.
+    tooled = mcp_scope(session, (LIST_AGENTS, ASK, *WORK_TOOLS))  # type: ignore[arg-type]
+    assert [s["actions"] for s in tooled] == [
+        SESSION_STATEMENT_ACTIONS,
+        ["*"],
+        TASK_ACTIONS,
+        ["agent_session:AddFile", "agent_session:ReadFile"],
+        ["nexus:UseFeature"],
+    ]
+
+
+def test_the_key_of_a_session_in_a_workspace_gets_none_of_the_work_statements():
+    session = SimpleNamespace(id="ses_1", owner="usr_alice", container=WS)
+    for tools in ((ASK,), WORK_TOOLS):
+        scope = mcp_scope(session, tools)  # type: ignore[arg-type]
+        assert [s["actions"] for s in scope] == [
+            SESSION_STATEMENT_ACTIONS,
+            ["nexus:UseFeature"],
+        ]
+        assert scope[1] == _feature(WS)
+    # A project session whose tools have no Work tool (a work agent's).
+    worker = SimpleNamespace(id="ses_1", owner="usr_alice", container=PROJECT)
+    scope = mcp_scope(worker, (COORDINATOR,))  # type: ignore[arg-type]
+    assert all("work:GetTask" not in s["actions"] for s in scope)
+    assert scope[-1] == _feature(WS)
+
+
+class _InProject(SessionStoreInMemoryAdapter):
+    """Each session is placed in a project, as the work service starts a run's
+    (no IAM here to place it)."""
+
+    def create_session(self, session: Any) -> Any:
+        return super().create_session(replace(session, container=PROJECT))
+
+
+def test_a_project_session_whose_profile_has_no_tools_gets_the_server_and_a_key(
+    tmp_path: Path,
+):
+    w = world(tmp_path, store=_InProject())
+    w.service.start_runner("engine-1")
+    try:
+        session = started(w, "fake")
+        assert session.container == PROJECT and session.profile.tools == ()
+        record = session.mcp_key
+        assert record is not None and w.keys.minted == [record.key_id]
+        assert w.keys.tools[record.key_id] == WORK_TOOLS
+        turn_of(w.service, session.id, "servers")
+        assert json.loads(said(w.service, session.id)) == {
+            "mcp_servers": [
+                {"name": "abi", "url": MCP_URL, "headers": ["Authorization"]}
+            ]
+        }
+    finally:
+        w.service.stop_runner()
+
+
+def test_a_rotated_key_of_a_project_session_keeps_the_work_tools(tmp_path: Path):
+    w = world(tmp_path, store=_InProject())
+    w.service.start_runner("engine-1")
+    try:
+        session = started(w, "fake")
+        assert session.mcp_key is not None
+        w.clock.advance(4 * HOUR)
+        assert w.service.runner.renew_keys() == [session.id]
+        renewed = w.service.store.get_session(session.id).mcp_key
+        assert renewed.key_id != session.mcp_key.key_id
+        assert w.keys.tools[renewed.key_id] == WORK_TOOLS
+    finally:
+        w.service.stop_runner()
 
 
 # -- the key ends with the agent ----------------------------------------------------
