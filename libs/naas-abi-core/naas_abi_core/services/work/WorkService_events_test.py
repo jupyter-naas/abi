@@ -200,3 +200,15 @@ def test_each_recorded_operation_has_the_event_of_its_action():
     assert recorded - set(OPERATION_EVENTS) == {"scan_branch"}
     named = {event for events in EVENTS_OF.values() for event in events}
     assert {cls.__name__ for cls in OPERATION_EVENTS.values()} <= named
+    # A run's agent's writes on its own task (`agent_task`): the event of the action that guards each.
+    from naas_abi_core.services.work.WorkService import (
+        AGENT_TASK_ACTIONS,
+        AGENT_TASK_READS,
+        AGENT_TASK_STAGED,
+    )
+
+    for op, action in AGENT_TASK_ACTIONS.items():
+        if op in AGENT_TASK_READS or op in AGENT_TASK_STAGED:
+            continue
+        guard = "UpdateTask" if op == "workflow" else action
+        assert (OPERATION_EVENTS[f"agent_{op}"].__name__,) == EVENTS_OF[guard], op

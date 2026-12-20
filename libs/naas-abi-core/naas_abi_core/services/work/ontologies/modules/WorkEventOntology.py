@@ -2,7 +2,9 @@
 each write and admin action, emitted by the operations that action
 authorizes, the operation named in ``operation``. A person's own operations
 record it through ``WorkService._record``; a coordinator's writes for its
-person (``CheckedTaskAgents``) record it as ``coordinator_<write>``.
+person (``CheckedTaskAgents``) record it as ``coordinator_<write>``, and a
+run's agent's writes on its own task (``WorkService.agent_task``) as
+``agent_<operation>``.
 
 Ids only: no event holds a title, a description, a note's or a message's
 text, a file's content, a tool's arguments or a secret."""
@@ -49,6 +51,8 @@ _FIELDS: dict[str, tuple[str, str]] = {
     "home_project": ("home_project", "homeProject"),
     "session": ("session_id", "sessionId"),
     "tool": ("tool", "tool"),
+    "made": ("made", "made"),
+    "proposal": ("proposal_id", "proposalId"),
 }
 _BOOLEANS = frozenset({"reopen", "enabled"})
 
@@ -114,7 +118,12 @@ class _WorkEvent(LogProcess, RDFEntity):
         ]
         | None
     ) = None
-    target: Annotated[str, Field(description="The stage it went to.")] | None = None
+    target: (
+        Annotated[
+            str, Field(description="The stage it went to, or the task a note went to.")
+        ]
+        | None
+    ) = None
     reopen: (
         Annotated[bool, Field(description="Whether a landing reopened the task.")]
         | None
@@ -155,6 +164,12 @@ class _WorkEvent(LogProcess, RDFEntity):
         ]
         | None
     ) = None
+    made: (
+        Annotated[str, Field(description="The tasks it made, comma-separated.")] | None
+    ) = None
+    proposal_id: Annotated[str, Field(description="The proposal it made.")] | None = (
+        None
+    )
 
 
 class WorkProjectCreated(_WorkEvent):
@@ -347,18 +362,30 @@ OPERATION_EVENTS: dict[str, type[_WorkEvent]] = {
     "create_task": WorkTaskCreated,
     "coordinator_new_task": WorkTaskCreated,
     "coordinator_subtask": WorkTaskCreated,
+    "agent_create_task": WorkTaskCreated,
+    "agent_add_subtask": WorkTaskCreated,
+    "agent_split": WorkTaskCreated,
     "update_task": WorkTaskUpdated,
+    "agent_describe": WorkTaskUpdated,
+    "agent_summary": WorkTaskUpdated,
+    "agent_workflow": WorkTaskUpdated,
     "move_task": WorkTaskMoved,
     "send_back": WorkTaskMoved,
     "coordinator_move": WorkTaskMoved,
+    "agent_move": WorkTaskMoved,
+    "agent_approve": WorkTaskMoved,
     "approve_stage": WorkStageApproved,
     "archive_task": WorkTaskArchived,
     "unarchive_task": WorkTaskArchived,
     "delete_task": WorkTaskDeleted,
     "add_note": WorkNoteAdded,
     "coordinator_note": WorkNoteAdded,
+    "agent_note": WorkNoteAdded,
+    "agent_note_to": WorkNoteAdded,
+    "agent_note_at": WorkNoteAdded,
     "add_file": WorkTaskFileChanged,
     "remove_file": WorkTaskFileChanged,
+    "agent_upload_finish": WorkTaskFileChanged,
     "link_tasks": WorkTasksLinked,
     "unlink_tasks": WorkTasksLinked,
     "coordinator_link": WorkTasksLinked,
@@ -416,5 +443,10 @@ def work_event(
         named = _FIELDS.get(key)
         if named is None or value is None:
             continue
-        fields[named[0]] = bool(value) if key in _BOOLEANS else str(value)
+        if key in _BOOLEANS:
+            fields[named[0]] = bool(value)
+        elif isinstance(value, (list, tuple)):
+            fields[named[0]] = ",".join(str(v) for v in value)
+        else:
+            fields[named[0]] = str(value)
     return event_type(user=user, operation=operation, **fields)

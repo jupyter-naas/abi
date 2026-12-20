@@ -42,19 +42,19 @@ work:WorkTaskCreated a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
     abi:realizesAction <http://ontology.naas.ai/abi/action/work/CreateTask> ;
     rdfs:label "Work Task Created"@en ;
-    rdfs:comment "A person, or a coordinator for its person, made a task or a subtask."@en .
+    rdfs:comment "A person, a coordinator for its person, or a run's agent for its owner, made a task or a subtask."@en .
 
 work:WorkTaskUpdated a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
     abi:realizesAction <http://ontology.naas.ai/abi/action/work/UpdateTask> ;
     rdfs:label "Work Task Updated"@en ;
-    rdfs:comment "A person changed a task's fields."@en .
+    rdfs:comment "A person, or a run's agent for its owner, changed a task's fields."@en .
 
 work:WorkTaskMoved a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
     abi:realizesAction <http://ontology.naas.ai/abi/action/work/MoveTask> ;
     rdfs:label "Work Task Moved"@en ;
-    rdfs:comment "A person, or a coordinator for its person, moved a task to another stage, or sent it back with a note."@en .
+    rdfs:comment "A person, a coordinator for its person, or a run's agent for its owner, moved a task to another stage, or sent it back with a note."@en .
 
 work:WorkStageApproved a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
@@ -78,13 +78,13 @@ work:WorkNoteAdded a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
     abi:realizesAction <http://ontology.naas.ai/abi/action/work/AddNote> ;
     rdfs:label "Work Note Added"@en ;
-    rdfs:comment "A person, or a coordinator for its person, added a note to a task: its id, never its text."@en .
+    rdfs:comment "A person, a coordinator for its person, or a run's agent for its owner, added a note to a task: never its text."@en .
 
 work:WorkTaskFileChanged a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
     abi:realizesAction <http://ontology.naas.ai/abi/action/work/AddFile> ;
     rdfs:label "Work Task File Changed"@en ;
-    rdfs:comment "A person added a file to a task, or removed one: its id, never its content."@en .
+    rdfs:comment "A person, or a run's agent for its owner, added a file to a task, or a person removed one: never its content."@en .
 
 work:WorkTasksLinked a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
@@ -201,3 +201,5 @@ work:organisation a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "o
 work:homeProject a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "home project"@en .
 work:sessionId a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "session id"@en .
 work:tool a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "tool"@en .
+work:made a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "made"@en .
+work:proposalId a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "proposal id"@en .
