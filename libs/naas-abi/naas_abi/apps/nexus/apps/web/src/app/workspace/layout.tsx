@@ -137,7 +137,7 @@ class WorkspaceErrorBoundary extends Component<
 }
 
 /** The workspace a `/workspace/<id>/…` path names, if any. */
-export function workspaceIdOfPath(pathname: string | null): string | null {
+function workspaceIdOfPath(pathname: string | null): string | null {
   return pathname?.match(/^\/workspace\/([^/?#]+)/)?.[1] ?? null;
 }
 
