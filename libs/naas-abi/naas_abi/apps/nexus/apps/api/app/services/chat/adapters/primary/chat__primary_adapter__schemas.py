@@ -150,6 +150,12 @@ class MessageRequest(BaseModel):
     agent: str | None = None
 
 
+class DesktopResearchSource(BaseModel):
+    url: str = Field(max_length=2048)
+    title: str = Field(max_length=300)
+    text: str = Field(min_length=1, max_length=6000)
+
+
 class ChatRequest(BaseModel):
     conversation_id: str | None = Field(None, max_length=100)
     workspace_id: str | None = Field(None, max_length=100)
@@ -162,6 +168,7 @@ class ChatRequest(BaseModel):
     context: dict[str, Any] | None = None
     system_prompt: str | None = Field(None, max_length=50_000)
     search_enabled: bool = False
+    desktop_research: list[DesktopResearchSource] | None = Field(None, max_length=2)
     # Assistant message id being re-run (chat "refresh" action). The prompt is
     # replayed as a brand new turn; nothing is deleted.
     regenerate_of: str | None = Field(None, max_length=100)

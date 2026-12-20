@@ -443,19 +443,21 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
 
           {/* Main content + the AI chat pane, opening below TopNav instead of
               beside a per-page-scoped header. */}
-          <main className="flex flex-1 flex-col overflow-hidden">
-            {currentWorkspaceId && <PresenceIndicator workspaceId={currentWorkspaceId} />}
-            <ArchiveJobsWatcher />
-            <div className="relative min-h-0 flex-1 overflow-hidden">
-              {children}
-              <OfficeCreateOverlay />
-              <ChatLauncher />
-            </div>
-          </main>
+          <div className="flex min-w-0 flex-1 overflow-hidden">
+            <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+              {currentWorkspaceId && <PresenceIndicator workspaceId={currentWorkspaceId} />}
+              <ArchiveJobsWatcher />
+              <div className="relative min-h-0 flex-1 overflow-hidden">
+                {children}
+                <OfficeCreateOverlay />
+                <ChatLauncher />
+              </div>
+            </main>
 
-          {/* Recent changes of the page or the workspace, beside the Abi pane. */}
-          {activityPanelOpen && <ActivityPane />}
-          {contextPanelOpen && <AIPane />}
+            {/* Recent changes of the page or the workspace, beside the Abi pane. */}
+            {activityPanelOpen && <ActivityPane />}
+            {contextPanelOpen && <AIPane />}
+          </div>
         </div>
 
         {/* Footer: Repo / Branch / Code workspace. Same region as TopNav, pushed by the dock.

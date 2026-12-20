@@ -301,8 +301,10 @@ interface WorkspaceState {
 
   // Context panel (right AI / compare surface)
   contextPanelOpen: boolean;
+  contextPanelMode: "chat" | "browser" | "choose";
+  setContextPanelMode: (mode: "chat" | "browser" | "choose") => void;
   toggleContextPanel: () => void;
-  setContextPanelOpen: (open: boolean) => void;
+  setContextPanelOpen: (open: boolean, mode?: "chat" | "browser" | "choose") => void;
   /** The left column the chat pane closed to free the screen, given back when the
    *  pane closes (null: none to give back). Not persisted. */
   panelSectionBeforePane: SidebarSection | null;
@@ -320,8 +322,6 @@ interface WorkspaceState {
   sectionPanelWidth: number;
   setSectionPanelWidth: (width: number) => void;
   /** Width of the right AI / compare pane (px). Persisted. */
-  aiPaneWidth: number;
-  setAiPaneWidth: (width: number) => void;
 
   // Chat state
   conversations: Conversation[];
@@ -695,8 +695,13 @@ export const useWorkspaceStore = create<WorkspaceState>()(
 
   // Context panel (right AI / compare surface)
   contextPanelOpen: false,
+  contextPanelMode: "choose",
+  setContextPanelMode: (mode) => set({ contextPanelMode: mode }),
   toggleContextPanel: () => set((state) => chatPaneChange(state, !state.contextPanelOpen)),
-  setContextPanelOpen: (open) => set((state) => chatPaneChange(state, open)),
+  setContextPanelOpen: (open, mode = "chat") => set((state) => ({
+    ...chatPaneChange(state, open),
+    ...(open ? { contextPanelMode: mode } : {}),
+  })),
   panelSectionBeforePane: null,
   deferPanelToPane: (section) => {
     const state = get();
@@ -712,9 +717,6 @@ export const useWorkspaceStore = create<WorkspaceState>()(
   sectionPanelWidth: 256,
   setSectionPanelWidth: (width) =>
     set({ sectionPanelWidth: clampFeatureColumnWidth(width) }),
-  aiPaneWidth: 440,
-  setAiPaneWidth: (width) =>
-    set({ aiPaneWidth: Math.max(320, Math.min(720, Math.round(width))) }),
 
   // Chat state
   conversations: [],
@@ -1994,7 +1996,6 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         activePanelSection: state.activePanelSection ?? state.panelSectionBeforePane,
         dockWidth: state.dockWidth,
         sectionPanelWidth: state.sectionPanelWidth,
-        aiPaneWidth: state.aiPaneWidth,
         sidebarNavOrder: state.sidebarNavOrder,
       }),
       onRehydrateStorage: () => (state) => {

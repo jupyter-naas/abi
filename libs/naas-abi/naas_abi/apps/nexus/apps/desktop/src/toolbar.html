@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'">
+  <title>Browser controls</title>
+  <link rel="stylesheet" href="toolbar.css">
+  <script defer src="toolbar.js"></script>
+</head>
+<body>
+  <form id="connection">
+    <label for="instance">Instance ABI</label>
+    <input id="instance" type="url" required placeholder="https://abi.example.com">
+    <button type="submit">Connecter</button>
+  </form>
+  <output id="error" aria-live="polite"></output>
+</body>
+</html>
