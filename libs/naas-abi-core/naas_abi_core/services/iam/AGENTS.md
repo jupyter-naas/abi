@@ -292,6 +292,11 @@ coordinator (`project:3`, `workspace:w1`, `organisation:o1`) or the thread.
   (another owner than the person, a key not revoked, a group, an attachment but its own policy)
   is never taken over: it is renamed `previous-<id>/<name>` with all it holds (no longer of an
   agent's form, so an admin manages it again), and the agent's account is made new.
+- **IAM records each change itself** (`own_events`): `iam:ServiceAccountChange`, operation
+  `create_agent_account`, `set_agent_account_reach`, `suspend_agent_account` or
+  `delete_agent_account`, with the account's id (`resource_id`), its name and the number of
+  containers it reaches (`detail`); never a key or a policy. A suspend or a delete that changes
+  nothing records nothing.
 - **Its one managed policy** (`agent.<account id>`), which IAM writes from its form and its
   **reach** (one to 64 registered containers of its organisation: a Master's is its organisation
   alone, a thread's are projects; a thread's follows its tasks to another project with
