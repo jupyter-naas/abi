@@ -42,6 +42,11 @@ records a revoke request that the forge accepted, not that a token was active.
   `RepoToken`'s repr (and the SDK's) hides it, and the audit events
   (`RepoTokenMinted`, `RepoTokenRevoked`) hold the repository, the permission
   and the end, never the token. Over NATS it is only in the reply to its caller.
+  The same holds for a forge user's git tokens: `GitTokenMinted` (also from
+  `mint_revocable_git_token`) names the forge user, and `GitTokenRevoked` the
+  forge user and the token's name.
+- `update_proposal` records `ProposalUpdated`: the new state, target branch and
+  title, and the names of the fields that changed (`changed`), never the body.
 - Adapters: InMemory gives a random fake token and records it until it is
   revoked. GitHub (`auth: app`) mints an installation token limited to that
   repository (see "GitHub adapter"). GitLab with `repo_tokens: true` mints a

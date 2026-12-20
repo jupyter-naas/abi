@@ -255,6 +255,35 @@ def test_a_token_is_revoked_only_by_its_own_user():
     assert adapter.git_token_names("alice") == []
 
 
+class _Events:
+    def __init__(self) -> None:
+        self.published: list = []
+
+    def emit(self, event) -> None:
+        self.published.append(event)
+
+
+def test_the_callers_own_git_tokens_are_recorded_by_name_never_the_token():
+    iam = contract_iam()
+    iam._register_catalog(NEXUS)
+    adapter, events = InMemoryAdapter(), _Events()
+    sc = wire(SourceControlService(adapter), iam, events=events)
+    h = IAMHarness(iam)
+    alice = h.user("alice")
+    with h.as_(actor="api", on_behalf_of=alice):
+        sc.ensure_user(email="alice@example.com", username="alice")
+        minted = sc.mint_revocable_git_token(user_id="bob")
+        sc.revoke_git_token(name=minted.name, user_id="bob")
+
+    kinds = [type(e).__name__ for e in events.published]
+    assert kinds[-2:] == ["GitTokenMinted", "GitTokenRevoked"]
+    made, revoked = events.published[-2:]
+    assert made.username == "alice"
+    assert (revoked.username, revoked.token_name) == ("alice", minted.name)
+    for event in (made, revoked):
+        assert minted.token not in event.model_dump_json()
+
+
 def test_revoking_needs_a_policy_and_a_token_name():
     sc, h, _ = _service()
     h.service_account("ci-nightly")
