@@ -68,12 +68,25 @@ def history() -> InMemoryHistory:
     return InMemoryHistory()
 
 
+class _Audit:
+    def __init__(self) -> None:
+        self.emitted: list = []
+
+    def emit(self, event) -> None:
+        self.emitted.append(event)
+
+
 @pytest.fixture
-def work(h, history, work_store, object_storage) -> Iterator[WorkService]:
+def audit() -> _Audit:
+    return _Audit()
+
+
+@pytest.fixture
+def work(h, history, audit, work_store, object_storage) -> Iterator[WorkService]:
     # A long lease: a busy machine never loses it during a call.
     host = WorkHost(work_store, object_storage, lease_seconds=30.0)
     service = WorkService(host, history)
-    service.set_services(IEngine.Services(iam=h.iam))
+    service.set_services(IEngine.Services(iam=h.iam, events=audit))  # type: ignore[arg-type]
     host.start()
     wait_for(lambda: host.serving)
     try:
@@ -249,7 +262,7 @@ def test_an_agent_adds_a_task_to_its_project(h, work, people, board, history):
 
 
 def test_a_scoping_agent_splits_its_task_and_its_family_notes_each_other(
-    h, work, people, board, history
+    h, work, people, board, history, audit
 ):
     b = board
     with h.as_(people["admin"]):
@@ -291,6 +304,24 @@ def test_a_scoping_agent_splits_its_task_and_its_family_notes_each_other(
     assert records["agent_note_to"]["task"] == subtasks[0]
     assert records["agent_note_to"]["target"] == scoped.id
     assert records["agent_add_subtask"]["made"] == [added["subtask"]["id"]]
+    # Each change is audited as its owner's, by ids: never a plan's or a note's text.
+    events = {e.operation: e for e in audit.emitted}
+    member = people["member"].id
+    split_event = events["agent_split"]
+    assert (type(split_event).__name__, split_event.user, split_event.task_id) == (
+        "WorkTaskCreated",
+        member,
+        str(scoped.id),
+    )
+    assert sorted(split_event.made.split(",")) == sorted(str(s) for s in subtasks)
+    noted_event = events["agent_note_to"]
+    assert (type(noted_event).__name__, noted_event.target) == (
+        "WorkNoteAdded",
+        str(scoped.id),
+    )
+    assert events["agent_add_subtask"].made == str(added["subtask"]["id"])
+    for text in ("Build it", "Show it", "Done here", "The docs"):
+        assert text not in repr(audit.emitted)
 
 
 def test_an_agent_moves_its_task_along_an_edge_of_agents(
