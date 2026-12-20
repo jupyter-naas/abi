@@ -45,7 +45,7 @@ def _action(
 
 CATALOG = ActionCatalog(
     service=SERVICE,
-    version=1,
+    version=2,
     resource_types=(
         ResourceType(
             "environment",
@@ -116,12 +116,16 @@ CATALOG = ActionCatalog(
             "write",
             ("environment",),
             description="Run a process in a sandbox and stream its input and output.",
+            events=event_types(EVENTS, "SandboxProcessOpened"),
         ),
         _action(
             "GrantSecret",
             "write",
             ("environment",),
             description="Give a secret to one sandbox as a credential, unread.",
+            events=event_types(
+                EVENTS, "CredentialGranted", "CredentialRotated", "CredentialRevoked"
+            ),
         ),
         _action("EnsureUser", "admin", ("coder_user",), "ensure_user"),
     ),

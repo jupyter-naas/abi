@@ -74,7 +74,12 @@ reaches it only through its owner, as `environment/${principal.id}/*`.
   it needs `GetAccess` (None when denied).
 - Wire codes `PERMISSION_DENIED` and `NOT_FOUND`; an invisible environment is
   `WORKSPACE_NOT_FOUND`.
-- Audit events go through `EventService.emit`.
+- Audit events go through `EventService.emit`. `Exec` records
+  `SandboxProcessOpened` (the program's base name, the number of arguments and
+  the tty flag; never the arguments or the environment). `GrantSecret` records
+  `CredentialGranted` (`kind` secret, credential or login, and its `source`: the
+  key or the caller's label), `CredentialRotated` and `CredentialRevoked`; never
+  a value.
 - Tests: `tests/coding_environment_authorization_test.py` (the
   `AuthorizationContract` for `GetStatus` and `Provision`, ownership, placement)
   and `tests/coding_environment_sandbox_test.py` (`Exec`, `GrantSecret` with

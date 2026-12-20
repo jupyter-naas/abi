@@ -44,6 +44,17 @@ KEY = "MODEL_API_KEY"
 VALUE = "sk-model-key-that-must-stay-hidden"
 
 
+class Events:
+    def __init__(self) -> None:
+        self.published: list = []
+
+    def emit(self, event) -> None:
+        self.published.append(event)
+
+    def of(self, name: str) -> list:
+        return [e for e in self.published if type(e).__name__ == name]
+
+
 @dataclass
 class World:
     ce: CodingEnvironmentService
@@ -51,6 +62,7 @@ class World:
     forge: ForgeInMemory
     h: IAMHarness
     state: FakeState
+    events: Events
 
 
 @pytest.fixture
@@ -63,13 +75,15 @@ def world() -> Iterator[World]:
         secret = wire(Secret([memory]), iam)
         forge = ForgeInMemory()
         source_control = wire(SourceControlService(forge), iam)
+        events = Events()
         ce = wire(
             CodingEnvironmentService(_adapter(address)),
             iam,
             secret=secret,
             source_control=source_control,
+            events=events,
         )
-        yield World(ce, secret, forge, IAMHarness(iam), state)
+        yield World(ce, secret, forge, IAMHarness(iam), state, events)
 
 
 def _owner(world: World, name: str, *secret_actions: str):
@@ -556,3 +570,57 @@ def test_a_service_with_no_sandbox_adapter_holds_no_credential():
         )
     with pytest.raises(NotImplementedError):
         ce.use_mcp_endpoint("https://api.example.com/mcp")
+
+
+def test_a_process_and_each_credential_are_recorded_never_a_value_or_an_argument(
+    world,
+):
+    alice = _owner(world, "alice", "Use")
+    env = _provision(world, alice)
+    hidden_argument = "an-argument-the-record-must-not-hold"
+
+    async def run() -> bytes:
+        with _for(world, alice):
+            process = await world.ce.open_process(
+                workspace_id=env, argv=["/bin/echo", hidden_argument], tty=False
+            )
+        return await _output(process)
+
+    asyncio.run(run())
+    world.ce.use_mcp_endpoint("https://api.example.com/api/agent-sessions/mcp")
+    with _for(world, alice):
+        secret_grant = world.ce.grant_secret(
+            workspace_id=env, key=KEY, profile="abi-claude-code"
+        )
+    with _engine_for(world, alice):
+        own = world.ce.grant_credential(
+            workspace_id=env,
+            profile="abi-mcp",
+            env_var="ABI_MCP_KEY",
+            value=MCP_VALUE,
+            label="agent_session/s1",
+        )
+        world.ce.rotate_credential(
+            workspace_id=env, provider=own.provider, value="a-new-session-key"
+        )
+        world.ce.revoke_credential(workspace_id=env, provider=own.provider)
+
+    (opened,) = world.events.of("SandboxProcessOpened")
+    assert (opened.workspace_id, opened.program, opened.argument_count) == (
+        env,
+        "echo",
+        1,
+    )
+    assert opened.tty is False
+    granted = world.events.of("CredentialGranted")
+    assert [(g.kind, g.source, g.provider) for g in granted] == [
+        ("secret", KEY, secret_grant.provider),
+        ("credential", "agent_session/s1", own.provider),
+    ]
+    (rotated,) = world.events.of("CredentialRotated")
+    (revoked,) = world.events.of("CredentialRevoked")
+    assert (rotated.provider, revoked.provider) == (own.provider, own.provider)
+    for event in world.events.published:
+        recorded = event.model_dump_json()
+        for hidden in (VALUE, MCP_VALUE, "a-new-session-key", hidden_argument):
+            assert hidden not in recorded
