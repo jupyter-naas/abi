@@ -69,6 +69,11 @@ from naas_abi_core.services.agent_session.LoginPorts import (
     UsageStatus,
     full_until,
 )
+from naas_abi_core.services.agent_session.ontologies.modules.AgentSessionEventOntology import (
+    LoginCreated,
+    LoginDeleted,
+    LoginUpdated,
+)
 from naas_abi_core.services.iam.guard import ServiceGuard
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 
@@ -207,14 +212,17 @@ class LoginService(Logins):
         record: Callable[[str, dict[str, Any]], None] = lambda kind, data: None,
         clock: Clock | None = None,
         new_id: Callable[[], str] | None = None,
+        emit: Callable[[object], None] = lambda event: None,
     ) -> None:
         """``offered(container)``: whether the feature ``agent_session_logins``
         is offered (None: the platform's offer). ``record(event_type,
-        attributes)``: one entry of the caller's activity log."""
+        attributes)``: one entry of the caller's activity log. ``emit``: the
+        audit event of a login added, changed or removed (never its token)."""
         self.store, self.sealer, self.usage = store, sealer, usage
         self._guard = guard
         self._offered = offered
         self._record = record
+        self._emit = emit
         self.clock = clock or SystemClock()
         self._new_id = new_id or (lambda: secrets.token_hex(16))
         # One owner's adds, renames, removals and orders, one at a time.
@@ -411,6 +419,7 @@ class LoginService(Logins):
             )
             self._change_order(owner, kind, lambda entries: (*entries, login_id))
         self._activity(LOGIN_ADDED, login)
+        self._audit(LoginCreated, login.owner, login.id, login.kind)
         self._tell_changed(owner)
         return self._view(login, key_id)
 
@@ -453,6 +462,7 @@ class LoginService(Logins):
                 self._check_name(login.owner, login.kind, name, but=login.id)
                 login = self._write(login, change)
         self._activity(LOGIN_TOKEN_REPLACED, login)
+        self._audit(LoginUpdated, login.owner, login.id, login.kind, "token")
         self._token_ended(login.id, "replaced")
         self._tell_changed(login.owner)
         return self._view(login, key_id)
@@ -466,6 +476,7 @@ class LoginService(Logins):
             self._check_name(login.owner, login.kind, name, but=login.id)
             now = self.clock.now()
             login = self._write(login, lambda x: x.but(name=name, updated_at=now))
+        self._audit(LoginUpdated, login.owner, login.id, login.kind, "name")
         return self._view(login, self._key_id())
 
     def remove_login(self, login_id: str) -> None:
@@ -493,6 +504,7 @@ class LoginService(Logins):
         with self._lock:
             self._usage_calls.pop(login_id, None)
         self._activity(LOGIN_REMOVED, login)
+        self._audit(LoginDeleted, login.owner, login.id, login.kind)
         self._token_ended(login.id, "removed")
 
     def set_order(self, kind: str, entries: list[str]) -> LoginOrder:
@@ -511,6 +523,7 @@ class LoginService(Logins):
                     f"and {ORGANISATION!r} at most once"
                 )
             order = self._change_order(owner, kind, lambda _entries: wanted)
+        self._audit(LoginUpdated, owner, None, kind, "order")
         self._tell_changed(owner)
         return order
 
@@ -849,6 +862,25 @@ class LoginService(Logins):
                 f"agent_session: the logins' offer could not be read ({type(exc).__name__})"
             )
             return False
+
+    def _audit(
+        self,
+        event: type[LoginCreated | LoginUpdated | LoginDeleted],
+        owner: str,
+        login_id: str | None,
+        kind: str,
+        change: str | None = None,
+    ) -> None:
+        """The audit event of a login added, changed or removed: ids, its kind
+        and what changed; never its token or its name. Never raises."""
+        try:
+            self._emit(
+                event(user=owner, login_id=login_id, login_kind=kind, change=change)
+            )
+        except Exception as exc:  # noqa: BLE001 - the audit never breaks the call
+            logger.warning(
+                f"agent_session: a login's audit event failed ({type(exc).__name__})"
+            )
 
     def _activity(self, event_type: str, login: Login) -> None:
         """One entry of the caller's activity log: metadata only."""

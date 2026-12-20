@@ -53,6 +53,22 @@ def _uris(*names: str) -> dict[str, str]:
         "previous_writer": "previousWriter",
         "file_name": "fileName",
         "size": "size",
+        "choice_count": "choiceCount",
+        "outcome": "outcome",
+        "scope": "scope",
+        "host": "host",
+        "port": "port",
+        "login_id": "loginId",
+        "login_kind": "loginKind",
+        "change": "change",
+        "container": "container",
+        "previous_version": "previousVersion",
+        "sandboxes_updated": "sandboxesUpdated",
+        "sandboxes_failed": "sandboxesFailed",
+        "sandboxes_pending": "sandboxesPending",
+        "count": "count",
+        "state": "state",
+        "include_removed": "includeRemoved",
     }
     base.update({name: f"{_NS}{camel[name]}" for name in names})
     return base
@@ -383,3 +399,165 @@ class AgentSessionFileAdded(_AgentSessionEvent):
         Annotated[str, Field(description="The file's name in the sandbox.")] | None
     ) = None
     size: Annotated[int, Field(description="The file's size in bytes.")] | None = None
+
+
+class AgentSessionResumed(_AgentSessionEvent):
+    """A person resumed a stopped session: its agent starts and loads it again."""
+
+    _class_uri: ClassVar[str] = f"{_NS}AgentSessionResumed"
+    _name: ClassVar[str] = "AgentSessionResumed"
+    _property_uris: ClassVar[dict] = _uris("workspace_id", "profile_id")
+    _object_properties: ClassVar[set[str]] = set()
+
+    workspace_id: (
+        Annotated[str, Field(description="The workspace of the session.")] | None
+    ) = None
+    profile_id: Annotated[str, Field(description="The agent profile.")] | None = None
+
+
+class _QuestionEvent(_AgentSessionEvent):
+    _property_uris: ClassVar[dict] = _uris("request_id", "choice_count")
+    _object_properties: ClassVar[set[str]] = set()
+
+    request_id: Annotated[str, Field(description="The question's request.")] | None = (
+        None
+    )
+    choice_count: (
+        Annotated[int, Field(description="How many choices it offers (0: free text).")]
+        | None
+    ) = None
+
+
+class AgentSessionQuestionAsked(_QuestionEvent):
+    """A session's agent asked its owner a question (the MCP tool ``ask``): its
+    request and how many choices, never the question's text."""
+
+    _class_uri: ClassVar[str] = f"{_NS}AgentSessionQuestionAsked"
+    _name: ClassVar[str] = "AgentSessionQuestionAsked"
+
+
+class AgentSessionQuestionWithdrawn(_QuestionEvent):
+    """The asker withdrew its open question before an answer came."""
+
+    _class_uri: ClassVar[str] = f"{_NS}AgentSessionQuestionWithdrawn"
+    _name: ClassVar[str] = "AgentSessionQuestionWithdrawn"
+
+
+class AccessRequestAnswered(_AgentSessionEvent):
+    """An access request of a session's sandbox (a host it asked to reach) was
+    approved or rejected: by an approver, or rejected by the session's owner."""
+
+    _class_uri: ClassVar[str] = f"{_NS}AccessRequestAnswered"
+    _name: ClassVar[str] = "AccessRequestAnswered"
+    _property_uris: ClassVar[dict] = _uris(
+        "request_id", "outcome", "scope", "host", "port"
+    )
+    _object_properties: ClassVar[set[str]] = set()
+
+    request_id: Annotated[str, Field(description="The access request.")] | None = None
+    outcome: Annotated[str, Field(description="approved or rejected.")] | None = None
+    scope: (
+        Annotated[str, Field(description="sandbox, workspace or project, if approved.")]
+        | None
+    ) = None
+    host: Annotated[str, Field(description="The host asked for.")] | None = None
+    port: Annotated[int, Field(description="The port asked for.")] | None = None
+
+
+class _LoginEvent(_AgentSessionEvent):
+    _property_uris: ClassVar[dict] = _uris("login_id", "login_kind", "change")
+    _object_properties: ClassVar[set[str]] = set()
+
+    login_id: (
+        Annotated[str, Field(description="The login (never its token).")] | None
+    ) = None
+    login_kind: (
+        Annotated[str, Field(description="The agent kind the login is for.")] | None
+    ) = None
+    change: (
+        Annotated[str, Field(description="What changed: token, name or order.")] | None
+    ) = None
+
+
+class LoginCreated(_LoginEvent):
+    """A person added their own login for an agent kind (stored sealed)."""
+
+    _class_uri: ClassVar[str] = f"{_NS}LoginCreated"
+    _name: ClassVar[str] = "LoginCreated"
+
+
+class LoginUpdated(_LoginEvent):
+    """A person changed their own login: a new token, a new name, or the order
+    of their logins of a kind."""
+
+    _class_uri: ClassVar[str] = f"{_NS}LoginUpdated"
+    _name: ClassVar[str] = "LoginUpdated"
+
+
+class LoginDeleted(_LoginEvent):
+    """A person removed their own login and its sealed token."""
+
+    _class_uri: ClassVar[str] = f"{_NS}LoginDeleted"
+    _name: ClassVar[str] = "LoginDeleted"
+
+
+class SandboxPolicyUpdated(_AgentSessionEvent):
+    """The sandbox policy of a container (the hosts its sandboxes may reach)
+    was saved, and its sandboxes' policies written."""
+
+    _class_uri: ClassVar[str] = f"{_NS}SandboxPolicyUpdated"
+    _name: ClassVar[str] = "SandboxPolicyUpdated"
+    _property_uris: ClassVar[dict] = _uris(
+        "container",
+        "version",
+        "previous_version",
+        "sandboxes_updated",
+        "sandboxes_failed",
+        "sandboxes_pending",
+    )
+    _object_properties: ClassVar[set[str]] = set()
+
+    container: Annotated[str, Field(description="The container.")] | None = None
+    version: Annotated[int, Field(description="The new version.")] | None = None
+    previous_version: (
+        Annotated[int, Field(description="The version before.")] | None
+    ) = None
+    sandboxes_updated: (
+        Annotated[int, Field(description="Sandboxes written.")] | None
+    ) = None
+    sandboxes_failed: (
+        Annotated[int, Field(description="Sandboxes whose write failed.")] | None
+    ) = None
+    sandboxes_pending: (
+        Annotated[int, Field(description="Sandboxes still to write.")] | None
+    ) = None
+
+
+class AllSessionsListed(_AgentSessionEvent):
+    """A platform administrator listed every user's sessions."""
+
+    _class_uri: ClassVar[str] = f"{_NS}AllSessionsListed"
+    _name: ClassVar[str] = "AllSessionsListed"
+    _property_uris: ClassVar[dict] = _uris("workspace_id", "state", "count")
+    _object_properties: ClassVar[set[str]] = set()
+
+    workspace_id: (
+        Annotated[str, Field(description="The workspace filter, if any.")] | None
+    ) = None
+    state: Annotated[str, Field(description="The state filter, if any.")] | None = None
+    count: Annotated[int, Field(description="How many sessions it got.")] | None = None
+
+
+class AllMachinesListed(_AgentSessionEvent):
+    """A platform administrator listed every user's enrolled machines."""
+
+    _class_uri: ClassVar[str] = f"{_NS}AllMachinesListed"
+    _name: ClassVar[str] = "AllMachinesListed"
+    _property_uris: ClassVar[dict] = _uris("include_removed", "count")
+    _object_properties: ClassVar[set[str]] = set()
+
+    include_removed: (
+        Annotated[bool, Field(description="Whether removed machines were listed.")]
+        | None
+    ) = None
+    count: Annotated[int, Field(description="How many machines it got.")] | None = None

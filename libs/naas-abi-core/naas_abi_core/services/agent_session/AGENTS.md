@@ -1936,6 +1936,24 @@ IAM; the guard is described in [`services/iam/AGENTS.md`](../iam/AGENTS.md).
   byte). A platform admin reads a taken-over session and its lease
   (`ListAllSessions`, `GetSession`), and gets no terminal.
   `AgentSessionCancelled` is emitted only when a turn was cancelled.
+- More audit events, one for each write and admin action (catalog version
+  12): `AgentSessionResumed` (`Resume`); `AgentSessionQuestionAsked` and
+  `AgentSessionQuestionWithdrawn` (`AskUser`: the request id and the number
+  of choices, never the question's text); `AccessRequestAnswered`
+  (`ApproveAccess`, or an owner's reject under `Answer`: the request, the
+  outcome, the scope, the host and the port); `LoginCreated`, `LoginUpdated`
+  (`change`: `token`, `name` or `order`) and `LoginDeleted` (the login's id
+  and kind: never its token or its name); `SandboxPolicyUpdated` (the
+  container, the versions and the sandbox counts); `AllSessionsListed` and
+  `AllMachinesListed` (a platform admin's read of every person's sessions or
+  machines: the filters and the count, only when it got one or more).
+  `UseProfile` names the events of a start (`AgentSessionStarted`,
+  `AgentSessionStartedDirectly`, `AgentSessionOfferRefused`). The runner's
+  `AgentSessionMcpKeyMinted` realizes the actions that bring an agent up
+  (`StartSession`, `Resume`, `Prompt` on a stopped session); a rotation mints
+  under the same agent. `AgentSessionMcpKeyRevoked` realizes `CloseSession`;
+  its other reasons (a rotation, an agent stop, an engine restart) have no
+  caller. A refused call records nothing.
 - Nexus's `api` and the `engine` hold the service's actions for the users they
   act for (`roles.py`); the group `service:agent_session` shows on Access ›
   Services.

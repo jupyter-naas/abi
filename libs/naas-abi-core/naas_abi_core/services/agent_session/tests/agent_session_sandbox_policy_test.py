@@ -34,6 +34,9 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     InvalidContentError,
     SandboxPolicyConflictError,
 )
+from naas_abi_core.services.agent_session.ontologies.modules.AgentSessionEventOntology import (
+    SandboxPolicyUpdated,
+)
 from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyComposer import (
     BLOCKED,
 )
@@ -51,6 +54,7 @@ from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyService im
     UPDATED_EVENT,
     WRITE_FAILED_EVENT,
 )
+from naas_abi_core.services.agent_session.tests.machine_support import RecordedEvents
 from naas_abi_core.services.agent_session.tests.support import build
 from naas_abi_core.services.iam.IAMPorts import (
     PermissionDeniedError,
@@ -103,6 +107,7 @@ class World:
         self.store = SandboxPolicyStoreInMemoryAdapter()
         self.log = ActivityLogService(ActivityLogSqliteAdapter(str(tmp_path / "log")))
         wire(self.log, self.iam)
+        self.audit = RecordedEvents()
         self.service = wire(
             build(
                 tmp_path,
@@ -111,6 +116,7 @@ class World:
             ),
             self.iam,
             activity_log=self.log,
+            events=self.audit,
         )
 
     def call(self, container: str | None, who: Any):
@@ -887,3 +893,21 @@ def test_a_machines_network_policy_with_nothing_allowed_is_empty(tmp_path):
         policy.for_session(
             LaunchSpec(command="agent", workspace_id="ws-1", container="not a name")
         )
+
+
+def test_a_save_is_recorded_and_a_refused_one_is_not(world):
+    admin = world.h.user("ada")
+    world.h.attach(ADMIN, admin.id, scope=world.ws_1)
+    with (
+        world.call(world.org, admin),
+        pytest.raises((PermissionDeniedError, ResourceNotFoundError)),
+    ):
+        world.service.update_sandbox_policy(floor(access_requests=False))
+    assert world.audit.of(SandboxPolicyUpdated) == []
+    with world.call(world.ws_1, admin):
+        world.service.update_sandbox_policy(
+            floor(allowed=(AllowedHost("a.example.com"),)), if_version=0
+        )
+    (saved,) = world.audit.of(SandboxPolicyUpdated)
+    assert (saved.user, saved.container) == (admin.id, world.ws_1)
+    assert (saved.version, saved.previous_version) == (1, 0)
