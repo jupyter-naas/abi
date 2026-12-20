@@ -240,7 +240,7 @@ async def test_the_editor_offers_only_graphs_the_administrator_administers(world
     )
 
     mine = await world.create("admin", "ws-1")
-    theirs = await world.create("admin2", "ws-2")
+    theirs = await world.create("admin2", "ws-2", "Theirs")
     world.put(PLATFORM)
     service = SimpleNamespace(_get_catalog_store=lambda: world.store)
 

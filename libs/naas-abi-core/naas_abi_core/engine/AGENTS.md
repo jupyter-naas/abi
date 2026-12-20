@@ -22,6 +22,7 @@ side.
 | File | Role |
 |---|---|
 | `call_context.py` | The caller identity of the call being served: re-exports the SDK types, `as_service_account`, `call_subject`, `vouched_by_first_party` |
+| `correlation.py` | The correlation key of a call: its W3C trace id (`current_trace`: the call's `trace_id`, else the current span's), stamped on events and on Nexus's request rows (#1864) |
 | `call_context_types.py` | A verbatim copy of `naas_abi_sdk/call_context.py`, for a core installed without the SDK (a test keeps the two equal) |
 | `nats_identity.py` | `caller_context`: the `CallContext` of a NATS request from its verified token; the only place a NATS primary builds one |
 | `nats_auth.py` | ES256 engine tokens: `TokenVerifier`/`JWKSVerifier`, `TokenClaims`, audiences, `TokenSource`/`RenewingTokenSource`, service keys |
@@ -164,7 +165,11 @@ audiences, lifetimes, rotation and revocation are in
   is the delegation hook: it makes `abi:delegated:agent` tokens for the call's user, cached per
   user, scope and recipient (2048 at most), and a call that cannot get one fails rather than
   calling as the account alone, which would drop the user. The exchange runs outside the
-  source's lock (it calls IAM, which calls with the source's own token).
+  source's lock (it calls IAM, which calls with the source's own token). A source of the
+  serving engine does not hand out a held token (its own token or a delegation) that IAM
+  refuses: it asks `IAMService.token_revoked`, which checks the floors of the subject and of
+  the actor, and then it makes the token again. A source that gets its token from a key
+  exchange has no floor query yet (#1461).
 - **Client-role engines and `nats_rpc` adapters** exchange the engine account's key:
   `nats.service_key`, else the one the serving engine keeps in the secret service
   (`iam/service-keys/engine`).
@@ -274,6 +279,24 @@ login, and `auth`, the callout responder's. There is no shared `abi` or `module`
   the run would act with the job account's rights rather than the caller's. The kernel's own
   maintenance jobs (owners `naas_abi_core.*`) run as the engine. A schedule's input is the schedule's body, validated (a JSON object of
   4 KiB at most) and sealed by the engine.
+- **Who a work agent acts as.** A coordinator, a thread's agent or a Master runs as its own service account on behalf
+  of its person: the work service mints, for each action, an `abi:delegated:agent` token in process from the stored
+  consent (the account as `act`, the person as `sub`) and runs the action under it, never storing it
+  (`services/work/AGENTS.md`, "Who a coordinator acts as"). Core's `NatsRPCClient` sends that delegation for the
+  call's user, never the engine's own for the person, and refuses a call over NATS from such an account's context
+  that has none (`PermissionDeniedError`, `PERMISSION_DENIED` on the wire).
+  - **A stream** records who acts when it opens (`_Acting`: the delegation, its user, whether the actor is such an
+    account), with its user and its limit: frames read in another thread, or after the caller's context, still
+    send that delegation.
+  - **Renewal.** A delegation lives ten minutes; a block can last longer. The client asks its token source
+    (`TokenSource.renew_delegation`) at each call: past half its life, the engine's source (`issuer_source` and a
+    client-role engine's, `nats_credentials.renewal`) exchanges it at IAM as a JWT, as `engine` (the same actor,
+    user, scope and start; no renewal goes past eight hours after it began), and keeps the renewal until half of
+    its own life. A renewal that fails is an error, never the old token sent past its life.
+  - **The next hop.** A host that serves a delegation whose actor is not first party (a module's, a work agent's
+    account's) keeps the verified token on the context (`nats_identity.token_context`, `delegated_token`): a call
+    its handler makes over NATS for that user sends it on, renewed as above, so the actor's side decides at each
+    hop. A first party's delegation (`api`, `engine`) is not kept: the host's own carries the user.
 - **Sealed triggers.** Every trigger, schedule and cancel the engine writes carries a seal
   (`Abi-Job-Seal`, an HMAC over where it is delivered, its kind, its body, its claim-check headers
   and its delegation,

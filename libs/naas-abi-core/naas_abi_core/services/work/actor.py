@@ -10,7 +10,9 @@ from typing import Any
 
 @dataclass(frozen=True)
 class Actor:
-    id: str  # the ABI principal id (`user:…`, `service:…`)
+    # The ABI principal id, as `call_subject()` gives it (IAM's `usr_<ulid>`, `sa_<…>`): what a task's `owner_id`
+    # and a coordinator's person hold. It has no `:`, `/` or `#` (`coordinators.domain.models.valid_person`).
+    id: str
     # Their name then: a client shows their name now while the principal exists, and this one once it is gone.
     name: str
 

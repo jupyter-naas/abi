@@ -16,11 +16,11 @@ from naas_abi_core.services.work.master.domain.models import (
     Place,
     RequestChanged,
     RequestState,
-    owner_key,
+    person_key,
 )
 
-OWNER = owner_key("o1")
-ACME = MasterKey(MasterKind.WORKSPACE, "w1")
+OWNER = person_key("o1", "ann")
+ACME = MasterKey(MasterKind.WORKSPACE, "w1", "ann")
 T0 = datetime(2026, 10, 15, 9, 0, tzinfo=UTC)
 API = ApiAction(
     "POST", "/api/work/tasks/44/move", {"stage": "ready", "nested": [1, None, "x"]}
@@ -43,6 +43,10 @@ class RequestLogContract:
             GIT,
             ApiAction("DELETE", "/api/work/tasks/9"),
             GitAction(Place(1), ("fetch",)),
+            # A checkout: the clone in the asking Master's own sandbox.
+            GitAction(
+                Place(1, None, "project web's checkout", "session-9"), ("fetch",)
+            ),
         ],
     )
     async def test_each_kind_of_request_comes_back_as_it_was_asked(
@@ -185,6 +189,29 @@ class RequestLogContract:
 
         assert [r.id for r in await requests.latest(3)] == ids[::-1][:3]
 
+    async def test_latest_of_a_person_counts_their_masters_requests_alone(
+        self, requests
+    ):
+        mine = [
+            (await requests.add(asked(why="ann's"))).id,
+            (await requests.add(asked(why="ann's coordinator", master=ACME))).id,
+        ]
+        for i in range(5):
+            await requests.add(asked(why=str(i), master=person_key("o1", "bob")))
+        decided = await requests.save(
+            (await requests.get(mine[0])).decided(RequestState.APPROVED, None, T0)
+        )
+        await requests.save(decided.finished(Outcome(output="done", status=200), T0))
+
+        newest = await requests.latest_of("ann", 2, outputs=False)
+
+        assert [r.id for r in newest] == mine[::-1]
+        assert newest[1].outcome.output_omitted
+        assert [r.id for r in await requests.latest_of("ann", 1)] == [mine[1]]
+        assert (await requests.latest_of("ann", 2))[1].outcome.output == "done"
+        assert len(await requests.latest_of("bob", 10)) == 5
+        assert await requests.latest_of("cy", 10) == []
+
     async def test_which_master_asked_is_kept_and_never_changes(self, requests):
         added = await requests.add(
             asked(master=ACME, master_label="Coordinator · acme", master_run="r12")
@@ -211,7 +238,7 @@ class RequestLogContract:
             )
 
     async def test_pending_lists_every_master_s_requests(self, requests):
-        org = MasterKey(MasterKind.ORGANISATION, "o1")
+        org = MasterKey(MasterKind.ORGANISATION, "o1", "ann")
         first = await requests.add(asked(why="1"))
         second = await requests.add(
             asked(why="2", master=org, master_label="Organisation coordinator")

@@ -26,6 +26,9 @@ class InMemoryAgentLauncher:
         self.sends = True  # False: prompts wait at a request and take nothing
         self.launches: list[MasterLaunch] = []
         self.stops: list[str] = []
+        self.closes: list[str] = []
+        # Reported CLOSED and still open, as the service's stop and idle stop leave a session: a close ends them.
+        self.still_open: set[str] = set()
         self.briefs: list[tuple[str, str]] = []
         self.states: dict[str, SeenAgent] = {}
         self._ids = itertools.count(first)
@@ -33,11 +36,17 @@ class InMemoryAgentLauncher:
         self._clock = clock or (lambda: 0.0)
 
     def report(
-        self, session_id: str, state: AgentState, since: float | None = None
+        self,
+        session_id: str,
+        state: AgentState,
+        since: float | None = None,
+        error: str | None = None,
+        lasting: bool = False,
     ) -> None:
-        """What the agent session service reports next: a turn ended (`IDLE`), a request opened (`WAITING`)..."""
+        """What the agent session service reports next: a turn ended (`IDLE`), a request opened (`WAITING`), a failure
+        and why (`FAILED`, `error`)..."""
         self.states[session_id] = SeenAgent(
-            state, self._clock() if since is None else since
+            state, self._clock() if since is None else since, error, lasting
         )
 
     def forget(self, session_id: str) -> None:
@@ -69,7 +78,23 @@ class InMemoryAgentLauncher:
         self._answer()
         self.stops.append(session_id)
         if session_id in self.states:
+            self.still_open.add(session_id)
             self.report(session_id, AgentState.CLOSED)
+
+    async def close(self, session_id: str) -> bool:
+        """Closes it, as `stop` does here (it reports `CLOSED`); whether it closed one not closed before
+        (`still_open`: sessions whose service stopped them when idle, reported `CLOSED` and still open)."""
+        self._answer()
+        self.closes.append(session_id)
+        if session_id not in self.states:
+            return False
+        was_open = (
+            self.states[session_id].state is not AgentState.CLOSED
+            or session_id in self.still_open
+        )
+        self.still_open.discard(session_id)
+        self.report(session_id, AgentState.CLOSED)
+        return was_open
 
     async def brief(self, session_id: str, text: str) -> bool:
         self._answer()

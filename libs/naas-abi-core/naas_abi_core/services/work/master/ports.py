@@ -116,6 +116,13 @@ class AgentLauncher(Protocol):
         """Its state as last reported; None for a session the service doesn't know."""
         ...
 
+    async def close(self, session_id: str) -> bool:
+        """Ends its agent session for good, for a Master no longer its person's to run (they left): its agent and its
+        sandbox stop, and it never resumes. Whether it closed one still open: a session the agent session service
+        stopped when idle is still open (its sandbox stays for a resume), though `seen` reports it ended. Closed or gone
+        already is fine (False). Raises StartRefused when the service doesn't answer or refuses."""
+        ...
+
 
 @runtime_checkable
 class RequestLog(Protocol):
@@ -145,6 +152,13 @@ class RequestLog(Protocol):
     async def latest(self, limit: int, outputs: bool = True) -> list[MasterRequest]:
         """The newest requests, newest first. Without `outputs`, each outcome's output is left out, never read
         (`output_omitted` says there was one)."""
+        ...
+
+    async def latest_of(
+        self, person: str, limit: int, outputs: bool = True
+    ) -> list[MasterRequest]:
+        """The newest requests of `person`'s Masters (`master.person`: their own and their coordinators'), newest
+        first: the `limit` counts theirs alone. `outputs` as for `latest`."""
         ...
 
 
@@ -185,13 +199,37 @@ class MasterBoard(Protocol):
 
 
 @runtime_checkable
-class MasterGit(Protocol):
-    """git for the Master, in a task's sandbox or a project's checkout: the `agent_session` service's sandboxes bind it.
-    Adapters in `adapters/secondary/`, shared tests in `adapters/contracts/master_git_contract.py`."""
+class StageGates(Protocol):
+    """Whether a Master's write approves a stage, as the board's own move checks it (`workflow.crosses_a_gate`): such a
+    write needs `work:ApproveStage` too (`approvers.APPROVE`). The work host binds it to the organisation's boards."""
 
-    async def run(self, place: Place, run: GitRun) -> GitResult:
-        """Runs git there. Raises GitUnavailable when the sandbox can't run it now, PlaceRefused when there is no such
-        sandbox or checkout. An adapter passes each pair of `run.config` as `-c name=value` before the subcommand
+    async def gate(
+        self, task_id: int, *, stage: str | None = None, agent: str | None = None
+    ) -> str | None:
+        """The column a move of the task to `stage`, or a start of its `agent` (which moves it to the agent's column),
+        approves: None when it approves none, or for no such task, column or agent."""
+        ...
+
+    async def create_gate(
+        self, project_id: int, stage: str, workflow_id: int | None = None
+    ) -> str | None:
+        """The column a task made in the project at `stage` approves (made past a gate, as a move there from the
+        workflow's first column), in the workflow `workflow_id` names, else the project's (as the create reads it):
+        None when it approves none, or for no such project or column."""
+        ...
+
+
+@runtime_checkable
+class MasterGit(Protocol):
+    """git for the Master, in a task's sandbox or a project's checkout: the sandboxes of the agent sessions bind it
+    (`SandboxMasterGit`). Adapters in `adapters/secondary/`, shared tests in `adapters/contracts/master_git_contract.py`."""
+
+    async def run(
+        self, place: Place, run: GitRun, *, by: Actor | None = None
+    ) -> GitResult:
+        """Runs git there. `by`: who approved the write (None: a read, which the Master runs at once). Raises
+        GitUnavailable when the sandbox can't run it now, PlaceRefused when there is no such sandbox or checkout, or
+        when it is not the Master's person's. An adapter passes each pair of `run.config` as `-c name=value` before the subcommand
         (`git -c log.diffMerges=separate log ...`), never after it: the safety of a read (`READ_CONFIG`) depends on it,
         and the shared contract can't check it without a real git.
 
@@ -203,25 +241,27 @@ class MasterGit(Protocol):
 
 @runtime_checkable
 class MasterCoordinators(Protocol):
-    """Coordinators as the Master reaches them: every one's state and chat, and its instructions, which need no approval:
-    a coordinator only acts within its own limits. A coordinator is named as `master.coordinator-send` takes it: a
-    workspace's or project's name, `workspace/project`, `workspace:<id|name>`, `project:<id|name>` or `organisation`.
-    Adapters in `adapters/secondary/`, shared tests in `adapters/contracts/master_coordinators_contract.py`."""
+    """Coordinators as a Master reaches them: one person's coordinators alone, the Master's person's. Each one's state
+    and chat, and its instructions, which need no approval: a coordinator only acts within its own limits. A coordinator
+    is named as `master_coordinator_send` takes it: a workspace's or project's name, `workspace/project`,
+    `workspace:<id|name>`, `project:<id|name>` or `organisation`. Adapters in `adapters/secondary/`, shared tests in
+    `adapters/contracts/master_coordinators_contract.py`."""
 
-    async def overview(self) -> list[dict[str, Any]]:
-        """Every coordinator: its name, whether it is on, live or starting, its counts, and its own Master while one runs
-        (`master`, `{request_id, live, starting}`, else None)."""
+    async def overview(self, person: str) -> list[dict[str, Any]]:
+        """Every coordinator of the person: its name, whether it is on, live or starting, its counts, and its own Master
+        while one runs (`master`, `{request_id, live, starting}`, else None)."""
         ...
 
-    async def log(self, target: str, before: int | None, limit: int) -> dict[str, Any]:
-        """Its chat: `{coordinator, entries, more}`, entries oldest first. Raises InvalidRequest."""
-        ...
-
-    async def send(
-        self, target: str, text: str, by: MasterSession | None = None
+    async def log(
+        self, target: str, before: int | None, limit: int, person: str
     ) -> dict[str, Any]:
-        """Wakes it with `text`, which its chat shows as the Master's: `{coordinator, entry}`. `by`, the Master that sends
-        it: from a coordinator's Master to its own coordinator, it reads as from "your Master (request N)"; to another, as
-        from the Master of its coordinator; the owner's, or none, as "the Master". Raises InvalidRequest, or MasterError
-        when it is off or can't start."""
+        """The person's coordinator's chat: `{coordinator, entries, more}`, entries oldest first. Raises
+        InvalidRequest."""
+        ...
+
+    async def send(self, target: str, text: str, by: MasterSession) -> dict[str, Any]:
+        """Wakes `by`'s person's coordinator with `text`, which its chat shows as the Master's: `{coordinator, entry}`.
+        `by`, the Master that sends it: from a coordinator's Master to its own coordinator, it reads as from "your
+        Master (request N)"; to another, as from the Master of its coordinator; a person's own, as "the Master". Raises
+        InvalidRequest, or MasterError when it is off or can't start."""
         ...

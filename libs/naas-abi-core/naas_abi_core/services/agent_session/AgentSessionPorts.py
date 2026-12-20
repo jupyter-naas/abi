@@ -8,11 +8,19 @@ no gap). This module imports no adapter and no ACP code.
 
 from __future__ import annotations
 
+import asyncio
 import builtins
 import hmac
 import uuid
 from abc import ABC, abstractmethod
-from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Sequence
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Iterable,
+    Iterator,
+    Sequence,
+)
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -246,6 +254,11 @@ class Session:
     current_turn_id: str | None = None
     # (request id, kind): the open permissions and questions of the turn
     open_requests: tuple[tuple[str, str], ...] = ()
+    # The open requests whose wait another service took to its owner's inbox
+    # as they opened (the work service's, ``WaitNotifier.taken``): no item of
+    # this service's is open for them. Stored with the request
+    # (``RequestRef.taken``): the one record of whose item the wait is.
+    taken_requests: tuple[str, ...] = ()
     last_seq: int = 0
     runner: str | None = None  # the engine instance that runs its agent
     version: int = 0  # the store's compare-and-set version (0: not stored)
@@ -285,6 +298,22 @@ class Session:
     # A usage limit: the session waits, then continues by itself (None: it
     # does not wait). See ``UsageWait``.
     usage_wait: UsageWait | None = None
+    # The service account that started it on behalf of its owner (a work
+    # agent's account: a coordinator, a thread's agent, a Master), by id; None
+    # when its owner started it, or a first-party service for them.
+    started_by: str | None = None
+    # That account's name, as the start read it (a delegation carries it, or
+    # IAM's record): a resume or a recovery decides the rule for a work
+    # agent's session on it, also where IAM cannot name an id (an IAM in
+    # another process, an account since deleted). None: not named at the start.
+    started_by_name: str | None = None
+    # The key names of the secrets its agent's launches got, each launch's
+    # added (names, never a value): on a person's own login, the key of the
+    # slot the login replaces is not among them. None: not recorded (a session
+    # stored before, whose first launch since records every filled slot, as an
+    # earlier launch may have got any of them; or launched on an enrolled
+    # machine, which gets its node's). A new session starts with ().
+    keys_given: tuple[str, ...] | None = None
 
     def but(self, **changes: Any) -> Session:
         return replace(self, **changes)
@@ -359,6 +388,11 @@ class Profile:
     # the environment (its first-run settings). Empty: no takeover.
     terminal: tuple[str, ...] = ()
     terminal_env: dict[str, str] = field(default_factory=dict)
+    # The ACP ``_meta`` its program takes in ``session/new`` and
+    # ``session/load`` besides the prompt's: the program's ``tools_meta``, for
+    # a profile that names a work tool group (no permission request for ABI's
+    # own tools). No secret: checked at load.
+    meta: dict[str, Any] = field(default_factory=dict)
 
 
 # The placeholder of the ACP session id in a profile's ``terminal``.
@@ -1303,8 +1337,49 @@ class LivePublisher(ABC):
     ) -> Subscription: ...
 
 
+WaitTaker = Callable[[Session], Awaitable[bool]]
+"""Whether another service takes a session's wait to its owner's inbox now (the
+work service, when a coordinator of the owner holds it): asked for a session
+under a ``work:project`` only, when one of its requests opens."""
+
+TAKE_SECONDS = 2.0
+"""How long the runner waits for a ``WaitTaker``'s answer (its loop is free
+meanwhile): past it, the request's wait is this service's item."""
+
+WORK_PROJECT_STEP = "/work:project/"
+
+
+def under_work_project(container: str | None) -> bool:
+    """Whether a session is placed under a ``work:project`` (a run's, a
+    coordinator's, a Master's)."""
+    return container is not None and WORK_PROJECT_STEP in container
+
+
 class WaitNotifier(ABC):
-    """A permission request or a question waits for the owner ("Needs you")."""
+    """A permission request or a question waits for the owner ("Needs you").
+
+    ``take_with`` binds a ``WaitTaker``. As a request of a session under a
+    ``work:project`` opens, the runner awaits ``taken(session)`` and records the
+    answer with the request (``Session.taken_requests``), before its event and
+    ``open``: a request recorded there opens no item. A taker that is not bound,
+    fails, or does not answer in ``TAKE_SECONDS`` takes nothing: the owner gets
+    the session's own item."""
+
+    _taker: WaitTaker | None = None
+
+    def take_with(self, taker: WaitTaker | None) -> None:
+        self._taker = taker
+
+    async def taken(self, session: Session) -> bool:
+        """Whether the taker takes the wait of a request that opens now on
+        ``session``. Awaited on the runner's loop, which stays free."""
+        taker = self._taker
+        if taker is None or not under_work_project(session.container):
+            return False
+        try:
+            return bool(await asyncio.wait_for(taker(session), TAKE_SECONDS))
+        except Exception:  # noqa: BLE001 - the owner gets the session's own item
+            return False
 
     @abstractmethod
     def open(

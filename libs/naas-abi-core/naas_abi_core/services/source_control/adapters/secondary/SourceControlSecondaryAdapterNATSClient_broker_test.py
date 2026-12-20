@@ -9,6 +9,8 @@ import subprocess
 import time
 
 import pytest
+from naas_abi_core.engine.call_context import CallContext, use_call_context
+from naas_abi_core.engine.call_context_types import user
 from naas_abi_core.engine.nats_test_tokens import TEST_TOKENS
 from naas_abi_core.services.source_control.adapters.secondary.InMemoryAdapter import (
     InMemoryAdapter,
@@ -109,6 +111,24 @@ def test_deleting_a_file_commits_the_removal(remote):
 
     paths = [e.path for e in client.list_contents(repo_id="alice/proj")]
     assert "a.txt" not in paths and "b.txt" in paths
+
+
+@pytest.mark.parametrize("owner", ["remote", "remote_forges"])
+def test_a_caller_reads_its_own_forge_user_and_no_one_else_s(owner, request):
+    """``find_user`` crosses the wire as ``own_forge_user``: the owner reads the
+    forge user bound to the verified caller, on a bare forge and on the owner's
+    service. No request names a principal, so another's is never asked."""
+    client = request.getfixturevalue(owner)[0]
+    service = SourceControlService(client)  # a facade, as a NATS-mode engine has
+    with use_call_context(CallContext(principal=user("usr_alice"))):
+        assert service.own_forge_user() is None
+        service.ensure_user(email="alice@example.com", username="alice-l")
+        assert service.own_forge_user() == "alice-l"
+        assert client.find_user(external_id="usr_alice") == "alice-l"
+        with pytest.raises(NotImplementedError, match="only the call's own"):
+            client.find_user(external_id="usr_bob")
+    with use_call_context(CallContext(principal=user("usr_bob"))):
+        assert service.own_forge_user() is None
 
 
 class TestLandingOverNATS(GenericSourceControlSecondaryAdapterTest):

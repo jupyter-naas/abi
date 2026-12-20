@@ -47,6 +47,7 @@ from collections.abc import (
     Coroutine,
     Iterable,
     Iterator,
+    Sequence,
 )
 from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeoutError
@@ -279,6 +280,9 @@ class _Live:
     turn_task: asyncio.Task[None] | None = None
     tasks: set[asyncio.Task[Any]] = field(default_factory=set)
     requests: dict[str, _Request] = field(default_factory=dict)
+    # How many times its open requests were closed (a cancel, a turn's end):
+    # a request asked across one never opens (``_open_request``).
+    requests_closed: int = 0
     replaying: bool = False
     text: tuple[str, str] | None = None  # (role, text) not yet written
     text_timer: asyncio.TimerHandle | None = None
@@ -1569,9 +1573,17 @@ class AcpRunner:
         option_ids: tuple[str, ...] = (),
         title: str,
     ) -> tuple[Answer | None, str]:
-        """Open a request, wait for its answer (no limit), write the answer."""
+        """Open a request, wait for its answer (no limit), write the answer.
+        A cancel, a turn's end or a stop while the work service is asked
+        (``WaitNotifier.taken``) closed the open requests: this one, not open
+        yet, is closed with them. It never opens, and the agent hears it
+        cancelled."""
+        asked = (live.turn_id, live.requests_closed)
+        taken = await self.waits.taken(live.session)
+        if live.stopping or (live.turn_id, live.requests_closed) != asked:
+            return None, SERVICE_ACTOR
         request_id, future = self._request_now(
-            live, kind, data, option_ids=option_ids, title=title
+            live, kind, data, option_ids=option_ids, title=title, taken=taken
         )
         answer, by = await future  # cancelled with the turn or the connection
         self._answered(live, request_id, kind, answer, by)
@@ -1581,7 +1593,13 @@ class AcpRunner:
         """The question of the MCP tool ``ask``: written and waiting now; its
         answer is written when it comes, by a task of the live session (a
         close or an interruption cancels it, and the requests close then)."""
-        if live.stopping or live.turn_id is None:
+        asked = (live.turn_id, live.requests_closed)
+        taken = await self.waits.taken(live.session)
+        if (
+            live.stopping
+            or live.turn_id is None
+            or (live.turn_id, live.requests_closed) != asked
+        ):
             raise NoTurnError(f"No turn runs in session {live.session.id}")
         try:
             request_id, future = self._request_now(
@@ -1590,6 +1608,7 @@ class AcpRunner:
                 data,
                 title=str(data.get("message") or "Question"),
                 asked=True,
+                taken=taken,
             )
         except _Fenced:
             asyncio.ensure_future(self._drop(live))
@@ -1621,15 +1640,22 @@ class AcpRunner:
         option_ids: tuple[str, ...] = (),
         title: str,
         asked: bool = False,
+        taken: bool = False,
     ) -> tuple[str, asyncio.Future[tuple[Answer | None, str]]]:
         """Write a request's event, move the session to ``waiting`` and open
-        its wait; the request id and the future of its answer."""
+        its wait; the request id and the future of its answer. ``taken``:
+        another service took its wait (``WaitNotifier.taken``), recorded with
+        the request (``Session.taken_requests``)."""
         request_id = self.ids.new("request")
         future: asyncio.Future[tuple[Answer | None, str]] = (
             asyncio.get_running_loop().create_future()
         )
         request = _Request(request_id, kind, future, option_ids, asked)
         open_requests = (*live.session.open_requests, (request_id, kind.value))
+        still_open = live.session.open_request_ids
+        taken_requests = tuple(
+            r for r in live.session.taken_requests if r in still_open
+        ) + ((request_id,) if taken else ())
         with self._lock:
             live.requests[request_id] = request
         try:
@@ -1639,6 +1665,7 @@ class AcpRunner:
                 {"request_id": request_id, **data},
                 turn_id=live.active_turn,
                 open_requests=open_requests,
+                taken_requests=taken_requests,
             )
             if live.session.state == SessionState.RUNNING:
                 self._status(live, SessionState.WAITING)
@@ -1661,6 +1688,7 @@ class AcpRunner:
         if all(r[0] != request_id for r in live.session.open_requests):
             return  # closed already (a cancel, the turn's end)
         remaining = tuple(r for r in live.session.open_requests if r[0] != request_id)
+        taken = tuple(r for r in live.session.taken_requests if r != request_id)
         if kind == EventKind.PERMISSION:
             data: dict[str, Any] = (
                 {
@@ -1680,7 +1708,12 @@ class AcpRunner:
                 data["content"] = answer.content or {}
             answer_kind = EventKind.QUESTION_ANSWER
         self._emit(
-            live, answer_kind, data, turn_id=live.active_turn, open_requests=remaining
+            live,
+            answer_kind,
+            data,
+            turn_id=live.active_turn,
+            open_requests=remaining,
+            taken_requests=taken,
         )
         self.waits.close(live.session, request_id)
         if not remaining and live.session.state == SessionState.WAITING:
@@ -1690,6 +1723,7 @@ class AcpRunner:
         """Every open request ends cancelled (cancel, turn end, interruption, close)."""
         with self._lock:
             requests, live.requests = live.requests, {}
+            live.requests_closed += 1
         for request in requests.values():
             if not request.future.done():
                 request.future.cancel()
@@ -1760,7 +1794,9 @@ class AcpRunner:
             left = session.current_turn_id
             if left is not None and self._turn_end_stored(session, left):
                 with self._waits_closed_after(session):
-                    self._save(live, current_turn_id=None, open_requests=())
+                    self._save(
+                        live, current_turn_id=None, open_requests=(), taken_requests=()
+                    )
             elif left is not None:
                 self._end_turn(
                     live,
@@ -1965,9 +2001,13 @@ class AcpRunner:
                     "The profile needs secrets, and this engine delivers no credentials"
                 )
             return {}
+        # First what its owner may use (no value read), then the record, then the
+        # delivery: a restart in the middle never loses a key that was sent.
+        usable = await asyncio.to_thread(self.credentials.usable, live.session, profile)
         if credential is None or not credential.is_login:
             # Before the call: a launch that fails after a grant is revoked too.
             live.credentials_given = True
+            self._keys_given(live, profile, None, usable)
             return await asyncio.to_thread(
                 self.credentials.launch, live.session, profile
             )
@@ -1976,7 +2016,9 @@ class AcpRunner:
         session = live.session
         grant = await asyncio.to_thread(chooser.launch, credential, session, profile)
         live.credentials_given = True
+        replaced = grant.replaces
         try:
+            self._keys_given(live, profile, replaced, usable)
             env = await asyncio.to_thread(
                 self.credentials.launch_login, session, profile, grant
             )
@@ -1984,6 +2026,40 @@ class AcpRunner:
             del grant  # the token: no reference stays in this frame
         await asyncio.to_thread(chooser.used, credential, session)
         return env
+
+    def _keys_given(
+        self,
+        live: _Live,
+        profile: Profile,
+        replaced: str | None,
+        usable: Sequence[str] | None,
+    ) -> None:
+        """Records on the session the key names this launch may give its agent,
+        before it gives anything: each of the profile's filled slots that its
+        owner may ``Use`` (``usable``, from ``CredentialDelivery.usable``; None:
+        the adapter cannot tell, each slot), but the one a person's login
+        replaces (``replaced``), added to those of its earlier launches. The
+        secret scan of its work reads them (as the work service's own check):
+        it never scans a key the owner may not use, which the delivery refuses
+        before it sends anything. Recorded before the delivery, so a restart in
+        the middle keeps a key that may have been sent. A session stored before
+        they were recorded (None) may have got any usable one at a launch
+        before: it starts from those, never from nothing."""
+        may = None if usable is None else set(usable)
+        slots = tuple(
+            key for _env, _provider, key in profile.secrets if may is None or key in may
+        )
+        given = tuple(
+            key
+            for env, _provider, key in profile.secrets
+            if env != replaced and (may is None or key in may)
+        )
+        before = live.session.keys_given
+        if before is None:
+            before = slots
+        keys = tuple(dict.fromkeys((*before, *given)))
+        if live.session.keys_given is None or keys != before:
+            self._save(live, keys_given=keys)
 
     async def _choose_credential(self, live: _Live, profile: Profile) -> None:
         """The credential of this start of the agent (``SessionCredentials``),
@@ -3036,6 +3112,7 @@ class AcpRunner:
         # ACP: the client answers each open permission request with ``cancelled``.
         with self._lock:
             requests, live.requests = live.requests, {}
+            live.requests_closed += 1
         for request in requests.values():
             _resolve(request.future, (None, by))
         return True
@@ -3099,6 +3176,7 @@ class AcpRunner:
                     runner=None,
                     current_turn_id=None,
                     open_requests=(),
+                    taken_requests=(),
                 )
             return live.session
         try:
@@ -3279,6 +3357,7 @@ class AcpRunner:
                             runner=None,
                             current_turn_id=None,
                             open_requests=(),
+                            taken_requests=(),
                             **lease_end,
                         )
                 elif left is not None:
@@ -4069,6 +4148,7 @@ class AcpRunner:
                 runner=self.instance_id,
                 current_turn_id=None,
                 open_requests=(),
+                taken_requests=(),
                 mcp_key=None,
                 lease=TerminalLease(holder=by, since=now, browser_at=now),
             )
@@ -4541,12 +4621,14 @@ def _declares_http_mcp(capabilities: Any) -> bool:
 
 
 def _prompt_meta(profile: Profile) -> dict[str, Any]:
-    """The ``_meta`` of ``session/new`` and ``session/load`` for a program
-    whose prompt method is ``acp_meta``: ``systemPrompt`` with ``append``, so
+    """The ``_meta`` of ``session/new`` and ``session/load``: the profile's
+    ``meta`` (its program's ``tools_meta``, for a work agent), and for a program
+    whose prompt method is ``acp_meta``, ``systemPrompt`` with ``append``, so
     the agent keeps its own system prompt and adds the profile's."""
+    meta = json.loads(json.dumps(profile.meta)) if profile.meta else {}
     if profile.prompt and profile.prompt_method == "acp_meta":
-        return {"systemPrompt": {"append": profile.prompt}}
-    return {}
+        meta["systemPrompt"] = {"append": profile.prompt}
+    return meta
 
 
 def _resolve(future: asyncio.Future[Any], value: Any) -> None:

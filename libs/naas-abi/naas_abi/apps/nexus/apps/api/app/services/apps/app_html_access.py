@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from naas_abi.apps.nexus.apps.api.app.core.config import settings
 from naas_abi.apps.nexus.apps.api.app.services.apps import links
-from naas_abi_core.apps.api.abi_api_key_auth import (
+from naas_abi_core.apps.api.app_html_auth import (
     register_app_html_token_validator,
     routed_path,
 )

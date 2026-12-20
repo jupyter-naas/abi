@@ -27,6 +27,7 @@ SUMMARY = (
     "base",
     "family_branch",
     "landed",
+    "owner_id",
 )
 
 

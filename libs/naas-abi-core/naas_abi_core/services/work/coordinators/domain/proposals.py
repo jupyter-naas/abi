@@ -1,7 +1,8 @@
-"""Tasks agents file go to their project's coordinator.
+"""Tasks agents file go to their person's coordinator of their project.
 
-In a project whose coordinator is on, an agent's `task.new` makes a proposal instead of a task in Incoming. The
-coordinator is woken with it, and its chat shows it. It settles each one by itself, with a reason:
+An agent's `task.new` goes to the project coordinator of its session's owner: when that coordinator is on, it makes a
+proposal instead of a task in Incoming; when it is off (or the session has no owner), the task is filed in Incoming as
+before. The coordinator is woken with it, and its chat shows it. It settles each one by itself, with a reason:
 
 - `file`: a task of its own in the project's Incoming, from its origin as before, the reason a note on it;
 - `fold`: a note on a task of the project, holding the proposal and the reason;
@@ -25,19 +26,21 @@ from naas_abi_core.services.work.coordinators.domain.conversations import Conver
 from naas_abi_core.services.work.coordinators.domain.coordinators import Coordinators
 from naas_abi_core.services.work.coordinators.domain.models import (
     MAX_REASON,
+    NOT_THEIR_RIGHT,
+    NOT_THEIRS,
     CoordinatorError,
     CoordinatorKey,
     CoordinatorNotFound,
     CoordinatorState,
     EntryKind,
     InvalidRequest,
-    Kind,
     NewEntry,
     NotDelivered,
     OutOfScope,
     Place,
     ProposalOutcome,
     StartRefused,
+    project_key,
     whole_number,
 )
 from naas_abi_core.services.work.coordinators.domain.proposal_models import (
@@ -48,6 +51,7 @@ from naas_abi_core.services.work.coordinators.domain.proposal_models import (
     ProposalRefused,
     Settled,
 )
+from naas_abi_core.services.work.coordinators.ports import ActionRights
 from naas_abi_core.services.work.coordinators.proposal_ports import (
     ProposalStore,
     ProposalTasks,
@@ -61,8 +65,10 @@ WORK = "work"  # how the work service signs its notes
 WORK_NAME = "The work service"  # how its notes and entries name it
 TICK_SECONDS = 30.0
 SETTLE = (
-    "Settle it with your reason as its text: `coordinator.file {id}` (a task in Incoming), `fold {id} <task>` (a "
-    "note on a task of the project), `subtask {id} <parent>` (a subtask) or `drop {id}`."
+    "Settle it with your reason: `coordinator_file(proposal={id}, reason=...)` (a task in Incoming), "
+    "`coordinator_fold(proposal={id}, task=..., reason=...)` (a note on a task of the project), "
+    "`coordinator_subtask(proposal={id}, parent=..., reason=...)` (a subtask) or "
+    "`coordinator_drop(proposal={id}, reason=...)`."
 )
 # How a settled proposal's note and entry say it, before its quoted title.
 VERBS = {
@@ -106,7 +112,11 @@ class Proposals:
         tasks: ProposalTasks,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         every: float = TICK_SECONDS,
+        rights: ActionRights | None = None,
     ) -> None:
+        self._rights = (
+            rights  # what its coordinator settles is checked as its person's own action
+        )
         self._store = store
         self._coordinators = coordinators
         self._conversations = conversations
@@ -124,13 +134,23 @@ class Proposals:
         return await self._store.made_from(origin_id)
 
     async def propose(self, draft: ProposalDraft) -> Proposal | None:
-        """Kept, open, when its project's coordinator is on; None when it is off (or the project unknown to coordinators):
-        the board files the task as before."""
+        """Kept, open, when the project coordinator of the agent's person is on; None when it is off, the agent's
+        session has no owner, or the project is unknown to coordinators: the board files the task as before."""
+        if draft.person is None:
+            return None
         try:
             state = await self._coordinators.state(
-                CoordinatorKey(Kind.PROJECT, draft.project_id)
+                project_key(draft.project_id, draft.person)
             )
         except CoordinatorNotFound:
+            return None
+        except ValueError:
+            # Not a principal id a key may hold (`valid_person`): logged, and the board files the task as before.
+            log.warning(
+                "an agent session's owner %r names no coordinator: the proposal from #%s is filed as before",
+                draft.person,
+                draft.origin_id,
+            )
             return None
         if not state.enabled:
             return None
@@ -202,6 +222,9 @@ class Proposals:
         why = reason_text(reason)
 
         async def act(proposal: Proposal) -> tuple[int | None, str]:
+            await self._may(
+                "CreateTask", "make a task in the project", proposal.project_id
+            )
             task_id, column = await self._tasks.file(
                 proposal,
                 AUTHOR,
@@ -217,11 +240,15 @@ class Proposals:
         """A note on a task of its project, holding the proposal whole and the reason."""
         why = reason_text(reason)
         target = whole_number(
-            task_id, "fold takes the task to add it to, like `coordinator.fold 7 44`."
+            task_id,
+            "fold takes the task to add it to, like `coordinator_fold(proposal=7, task=44, reason=...)`.",
         )
 
         async def act(proposal: Proposal) -> tuple[int | None, str]:
             await self._in_project(proposal, target)
+            await self._may(
+                "AddNote", f"add a note to #{target}", proposal.project_id, target
+            )
             body = _folded(proposal, why)
             await self._tasks.note(target, AUTHOR, body)
             return target, f" into #{target}: {why}"
@@ -234,13 +261,17 @@ class Proposals:
         """A subtask of a task of its project, as late subtasks are added, with the reason as a note on it."""
         why = reason_text(reason)
         parent = whole_number(
-            parent_id, "subtask takes its parent task, like `coordinator.subtask 7 44`."
+            parent_id,
+            "subtask takes its parent task, like `coordinator_subtask(proposal=7, parent=44, reason=...)`.",
         )
 
         async def act(proposal: Proposal) -> tuple[int | None, str]:
             # A repeat, after the settle of the first add was lost, finds its subtask also once the parent is
             # archived: the port refuses a parent gone or archived only when the proposal made no subtask yet.
             await self._in_project(proposal, parent, archived_ok=True)
+            await self._may(
+                "CreateTask", "make a task in the project", proposal.project_id
+            )
             added = await self._tasks.subtask(
                 proposal,
                 parent,
@@ -249,6 +280,15 @@ class Proposals:
             return added, f" subtask #{added} of #{parent}: {why}"
 
         return await self._settle(place, proposal_id, Settled.SUBTASK, why, act)
+
+    async def _may(
+        self, action: str, what: str, project_id: int, task_id: int | None = None
+    ) -> None:
+        """Raises ProposalRefused when the coordinator's person may not do it themself: nor may their coordinator."""
+        if self._rights is not None and not await self._rights.may(
+            action, project_id, task_id
+        ):
+            raise ProposalRefused(NOT_THEIR_RIGHT.format(what=what, action=action))
 
     async def drop(self, place: Place, proposal_id: object, reason: object) -> Proposal:
         why = reason_text(reason)
@@ -283,7 +323,8 @@ class Proposals:
     async def _in_project(
         self, proposal: Proposal, task_id: int, archived_ok: bool = False
     ) -> None:
-        """`archived_ok`: a task gone or archived is left to the port to refuse."""
+        """In the proposal's project, and its person's task: a coordinator settles into its person's tasks alone.
+        `archived_ok`: a task gone or archived is left to the port to refuse."""
         project = await self._tasks.project_of(task_id)
         if project is None:
             if archived_ok:
@@ -295,6 +336,8 @@ class Proposals:
             raise OutOfScope(
                 f"#{task_id} is in another project: settle a proposal within its own project."
             )
+        if await self._tasks.owner_of(task_id) != proposal.person:
+            raise OutOfScope(NOT_THEIRS.format(task=task_id))
 
     # Settling, by the work service
 
@@ -384,9 +427,9 @@ class Proposals:
         head = f'Proposal {proposal.id}, from {proposal.by}: "{proposal.title}"'
         tail = (
             f"{SETTLE.format(id=proposal.id)} Left open {_minutes(timeout)}, it is filed in Incoming. "
-            "`coordinator.proposals` lists your open ones whole."
+            "`coordinator_proposals` lists your open ones whole."
         )
-        cut = "\n… (cut short: `coordinator.proposals` has it whole)"
+        cut = "\n… (cut short: `coordinator_proposals` has it whole)"
         room = MAX_REASON - len(f"{head}\n\n\n\n{tail}")
         description = proposal.description.strip() or "(no description)"
         if len(description) > room:

@@ -17,6 +17,7 @@ from naas_abi_core.services.work.coordinators.adapters.secondary.document_keys i
     from_iso,
     iso,
     partition_of,
+    person_of,
     utc,
 )
 from naas_abi_core.services.work.coordinators.domain.models import (
@@ -40,6 +41,7 @@ THREADS = Collection(
         STATE,
         FieldSpec(name="ended_at", type="datetime", indexed=True),
     ),
+    person=person_of,
 )
 COUNTER = "coordinator_threads"
 

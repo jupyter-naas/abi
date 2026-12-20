@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from naas_abi_core.services.work.actor import Actor
+from naas_abi_core.services.work.approvers import InMemoryRequestApprovers
 from naas_abi_core.services.work.coordinators.adapters.secondary.in_memory_conversation_log import (
     InMemoryConversationLog,
 )
@@ -45,12 +46,15 @@ from naas_abi_core.services.work.coordinators.domain.request_models import (
     RequestNotFound,
     RequestRefused,
     RequestState,
+    RightsUnread,
     Step,
     StepKind,
 )
 from naas_abi_core.services.work.coordinators.domain.requests import Requests
 
 pytestmark = pytest.mark.anyio
+
+ANN = Actor("ann", "Ann")  # the person of every coordinator here
 
 T0 = datetime(2026, 11, 16, 9, 0, tzinfo=UTC)
 WHY = "No commits between main and the branch: its fix is in pull request 1444. Landing off keeps its worktree; Done ends it."
@@ -61,7 +65,8 @@ class Desk:
     """Requests over in-memory parts: project 3 (web, its coordinator on unless told) with task 1 in Done whose
     landing failed and task 2 in Review, project 4 (api) with task 3, and an archived task 4 of project 3."""
 
-    def __init__(self, *configs) -> None:
+    def __init__(self, *configs, approvers=None) -> None:
+        self.approvers = approvers
         self.parts = Parts(
             *(
                 configs
@@ -86,10 +91,10 @@ class Desk:
         )
         self.tasks = InMemoryRequestTasks()
         self.done, self.review, self.elsewhere, self.archived = (
-            self.tasks.add(3, "done"),
-            self.tasks.add(3, "review"),
-            self.tasks.add(4),
-            self.tasks.add(3, archived=True),
+            self.tasks.add(3, "done", owner_id="ann"),
+            self.tasks.add(3, "review", owner_id="ann"),
+            self.tasks.add(4, owner_id="ann"),
+            self.tasks.add(3, archived=True, owner_id="ann"),
         )
         # Coordinators' Masters: each is starting until `masters.run` makes it live on an agent session.
         self.masters = InMemoryCoordinatorMasters()
@@ -101,6 +106,7 @@ class Desk:
             self.tasks,
             lambda: self.now,
             masters=self.masters,
+            approvers=approvers,
         )
         self.talk = Masters(
             self.requests,
@@ -183,14 +189,16 @@ async def test_an_open_request_counts_for_the_owner_but_is_no_open_item(desk):
 
     assert (counts.requests, counts.open_items, counts.unread) == (1, 0, 1)
     [(_state, overview)] = [
-        (s, c) for s, c in await desk.conversations.overview() if s.key == WEB
+        (s, c)
+        for s, c in await desk.conversations.overview(person="ann")
+        if s.key == WEB
     ]
     assert (overview.requests, overview.open_items) == (1, 0)
     # A board build counts them from the open ones it read already.
     desk.store.open_counts = None  # never read again
     [read] = [
         c
-        for s, c in await desk.conversations.overview(await desk.requests.open())
+        for s, c in await desk.conversations.overview("ann", await desk.requests.open())
         if s.key == WEB
     ]
     assert read.requests == 1
@@ -310,7 +318,7 @@ async def test_another_coordinator_s_open_request_on_the_task_refuses_a_new_one(
 
 
 async def test_the_eleventh_open_request_is_refused_but_a_replacement_isn_t(desk):
-    tasks = [desk.tasks.add(3) for _ in range(MAX_OPEN_REQUESTS)]
+    tasks = [desk.tasks.add(3, owner_id="ann") for _ in range(MAX_OPEN_REQUESTS)]
     for task_id in tasks:
         await desk.ask(task_id, ["land"])
 
@@ -334,7 +342,7 @@ async def test_approve_turns_landing_off_and_leaves_it_in_done_without_landing(d
     """A task in Done whose landing failed."""
     request = await desk.ask()
 
-    approved = await desk.requests.approve(request.id)
+    approved = await desk.requests.approve(request.id, by=ANN)
 
     assert (approved.state, approved.ran) == (RequestState.APPROVED, 2)
     assert approved.outcome == "Turned landing off; it was in Done already."
@@ -345,13 +353,13 @@ async def test_approve_turns_landing_off_and_leaves_it_in_done_without_landing(d
     assert note == (
         "work",
         (
-            f"The owner approved the acme/web coordinator's request {request.id} (turn landing off, then move it to Done): "
+            f"Ann approved the acme/web coordinator's request {request.id} (turn landing off, then move it to Done): "
             f"Turned landing off; it was in Done already.\n\nIts reason: {WHY}"
         ),
     )
     entry = (await desk.chat())[-1]
     assert entry[1] == (
-        f"Request {request.id} on #{desk.done} (turn landing off, then move it to Done): the owner approved it. "
+        f"Request {request.id} on #{desk.done} (turn landing off, then move it to Done): your person approved it. "
         "Turned landing off; it was in Done already."
     )
     assert entry[3] == RequestOutcome(
@@ -364,7 +372,7 @@ async def test_approve_turns_landing_off_and_leaves_it_in_done_without_landing(d
     )
     assert await desk.woken() == [
         (
-            f"The owner approved your request {request.id} on #{desk.done} (turn landing off, then move it to Done). "
+            f"Your person approved your request {request.id} on #{desk.done} (turn landing off, then move it to Done). "
             "Turned landing off; it was in Done already."
         )
     ]
@@ -373,7 +381,7 @@ async def test_approve_turns_landing_off_and_leaves_it_in_done_without_landing(d
 async def test_approve_runs_each_step_in_order_through_the_owner_s_paths(desk):
     request = await desk.ask(desk.review, ["landing:off", "move:done"])
 
-    approved = await desk.requests.approve(request.id)
+    approved = await desk.requests.approve(request.id, by=ANN)
 
     assert desk.tasks.done == [
         ("choose_landing", desk.review, False),
@@ -386,7 +394,7 @@ async def test_land_and_a_hold_lifted(desk):
     desk.tasks.change(desk.done, held="Landing failed 3 times.")
     request = await desk.ask(steps=["lift-hold", "land"])
 
-    approved = await desk.requests.approve(request.id)
+    approved = await desk.requests.approve(request.id, by=ANN)
 
     assert approved.outcome == "Lifted its hold; landing started."
     assert desk.tasks.landed == [desk.done]
@@ -396,7 +404,7 @@ async def test_steps_with_nothing_to_do_say_so(desk):
     desk.tasks.change(desk.review, lands=False)
     request = await desk.ask(desk.review, ["lift-hold", "landing:off", "move:review"])
 
-    approved = await desk.requests.approve(request.id)
+    approved = await desk.requests.approve(request.id, by=ANN)
 
     assert approved.state is RequestState.APPROVED
     assert (
@@ -410,7 +418,7 @@ async def test_a_step_refused_stops_the_rest_and_says_which_ran(desk):
     request = await desk.ask(desk.review, ["landing:off", "move:done", "land"])
     desk.tasks.refuse["move"] = "Only a landing agent may move it there."
 
-    failed = await desk.requests.approve(request.id)
+    failed = await desk.requests.approve(request.id, by=ANN)
 
     assert (failed.state, failed.ran) == (RequestState.FAILED, 1)
     assert failed.outcome == (
@@ -419,12 +427,12 @@ async def test_a_step_refused_stops_the_rest_and_says_which_ran(desk):
     )
     assert desk.tasks.done == [("choose_landing", desk.review, False)]
     assert desk.tasks.notes[desk.review][0][1].startswith(
-        f"The owner approved the acme/web coordinator's request {request.id}"
+        f"Ann approved the acme/web coordinator's request {request.id}"
     )
     assert (await desk.chat())[-1][3].state == "failed"
     assert await desk.woken() == [
         (
-            f"The owner approved your request {request.id} on #{desk.review} (turn landing off, then move it to Done, then "
+            f"Your person approved your request {request.id} on #{desk.review} (turn landing off, then move it to Done, then "
             f"land it), and it failed. {failed.outcome}"
         )
     ]
@@ -434,7 +442,7 @@ async def test_a_first_step_refused_runs_nothing(desk):
     request = await desk.ask(steps=["land"])
     desk.tasks.refuse["land"] = "Its work is discarded already."
 
-    failed = await desk.requests.approve(request.id)
+    failed = await desk.requests.approve(request.id, by=ANN)
 
     assert (
         failed.outcome
@@ -448,7 +456,7 @@ async def test_a_hold_lifting_wouldn_t_clear_is_refused_before_anything_is_saved
     desk.tasks.stays_held = True
     request = await desk.ask(desk.review, ["landing:off", "lift-hold", "move:done"])
 
-    failed = await desk.requests.approve(request.id)
+    failed = await desk.requests.approve(request.id, by=ANN)
 
     assert (failed.state, failed.ran) == (RequestState.FAILED, 1)
     assert failed.outcome == (
@@ -465,7 +473,7 @@ async def test_a_task_moved_since_it_was_asked_goes_stale_and_nothing_runs(desk)
     request = await desk.ask()
     desk.tasks.change(desk.done, stage="in_progress")
 
-    stale = await desk.requests.approve(request.id)
+    stale = await desk.requests.approve(request.id, by=ANN)
 
     assert (stale.state, stale.ran) == (RequestState.STALE, 0)
     assert (
@@ -489,7 +497,7 @@ async def test_a_task_changed_in_place_goes_stale_too(desk):
     request = await desk.ask()
     desk.tasks.change(desk.done)
 
-    stale = await desk.requests.approve(request.id)
+    stale = await desk.requests.approve(request.id, by=ANN)
 
     assert stale.state is RequestState.STALE
     assert (
@@ -505,16 +513,18 @@ async def test_a_task_archived_or_gone_goes_stale_on_approve(desk):
     del desk.tasks.tasks[desk.review]
 
     assert (
-        await desk.requests.approve(first.id)
+        await desk.requests.approve(first.id, by=ANN)
     ).outcome == f"#{desk.done} was archived"
-    assert (await desk.requests.approve(second.id)).outcome == f"#{desk.review} is gone"
+    assert (
+        await desk.requests.approve(second.id, by=ANN)
+    ).outcome == f"#{desk.review} is gone"
     assert desk.tasks.done == []
 
 
 async def test_the_tick_makes_requests_on_tasks_archived_or_gone_stale(desk):
     first = await desk.ask()
     second = await desk.ask(desk.review, ["land"])
-    third = await desk.ask(desk.tasks.add(3), ["land"])
+    third = await desk.ask(desk.tasks.add(3, owner_id="ann"), ["land"])
     desk.tasks.change(desk.done, archived=True)
     del desk.tasks.tasks[desk.review]
 
@@ -558,7 +568,7 @@ async def test_decline_runs_nothing_and_wakes_it_with_the_reason(desk):
     request = await desk.ask()
 
     declined = await desk.requests.decline(
-        request.id, "  I'll merge pull request 1444 first.  "
+        request.id, "  I'll merge pull request 1444 first.  ", by=ANN
     )
 
     assert (declined.state, declined.outcome) == (
@@ -567,12 +577,12 @@ async def test_decline_runs_nothing_and_wakes_it_with_the_reason(desk):
     )
     assert desk.tasks.done == [] and desk.done not in desk.tasks.notes
     assert (await desk.chat())[-1][1] == (
-        f"Request {request.id} on #{desk.done} (turn landing off, then move it to Done): the owner declined it: "
+        f"Request {request.id} on #{desk.done} (turn landing off, then move it to Done): your person declined it: "
         "I'll merge pull request 1444 first."
     )
     assert await desk.woken() == [
         (
-            f"The owner declined your request {request.id} on #{desk.done} (turn landing off, then move it to Done): "
+            f"Your person declined your request {request.id} on #{desk.done} (turn landing off, then move it to Done): "
             "I'll merge pull request 1444 first."
         )
     ]
@@ -586,7 +596,7 @@ async def test_decline_runs_nothing_and_wakes_it_with_the_reason(desk):
 async def test_decline_without_a_reason_says_so(desk):
     request = await desk.ask()
 
-    declined = await desk.requests.decline(request.id)
+    declined = await desk.requests.decline(request.id, by=ANN)
 
     assert declined.outcome == ""
     assert (await desk.woken())[0].endswith(
@@ -594,7 +604,7 @@ async def test_decline_without_a_reason_says_so(desk):
     )
     with pytest.raises(InvalidRequest, match="4,000"):
         await desk.requests.decline(
-            (await desk.ask(desk.review, ["land"])).id, "x" * 4_001
+            (await desk.ask(desk.review, ["land"])).id, "x" * 4_001, by=ANN
         )
 
 
@@ -613,7 +623,7 @@ async def test_a_thread_s_request_is_logged_in_the_thread_and_its_outcome_goes_t
     in_thread = (await desk.conversations.page(WEB, thread=7))[0]
     assert [(e.kind, e.thread_id) for e in in_thread] == [(EntryKind.REQUEST, 7)]
 
-    await desk.requests.decline(request.id, "Not now.")
+    await desk.requests.decline(request.id, "Not now.", by=ANN)
 
     assert [e.kind for e in (await desk.conversations.page(WEB, thread=7))[0]] == [
         EntryKind.REQUEST
@@ -621,7 +631,7 @@ async def test_a_thread_s_request_is_logged_in_the_thread_and_its_outcome_goes_t
     # This desk keeps no thread 7: its coordinator's main session takes the outcome, told which thread asked.
     assert await desk.woken() == [
         (
-            f"Thread 7 asked this, and can't take its outcome now. The owner declined your request {request.id} on "
+            f"Thread 7 asked this, and can't take its outcome now. Your person declined your request {request.id} on "
             f"#{desk.done} (turn landing off, then move it to Done): Not now."
         )
     ]
@@ -630,7 +640,7 @@ async def test_a_thread_s_request_is_logged_in_the_thread_and_its_outcome_goes_t
     assert (kind, task_id, outcome.state) == (EntryKind.REQUEST, desk.done, "declined")
     assert text == (
         f"Thread 7 asked this, and can't take its outcome now. Request {request.id} on #{desk.done} (turn landing off, "
-        "then move it to Done): the owner declined it: Not now."
+        "then move it to Done): your person declined it: Not now."
     )
 
 
@@ -666,16 +676,16 @@ async def test_one_chat_s_request_is_never_replaced_by_another_chat_of_the_same_
 
 async def test_a_settled_request_is_refused_and_an_unknown_one_not_found(desk):
     request = await desk.ask()
-    await desk.requests.approve(request.id)
+    await desk.requests.approve(request.id, by=ANN)
 
     with pytest.raises(
         RequestRefused, match=f"Request {request.id} was approved already"
     ):
-        await desk.requests.approve(request.id)
+        await desk.requests.approve(request.id, by=ANN)
     with pytest.raises(RequestRefused, match="was approved already"):
-        await desk.requests.decline(request.id)
+        await desk.requests.decline(request.id, by=ANN)
     with pytest.raises(RequestNotFound):
-        await desk.requests.approve(99)
+        await desk.requests.approve(99, by=ANN)
     assert desk.tasks.done == [("choose_landing", desk.done, False)]
 
 
@@ -683,8 +693,8 @@ async def test_two_approves_at_once_run_the_steps_once(desk):
     request = await desk.ask(desk.review, ["move:done"])
 
     results = await asyncio.gather(
-        desk.requests.approve(request.id),
-        desk.requests.approve(request.id),
+        desk.requests.approve(request.id, by=ANN),
+        desk.requests.approve(request.id, by=ANN),
         return_exceptions=True,
     )
 
@@ -697,7 +707,7 @@ async def test_a_coordinator_switched_off_doesn_t_stop_the_owner_s_approval():
     request = await desk.ask()
     await desk.parts.store.save_config(CoordinatorConfig(WEB, enabled=False))
 
-    approved = await desk.requests.approve(request.id)
+    approved = await desk.requests.approve(request.id, by=ANN)
 
     assert approved.state is RequestState.APPROVED
     assert (await desk.chat())[-1][3].state == "approved"
@@ -712,7 +722,7 @@ async def test_the_chat_keeps_the_settling_when_the_note_fails(desk):
     request = await desk.ask()
     desk.tasks.refuse["note"] = "No task."
 
-    approved = await desk.requests.approve(request.id)
+    approved = await desk.requests.approve(request.id, by=ANN)
 
     assert approved.state is RequestState.APPROVED
     assert (await desk.chat())[-1][3].state == "approved"
@@ -733,11 +743,11 @@ async def test_the_top_coordinator_asks_on_any_project_and_is_named_by_its_label
     """organisation coordinator, "Organisation coordinator", has every project of every workspace in its scope."""
     request = await desk.ask(desk.elsewhere, ["landing:off"], place=ORG_PLACE)
 
-    approved = await desk.requests.approve(request.id)
+    approved = await desk.requests.approve(request.id, by=ANN)
 
     assert (request.key, approved.state) == (ORG, RequestState.APPROVED)
     assert desk.tasks.notes[desk.elsewhere][0][1].startswith(
-        f"The owner approved the organisation coordinator's request {request.id} "
+        f"Ann approved the organisation coordinator's request {request.id} "
     )
     assert [e[3].state for e in await desk.chat(ORG)] == ["open", "approved"]
 
@@ -753,7 +763,7 @@ async def test_a_task_moved_between_the_check_and_the_first_change_goes_stale_an
         desk.review, stage="in_progress"
     )
 
-    stale = await desk.requests.approve(request.id)
+    stale = await desk.requests.approve(request.id, by=ANN)
 
     assert (stale.state, stale.ran) == (RequestState.STALE, 0)
     assert (
@@ -768,7 +778,7 @@ async def test_a_task_saved_between_the_check_and_the_first_change_goes_stale(de
     request = await desk.ask(desk.review, ["move:done"])
     desk.tasks.meanwhile["move"] = lambda: desk.tasks.change(desk.review)
 
-    stale = await desk.requests.approve(request.id)
+    stale = await desk.requests.approve(request.id, by=ANN)
 
     assert (
         stale.state is RequestState.STALE
@@ -785,7 +795,7 @@ async def test_no_op_steps_first_leave_the_first_change_expecting_the_task_as_as
     )  # nothing holds it: the move checks as asked
     desk.tasks.meanwhile["move"] = lambda: desk.tasks.change(desk.review)
 
-    assert (await desk.requests.approve(request.id)).state is RequestState.STALE
+    assert (await desk.requests.approve(request.id, by=ANN)).state is RequestState.STALE
 
 
 async def test_a_task_moved_after_a_step_ran_fails_the_rest_saying_which_ran(desk):
@@ -794,7 +804,7 @@ async def test_a_task_moved_after_a_step_ran_fails_the_rest_saying_which_ran(des
         desk.review, stage="security"
     )
 
-    failed = await desk.requests.approve(request.id)
+    failed = await desk.requests.approve(request.id, by=ANN)
 
     assert (failed.state, failed.ran) == (RequestState.FAILED, 1)
     assert failed.outcome == (
@@ -811,7 +821,7 @@ async def test_a_later_step_expects_the_column_the_steps_left_it_in_not_its_last
     request = await desk.ask(desk.review, ["move:done", "landing:off"])
     desk.tasks.meanwhile["choose_landing"] = lambda: desk.tasks.change(desk.review)
 
-    approved = await desk.requests.approve(request.id)
+    approved = await desk.requests.approve(request.id, by=ANN)
 
     assert approved.state is RequestState.APPROVED
     assert desk.tasks.done == [
@@ -829,7 +839,7 @@ async def test_an_unexpected_error_after_a_step_ran_ends_it_failed_with_what_ran
     request = await desk.ask(desk.review, ["landing:off", "move:done"])
     desk.tasks.fail["move"] = RuntimeError("database is locked")
 
-    failed = await desk.requests.approve(request.id)
+    failed = await desk.requests.approve(request.id, by=ANN)
 
     assert (failed.state, failed.ran) == (RequestState.FAILED, 1)
     assert (
@@ -837,20 +847,20 @@ async def test_an_unexpected_error_after_a_step_ran_ends_it_failed_with_what_ran
         == "Step 2 (move it to Done) failed: database is locked. Ran: turned landing off."
     )
     assert desk.tasks.notes[desk.review][0][1].startswith(
-        f"The owner approved the acme/web coordinator's request {request.id}"
+        f"Ann approved the acme/web coordinator's request {request.id}"
     )
     assert (await desk.chat())[-1][3].state == "failed"
     assert len(await desk.woken()) == 1
     assert "step 2 of request" in caplog.text and "database is locked" in caplog.text
     with pytest.raises(RequestRefused, match=r"was approved \(and failed\) already"):
-        await desk.requests.approve(request.id)
+        await desk.requests.approve(request.id, by=ANN)
 
 
 async def test_an_error_with_no_message_is_named_by_its_type(desk):
     request = await desk.ask(desk.done, ["land"])
     desk.tasks.fail["land"] = KeyError()
 
-    failed = await desk.requests.approve(request.id)
+    failed = await desk.requests.approve(request.id, by=ANN)
 
     assert failed.outcome == "Step 1 (land it) failed: KeyError. Nothing ran."
 
@@ -910,7 +920,7 @@ async def test_an_ask_during_an_approve_on_the_task_keeps_the_task_as_the_approv
         await move(*args, **kwargs)
 
     desk.tasks.move = slow_move
-    approving = asyncio.create_task(desk.requests.approve(first.id))
+    approving = asyncio.create_task(desk.requests.approve(first.id, by=ANN))
     await entered.wait()
     asking = asyncio.create_task(desk.ask(desk.review, ["landing:off"]))
     await asyncio.sleep(0.01)
@@ -921,10 +931,12 @@ async def test_an_ask_during_an_approve_on_the_task_keeps_the_task_as_the_approv
 
     task = desk.tasks.tasks[desk.review]
     assert (second.stage, second.changed_at) == ("done", task.changed_at)
-    assert (await desk.requests.approve(second.id)).state is RequestState.APPROVED
+    assert (
+        await desk.requests.approve(second.id, by=ANN)
+    ).state is RequestState.APPROVED
 
 
-# The owner's click doesn't wait on a coordinator's start (review round 1)
+# The person's click doesn't wait on a coordinator's start (review round 1)
 
 
 async def test_settling_doesn_t_wait_for_the_coordinator_to_take_the_outcome(desk):
@@ -938,7 +950,9 @@ async def test_settling_doesn_t_wait_for_the_coordinator_to_take_the_outcome(des
     desk.coordinators.wake = slow_wake
     request = await desk.ask()
 
-    declined = await asyncio.wait_for(desk.requests.decline(request.id, "No."), 1)
+    declined = await asyncio.wait_for(
+        desk.requests.decline(request.id, "No.", by=ANN), 1
+    )
 
     assert declined.state is RequestState.DECLINED
     await started.wait()
@@ -954,7 +968,7 @@ async def test_settled_returns_once_every_wake_is_done_even_before_it_leaves_the
     desk,
 ):
     request = await desk.ask()
-    await desk.requests.decline(request.id)
+    await desk.requests.decline(request.id, by=ANN)
     # Done, but still in the set: as a finished wake is until its discard callback runs.
     finished = asyncio.get_running_loop().create_future()
     finished.set_result(None)
@@ -976,16 +990,18 @@ async def test_a_slow_approve_holds_up_only_its_own_task(desk):
         await move(*args, **kwargs)
 
     desk.tasks.move = slow_move
-    approving = asyncio.create_task(desk.requests.approve(slow.id))
+    approving = asyncio.create_task(desk.requests.approve(slow.id, by=ANN))
     await entered.wait()
 
     # Another task's request is asked, approved and declined meanwhile, and the tick runs.
-    third = await asyncio.wait_for(desk.ask(desk.tasks.add(3), ["land"]), 1)
+    third = await asyncio.wait_for(
+        desk.ask(desk.tasks.add(3, owner_id="ann"), ["land"]), 1
+    )
     assert (
-        await asyncio.wait_for(desk.requests.approve(other.id), 1)
+        await asyncio.wait_for(desk.requests.approve(other.id, by=ANN), 1)
     ).state is RequestState.APPROVED
     assert (
-        await asyncio.wait_for(desk.requests.decline(third.id), 1)
+        await asyncio.wait_for(desk.requests.decline(third.id, by=ANN), 1)
     ).state is RequestState.DECLINED
     await asyncio.wait_for(desk.requests.tick(), 1)
     assert not approving.done()
@@ -1020,13 +1036,13 @@ async def test_the_owner_s_own_settling_isn_t_unread_but_a_tick_s_is(desk):
     approved, declined, gone = (
         await desk.ask(),
         await desk.ask(desk.review, ["land"]),
-        await desk.ask(desk.tasks.add(3), ["land"]),
+        await desk.ask(desk.tasks.add(3, owner_id="ann"), ["land"]),
     )
     entries = (await desk.conversations.page(WEB))[0]
-    await desk.conversations.mark_read(WEB, entries[-1].id)
+    await desk.conversations.mark_read(WEB, entries[-1].id, "ann")
 
-    await desk.requests.approve(approved.id)
-    await desk.requests.decline(declined.id, "No.")
+    await desk.requests.approve(approved.id, by=ANN)
+    await desk.requests.decline(declined.id, "No.", by=ANN)
     assert (await desk.conversations.counts(WEB)).unread == 0
 
     desk.tasks.change(gone.task_id, archived=True)
@@ -1034,10 +1050,80 @@ async def test_the_owner_s_own_settling_isn_t_unread_but_a_tick_s_is(desk):
     assert (await desk.conversations.counts(WEB)).unread == 1
 
 
-async def test_an_approved_request_s_steps_are_the_approver_s(desk):
-    """approving makes the steps as the approver's own move and landing would, so the task's history names them."""
-    from naas_abi_core.services.work.actor import Actor
+# Who settles a request
 
+
+def approvers(**rights) -> InMemoryRequestApprovers:
+    """ann's rights as given (a step, or its kind: `land`, `move`, `landing`); Ada and Grace approve requests on
+    project 3, and the organisation's (a task of project 4 there too)."""
+    return InMemoryRequestApprovers(
+        rights={"ann": set(rights.get("ann", ())), "user:5": {"*"}, "user:6": {"*"}},
+        approvers={3: {"user:5", "user:6"}, 4: {"user:5"}},
+    )
+
+
+@pytest.fixture
+async def shared():
+    """A desk whose person ann may turn landing off and move tasks, but not land them."""
+    desk = Desk(approvers=approvers(ann={"landing", "move"}))
+    yield desk
+    await desk.coordinators.close()
+
+
+async def test_a_request_whose_every_step_its_person_may_do_is_theirs_alone(shared):
+    asked = await shared.ask()  # turn landing off, then move it to Done
+
+    who = await shared.requests.approvers(asked)
+    assert (who.person, who.needs, who.others) == ("ann", (), frozenset())
+    with pytest.raises(RequestRefused, match="ann's to settle"):
+        await shared.requests.approve(asked.id, by=Actor("user:5", "Ada"))
+    with pytest.raises(RequestRefused, match="ann's to settle"):
+        await shared.requests.decline(asked.id, by=Actor("user:6", "Grace"))
+    assert (
+        await shared.requests.approve(asked.id, by=ANN)
+    ).state is RequestState.APPROVED
+    assert shared.tasks.by == [ANN] * len(shared.tasks.by) and shared.tasks.by
+
+
+async def test_a_step_its_person_may_not_do_goes_to_the_project_s_request_approvers(
+    shared,
+):
+    asked = await shared.ask(shared.done, ["land"])
+
+    who = await shared.requests.approvers(asked)
+    assert (who.needs, who.others) == (("land",), frozenset({"user:5", "user:6"}))
+    with pytest.raises(RequestRefused, match="needs a right ann doesn't hold"):
+        await shared.requests.approve(asked.id, by=ANN)
+    with pytest.raises(RequestRefused, match="ann's to settle"):
+        await shared.requests.approve(asked.id, by=Actor("user:7", "Eve"))
+    # ann may still decline what she may not approve.
+    declined = await shared.ask(shared.tasks.add(3, owner_id="ann"), ["land"])
+    assert (
+        await shared.requests.decline(declined.id, "No.", by=ANN)
+    ).state is RequestState.DECLINED
+
+    ada = Actor("user:5", "Ada")
+    approved = await shared.requests.approve(asked.id, by=ada)
+    assert (approved.state, approved.settled_by) == (RequestState.APPROVED, ada)
+    assert shared.tasks.by == [ada]  # the step ran as Ada's, never as the coordinator's
+
+
+async def test_a_request_nobody_could_approve_is_refused_when_it_is_asked():
+    """ann may not land, and no one approves requests on project 3 nor in the organisation: the request would stay
+    open until it goes stale. It is refused at once, and nothing is kept."""
+    desk = Desk(approvers=InMemoryRequestApprovers(rights={"ann": {"move", "landing"}}))
+    try:
+        with pytest.raises(RequestRefused, match="no one approves requests"):
+            await desk.ask(desk.done, ["land"])
+        assert await desk.store.open() == []
+        assert (await desk.ask()).state is RequestState.OPEN  # what ann may do
+    finally:
+        await desk.coordinators.close()
+
+
+async def test_an_approved_request_s_steps_are_the_approver_s():
+    """approving makes the steps as the approver's own move and landing would, so the task's history names them."""
+    desk = Desk(approvers=approvers())
     ada = Actor("user:5", "Ada")
     asked = await desk.ask(desk.review, ["move:done"])
 
@@ -1045,13 +1131,82 @@ async def test_an_approved_request_s_steps_are_the_approver_s(desk):
         await desk.requests.approve(asked.id, by=ada)
     ).state is RequestState.APPROVED
     assert desk.tasks.by == [ada]
+    await desk.coordinators.close()
 
 
-async def test_who_settles_a_request_is_named_and_each_step_is_theirs(desk):
-    """with several people on a project, "the owner" is wrong: the chat, the coordinator's wake text and the task's
-    note name who approved or declined, and every step runs as theirs."""
-    from naas_abi_core.services.work.actor import Actor
+async def test_a_move_over_a_gate_needs_the_right_to_approve_the_stage(shared):
+    """As ann's own move to Done would: she may move tasks, not approve a stage. A move from Review to Done approves
+    one on this workflow, and goes to the project's request approvers; a move that approves nothing is hers."""
+    gated = shared.tasks.add(
+        3, "review", owner_id="ann", gates=frozenset({("review", "done")})
+    )
+    asked = await shared.ask(gated, ["move:done"])
 
+    who = await shared.requests.approvers(asked)
+    # Done lands the task, with landing on: as her own move there would, it needs the right to land too.
+    assert (who.needs, who.others) == (
+        ("approve:done", "land"),
+        frozenset({"user:5", "user:6"}),
+    )
+    with pytest.raises(RequestRefused, match="needs a right ann doesn't hold"):
+        await shared.requests.approve(asked.id, by=ANN)
+    ada = Actor("user:5", "Ada")
+    assert (
+        await shared.requests.approve(asked.id, by=ada)
+    ).state is RequestState.APPROVED
+    assert shared.tasks.tasks[gated].stage == "done" and shared.tasks.by == [ada]
+
+    # Two steps: the second move leaves from where the first left it, and only it crosses the gate.
+    two = shared.tasks.add(
+        3, "in_progress", owner_id="ann", gates=frozenset({("review", "done")})
+    )
+    asked = await shared.ask(two, ["move:review", "move:done"])
+    assert (await shared.requests.approvers(asked)).needs == ("approve:done", "land")
+    plain = await shared.ask(
+        shared.tasks.add(3, "in_progress", owner_id="ann"), ["move:review"]
+    )
+    assert (await shared.requests.approvers(plain)).needs == ()
+
+
+async def test_each_step_is_checked_for_its_approver_as_it_runs(shared):
+    """Grace approves requests on project 3, but she no longer holds the right to land when she approves: the step is
+    refused for her, and nothing runs."""
+    asked = await shared.ask(shared.done, ["land"])
+    shared.approvers.rights["user:6"] = set()
+    grace = Actor("user:6", "Grace")
+
+    settled = await shared.requests.approve(asked.id, by=grace)
+
+    assert settled.state is RequestState.FAILED
+    assert "Grace doesn't hold the right it needs (land)" in settled.outcome
+    assert shared.tasks.landed == [] and shared.tasks.done == []
+
+
+async def test_a_step_is_checked_on_its_own_task_as_the_approver_s_own_action_is(
+    shared,
+):
+    """Grace may land anywhere, but a Deny on this one task (`work:task/<id>`) refuses her own landing of it: the
+    step checks that task's own resource too, so it runs nothing. Who may settle a request also reads its task."""
+    asked = await shared.ask(shared.done, ["land"])
+    shared.approvers.denied.add(("user:6", shared.done, "land"))
+    grace = Actor("user:6", "Grace")
+
+    settled = await shared.requests.approve(asked.id, by=grace)
+
+    assert settled.state is RequestState.FAILED
+    assert "Grace doesn't hold the right it needs (land)" in settled.outcome
+    assert shared.tasks.landed == []
+
+    # The person's own right, denied on the task: the request needs an approver.
+    shared.approvers.denied.add(("ann", shared.review, "move:done"))
+    other = await shared.ask(shared.review, ["move:done"])
+    assert (await shared.requests.approvers(other)).needs == ("move:done", "land")
+
+
+async def test_who_settles_a_request_is_named_and_each_step_is_theirs():
+    """When an approver other than its person settles it, the chat, the coordinator's wake text and the task's note
+    name who approved or declined, and every step runs as theirs."""
+    desk = Desk(approvers=approvers())
     ada, grace = Actor("user:5", "Ada"), Actor("user:6", "Grace")
     approved = await desk.ask()  # turn landing off, then move it to Done
     declined = await desk.ask(desk.review, ["land"])
@@ -1079,6 +1234,7 @@ async def test_who_settles_a_request_is_named_and_each_step_is_theirs(desk):
     assert any(
         text.startswith(f"Grace declined your request {declined.id}") for text in woken
     )
+    await desk.coordinators.close()
 
 
 # Follow-ups
@@ -1096,7 +1252,7 @@ async def test_approve_keeps_its_follow_ups_with_the_settle_and_marks_each_done(
 
     desk.store.settle = watched
 
-    await desk.requests.approve(request.id)
+    await desk.requests.approve(request.id, by=ANN)
     await desk.woken()
 
     assert kept == [(FollowUp.NOTE, FollowUp.ENTRY, FollowUp.WAKE)]
@@ -1108,7 +1264,7 @@ async def test_a_decline_owes_its_entry_and_its_wake_but_no_note(desk):
     request = await desk.ask()
     desk.log.add = None  # the chat refuses: its entry stays owed
 
-    declined = await desk.requests.decline(request.id, "Not yet.")
+    declined = await desk.requests.decline(request.id, "Not yet.", by=ANN)
     await desk.woken()
 
     assert (await desk.store.get(declined.id)).follow_ups == (FollowUp.ENTRY,)
@@ -1158,3 +1314,58 @@ async def test_the_sweep_runs_what_a_stop_after_the_settle_left_once_its_lease_p
         f"Ada approved your request {request.id} on #{desk.done} ({request.says}). Turned landing off."
     ]
     assert await desk.store.owed() == []
+
+
+async def test_a_halted_coordinator_s_open_requests_go_stale_and_its_wake_waits(desk):
+    """Its person may no longer have it act for them: the next tick settles each of its open requests stale, with the
+    reason; nothing of them runs, and a halted coordinator is not woken by their outcome."""
+    asked = await desk.ask()
+    assert await desk.coordinators.halt(WEB, "It stopped: its person left.")
+    await desk.requests.tick()
+
+    stale = await desk.requests.get(asked.id)
+    assert stale.state is RequestState.STALE
+    assert (
+        stale.outcome
+        == "its coordinator stopped acting for its person: its person left"
+    )
+    assert await desk.requests.open(WEB) == []
+    assert desk.tasks.done == [] and desk.tasks.landed == []
+
+
+async def test_a_right_not_read_at_an_approval_decides_nothing(desk):
+    """A read error of the person's right refuses this approval only: the request stays open, nothing runs, and the
+    next approval, with the right read, runs it."""
+    asked = await desk.ask()
+    reads: list[str] = []
+
+    async def rights(key) -> str | None:
+        reads.append(str(key))
+        if len(reads) == 1:
+            raise RuntimeError("IAM did not answer")
+        return None  # she still may
+
+    desk.requests._rights = rights
+    with pytest.raises(RightsUnread, match="still open"):
+        await desk.requests.approve(asked.id, by=ANN)
+    assert (await desk.requests.get(asked.id)).state is RequestState.OPEN
+    assert desk.tasks.done == []
+
+    approved = await desk.requests.approve(asked.id, by=ANN)
+    assert approved.state is RequestState.APPROVED
+    assert len(reads) == 2
+
+
+async def test_an_approval_asks_the_right_of_the_coordinator_s_person_again(desk):
+    """Between the role change and the next check of the rights, an approval finds the person may no longer have
+    their coordinator act for them: the request goes stale, and its steps never run."""
+    asked = await desk.ask()
+
+    async def rights(key):
+        return "its person has no role in its workspace or organisation any more"
+
+    desk.requests._rights = rights
+    settled = await desk.requests.approve(asked.id, by=ANN)
+    assert settled.state is RequestState.STALE
+    assert "no role in its workspace" in settled.outcome
+    assert desk.tasks.done == [] and desk.tasks.landed == []

@@ -9,9 +9,11 @@ payload), so a frame is summed without rebuilding an event instance per record:
 - ``type_rows``: every event type, registered or stored, with its service, count and last one.
 
 An event's **service** is the first segment of its type IRI under the ABI namespace
-(``.../abi/bus/BusError`` is ``bus``); a type with none is ``platform``. An **error** is a type
-whose name ends in ``Error``. Its **actor** is the user it happened for (``actor_user_id``,
-else ``user_id``). Its **workspace** is the one it is about (``target_workspace_id``), else
+(``.../abi/bus/BusError`` is ``bus``), except IAM's action records (``abi:ActionPerformed``,
+``abi:ActionDenied``, #1865), which are ``iam``'s; a type with none is ``platform``. An **error** is a type
+whose name ends in ``Error``. Its **actor** is the IAM principal id of whom it happened for,
+as the activity log names its actors (``actor_id``, #1864: the user, else the service
+account); on events recorded before, ``actor_user_id``, else ``user_id``. Its **workspace** is the one it is about (``target_workspace_id``), else
 its container's (``actor_container``), else the id events recorded before container paths
 (``actor_workspace_id``, then ``workspace_id``).
 
@@ -30,6 +32,11 @@ from typing import Any
 
 ABI_NAMESPACE = "http://ontology.naas.ai/abi/"
 PLATFORM_SERVICE = "platform"
+# Types without a service segment that still belong to a service: IAM's action records (#1865).
+SERVICE_OF_TYPE: dict[str, str] = {
+    f"{ABI_NAMESPACE}ActionPerformed": "iam",
+    f"{ABI_NAMESPACE}ActionDenied": "iam",
+}
 # The widest frame the page offers (48 h), with room for a custom one.
 MAX_FRAME = timedelta(days=7)
 DEFAULT_FRAME = timedelta(hours=24)
@@ -41,7 +48,8 @@ BUCKET_STEPS = (60, 300, 600, 900, 1800, 3600, 7200, 10800, 21600)
 TOP_ACTORS = 8
 # The facets list at most this many actors and workspaces, the most active first.
 MAX_FACET_CHOICES = 200
-ACTOR_KEYS = ("actor_user_id", "user_id")
+# The actor's keys, the first present wins: ``actor_id`` (#1864), then the older forms.
+ACTOR_KEYS = ("actor_id", "actor_user_id", "user_id")
 WORKSPACE_KEYS = ("target_workspace_id", "actor_container", "actor_workspace_id", "workspace_id")
 
 
@@ -94,7 +102,10 @@ def bucket_seconds(frame: Frame) -> int:
 
 
 def service_of(event_type: str) -> str:
-    """``bus`` for ``http://ontology.naas.ai/abi/bus/BusError``; ``platform`` without a segment."""
+    """``bus`` for ``http://ontology.naas.ai/abi/bus/BusError``; ``iam`` for IAM's action
+    records (``SERVICE_OF_TYPE``); ``platform`` without a segment."""
+    if event_type in SERVICE_OF_TYPE:
+        return SERVICE_OF_TYPE[event_type]
     if event_type.startswith(ABI_NAMESPACE):
         segments = event_type[len(ABI_NAMESPACE) :].split("/")
         if len(segments) > 1 and segments[0]:

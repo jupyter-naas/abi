@@ -30,8 +30,10 @@ import { useOrganizationStore } from '@/stores/organization';
 import {
   useWorkspaceStore,
   PRESET_COLORS,
+  ACCENT_PRESET_COLORS,
   DEFAULT_THEME,
 } from '@/stores/workspace';
+import { readableAccentChoices } from '@/lib/accent-contrast';
 import { BackgroundImageEditor, type WallpaperControl } from '../../home/components/background-image-editor';
 import { resolveDeskImageUrl } from '../../home/home-desk';
 import { WorkspaceConfiguration } from './workspace-configuration';
@@ -212,6 +214,12 @@ export default function GeneralSettingsPage() {
     ...orgColors,
     ...PRESET_COLORS.filter((c) => !orgColors.some((o) => o.value.toLowerCase() === c.value.toLowerCase())),
   ];
+  // An accent reads on white (the API refuses a new one that does not): the organization's
+  // colors that do, then the accent presets.
+  const accentChoices = readableAccentChoices([
+    ...orgColors,
+    ...ACCENT_PRESET_COLORS.filter((c) => !orgColors.some((o) => o.value.toLowerCase() === c.value.toLowerCase())),
+  ]);
 
   /** Discard changes: back to the name, group, description and wallpaper the workspace holds. */
   const discardDetails = () => {
@@ -598,10 +606,11 @@ export default function GeneralSettingsPage() {
 
           <Field label="Accent Color" hint={`Current: ${theme.accentColor || 'Not set'}`}>
             <ColorChoices
-              choices={colorChoices}
+              choices={accentChoices}
               value={theme.accentColor ?? ''}
               onChange={(color) => updateWorkspaceTheme({ accentColor: color })}
               size={16}
+              accent
             />
           </Field>
         </div>

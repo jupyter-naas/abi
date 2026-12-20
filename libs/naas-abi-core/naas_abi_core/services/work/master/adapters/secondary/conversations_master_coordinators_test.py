@@ -11,6 +11,7 @@ from naas_abi_core.services.work.coordinators.domain.coordinators_test import (
 )
 from naas_abi_core.services.work.coordinators.domain.models import CoordinatorConfig
 from naas_abi_core.services.work.master.adapters.contracts.master_coordinators_contract import (
+    ANN,
     MasterCoordinatorsContract,
 )
 from naas_abi_core.services.work.master.adapters.secondary.conversations_master_coordinators import (
@@ -41,7 +42,7 @@ async def test_the_master_s_instruction_wakes_its_coordinator():
     chat = Chat()
     try:
         await ConversationsMasterCoordinators(chat.conversations).send(
-            "workspace:acme", "Check every project."
+            "workspace:acme", "Check every project.", ANN
         )
         await chat.settled()
 
@@ -56,7 +57,7 @@ async def test_the_master_s_instruction_wakes_its_coordinator():
 async def test_a_coordinator_s_master_writes_to_its_own_coordinator_as_its_master():
     chat = Chat()
     mine = MasterSession(
-        MasterKey(MasterKind.PROJECT, 3),
+        MasterKey(MasterKind.PROJECT, 3, "ann"),
         4,
         "claude",
         live=True,
@@ -82,7 +83,7 @@ async def test_a_coordinator_s_master_writes_to_its_own_coordinator_as_its_maste
             == "the Master of Coordinator · acme/web (request 12)"
         )
         owners = MasterSession(
-            MasterKey(MasterKind.OWNER, "o1"), 4, "claude", live=True
+            MasterKey(MasterKind.PERSON, "o1", "ann"), 4, "claude", live=True
         )
         assert (await coordinators.send("acme/web", "Hold task 45.", owners))["entry"][
             "author"
@@ -98,7 +99,7 @@ async def test_a_refusal_of_the_coordinators_becomes_the_master_s():
     try:
         with pytest.raises(InvalidRequest):
             await ConversationsMasterCoordinators(chat.conversations).send(
-                "nowhere", "Hello."
+                "nowhere", "Hello.", ANN
             )
     finally:
         await chat.coordinators.close()
@@ -108,7 +109,11 @@ async def test_the_overview_names_the_master_running_for_a_coordinator():
     chat = Chat()
     agent = MasterParts().agent()
     web = MasterFor(
-        MasterKind.PROJECT, 3, "Coordinator · acme/web", "the acme/web coordinator"
+        MasterKind.PROJECT,
+        3,
+        "Coordinator · acme/web",
+        "the acme/web coordinator",
+        "ann",
     )
     try:
         await agent.start_for(web, 12, "Why.")
@@ -118,7 +123,7 @@ async def test_the_overview_names_the_master_running_for_a_coordinator():
             c["name"]: c
             for c in await ConversationsMasterCoordinators(
                 chat.conversations, agent
-            ).overview()
+            ).overview("ann")
         }
 
         master = listed["acme/web"]["master"]
@@ -134,7 +139,7 @@ async def test_the_overview_names_the_master_running_for_a_coordinator():
             c["name"]: c
             for c in await ConversationsMasterCoordinators(
                 chat.conversations, agent
-            ).overview()
+            ).overview("ann")
         }
         assert listed["acme/web"]["master"] is None
     finally:

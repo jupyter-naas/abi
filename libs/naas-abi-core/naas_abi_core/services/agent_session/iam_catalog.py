@@ -56,10 +56,39 @@ session's key carries it for a tool that attaches the file somewhere.
 
 from __future__ import annotations
 
-from naas_abi_core.services.iam.catalog import ActionCatalog, ActionSpec, ResourceType
+from naas_abi_core.services.iam.catalog import (
+    ActionCatalog,
+    ActionSpec,
+    ResourceType,
+    event_types,
+)
 
 SERVICE = "agent_session"
 SUBJECT_PREFIX = "abi.svc.agent_session.v1"
+EVENTS = "http://ontology.naas.ai/abi/agent_session/"
+
+# The domain events each action's operation records (``ActionSpec.events``): each
+# is emitted by the operation that action authorizes, and its event type names
+# the action back (``abi:realizesAction``).
+EVENTS_OF: dict[str, tuple[str, ...]] = {
+    "StartSession": ("AgentSessionStarted",),
+    "Prompt": ("AgentSessionPrompted",),
+    "Answer": ("AgentSessionAnswered",),
+    "Cancel": ("AgentSessionCancelled",),
+    "CloseSession": ("AgentSessionClosed",),
+    "AddFile": ("AgentSessionFileAdded",),
+    "ReadFile": ("AgentSessionFileRead",),
+    "TakeOver": (
+        "AgentSessionTakenOver",
+        "AgentSessionGivenBack",
+        "AgentSessionTerminalWriterChanged",
+    ),
+    "CreateProfile": ("AgentSessionProfileCreated",),
+    "UpdateProfile": ("AgentSessionProfileUpdated",),
+    "DeleteProfile": ("AgentSessionProfileDeleted",),
+    "EnrolMachine": ("MachineEnrolled",),
+    "RemoveMachine": ("MachineRemoved",),
+}
 
 MACHINE = "machine"
 PROFILE = "profile"
@@ -105,12 +134,13 @@ def _action(
             s if s.startswith("abi.") else f"{SUBJECT_PREFIX}.{s}" for s in subjects
         ),
         description=description,
+        events=event_types(EVENTS, *EVENTS_OF.get(name, ())),
     )
 
 
 CATALOG = ActionCatalog(
     service=SERVICE,
-    version=10,
+    version=11,
     resource_types=(
         ResourceType(
             "session",

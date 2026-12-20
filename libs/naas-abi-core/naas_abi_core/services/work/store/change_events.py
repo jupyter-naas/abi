@@ -7,8 +7,14 @@ the routing key (`outbox_route`).
 
 `OutboxChangeEvents` binds the port. Its event names the workspace, the project (None for a workspace's own
 documents) and each document written: its collection, its id, and the version the write makes (`version`), or
-`deleted`. A put that replaces whatever is there names no version: a reader reads the document. Ids, versions and
-names of collections only: the bus checks no permission, so a payload holds no document content.
+`deleted`. A put that replaces whatever is there names no version: a reader reads the document. A document of one
+person (a coordinator's, a Master's: `Collection.person`) names that person too (`person`, a principal id): a reader
+gives it to that person alone. Ids, versions, names of collections and principal ids only: the bus checks no
+permission, so a payload holds no document content.
+
+An organisation's partition (its coordinators', its Masters' and its settings' documents) has no workspace: its event
+names the organisation (`organisation`; `workspace` and `project` are None), and only the documents of one person. No
+reader reads the others, and each reader of the organisation's workspaces would hear them.
 """
 
 from __future__ import annotations
@@ -41,6 +47,8 @@ class Change:
     id: str
     version: int | None = None
     deleted: bool = False
+    # The person the document is of (`Collection.person`), or None.
+    person: str | None = None
 
 
 class ChangeEvents(Protocol):
@@ -55,8 +63,9 @@ class ChangeEvents(Protocol):
 
 
 class OutboxChangeEvents:
-    """One `publish` event for the writes of a project or of a workspace: the board's readers in every process hear
-    it. Writes of an organisation's or of the platform's partition, and counters, make none."""
+    """One `publish` event for the writes of a project or of a workspace, and for the writes of one person's documents
+    in an organisation: the readers in every process hear it. The other writes of an organisation's partition, those
+    of the platform's partition, and counters, make none."""
 
     def event(
         self,
@@ -64,25 +73,39 @@ class OutboxChangeEvents:
         workspace: str | None,
         changes: Sequence[Change],
     ) -> Event | None:
-        if partition.kind not in ("project", "workspace"):
+        if partition.kind not in ("project", "workspace", "organisation"):
             return None
+        personal = partition.kind == "organisation"
         documents: list[Value] = []
         for change in changes:
             if change.collection in QUIET_COLLECTIONS:
+                continue
+            if personal and change.person is None:
                 continue
             entry: dict[str, Value] = {"collection": change.collection, "id": change.id}
             if change.deleted:
                 entry["deleted"] = True
             elif change.version is not None:
                 entry["version"] = change.version
+            if change.person is not None:
+                entry["person"] = change.person
             documents.append(entry)
         if not documents:
             return None
-        payload: dict[str, Value] = {
-            "workspace": workspace,
-            "project": partition.key if partition.kind == "project" else None,
-            "documents": documents,
-        }
+        payload: dict[str, Value]
+        if personal:
+            payload = {
+                "workspace": None,
+                "project": None,
+                "organisation": partition.key,
+                "documents": documents,
+            }
+        else:
+            payload = {
+                "workspace": workspace,
+                "project": partition.key if partition.kind == "project" else None,
+                "documents": documents,
+            }
         # Measured as the port measures a payload (`document_size` of no id).
         if document_size("", payload) > MAX_EVENT_PAYLOAD_BYTES:
             # Too many documents to name: every document of the partition may have changed.

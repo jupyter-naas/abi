@@ -13,6 +13,7 @@
     - Login card layout: `login_card_max_width`, `login_card_padding`, `login_card_color`
     - Login appearance: `login_text_color`, `login_input_color`, `login_border_radius`, `login_bg_image_url`
     - Footer flags/text: `show_terms_footer`, `show_powered_by`, `login_footer_text`
+    - `default_theme`: the platform's default theme, or null (the web app's own: dark)
     - External apps: `apps` (defaults to empty list)
 
 - `class TenantResponse.ExternalAppResponse(pydantic.BaseModel)`

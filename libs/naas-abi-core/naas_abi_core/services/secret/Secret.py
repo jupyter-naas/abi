@@ -172,6 +172,31 @@ class Secret(ServiceBase, ISecretService):
                 return value
         return None
 
+    def usable(self, keys: Iterable[str]) -> tuple[str, ...]:
+        """The keys of ``keys`` that ``use`` would give a value for now, in the
+        order given: those the first-party account and the user it acts for
+        may ``Use``, and that hold a value. No value leaves the service: the
+        caller learns only which keys it may hand on (``agent_session`` records
+        them before a sandbox gets them). Any other actor, or a call for no
+        user, gets none."""
+        wanted = tuple(dict.fromkeys(_strings(keys, "keys")))
+        if self.__use_in is not None:
+            return self.__use_in.usable(wanted)
+        context = current_call_context()
+        if not vouched_by_first_party(context) or context.on_behalf_of is None:
+            return ()
+        usable: list[str] = []
+        for key in wanted:
+            if not SECRET_KEY_PATTERN.fullmatch(key):
+                continue
+            try:
+                self._guard.require("Use", SECRET, key, not_found=_Invisible)
+            except (_Invisible, PermissionDeniedError):
+                continue
+            if any(adapter.get(key, None) is not None for adapter in self.__adapters):
+                usable.append(key)
+        return tuple(usable)
+
     def scan(self, keys: Iterable[str], texts: Iterable[str]) -> tuple[str, ...]:
         """The keys of ``keys`` whose value, or one of its masking strings (a
         line of a PEM key, ``masking.py``), is in one of ``texts``: each once, in

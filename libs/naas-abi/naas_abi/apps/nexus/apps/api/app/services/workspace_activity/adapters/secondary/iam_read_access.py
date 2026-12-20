@@ -13,8 +13,10 @@ resource's own pages decide it:
   Orchestrations page lists for the user;
 - work_project, work_task, work_workflow, work_schedule: the feature ``work``, then
   the work service's ``GetProject``, ``ListTasks`` (on the task's stored project),
-  ``GetWorkflow`` and ``GetSchedule`` (on the schedule's stored project)
-  (``services/work``'s ``work_activity_access``).
+  ``GetWorkflow`` and ``GetSchedule`` (on the schedule's stored project); and
+  work_coordinator, work_master, work_coordinator_settings: ``GetCoordinator`` on the
+  person's own coordinator or Master (its person alone), ``UpdateCoordinatorSettings``
+  on the organisation's settings (``services/work``'s ``work_activity_access``).
 
 A type it does not know is never shown.
 """
@@ -131,6 +133,9 @@ class IamReadAccess(port.ReadAccessPort):
             port.WORK_TASK,
             port.WORK_WORKFLOW,
             port.WORK_SCHEDULE,
+            port.WORK_COORDINATOR,
+            port.WORK_MASTER,
+            port.WORK_COORDINATOR_SETTINGS,
         ):
             from naas_abi.apps.nexus.apps.api.app.services.work.adapters.secondary import (
                 work_activity_access,

@@ -1,4 +1,5 @@
-"""NATS client of ``work``: ``Work`` and ``WorkSchedules`` on the serving engine (``WorkPrimaryAdapterNATS``).
+"""NATS client of ``work``: ``Work``, ``WorkSchedules`` and ``WorkCoordinators`` on the serving engine
+(``WorkPrimaryAdapterNATS``).
 
 A client engine's ``services.work``. Each operation is one request and reply (on a private
 ``nats_rpc.NatsRPCClient``), made for the current call's user; the service's refusals come back as the same
@@ -30,6 +31,7 @@ longer read it) is raised to the reader. After ``reconnect_seconds`` with no eng
 from __future__ import annotations
 
 import builtins
+import json
 import time
 from collections.abc import Callable, Iterator, Sequence
 from datetime import datetime
@@ -38,6 +40,7 @@ from typing import Any, NoReturn, Self, TypeVar
 from google.protobuf.message import DecodeError, Message
 from naas_abi_proto.transfer.v1 import transfer_pb2 as transfer_pb
 from naas_abi_proto.work.v1 import work_pb2 as pb
+from naas_abi_sdk.services.work import AGENT_OPERATION_SECONDS
 from naas_abi_sdk.transfer import transfer_subject
 from nats.errors import NoRespondersError
 
@@ -78,12 +81,23 @@ from naas_abi_core.services.work.adapters.work_nats_contract import (
 )
 from naas_abi_core.services.work.board.domain import models as board_models
 from naas_abi_core.services.work.board.domain.files import check_room
+from naas_abi_core.services.work.coordinators.domain.models import LOG_PAGE
 from naas_abi_core.services.work.WorkPorts import (
     Board,
+    Coordinator,
+    CoordinatorLog,
+    CoordinatorLogEntry,
+    CoordinatorProposal,
+    CoordinatorRecipe,
+    CoordinatorRequest,
+    CoordinatorSettings,
+    CoordinatorThread,
     File,
     FileContent,
     Landing,
     Link,
+    MasterRequest,
+    MasterState,
     NewProject,
     NewSchedule,
     NewTask,
@@ -105,6 +119,7 @@ from naas_abi_core.services.work.WorkPorts import (
     TaskLanding,
     Work,
     WorkConflict,
+    WorkCoordinators,
     Workflow,
     WorkInvalid,
     WorkNotFound,
@@ -161,12 +176,22 @@ class _Stream:
 class _WorkRPC(NatsRPCClient):
     """The wire: request and reply, and the file transfers."""
 
-    def call(self, operation: str, request: Message, response_cls: type[R]) -> R:
-        """One call, refusals raised; ``WorkUnavailable`` when no engine serves."""
-        request.context.CopyFrom(self._context())  # type: ignore[attr-defined]
+    def call(
+        self,
+        operation: str,
+        request: Message,
+        response_cls: type[R],
+        timeout_seconds: float | None = None,
+    ) -> R:
+        """One call, refusals raised; ``WorkUnavailable`` when no engine serves. ``timeout_seconds``: the client's
+        default when None."""
+        request.context.CopyFrom(self._context(timeout_seconds))  # type: ignore[attr-defined]
         try:
             response = self._call(
-                f"{SUBJECT_PREFIX}.{operation}", request, response_cls
+                f"{SUBJECT_PREFIX}.{operation}",
+                request,
+                response_cls,
+                timeout_seconds=timeout_seconds,
             )
         except NoRespondersError:
             raise WorkUnavailable(NO_ENGINE) from None
@@ -291,7 +316,7 @@ class _WorkRPC(NatsRPCClient):
             logger.debug(f"Work: an unstarted {operation} check was not closed")
 
 
-class WorkSecondaryAdapterNATSClient(Work, WorkSchedules):
+class WorkSecondaryAdapterNATSClient(Work, WorkSchedules, WorkCoordinators):
     """Calls a remote ``WorkPrimaryAdapterNATS`` over NATS."""
 
     def __init__(
@@ -323,15 +348,18 @@ class WorkSecondaryAdapterNATSClient(Work, WorkSchedules):
     def __exit__(self, *exc: object) -> None:
         self.close_connection()
 
-    def _again(self, call: Callable[[], T]) -> T:
+    def _again(self, call: Callable[[], T], *, answered: bool = True) -> T:
         """``call``, sent again while an engine answers that it does not serve (it did nothing), for
-        ``unavailable_seconds`` at most."""
+        ``unavailable_seconds`` at most. ``answered=False``: only while no engine answered at all (`NO_ENGINE`), for a
+        call that may write before an engine's own "unavailable"."""
         deadline = time.monotonic() + self.unavailable_seconds
         delay = FIRST_DELAY_SECONDS
         while True:
             try:
                 return call()
-            except WorkUnavailable:
+            except WorkUnavailable as unavailable:
+                if not answered and str(unavailable) != NO_ENGINE:
+                    raise
                 if time.monotonic() + delay > deadline:
                     raise
             time.sleep(delay)
@@ -678,6 +706,33 @@ class WorkSecondaryAdapterNATSClient(Work, WorkSchedules):
         )
         return from_pb(response.workflow)
 
+    # -- the work agents' tools ----------------------------------------------------------
+
+    def agent_tools(self, session_id: str) -> builtins.list[str]:
+        request = pb.AgentToolsRequest(session_id=session_id)
+        response = self._call("agent_tools", request, pb.AgentToolsResponse)
+        return list(response.tools)
+
+    def agent_operation(
+        self, session_id: str, tool: str, arguments: dict[str, Any]
+    ) -> dict[str, Any]:
+        """A Master's write waits for its person's answer (about 90 s): the call waits for `AGENT_OPERATION_SECONDS`.
+        A tool may write: the call goes again only while no engine answered."""
+        request = pb.AgentOperationRequest(
+            session_id=session_id, tool=tool, arguments_json=json.dumps(arguments)
+        )
+        response = self._again(
+            lambda: self._rpc.call(
+                "agent_operation",
+                request,
+                pb.AgentOperationResponse,
+                timeout_seconds=AGENT_OPERATION_SECONDS,
+            ),
+            answered=False,
+        )
+        answer: dict[str, Any] = json.loads(response.result_json or "{}")
+        return answer
+
     # -- schedules -----------------------------------------------------------------------
 
     def list_schedules(
@@ -804,6 +859,265 @@ class WorkSecondaryAdapterNATSClient(Work, WorkSchedules):
         )
         response = self._call("preview_schedule", request, pb.PreviewScheduleResponse)
         return [timestamp(due) for due in response.due]
+
+    # -- coordinators and Masters (each the caller's own) --------------------------------
+
+    def list_coordinators(self, workspace_id: str) -> builtins.list[Coordinator]:
+        response = self._call(
+            "list_coordinators",
+            pb.ListCoordinatorsRequest(workspace_id=workspace_id),
+            pb.ListCoordinatorsResponse,
+        )
+        return [from_pb(c) for c in response.coordinators]
+
+    def get_coordinator(self, coordinator: str) -> Coordinator:
+        response = self._call(
+            "get_coordinator",
+            pb.GetCoordinatorRequest(coordinator=coordinator),
+            pb.GetCoordinatorResponse,
+        )
+        return from_pb(response.coordinator)
+
+    def configure_coordinator(
+        self,
+        coordinator: str,
+        enabled: bool,
+        recipe: CoordinatorRecipe | None = None,
+    ) -> Coordinator:
+        request = pb.ConfigureCoordinatorRequest(
+            coordinator=coordinator,
+            enabled=enabled,
+            recipe=to_pb(recipe, pb.CoordinatorRecipe) if recipe is not None else None,
+        )
+        response = self._call(
+            "configure_coordinator", request, pb.ConfigureCoordinatorResponse
+        )
+        return from_pb(response.coordinator)
+
+    def read_coordinator_log(
+        self,
+        coordinator: str,
+        thread_id: int | None = None,
+        before: int | None = None,
+        limit: int = LOG_PAGE,
+    ) -> CoordinatorLog:
+        request = pb.ReadCoordinatorLogRequest(
+            coordinator=coordinator, thread_id=thread_id, before=before, limit=limit
+        )
+        response = self._call(
+            "read_coordinator_log", request, pb.ReadCoordinatorLogResponse
+        )
+        return from_pb(response.log)
+
+    def mark_coordinator_read(
+        self, coordinator: str, up_to: int, thread_id: int | None = None
+    ) -> CoordinatorLog:
+        request = pb.MarkCoordinatorReadRequest(
+            coordinator=coordinator, up_to=up_to, thread_id=thread_id
+        )
+        response = self._call(
+            "mark_coordinator_read", request, pb.MarkCoordinatorReadResponse
+        )
+        return from_pb(response.log)
+
+    def talk_to_coordinator(
+        self, coordinator: str, text: str, thread_id: int | None = None
+    ) -> CoordinatorLogEntry:
+        request = pb.TalkToCoordinatorRequest(
+            coordinator=coordinator, text=text, thread_id=thread_id
+        )
+        response = self._call(
+            "talk_to_coordinator", request, pb.TalkToCoordinatorResponse
+        )
+        return from_pb(response.entry)
+
+    def wake_coordinator(self, coordinator: str) -> Coordinator:
+        response = self._call(
+            "wake_coordinator",
+            pb.WakeCoordinatorRequest(coordinator=coordinator),
+            pb.WakeCoordinatorResponse,
+        )
+        return from_pb(response.coordinator)
+
+    def list_coordinator_threads(
+        self, coordinator: str
+    ) -> builtins.list[CoordinatorThread]:
+        response = self._call(
+            "list_coordinator_threads",
+            pb.ListCoordinatorThreadsRequest(coordinator=coordinator),
+            pb.ListCoordinatorThreadsResponse,
+        )
+        return [from_pb(t) for t in response.threads]
+
+    def open_coordinator_thread(
+        self,
+        coordinator: str,
+        title: str,
+        text: str,
+        project_ids: Sequence[int] = (),
+        task_ids: Sequence[int] = (),
+    ) -> CoordinatorThread:
+        request = pb.OpenCoordinatorThreadRequest(
+            coordinator=coordinator,
+            title=title,
+            text=text,
+            project_ids=list(project_ids),
+            task_ids=list(task_ids),
+        )
+        response = self._call(
+            "open_coordinator_thread", request, pb.OpenCoordinatorThreadResponse
+        )
+        return from_pb(response.thread)
+
+    def close_coordinator_thread(
+        self, coordinator: str, thread_id: int
+    ) -> CoordinatorThread:
+        request = pb.CloseCoordinatorThreadRequest(
+            coordinator=coordinator, thread_id=thread_id
+        )
+        response = self._call(
+            "close_coordinator_thread", request, pb.CloseCoordinatorThreadResponse
+        )
+        return from_pb(response.thread)
+
+    def list_coordinator_proposals(
+        self, coordinator: str
+    ) -> builtins.list[CoordinatorProposal]:
+        response = self._call(
+            "list_coordinator_proposals",
+            pb.ListCoordinatorProposalsRequest(coordinator=coordinator),
+            pb.ListCoordinatorProposalsResponse,
+        )
+        return [from_pb(p) for p in response.proposals]
+
+    def list_coordinator_requests(
+        self, workspace_id: str
+    ) -> builtins.list[CoordinatorRequest]:
+        response = self._call(
+            "list_coordinator_requests",
+            pb.ListCoordinatorRequestsRequest(workspace_id=workspace_id),
+            pb.ListCoordinatorRequestsResponse,
+        )
+        return [from_pb(r) for r in response.requests]
+
+    def approve_coordinator_request(
+        self, workspace_id: str, request_id: int
+    ) -> CoordinatorRequest:
+        request = pb.ApproveCoordinatorRequestRequest(
+            workspace_id=workspace_id, request_id=request_id
+        )
+        response = self._call(
+            "approve_coordinator_request",
+            request,
+            pb.ApproveCoordinatorRequestResponse,
+        )
+        return from_pb(response.request)
+
+    def decline_coordinator_request(
+        self, workspace_id: str, request_id: int, reason: str | None = None
+    ) -> CoordinatorRequest:
+        request = pb.DeclineCoordinatorRequestRequest(
+            workspace_id=workspace_id, request_id=request_id, reason=reason
+        )
+        response = self._call(
+            "decline_coordinator_request",
+            request,
+            pb.DeclineCoordinatorRequestResponse,
+        )
+        return from_pb(response.request)
+
+    def get_master(self, workspace_id: str) -> MasterState:
+        response = self._call(
+            "get_master",
+            pb.GetMasterRequest(workspace_id=workspace_id),
+            pb.GetMasterResponse,
+        )
+        return from_pb(response.master)
+
+    def start_master(self, workspace_id: str) -> MasterState:
+        response = self._call(
+            "start_master",
+            pb.StartMasterRequest(workspace_id=workspace_id),
+            pb.StartMasterResponse,
+        )
+        return from_pb(response.master)
+
+    def new_master(self, workspace_id: str) -> MasterState:
+        response = self._call(
+            "new_master",
+            pb.NewMasterRequest(workspace_id=workspace_id),
+            pb.NewMasterResponse,
+        )
+        return from_pb(response.master)
+
+    def stop_master(self, workspace_id: str) -> MasterState:
+        response = self._call(
+            "stop_master",
+            pb.StopMasterRequest(workspace_id=workspace_id),
+            pb.StopMasterResponse,
+        )
+        return from_pb(response.master)
+
+    def list_master_requests(self, workspace_id: str) -> builtins.list[MasterRequest]:
+        response = self._call(
+            "list_master_requests",
+            pb.ListMasterRequestsRequest(workspace_id=workspace_id),
+            pb.ListMasterRequestsResponse,
+        )
+        return [from_pb(r) for r in response.requests]
+
+    def approve_master_request(
+        self, workspace_id: str, request_id: int, comment: str | None = None
+    ) -> MasterRequest:
+        request = pb.ApproveMasterRequestRequest(
+            workspace_id=workspace_id, request_id=request_id, comment=comment
+        )
+        response = self._call(
+            "approve_master_request", request, pb.ApproveMasterRequestResponse
+        )
+        return from_pb(response.request)
+
+    def deny_master_request(
+        self, workspace_id: str, request_id: int, comment: str | None = None
+    ) -> MasterRequest:
+        request = pb.DenyMasterRequestRequest(
+            workspace_id=workspace_id, request_id=request_id, comment=comment
+        )
+        response = self._call(
+            "deny_master_request", request, pb.DenyMasterRequestResponse
+        )
+        return from_pb(response.request)
+
+    def read_master_output(self, workspace_id: str, request_id: int) -> str:
+        request = pb.ReadMasterOutputRequest(
+            workspace_id=workspace_id, request_id=request_id
+        )
+        response = self._call(
+            "read_master_output", request, pb.ReadMasterOutputResponse
+        )
+        return response.output
+
+    def get_coordinator_settings(self, workspace_id: str) -> CoordinatorSettings:
+        response = self._call(
+            "get_coordinator_settings",
+            pb.GetCoordinatorSettingsRequest(workspace_id=workspace_id),
+            pb.GetCoordinatorSettingsResponse,
+        )
+        return from_pb(response.settings)
+
+    def update_coordinator_settings(
+        self, workspace_id: str, settings: CoordinatorSettings
+    ) -> CoordinatorSettings:
+        request = pb.UpdateCoordinatorSettingsRequest(
+            workspace_id=workspace_id,
+            settings=to_pb(settings, pb.CoordinatorSettings),
+        )
+        response = self._call(
+            "update_coordinator_settings",
+            request,
+            pb.UpdateCoordinatorSettingsResponse,
+        )
+        return from_pb(response.settings)
 
 
 def _check_size(name: str, content_type: str, data: bytes) -> None:

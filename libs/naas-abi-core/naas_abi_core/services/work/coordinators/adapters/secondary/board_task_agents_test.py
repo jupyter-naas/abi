@@ -87,12 +87,14 @@ class Requests:
             raise LookupError(session_id)
         return self.open[session_id]
 
-    async def answer(self, session_id: str, answer: str) -> None:
+    async def answer(self, session_id: str, request_id: str, answer: str) -> None:
         if session_id not in self.open:
             raise LookupError(session_id)
+        if request_id != "r1":
+            raise ValueError(f"Request {request_id} is not open any more.")
         if answer not in ("y", "n"):
             raise ValueError("That request takes y or n.")
-        self.answers.append((session_id, answer))
+        self.answers.append((session_id, request_id, answer))
 
 
 class RunButtons:
@@ -308,13 +310,13 @@ async def test_the_acts_reach_the_runs_and_the_agent_sessions():
     world = World()
     task_id = await world.task_44()
 
-    await world.agents.answer("a7", "y")
+    await world.agents.answer("a7", "r1", "y")
     assert await world.agents.tell("a7", "From the web coordinator:\n\nGo on.")
     await world.agents.remind("s7")
     await world.agents.restart(task_id, "build")
     await world.agents.resume("s8")
 
-    assert world.requests.answers == [("a7", "y")]
+    assert world.requests.answers == [("a7", "r1", "y")]
     assert world.runs.prompted == [("a7", "From the web coordinator:\n\nGo on.")]
     # A coordinator's start or resume never lifts a hold: only the owner does.
     assert world.buttons.calls == [
@@ -339,9 +341,11 @@ async def test_refusals_come_back_saying_why():
     with pytest.raises(ActionRefused, match="failed to start"):
         await world.agents.resume("s7")
     with pytest.raises(ActionRefused, match="takes y or n"):
-        await world.agents.answer("a7", "maybe")
+        await world.agents.answer("a7", "r1", "maybe")
+    with pytest.raises(ActionRefused, match="Request r2 is not open"):
+        await world.agents.answer("a7", "r2", "y")
     with pytest.raises(ActionRefused, match="No agent session a9"):
-        await world.agents.answer("a9", "y")
+        await world.agents.answer("a9", "r1", "y")
     with pytest.raises(ActionRefused, match="no agent session a9"):
         await world.agents.tell("a9", "Hello")
     world.runs.set_state("a7", SessionState.CLOSED)
@@ -356,7 +360,7 @@ async def test_without_the_requests_reading_and_answering_are_refused():
     with pytest.raises(ActionRefused, match="requests"):
         await agents.session("a7", 20)
     with pytest.raises(ActionRefused, match="requests"):
-        await agents.answer("a7", "y")
+        await agents.answer("a7", "r1", "y")
 
 
 async def test_a_note_is_signed_and_a_move_counts_and_is_noted():

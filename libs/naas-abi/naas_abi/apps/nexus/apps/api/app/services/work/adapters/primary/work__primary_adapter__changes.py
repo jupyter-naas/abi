@@ -64,6 +64,26 @@ routes do:
   tells only that the project changed. Of the workspace, to each stream (the
   routes check each read).
 
+**The coordinators panel.** A coordinator's and a Master's documents are each one
+person's: the event names that person with the document (``person``), and a stream
+sends it only to that person, when they may read it (``work:GetCoordinator`` on the
+coordinator, or on their Master, as the routes check). The coordinator is the one of
+the document's partition: the project's, the workspace's, or the organisation's.
+These are ``COORDINATOR_COLLECTIONS``, ``COORDINATOR_REQUESTS``, ``MASTER_SESSIONS``
+and ``MASTER_REQUESTS``. A request (a coordinator's, a Master's) of another person goes
+also to a request approver: a caller who holds ``work:ApproveRequest`` on its project
+(a project coordinator's request), else on the projects of the workspace (a
+workspace coordinator's) or of the organisation (an organisation coordinator's, a
+Master's). The routes then list only the requests that name the caller. The
+``person`` field is never sent.
+
+An organisation's partition (its coordinators', its Masters' documents) has no
+workspace: its event names the organisation, and the hub gives it to the streams of
+each workspace of that organisation (``ChangeHub.open``'s ``organisation``). A stream
+sends it with its own workspace, ``project`` null, and ``"organisation"``. Its
+``"all": true`` (too many documents to name) goes to each such stream: it names no
+document, and the routes check each read.
+
 One change makes one ``iam.filter`` for each action, as the caller (with the
 caller's context vars), on a pool of ``CHECK_THREADS`` threads that all streams
 share. Each decision is kept for
@@ -94,15 +114,23 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from typing import Any
 
-from naas_abi_core.engine.call_context import CallContext, use_call_context
+from naas_abi_core.engine.call_context import CallContext, call_subject, use_call_context
 from naas_abi_core.services.document.DocumentPort import (
     OutboxEvent,
     outbox_topic,
     validate_portable_id,
 )
 from naas_abi_core.services.iam.guard import NEW_ID
-from naas_abi_core.services.iam.names import container_name, resource_name
+from naas_abi_core.services.iam.names import (
+    ancestors,
+    container_name,
+    parse_container,
+    resource_name,
+)
+from naas_abi_core.services.work.coordinators.domain.models import valid_person
 from naas_abi_core.services.work.iam_catalog import (
+    COORDINATOR,
+    MASTER,
     PROJECT,
     SCHEDULE,
     SERVICE,
@@ -169,6 +197,30 @@ SCHEDULES = "schedules"
 WORKFLOWS = "workflows"  # id ``<workspace>:<number>``
 WORKSPACE_WORKFLOWS = "workspace_workflows"  # id ``<workspace>``: its default workflow
 
+# A person's coordinators: each document is one person's (the event names them), of the
+# coordinator of its partition. The coordinators panel reads them.
+COORDINATOR_COLLECTIONS = frozenset(
+    {
+        "coordinator_configs",
+        "coordinator_sessions",
+        "coordinator_log",
+        "coordinator_log_reads",
+        "coordinator_threads",
+        "coordinator_proposals",
+    }
+)
+COORDINATOR_REQUESTS = "coordinator_requests"
+# A person's Master (id ``person:<org>:<person>``), or a coordinator's (keyed as it is).
+MASTER_SESSIONS = "master_sessions"
+MASTER_REQUESTS = "master_requests"  # a Master's write requests (organisation partition)
+PERSONAL_COLLECTIONS = COORDINATOR_COLLECTIONS | {
+    COORDINATOR_REQUESTS,
+    MASTER_SESSIONS,
+    MASTER_REQUESTS,
+}
+# The step of an organisation in an IAM container (``nexus:organization/<id>``).
+ORGANISATION_STEP = ("nexus", "organization")
+
 _COLLECTION = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 _NUMBER = re.compile(r"[1-9][0-9]{0,18}")
 _MAX_ID_LENGTH = 200
@@ -180,10 +232,13 @@ _MAX_VERSION = 2**63 - 1
 
 @dataclass(frozen=True)
 class ChangedDocument:
+    """``person``: whose document it is (a coordinator's, a Master's), never sent."""
+
     collection: str
     id: str
     version: int | None = None
     deleted: bool = False
+    person: str | None = None
 
     def data(self) -> dict[str, Any]:
         found: dict[str, Any] = {"collection": self.collection, "id": self.id}
@@ -196,12 +251,15 @@ class ChangedDocument:
 
 @dataclass(frozen=True)
 class BoardChange:
-    """One ``work.changed`` event, with only the fields a stream sends."""
+    """One ``work.changed`` event, with only the fields a stream sends. A change of an
+    organisation's partition has ``organisation``, and as ``workspace`` the one of the
+    stream it goes to (``for_workspace``)."""
 
     workspace: str
     project: int | None
     documents: tuple[ChangedDocument, ...] = ()
     all: bool = False
+    organisation: str | None = None
 
     def data(self) -> dict[str, Any]:
         found: dict[str, Any] = {
@@ -211,6 +269,8 @@ class BoardChange:
         }
         if self.all:
             found["all"] = True
+        if self.organisation is not None:
+            found["organisation"] = self.organisation
         return found
 
 
@@ -235,13 +295,22 @@ def _portable(value: Any) -> str | None:
 
 
 def _document(value: Any) -> ChangedDocument | None:
-    if not isinstance(value, dict) or not set(value) <= {"collection", "id", "version", "deleted"}:
+    if not isinstance(value, dict) or not set(value) <= {
+        "collection",
+        "id",
+        "version",
+        "deleted",
+        "person",
+    }:
         return None
     collection, id_ = value.get("collection"), _portable(value.get("id"))
     if not isinstance(collection, str) or not _COLLECTION.match(collection) or id_ is None:
         return None
     deleted = value.get("deleted", False)
     version = value.get("version")
+    person = value.get("person")
+    if person is not None and not valid_person(person):
+        return None
     if deleted is not False and deleted is not True:
         return None
     if version is not None and (
@@ -251,13 +320,15 @@ def _document(value: Any) -> ChangedDocument | None:
         or deleted
     ):
         return None
-    return ChangedDocument(collection, id_, version, deleted)
+    return ChangedDocument(collection, id_, version, deleted, person)
 
 
 def read_change(payload: bytes) -> BoardChange | None:
     """A bus message as a board change, or None when it is not a ``work.changed``
-    event of the expected form. The partition decides the project and the workspace
-    of a workspace's documents: the payload must say the same."""
+    event of the expected form. The partition decides the project, the workspace of a
+    workspace's documents and the organisation of an organisation's: the payload must
+    say the same. An organisation's change names no workspace (``workspace`` is ``""``
+    until a stream takes it), and only documents of a person."""
     try:
         event = OutboxEvent.from_envelope(payload)
     except Exception:  # noqa: BLE001 - not an outbox envelope
@@ -271,11 +342,15 @@ def read_change(payload: bytes) -> BoardChange | None:
     ):
         return None
     body = event.payload
-    if not set(body) <= {"workspace", "project", "documents", "all"}:
+    if not set(body) <= {"workspace", "project", "documents", "all", "organisation"}:
+        return None
+    kind, _, key = event.partition.partition(":")
+    if kind == "organisation":
+        return _organisation_change(body, key)
+    if "organisation" in body:
         return None
     workspace = _portable(body.get("workspace"))
     project = body.get("project")
-    kind, _, key = event.partition.partition(":")
     if workspace is None:
         return None
     if kind == "project":
@@ -292,7 +367,13 @@ def read_change(payload: bytes) -> BoardChange | None:
     else:
         return None
     every = body.get("all", False)
-    listed = body.get("documents")
+    documents = _documents(body.get("documents"), every)
+    if documents is None:
+        return None
+    return BoardChange(workspace, project, documents, every is True)
+
+
+def _documents(listed: Any, every: Any) -> tuple[ChangedDocument, ...] | None:
     if every is not False and every is not True:
         return None
     if not isinstance(listed, list) or len(listed) > MAX_DOCUMENTS or (every and listed):
@@ -301,7 +382,24 @@ def read_change(payload: bytes) -> BoardChange | None:
     documents = tuple(d for d in read if d is not None)
     if len(documents) != len(read) or not (documents or every):
         return None
-    return BoardChange(workspace, project, documents, every)
+    return documents
+
+
+def _organisation_change(body: dict[str, Any], key: str) -> BoardChange | None:
+    """An organisation's change: its documents are each one person's."""
+    organisation = _portable(body.get("organisation"))
+    if (
+        organisation is None
+        or organisation != key
+        or body.get("workspace") is not None
+        or body.get("project") is not None
+    ):
+        return None
+    every = body.get("all", False)
+    documents = _documents(body.get("documents"), every)
+    if documents is None or any(d.person is None for d in documents):
+        return None
+    return BoardChange("", None, documents, every is True, organisation)
 
 
 # -- the hub -----------------------------------------------------------------------
@@ -329,10 +427,19 @@ class StreamsFull(Exception):
 
 
 class ChangeListener:
-    """The changes of one workspace for one stream, on the stream's event loop."""
+    """The changes of one workspace (and of its organisation's partition) for one
+    stream, on the stream's event loop."""
 
-    def __init__(self, hub: ChangeHub, workspace: str, user: str, size: int) -> None:
+    def __init__(
+        self,
+        hub: ChangeHub,
+        workspace: str,
+        user: str,
+        size: int,
+        organisation: str | None = None,
+    ) -> None:
         self.hub, self.workspace, self.user, self._size = hub, workspace, user, size
+        self.organisation = organisation
         self._loop = asyncio.get_running_loop()
         self._queue: asyncio.Queue[Any] = asyncio.Queue()
         self.closed = False
@@ -410,6 +517,7 @@ class ChangeHub:
         self.confirm_seconds = confirm_seconds
         self._lock = threading.Lock()
         self._listeners: dict[str, set[ChangeListener]] = {}
+        self._organisations: dict[str, set[ChangeListener]] = {}
         self._users: dict[str, int] = {}
         self._count = 0
         self._bus: Any = None
@@ -536,9 +644,12 @@ class ChangeHub:
         for listener in listeners:
             listener.offer(CLOSED)
 
-    def open(self, workspace: str, user: str = "") -> ChangeListener | None:
-        """A listener of ``workspace`` on the running loop; None when the hub is not
-        live. ``StreamsFull`` when the process, or ``user``, has its streams open."""
+    def open(
+        self, workspace: str, user: str = "", organisation: str | None = None
+    ) -> ChangeListener | None:
+        """A listener of ``workspace`` on the running loop, and of the partition of its
+        ``organisation`` when given; None when the hub is not live. ``StreamsFull`` when
+        the process, or ``user``, has its streams open."""
         with self._lock:
             if not self.live:
                 return None
@@ -546,8 +657,10 @@ class ChangeHub:
                 raise StreamsFull(user=False)
             if self._users.get(user, 0) >= self.max_user_streams:
                 raise StreamsFull(user=True)
-            listener = ChangeListener(self, workspace, user, self.queue_size)
+            listener = ChangeListener(self, workspace, user, self.queue_size, organisation)
             self._listeners.setdefault(workspace, set()).add(listener)
+            if organisation is not None:
+                self._organisations.setdefault(organisation, set()).add(listener)
             self._users[user] = self._users.get(user, 0) + 1
             self._count += 1
             return listener
@@ -560,6 +673,11 @@ class ChangeHub:
             group.discard(listener)
             if not group:
                 del self._listeners[listener.workspace]
+            if listener.organisation is not None:
+                members = self._organisations.get(listener.organisation, set())
+                members.discard(listener)
+                if not members:
+                    self._organisations.pop(listener.organisation, None)
             left = self._users.get(listener.user, 1) - 1
             if left > 0:
                 self._users[listener.user] = left
@@ -568,9 +686,13 @@ class ChangeHub:
             self._count -= 1
 
     def deliver(self, change: BoardChange) -> int:
-        """Give ``change`` to the streams of its workspace; how many."""
+        """Give ``change`` to the streams of its workspace, or of its organisation;
+        how many."""
         with self._lock:
-            listeners = list(self._listeners.get(change.workspace, ()))
+            if change.organisation is not None:
+                listeners = list(self._organisations.get(change.organisation, ()))
+            else:
+                listeners = list(self._listeners.get(change.workspace, ()))
         for listener in listeners:
             listener.offer(change)
         return len(listeners)
@@ -701,17 +823,45 @@ class Check:
     ``ListWorkflows`` on a workflow's name (``<workspace>/work:workflow/<workflow>``),
     or with no ``workflow`` on ``<workspace>/work:workflow/-``: may the caller list
     some workflow of the workspace. ``ListSchedules`` on a schedule's name
-    (``<project>/work:schedule/<schedule>``)."""
+    (``<project>/work:schedule/<schedule>``).
+
+    ``GetCoordinator`` on ``person``'s coordinator of ``place`` (``project``: of
+    ``project``; ``workspace``: the stream's; ``organisation``: the stream's
+    organisation's), or on their Master (``place`` ``master``). ``ApproveRequest`` on
+    ``project``'s container, or with no ``project`` on the projects of ``place``
+    (``workspace`` or ``organisation``): may the caller approve a request there."""
 
     action: str
     project: int | None = None
     task: int | None = None
     workflow: int | None = None
     schedule: int | None = None
+    person: str | None = None
+    place: str | None = None
 
 
 def _number(value: str) -> int | None:
     return int(value) if _NUMBER.fullmatch(value) else None
+
+
+def organisation_of(workspace: str, container: str) -> tuple[str, str]:
+    """A workspace's organisation and its IAM container, as the work service names
+    them: the organisation its container sits in; the workspace itself for one in no
+    organisation."""
+    for found in ancestors(container):
+        steps = parse_container(found)
+        if steps and (steps[-1].service, steps[-1].type) == ORGANISATION_STEP:
+            return steps[-1].value, found
+    return workspace, container_name(*ORGANISATION_STEP, workspace)
+
+
+def master_place(document_id: str) -> str | None:
+    """Whose Master a ``master_sessions`` document is: ``master`` for a person's own
+    (``person:<org>:<person>``), else the kind of the coordinator it is of."""
+    kind = document_id.partition(":")[0]
+    if kind == "person":
+        return "master"
+    return kind if kind in ("project", "workspace", "organisation") else None
 
 
 def task_of(document: ChangedDocument) -> int | None:
@@ -753,11 +903,23 @@ class StreamRights:
         workspace_container: str,
         feature: Callable[[], Awaitable[bool]],
         *,
+        workspace: str | None = None,
+        person: str | None = None,
         check_seconds: float = CHECK_SECONDS,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._context = context
         self._workspace = workspace_container
+        # The workspace's id and its organisation's (``organisation_of``): the names of
+        # the coordinators and Masters. Without the id, the last step of the container.
+        steps = parse_container(workspace_container)
+        self._workspace_id = workspace or (steps[-1].value if steps else "")
+        self.organisation, self._organisation = organisation_of(
+            self._workspace_id, workspace_container
+        )
+        # The caller as the work service names a coordinator's person: the route's
+        # ``call_subject()`` (an IAM principal id), else the context's subject.
+        self.me = person or call_subject(context)
         self._feature = feature
         self._check_seconds = check_seconds
         self._clock = clock
@@ -779,6 +941,8 @@ class StreamRights:
         return found if found.startswith(self._workspace + "/") else None
 
     def _name(self, check: Check, projects: dict[int, str | None]) -> str | None:
+        if check.action in ("GetCoordinator", "ApproveRequest"):
+            return self._personal_name(check, projects)
         if check.project is None:
             item = NEW_ID if check.workflow is None else str(check.workflow)
             return resource_name(SERVICE, WORKFLOW, item, container=self._workspace)
@@ -789,6 +953,33 @@ class StreamRights:
             return resource_name(SERVICE, SCHEDULE, str(check.schedule), container=project)
         item = NEW_ID if check.task is None else str(check.task)
         return resource_name(SERVICE, TASK, item, container=project)
+
+    def _personal_name(self, check: Check, projects: dict[int, str | None]) -> str | None:
+        """The name of a coordinator, of a Master, or where a request approver holds
+        ``ApproveRequest``: as the work service names them."""
+        project = projects.get(check.project) if check.project is not None else None
+        if check.project is not None and project is None:
+            return None
+        if check.action == "ApproveRequest":
+            if project is not None:
+                return project
+            container = self._workspace if check.place == "workspace" else self._organisation
+            return resource_name(SERVICE, PROJECT, NEW_ID, container=container)
+        person = check.person or ""
+        if check.place == "master":
+            return resource_name(SERVICE, MASTER, person, container=self._organisation)
+        # The coordinator's name: ``[person, "<kind>:<id>"]``, in its place's container.
+        if check.place == "project" and project is not None:
+            place, container = f"project:{check.project}", project
+        elif check.place == "workspace":
+            place, container = f"workspace:{self._workspace_id}", self._workspace
+        elif check.place == "organisation":
+            place, container = f"organisation:{self.organisation}", self._organisation
+        else:
+            return None
+        return resource_name(
+            SERVICE, COORDINATOR, [person, place], kind="path", container=container
+        )
 
     def _decide(self, checks: Iterable[Check]) -> dict[Check, bool]:
         """One ``iam.filter`` for each action, as the caller."""
@@ -850,6 +1041,11 @@ class StreamRights:
         """Each document the board reads, with the check that lets it go; ``None``
         as the document for a change of ``all``, ``None`` as the check for one that
         needs none."""
+        if change.organisation is not None:
+            # An organisation's documents, each one person's: an ``all`` names none.
+            if change.all:
+                return [(None, None)]
+            return [self._personal(d, None, "organisation") for d in change.documents]
         if change.project is not None:
             if change.all:
                 # Every document of the project may have changed: it tells only that
@@ -858,6 +1054,9 @@ class StreamRights:
                 return [(None, Check("ListProjects", change.project))]
             project_planned: list[tuple[ChangedDocument | None, Check | None]] = []
             for document in change.documents:
+                if document.collection in PERSONAL_COLLECTIONS:
+                    project_planned.append(self._personal(document, change.project, "project"))
+                    continue
                 if (task := task_of(document)) is not None:
                     check = Check("ListTasks", change.project, task=task)
                 elif (schedule := schedule_of(document, change.project)) is not None:
@@ -873,7 +1072,9 @@ class StreamRights:
         planned: list[tuple[ChangedDocument | None, Check | None]] = []
         prefix = change.workspace + ":"
         for document in change.documents:
-            if document.collection == PROJECTS:
+            if document.collection in PERSONAL_COLLECTIONS:
+                planned.append(self._personal(document, None, "workspace"))
+            elif document.collection == PROJECTS:
                 project = _number(document.id)
                 if project is not None:
                     planned.append((document, Check("ListProjects", project)))
@@ -885,12 +1086,41 @@ class StreamRights:
                 planned.append((document, Check("ListWorkflows")))
         return planned
 
+    def _personal(
+        self, document: ChangedDocument, project: int | None, place: str
+    ) -> tuple[ChangedDocument | None, Check | None]:
+        """A coordinator's or a Master's document, with the check that lets it go: to its
+        person, who may read its coordinator (or their Master); a request of another
+        person, to whoever may approve a request where it is. Else nothing (no document
+        and no check). ``place``: the kind of the change's partition."""
+        never: tuple[ChangedDocument | None, Check | None] = (None, None)
+        if document.person is None:
+            return never
+        if document.collection == MASTER_SESSIONS:
+            # A person's Master lives in their organisation's partition, a coordinator's
+            # in its coordinator's.
+            of = master_place(document.id)
+            if of != place and not (of == "master" and place == "organisation"):
+                return never
+            place = of
+        elif document.collection == MASTER_REQUESTS:
+            place = "master"
+        if document.person == self.me:
+            return document, Check("GetCoordinator", project, person=document.person, place=place)
+        if document.collection in (COORDINATOR_REQUESTS, MASTER_REQUESTS):
+            approver = "workspace" if place == "workspace" else "organisation"
+            return document, Check("ApproveRequest", project, place=approver)
+        return never
+
     async def visible(self, change: BoardChange) -> BoardChange | None:
         """What of ``change`` the caller may hear, or None. ``CheckFailed`` when IAM
         could not decide."""
         planned = self._plan(change)
         decided = await self.decisions(check for _, check in planned if check is not None)
         sent = [d for d, check in planned if check is None or decided[check]]
+        if change.organisation is not None:
+            # Sent as a change of the stream's own workspace.
+            change = replace(change, workspace=self._workspace_id)
         if change.all:
             return change if sent else None
         documents = tuple(d for d in sent if d is not None)
@@ -978,6 +1208,11 @@ class ChangeStream:
 __all__ = [
     "HUB",
     "SSE_HEADERS",
+    "COORDINATOR_COLLECTIONS",
+    "COORDINATOR_REQUESTS",
+    "MASTER_REQUESTS",
+    "MASTER_SESSIONS",
+    "PERSONAL_COLLECTIONS",
     "SCHEDULES",
     "TASK_COLLECTIONS",
     "TOPIC",
@@ -990,6 +1225,8 @@ __all__ = [
     "CheckFailed",
     "StreamRights",
     "StreamsFull",
+    "master_place",
+    "organisation_of",
     "read_change",
     "reset_message",
     "sse_message",

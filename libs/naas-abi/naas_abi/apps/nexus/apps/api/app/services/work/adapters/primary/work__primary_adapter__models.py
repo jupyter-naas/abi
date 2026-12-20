@@ -13,10 +13,11 @@ are not in it; the service still decides each write.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Literal
+from typing import Any, ClassVar, Literal
 
+from naas_abi_core.services.work.api_routes import unknown_fields
 from naas_abi_core.services.work.schedules.domain.models import MAX_CRON, MAX_TITLE, MAX_ZONE
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 # The largest id the document stores keep (a signed 64-bit integer).
 MAX_ID = 2**63 - 1
@@ -26,6 +27,23 @@ LONG = 1_000_000
 
 class _Request(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+
+class _Changes(_Request):
+    """A PATCH body: a field the route does not change is refused (422), naming the
+    route that changes it (a task's ``stage``: its move), never taken as nothing to
+    change."""
+
+    ROUTE: ClassVar[str] = ""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _known_fields(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            refused = unknown_fields(cls.ROUTE, data, cls.model_fields)
+            if refused is not None:
+                raise ValueError(refused)
+        return data
 
 
 class _Response(BaseModel):
@@ -51,7 +69,7 @@ class NewProjectRequest(_Request):
     )
 
 
-class ProjectChangesRequest(_Request):
+class ProjectChangesRequest(_Changes):
     """The fields to change; a field left out (or null) is kept. ``workflow_id`` puts
     the project's new tasks on that workflow of its workspace. ``repository``: the
     ``source_control`` id of the repository its tasks land in, which the caller must
@@ -68,6 +86,8 @@ class ProjectChangesRequest(_Request):
     issues: bool | None = None
     default_branch: str | None = Field(default=None, min_length=1, max_length=SHORT)
     repository: str | None = Field(default=None, max_length=SHORT)
+
+    ROUTE: ClassVar[str] = "/api/work/projects/{project_id}"
 
 
 class ProjectResponse(_Response):
@@ -116,7 +136,7 @@ class NewTaskRequest(_Request):
     idempotency_key: str | None = Field(default=None, min_length=1, max_length=SHORT)
 
 
-class TaskChangesRequest(_Request):
+class TaskChangesRequest(_Changes):
     """The fields to change; a field left out (or null) is kept. ``versions``: the
     edit count (``edits`` of the task) each changed text field was read at; a field
     edited since is refused (409)."""
@@ -126,6 +146,8 @@ class TaskChangesRequest(_Request):
     links: list[str] | None = Field(default=None, max_length=100)
     summary: str | None = Field(default=None, max_length=LONG)
     versions: dict[str, int] | None = None
+
+    ROUTE: ClassVar[str] = "/api/work/tasks/{task_id}"
 
 
 class MoveRequest(_Request):
@@ -612,7 +634,7 @@ class NewScheduleRequest(_Request):
     paused: bool = False
 
 
-class ScheduleChangesRequest(_Request):
+class ScheduleChangesRequest(_Changes):
     """The fields to change; a field left out (or null) is kept. ``clear`` names the
     fields to empty. ``project_id`` moves the schedule to another project of its
     workspace, where the caller needs ``CreateSchedule`` too. ``version``: the version
@@ -634,6 +656,8 @@ class ScheduleChangesRequest(_Request):
     choice: ScheduleChoiceModel | None = None
     clear: list[ClearableField] = Field(default_factory=list, max_length=5)
     version: int | None = Field(default=None, ge=0, le=MAX_ID)
+
+    ROUTE: ClassVar[str] = "/api/work/schedules/{schedule_id}"
 
 
 class HandOverRequest(_Request):

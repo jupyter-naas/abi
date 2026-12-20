@@ -25,7 +25,11 @@ from naas_abi_core.services.event.adapters.secondary.EventSecondaryAdapterNATSCl
 from naas_abi_core.services.event.adapters.secondary.EventSQLiteAdapter import (
     EventSQLiteAdapter,
 )
-from naas_abi_core.services.event.EventPort import EventNotFoundError, InvalidEventError
+from naas_abi_core.services.event.EventPort import (
+    EventNotFoundError,
+    EventQueryTimeoutError,
+    InvalidEventError,
+)
 from naas_abi_core.services.event.tests.event__secondary_adapter__generic_test import (
     EventSecondaryAdapterContract,
 )
@@ -79,6 +83,13 @@ def test_raise_for_error_maps_event_not_found():
 def test_raise_for_error_maps_invalid_event():
     with pytest.raises(InvalidEventError):
         _raise_for_error(common_pb2.CallError(code="INVALID_EVENT", message="x"))
+
+
+def test_raise_for_error_maps_query_timeout():
+    with pytest.raises(EventQueryTimeoutError, match="narrow"):
+        _raise_for_error(
+            common_pb2.CallError(code="QUERY_TIMEOUT", message="narrow it")
+        )
 
 
 def test_raise_for_error_maps_unknown_code_to_runtime_error():

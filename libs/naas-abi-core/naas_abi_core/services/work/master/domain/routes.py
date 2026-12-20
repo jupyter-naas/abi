@@ -1,4 +1,4 @@
-"""Which routes of the work API `master.api` may call: any the web app uses, except the Master's own (its approvals),
+"""Which routes of the work API `master_api` may call: any the web app uses, except the Master's own (its approvals),
 the login, the owner's Approve and Decline of what coordinators ask for, so the Master can never approve its own
 requests, nor settle a coordinator's, and the users' (logging in, accounts, the users page), so no session, passkey or
 link ever passes through it."""
@@ -25,7 +25,7 @@ def check_route(method: str, path: str) -> tuple[str, str]:
     """The method in capitals and the path, as the API will route them. Raises InvalidRequest."""
     method = method.upper()
     if method not in METHODS:
-        raise InvalidRequest(f"`master.api` takes {', '.join(METHODS)}, not {method}.")
+        raise InvalidRequest(f"`master_api` takes {', '.join(METHODS)}, not {method}.")
     route, _, _ = path.partition("?")
     decoded = unquote(route)
     if "#" in path or "#" in decoded:
@@ -53,6 +53,13 @@ def check_route(method: str, path: str) -> tuple[str, str]:
             f"{route} is a live stream, which never ends: read the snapshot it streams instead."
         )
     return method, path
+
+
+def route_of(path: str) -> str:
+    """The route a path reaches, as the rules on its tasks read it: without its query, decoded, normalised, in small
+    letters and with no `/` at its end. `/api/work/%74asks/0044/` reaches `/api/work/tasks/0044`."""
+    route, _, _ = path.partition("?")
+    return posixpath.normpath(unquote(route)).lower().rstrip("/")
 
 
 def _never(lowered: str) -> bool:

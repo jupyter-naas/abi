@@ -128,6 +128,7 @@ agent_session/
     ├── AgentSessionService_test.py
     ├── agent_session_restart_test.py
     ├── agent_session_authorization_test.py   # in process and over NATS
+    ├── agent_session_agent_accounts_test.py  # a work agent's account, for its person
     ├── agent_session_sdk_test.py             # a module through the SDK, over NATS
     ├── agent_session__machine_store__generic_test.py   # MachineStore contract
     ├── agent_session_machines_test.py        # codes, enrolment, visibility, removal, heartbeats
@@ -160,7 +161,9 @@ machine it runs on (`machine_id`, none on ABI) with its mode (`direct`, the
 mode it got, not the one asked), its sandbox (`environment_id`, an
 environment of `coding_environment`, set at its first start and kept as a
 record after the sandbox goes), and the `repository` and `branch` cloned into
-that sandbox, and its `credential`: what its agent runs on, `organisation`
+that sandbox, `started_by` (the service account that started it on behalf of
+its owner, by id: a work agent's account; none when its owner started it, or
+a first-party service for them), and its `credential`: what its agent runs on, `organisation`
 or the id of one of its owner's logins, never a value (none until its agent
 first starts, and on a machine; see
 [The credential of a session](#the-credential-of-a-session)). A document of
@@ -498,6 +501,12 @@ when the owner lost the right (no sandbox, a `start_failed` error).
   it stays. The template is not checked: a sandbox made before a change of
   it goes too. A session that cannot be read keeps its sandbox. A refused
   list is a warning: the next lease tries again.
+- **A sandbox whose owner left still goes** (`_delete_ended`): the close and
+  the sweep delete a session's sandbox for its owner first. One its owner may
+  no longer delete (a person with no role left: their sandbox is not found to
+  them) goes as the engine's own, as the service made it for a session that
+  has ended. Its grants go with it. Without this, a person who left would
+  keep a running sandbox.
 
 **The agent process** (`AgentTransportOpenShellAdapter`):
 `coding_environment.open_process` with argv `[command, *args]`, the launch
@@ -1539,7 +1548,19 @@ secret value:
 
 **Tools.** An agent whose profile has `tools` gets ABI's MCP server and a
 session key (see [ABI's tools](#abis-tools-mcp-and-the-session-key)); the
-server gives that agent only those tools. `runs: local`
+server gives that agent only those tools. `tools` names tools
+(`list_agents`, `ask_agent`, `ask`) and **tool groups** (`coordinator`,
+`master`: the work service's tools, see [Work tools](#work-tools)). A
+profile with a group has neither `list_agents` nor `ask_agent`
+(`INVALID_PROFILE`): its agent calls ABI's tools with no permission request,
+so never another agent unasked. A program's `tools_meta` (a JSON object,
+4096 bytes at most, no value that looks like a secret, and at its top level
+no key of `RESERVED_META_KEYS`: the parameters of the ACP client's
+`new_session` and `load_session`, such as `cwd` or `mcp_servers`, and
+`systemPrompt`) goes into `_meta` of `session/new` and `session/load` for a
+profile whose `tools` name a group (`Profile.meta`, merged with
+`_meta.systemPrompt`): how the program allows ABI's tools without a
+permission request. `runs: local`
 (the agent as a process on the engine host) is refused unless
 `single_user_development: true` (`INVALID_PROFILE`, and a built-in profile at
 load); `sandbox` is the only other value.
@@ -1617,7 +1638,14 @@ tools, reach the agent through `CredentialDelivery`: `launch(session,
 profile)` gives the environment values for the slots (`LaunchSpec.secret_env`,
 never in a `repr`, never written), `mcp_headers(session, key)` the headers of
 ABI's MCP server, `rotate(session, key)` a renewed key, `revoke(session)` when
-the agent stops.
+the agent stops. `usable(session, profile)`: the slots' keys the session's
+owner may `Use` now (`Secret.usable`, no value read), as the delivery checks
+it; None when the adapter cannot tell. Each launch asks it first, then records
+on the session the usable keys it may give (`Session.keys_given`, added to
+earlier launches', but the slot a person's login replaces), then delivers. So a
+key the delivery refuses before it sends anything is never in the record, and a
+restart between the record and the delivery keeps a key that may have been
+sent. The work service's secret scan of the session's work reads that record.
 The local adapter reads the secret service by name, for single-user
 development only. **A shared deployment's adapter resolves each secret name
 in the session's workspace, for the session's owner**: a workspace admin
@@ -1678,8 +1706,12 @@ of the session's owner, audience `abi:delegated:agent-session`:
   workspace is the workspace that holds its container: a session that the
   work service starts in a project (`.../nexus:workspace/W/work:project/P`)
   reaches the same things as a session started in `W`. A session in no
-  workspace keeps its own container and gets no feature statement. A scope
-  only narrows: the owner's own rights still decide.
+  workspace keeps its own container and gets no feature statement. With a
+  work tool group (`coordinator`, `master`), also `work:GetCoordinator` and
+  `work:TalkToCoordinator` (`WORK_ACTIONS`) on the owner's own coordinators
+  (`work:coordinator/<owner>/*`, anywhere), and with `master` on the owner's
+  Master (`work:master/<owner>`): the work service checks them before each
+  tool. A scope only narrows: the owner's own rights still decide.
 - **Its life.** Minted at each start of the agent (`session/new`, and
   `session/load` at a resume), for `mcp_key_seconds` (8 h; IAM allows one
   day at most). The idle check renews a key past half its life: a delivery
@@ -1722,6 +1754,62 @@ of the session's owner, audience `abi:delegated:agent-session`:
 | `list_agents` | The ABI agents the owner may use in the session's workspace |
 | `ask_agent(agent, message, conversation?)` | A turn of an ABI agent as the owner, in the session's workspace, through the OpenAI gateway's in-process path (the workspace's model offer applies); `conversation` continues an earlier one |
 | `ask(question, choices?)` | `AgentSessionService.ask`: a `question` event (form schema with one field, `answer`; `choices` makes it an enum) and its wait; the route follows the session's events until its `question_answer`, with MCP progress notifications as a keepalive. A cancel, the turn's end or a stop of the session ends the call (`action: cancel`) |
+
+### Work tools
+
+The tool groups `coordinator` and `master` give an agent the work service's
+operations of a coordinator (a thread's agent too) and of a Master, as MCP
+tools (`naas_abi_core/services/work/runs/domain/agent_tools.py`: one table,
+the names and texts of `runs/domain/operations.py`). A tool's name is its
+operation's with `_` for `.` and `-` (`coordinator.master-ask` is
+`coordinator_master_ask`): letters, digits, `_` and `-`, 64 characters at
+most. Each tool has a JSON schema of its arguments, checked again by the
+work service (`additionalProperties: false`).
+
+- **The gate.** The work service gives a session a group's tools only while
+  it is a live coordinator, thread or Master of the caller's (the key's
+  owner: `WorkService.agent_tools`). The route lists the group's tools for
+  that session only; any other session (a run's agent, an ended one, another
+  person's) gets none, and a call answers that the session is not one. A
+  Master never gets a coordinator's tools, nor the reverse.
+- **IAM, with the caller's context.** Once the host has found the agent, the
+  work service checks the caller's own right on it: `work:GetCoordinator`
+  for the list, `work:TalkToCoordinator` for a call, on the coordinator (a
+  thread's too, and a project's, workspace's or organisation's Master's
+  coordinator) or on the person's own Master (in the organisation: its
+  person needs a role there). A narrowed caller without them (a personal key,
+  a module's delegation) gets no tool and each call is refused; the session
+  key holds them (above). A caller whose actor is a work agent's own account
+  (`coordinator/...`, `thread/...`, `master/...`) is refused: only its agent
+  session's key calls the tools.
+- **Who acts.** The route resolves the session from its key (the key rules
+  above: the current key, a live session, its owner). The work service runs
+  each call (`WorkService.agent_operation`) in its work host, as the agent's
+  account on behalf of its person, as a coordinator's or Master's own
+  operations do. A refusal of the work rules is a tool error with its
+  reason; a write is logged (`agent_tool_called`).
+- **On a client engine** the call goes over NATS (`agent_tools`,
+  `agent_operation`: IAM action `TalkToCoordinator`). A Master's write waits
+  for its person's answer, so `agent_operation` waits 125 s
+  (`AGENT_OPERATION_SECONDS` in the SDK's `services/work.py`, for the
+  engine's client and the SDK). A tool may write: the call is sent again only
+  while no engine answers, never after an engine's own "unavailable".
+- **Every refusal has its reason.** The route gives any work or IAM refusal
+  (`WorkBusy` too) as the tool's error with its message, never as a masked
+  error.
+- **No permission request for ABI's tools.** In Claude Code's `default`
+  mode each MCP tool call asks for permission. The built-in `CLAUDE_CODE`
+  program sets `tools_meta: {"claudeCode": {"options": {"allowedTools":
+  ["mcp__abi"]}}}`: `claude-agent-acp` passes it to the SDK's options, which
+  allow every tool of the server `abi` and still ask for every other tool.
+  Another program allows them with its own `_meta` (in `tools_meta`) or its
+  configuration; the profiles of the work's agents name a program that does.
+- **Which profile.** `services.work.coordinator_profile` and
+  `master_profile` name the profile of every coordinator's and Master's
+  session (else the agent provider's). When the engine configuration holds
+  both services and names a built-in profile, that profile names the group
+  `coordinator` or `master` (else the configuration is refused at load).
+- `secret.*` stays outside MCP: a secret's value never reaches the agent.
 
 ## Agents and their permissions
 
@@ -1774,17 +1862,41 @@ IAM; the guard is described in [`services/iam/AGENTS.md`](../iam/AGENTS.md).
   the container of the start call; a role reaches it only through its owner.
   `service/-` is the platform singleton.
 - The owner is the call's (`call_subject`), never a request field.
+- **A work agent's account acts for its person** (IAM's `AGENTS.md`,
+  "Principals": a coordinator's, a thread's agent's or a Master's account,
+  with the work service's delegation for its person). A start, a prompt, a
+  resume, an answer, a cancel and a close it makes are its person's own: the
+  call's user is the person, so the session's owner is the person and "only
+  the owner acts" holds. IAM decides each on both sides: the account's
+  managed policy (its person's sessions in its reach: its own and its
+  person's run sessions there; never `ApproveAccess`) and the person's own
+  rights. The service records the acting account: on the session it starts
+  (`started_by`) and in every audit event of its acts (`actor`, the account's
+  id; none when the person acts, or `api`/`engine` for them).
+  `OfferCheck.caller_may_use` is asked for the person (the account's side is
+  its policy on the session). The sandbox calls act for the owner, as for any
+  session; the MCP session key stays a personal key of the owner, narrowed;
+  the agent's own permission requests and questions go to the owner as for
+  any session. The activity log's entries of such a call are the person's,
+  with the account as `acting_account`. Such an account **never owns a
+  session**: alone (no user in the call, named by its name or by its id only),
+  its start and every other owning call is `PermissionDeniedError` on that
+  call's action (`agent_session:StartSession`, `ListSessions`, `Prompt`...),
+  and the MCP route's `McpKeyRefusedError`. Any other actor that is not first
+  party and acts for a user (a module's delegation) is recorded the same way.
 - **Only the owner acts.** A write by anyone else, a platform admin included,
   is `NotOwnerError` (a `PermissionDeniedError`; over NATS, a
   `PermissionDeniedError`); a platform admin lists every session and reads
-  it. One exception: a `Cancel` by a built-in account of `CANCELS_FOR_OWNERS`
-  (the work service's `work`), in process and for no user, needs only its IAM
-  grant. In process, a built-in account's principal id is its name
+  it. One exception: a `Cancel` or a `CloseSession` by a built-in account of
+  `CANCELS_FOR_OWNERS` (the work service's `work`), in process and for no user,
+  needs only its IAM grant. In process, a built-in account's principal id is its name
   (`as_service_account`); a token carries the stored account's id, so a
   remote caller, or an account that only has the name, is not one of them. `builtin.work` gives that account `GetSession`,
-  `ReadEvents` and `Cancel` on the sessions under a `work:project` (a run's
-  session), so the work service stops a run and gives its events to whoever
-  may read the task; it never prompts, answers, resumes or closes a session.
+  `ReadEvents`, `Cancel` and `CloseSession` on the sessions under a
+  `work:project` (a run's session, a Master's), so the work service stops a run
+  and gives its events to whoever may read the task, and closes the Master of a
+  person who left when that Master's own account may no longer act; it never
+  prompts, answers or resumes a session.
 - A session the caller cannot see: `SessionNotFoundError` (404); one it sees
   but cannot act on: `PermissionDeniedError` (403).
 - `machine/<owner principal id>/<machine id>` is **personal** too, at the
@@ -1809,7 +1921,8 @@ IAM; the guard is described in [`services/iam/AGENTS.md`](../iam/AGENTS.md).
   workspace's admin changes the workspace's and its projects' documents, not
   the floor; a viewer reads them. `ApproveAccess` on it answers the access
   requests of the sessions of that container.
-- Audit events go through `EventService.emit`: `AgentSessionStarted`,
+- Audit events go through `EventService.emit` (each with `user`, whose act
+  it is, and `actor`, the account that acted for them, when one did): `AgentSessionStarted`,
   `AgentSessionPrompted`, `AgentSessionAnswered`, `AgentSessionCancelled`,
   `AgentSessionClosed`, `AgentSessionFileAdded` and `AgentSessionFileRead`
   (the file's name and size: never its content), `MachineEnrolled`, `MachineRemoved`,
@@ -2380,7 +2493,8 @@ an `error` event with the rule's code):
   or over NATS (`api`'s delegation, `abi:delegated:agent`). A coordinator, a
   schedule, Master, the work service, the engine, a module's delegation, a
   personal API key, a coding agent's key and a token narrowed to a scope (an
-  agent's session key) are not (`login_not_in_person`). Limit: Nexus puts a
+  agent's session key) are not (`login_not_in_person`); a work agent for its
+  person has a rule of its own (below). Limit: Nexus puts a
   key's audience on the request's `CallContext`, but `api`'s delegation over
   NATS does not carry it. On an engine that Nexus calls over NATS, a request
   made with a personal API key or a coding key thus counts as in person. With
@@ -2395,6 +2509,32 @@ an `error` event with the rule's code):
   organisation that turns the feature off stops its members' logins in each
   of its workspaces, even one whose own offer still names it;
 * the login is `ok` and has room (`usage_limit`, `login_not_usable`).
+
+**A work agent: its person's own login.** A coordinator, a thread's agent or
+a Master starts for its person through its own account, which acts on behalf
+of that person (`iam.agent_accounts`, `on_behalf_of`; `SessionCredentials`
+gets `agent_account`). It is not in person, but it runs on that person's own
+login all the same, and **never on the organisation's key**: so each person's
+use of the model shows on their own key. The rule is the session's: its start
+records the account (`started_by`) and its name as the start read it
+(`started_by_name`: the delegation carries it), and every start, resume or
+recovery of it follows the rule, whoever calls (its owner in person too, who
+may not choose the organisation's key for it). The rule reads that recorded
+name, so an IAM that cannot name the id later (in another process, or once the
+account is deleted) gives the same rule; a session whose account had no name at
+its start counts as a work agent's (it fails closed). The session's own login while it has
+room, else the first login of the person's order with room (`organisation` in
+the order is passed over); a session recorded on the organisation's key moves
+to a login at its next start. With none that can run it (no login, none with
+room, logins not offered in the workspace, a delivery that gives no login), the
+start is refused with the reason (`AGENTS_LOGIN`; `no_credential`,
+`usage_limit` or `login_not_offered`). A profile whose program takes no
+personal login at all is refused for a work agent too (`AGENTS_NO_LOGIN`,
+`no_credential`, naming the profile and its program), at its start, a resume
+and a recovery or move of the runner: there is no exception that runs a work
+agent on the organisation's key. A person's own session of such a program
+still runs on the key. The runner's own moves (`moving`) keep to the person's
+logins as for any session.
 
 **In the sandbox.** The OpenShell delivery (`takes_logins`) grants the
 login with `coding_environment.grant_login` as the provider type of the
@@ -2544,6 +2684,29 @@ item in the session owner's "Needs you" inbox (the notification service,
   `agent_session` never makes the engine load `notification`. In NATS mode
   the adapter gets the notification facade, which calls the owner with the
   engine's token.
+- **A wait the work service takes opens no item here.** A run's session is
+  under a `work:project`. When its owner's coordinator holds the wait of its
+  request, the work service puts one item for that wait in the owner's inbox
+  when the wait reaches the owner (its `AGENTS.md`, "The waits' documents"),
+  and this service opens none: one item per wait. `WaitNotifier.take_with`
+  binds a `WaitTaker` (`AgentSessionService.take_waits_with`, which the work
+  service calls with its host's answer). As a request of a session under a
+  `work:project` opens, the runner awaits `WaitNotifier.taken(session)`: an
+  async call, on the runner's loop, which stays free for its other sessions
+  (at most `TAKE_SECONDS`, 2 s). The runner then records the answer with the
+  request, before its event and the item: `Session.taken_requests` in the
+  store (`"taken"` in each entry of `open_requests`), `RequestRef.taken` on
+  the wire. That record is the one answer: this service opens no item for a
+  request recorded there, and the work service reads it from the session
+  (`Runs.taken`), the same on every engine and after a restart. A taker that
+  is not bound, that raises, that says no (no coordinator of the owner is on,
+  this process does not hold the work lease) or that does not answer in time
+  records no: the owner gets this service's item, as before, and the work
+  service opens none for that wait. Each request is recorded alone: a
+  coordinator switched on after a request opened does not take that request's
+  item away, and the session's wait stays this service's item while that
+  request is open. The close of a taken wait is still sent: it closes
+  nothing.
 
 ## Engine configuration
 
@@ -2651,7 +2814,9 @@ restart (`loadSession: true`); a load replays it, then sends its commands
 (`available_commands_update`, not history), as the real adapters do. It declares `loadSession` and HTTP MCP
 servers; its environment can take them away: `FAKE_ACP_NO_LOAD=1`,
 `FAKE_ACP_NO_HTTP_MCP=1` (a profile's `env`). Words in the prompt choose what it does: `text`,
-`tool`, `diff`, `plan`, `permission`, `question` (only with form elicitation),
+`tool`, `diff`, `plan`, `permission`, `pair` (a permission, then a second one
+once a file `pair` is in `DIR`, with the first still open), `question` (only
+with form elicitation),
 `usage`, `mode`, `wait` (until a cancel), `hold` (until a file `release` in
 `DIR`), `error`, `env`, `system` (the system prompt the client gave in
 `_meta.systemPrompt`), `mcp` (the MCP servers of the session's new or load:
@@ -2660,11 +2825,17 @@ name, URL, headers), `stderr`, `spawn` (a child `sleep 300`), `exit`
 `agents` (calls `list_agents` on the server `abi`), `limit` (the turn fails
 with the rate-limit error of a usage limit: `rejected`, `resetsAt` from
 `$FAKE_ACP_LIMIT_RESETS_AT` or in one hour), `throttle` (the same error with
-no `rateLimit`), `ask` (calls `ask`; a
+no `rateLimit`), `meta` (the `_meta` keys of the session's new or load,
+with their values), `ask` (calls `ask`; a
 cancel of the turn stops the call), `files` (one line for each
 `resource_link` of the prompt: its name, then the file's size and sha256, or
-`missing`; a blank line between them). Modes: `auto` (first) and `default`. The in-memory transport runs
-it as a coroutine (`serve`).
+`missing`; a blank line between them). A prompt that starts with `call`
+calls ABI's tools instead: each line `call <tool> <JSON arguments>` calls
+the tool on the server `abi` and answers with its result (or its error).
+`FAKE_ACP_WORDS` (a profile's `env`, words separated by commas) limits the
+words it acts on: a work agent's brief names many of them. Modes: `auto`
+(first) and `default`. The in-memory transport runs it as a coroutine
+(`serve`).
 
 **TUI mode** (`--tui SESSION_ID`): the fake agent's own TUI on a terminal,
 on the same ACP session (its history must exist). Each line is a prompt: it
@@ -2912,6 +3083,15 @@ uv run pytest libs/naas-abi-sdk/tests/test_agent_session.py
   stopped with its store down, or with an agent still opening.
 - `agent_session_restart_test.py` also: an engine that still runs is fenced
   by the adoption of its session.
+- `agent_session_agent_accounts_test.py`: a work agent's account (a
+  coordinator's) acting for its person: its start is the person's session,
+  with the account as `started_by` and as the audit events' `actor`, and the
+  feature's use checked for the person; refused for another person, for a
+  person kept from the feature, after a switch-off (a delegation made before
+  included); its person's run session answered and prompted; another
+  person's run session, and its person's outside its scope, refused; alone
+  (by name or by id only), it owns no session (the refused action named, the
+  MCP route's own error); the activity log names the acting account.
 - `agent_session_authorization_test.py`: the `AuthorizationContract` in
   process and over NATS (`TakeOver` too), ownership, placement, the admin
   view; over NATS, another user gets not found and a delegated token acts

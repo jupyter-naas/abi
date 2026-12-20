@@ -99,6 +99,29 @@ describe('readChange', () => {
     });
   });
 
+  it('keeps the organisation of a change of a person in it', () => {
+    expect(
+      readChange(
+        JSON.stringify({
+          workspace: 'ws',
+          project: null,
+          organisation: 'org-1',
+          documents: [{ collection: 'master_sessions', id: 'person:org-1:usr_1', version: 2 }],
+        }),
+      ),
+    ).toEqual({
+      workspace: 'ws',
+      project: null,
+      organisation: 'org-1',
+      documents: [{ collection: 'master_sessions', id: 'person:org-1:usr_1', version: 2 }],
+    });
+    expect(readChange(JSON.stringify({ workspace: 'ws', project: null, organisation: 4, documents: [] }))).toEqual({
+      workspace: 'ws',
+      project: null,
+      documents: [],
+    });
+  });
+
   it('gives null for anything else, and drops a bad document', () => {
     expect(readChange('not json')).toBeNull();
     expect(readChange('null')).toBeNull();

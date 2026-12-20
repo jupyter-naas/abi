@@ -21,6 +21,7 @@ from naas_abi_core.services.work.coordinators.adapters.secondary.document_keys i
     OrganisationDocuments,
     chunks,
     partition_of,
+    person_of,
     utc,
 )
 from naas_abi_core.services.work.coordinators.domain.models import (
@@ -49,6 +50,7 @@ REQUESTS = Collection(
         STATE,
         FieldSpec(name="owed_at", type="datetime", indexed=True),
     ),
+    person=person_of,
 )
 COUNTER = "coordinator_requests"
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)

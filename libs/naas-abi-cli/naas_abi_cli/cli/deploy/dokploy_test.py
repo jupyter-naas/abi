@@ -23,6 +23,7 @@ from naas_abi_cli.cli.deploy.dokploy import (
     ENV_FILE,
     SECRETS_FILE,
     DokployDeployError,
+    _templates,
     setup_dokploy_deploy,
 )
 from naas_abi_cli.cli.deploy.local import setup_local_deploy
@@ -62,6 +63,11 @@ nats:
 
 # Off the Dokploy stack: Caddy is replaced by Traefik, the rest is dropped.
 _DROPPED = ("caddy", "yasgui", "redis-commander", "service-portal", "graph-explorer")
+
+
+# The retired shared deployment key, spelled in two parts so that
+# `git grep -i` for its name finds only the decision text (libs/naas-abi-cli/AGENTS.md).
+RETIRED_KEY = "ABI_API" + "_KEY"
 
 
 def _project(
@@ -526,8 +532,27 @@ def test_regenerate_replaces_the_secrets_and_keeps_everything_else(
         assert after[key] == first[key], key
     assert after["NEXUS_WEB_TAG"] == "v2"
     assert after["MY_KEY"] == "kept"
-    for key in ("POSTGRES_PASSWORD", "ABI_API_KEY", "NATS_ENGINE_PASSWORD"):
+    for key in ("POSTGRES_PASSWORD", "NATS_ENGINE_PASSWORD"):
         assert after[key] != first[key], key
+    # No shared deployment key: each caller brings its own credential (#1354).
+    assert RETIRED_KEY not in first and RETIRED_KEY not in after
+
+
+@pytest.mark.parametrize("regenerate", [False, True])
+def test_an_existing_line_of_the_retired_key_is_kept(
+    tmp_path: Path, regenerate: bool
+) -> None:
+    """The CLI does not delete the line a person wrote, and adds none."""
+    project = _project(tmp_path, nats=True)
+    _deploy(project)
+    text = (project / ENV_FILE).read_text(encoding="utf-8")
+    (project / ENV_FILE).write_text(text + f"{RETIRED_KEY}=keep-me\n", encoding="utf-8")
+
+    _deploy(project, domain=None, regenerate=regenerate)
+
+    text = (project / ENV_FILE).read_text(encoding="utf-8")
+    assert text.count(f"{RETIRED_KEY}=") == 1
+    assert _env(project)[RETIRED_KEY] == "keep-me"
 
 
 def test_a_new_domain_moves_the_hosts_and_keeps_the_secrets(tmp_path: Path) -> None:
@@ -576,6 +601,137 @@ def test_the_deploy_files_the_compose_mounts_are_rendered(
     if coding:
         script = (project / ".deploy/docker/bootstrap-coding.sh").read_text()
         assert 'ENV_FILE="${CODING_SECRETS_FILE:-/host/.env}"' in script
+
+
+# The telemetry block `abi new project` writes into config.local.yaml.
+_TELEMETRY = """\
+# Tracing: spans go to the `jaeger` service of docker-compose.yml.
+telemetry:
+  enabled: true
+  otlp_endpoint: "http://jaeger:4318"
+  query_url: "http://jaeger:16686"
+  # The Jaeger UI, on this machine only.
+  ui_url: "http://localhost:16686"
+"""
+
+
+def _telemetry(project: Path) -> dict | None:
+    """The engine's view of config.dokploy.yaml's telemetry block."""
+    text = (project / CONFIG_FILE).read_text(encoding="utf-8")
+    config = EngineConfiguration.render_without_secrets(text, base_dir=str(project))
+    return config.get("telemetry")
+
+
+@pytest.mark.parametrize("nats, coding", MODES)
+def test_the_stack_traces_to_jaeger_without_its_ui(
+    tmp_path: Path, nats: bool, coding: bool
+) -> None:
+    """Dokploy publishes no port and no route for the Jaeger UI, so the
+    config has no link to it: the System app reads traces through the API."""
+    config = _CONFIG.replace(
+        "      openrouter_api_key:",
+        '      ui_url: "https://keep.example"\n      openrouter_api_key:',
+    )
+    project = _project(tmp_path, nats=nats, config=config + _TELEMETRY)
+    _deploy(project, include_coding=coding)
+    text = (project / CONFIG_FILE).read_text(encoding="utf-8")
+
+    assert _telemetry(project) == {
+        "enabled": True,
+        "otlp_endpoint": "http://jaeger:4318",
+        "query_url": "http://jaeger:16686",
+    }
+    # The line and its comment go; the rest of the file stays as it was.
+    assert "Jaeger UI" not in text and "localhost:16686" not in text
+    assert "# Tracing: spans go to the `jaeger` service" in text
+    assert 'ui_url: "https://keep.example"' in text
+    shipped = project / ".deploy/docker/jaeger/jaeger.yaml"
+    template = Path(_templates("local")) / "docker/jaeger/jaeger.yaml"
+    assert shipped.read_text(encoding="utf-8") == template.read_text(encoding="utf-8")
+
+
+def test_a_project_without_tracing_keeps_it_off(tmp_path: Path) -> None:
+    project = _project(tmp_path, nats=True)
+    _deploy(project)
+
+    assert _telemetry(project) is None
+
+
+@pytest.mark.parametrize(
+    "telemetry",
+    [
+        (
+            'telemetry: {enabled: true, query_url: "http://jaeger:16686", '
+            'ui_url: "http://localhost:16686"}\n'
+        ),
+        (
+            'telemetry:\n  enabled: true\n  query_url: "http://jaeger:16686"\n'
+            "{% include 'ui.yaml' %}\n"
+        ),
+    ],
+    ids=["flow-mapping", "include"],
+)
+def test_a_ui_url_that_cannot_be_removed_is_refused(
+    tmp_path: Path, telemetry: str
+) -> None:
+    project = _project(tmp_path, nats=True, config=_CONFIG + telemetry)
+    (project / "ui.yaml").write_text(
+        '  ui_url: "http://localhost:16686"\n', encoding="utf-8"
+    )
+
+    with pytest.raises(DokployDeployError, match="its own line"):
+        _deploy(project)
+    assert not (project / CONFIG_FILE).exists()
+
+
+def test_a_ui_url_without_query_url_is_refused(tmp_path: Path) -> None:
+    """Nexus reads traces at ui_url when query_url is not set: removing it
+    would leave the Traces tab empty with no error."""
+    telemetry = _TELEMETRY.replace('  query_url: "http://jaeger:16686"\n', "")
+    project = _project(tmp_path, nats=True, config=_CONFIG + telemetry)
+
+    with pytest.raises(DokployDeployError, match="query_url"):
+        _deploy(project)
+    assert not (project / CONFIG_FILE).exists()
+
+
+def test_a_ui_url_on_several_lines_goes_whole(tmp_path: Path) -> None:
+    telemetry = _TELEMETRY.replace(
+        '  ui_url: "http://localhost:16686"\n',
+        "  ui_url: >-\n    http://localhost:16686\n\n    /search\n\n",
+    )
+    project = _project(tmp_path, nats=True, config=_CONFIG + telemetry)
+    _deploy(project)
+    text = (project / CONFIG_FILE).read_text(encoding="utf-8")
+
+    assert _telemetry(project) == {
+        "enabled": True,
+        "otlp_endpoint": "http://jaeger:4318",
+        "query_url": "http://jaeger:16686",
+    }
+    assert "localhost:16686" not in text and "/search" not in text
+
+
+def test_only_the_ui_url_of_the_telemetry_block_goes(tmp_path: Path) -> None:
+    """A deeper `ui_url:` is not telemetry's, and a commented-out key above
+    it is the user's: both stay."""
+    telemetry = _TELEMETRY.replace(
+        "  # The Jaeger UI",
+        "  # sample_ratio: 0.1\n  # The Jaeger UI",
+    ).replace(
+        "  enabled: true\n",
+        '  enabled: true\n  resource:\n    ui_url: "http://deeper.example"\n',
+    )
+    project = _project(tmp_path, nats=True, config=_CONFIG + telemetry)
+    _deploy(project)
+    text = (project / CONFIG_FILE).read_text(encoding="utf-8")
+
+    telemetry_block = _telemetry(project)
+    assert telemetry_block is not None
+    assert "ui_url" not in telemetry_block
+    assert telemetry_block["resource"] == {"ui_url": "http://deeper.example"}
+    assert "  # sample_ratio: 0.1\n" in text
+    assert "Jaeger UI" not in text
 
 
 _PERSISTENT = {
@@ -1115,7 +1271,7 @@ def _assert_mcp_server_is_opt_in_and_keyless(service: dict) -> None:
     """Started only with the ``mcp`` profile; each caller brings their own key."""
     assert service["profiles"] == ["mcp"]
     names = [str(item).split("=", 1)[0] for item in service["environment"]]
-    assert "ABI_API_KEY" not in names
+    assert RETIRED_KEY not in names
     assert "MCP_HOST" in names
 
 

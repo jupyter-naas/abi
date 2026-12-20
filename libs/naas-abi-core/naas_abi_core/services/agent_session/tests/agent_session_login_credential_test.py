@@ -9,6 +9,7 @@ The tokens are made at run time (``fake_token``): none sits in the source."""
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, replace
@@ -39,6 +40,7 @@ from naas_abi_core.services.agent_session.LoginPorts import (
     CLAUDE_CODE_TOKEN,
     ORGANISATION,
     CredentialNotAvailableError,
+    CredentialRefused,
     LoginNotFoundError,
     LoginNotInPersonError,
     LoginsNotOfferedError,
@@ -50,7 +52,11 @@ from naas_abi_core.services.agent_session.ProfilePorts import (
     SecretSlot,
 )
 from naas_abi_core.services.agent_session.ProfileService import ProfileCatalog
-from naas_abi_core.services.agent_session.SessionCredentials import in_person
+from naas_abi_core.services.agent_session.SessionCredentials import (
+    AGENTS_LOGIN,
+    AGENTS_NO_LOGIN,
+    in_person,
+)
 from naas_abi_core.services.agent_session.tests.login_support import (
     LoginWorld,
     captured_logs,
@@ -66,6 +72,10 @@ from naas_abi_core.services.agent_session.tests.support import (
     program_of,
     spec_of,
     wait_for,
+)
+from naas_abi_core.services.iam.agent_accounts import (
+    coordinator_account_name,
+    master_account_name,
 )
 from naas_abi_core.services.iam.IAMPorts import PrincipalRecord
 from naas_abi_core.services.iam.names import anywhere
@@ -289,6 +299,74 @@ def test_a_session_on_its_owners_login_holds_the_login_and_no_key(rig):
         }
     ]
     assert used[0].actor_id == rig.world.alice.id
+
+
+def test_a_session_records_the_keys_its_launches_gave_never_one_a_login_replaced(rig):
+    """The secret scan of a run's work reads the key names its sandbox got: on its
+    owner's login, not the organisation's key the login replaces; once a launch
+    on the key gave it (a resume on ``organisation``), it is recorded for good."""
+    login = rig.world.add(rig.world.alice)
+    session = rig.started(credential=login.id)
+    assert rig.service.store.get_session(session.id).keys_given == ()
+
+    _stop(rig, session.id)
+    with rig.as_(rig.world.alice):
+        rig.service.resume(session.id, credential=ORGANISATION)
+    rig.wait(session.id, SessionState.IDLE)
+    assert rig.service.store.get_session(session.id).keys_given == (ORG_KEY,)
+
+    _stop(rig, session.id)
+    with rig.as_(rig.world.alice):
+        rig.service.resume(session.id, credential=login.id)
+    rig.wait(session.id, SessionState.IDLE)
+    assert rig.service.store.get_session(session.id).keys_given == (ORG_KEY,)
+
+
+def test_a_key_its_owner_may_not_use_is_never_recorded_and_its_start_is_refused(rig):
+    """A profile slot names a key the session's owner may not ``Use``: it is
+    checked before the record, so the record never holds it, and the delivery
+    refuses the start before it gives anything. The secret scan of the work,
+    which the work service makes on its own authority, never scans for it."""
+    rig.delivery.unusable = {ORG_KEY}
+    session = rig.start(credential=ORGANISATION)
+    rig.wait(session.id, SessionState.FAILED)
+
+    assert rig.service.store.get_session(session.id).keys_given == ()
+    assert rig.held(session.id) == {}
+
+
+def test_a_restart_between_the_record_and_the_delivery_keeps_the_key(rig):
+    """The record is written before the delivery: a stop in the middle (here a
+    delivery that breaks once asked) leaves the key in the record, as it may
+    have been sent."""
+    rig.delivery.broken = True
+    session = rig.start(credential=ORGANISATION)
+    rig.wait(session.id, SessionState.FAILED)
+
+    assert rig.service.store.get_session(session.id).keys_given == (ORG_KEY,)
+
+
+def test_a_session_stored_before_the_keys_were_recorded_keeps_every_key_it_may_have_got(
+    rig,
+):
+    """A session stored before ``keys_given`` (None) may have run on the
+    organisation's key at a launch before: launched again on its owner's login,
+    it records every filled slot its owner may use, so the scan of its work
+    still checks that key (and never one they may not use)."""
+    login = rig.world.add(rig.world.alice)
+    session = rig.started(credential=ORGANISATION)
+    _stop(rig, session.id)
+    store = rig.service.store
+    store.put_session(store.get_session(session.id).but(keys_given=None))
+
+    with rig.as_(rig.world.alice):
+        rig.service.resume(session.id, credential=login.id)
+    rig.wait(session.id, SessionState.IDLE)
+    assert rig.held(session.id) == {LOGIN_ENV: f"login:{login.id}"}
+    assert store.get_session(session.id).keys_given == (ORG_KEY,)
+
+    fresh = rig.started(credential=login.id)
+    assert store.get_session(fresh.id).keys_given == ()
 
 
 def test_with_no_choice_the_first_entry_of_the_order_with_room_runs_it(rig):
@@ -566,6 +644,255 @@ def test_a_resume_by_a_service_runs_a_login_session_on_the_key(rig):
     assert [x[0] for x in rig.delivery.launched_logins] == [
         session.id
     ]  # the first only
+
+
+# -- a work agent for its person: their own login ----------------------------------
+
+
+def _agent(rig: Rig, user: PrincipalRecord, form: str = "coordinator") -> CallContext:
+    """A work agent's account acting for user: their project coordinator,
+    or their Master. Only the work service makes such an account (with its own
+    policy, tested with the work service): here the call carries its name (as
+    its delegation does), on an account that may run sessions. A session it
+    starts records the account and that name (started_by, started_by_name)."""
+    name = (
+        coordinator_account_name("org-1", user.id, "project:3")
+        if form == "coordinator"
+        else master_account_name("org-1", user.id)
+    )
+    context = rig.for_service(f"agent-{form}", user)
+    return replace(context, principal=replace(context.principal, name=name))
+
+
+@pytest.mark.parametrize("form", ["coordinator", "master"])
+def test_a_work_agent_runs_on_its_persons_own_login(rig, form):
+    """Each person's agents use that person's own login, so each person's use of
+    the model shows on their own key: never the organisation's, even first in
+    their order."""
+    login = rig.world.add(rig.world.alice)
+    with rig.as_(rig.world.alice):
+        rig.service.logins.set_order(CLAUDE_CODE_TOKEN, [ORGANISATION, login.id])
+    session = rig.start(context=_agent(rig, rig.world.alice, form))
+    session = rig.wait(session.id, SessionState.IDLE)
+    assert session.credential == login.id
+    assert rig.held(session.id) == {LOGIN_ENV: f"login:{login.id}"}
+
+
+def test_a_work_agent_whose_person_has_no_login_is_refused_saying_why(rig):
+    session = rig.start(context=_agent(rig, rig.world.alice))
+    rig.wait(session.id, SessionState.FAILED, SessionState.STOPPED)
+    [error] = rig.errors(session.id)
+    assert error["code"] == "no_credential"
+    assert AGENTS_LOGIN in error["message"]
+    _nothing_reached_a_sandbox(rig)
+    assert KEY_ENV not in rig.held(session.id)
+
+
+def test_a_work_agent_where_logins_are_not_offered_is_refused(rig):
+    rig.world.add(rig.world.alice)
+    rig.world.offers.logins = False
+    session = rig.start(context=_agent(rig, rig.world.alice))
+    rig.wait(session.id, SessionState.FAILED, SessionState.STOPPED)
+    assert [e["code"] for e in rig.errors(session.id)] == ["login_not_offered"]
+    _nothing_reached_a_sandbox(rig)
+
+
+def test_a_work_agents_session_on_the_key_moves_to_its_persons_login(rig):
+    """A session recorded on the organisation's key (started before this rule)
+    resumes on its person's own login."""
+    session = rig.started(credential=ORGANISATION)
+    _stop(rig, session.id)
+    login = rig.world.add(rig.world.alice)
+    with rig.as_(rig.world.alice, _agent(rig, rig.world.alice)):
+        rig.service.resume(session.id)
+    resumed = rig.wait(session.id, SessionState.IDLE)
+    assert resumed.credential == login.id
+
+
+def _resume_refused(rig: Rig, session_id: str, **options: Any) -> str:
+    """The resume ends refused (at once, or when its agent starts): the reason,
+    the error it records. The session was stopped before: its state alone does
+    not tell the refusal has come, a new error does."""
+    before = len(rig.errors(session_id))
+    try:
+        rig.service.resume(session_id, **options)
+    except CredentialRefused as refused:
+        return str(refused)
+    deadline = time.monotonic() + 30
+    while len(rig.errors(session_id)) == before:
+        assert time.monotonic() < deadline, "the resume was not refused"
+        time.sleep(0.05)
+    rig.wait(session_id, SessionState.FAILED, SessionState.STOPPED)
+    return rig.errors(session_id)[-1]["message"]
+
+
+def test_a_work_agent_s_refusal_says_what_is_true_of_its_person_s_logins(rig):
+    """It never says that the person has no login when they have one: asked to
+    run on the organisation's key, it says so; a login that cannot run it is
+    named, with its state; only with none of the kind does it say there is none."""
+    login = rig.world.add(rig.world.alice, "Work")
+    session = rig.start(context=_agent(rig, rig.world.alice))
+    rig.wait(session.id, SessionState.IDLE)
+    _stop(rig, session.id)
+    with rig.as_(rig.world.alice):
+        asked = _resume_refused(rig, session.id, credential=ORGANISATION)
+    assert "asked to run on the organisation's key" in asked
+    assert "no login" not in asked
+
+    logins = rig.service.logins
+    logins.store.put_login(
+        logins.store.get_login(login.id).but(state=LoginState.REJECTED)
+    )
+    with rig.as_(rig.world.alice):
+        unusable = _resume_refused(rig, session.id)
+    assert "'Work' is rejected" in unusable and "no login" not in unusable
+
+    with rig.as_(rig.world.alice):
+        logins.remove_login(login.id)
+        none = _resume_refused(rig, session.id)
+    assert "You have no login of the kind its program takes" in none
+    assert CLAUDE_CODE_TOKEN in none
+
+
+def test_a_work_agents_session_resumed_by_its_owner_in_person_keeps_the_rule(rig):
+    """The rule is the session's (its started_by), not the caller's: its owner
+    may not resume it in person on the organisation's key, and with no login of
+    theirs, no caller resumes it."""
+    login = rig.world.add(rig.world.alice)
+    session = rig.start(context=_agent(rig, rig.world.alice))
+    session = rig.wait(session.id, SessionState.IDLE)
+    assert session.started_by is not None and session.credential == login.id
+    _stop(rig, session.id)
+    with rig.as_(rig.world.alice):
+        why = _resume_refused(rig, session.id, credential=ORGANISATION)
+    assert AGENTS_LOGIN in why
+    assert KEY_ENV not in rig.held(session.id)
+    with rig.as_(rig.world.alice):
+        rig.service.logins.remove_login(login.id)
+    for context in (None, _agent(rig, rig.world.alice)):
+        with rig.as_(rig.world.alice, context):
+            why = _resume_refused(rig, session.id)
+        assert AGENTS_LOGIN in why
+        assert KEY_ENV not in rig.held(session.id)
+
+
+def _no_login(why: str) -> bool:
+    """The refusal of a work agent whose program takes no personal login: it names
+    the profile and its program."""
+    said = AGENTS_NO_LOGIN.format(profile=KEY_ONLY.name, program=KEY_ONLY.id)
+    return why == said or said in why
+
+
+def test_a_work_agent_whose_program_takes_no_login_is_refused_and_never_on_the_key(rig):
+    """A coordinator's or a Master's program takes no personal login: its start is
+    refused, saying why, and it never runs on the organisation's key, even with a
+    login of its person's (of another program). A person's own session of that
+    program still runs on the key."""
+    rig.world.add(rig.world.alice)
+    session = rig.start(context=_agent(rig, rig.world.alice), profile_id=KEY_ONLY.id)
+    rig.wait(session.id, SessionState.FAILED, SessionState.STOPPED)
+    [error] = rig.errors(session.id)
+    assert error["code"] == "no_credential"
+    assert _no_login(error["message"]), error["message"]
+    assert KEY_ENV not in rig.held(session.id)
+    _nothing_reached_a_sandbox(rig)
+
+    own = rig.started(profile_id=KEY_ONLY.id)
+    assert own.credential == ORGANISATION
+    assert rig.held(own.id) == {KEY_ENV: f"secret:{ORG_KEY}"}
+
+
+def test_a_work_agents_session_whose_program_takes_no_login_is_never_resumed_on_the_key(
+    rig,
+):
+    """The rule is the session's: a session of that program that a work agent's
+    account started (before this rule: on the key) is never resumed on the key, by
+    its owner in person or by the account; and a person's own session of it that a
+    work agent's account resumes is refused too."""
+    agent = _agent(rig, rig.world.alice)
+    before = rig.started(profile_id=KEY_ONLY.id)
+    _stop(rig, before.id)
+    stored = rig.service.store.get_session(before.id)
+    rig.service.store.put_session(
+        replace(
+            stored,
+            started_by=agent.principal.id,
+            started_by_name=agent.principal.name,
+        )
+    )
+    for context in (None, agent):
+        with rig.as_(rig.world.alice, context):
+            assert _no_login(_resume_refused(rig, before.id))
+    own = rig.started(profile_id=KEY_ONLY.id)
+    _stop(rig, own.id)
+    with rig.as_(rig.world.alice, agent):
+        assert _no_login(_resume_refused(rig, own.id))
+
+
+def test_a_work_agents_session_whose_program_takes_no_login_is_not_moved_to_the_key(
+    rig,
+):
+    """The runner's own start of the agent (a recovery, a move: ``moving``) follows
+    the session's rule too: refused, never the organisation's key."""
+    session = rig.start(context=_agent(rig, rig.world.alice), profile_id=KEY_ONLY.id)
+    session = rig.wait(session.id, SessionState.FAILED, SessionState.STOPPED)
+    for moving in (False, True):
+        with pytest.raises(CredentialRefused) as refused:
+            rig.service.session_credentials.choose(
+                session,
+                KEY_ONLY,
+                None,
+                rig.for_service("engine", rig.world.alice),
+                moving=moving,
+            )
+        assert _no_login(str(refused.value))
+
+
+def _iam_elsewhere(monkeypatch: pytest.MonkeyPatch) -> None:
+    """IAM as a client in another process gives it: no record to name an id by
+    (no resolve_principal). A call's own name stays."""
+    from naas_abi_core.services.agent_session import AgentSessionService as module
+
+    monkeypatch.setattr(module, "principal_name", lambda principal, iam: principal.name)
+
+
+def test_with_iam_elsewhere_a_work_agents_session_keeps_the_rule(rig, monkeypatch):
+    """The start records the account's name, which its delegation carries: an
+    IAM that cannot name the id later (another process, an account deleted)
+    still gives the rule at a resume by its owner in person."""
+    _iam_elsewhere(monkeypatch)
+    login = rig.world.add(rig.world.alice)
+    session = rig.start(context=_agent(rig, rig.world.alice))
+    session = rig.wait(session.id, SessionState.IDLE)
+    assert session.credential == login.id
+    assert session.started_by_name == coordinator_account_name(
+        "org-1", rig.world.alice.id, "project:3"
+    )
+    _stop(rig, session.id)
+    with rig.as_(rig.world.alice):
+        why = _resume_refused(rig, session.id, credential=ORGANISATION)
+    assert AGENTS_LOGIN in why
+    assert KEY_ENV not in rig.held(session.id)
+
+
+def test_a_session_whose_account_was_not_named_at_its_start_fails_closed(
+    rig, monkeypatch
+):
+    """An account acting for a person that neither its call nor IAM names: its
+    session counts as a work agent's, so it runs on its person's own login, or
+    is refused (never the organisation's key)."""
+    _iam_elsewhere(monkeypatch)
+    unnamed = rig.for_service("agent-unnamed", rig.world.alice)
+    unnamed = replace(unnamed, principal=replace(unnamed.principal, name=None))
+    try:
+        session = rig.start(context=unnamed, credential=ORGANISATION)
+    except CredentialRefused as refused:
+        assert AGENTS_LOGIN in str(refused)
+        return
+    failed = rig.wait(session.id, SessionState.FAILED, SessionState.STOPPED)
+    assert failed.started_by is not None and failed.started_by_name is None
+    assert AGENTS_LOGIN in rig.errors(session.id)[-1]["message"]
+    assert KEY_ENV not in rig.held(session.id)
 
 
 # -- a removed or replaced token stops its agents ----------------------------------

@@ -3,6 +3,7 @@ import type { PlatformEvent } from '@/app/settings/system/events/bfo-event-proje
 import { createActivityApi, eventsPath } from './activity-api';
 import { noFacets, withFacet } from './activity-facets';
 import {
+  actionFacts,
   activityLocation,
   activityQuery,
   eventActor,
@@ -10,6 +11,7 @@ import {
   eventTraceId,
   frameBounds,
   framePeriod,
+  isDenialType,
   isErrorType,
   locationType,
   seriesIndex,
@@ -35,6 +37,7 @@ describe('the Activity location', () => {
   it('opens on the Overview of the last 24 h, every type', () => {
     expect(activityLocation(new URLSearchParams())).toEqual({
       view: 'overview',
+      scope: 'platform',
       facets: noFacets(),
       q: '',
       event: null,
@@ -49,6 +52,7 @@ describe('the Activity location', () => {
     );
     expect(at).toEqual({
       view: 'events',
+      scope: 'platform',
       facets: {
         ...noFacets(),
         type: { any: [KV], none: [] },
@@ -76,6 +80,13 @@ describe('the Activity location', () => {
     expect(activityLocation(new URLSearchParams('view=events'))).not.toHaveProperty('graph');
   });
 
+  it('reads and writes the Administration filter as scope=admin, anything else as the whole log', () => {
+    const at = activityLocation(new URLSearchParams('view=events&scope=admin&actor=usr_1'));
+    expect(at.scope).toBe('admin');
+    expect(activityQuery(at)).toBe('view=events&scope=admin&actor=usr_1');
+    expect(activityLocation(new URLSearchParams('scope=audit')).scope).toBe('platform');
+  });
+
   it("opens an old Event store link's item as the event", () => {
     expect(activityLocation(new URLSearchParams('view=types&item=e9')).event).toBe('e9');
   });
@@ -84,6 +95,7 @@ describe('the Activity location', () => {
     expect(activityQuery(activityLocation(new URLSearchParams()))).toBe('');
     const location = {
       view: 'events' as const,
+      scope: 'platform' as const,
       facets: { ...withFacet(noFacets(), 'type', [KV]), workspace: { any: [], none: ['w1', 'w2'] } },
       q: 'x',
       event: 'e1',
@@ -115,16 +127,45 @@ describe('types and events', () => {
     expect(typeLabel(KV)).toBe('KeyValueSet');
     expect(typeService(BUS_ERROR)).toBe('bus');
     expect(typeService('http://ontology.naas.ai/abi/LogProcess')).toBe('platform');
+    expect(typeService('http://ontology.naas.ai/abi/ActionPerformed')).toBe('iam');
+    expect(typeService('http://ontology.naas.ai/abi/ActionDenied')).toBe('iam');
+    expect(isErrorType('http://ontology.naas.ai/abi/ActionDenied')).toBe(false);
     expect(isErrorType(BUS_ERROR)).toBe(true);
     expect(isErrorType(KV)).toBe(false);
     expect(typesBadge(1)).toBe('1 event type');
     expect(typesBadge(1200)).toBe('1,200 event types');
   });
 
+  it("heads IAM's action records with their action, outcome and policy (#1865)", () => {
+    const denied = event({
+      action_name: 'nexus:PutFile',
+      outcome: 'denied',
+      decision_reason: 'explicit_deny',
+      policy_id: 'pol_1',
+      statement_sid: 'NoWrites',
+    });
+    denied._class_uri = 'http://ontology.naas.ai/abi/ActionDenied';
+    expect(isDenialType(denied._class_uri)).toBe(true);
+    expect(isErrorType(denied._class_uri)).toBe(false);
+    expect(actionFacts(denied)).toEqual({
+      action: 'nexus:PutFile',
+      outcome: 'denied',
+      reason: 'explicit_deny',
+      policy: 'pol_1',
+      statement: 'NoWrites',
+    });
+    const hidden = event({ action_name: 'nexus:GetFile', outcome: 'not_found', decision_reason: 'implicit_deny', statement_index: 0 });
+    hidden._class_uri = 'http://ontology.naas.ai/abi/ActionDenied';
+    expect(actionFacts(hidden)).toMatchObject({ policy: null, statement: '#0' });
+    expect(actionFacts(event({ action_name: 'nexus:PutFile' }))).toBeNull();
+  });
+
   it("finds an event's actor and trace, and lists its own fields only", () => {
     const e = event({ user_id: 'usr_2', actor_user_id: 'usr_1', key: 'k', attrs: { a: 1 }, created_at: '', _identity: {} });
     expect(eventActor(e)).toBe('usr_1');
     expect(eventActor(event({ user_id: 'usr_2' }))).toBe('usr_2');
+    expect(eventActor(event({ actor_id: 'engine', actor_user_id: 'email-sha256:x' }))).toBe('engine');
+    expect(eventActor(event({ actor_id: '', actor_user_id: 'usr_3' }))).toBe('usr_3');
     expect(eventTraceId(e)).toBeNull();
     expect(eventTraceId(event({ trace_id: 'abc' }))).toBe('abc');
     expect(eventFields(e)).toEqual([
@@ -205,5 +246,17 @@ describe('the data client', () => {
     expect(events.ok && events.data.map((e) => e._seq)).toEqual([2, 1]);
     expect(await api.types()).toEqual({ ok: false, status: 403, reason: 'Forbidden' });
     expect(fetcher).toHaveBeenLastCalledWith('/api/admin/events/types');
+  });
+
+  it("reads the administration changes' routes for the admin scope, which the server keeps to their types", async () => {
+    const fetcher = vi.fn(async () => new Response(JSON.stringify([]), { status: 200 }));
+    const api = createActivityApi('admin', fetcher);
+    await api.events({ facets: withFacet(noFacets(), 'type', ['x']) });
+    expect(fetcher).toHaveBeenLastCalledWith('/api/admin/audit/events/recent?limit=100&type=x');
+    await api.types();
+    expect(fetcher).toHaveBeenLastCalledWith('/api/admin/audit/events/types');
+    await api.summary({ since: 'a', until: 'b' });
+    expect(fetcher).toHaveBeenLastCalledWith('/api/admin/audit/events/summary?since=a&until=b');
+    expect(api.live).toEqual(expect.any(Function));
   });
 });

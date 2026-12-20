@@ -248,6 +248,28 @@ class ServicesConfiguration(BaseModel):
         ]
     )
 
+    @model_validator(mode="after")
+    def work_agents_profiles_name_their_tools(self) -> Self:
+        """``work.coordinator_profile`` and ``work.master_profile``, when they
+        name a built-in profile of ``agent_session`` (on this engine): one that
+        names the tool group ``coordinator`` or ``master``, or its agent would
+        get none of its tools."""
+        if self.work is None or self.agent_session is None:
+            return self
+        builtins = {p.id: p for p in self.agent_session.profiles}
+        for key, group in (
+            ("coordinator_profile", "coordinator"),
+            ("master_profile", "master"),
+        ):
+            named = getattr(self.work, key)
+            profile = builtins.get(named) if named else None
+            if profile is not None and group not in profile.tools:
+                raise ValueError(
+                    f"services.work.{key}: the profile {named!r} names the "
+                    f"tool group {group!r} in its tools"
+                )
+        return self
+
     def local_backends(self, owned: Iterable[str]) -> dict[str, str]:
         """For each owned service whose data stays on this host, where it is.
 
@@ -454,11 +476,12 @@ class NATSWorkflowsConfiguration(BaseModel):
     """Durable workflows of engine modules (decision in ``module/AGENTS.md``).
 
     ``bridge`` publishes every ``Workflow`` and ``Pipeline`` instance of an engine
-    module that has a live typed ``run()`` (the ones that get a ``POST /workflows|/pipelines``
-    route) as a one-step durable workflow named ``workflow.<slug>`` or
-    ``pipeline.<slug>``, so it can be launched, watched and awaited like any
-    workflow. The classes themselves are unchanged: agent tools and REST routes
-    keep calling ``run()`` in-process. ``bridge: false`` declares none of them.
+    module that has a live typed ``run()`` as a one-step durable workflow named
+    ``workflow.<slug>`` or ``pipeline.<slug>``, so it can be launched, watched and
+    awaited like any workflow (Nexus ``/api/workflows`` and
+    ``/api/workspaces/{id}/workflows`` start them; the kernel mounts no route for
+    them). The classes themselves are unchanged: agent tools keep calling
+    ``run()`` in-process. ``bridge: false`` declares none of them.
     Workflows run on the jobs runtime, so they follow ``jobs.enabled``.
     """
 

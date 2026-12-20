@@ -33,6 +33,11 @@ over its own login:
   (a topic it may consume, the triggers of a job it hosts), answered raw;
 * ``verify_trigger``: whether a seal is the engine's.
 
+Each trigger, schedules and cancel written is recorded, for the caller, as a
+``JobRunChange`` (discovery's event type) when the engine has an event service:
+here, the one place the engine writes them; the host's acceptance of a run is
+``RunStarted`` (``discovery_service.run_started``).
+
 Every trigger, schedule and cancel the engine writes carries a seal
 (``naas_abi_sdk.jobs.SEAL_HEADER``, an HMAC with a key in ``IAMSecrets``); a
 module's job host takes no other. ``engine`` and ``api`` are not checked (their
@@ -86,11 +91,21 @@ class Refused(Exception):
 
 
 class BrokerControl:
-    def __init__(self, iam: IAMService, verifier: TokenVerifier, nats_url: str) -> None:
-        """``nats_url``: the engine's own login (it does the work)."""
+    def __init__(
+        self,
+        iam: IAMService,
+        verifier: TokenVerifier,
+        nats_url: str,
+        *,
+        events: Any = None,
+    ) -> None:
+        """``nats_url``: the engine's own login (it does the work). ``events``:
+        where what it writes for a job is recorded (an ``EventService``,
+        ``emit``); None records nothing."""
         self.iam = iam
         self.verifier = verifier
         self.nats_url = nats_url
+        self.events = events
         self._nc: Any = None
         self._tasks: set[asyncio.Task] = set()
         # principal id -> (store revision, its grants)
@@ -249,6 +264,27 @@ class BrokerControl:
 
     # --- jobs --------------------------------------------------------------------------
 
+    async def _record(self, request: _Request, **fields: Any) -> None:
+        """A ``JobRunChange`` for the caller, once written; never fails the
+        request (the stream is the source of truth, its record best effort)."""
+        events = self.events
+        if events is None:
+            return
+        from naas_abi_core.services.discovery.ontologies.modules.DiscoveryEventOntology import (
+            JobRunChange,
+        )
+
+        def emit() -> None:
+            try:
+                with use_call_context(request.context):
+                    events.emit(JobRunChange(**fields))
+            except Exception as exc:  # noqa: BLE001 - recording is fail-open
+                logger.warning(
+                    f"Broker control: could not record a job change: {exc!r}"
+                )
+
+        await asyncio.to_thread(emit)
+
     def _seal(self, subject: str, kind: str, body: bytes, headers: dict) -> str:
         from naas_abi_sdk.jobs import seal_fields
 
@@ -329,6 +365,19 @@ class BrokerControl:
             await ensure_stream(js, project)  # no host started yet
             ack = await js.publish(
                 subjects.trigger, body, headers=headers, stream=stream
+            )
+        if not ack.duplicate:
+            # A duplicate stored nothing: it is the first trigger's run.
+            from naas_abi_sdk.jobs import run_key
+
+            await self._record(
+                request,
+                operation="trigger",
+                project=project,
+                module_id=module_id,
+                job_name=job,
+                run_id=run_key(job, ack.seq),
+                trigger_kind=kind,
             )
         return {"seq": ack.seq, "duplicate": bool(ack.duplicate)}
 
@@ -413,6 +462,14 @@ class BrokerControl:
                 SEAL_HEADER: self._seal(subject, "cancel", body, {}),
             },
         )
+        await self._record(
+            request,
+            operation="cancel",
+            project=project,
+            module_id=module_id,
+            job_name=job,
+            run_id=run_id,
+        )
 
     async def _job(
         self, js: Any, operation: str, fields: dict, request: _Request
@@ -482,6 +539,14 @@ class BrokerControl:
                 job,
                 schedules,
                 seal=lambda body: self._seal(trigger, "schedule", body, {}),
+            )
+            await self._record(
+                request,
+                operation="schedule",
+                project=project,
+                module_id=module_id,
+                job_name=job,
+                schedule_count=len(schedules),
             )
             return
         concurrency = fields.get("max_concurrency")

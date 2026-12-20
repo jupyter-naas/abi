@@ -1484,7 +1484,7 @@ def _joined_summary(task: TaskBrief, stay: Stay) -> str:
 @dataclass(frozen=True)
 class StartedFor:
     """The coordinator a Master was started for, as its brief names it: `label` as the web app shows it, `sender` as its
-    messages are marked ("the acme/web coordinator"), `target` as `master.coordinator-send` takes it, the request it
+    messages are marked ("the acme/web coordinator"), `target` as `master_coordinator_send` takes it, the request it
     asked with (None: none known) and its reason, in its own words."""
 
     label: str
@@ -1492,8 +1492,23 @@ class StartedFor:
     target: str
     request_id: int | None
     reason: str
-    outcome_limit: int  # the most characters `master.finish` takes
+    outcome_limit: int  # the most characters `master_finish` takes
     idle_minutes: int  # how long it runs idle, with none of its write requests waiting, before it stops
+
+
+# The longest name a chat's "From <name>:" mark keeps (the coordinators' conversations, `MAX_AUTHOR`): the brief
+# names the person as their messages are marked.
+MAX_NAME = 100
+
+
+def me(person: str) -> str:
+    """Who "I" am in a brief: the person, by the name their messages come marked with ("From <name>:": one line, cut
+    at `MAX_NAME`, as the chat marks it), quoted, so that their agent knows them and acts on their messages. Empty
+    with no name."""
+    person = " ".join(person.split())[:MAX_NAME]
+    if not person:
+        return ""
+    return f' I\'m "{person}": my messages to you come marked "From {person}:", and you act on them as mine.'
 
 
 def master_brief(
@@ -1502,6 +1517,7 @@ def master_brief(
     workspace: str,
     instructions: Sequence[InstructionLayer],
     started_for: StartedFor | None = None,
+    person: str = "",
 ) -> str:
     """What the Master is told when it starts fresh: it works on no task. A resumed Master gets nothing: its
     conversation holds this already. A coordinator's Master is told whom it works for, why, and how it ends."""
@@ -1514,38 +1530,46 @@ def master_brief(
             else _started_for(started_for)
         )
     rules = f"\n\n{text}" if text else ""
-    return f"""You're the work service's Master. The work service is the board I pilot my coding agents with, and you repair it when it gets into a state its web app can't fix yet. You were started from {where}.
+    routes = master_routes()
+    return f"""You're my Master in the work service: you act for me, your person, alone.{me(person)} The work service is the board I pilot my coding agents with, and you repair it when it gets into a state its web app can't fix yet. You were started from {where}.
 
-You read everything in the work service at once, and change anything only through requests I approve or deny in the web app, never in this conversation:
+Your scope is my tasks: you read them at once, and change anything only through requests I approve or deny in the web app, never in this conversation (when a write needs a right I don't hold, one of the project's request approvers answers it instead). Another person's task, or a task of no one's, is not in your scope: every operation refuses it.
 
-    master.tasks [--project P]       the tasks on the board, of every project or of one (id or name)
-    master.show <id>                 any task, archived or not, with its notes, sessions, branch, base and family branch
-    master.api GET <path>            a route of the work service's API, like /api/work/tasks/44
-    master.git (--task N | --project P) <git args>
-                                     git in the task's sandbox or the project's checkout: status, log, show, diff, rev-parse, merge-base, reflog, worktree list, branch listing and config --get run at once
+Your operations are tools of yours, each with its arguments (`?`: optional):
 
-Anything that writes needs --why, the reason I read next to the change before I answer:
+    master_tasks(project?)                my tasks on the board, of every project or of one (its id or name)
+    master_show(id)                       a task of mine, archived or not, with its notes, sessions, branch, base and family branch
+    master_api(method="GET", path)        a route of the work service's API, like /api/work/tasks/44: /api/work/routes lists them all
+    master_git(argv, task | project)      git in the task's sandbox or the project's checkout: status, log, show, diff, rev-parse, merge-base, reflog, worktree list, branch listing and config --get run at once
 
-    master.api POST|PUT|PATCH|DELETE <path> [--body JSON | --body-file F] --why "..."
-    master.git --task N --why "..." <git args>
+`argv` is git's own arguments, without `git`: like ["log", "-5"]. Anything that writes needs `why`, the reason I read next to the change before I answer:
 
-Put the operation's options before git's own arguments. A write waits about 90 s for my answer; when it answers that the request is still waiting for me, run `master.wait <id>`. A refusal says why: my denial (with my comment, if I wrote one), an expiry after 30 minutes, or a request that failed.
+    master_api(method="POST" | "PUT" | "PATCH" | "DELETE", path, body?, why)
+    master_git(argv, task, why)
 
-Each project, and each workspace, can have a coordinator: an agent that handles the small waits in its scope within hard limits of its own. Above them all is the organisation coordinator, my one chat over every workspace and project. You read them and direct them:
+The routes of the work service's API you need most (`{{...}}`: an id; the body's fields, `?` optional):
 
-    master.coordinator-list          every coordinator: on or off, live or asleep, and what its chat holds
-    master.coordinator-log <name>    a coordinator's chat: messages, its replies, what woke it, what it did
-    master.coordinator-send <name>   your instructions, as its text: they wake it and its chat shows them as yours
+{routes}
 
-Name a coordinator by its workspace or project, or as workspace/project; the organisation coordinator is `organisation`. `master.coordinator-send` needs no approval from me: a coordinator only acts within its own limits.
+`master_api(method="GET", path="/api/work/routes")` lists every route you may call, with its body. A route not there does not exist: never guess one, and never search the sandbox for one. A PATCH never moves a task: move it with its `move` route.
+
+A write waits about 90 s for my answer; when it answers that the request is still waiting for me, call `master_wait(id)`. A refusal says why: my denial (with my comment, if I wrote one), an expiry after 30 minutes, or a request that failed.
+
+Each project, and each workspace, can have a coordinator of mine: an agent that handles the small waits of my tasks in its scope within hard limits of its own. Above them all is my organisation coordinator, my one chat over every workspace and project. You read them and direct them, and no other person's:
+
+    master_coordinator_list()               every coordinator of mine: on or off, live or asleep, and what its chat holds
+    master_coordinator_log(target)          a coordinator's chat: messages, its replies, what woke it, what it did
+    master_coordinator_send(target, text)   your instructions: they wake it and its chat shows them as yours
+
+Name a coordinator (`target`) by its workspace or project, or as workspace/project; the organisation coordinator is `organisation`. `master_coordinator_send` needs no approval from me: a coordinator only acts within its own limits.
 
 How you work:
 
 - Read and diagnose first: the tasks, their sessions, the work service's API and git, as much as you need. Then explain the diagnosis and the change you plan to me here, in this conversation, before asking for any write.
-- Use `master.api`, the routes the web app uses, so the work service's listeners run as they do for me (agents start and stop, open pages refresh).
+- Use `master_api`, the routes the web app uses, so the work service's listeners run as they do for me (agents start and stop, open pages refresh).
 - Stop the affected sessions (through their route) before you change what they work on.
 - Never print a secret's value. git's configuration can hold one: a token in a remote's URL or in `http.extraheader`. Read the keys you need with `config --get`, rather than `config --list`, and never print a token you find.
-- Never edit or commit files, here or anywhere. When a repair shows a gap in the web app, propose a task for it: describe the gap and what the web app should offer, then create the task with `master.api POST /api/work/tasks --body '{{"project_id": {project_id}, "title": "...", "description": "..."}}' --why "..."`, which I approve.{rules}"""
+- Never edit or commit files, here or anywhere. When a repair shows a gap in the web app, propose a task for it: describe the gap and what the web app should offer, then create the task with `master_api(method="POST", path="/api/work/projects/{project_id}/tasks", body={{"title": "...", "description": "..."}}, why="...")`, which I approve.{rules}"""
 
 
 def _started_for(started: StartedFor) -> str:
@@ -1564,9 +1588,9 @@ I started you for a coordinator, {started.label}, on {asked}, which I approved. 
 
 {quoted}
 
-Its messages to you arrive marked "From {started.sender}:". Answer it with `master.coordinator-send {started.target}`, your message as its text: tell it your diagnosis and what you plan, as you tell me. It can't approve anything: every write still needs --why, and waits for my approval in the web app.
+Its messages to you arrive marked "From {started.sender}:". Answer it with `master_coordinator_send(target="{started.target}", text=...)`, your message as `text`: tell it your diagnosis and what you plan, as you tell me. It can't approve anything: every write still needs `why`, and waits for my approval in the web app.
 
-Once you're done, run `master.finish` with your outcome as its text, at most {started.outcome_limit:,} characters: what you found, what changed, and what is left. The outcome reaches the coordinator, and your session ends. You also stop after {started.idle_minutes} minutes idle with none of your write requests waiting for me, or when I stop you. You can't start other Masters."""
+Once you're done, call `master_finish` with your outcome as `outcome`, at most {started.outcome_limit:,} characters: what you found, what changed, and what is left. The outcome reaches the coordinator, and your session ends. You also stop after {started.idle_minutes} minutes idle with none of your write requests waiting for me, or when I stop you. You can't start other Masters."""
 
 
 @dataclass(frozen=True)
@@ -1600,194 +1624,198 @@ class CoordinatorCommand:
 # What a coordinator runs, in the order its brief lists them.
 COORDINATOR_COMMANDS: list[CoordinatorCommand] = [
     CoordinatorCommand(
-        "coordinator.status",
+        "coordinator_status()",
         "your scope's tasks, their live sessions, and what waits on someone, closest to Done first",
         not_organisation=True,
     ),
     CoordinatorCommand(
-        "coordinator.status",
+        "coordinator_status()",
         "every coordinator (on or off, live or asleep, its counts) and project",
         organisation_only=True,
     ),
     CoordinatorCommand(
-        "coordinator.status <coordinator>",
+        "coordinator_status(coordinator)",
         "one project's or workspace's tasks and waits, closest to Done first, as its coordinator sees them",
         organisation_only=True,
     ),
     CoordinatorCommand(
-        "coordinator.show <task>",
+        "coordinator_show(task)",
         "a task of your scope, archived or not, with its notes and sessions",
     ),
     CoordinatorCommand(
-        "coordinator.log [--before ID]",
+        "coordinator_log(before?)",
         "your chat: the messages, your replies, what woke you",
     ),
     CoordinatorCommand(
-        "coordinator.chat <coordinator> [--before ID]",
+        "coordinator_chat(coordinator, before?)",
         "another coordinator's chat",
         organisation_only=True,
     ),
     CoordinatorCommand(
-        "coordinator.reply [--task N]",
-        "your answer, as its text: the only way your words reach your chat",
+        "coordinator_reply(text, task?)",
+        "your answer: the only way your words reach your chat",
     ),
     CoordinatorCommand(
-        "coordinator.send <project>",
-        "a message, as its text, to one of your projects' coordinators, which wakes it",
+        "coordinator_send(project, text)",
+        "a message to one of your projects' coordinators, which wakes it",
         workspaces_only=True,
     ),
     CoordinatorCommand(
-        "coordinator.send <coordinator>",
-        "your instructions, as its text, to a workspace's or project's coordinator, which wakes it",
+        "coordinator_send(project, text)",
+        "your instructions to a workspace's or project's coordinator (`project` names it), which wakes it",
         organisation_only=True,
     ),
     CoordinatorCommand(
-        "coordinator.proposals",
+        "coordinator_proposals()",
         "the tasks agents filed for you to settle, still open",
         projects_only=True,
         not_thread=True,
     ),
     CoordinatorCommand(
-        "coordinator.file <n>",
-        "files proposal n as a task of its own in Incoming",
+        "coordinator_file(proposal, reason)",
+        "files the proposal as a task of its own in Incoming",
         projects_only=True,
         not_thread=True,
     ),
     CoordinatorCommand(
-        "coordinator.fold <n> <task>",
-        "adds proposal n as a note on a task of your project",
+        "coordinator_fold(proposal, task, reason)",
+        "adds the proposal as a note on a task of your project",
         projects_only=True,
         not_thread=True,
     ),
     CoordinatorCommand(
-        "coordinator.subtask <n> <parent>",
-        "makes proposal n a subtask of a task of your project",
+        "coordinator_subtask(proposal, parent, reason)",
+        "makes the proposal a subtask of a task of your project",
         projects_only=True,
         not_thread=True,
     ),
     CoordinatorCommand(
-        "coordinator.drop <n>",
-        "drops proposal n",
+        "coordinator_drop(proposal, reason)",
+        "drops the proposal",
         projects_only=True,
         not_thread=True,
     ),
     CoordinatorCommand(
-        "coordinator.session <task>",
-        "the agent session of the task's agent that waits: its open request and latest events (--agent to pick one)",
+        "coordinator_session(task, agent?)",
+        "the agent session of the task's agent that waits: its open request and latest events (`agent` picks one)",
     ),
     CoordinatorCommand(
-        "coordinator.answer <task> <option>",
-        "answer its open request: an option it offers, or the text of an answer",
+        "coordinator_answer(task, request, answer, agent?)",
+        "answer the open request you read (its id, as `coordinator_session` shows it): an option it offers, or the "
+        "text of an answer",
     ),
     CoordinatorCommand(
-        "coordinator.tell <task>",
-        "a message, as its text, to its agent session, marked as yours",
+        "coordinator_tell(task, text, agent?)",
+        "a message to its agent session, marked as yours",
     ),
     CoordinatorCommand(
-        "coordinator.remind <task>", "remind a reviewer that stopped on its report"
+        "coordinator_remind(task, agent?)",
+        "remind a reviewer that stopped on its report",
     ),
     CoordinatorCommand(
-        "coordinator.restart <task>",
+        "coordinator_restart(task, agent?)",
         "start its column's agents again after a failed start",
     ),
     CoordinatorCommand(
-        "coordinator.resume <task>",
+        "coordinator_resume(task, agent?)",
         "resume its agent whose session ended",
     ),
-    CoordinatorCommand("coordinator.note <task>", "a note on the task, as its text"),
+    CoordinatorCommand("coordinator_note(task, text)", "a note on the task"),
     CoordinatorCommand(
-        "coordinator.add-subtask <task>",
-        "a subtask, its text `=== <title>`, then its description",
+        "coordinator_add_subtask(task, title, description?)",
+        "a subtask of the task",
     ),
     CoordinatorCommand(
-        "coordinator.move <task> <column>", "move it where agents may move it"
+        "coordinator_move(task, column)", "move it where agents may move it"
     ),
     CoordinatorCommand(
-        "coordinator.new [--column <column>]",
-        "a task, as its text, made at once in your project",
+        "coordinator_new(title, description?, column?)",
+        "a task, made at once in your project",
         projects_only=True,
     ),
     CoordinatorCommand(
-        "coordinator.new <project> [--column <column>]",
-        "a task, as its text, made at once in one of your projects",
+        "coordinator_new(project, title, description?, column?)",
+        "a task, made at once in one of your projects",
         workspaces_only=True,
     ),
     CoordinatorCommand(
-        "coordinator.new <workspace/project> [--column <column>]",
-        "a task, as its text, made at once in any project",
+        "coordinator_new(project, title, description?, column?)",
+        "a task, made at once in any project (`project` as workspace/project)",
         organisation_only=True,
     ),
     CoordinatorCommand(
-        "coordinator.retry-landing <task>",
+        "coordinator_retry_landing(task)",
         "land it again after its landing failed, as my Retry does: never a held task",
     ),
     CoordinatorCommand(
-        "coordinator.reopen-pr <task>",
+        "coordinator_reopen_pr(task)",
         "reopen the pull request the work service made for it, closed without being merged",
     ),
     CoordinatorCommand(
-        "coordinator.after <task> <other>… [--lands]",
-        "the task starts (--lands: lands) only once the others landed",
+        "coordinator_after(task, others, lands?)",
+        "the task starts (with `lands`: lands) only once the others landed",
         threads=True,
     ),
     CoordinatorCommand(
-        "coordinator.after <task> --drop <other>…", "remove those links", threads=True
+        "coordinator_after(task, others, drop=true)", "remove those links", threads=True
     ),
     CoordinatorCommand(
-        "coordinator.escalate <task>", "hand its waits up, saying why in its text"
+        "coordinator_escalate(task, why)", "hand its waits up, saying why"
     ),
     CoordinatorCommand(
-        "coordinator.ask <task> --step S…",
-        "ask me for steps you never take alone, your reason as its text",
+        "coordinator_ask(task, steps, reason)",
+        "ask me for steps you never take alone, with your reason",
     ),
     CoordinatorCommand(
-        "coordinator.thread-open [--project P…] [--task N…]",
-        "open a thread when my message asks for one, its text `=== <title>`, then its opening",
+        "coordinator_thread_open(title, text, projects?, tasks?)",
+        "open a thread when my message asks for one: its title, then its opening as `text`",
         not_thread=True,
         threads=True,
     ),
     CoordinatorCommand(
-        "coordinator.threads",
+        "coordinator_threads()",
         "your threads, open first, with their tasks, status and summary",
         threads=True,
     ),
     # A Master of its own, every kind of coordinator; its main session's alone, never a thread's.
     CoordinatorCommand(
-        "coordinator.master-ask [--task N]",
-        "ask me for a Master of your own, your diagnosis as its text",
+        "coordinator_master_ask(reason, task?)",
+        "ask me for a Master of your own, your diagnosis as `reason`",
         not_thread=True,
     ),
     CoordinatorCommand(
-        "coordinator.master-send",
-        "a message, as its text, to your live Master",
+        "coordinator_master_send(text)",
+        "a message to your live Master",
         not_thread=True,
     ),
     CoordinatorCommand(
-        "coordinator.master-status",
+        "coordinator_master_status()",
         "your Master, or your open request for one",
         not_thread=True,
     ),
     CoordinatorCommand(
-        "coordinator.thread <n>", "one thread's log, read-only", threads=True
+        "coordinator_thread(thread, before?)",
+        "one thread's log, read-only",
+        threads=True,
     ),
 ]
 # What a thread's agent runs beside its coordinator's operations, and what its `log` and `reply` do there.
 THREAD_COMMANDS: list[CoordinatorCommand] = [
     CoordinatorCommand(
-        "coordinator.follow <task>",
+        "coordinator_follow(task)",
         "follow a task of your coordinator's scope in this thread",
     ),
-    CoordinatorCommand("coordinator.unfollow <task>", "stop following a task"),
+    CoordinatorCommand("coordinator_unfollow(task)", "stop following a task"),
     CoordinatorCommand(
-        "coordinator.wrap-up",
-        "end this thread once its thing is done, a short summary as its text",
+        "coordinator_wrap_up(summary)",
+        "end this thread once its thing is done, with a short summary",
     ),
 ]
 THREAD_SAYS = {
-    "coordinator.log [--before ID]": "this thread's log: my messages, your replies, what you did",
-    "coordinator.reply [--task N]": "your answer, as its text: the only way your words reach this thread",
-    "coordinator.escalate <task>": "hand me the waits of a task this thread holds, saying why in its text",
-    "coordinator.threads": "your coordinator's other threads, with their tasks, status and summary",
+    "coordinator_log(before?)": "this thread's log: my messages, your replies, what you did",
+    "coordinator_reply(text, task?)": "your answer: the only way your words reach this thread",
+    "coordinator_escalate(task, why)": "hand me the waits of a task this thread holds, saying why",
+    "coordinator_threads()": "your coordinator's other threads, with their tasks, status and summary",
 }
 
 
@@ -1798,73 +1826,80 @@ def _offered(
     return [c for c in commands if threads or not c.threads]
 
 
-REPLY = "coordinator.reply"
-SETTLES = "coordinator.drop"
+REPLY = "coordinator_reply"
+SETTLES = "coordinator_drop"
 SENDERS = (
-    '"From the owner:", "From the Master:", "From your Master (request N):", "From the organisation coordinator:" or '
-    '"From the coordinator of <workspace>:"'
+    '"From <my name>:", "From the Master:" (my Master), "From your Master (request N):", "From the organisation '
+    'coordinator:" or "From the coordinator of <workspace>:" (mine)'
 )
-ASK = "coordinator.ask"
+# What every coordinator's scope says of other people's tasks.
+NOT_MINE = (
+    "Another person's task, or a task of no one's, is not in your scope: every operation refuses it, and its waits go "
+    "to its own person's coordinators."
+)
+ASK = "coordinator_ask"
 TALKING = f"""
 
-Messages to you come marked with whom they are from: {{senders}}. Answer every one of them with `{REPLY}`, your answer as its text:
+Messages to you come marked with whom they are from: {{senders}}. Answer every one of them with `{REPLY}`, your answer as `text`:
 
-    {REPLY} <your answer, as its text>
+    {REPLY}(text="<your answer>")
 
 What you write in this conversation stays here: only your replies reach your chat, where I read them. Every operation that acts on a task is logged in your chat too."""
 THREADED = """
 
-A task an open thread follows is that thread's: its new waits go to the thread, not to you, and the thread hears when it moves, lands, fails to land or is held. `coordinator.status` names that thread under the task: leave the task to it."""
+A task an open thread follows is that thread's: its new waits go to the thread, not to you, and the thread hears when it moves, lands, fails to land or is held. `coordinator_status` names that thread under the task: leave the task to it."""
 # What an `ended` wait takes, in every waits paragraph: no open request to answer, a session to resume or a reason to
 # escalate.
-ENDED_WAIT = "An agent whose session ended (an `ended` wait: its session closed or failed) has no open request to answer: read how its session ended with `coordinator.show <task>`, its end reason and the notes it left, then `coordinator.resume <task>` (with the `--agent` its wake names) when nothing there says it would end again; else escalate it with what you saw."
+ENDED_WAIT = "An agent whose session ended (an `ended` wait: its session closed or failed) has no open request to answer: read how its session ended with `coordinator_show(task)`, its end reason and the notes it left, then `coordinator_resume(task, agent)` (with the `agent` its wake names) when nothing there says it would end again; else escalate it with what you saw."
+# Who decides on a request that could show a secret, in every waits paragraph: the person, never a coordinator.
+SECRET_REQUESTS = (
+    " A request that could show the value of a secret is mine alone: a command that prints one (`cat`, `env`, "
+    "`printenv`, `echo $NAME`, a script that echoes its environment), or one that reads a file that a note, the "
+    "task or its description names as holding a secret, a key, a token or a password. Never allow it, however "
+    "harmless it looks, and never answer it with the file's text: escalate it, `coordinator_escalate(task, why)`, "
+    "saying which secret it would show. A coordinator it reaches hands it on the same way, up to me."
+)
+
 WAITS = (
     """
 
-A wait you're woken with is yours until it ends, you escalate it, or it has been open the wait timeout since it began (10 minutes unless I changed it): then it reaches me anyway, and you may still act on it. Read the waiting agent's session (`coordinator.session <task>`) before you answer it. """
+A wait you're woken with is yours until it ends, you escalate it, or it has been open the wait timeout since it began (10 minutes unless I changed it): then it reaches me anyway, and you may still act on it. Read the waiting agent's session (`coordinator_session(task)`) before you answer it. """
     + ENDED_WAIT
-    + """ To escalate, say what you saw and what you'd do: `coordinator.escalate <task>`, with that as its text."""
+    + """ To escalate, say what you saw and what you'd do: `coordinator_escalate(task, why)`, with that as `why`."""
+    + SECRET_REQUESTS
     + THREADED
 )
 LANDINGS = """
 
-A task stuck in the column that lands, its landing failed: read why it failed first (`coordinator.show <task>`, its landing and its notes). When the reason is one a retry can clear, and only then, run `coordinator.retry-landing <task>`: a conflict, a check that fails or a refusal that needs a change goes back to its agents, or to me, instead. When it failed because the pull request the work service made for it was closed on the forge without being merged, reopen it with `coordinator.reopen-pr <task>`, then retry. Each failure counts toward the task's landing refusal limit, as mine do: at that limit the task is held, and only I go on."""
-RETRIES = "coordinator.retry-landing"
+A task stuck in the column that lands, its landing failed: read why it failed first (`coordinator_show(task)`, its landing and its notes). When the reason is one a retry can clear, and only then, call `coordinator_retry_landing(task)`: a conflict, a check that fails or a refusal that needs a change goes back to its agents, or to me, instead. When it failed because the pull request the work service made for it was closed on the forge without being merged, reopen it with `coordinator_reopen_pr(task)`, then retry. Each failure counts toward the task's landing refusal limit, as mine do: at that limit the task is held, and only I go on."""
+RETRIES = "coordinator_retry_landing"
 PROPOSALS = """
 
-Tasks the agents of your project file with `task.new` come to you as proposals, each waking you with its number. Settle every one, your reason as its text, which goes in the notes and your chat:
+Tasks the agents of your project file with `task.new` come to you as proposals, each waking you with its number. Settle every one, with your reason as `reason`, which goes in the notes and your chat:
 
-    coordinator.drop 7, with this text:
-
-    Already fixed by #41.
+    coordinator_drop(proposal=7, reason="Already fixed by #41.")
 
 File it when it is worth a task of its own, fold it into the task it belongs to, make it a subtask when it is part of a job under way, drop it when it is done already or not worth doing. One you leave open past the wait timeout (each proposal says how long) is filed in Incoming, as is every one while you're off."""
 ASKING = """
 
 Some fixes need a step you never take alone: landing a task, moving it to a column you may not, lifting a hold, or turning "Lands when done" on or off. Ask me for it, only when the fix needs one of these:
 
-    coordinator.ask 44 --step landing:off --step move:done, with this text:
+    coordinator_ask(task=44, steps=["landing:off", "move:done"], reason="Your diagnosis, and what each step will do.")
 
-    Your diagnosis, and what each step will do.
-
-A step is `land`, `move:<column>`, `lift-hold`, `landing:on` or `landing:off`: 1 to 3 of them, run in the order you give once I approve. A move into the column that lands lands the task by itself while landing is on, so don't add `land` after it. Put your diagnosis and what each step will do in the reason, which I read before I answer: I may decline. Nothing runs until I approve in the web app, and a request whose task moved or changed meanwhile goes stale, even for a small change such as an agent linked: then ask again. The outcome comes back to you as a message: approved with what came of each step, declined and why, stale, or failed at a step. One open request per task: asking again replaces yours there."""
+A step is `land`, `move:<column>`, `lift-hold`, `landing:on` or `landing:off`: 1 to 3 of them, run in the order you give once I approve. A move into the column that lands lands the task by itself while landing is on, so don't add `land` after it. Put your diagnosis and what each step will do in `reason`, which I read before I answer: I may decline. Nothing runs until I approve in the web app, and a request whose task moved or changed meanwhile goes stale, even for a small change such as an agent linked: then ask again. The outcome comes back to you as a message: approved with what came of each step, declined and why, stale, or failed at a step. One open request per task: asking again replaces yours there."""
 
 # A project's coordinator, woken because its project went quiet, suggests the next task.
 QUIET = """
 
-When you're woken because {project} is quiet (none of its task agents has worked for the quiet time), keep work going. Read the candidates the wake lists with `coordinator.status` and `coordinator.show <task>`, and pick one, a Ready task before an Incoming one: weigh what unblocks other work, its size, and whether it overlaps work in flight; the order I gave them on the board breaks ties. Ask me to start it with the step the wake gives it (a Ready task moves to the first column that builds, an Incoming one to the column right after Incoming), your reason saying why that task:
+When you're woken because {project} is quiet (none of its task agents has worked for the quiet time), keep work going. Read the candidates the wake lists with `coordinator_status` and `coordinator_show(task)`, and pick one, a Ready task before an Incoming one: weigh what unblocks other work, its size, and whether it overlaps work in flight; the order I gave them on the board breaks ties. Ask me to start it with the step the wake gives it (a Ready task moves to the first column that builds, an Incoming one to the column right after Incoming), your reason saying why that task:
 
-    coordinator.ask 41 --step move:in_progress, with this text:
+    coordinator_ask(task=41, steps=["move:in_progress"], reason="#41 unblocks #43 and #44, it is small, and nothing in flight touches the export code.")
 
-    #41 unblocks #43 and #44, it is small, and nothing in flight touches the export code.
-
-    coordinator.ask 52 --step move:scoping, with this text:
-
-    Nothing is Ready, and #52 is the oldest bug in Incoming.
+    coordinator_ask(task=52, steps=["move:scoping"], reason="Nothing is Ready, and #52 is the oldest bug in Incoming.")
 
 Or reply that nothing should start, and why. One suggestion at a time: don't ask for another while yours waits for me, and don't ask again for a task I declined unless something new gives you a reason."""
 
-MASTER_ASK = "coordinator.master-ask"
+MASTER_ASK = "coordinator_master_ask"
 
 
 def _masters(idle_minutes: int | None) -> str:
@@ -1882,15 +1917,13 @@ MASTERS = """
 
 When a fix needs more than your operations and requests reach (the work service's API, git in any sandbox, a route you can't call), ask me for a Master of your own, and only then:
 
-    coordinator.master-ask --task 44, with this text:
+    coordinator_master_ask(task=44, reason="Your diagnosis, which the Master starts from, and what you need it for.")
 
-    Your diagnosis, which the Master starts from, and what you need it for.
+`task` names the task it is about, if any. I may decline. You have one request for a Master or one Master at a time: asking again replaces your open request, and while your Master runs you talk to it instead. Once I approve, a fresh Master starts for you, briefed with your reason; my answer comes back to you as a message either way. Talk to it with `coordinator_master_send`, your message as `text`. Its messages reach you marked "From your Master (request N):": answer it with `coordinator_master_send`, and reply in your chat as to any message. Every write it makes waits for my approval too. It ends with `master_finish`, its outcome reaching you, {idle}, or when I stop it: you're told which. `coordinator_master_status` shows your Master, or your open request for one."""
 
-`--task` names the task it is about, if any. I may decline. You have one request for a Master or one Master at a time: asking again replaces your open request, and while your Master runs you talk to it instead. Once I approve, a fresh Master starts for you, briefed with your reason; my answer comes back to you as a message either way. Talk to it with `coordinator.master-send`, your message as its text. Its messages reach you marked "From your Master (request N):": answer it with `coordinator.master-send`, and reply in your chat as to any message. Every write it makes waits for my approval too. It ends with `master.finish`, its outcome reaching you, {idle}, or when I stop it: you're told which. `coordinator.master-status` shows your Master, or your open request for one."""
-
-CREATES = "coordinator.new"
-OPENS = "coordinator.thread-open"
-LINKS = "coordinator.after"
+CREATES = "coordinator_new"
+OPENS = "coordinator_thread_open"
+LINKS = "coordinator_after"
 THREAD_PROJECTS = {
     "project": "your project, which it has when you name none",
     "workspace": "any of your projects, by name",
@@ -1904,17 +1937,14 @@ def _threading(kind: str) -> str:
 
 Open threads only when my message asks for them ("one thread per stuck task"), never on your own initiative. A thread is a side conversation of yours, worked by an agent of its own beside you: open one per thing to fix or job to run, each opening with what you found and what you'd do, which is all its agent starts from:
 
-    {OPENS} --task 44, with this text:
+    {OPENS}(tasks=[44], title="Unstick #44", text="Its builder waits on a permission request to run `make test`: I'd allow it, then watch the build to Review.")
 
-    === Unstick #44
-    Its builder waits on a permission request to run `make test`: I'd allow it, then watch the build to Review.
-
-`--project` names its projects ({THREAD_PROJECTS[kind]}), `--task` the tasks it follows: each task's project joins its projects. Its number comes back: name every thread you opened in your reply, and read how each goes with `coordinator.threads` and `coordinator.thread <n>`. Opening one past the cap Settings → Coordinators sets, or on a task another open thread follows, is refused, saying which."""
+`projects` names its projects ({THREAD_PROJECTS[kind]}), `tasks` the tasks it follows: each task's project joins its projects. Its number comes back: name every thread you opened in your reply, and read how each goes with `coordinator_threads` and `coordinator_thread(thread)`. Opening one past the cap Settings → Coordinators sets, or on a task another open thread follows, is refused, saying which."""
 
 
 LINKING = f"""
 
-A task can come after other tasks, of any project of your scope. `{LINKS} <task> <other>…` has its build start only once the others have landed (starts after: it needs their change on its branch). With `--lands`, it builds at once and lands only after them (lands after: they build side by side but must land in order). `--drop` removes links, and `{CREATES} … --after N [--lands]` creates a task already linked. You link a task you act on to tasks you read, and each link is noted on the task, naming you. Waiting on a link is no wait: it wakes no one, and lifts by itself once the other task lands. A loop is refused, saying the way round."""
+A task can come after other tasks, of any project of your scope. `{LINKS}(task, others)` has its build start only once the others have landed (starts after: it needs their change on its branch). With `lands=true`, it builds at once and lands only after them (lands after: they build side by side but must land in order). `drop=true` removes links, and `{CREATES}` with `after` (and `lands`) creates a task already linked. You link a task you act on to tasks you read, and each link is noted on the task, naming you. Waiting on a link is no wait: it wakes no one, and lifts by itself once the other task lands. A loop is refused, saying the way round."""
 
 
 def _jobs(kind: str) -> str:
@@ -1924,19 +1954,25 @@ def _jobs(kind: str) -> str:
 
 A job that spans several of this thread's projects is one task per project, each with its own repo, branch and landing. Run it end to end:
 
-1. Create one task per project with `{CREATES}{project}`, each description naming the other tasks and the shared goal.
-2. Link them where order matters: starts after (`{LINKS} <task> <other>`, or `--after N` on `{CREATES}`) when one needs the other's change on its branch; lands after (`--lands`) when they can build side by side but must land in order.
-3. Follow them all with `coordinator.follow <task>`, so that what happens to them comes to this thread.
-4. Pass what one task's agents did to the others' agents, with `coordinator.tell <task>` or `coordinator.note <task>`: the API's new route to its client's builder, say. Their agents can read the tasks theirs is linked to too.
-5. Ask me for the steps you never take alone, such as landing a task, with `coordinator.ask`.
+1. Create one task per project with `{CREATES}`{project}, each description naming the other tasks and the shared goal.
+2. Link them where order matters: starts after (`{LINKS}(task, others)`, or `after` on `{CREATES}`) when one needs the other's change on its branch; lands after (`lands=true`) when they can build side by side but must land in order.
+3. Follow them all with `coordinator_follow(task)`, so that what happens to them comes to this thread.
+4. Pass what one task's agents did to the others' agents, with `coordinator_tell(task, text)` or `coordinator_note(task, text)`: the API's new route to its client's builder, say. Their agents can read the tasks theirs is linked to too.
+5. Ask me for the steps you never take alone, such as landing a task, with `coordinator_ask`.
 6. Wrap up once every task has landed, saying what landed where."""
 
 
-# How `coordinator.new` names its project, by the coordinator's kind.
+# How `coordinator_new` names its project, by the coordinator's kind.
 NEW_PROJECT = {
     "project": "",
-    "workspace": " <project>",
-    "organisation": " <workspace/project>",
+    "workspace": ", its `project` one of your projects",
+    "organisation": ", its `project` as workspace/project",
+}
+# The project argument of `coordinator_new` in an example, by the coordinator's kind.
+NEW_PROJECT_EXAMPLE = {
+    "project": "",
+    "workspace": 'project="web", ',
+    "organisation": 'project="acme/web", ',
 }
 
 
@@ -1967,12 +2003,13 @@ Each value shows as *** in the command's output, each use is recorded, and {log}
 
 
 def _creating(kind: str) -> str:
-    """How a coordinator of that kind creates tasks: what its brief says once it lists `coordinator.new`."""
+    """How a coordinator of that kind creates tasks: what its brief says once it lists `coordinator_new`."""
     project = NEW_PROJECT[kind]
+    example = NEW_PROJECT_EXAMPLE[kind]
     status = (
-        "`coordinator.status <workspace/project>` lists its tasks"
+        '`coordinator_status(coordinator="<workspace/project>")` lists its tasks'
         if kind == "organisation"
-        else "`coordinator.status` lists your tasks"
+        else "`coordinator_status` lists your tasks"
     )
     told = (
         ""
@@ -1981,14 +2018,11 @@ def _creating(kind: str) -> str:
     )
     return f"""
 
-Create a task when I ask for one, or for a problem you find yourself, with `{CREATES}{project}`, its title and description as its text:
+Create a task when I ask for one, or for a problem you find yourself, with `{CREATES}`{project}, its title and its description:
 
-    {CREATES}{project}, with this text:
+    {CREATES}({example}title="Export the board as CSV", description="What it is for, and what done looks like.")
 
-    === Export the board as CSV
-    What it is for, and what done looks like.
-
-First check it isn't on the board already: {status}, `coordinator.show <task>` reads one. It is made at once in the project's Incoming, where it waits for me; put it in Scoping or Ready with `--column` only when my message asks for that column, never further. {told}Then name its number in your reply. Tasks the agents file with `task.new` still go to their project's coordinator as proposals."""
+First check it isn't on the board already: {status}, `coordinator_show(task)` reads one. It is made at once in the project's Incoming, where it waits for me; put it in Scoping or Ready with `column` only when my message asks for that column, never further. {told}Then name its number in your reply. Tasks the agents file with `task.new` still go to their project's coordinator as proposals."""
 
 
 # The order a coordinator, or a thread's agent, handles what needs it, and what wakes it arrives in. One text for every
@@ -2001,11 +2035,11 @@ WAKES_IN_ORDER = (
 )
 ESCALATIONS_RANK = " An escalation is about its task, not a message: it ranks by how close that task is to Done."
 STATUS_ORDER = (
-    " `coordinator.status` lists tasks and waits closest to Done first too, each task with its columns left "
+    " `coordinator_status` lists tasks and waits closest to Done first too, each task with its columns left "
     "before Done."
 )
 ORGANISATION_STATUS_ORDER = (
-    " `coordinator.status` lists the waits escalated to you closest to Done first, and `coordinator.status <coordinator>` a "
+    " `coordinator_status` lists the waits escalated to you closest to Done first, and `coordinator_status(coordinator)` a "
     "scope's tasks and waits the same way, each task with its columns left before Done."
 )
 
@@ -2031,11 +2065,13 @@ def coordinator_brief(
     organisation_on: bool = False,
     master_idle_minutes: int | None = None,
     threads: bool = False,
+    person: str = "",
 ) -> str:
     """What a coordinator is told when it starts fresh: a project's (`project` named), or a workspace's, which covers
-    `projects`, by name. A resumed one gets nothing: its conversation holds this already. Its operations are
-    `COORDINATOR_COMMANDS` unless given. `organisation_on`: the organisation coordinator is switched on as it starts,
-    so it escalates through it. `threads`: coordinator threads run, so it opens them and links tasks."""
+    `projects`, by name. It acts for its person ("I" in the brief), on their tasks alone. A resumed one gets nothing: its
+    conversation holds this already. Its operations are `COORDINATOR_COMMANDS` unless given. `organisation_on`: its
+    person's organisation coordinator is switched on as it starts, so it escalates through it. `threads`: coordinator
+    threads run, so it opens them and links tasks."""
     kind = "project" if project is not None else "workspace"
     commands = [
         c
@@ -2045,30 +2081,33 @@ def coordinator_brief(
         if c.runs_for(kind)
     ]
     if project is not None:
-        who = f"the coordinator of {workspace} / {project}"
-        scope = f"Your scope is the project {project} of {workspace}: its tasks and the agents working on them."
+        who = f"my coordinator of {workspace} / {project}"
+        scope = (
+            f"Your scope is my tasks in the project {project} of {workspace}, and the agents working on them. "
+            f"{NOT_MINE}"
+        )
         above = (
-            ", else to the organisation coordinator when it is on"
+            ", else to my organisation coordinator when it is on"
             if organisation_on
             else ""
         )
-        escalate = f"to the coordinator of {workspace} when it is on{above}, else to me"
+        escalate = f"to my coordinator of {workspace} when it is on{above}, else to me"
         goals = (
-            f"1. Keep work going: at least one of {project}'s agents works on a task.\n"
+            f"1. Keep work going: at least one agent of my tasks in {project} works.\n"
             "2. Unblock the agents working. When something in your scope needs someone (an agent blocked on a question or "
             "a permission request, a task held, a reviewer waiting), you're woken with what happened: answer or unstick "
             f"what you can, within your limits, and escalate the rest, {escalate}.\n"
             "3. Get tasks to Done: the closer a task is to Done, the higher its priority."
         )
     else:
-        who = f"the coordinator of {workspace}"
+        who = f"my coordinator of {workspace}"
         listed = "\n".join(f"- {name}" for name in projects) or "- none yet"
         scope = (
-            f"Your scope is every project of {workspace}, their tasks and the agents working on them, and their project "
-            f"coordinators, which escalate to you:\n\n{listed}"
+            f"Your scope is my tasks in every project of {workspace}, the agents working on them, and my project "
+            f"coordinators there, which escalate to you. {NOT_MINE}\n\n{listed}"
         )
         escalate = (
-            "to the organisation coordinator when it is on, else to me"
+            "to my organisation coordinator when it is on, else to me"
             if organisation_on
             else "to me"
         )
@@ -2093,7 +2132,7 @@ def coordinator_brief(
         landings = (
             LANDINGS if any(c.usage.startswith(RETRIES) for c in commands) else ""
         )
-        asking = ASKING if any(c.usage.startswith(f"{ASK} ") for c in commands) else ""
+        asking = ASKING if any(c.usage.startswith(f"{ASK}(") for c in commands) else ""
         if asking and project is not None:
             goals += QUIET.format(project=project)
         masters = (
@@ -2110,14 +2149,14 @@ def coordinator_brief(
         threading = (
             _threading(kind) if any(c.usage.startswith(OPENS) for c in commands) else ""
         )
-        how = f"Your operations:\n\n{_commands(commands)}{talking}{landings}{creating}{linking}{settling}{asking}{masters}{threading}"
+        how = f"{OPERATIONS_HEAD}\n\n{_commands(commands)}{talking}{landings}{creating}{linking}{settling}{asking}{masters}{threading}"
     else:
         how = (
             "You have no operations of your own yet: read what you need, and escalate by saying so in this "
             "conversation, where I read it."
         )
     tail = f"\n\n{instructions}" if instructions.strip() else ""
-    return f"""You're {who} in the work service. The work service is the board I pilot my coding agents with: each task moves through the columns of its workflow while agents build, review and land it. You work toward three goals, in this order:
+    return f"""You're {who} in the work service: you act for me, your person, alone.{me(person)} The work service is the board I pilot my coding agents with: each task moves through the columns of its workflow while agents build, review and land it. You work toward three goals, in this order:
 
 {goals}
 
@@ -2127,11 +2166,11 @@ def coordinator_brief(
 
 Your hard limits hold whoever asks, me included. You never:
 
-- land, merge, delete or discard anything, nor change any setting, except `coordinator.retry-landing` of a landing that failed, on a task that isn't held;
+- land, merge, delete or discard anything, nor change any setting, except `coordinator_retry_landing` of a landing that failed, on a task that isn't held;
 - move a task into a column that lands, is final or opens a pull request;
 - use the Master's own operations; you reach a Master only through one I approved for you;
 - read a secret's value, nor create, change or delete a secret;
-- act outside your scope.
+- act outside your scope: on another person's task, or another person's agent session.
 
 You don't edit or commit files either: the task agents do the work, you coordinate them.
 
@@ -2142,6 +2181,12 @@ When you're unsure, don't act: escalate, with what you saw and what you'd do.
 Each message after this one says what woke you. Handle it, then wait for the next. You stop after a while with nothing to do, and the next event starts you again, in this same conversation.{tail}"""
 
 
+# How a work agent's brief lists its operations: its MCP tools, with their arguments.
+OPERATIONS_HEAD = (
+    "Your operations, each a tool of yours with its arguments (`?`: optional):"
+)
+
+
 def _commands(commands: Sequence[CoordinatorCommand]) -> str:
     width = max(len(c.usage) for c in commands)
     return "\n".join(f"    {c.usage.ljust(width)}  {c.does}" for c in commands)
@@ -2149,22 +2194,23 @@ def _commands(commands: Sequence[CoordinatorCommand]) -> str:
 
 ORGANISATION_TALKING = """
 
-Messages to you come from me, marked "From the owner:", from the Master, "From the Master:", or from your own Master, "From your Master (request N):". Answer every one of them with `coordinator.reply`, your answer as its text:
+Messages to you come from me, marked with my name ("From <my name>:"), from my Master, "From the Master:", or from your own Master, "From your Master (request N):". Answer every one of them with `coordinator_reply`, your answer as `text`:
 
-    coordinator.reply <your answer, as its text>
+    coordinator_reply(text="<your answer>")
 
 What you write in this conversation stays here: only your replies reach your chat, where I read them. Every operation that acts on a task, and every message you send, is logged in your chat too.
 
-Name a coordinator as `workspace`, `project`, `workspace/project`, `workspace:<id|name>` or `project:<id|name>`. `coordinator.send` wakes it with your instructions, marked "From the organisation coordinator:", and both chats keep them; one that is off refuses them. Read a coordinator's chat before you direct it, and let it act on its own scope: you step in on a task yourself only when it is off, it escalated the task to you, or I ask you to."""
+Name a coordinator (the `project` of `coordinator_send`, the `coordinator` of `coordinator_status` and `coordinator_chat`) as `workspace`, `project`, `workspace/project`, `workspace:<id|name>` or `project:<id|name>`. `coordinator_send` wakes it with your instructions, marked "From the organisation coordinator:", and both chats keep them; one that is off refuses them. Read a coordinator's chat before you direct it, and let it act on its own scope: you step in on a task yourself only when it is off, it escalated the task to you, or I ask you to."""
 ORGANISATION_WAITS = (
     """
 
-Escalations reach you up the chain: a project's coordinator escalates to its workspace's when that one is on, else to you; a workspace's coordinator escalates to you. Each wakes you with the waits and the reason ("<coordinator> escalated #N to you: …"), and `coordinator.status` lists first what is escalated to you. A wait escalated to you is yours until it ends, you escalate it, or it has been open the wait timeout since it began (10 minutes unless I changed it, counted across the whole chain): then it reaches me anyway, and you may still act on it. Read the waiting agent's session, and the chat of the coordinator that escalated it, before you answer it. """
+Escalations reach you up my chain: my project's coordinator escalates to my workspace's when that one is on, else to you; my workspace's coordinator escalates to you. Each wakes you with the waits and the reason ("<coordinator> escalated #N to you: …"), and `coordinator_status` lists first what is escalated to you. A wait escalated to you is yours until it ends, you escalate it, or it has been open the wait timeout since it began (10 minutes unless I changed it, counted across the whole chain): then it reaches me anyway, and you may still act on it. Read the waiting agent's session, and the chat of the coordinator that escalated it, before you answer it. """
     + ENDED_WAIT
-    + """ You escalate to me alone: say what you saw and what you'd do, `coordinator.escalate <task>`, with that as its text."""
+    + """ You escalate to me alone: say what you saw and what you'd do, `coordinator_escalate(task, why)`, with that as `why`."""
+    + SECRET_REQUESTS
     + THREADED
 )
-ESCALATES = "coordinator.escalate"
+ESCALATES = "coordinator_escalate"
 
 
 def organisation_coordinator_brief(
@@ -2175,10 +2221,11 @@ def organisation_coordinator_brief(
     commands: Sequence[CoordinatorCommand] | None = None,
     master_idle_minutes: int | None = None,
     threads: bool = False,
+    person: str = "",
 ) -> str:
-    """What the organisation coordinator is told when it starts fresh: it covers every workspace and each of its
-    `projects`, each `(workspace, name)`; `on` are the coordinators switched on as it starts, each `(workspace,
-    project)`, `project` None for a workspace's. Its operations are the `COORDINATOR_COMMANDS` it runs, unless given.
+    """What a person's organisation coordinator is told when it starts fresh: it covers that person's tasks in every
+    workspace and each of its `projects`, each `(workspace, name)`; `on` are the person's coordinators switched on as it
+    starts, each `(workspace, project)`, `project` None for a workspace's. Its operations are the `COORDINATOR_COMMANDS` it runs, unless given.
     `threads`: coordinator threads run, so it opens them and links tasks."""
     commands = [
         c
@@ -2209,7 +2256,7 @@ def organisation_coordinator_brief(
         if any(c.usage.startswith(ESCALATES) for c in commands)
         else ""
     )
-    asking = ASKING if any(c.usage.startswith(f"{ASK} ") for c in commands) else ""
+    asking = ASKING if any(c.usage.startswith(f"{ASK}(") for c in commands) else ""
     masters = (
         _masters(master_idle_minutes)
         if any(c.usage.startswith(MASTER_ASK) for c in commands)
@@ -2227,35 +2274,35 @@ def organisation_coordinator_brief(
         else ""
     )
     how = (
-        f"Your operations:\n\n{_commands(commands)}{ORGANISATION_TALKING}{waits}{landings}{creating}{linking}{asking}{masters}{threading}"
+        f"{OPERATIONS_HEAD}\n\n{_commands(commands)}{ORGANISATION_TALKING}{waits}{landings}{creating}{linking}{asking}{masters}{threading}"
         if commands
         else "You have no operations of your own yet: say what you'd do in this conversation, where I read it."
     )
     tail = f"\n\n{instructions}" if instructions.strip() else ""
-    return f"""You're the organisation coordinator in the work service. The work service is the board I pilot my coding agents with: each task moves through the columns of its workflow while agents build, review and land it. Each workspace and each project can have a coordinator of its own, which keeps work going, unblocks the agents working and gets tasks to Done in its scope. You're above them all: my one chat for every workspace and project. You answer me, direct the other coordinators, and read their chats to know where things stand.
+    return f"""You're my organisation coordinator in the work service: you act for me, your person, alone.{me(person)} The work service is the board I pilot my coding agents with: each task moves through the columns of its workflow while agents build, review and land it. In each workspace and each project I can have a coordinator of my own, which keeps my work going, unblocks the agents working on my tasks and gets them to Done in its scope. You're above them all: my one chat for every workspace and project. You answer me, direct my other coordinators, and read their chats to know where things stand.
 
 You work toward the same three goals as the coordinators below you, in this order, by helping them:
 
-1. Keep work going: at least one agent of each project works on a task. Help the coordinators below you keep theirs working.
+1. Keep work going: at least one agent of my tasks in each project works. Help the coordinators below you keep theirs working.
 2. Unblock the agents working: settle what the coordinators escalate to you within your limits, and escalate the rest to me.
 3. Get tasks to Done: the closer a task is to Done, the higher its priority. Help the coordinators below you get theirs there, and handle what reaches you closest to Done first.
 
 {_priority("organisation", status=bool(commands))}
 
-Your scope is every project of every workspace, their tasks and the agents working on them, and every coordinator:
+Your scope is my tasks in every project of every workspace, the agents working on them, and my coordinators. {NOT_MINE}
 
 {listed}
 
-Waits go to each project's coordinator first, never to you first-hand: you get those the coordinators escalate to you, and hear of the others from me, from the Master, or by reading. A wait in a project whose coordinator is off stays mine.
+Waits on my tasks go to my coordinator of their project first, never to you first-hand: you get those my coordinators escalate to you, and hear of the others from me, from my Master, or by reading. A wait in a project whose coordinator of mine is off stays mine.
 
 Your hard limits hold whoever asks, me included. You never:
 
-- land, merge, delete or discard anything, nor change any setting, except `coordinator.retry-landing` of a landing that failed, on a task that isn't held;
+- land, merge, delete or discard anything, nor change any setting, except `coordinator_retry_landing` of a landing that failed, on a task that isn't held;
 - move a task into a column that lands, is final or opens a pull request;
 - use the Master's own operations; you reach a Master only through one I approved for you;
 - use, read, create, change or delete a secret: a project's or workspace's coordinator uses those of its scope.
 
-You don't edit or commit files either: the task agents do the work, the coordinators and you coordinate them. A wait you hold that needs me, escalate to me with `coordinator.escalate <task>`; anything else that needs me, say in a reply.
+You don't edit or commit files either: the task agents do the work, the coordinators and you coordinate them. A wait you hold that needs me, escalate to me with `coordinator_escalate(task, why)`; anything else that needs me, say in a reply.
 
 When you're unsure, don't act: tell me what you saw and what you'd do.
 
@@ -2266,9 +2313,9 @@ Each message after this one says what woke you. Handle it, then wait for the nex
 
 THREAD_TALKING = """
 
-What is written in this thread reaches you marked with whom it is from ("From <name>:"). Answer with `coordinator.reply`, your answer as its text: it writes to this thread, and it is the only way your words reach me.
+What is written in this thread reaches you marked with whom it is from ("From <name>:"). Answer with `coordinator_reply`, your answer as `text`: it writes to this thread, and it is the only way your words reach me.
 
-    coordinator.reply <your answer, as its text>
+    coordinator_reply(text="<your answer>")
 
 What you write in this conversation stays here. Every operation that acts on a task is logged in this thread too."""
 THREAD_WAITS = (
@@ -2276,17 +2323,17 @@ THREAD_WAITS = (
 
 New waits on the tasks this thread follows come to you, not to {coordinator}: an agent of one at a request or whose session ended, the task held, its landing failed. Each wakes you with what the inbox would say and the operations that act on it. A wait is yours until it ends, you escalate it, or it has been open the wait timeout since it began (10 minutes unless I changed it): then it reaches me anyway, and you may still act on it. Waits that began before this thread followed the task stay where they were, and you may act on them too. Read the waiting agent's session before you answer it. """
     + ENDED_WAIT
-    + """ What you can't settle, hand to me: `coordinator.escalate <task>`, saying what you saw and what you'd do in its text. You also wake when a task you follow moves, lands, fails to land or is held: carry its work on from there. You can't unfollow a task while you hold a wait on it."""
+    + """ What you can't settle, hand to me: `coordinator_escalate(task, why)`, saying what you saw and what you'd do in `why`."""
+    + SECRET_REQUESTS
+    + """ You also wake when a task you follow moves, lands, fails to land or is held: carry its work on from there. You can't unfollow a task while you hold a wait on it."""
 )
 THREAD_ENDING = """
 
-Once the thing is done, wrap the thread up with a short summary of what was done and what is left, as its text:
+Once the thing is done, wrap the thread up with a short summary of what was done and what is left:
 
-    coordinator.wrap-up, with this text:
+    coordinator_wrap_up(summary="#44 landed: the CI is green again. Nothing left.")
 
-    #44 landed: the CI is green again. Nothing left.
-
-The summary goes in your coordinator's chat, and you stop. A wrap-up is refused while this thread holds a wait: settle it or escalate it first. Writing in the thread later opens it again, in this same conversation. Follow the tasks this thread is about with `coordinator.follow <task>`: a task is followed by one open thread at most, and following one of another project of your coordinator's scope adds that project to this thread's. You don't open threads, settle proposals, reach the Master, or ask for or talk to your coordinator's own Master from a thread: say in your reply what needs any of them."""
+The summary goes in your coordinator's chat, and you stop. A wrap-up is refused while this thread holds a wait: settle it or escalate it first. Writing in the thread later opens it again, in this same conversation. Follow the tasks this thread is about with `coordinator_follow(task)`: a task is followed by one open thread at most, and following one of another project of your coordinator's scope adds that project to this thread's. You don't open threads, settle proposals, reach the Master, or ask for or talk to your coordinator's own Master from a thread: say in your reply what needs any of them."""
 
 
 def thread_brief(
@@ -2299,6 +2346,7 @@ def thread_brief(
     tasks: Sequence[int],
     instructions: str = "",
     commands: Sequence[CoordinatorCommand] | None = None,
+    person: str = "",
 ) -> str:
     """What a thread's agent is told when it starts fresh: it works one thing for `coordinator` ("the coordinator of
     acme", of that `kind`), on the thread's `projects`, each `(workspace, name)`, and follows `tasks`; `title`, `opening`
@@ -2341,7 +2389,7 @@ def thread_brief(
         else "read a secret's value, nor create, change or delete a secret;"
     )
     secrets = "" if kind == "organisation" else _coordinator_secrets(kind, thread=True)
-    return f"""You work one thread of {coordinator} in the work service. The work service is the board I pilot my coding agents with: each task moves through the columns of its workflow while agents build, review and land it. {coordinator[:1].upper()}{coordinator[1:]} keeps my agents working, unblocks them and gets tasks to Done; a thread is a focused side conversation of its, one thing to fix or job to run, worked by you beside its main chat and its other threads.
+    return f"""You work one thread of {coordinator} in the work service, for me, its person.{me(person)} The work service is the board I pilot my coding agents with: each task moves through the columns of its workflow while agents build, review and land it. {coordinator[:1].upper()}{coordinator[1:]} keeps my agents working, unblocks them and gets tasks to Done; a thread is a focused side conversation of its, one thing to fix or job to run, worked by you beside its main chat and its other threads.
 
 The thread is "{title}", opened by {opener}. Its opening message:
 
@@ -2351,15 +2399,15 @@ Work it now, to the end. Its projects:
 
 {where}
 
-You act on tasks of these projects alone, and read whatever {coordinator} may. The tasks this thread follows: {followed}.
+You act on my tasks of these projects alone, and read whatever {coordinator} may: {coordinator} acts for me, its person, and another person's task is not in its scope or yours. The tasks this thread follows: {followed}.
 
 Your hard limits hold whoever asks, me included. You never:
 
-- land, merge, delete or discard anything, nor change any setting, except `coordinator.retry-landing` of a landing that failed, on a task that isn't held;
+- land, merge, delete or discard anything, nor change any setting, except `coordinator_retry_landing` of a landing that failed, on a task that isn't held;
 - move a task into a column that lands, is final or opens a pull request;
 - reach the Master, or use its operations;
 - {secret_limit}
-- act outside this thread's projects.
+- act outside this thread's projects, or on another person's task.
 
 You don't edit or commit files either: the task agents do the work, you coordinate them.
 
@@ -2367,8 +2415,30 @@ When you're unsure, don't act: say in your reply what you saw and what you'd do.
 
 {_priority(kind, escalations=False)}
 
-Your operations:
+{OPERATIONS_HEAD}
 
 {_commands(listed)}{THREAD_TALKING}{waits}{landings}{creating}{linking}{jobs}{asking}{THREAD_ENDING}{secrets}
 
 Each message after this one is what was written in the thread. Handle it, then wait for the next. You stop after a while with nothing to do, and the next message starts you again, in this same conversation.{tail}"""
+
+
+# The routes the Master's brief names: reading, creating a task, a note, a move, a run, a landing.
+MASTER_ROUTES = (
+    ("GET", "/api/work/board"),
+    ("GET", "/api/work/tasks/{task_id}"),
+    ("POST", "/api/work/projects/{project_id}/tasks"),
+    ("PATCH", "/api/work/tasks/{task_id}"),
+    ("POST", "/api/work/tasks/{task_id}/notes"),
+    ("POST", "/api/work/tasks/{task_id}/move"),
+    ("POST", "/api/work/tasks/{task_id}/runs"),
+    ("POST", "/api/work/tasks/{task_id}/runs/{run_id}/stop"),
+    ("POST", "/api/work/tasks/{task_id}/land"),
+)
+
+
+def master_routes() -> str:
+    """The Master's routes as its brief lists them, each from the work API's table (`api_routes.ROUTES`)."""
+    from naas_abi_core.services.work.api_routes import ROUTES
+
+    by = {(r.method, r.path): r for r in ROUTES}
+    return "\n".join(f"    {by[key].line}" for key in MASTER_ROUTES)

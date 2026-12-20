@@ -15,6 +15,7 @@ class Made:
     from_task_id: int | None = None
     parent_id: int | None = None
     archived: bool = False
+    owner_id: str | None = None
     notes: list[tuple[str, str]] = field(default_factory=list)
 
 
@@ -31,12 +32,20 @@ class InMemoryProposalTasks:
         self._subtasks: dict[int, int] = {}  # each proposal's subtask, likewise
 
     def add(
-        self, project_id: int, archived: bool = False, stage: str = "in_progress"
+        self,
+        project_id: int,
+        archived: bool = False,
+        stage: str = "in_progress",
+        owner_id: str | None = None,
     ) -> int:
         task_id = self._next
         self._next += 1
         self.tasks[task_id] = Made(
-            project_id, f"Task {task_id}", stage=stage, archived=archived
+            project_id,
+            f"Task {task_id}",
+            stage=stage,
+            archived=archived,
+            owner_id=owner_id,
         )
         return task_id
 
@@ -49,6 +58,10 @@ class InMemoryProposalTasks:
     async def project_of(self, task_id: int) -> int | None:
         task = self.tasks.get(task_id)
         return task.project_id if task is not None and not task.archived else None
+
+    async def owner_of(self, task_id: int) -> str | None:
+        task = self.tasks.get(task_id)
+        return task.owner_id if task is not None and not task.archived else None
 
     async def file(self, proposal: Proposal, author: str, note: str) -> tuple[int, str]:
         self._check()

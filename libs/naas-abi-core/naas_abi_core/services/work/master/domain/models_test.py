@@ -14,13 +14,13 @@ from naas_abi_core.services.work.master.domain.models import (
     RequestState,
     key_of,
     key_text,
-    owner_key,
+    person_key,
 )
 
 pytestmark = pytest.mark.anyio
 
 T0 = datetime(2026, 10, 15, 9, 0, tzinfo=UTC)
-OWNER = owner_key("o1")
+OWNER = person_key("o1", "ann")
 
 
 def test_a_request_expires_30_minutes_after_it_was_asked():
@@ -52,20 +52,21 @@ def test_an_outcome_failed_on_an_error_an_http_error_or_git_failing():
 def test_a_key_reads_back_from_its_text():
     for key in (
         OWNER,
-        MasterKey(MasterKind.PROJECT, 3),
-        MasterKey(MasterKind.WORKSPACE, "w1"),
+        MasterKey(MasterKind.PROJECT, 3, "ann"),
+        MasterKey(MasterKind.WORKSPACE, "w1", "ann"),
     ):
         assert key_of(key_text(key)) == key
-    assert key_text(MasterKey(MasterKind.PROJECT, 3)) == "project:3"
+    assert key_text(MasterKey(MasterKind.PROJECT, 3, "ann")) == "project:3:ann"
+    assert key_text(OWNER) == "person:o1:ann"
 
 
 def test_a_project_s_master_is_keyed_by_its_number_and_the_others_by_a_string_id():
     with pytest.raises(ValueError):
-        MasterKey(MasterKind.PROJECT, "3")
+        MasterKey(MasterKind.PROJECT, "3", "ann")
     with pytest.raises(ValueError):
-        MasterKey(MasterKind.WORKSPACE, 1)
+        MasterKey(MasterKind.WORKSPACE, 1, "ann")
     with pytest.raises(ValueError):
-        owner_key("")
+        person_key("", "ann")
 
 
 def test_a_coordinator_s_master_is_named_as_master_coordinator_send_takes_it():
@@ -74,10 +75,15 @@ def test_a_coordinator_s_master_is_named_as_master_coordinator_send_takes_it():
         "o1",
         "Organisation coordinator",
         "the organisation coordinator",
+        "ann",
     ).target == ("organisation")
     assert (
         MasterFor(
-            MasterKind.WORKSPACE, "w1", "Coordinator · acme", "the coordinator of acme"
+            MasterKind.WORKSPACE,
+            "w1",
+            "Coordinator · acme",
+            "the coordinator of acme",
+            "ann",
         ).target
         == "workspace:w1"
     )
@@ -85,7 +91,7 @@ def test_a_coordinator_s_master_is_named_as_master_coordinator_send_takes_it():
 
 def test_the_owner_s_requests_are_its_own_whatever_run_and_a_coordinator_s_only_its_own_run_s():
     owners = MasterSession(OWNER, 1, "claude", run_id="run-2")
-    project = MasterKey(MasterKind.PROJECT, 3)
+    project = MasterKey(MasterKind.PROJECT, 3, "ann")
     coordinator = MasterSession(project, 1, "claude", run_id="run-2")
 
     assert MasterRequest(

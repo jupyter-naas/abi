@@ -1,0 +1,45 @@
+/* Term detail in the dictionary pane — instance layout like Access › Policies. */
+
+.ontology-term-page-panel {
+  padding: 16px 20px 24px;
+}
+
+.ontology-term-page .ontology-term-avatar .image-square {
+  width: 64px;
+  height: 64px;
+  margin-bottom: 0;
+}
+
+.ontology-term-avatar .ontology-icon-control {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 64px;
+}
+
+.ontology-term-avatar .ontology-icon-trigger-hint {
+  display: none;
+}
+
+.ontology-term-avatar .ontology-topic-icon {
+  --ontology-topic-size: 36px;
+}
+
+.ontology-term-field-value {
+  overflow-wrap: anywhere;
+  color: var(--foreground-hex);
+}
+
+/* A long value (a definition, an example, a graph's description): drag the corner to
+   read it whole, beside scrolling it. */
+.ontology-term-field-area {
+  resize: vertical;
+  min-height: 4.5rem;
+}
+
+.ontology-term-table th {
+  font-size: var(--font-size-xs);
+  color: var(--muted-foreground-hex);
+  font-weight: var(--font-weight-normal);
+}

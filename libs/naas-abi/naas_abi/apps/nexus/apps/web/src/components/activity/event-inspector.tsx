@@ -3,7 +3,8 @@
 /**
  * The open event, beside the table (as Orchestrations' run panel): what it is and when,
  * then Fields · Payload · Graph · Trace. Graph is the BFO 7-bucket graph of the events held,
- * centred on this one; Trace shows only when the event names its trace.
+ * centred on this one; Trace shows only when the event names its trace. Fields opens on what
+ * authorized it (#1869): IAM's record of its call, its policy and the Simulator.
  */
 import { useMemo, useState } from 'react';
 import { Activity, X } from 'lucide-react';
@@ -17,7 +18,19 @@ import { buildEventGraphModel, emptyFilters, type GraphFilters } from '@/app/set
 import type { TracesApi } from '@/app/settings/system/traces/traces-api';
 import { TraceView } from '@/app/settings/system/traces/trace-view';
 import { cn } from '@/lib/utils';
-import { eventActor, eventFields, eventTime, eventTraceId, isErrorType, typeLabel, typeService } from './activity-model';
+import {
+  actionFacts,
+  eventActor,
+  eventFields,
+  eventTime,
+  eventTraceId,
+  isDenialType,
+  isErrorType,
+  typeLabel,
+  typeService,
+} from './activity-model';
+import type { ActivityApi } from './activity-api';
+import { AuthorizedBy } from './authorized-by';
 import { EventGraphCanvas, useGraphParams } from './graph-canvas';
 
 export type InspectorTab = 'fields' | 'payload' | 'graph' | 'trace';
@@ -72,6 +85,7 @@ function EventGraph({
 export function EventInspector({
   event,
   events,
+  api,
   timeZone,
   tracesApi,
   onClose,
@@ -81,6 +95,8 @@ export function EventInspector({
   event: PlatformEvent;
   /** The events held by the page: the graph draws them around this one. */
   events: PlatformEvent[];
+  /** Reads what authorized the event; without it, Fields says nothing of it. */
+  api?: Pick<ActivityApi, 'authorization'>;
   timeZone?: string;
   tracesApi: TracesApi;
   onClose: () => void;
@@ -95,6 +111,7 @@ export function EventInspector({
   const actor = eventActor(event);
   const actorName = eventIdentity(event)?.actor?.name ?? null;
   const fields = eventFields(event);
+  const action = actionFacts(event);
 
   return (
     <aside
@@ -107,7 +124,7 @@ export function EventInspector({
             <Activity size={17} aria-hidden="true" />
           </span>
           <div className="data-inspector-heading">
-            <h3 className={cn('data-inspector-title', isErrorType(event._class_uri) && 'text-destructive')}>
+            <h3 className={cn('data-inspector-title', (isErrorType(event._class_uri) || isDenialType(event._class_uri)) && 'text-destructive')}>
               {typeLabel(event._class_uri)}
             </h3>
             <div className="data-inspector-id">
@@ -140,6 +157,28 @@ export function EventInspector({
               </span>
             </span>
           ) : null}
+          {action ? (
+            <>
+              <span className="data-fact">
+                <span className="data-fact-label">Action</span>
+                <span className="data-fact-value data-mono">{action.action}</span>
+              </span>
+              {action.outcome ? (
+                <span className="data-fact">
+                  <span className="data-fact-label">Outcome</span>
+                  <span className="data-fact-value" title={action.reason ?? undefined}>
+                    {action.reason ? `${action.outcome} (${action.reason})` : action.outcome}
+                  </span>
+                </span>
+              ) : null}
+              <span className="data-fact">
+                <span className="data-fact-label">Policy</span>
+                <span className="data-fact-value data-mono" title={action.policy ?? undefined}>
+                  {action.policy ? `${action.policy}${action.statement ? ` ${action.statement}` : ''}` : 'none matched'}
+                </span>
+              </span>
+            </>
+          ) : null}
           {event._seq !== null && event._seq !== undefined ? (
             <span className="data-fact">
               <span className="data-fact-label">Seq</span>
@@ -151,18 +190,21 @@ export function EventInspector({
       </header>
       <div className="data-inspector-body">
         {tab === 'fields' ? (
-          fields.length ? (
-            <dl className="activity-fields" data-fields="">
-              {fields.map((field) => (
-                <div key={field.key} className="contents">
-                  <dt>{field.key}</dt>
-                  <dd>{field.value}</dd>
-                </div>
-              ))}
-            </dl>
-          ) : (
-            <p className="text-sm text-muted-foreground">This event carries no field of its own.</p>
-          )
+          <>
+            {api ? <AuthorizedBy event={event} api={api} onOpenEvent={onOpenEvent} /> : null}
+            {fields.length ? (
+              <dl className="activity-fields" data-fields="">
+                {fields.map((field) => (
+                  <div key={field.key} className="contents">
+                    <dt>{field.key}</dt>
+                    <dd>{field.value}</dd>
+                  </div>
+                ))}
+              </dl>
+            ) : (
+              <p className="text-sm text-muted-foreground">This event carries no field of its own.</p>
+            )}
+          </>
         ) : tab === 'payload' ? (
           <JsonTree value={event} />
         ) : tab === 'graph' ? (

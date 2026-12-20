@@ -19,7 +19,7 @@ from naas_abi_core.services.work.coordinators.domain.views import (
 def test_an_entry_names_its_coordinator_kind_and_time():
     entry = LogEntry(
         9,
-        project_key(3),
+        project_key(3, "ann"),
         EntryKind.YOU,
         "Look at #44.",
         datetime(2026, 11, 11, 9, 30, tzinfo=UTC),
@@ -51,7 +51,13 @@ def test_a_proposal_entry_says_how_it_settled_the_proposal_as_fields():
     at = datetime(2026, 11, 11, 9, 30, tzinfo=UTC)
     outcome = ProposalOutcome(7, "filed", False, "as #51 in Incoming: worth doing.")
     entry = LogEntry(
-        9, project_key(3), EntryKind.PROPOSAL, "…", at, task_id=51, settled=outcome
+        9,
+        project_key(3, "ann"),
+        EntryKind.PROPOSAL,
+        "…",
+        at,
+        task_id=51,
+        settled=outcome,
     )
 
     assert entry_json(entry)["settled"] == {
@@ -70,7 +76,13 @@ def test_a_request_entry_carries_its_request_as_fields():
         3, ("landing:off", "move:done"), "failed", 1, "Step 2 was refused."
     )
     entry = LogEntry(
-        9, project_key(3), EntryKind.REQUEST, "…", at, task_id=662, request=outcome
+        9,
+        project_key(3, "ann"),
+        EntryKind.REQUEST,
+        "…",
+        at,
+        task_id=662,
+        request=outcome,
     )
 
     assert entry_json(entry)["request"] == {
@@ -92,7 +104,7 @@ def test_a_master_request_entry_says_its_kind():
         5, (), "approved", 0, "A Master is starting for it.", True, "master"
     )
     entry = LogEntry(
-        9, organisation_key("o1"), EntryKind.REQUEST, "…", at, request=outcome
+        9, organisation_key("o1", "ann"), EntryKind.REQUEST, "…", at, request=outcome
     )
 
     assert entry_json(entry)["request"] == {
@@ -112,7 +124,7 @@ def test_a_master_entry_carries_its_master_s_news_as_fields():
     at = datetime(2026, 11, 17, 9, 30, tzinfo=UTC)
     entry = LogEntry(
         9,
-        project_key(3),
+        project_key(3, "ann"),
         EntryKind.MASTER,
         "…",
         at,
@@ -154,7 +166,7 @@ def test_request():
     at = datetime(2026, 11, 16, 9, 0, tzinfo=UTC)
     steps = (Step(StepKind.LANDING_OFF), Step(StepKind.MOVE, "done", "Done"))
     request = CoordinatorRequest(
-        3, workspace_key("w1"), 662, steps, "No commits.", "done", at, at
+        3, workspace_key("w1", "ann"), 662, steps, "No commits.", "done", at, at
     )
 
     assert request_json(request) == {
@@ -181,7 +193,7 @@ def test_request():
     )  # asked from thread 7
     settled = CoordinatorRequest(
         3,
-        workspace_key("w1"),
+        workspace_key("w1", "ann"),
         662,
         steps,
         "x",
@@ -208,7 +220,7 @@ def test_a_master_request():
     at = datetime(2026, 11, 17, 9, 0, tzinfo=UTC)
     request = CoordinatorRequest(
         5,
-        organisation_key("o1"),
+        organisation_key("o1", "ann"),
         None,
         (),
         "Locked.",
@@ -305,8 +317,10 @@ def test_a_thread_entry_carries_what_happened_to_its_thread_as_fields():
         "Coordinator · acme/web",
         "Green again.",
     )
-    entry = LogEntry(9, project_key(3), EntryKind.THREAD, "…", at, thread=event)
-    in_thread = LogEntry(10, project_key(3), EntryKind.REPLY, "On it.", at, thread_id=7)
+    entry = LogEntry(9, project_key(3, "ann"), EntryKind.THREAD, "…", at, thread=event)
+    in_thread = LogEntry(
+        10, project_key(3, "ann"), EntryKind.REPLY, "On it.", at, thread_id=7
+    )
 
     assert entry_json(entry)["thread"] == {
         "thread_id": 7,
@@ -343,7 +357,7 @@ def test_a_thread():
     at = datetime(2026, 11, 17, 9, 30, tzinfo=UTC)
     thread = CoordinatorThread(
         7,
-        workspace_key("w1"),
+        workspace_key("w1", "ann"),
         "Fix the CI",
         "go",
         Opener("Grace", "p4"),

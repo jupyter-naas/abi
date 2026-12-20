@@ -86,7 +86,13 @@ export function readChange(data: string): BoardChange | null {
     (d): d is BoardChange['documents'][number] =>
       Boolean(d) && typeof d === 'object' && typeof d.collection === 'string' && typeof d.id === 'string',
   );
-  return { workspace: change.workspace, project, documents, ...(change.all ? { all: true } : {}) };
+  return {
+    workspace: change.workspace,
+    project,
+    documents,
+    ...(change.all ? { all: true } : {}),
+    ...(typeof change.organisation === 'string' ? { organisation: change.organisation } : {}),
+  };
 }
 
 /** The collections of a project's tasks: a document's id is its task's, or starts with it (`<task>:...`). */

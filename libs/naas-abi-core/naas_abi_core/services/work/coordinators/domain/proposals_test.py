@@ -71,11 +71,12 @@ class Desk:
         )
         self.tasks = InMemoryProposalTasks()
         self.origin, self.other, self.elsewhere, self.archived = (
-            self.tasks.add(3),
-            self.tasks.add(3),
-            self.tasks.add(4),
-            self.tasks.add(3, archived=True),
+            self.tasks.add(3, owner_id="ann"),
+            self.tasks.add(3, owner_id="ann"),
+            self.tasks.add(4, owner_id="ann"),
+            self.tasks.add(3, archived=True, owner_id="ann"),
         )
+        self.bobs = self.tasks.add(3, owner_id="bob")
         self.proposals = Proposals(
             self.store,
             self.coordinators,
@@ -89,14 +90,16 @@ class Desk:
         title="Flaky upload test",
         description="It fails 1 in 8 on main.",
         project_id=3,
+        person="ann",
     ):
-        """As the board does: kept when the coordinator is on, then handed over."""
+        """As the board does: kept when the person's coordinator is on, then handed over."""
         draft = ProposalDraft(
             project_id,
             self.origin,
             f"#{self.origin}'s Builder agent",
             title,
             description,
+            person,
         )
         kept = await self.proposals.propose(draft)
         if kept is None:
@@ -147,8 +150,14 @@ async def test_with_its_coordinator_on_a_proposal_is_kept_shown_in_its_chat_and_
     assert reason.text.startswith(
         f'Proposal 1, from #{desk.origin}\'s Builder agent: "Flaky upload test"\n\nIt fails 1 in 8 on main.\n\n'
     )
-    assert "`coordinator.file 1`" in reason.text and "`fold 1 <task>`" in reason.text
-    assert "`subtask 1 <parent>`" in reason.text and "`drop 1`" in reason.text
+    assert (
+        "`coordinator_file(proposal=1, reason=...)`" in reason.text
+        and "`coordinator_fold(proposal=1, task=..., reason=...)`" in reason.text
+    )
+    assert (
+        "`coordinator_subtask(proposal=1, parent=..., reason=...)`" in reason.text
+        and "`coordinator_drop(proposal=1, reason=...)`" in reason.text
+    )
     assert "Left open 10 minutes, it is filed in Incoming." in reason.text
 
 
@@ -161,6 +170,32 @@ async def test_with_its_coordinator_off_there_is_no_proposal():
     assert desk.parts.launcher.launches == []
 
 
+async def test_a_proposal_goes_to_the_coordinator_of_its_run_s_person_alone(desk):
+    """ann's run proposes to ann's coordinator of web; bob's coordinator of web is off, so bob's run has none (the
+    board files it in Incoming), and a run of no known person has none either."""
+    proposal = await desk.propose()
+
+    assert proposal.person == "ann" and proposal.key == WEB
+    assert [p.id for p in await desk.store.open(WEB)] == [proposal.id]
+    assert await desk.propose(person="bob") is None
+    assert (
+        await desk.proposals.propose(
+            ProposalDraft(3, desk.origin, "an agent", "No one's", "", None)
+        )
+        is None
+    )
+    assert await desk.store.open(WEB.of("bob")) == []
+    assert len(await desk.store.open()) == 1
+
+
+async def test_a_proposal_of_an_owner_no_key_may_hold_is_logged_and_filed_as_before(
+    desk, caplog
+):
+    assert await desk.propose(person="user:5") is None
+    assert await desk.store.open() == []
+    assert "an agent session's owner 'user:5' names no coordinator" in caplog.text
+
+
 async def test_a_project_coordinators_don_t_know_of_has_no_proposal(desk):
     assert await desk.propose(project_id=99) is None
 
@@ -170,6 +205,55 @@ def refusing(desk) -> None:
     desk.proposals._coordinators = Failing(
         desk.coordinators, "wake", StartRefused("no sandbox is free")
     )
+
+
+class Denying:
+    """`ActionRights` that refuse these actions: the coordinator's person may not do them themself."""
+
+    def __init__(self, *denied: str) -> None:
+        self.denied = set(denied)
+        self.asked: list[tuple[str, int, int | None]] = []
+
+    async def may(self, action, project_id, task_id=None):
+        self.asked.append((action, project_id, task_id))
+        return action not in self.denied
+
+
+@pytest.mark.parametrize(
+    ("verb", "denied"),
+    [("file", "CreateTask"), ("subtask", "CreateTask"), ("fold", "AddNote")],
+)
+async def test_its_coordinator_settles_nothing_its_person_may_not_do_themself(
+    desk, verb, denied
+):
+    """Ann may not make tasks (or add notes) herself: her coordinator may not file, make a subtask (or fold) for her.
+    The proposal stays open, and the board is as it was."""
+    desk.proposals._rights = Denying(denied)
+    proposal = await desk.propose()
+    before = dict(desk.tasks.tasks)
+
+    with pytest.raises(ProposalRefused, match=f"work:{denied}"):
+        if verb == "file":
+            await desk.proposals.file(WEB_PLACE, proposal.id, "Worth it.")
+        else:
+            await getattr(desk.proposals, verb)(
+                WEB_PLACE, proposal.id, desk.other, "Worth it."
+            )
+
+    assert [p.id for p in await desk.store.open()] == [proposal.id]
+    assert desk.tasks.tasks.keys() == before.keys() and desk.notes(desk.other) == []
+
+
+async def test_the_work_service_s_own_filing_is_not_its_person_s_action():
+    """A coordinator that can't start has the work service file it: its person's rights don't stop the fallback."""
+    desk = Desk()
+    desk.proposals._rights = Denying("CreateTask", "AddNote")
+    refusing(desk)
+
+    proposal = await desk.propose()
+
+    assert (proposal.state, proposal.by_work) == (Settled.FILED, True)
+    assert desk.proposals._rights.asked == []
 
 
 async def test_a_coordinator_that_can_t_start_has_it_filed_at_once():
@@ -269,7 +353,7 @@ async def test_a_long_description_is_cut_short_in_what_wakes_it_but_kept_whole(d
 
     [reason] = await desk.parts.reasons.pending(WEB)
     assert len(reason.text) <= MAX_REASON
-    assert "(cut short: `coordinator.proposals` has it whole)" in reason.text
+    assert "(cut short: `coordinator_proposals` has it whole)" in reason.text
     assert (await desk.store.get(proposal.id)).description == "x" * 20_000
 
 
@@ -527,6 +611,22 @@ async def test_fold_or_subtask_into_another_project_s_task_is_out_of_scope_and_c
     assert (await desk.store.get(proposal.id)).state is Settled.OPEN
 
 
+async def test_fold_or_subtask_into_another_person_s_task_is_out_of_scope_and_changes_nothing(
+    desk,
+):
+    """Bob's task of the same project is not in the scope of Ann's coordinator: no note, no subtask under it."""
+    proposal = await desk.propose()
+    made = len(desk.tasks.tasks)
+
+    with pytest.raises(OutOfScope, match="not your person's task"):
+        await desk.proposals.fold(WEB_PLACE, proposal.id, desk.bobs, "Same bug.")
+    with pytest.raises(OutOfScope, match="not your person's task"):
+        await desk.proposals.subtask(WEB_PLACE, proposal.id, desk.bobs, "Part of it.")
+
+    assert desk.notes(desk.bobs) == [] and len(desk.tasks.tasks) == made
+    assert (await desk.store.get(proposal.id)).state is Settled.OPEN
+
+
 @pytest.mark.parametrize("task", ["archived", 999])
 async def test_fold_into_a_task_gone_or_archived_is_refused(desk, task):
     proposal = await desk.propose()
@@ -641,7 +741,7 @@ async def test_a_proposal_whose_coordinator_was_switched_off_is_filed_on_the_nex
     desk,
 ):
     proposal = await desk.propose()
-    await desk.coordinators.configure(CoordinatorConfig(WEB, enabled=False))
+    await desk.coordinators.configure(CoordinatorConfig(WEB, enabled=False), by="ann")
 
     await desk.proposals.tick()
 
@@ -671,7 +771,7 @@ async def test_a_proposal_whose_coordinator_s_stop_went_unanswered_stays_with_it
     await desk.coordinators.settled()
     desk.parts.launcher.answers = False
     with pytest.raises(StartRefused, match="did not answer"):
-        await desk.coordinators.stop(WEB)
+        await desk.coordinators.stop(WEB, "ann")
 
     await desk.proposals.tick()
 
@@ -780,7 +880,8 @@ async def test_open_proposals_are_open_items_and_counted_on_the_board(desk):
     await desk.proposals.drop(WEB_PLACE, second.id, "No.")
     assert await desk.parts.items.count_all([WEB, API]) == {WEB: 1, API: 0}
     overview = {
-        state.key: counts for state, counts in await desk.conversations.overview()
+        state.key: counts
+        for state, counts in await desk.conversations.overview(person="ann")
     }
     assert (
         overview[WEB].proposals,

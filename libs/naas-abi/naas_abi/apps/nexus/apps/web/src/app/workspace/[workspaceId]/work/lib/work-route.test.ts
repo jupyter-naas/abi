@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   parseWorkRoute,
   workBack,
+  workCoordinatorsPath,
   workPath,
   workProjectsPath,
   workSchedulesPath,
@@ -79,6 +80,9 @@ describe('Work paths', () => {
     expect(workWorkflowsPath(WS)).toBe('/workspace/ws1/work/workflows');
     expect(workWorkflowPath(WS, 3)).toBe('/workspace/ws1/work/workflows/3');
     expect(workSchedulesPath(WS)).toBe('/workspace/ws1/work/schedules');
+    expect(workCoordinatorsPath(WS)).toBe('/workspace/ws1/work/coordinators');
+    expect(workCoordinatorsPath(WS, 'request=7')).toBe('/workspace/ws1/work/coordinators?request=7');
+    expect(workCoordinatorsPath(WS, '?tab=master')).toBe('/workspace/ws1/work/coordinators?tab=master');
   });
 
   it('parses what it builds', () => {
@@ -86,6 +90,8 @@ describe('Work paths', () => {
     expect(parseWorkRoute(workWorkflowPath(WS, 5))).toMatchObject({ page: 'workflow', workflowId: 5 });
     expect(parseWorkRoute(workSchedulesPath(WS))).toMatchObject({ page: 'schedules', isDetail: true });
     expect(parseWorkRoute('/workspace/ws1/work/schedules/3')).toMatchObject({ page: null });
+    expect(parseWorkRoute(workCoordinatorsPath(WS), 'request=7')).toMatchObject({ page: 'coordinators', isDetail: true });
+    expect(parseWorkRoute('/workspace/ws1/work/coordinators/3')).toMatchObject({ page: null });
   });
 });
 
@@ -108,6 +114,7 @@ describe('workBack', () => {
       '/workspace/ws1/work/projects',
       '/workspace/ws1/work/workflows',
       '/workspace/ws1/work/schedules',
+      '/workspace/ws1/work/coordinators',
       '/workspace/ws1/work?view=list',
     ]) {
       expect(workBack(parseWorkRoute(path), WS)).toEqual({ href: '/workspace/ws1/work', label: 'Back to Work' });
@@ -116,8 +123,8 @@ describe('workBack', () => {
 });
 
 describe('WORK_VIEWS', () => {
-  it('lists Board, List, Projects, Workflows and Schedules', () => {
-    expect(WORK_VIEWS.map((v) => v.id)).toEqual(['board', 'list', 'projects', 'workflows', 'schedules']);
+  it('lists Board, List, Projects, Workflows, Schedules and Coordinators', () => {
+    expect(WORK_VIEWS.map((v) => v.id)).toEqual(['board', 'list', 'projects', 'workflows', 'schedules', 'coordinators']);
   });
 
   it('opens each view as a detail on a phone', () => {
@@ -136,6 +143,7 @@ describe('WORK_VIEWS', () => {
     expect(active('/workspace/ws1/work/projects')).toEqual(['projects']);
     expect(active('/workspace/ws1/work/workflows/3')).toEqual(['workflows']);
     expect(active('/workspace/ws1/work/schedules')).toEqual(['schedules']);
+    expect(active('/workspace/ws1/work/coordinators', 'tab=master')).toEqual(['coordinators']);
     expect(active('/workspace/ws1/work/tasks/3')).toEqual([]);
   });
 });

@@ -45,6 +45,7 @@ class AgentCoordinatorMasters:
             place.key.id,
             place.label,
             sender_mark(place),
+            place.person,
         )
         try:
             state = await self._agent().start_for(
@@ -67,7 +68,7 @@ class AgentCoordinatorMasters:
 
 
 def _key(key: CoordinatorKey) -> MasterKey:
-    return MasterKey(MasterKind(key.kind.value), key.id)
+    return MasterKey(MasterKind(key.kind.value), key.id, key.person)
 
 
 def _view(state: CoordinatorMasterState) -> MasterView:

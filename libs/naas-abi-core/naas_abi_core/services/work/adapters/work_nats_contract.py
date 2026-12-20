@@ -75,8 +75,8 @@ UPLOADS = (ADD_FILE, ADD_SCHEDULE_FILE)
 # ``FollowFrame`` (events in ``seq`` order, which can skip; ``end`` after the last one of the run's stay).
 RUN_EVENTS = "run_events"
 
-# The request and reply operations, each on ``<SUBJECT_PREFIX>.<operation>``: every ``Work`` and ``WorkSchedules``
-# operation but the file ones (their bytes) and the run's events.
+# The request and reply operations, each on ``<SUBJECT_PREFIX>.<operation>``: every ``Work``, ``WorkSchedules`` and
+# ``WorkCoordinators`` operation but the file ones (their bytes) and the run's events.
 OPERATIONS = (
     "list_projects",
     "get_project",
@@ -111,6 +111,8 @@ OPERATIONS = (
     "update_workflow",
     "delete_workflow",
     "set_default_workflow",
+    "agent_tools",
+    "agent_operation",
     "list_schedules",
     "get_schedule",
     "create_schedule",
@@ -122,6 +124,30 @@ OPERATIONS = (
     "hand_over_schedule",
     "remove_schedule_file",
     "preview_schedule",
+    "list_coordinators",
+    "get_coordinator",
+    "configure_coordinator",
+    "read_coordinator_log",
+    "mark_coordinator_read",
+    "talk_to_coordinator",
+    "wake_coordinator",
+    "list_coordinator_threads",
+    "open_coordinator_thread",
+    "close_coordinator_thread",
+    "list_coordinator_proposals",
+    "list_coordinator_requests",
+    "approve_coordinator_request",
+    "decline_coordinator_request",
+    "get_master",
+    "start_master",
+    "new_master",
+    "stop_master",
+    "list_master_requests",
+    "approve_master_request",
+    "deny_master_request",
+    "read_master_output",
+    "get_coordinator_settings",
+    "update_coordinator_settings",
 )
 
 # The header that carries the caller's engine token (``engine.nats_auth``).

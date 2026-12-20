@@ -10,9 +10,10 @@ Concepts:
 
 | Concept | In the work service |
 |---|---|
-| Organisation | The top scope: its instructions reach every project, its coordinator spans its workspaces |
-| Workspace | A group of projects: its workflows, its settings, its coordinator |
+| Organisation | The top scope: its instructions reach every project; the organisation coordinator of each person with a role there spans its workspaces |
+| Workspace | A group of projects: its workflows, its settings, each person's coordinator of it |
 | Project | A `work:project` in a workspace, and the partition of its documents |
+| Person | A principal who owns tasks (`owner_id`): each person has a chain of coordinators of their own, which act on that person's tasks alone. Every person with a role in the organisation (at it, or in one of its workspaces) has their own organisation coordinator and Master there (`builtin.self`, `roles.PERSONAL_PLACED`): it helps them manage their own workspace and project coordinators, within their own rights. The service keeps them to those people, named through a workspace of their own (`_member`): anyone else gets 404. A person's own check (an agent's tools, the rights check each minute, which stops their organisation coordinator and Master) is read in their own context and needs an IAM in this engine: with one elsewhere it fails closed |
 | Actor | Who did something by hand: an ABI principal id and the name it had then (`actor.py`) |
 | Run | One agent session of a stage on a task |
 | Sandbox | One per task, holding its checkout |
@@ -46,8 +47,8 @@ Each domain is hexagonal:
 | `WorkScheduleJobs.py` | The kernel job `work_schedules`: the schedules' tick each minute (see "Schedules on jobs") |
 | `iam_catalog.py` | The `work` action catalog: its types, actions, levels and NATS subjects |
 | `adapters/` | `Work` over NATS: the contract and its error codes (`work_nats_contract.py`), the models on the wire (`work_codec.py`), the primary adapter (`primary/`) and the client (`secondary/WorkSecondaryAdapterNATSClient.py`) |
-| `host/` | The host: the composition of a workspace (`composition.py`), the work lease (`lease.py`), the loop, the adoption, the sweeps and the schedules' tick (`host.py`), `History` adapters (`history.py`) |
-| `store/change_events.py` | The change event of each write of a project's or a workspace's documents |
+| `host/` | The host: the composition of a workspace (`composition.py`), the work lease (`lease.py`), the loop, the adoption, the sweeps and the schedules' tick (`host.py`), `History` adapters (`history.py`), the agents' accounts, their consent and delegation (`agent_accounts.py`), the composition of an organisation's coordinators, waits routing and Masters (`organisation.py`, `organisation_adapters.py`), who each agent call runs as (`agent_acting.py`), the work API in process (`work_api.py`), the coordinators' offers, approvers and secrets (`coordinator_bindings.py`) and the places of the "Needs you" items (`needs_you_places.py`) |
+| `store/change_events.py` | The change event of each write of a project's or a workspace's documents, and of an organisation's documents of one person |
 | `actor.py`, `branches.py`, `sizes.py` | Shared kernel: the actor, task branch names (`work/<number>-<slug>`), file sizes |
 | `store/documents.py` | `WorkStore`: the work service's documents on the document service |
 | `store/ops.py` | Op ids of the stage-change protocol |
@@ -56,9 +57,11 @@ Each domain is hexagonal:
 | `runs/` | The stage engine (`domain/service.py`): what starts an agent session at a stage, what it is told (`briefs.py`, `moves.py`, the operation table `operations.py`), and what moves a task on; recipes, the join briefing, and the run, brief, recipe, landing and pull request repositories. Landing: `landing.py` (the landing of each task in the column that lands), `pull_requests.py` (the pull request opened at QA), `pull_landing.py` (Done merges it on the forge), `retarget.py` (a started task's work moves onto another branch), `scan.py` (what a branch adds, for the secret scan), and the `source_control` adapters (`adapters/secondary/source_control_landing.py`; see "Landing on `source_control`"). `lander.py` and `retargeter.py` are git steps that no host binds |
 | `board/` | The board of a workspace: tasks, their history, notes, files and uploads, links across projects, subtasks, the agents' operations, the board's settings |
 | `schedules/` | Schedules of a workspace: a task template, a cron expression in a time zone (read by the standard library), files for each run's task, and the run of each due time |
-| `coordinators/` | The coordinators of an organisation: their agent sessions, chats and threads, what wakes them, waits routed and escalated to them, requests to you, proposals, quiet tasks, secrets by name, and the ops their briefs name |
+| `coordinators/` | The coordinators of an organisation, one chain per person: their agent sessions, chats and threads, what wakes them, waits routed and escalated to them, requests to their person, proposals, quiet tasks, secrets by name, and the ops their briefs name |
+| `approvers.py` | Shared kernel: who may settle a coordinator's or a Master's request (`RequestApprovers`, `Approvers`, `InMemoryRequestApprovers`) |
 | `waits/` | What waits on someone now (the inbox rules), its history and the KPI stats |
-| `master/` | The Masters: the owner's one per organisation and one per coordinator, their agent sessions (`MasterAgent`), `master.*` (`Master`), write requests that an admin approves, git through `MasterGit` |
+| `needs_you/` | The "Needs you" items of an organisation (`NeedsYou`): its waits on a person, its coordinators' requests and its Masters' write requests, in the inbox of the people who answer them (see "The waits' documents") |
+| `master/` | The Masters: one per person per organisation and one per coordinator, their agent sessions (`MasterAgent`), `master.*` (`Master`), write requests that their person (or a request approver) approves, git through `MasterGit` |
 | `conftest.py` | Test fixtures: document roots on SQLite and PostgreSQL, object storage on the file system |
 
 ## The service and its host
@@ -71,6 +74,40 @@ unlink, approve a stage), runs (start, stop) and workflows (list, get, create, u
 pause, resume, delete, run now, hand over, add, remove and read a file, preview): a port of its own until the NATS
 client binds them too. Both are sync and their models hold plain values, so the NATS adapter, the routes and an SDK
 client can carry them. `WorkService` binds both.
+
+**Coordinators and Masters.** `WorkPorts.WorkCoordinators` has a person's operations on their own coordinators and
+Master, and Settings › Coordinators; `WorkService` binds it with `CoordinatorOperations`
+(`WorkCoordinatorsService.py`), on the organisations the host composed (`host.organisation`). The person is the
+call's (`call_subject`), never a request field. A coordinator is named by its key, `<kind>:<id>` (`project`,
+`workspace`, `organisation`); `<kind>:<id>:<person>` names the caller's own, another person's is `WorkNotFound`.
+
+- **Operations.** Coordinators: list (the caller's own of a workspace: its projects', the workspace's and the
+  organisation's, with on/off, live, unread), get, configure (on, off, its recipe), read the log (a page before an
+  entry; the read mark), mark read, talk (a message, in a thread or not), wake. Threads: list, open, close. Proposals:
+  list a coordinator's open ones. Requests: list (the caller's own coordinators' and those that name the caller as a
+  request approver), approve, decline. Masters (one per person and organisation, named by a workspace of it): get,
+  start, new, stop, list its write requests, approve, deny, read a request's output. Settings › Coordinators: get and
+  update (the version read; `WorkConflict` when they changed since).
+- **IAM.** A coordinator is `<its place>/work:coordinator/<person>/<kind>%3A<id>` (its place: its project's container,
+  the workspace's, or the organisation's); a Master is `<organisation>/work:master/<person>`; the settings are
+  `<organisation>/work:coordinator_settings/-`. `GetCoordinator` reads, `TalkToCoordinator` talks (a thread, a wake, the
+  read mark, a Master's start and stop too), `ConfigureCoordinator` switches on and off, `ApproveRequest` settles a
+  request, `UpdateCoordinatorSettings` (admin) reads and writes the settings. A refused write on a coordinator the
+  caller reads is `PermissionDeniedError`; one they do not read is `WorkNotFound`. A request is settled by its
+  person (`ApproveRequest` on their coordinator or Master) or by a request approver it names (`Approvers`: a person
+  who holds each action it needs on its project, `ApproveRequest` there); anyone else gets `WorkNotFound`. A
+  coordinator's Master's requests are its person's through that coordinator (`GetCoordinator`, `ApproveRequest` on it),
+  and a person's own requests are theirs through a workspace of their own (or the organisation) alone. A
+  person may decline their own request that needs a right they do not hold, never approve it (`PermissionDeniedError`
+  saying why). An update of the settings checks the Masters' part before it saves anything. A request gives its
+  coordinator's workspace (`workspace_id`; None for the organisation's): a settle is recorded there, whichever
+  workspace of the organisation named it. A Master's request list reads the caller's own latest before its limit
+  (`RequestLog.latest_of`). An organisation coordinator's switch-on reaches the home project: read on the host's loop,
+  its IAM container named off it.
+- **History.** Each change is recorded as `work.<operation>` (`configure_coordinator`, `talk_to_coordinator`,
+  `wake_coordinator`, `open_coordinator_thread`, `close_coordinator_thread`, `approve_coordinator_request`,
+  `decline_coordinator_request`, `start_master`, `new_master`, `stop_master`, `approve_master_request`,
+  `deny_master_request`, `update_coordinator_settings`).
 
 - **IAM.** Each operation checks the caller's `work:<Action>` with the call's `CallContext`, before it reads or
   writes, on the stored resource: a project is the IAM container `.../nexus:workspace/W/work:project/P` of the
@@ -188,15 +225,21 @@ event (`work.changed`) in the document outbox, in the batch of its writes: the w
 workspace's own documents) and each document written (collection, id, and the version the write makes, or
 `deleted`). Ids and versions only, at most 64 KB: above, `documents` is empty and `all` is true. The event counts in
 the batch's limits (100 entries, 2 MB). A write sent one document at a time puts the event of each partition with its
-last write there; a refused write puts none. Counters, organisations and the platform make none. The relay publishes
-it on `outbox_topic("naas_abi_core.services.work")` with the partition as the routing key.
+last write there; a refused write puts none. Counters and the platform make none. A collection that belongs to one
+person (`Collection.person`: the coordinators' configs, sessions, chats, read marks, threads, proposals and requests,
+the Master sessions and the Master requests) names that person (`person`, an IAM principal id) on each of its
+documents. An organisation's write makes an event only for those documents (`organisation` is its key, `workspace`
+and `project` are None); its other documents (the settings, the counters, the "Needs you" items) are never in one.
+The relay publishes it on `outbox_topic("naas_abi_core.services.work")` with the partition as the routing key.
 - **Who reads them.** Each Nexus API process: one bus subscription (the hub of
   `apps/nexus/apps/api/app/services/work/adapters/primary/work__primary_adapter__changes.py`) gives each event to the
   SSE streams of its workspace (`GET /api/work/workspaces/{id}/changes`). A stream sends only the documents the board
   reads, each when the caller may list it: a task's documents with `ListTasks` on the task's own name (the task is
   the document's id, or its first part `<task>:...`), a project with `ListProjects`, a workflow with
-  `ListWorkflows`. Other collections (coordinators, Master sessions, settings, ...) are never sent: a new collection
-  that a board must hear is added to that list, with its check. So a board in a browser changes when a write is made
+  `ListWorkflows`. A document of a person goes only to that person's streams (`GetCoordinator` on their own
+  coordinator or Master), and a coordinator's or a Master's request also to who may approve it there
+  (`ApproveRequest`); an organisation's event goes to the streams of its workspaces. Other collections (settings,
+  waits, ...) are never sent: a new collection that a page must hear is added to that list, with its check. So a board in a browser changes when a write is made
   through any process. Delivery is best effort (at most once to a stream; the relay may publish an event again) and
   has no replay: a browser reads the board again after each connect, and on `event: reset` (a slow client, a bus
   subscription lost and back, a failed IAM check). Never use a gap in the outbox `seq` to find a lost event: the `publish` and `enqueue` events
@@ -207,12 +250,48 @@ it on `outbox_topic("naas_abi_core.services.work")` with the partition as the ro
   and the earlier writes of that partition have no event either. A reader that must not miss a change also reads
   the documents again from time to time.
 
-**The IAM catalog** (`iam_catalog.py`, service `work`, version 1, subjects `abi.svc.work.v1.<operation>`): `project`
+**The IAM catalog** (`iam_catalog.py`, service `work`, version 2, subjects `abi.svc.work.v1.<operation>`): `project`
 is a container in `nexus:workspace` that takes its workspace's roles (`parent_roles`): a Viewer of the workspace
 reads the board, a Member creates and moves tasks and starts runs, a Workspace Admin manages projects, edits
-workflows and approves stages. Tasks and schedules are placed in their project, workflows in their workspace,
-coordinators in a project, a workspace or an organisation. Kernel catalog (`kernel_catalogs.py`, the broker's
+workflows and approves stages. Tasks and schedules are placed in their project, workflows in their workspace.
+Kernel catalog (`kernel_catalogs.py`, the broker's
 `KERNEL_SERVICES`, `roles.py`), and a group of Nexus's Access › Services ("Work"): a workspace can cap it.
+
+- **A coordinator is personal**, as an agent session is: `coordinator/<person>/<key>` (path), placed in its project,
+  its workspace or its organisation; a person's Master is `master/<person>`, placed in its organisation. The person
+  of the call is its owner, never a request field; a person's role reaches their own only (`${principal.id}`), so
+  nobody else reads them. `GetCoordinator` (read) and `TalkToCoordinator` (write) on a coordinator or a Master;
+  `ConfigureCoordinator` (write) switches one's own coordinator on (the consent) or off and sets its profile.
+  `ApproveRequest` (admin) answers a request: a person holds it on their own coordinator and Master through
+  `builtin.self` (IAM's `roles.PERSONAL_PLACED`), whatever their role; on a project it is the approvers' (Workspace
+  Admins by default) for the steps a person may not do. `UpdateCoordinatorSettings` (admin, on
+  `<organisation>/work:coordinator_settings/-`) is Settings › Coordinators: an Org Admin's.
+- **The agents' accounts** (`host/agent_accounts.py`, `AgentAccounts`; the form and the policy are IAM's,
+  `services/iam/AGENTS.md`, "Principals"). Each coordinator, each thread's agent and each Master has its own service
+  account (`coordinator/<org>/<person>/<key>`, `thread/<org>/<person>/<key>`, `master/<org>/<person>`), owned by its
+  person and acting on their behalf. `switch_on(name, reach)` makes a coordinator's at the first switch-on and makes
+  it active again at the next: only its person, in their own call (`in_person`: their own session, or Nexus for them
+  as they are signed in; never code that acts for them, a work agent's account, a module, the work service or the
+  engine), as the consent is theirs. `open_from(name, reach, consent)` makes a thread's agent's or a Master's from
+  the consent of the coordinator it serves, as stored: no consent of its own is given or recorded. `switch_off`
+  suspends it (the consent is revoked); `follow` moves a thread's reach to the projects of its tasks; `delete(name,
+  why)` deletes it with its coordinator (its project deleted, its person no longer in the organisation), and records
+  the consent revoked only if it was still given. These three check nothing: the caller checked
+  `work:ConfigureCoordinator` on that coordinator as its person, or the cause is the system's. IAM does each as
+  `work`, the only account that may. Each change and each consent goes to the history: `work.agent_account_created`, `_resumed`,
+  `_suspended`, `_reach`, `_deleted` (with `why`), `work.coordinator_consent_given`, `_revoked`.
+- **Who a coordinator acts as.** For each background action and each tool call, `acting(name, consent)` mints in
+  process a delegation from the coordinator's stored consent (`abi:delegated:agent`: the account as the actor, the
+  person as the user), as a job run for a user does (engine `AGENTS.md`, "Who a run runs as"), and runs the block
+  under it. It is never stored; a call over NATS sends it (`NatsRPCClient`; a stream keeps it for its frames, the
+  engine's source renews it at half its life, the next host sends it on: engine `AGENTS.md`), never the engine's own
+  delegation for the person, and an account's context without one calls nothing over NATS. IAM checks both the
+  account's policy and the person's rights. No consent, a consent of another person, an account switched off or
+  deleted, a person suspended or deleted: `NotActing` (a `PermissionDeniedError`), whose `reason` and message say
+  why, for the chat. A thread and a Master act from the consent of the coordinator they serve. Only a host with no
+  IAM at all (tests, a single-user engine) acts as the engine for the person; with an IAM that is not in this engine,
+  no delegation can be made, and each call is `NotActing` (`iam_not_here`): never the engine's, whose rights the
+  account's narrow policy and its Deny would not bound.
 
 **Runs on agent sessions** (`runs/adapters/secondary/agent_session_runs.py`). `WorkService._build_host` binds
 `runs.Runs` to the engine's `agent_session` service (`AgentSessionRuns`) when it has one, else `RefusingRuns` (each
@@ -298,10 +377,27 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
   (`AgentSessionService.get`), though the store says `stopped` until the agent is up: a resumed run is not ended by
   its own catch-up, a late report or a sweep.
 - **RunEvents.** `AgentSessionRunEvents` subscribes once per process to the `agent_session` bus topic (every routing
-  key) and gives the session id of each `status` event to `WorkHost.session_reported`, from the bus's thread. The host
+  key) and gives the session id of each `status` event, and of each request and answer event (`permission`,
+  `question`, `permission_answer`, `question_answer`), to `WorkHost.session_reported`, from the bus's thread: a
+  request that opens on a session that already waits, or an answer that leaves another request open, changes no
+  state, but changes which of its open requests the work service took (`Runs.taken`), which the host reads again at
+  each report of a waiting session. The host reads each report in its own background on its loop (`_report`):
+  `settled` and `stop` wait for it, as for the read of a session it now follows. The host
   follows the sessions its workspaces started or resumed (`_Followed`; `Runs.resume` takes the run's `task_id` for
   that) and calls `RunService.report` (as the engine) for each: it reads the session's state then and acts on it
-  (`session_changed`). Delivery is at least once, in no set order, and a message can be lost, so each handler acts
+  (`session_changed`). A report of a session it does not follow yet is dropped, so the host reads each session once as it
+  starts following it (`_followed`, as a report): the agent may ask before its start returns to the host (a busy
+  loop), and then reports nothing more while it waits. While a run start or resume is in flight, the answer whether
+  the work service takes a request's wait (`takes_session_wait`) waits for it, at most `FOLLOW_SECONDS` (1.5 s,
+  under the agent sessions' own `TAKE_SECONDS`), so that the wait is its coordinator's. Each sweep also reads every
+  followed live session again for the waits (`_see_run`), also one it read before: a lost report (for example the
+  one after the person answers a request) leaves the waits on the old state only until the next sweep. The waits read
+  again when a state read differs from the last one, when a session is read for the first time, and when a session is
+  no longer followed (its wait closes). A report and a sweep can read one session at the same time: each read takes a
+  number as it starts, and a read older than the last one written changes nothing (`_read_run`), so a sweep's slow
+  read of a request never writes over the report of its answer. Once it took a request's wait, the host reads the session itself until it sees it wait with
+  its requests taken (`_see_taken`: at most `TAKEN_READS` reads, `TAKEN_READ_SECONDS` apart): its coordinator is
+  woken then even when the bus's report of the request is lost or late. Delivery is at least once, in no set order, and a message can be lost, so each handler acts
   on the state it reads then and is idempotent: a report of a state the run has already changes nothing, and a run
   still `starting` is left to its start. `report` reads and changes one session at a time, so that a change is never
   made from a state older than the last one read. `RunService._catch_up` reads the state once after a start or a
@@ -309,7 +405,9 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
   adoption and each sweep, reads every live run's session again: a run that fails to read is logged and the others
   go on, and a project that fails is logged too. The host then forgets the sessions it followed before that read
   whose runs ended, and only after a read of every project: a session started or resumed during the read stays
-  followed.
+  followed, and so does one started or resumed since the last read (`WorkHost._fresh`) that no run of its task
+  names yet, once: a start writes the run's session after it returns, so a read in between does not find it.
+  Forgotten, it would lose its waits (its request's wait, taken for its coordinator, would reach no one).
 - **The events of a run** are its session's while the run had it: `Work.run_events(task_id, run_id, after_seq)`
   checks `work:GetTask` as the caller and reads them as the `work` account (`WorkHost.session_events`,
   `AgentSessionRuns.events`), from the run's last start or resume (`Run.asked_at`, on the wire `TaskRun.asked_at`)
@@ -346,17 +444,169 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
   forge"). A project with no repository, or a run with no branch, starts with no clone. `SessionStart.setup` is not
   run yet.
 
+**The organisations: coordinators, waits and Masters.** Beside the composition of each workspace, the host composes
+one per organisation (`host/organisation.py`, `compose_organisation` → `OrganisationWork`) when it is given an
+`OrganisationBinding` (`WorkHost(organisations=)`, `bind_organisations`; the work service gives one,
+`WorkService.organisation_binding`): every person's chain of coordinators (`Coordinators`), routing of the waits to
+them (`WaitRouting`), their threads, requests, proposals, quiet projects, thread news, conversations, ops and secret
+ops, the organisation's `MasterAgent` and `Master`, on the work service's `WorkStore`. Without a binding, none is
+composed (the host tests that need none).
+
+- **Life, on the lease.** At its adoption, once each workspace is composed, the host composes and adopts each
+  organisation of them (`OrganisationWork.adopt`: `Coordinators.adopt`, `MasterAgent.adopt`, `Master.adopt`, then
+  `WaitRouting.start`, which reads the routed waits kept and hands those a stopped process never handed), then starts
+  the platform's waits, then each organisation's loops (`OrganisationWork.start`: the coordinators' looks, the
+  requests' tick with its sweep first, the proposals', the quiet projects', the Masters' idle stop, the expiry of
+  their requests, and the check of each coordinator's right), on the host's loop. A workspace composed later is
+  attached to its organisation (composed then if it is new). A fence drops them with the workspaces and cancels their
+  tasks; a stop closes them (`OrganisationWork.close`, `Waits.stop`) before the lease goes. So two processes never run
+  them at the same time, in a handover too: their agent sessions keep running, and the next holder adopts them.
+  `WorkHost.organisation(org)` composes one at its first use; a call during its composition waits for it, and gets
+  `WorkUnavailable` if it failed (what its adoption started is closed: the next use composes it again). Nothing the
+  composition calls goes through `organisation()`: each organisation's agents read its home project from their own
+  composition. One organisation never stops the host: its composition, the waits' start and each organisation's
+  start fail alone (logged); an organisation whose composition or start failed is composed or started at a later
+  sweep.
+- **The waits are the platform's.** The wait history is platform-wide (`DocumentWaitHistory.open_waits` reads every
+  open span), so the host keeps one `Waits`: its facts are every composed workspace's (`HostWaitFacts` over each
+  `BoardWaitFacts`), the live agent sessions of the runs it follows (their state read once per report), and each
+  organisation's live coordinators and Masters. Each open wait is routed by its workspace's organisation
+  (`OrganisationWork.route`); each organisation's routing observes only its own waits. A workspace whose facts fail
+  to read gives its last facts read (none before its first read), so it neither stops the others' waits nor closes
+  its own. A run session whose state or owner fails to read is left out of the facts until the next report: the
+  waits never stop a run's report or the host's follow-up of the sessions.
+- **The boards of an organisation.** Its ports read the boards of its workspaces through `Scope`
+  (`host/organisation_adapters.py`): each call goes to the board of the task, the project or the run's session it
+  names, in that organisation alone (another organisation's task is no task here), and a call that spans boards reads
+  each. The board of each workspace hands its owner changes (`BoardHandOvers`) and its agents' new tasks
+  (`BoardTaskProposals`) to the coordinators; its changes, its links' and its runs' read the waits again.
+- **Where the agents run.** A project coordinator's session is placed in its project, a workspace coordinator's in its
+  workspace, an organisation coordinator's and a Master's in the home project of Settings › Coordinators
+  (`AgentSessionAgents`, `runs/adapters/secondary/agent_session_agents.py`). The offer of that place's workspace
+  applies: the `agent_session` service checks it at the start.
+- **Who acts.** Each call of a coordinator, a thread's agent or a Master on the `agent_session` service runs as its
+  account on behalf of its person (`host/agent_acting.py`: `ActingCoordinatorLauncher`, `ActingAgentLauncher`, with
+  `AgentAccounts.acting`): a coordinator from the consent its person gave at its switch-on; a thread's agent and a
+  coordinator's Master from their coordinator's consent; a person's own Master from its start by that person. A
+  thread's account and a Master's are opened (made, or made active again, with their reach) at their start only:
+  their other calls mint a delegation and never change the account. No delegation (`NotActing`, or IAM refusing it:
+  the person suspended or deleted, a place gone): a start is refused with the reason, a prompt not delivered. A stop
+  the account can no longer make is the work service's account's (it cancels the turns of sessions under a
+  `work:project`). A stop of an agent cancels its turn; the `agent_session` service stops its idle agent later. A person's switch is
+  `OrganisationWork.switch` (in their own call: the account made with its reach, the consent stored); the operations
+  of `Work` that call it come with the routes.
+- **Their tools.** A coordinator, a thread's agent and a Master call their operations as MCP tools on ABI's MCP route
+  (`runs/domain/agent_tools.py`: the names and texts of `runs/domain/operations.py`, `coordinator_status`,
+  `master_api`...; the briefs name them so). Their profiles name the tool groups `coordinator` and `master`
+  (`services.work.coordinator_profile` and `master_profile` choose those profiles). The route asks
+  `Work.agent_tools(session_id)` for the tools of a session (none unless it is a live coordinator, thread or Master of
+  the caller, the session's owner) and calls `Work.agent_operation(session_id, tool, arguments)`: the host finds the
+  agent (`host/agent_tools.py`, `found`), the service checks the caller's own right on it with the call's context
+  (`GetCoordinator` for the list, `TalkToCoordinator` for a call, on the coordinator or the person's own Master; a work
+  agent's own account as the actor is refused), then the host checks the tool's group and its arguments and runs the
+  operation as the agent's account on behalf of its person, as above; a write is recorded (`agent_tool_called`). Over
+  NATS: `agent_tools` and `agent_operation` (`TalkToCoordinator`; a call waits `AGENT_OPERATION_SECONDS`, 125 s, and is
+  sent again only while no engine answers). The refusals name the tools as the agents call them (`coordinator_show`
+  takes a task number, like `coordinator_show(task=44)`). `coordinator_session` shows each open request of a run's
+  session with its id, and `coordinator_answer` names the request it answers (`request`): a request that is not open
+  any more is refused, so an answer never goes to a request that opened after the read. The route and the key:
+  `agent_session`'s `AGENTS.md` (Work tools).
+- **Needs you.** Each organisation's `NeedsYou` (`needs_you/domain/items.py`) hears its open waits
+  (`OrganisationWork.waits_changed`), its requests (`Requests.on_change`) and its Masters' requests
+  (`Master.on_change`), and keeps the items of its people's inbox in step (see "The waits' documents"). It is adopted
+  with the coordinators and started with their loops. `WorkHost.takes_session_wait` (async: the caller's loop
+  waits on the host's loop with `asyncio.wrap_future`, never blocked) answers the `agent_session` service when a
+  request of a run's session opens (`OrganisationWork.takes_wait`, `WaitRouting.would_take`). The host keeps no
+  answer: the agent sessions record it with the request, and the host reads it with the session's state
+  (`Runs.taken`, `AgentFact.taken`, `Wait.taken`).
+- **Reports.** The host gives each report of the `agent_session` bus topic (`session_reported`) for a coordinator's or
+  a Master's session to its organisation (`Coordinators.sessions_changed`, `MasterAgent.sessions_changed`).
+- **History.** Each start, stop and prompt of a coordinator, a thread's agent or a Master is recorded
+  (`coordinator_started`, `coordinator_stopped`, `coordinator_prompted`, `thread_*`, `master_*`) with its account and
+  its person, beside the accounts' own records.
+- **Labels.** A coordinator's label, and the title of each of its sessions, name its workspace by its id
+  ("Coordinator · ws-1/web"): the work service keeps no workspace's name. Nexus's routes show the name instead, with
+  one rule for the coordinators panel and the Agents page (`apps/nexus/.../work/coordinator_labels.py`). The Agents
+  page names only the session's own workspace (`name_own`): a session's owner chooses its title, and a session runs
+  only in a workspace its start was allowed in.
+- **Names in the briefs.** A fresh brief of a coordinator, a thread's agent and a Master names its person ("I'm
+  "<name>": my messages to you come marked "From <name>:""), so that it acts on their messages: the name IAM keeps for
+  them (`WorkService._person_label`), quoted, on one line and cut at `MAX_NAME` (the chat's `MAX_AUTHOR`), as the
+  chat marks their messages. It names each workspace where
+  its person has a role (in the workspace or org-wide) by its name, and any other by its id
+  (`WorkService._workspace_label_for`), so an agent never learns the name of a workspace its person can't see. The
+  names come from the host (`WorkService.use_workspace_names`: Nexus gives its own at start,
+  `coordinator_labels.install_workspace_names`). A name or a role not read keeps the id: a name never refuses a
+  start. The labels keep the ids (above).
+- **A right lost.** At each adoption (before the coordinators adopt), each minute, and on demand
+  (`OrganisationWork.check_rights`), each coordinator switched on is checked: its account acts for its person, and its
+  person has a role where it is (`_member` for them: in its workspace or org-wide for a project's or a workspace's, in
+  the organisation for the organisation's) and holds `work:ConfigureCoordinator` on it. If not, it is halted
+  (`Coordinators.halt`): its session and its threads' stop, its state's error says why, and nothing starts it again (a
+  wake, a look, an adoption's restart of a cut start) until its person switches it again; what woke it waits. Its open
+  requests go stale with the reason (`Requests.stale_of`; each tick settles any left), so nothing of them runs and
+  their "Needs you" items close; a halted coordinator is not woken by their outcome. An approval asks again the
+  person's part alone (`OrganisationBinding.person_rights`: a role where it is, the right; never the account's state,
+  as the steps run as the approver, so a coordinator switched off since does not stop it) before any step runs: a
+  request approved between the role change and the next check goes stale too. The same check closes the open requests
+  of a coordinator it did not check (switched off, or halted before) whose person may no longer have it act for them.
+  A Master's pending request whose person has no role left, or whose coordinator is halted or may no longer act for its
+  person, is denied with why (`Master(gone=...)`, at an approval and by `Master.close_gone` at each check). A wait on a
+  person with no role where it is (its workspace, or org-wide) goes to the request approvers of its project, never to
+  them (`NeedsYou(member=...)`).
+- **A read error decides nothing.** Each of these checks raises when IAM, the store or the work API can't be read, and
+  then changes nothing: the check skips that coordinator or request until the next one; an approval is refused this
+  time only (`RightsUnread`, the service's `WorkUnavailable`), and the request stays open or pending, also when the
+  task it names can't be read (`Master._handed_over`); a wait's item stays where the last answer read put it. Only a
+  Master's life has a count: it stops when the role is not read at `ROLE_UNREAD_CHECKS` checks in a row (below), and
+  can be started again. A halt is in memory: each adoption checks the
+  rights again before anything starts. It halts only the config it read (`halt(..., read)`): one its person switched
+  again meanwhile runs on. The same check stops a live Master that is no longer its person's to run: every Master
+  (a person's own, and each of their coordinators') of a person with no role left in the organisation
+  (`OrganisationBinding.members`, read in that person's own context), or whose role could not be read at
+  `ROLE_UNREAD_CHECKS` checks in a row (a principal deleted), and a coordinator's Master whose coordinator is halted.
+  These only stop: a stop can be started again, so a read error ends nothing for good. Only when IAM answers that
+  the person has no role left (`NOT_A_MEMBER`) does a Master end. A Master of a person with no role left ends (`MasterAgent.end`): its agent session closes, not only its turn, so its
+  agent and its sandbox stop and it never resumes; a Master its person stopped before, whose session still waits idle
+  for a resume, is closed too, and so is one whose session the agent session service stopped when idle (`stopped`:
+  the work service reads it as ended, but its sandbox stays for a resume). So the close is asked of the agent session
+  service, which reads the session's own state, not of `seen` (`AgentLauncher.close`, `SessionCloser.close` say
+  whether they closed one still open). The close is the Master's account's, else the work service's own (`CloseSession` for
+  the owner, on a work project's sessions only): the account of a person who left may no longer act. Its account may
+  still be minted, but no longer read the session: the agent session service answers that refused read as a session
+  it does not know, and the close closes nothing, with no error. So a close by the account that closed nothing is asked
+  again as the work service (`_stop_as`), and `MasterAgent.end` returns what the close did. One that does not close
+  is asked again at the next check. One ended is remembered by its session (`_masters_ended`): later checks neither
+  read its person's role for it nor close it again, and a new start of it is checked again. The log says why.
+  The same check closes the agent sessions of every coordinator of a person with no role left (`NOT_A_MEMBER`), its
+  main session's and its threads', live or not (`Coordinators.end`, `CoordinatorLauncher.close_session`, the same
+  fallback to the work service): their agents and sandboxes stop, and no session is kept to resume, so later checks
+  have nothing to close. A halt or a switch-off of a person who keeps a role, and a role not read, only stop them, as
+  before.
+- **New closes the earlier conversation.** A person's New (`MasterAgent.new`) closes the earlier session of their
+  Master, live or stopped, so its sandbox goes; a close that fails is logged, and the fresh one starts all the same.
+- **A session started again from outside.** A prompt to a stopped session on the agent sessions page makes the agent
+  session service resume it; its agent lists its tools as it starts, and keeps that list for the life of its process.
+  So the organisation follows the reports of its saved sessions that are not live too (`OrganisationWork.knows`), and
+  `sessions_changed` takes such a Master or coordinator back as live (`_back`): only when the service says its agent
+  starts (or runs again, for a session the service had stopped itself), never one the work service is starting, and
+  never a coordinator halted, switched off or of a thread closed (`_wanted`), nor a Master ended because its person
+  left (`MasterAgent.revivable`, set by the host). Each of its tool calls is still checked as before.
+
 **Not composed yet**, each with what binds it later:
 
 | Port | Now | Later |
 |---|---|---|
 | `board.ArchiveRules` | `InMemoryArchiveRules` on an engine with no `source_control` (nothing lands, so a final task archives); `LandingArchiveRules` with it (see "Landing in the host") | - |
 | `board.Landings` (the agents' landing tools), `runs.TaskIssues` | None | The agents' task tools; the issue sources |
-| `runs.OfferedModels` | None: no consumer is composed yet | `ProfileOfferedModels`, the workspace's offered models |
+| `runs.OfferedModels` | Composed for the coordinators' and Masters' recipes only (`OfferCoordinatorModels`, `OfferMasterModels` on `ProfileOfferedModels`) | The stage recipes' model catalog |
 | `runs.RecipeSource` (`StageRecipes`, `runs.RecipeRepository`) | None: each agent runs its workflow recipe, with the task's choice | The routes of a project's own recipes and a task's choices; `ModelCatalog` on `ProfileOfferedModels` |
 | `workflows.SeedSource` | `InMemorySeedSource`: the Standard defaults | Workspace settings |
 | `runs.SecretSource`, `board.ProjectSecrets`, `board.TaskSecrets` | None | The secret service |
-| Coordinators, waits, the Masters, the conductor of split tasks | Not composed: no operation of `Work` reaches them | Their own operations of `Work` |
+| The operations of coordinators, waits and Masters | Composed and run by the host (see "The organisations"); no operation of `Work` reaches them | Their own operations of `Work`, and the agents' tools |
+| `coordinators.CoordinatorSecrets` | `NamedCoordinatorSecrets` lists none: the secret service has no levels yet; it never gives a value | The secret service's levels (organisation, workspace, project) and descriptions |
+| A land in a request (`RequestTasks.land`) | Refused: landing has no service yet | Landing |
+| The conductor of split tasks | Not composed | Its own subtask |
 | The schedules' sweep (`DocumentScheduleRepository.sweep`: a stopped move's copy, orphan bytes) | Not run: a stopped move's copy is harmless (the older document counts) | A sweep of the platform's schedules once, not per workspace (its object listing is the platform's) |
 | The routes | None | They call `Work` |
 
@@ -485,8 +735,18 @@ Removing the link that held the task at the move lands it for the mover: that mo
 link only put it off.
 
 **Decision: the secret keys of a scan.** The scan's keys are the names of the secrets the agent sessions of the
-branch's runs got (`RunSecretKeys`): each run records them at its start (`Run.secret_keys`, from the session's copy of
-its profile, or the profile as its starter reads it). The runs of a branch: each task with a run on it, and the tasks
+branch's runs got (`RunSecretKeys`): each launch of a session's agent records the names it gave on the session
+(`Session.keys_given`): on its person's own login, not the organisation's key that the login replaces, and only keys
+the session's owner may `Use`, recorded before the delivery (a key the delivery refuses before it sends anything is
+never recorded; a restart in the middle keeps one that may have been sent). A new session starts with none; one stored
+before the names were recorded starts, at its first launch since, from every filled slot of its profile that its
+owner may use, as an earlier launch may have given any of them. Where the session records none (stored before and not
+launched since, on an enrolled machine, read over NATS, whose message does not carry the names, or not read), each
+run's names from its start (`Run.secret_keys`, from the session's copy of its profile, or the profile as its starter
+reads it) count only for the keys its starter (the session's owner) may `Use`, checked for them as the delivery checks
+it (`RunSecretKeys.usable`): a slot naming a key they may not use was refused, never sent, and the work service never
+scans it. With no starter known (no session, or one not read), the keys are checked for the person who moves the task,
+and a key they may not use stops the landing by its name. The runs of a branch: each task with a run on it, and the tasks
 cut from those (a subtask lands onto its family branch). So a profile deleted later, or a personal profile of another
 member, stops no landing: the lander reads no profile. A run with no keys recorded (started before they were, or a
 start that could not read them) has its profile's as the lander reads it now; a profile not read then stops the
@@ -549,6 +809,16 @@ spooled; one frame back, the `ScheduleFile`) and `read_schedule_file` (metadata 
 `ScheduleFile`, then its bytes). In `iam_catalog.py`, `UpdateSchedule` names the stream's subjects with the upload's
 `write`, `GetSchedule` without it. The client's `check_add_schedule_file` opens an upload and closes it unstarted, as
 `check_add_file` does.
+
+**Coordinators and Masters over NATS.** Each operation of `WorkCoordinators` is a request and a reply
+(`list_coordinators`, `get_coordinator`, `configure_coordinator`, `read_coordinator_log`, `mark_coordinator_read`,
+`talk_to_coordinator`, `wake_coordinator`, `list_coordinator_threads`, `open_coordinator_thread`,
+`close_coordinator_thread`, `list_coordinator_proposals`, `list_coordinator_requests`, `approve_coordinator_request`,
+`decline_coordinator_request`, `get_master`, `start_master`, `new_master`, `stop_master`, `list_master_requests`,
+`approve_master_request`, `deny_master_request`, `read_master_output`, `get_coordinator_settings`,
+`update_coordinator_settings`). A request names a coordinator by its key and a workspace by its id; never a person.
+A log entry's `details` and a Master request's `action` are JSON objects (`JSON_OBJECT_FIELDS`). The messages of a
+request are `CoordinatorRequestEntry` and `MasterRequestEntry` (a `...Request` message is an operation's).
 
 **A run's events** travel on a transfer stream of their own, `abi.svc.work.v1.events` (`EVENTS_PREFIX`), operation
 `run_events` (metadata `ReadRunEvents`: the task, the run, `after_seq`). `GetTask` names its subjects (no `write`).
@@ -869,7 +1139,16 @@ source_control_branch_lister.py`, `runs/adapters/secondary/secret_service_scan.p
 **The caller.** Each `source_control` call and each scan runs with the `CallContext` of the work operation: the adapter
 calls the sync service in a worker thread (`asyncio.to_thread` copies the context). The domain holds no context. No
 token passes: `source_control` holds each forge's login, and IAM decides each step (the person who moves a task to
-Done needs `source_control:Merge` on the repository, and `secret:Scan` on the project's secrets).
+Done needs `source_control:Merge` on the repository). The scan is the one exception: it is the work service's own check,
+so each call of `Secret.scan` runs as the work service's account (`work`, which holds `secret:Scan` and no `Get` or
+`Use`), and the person who moves or lands the task needs no `secret:Scan`. Only the landing path asks it (before a pull
+request opens and before anything lands), over the files the branch brings, for the keys the task's runs got: only
+keys their starters may `Use` (see "the secret keys of a scan"), never from the caller: no route, tool or request
+gives a scan its keys or its texts. So the work service never tests a branch for a key that the people involved could
+not hand to a sandbox. Each scan is recorded with the person
+who moved the task (`scan_branch`: the keys, those found, those not scannable; names only). A finding gives the key, the
+commit and the file, never the value. A scan that fails opens nothing and lands nothing. A person's direct call of
+`Secret.scan` still needs their own `secret:Scan`.
 
 **The scan.** Before a pull request opens and before anything lands, the lines each changed file adds since the target
 (the patch's `+` lines, or the whole file at the branch's head when the forge gives no patch, or a patch with no hunk,
@@ -969,14 +1248,124 @@ records nothing, and the IAM checks).
 
 ## The coordinators' documents
 
-A coordinator is an agent session that keeps watch on a scope: a project, a workspace, or an organisation (every
-workspace of it). No coordinator spans organisations: one `Coordinators` service serves one organisation, and each
-document holds an indexed `organisation`. Numbered ids count per organisation and hold it (`<org>:<n>`).
+A coordinator is an agent session that keeps watch on a scope for one person: a project, a workspace, or an
+organisation (every workspace of it). No coordinator spans organisations: one `Coordinators` service serves one
+organisation, and each document holds an indexed `organisation`. Numbered ids count per organisation and hold it
+(`<org>:<n>`).
+
+**One chain per person.** Each person has a coordinator of each project, of each workspace and of the organisation
+(`CoordinatorKey(kind, id, person)`, as text `project:3:<person>`), each off until that person switches it on. Its key,
+and each document id that holds its key, holds the person: a principal id as `call_subject()` gives it and a task's
+`owner_id` holds it (IAM's `usr_<ulid>`, `sa_<…>`), short ASCII with no space, `/`, `\`, `?`, `#`, `%` or `:`
+(`valid_person`). A thread keeps its coordinator's key.
+
+- **Scope.** A coordinator follows its person's tasks alone (`owner_id`): a project coordinator, its person's tasks of
+  its project; a workspace's, its person's tasks in the workspace's projects; the organisation's, its person's tasks in
+  the organisation. `status`, `show` and every operation of `coordinators/domain/ops.py` refuse a task outside that
+  scope, saying "not in its scope" (`NOT_THEIRS`), and act only on its person's own agent sessions
+  (`SessionView.owner`, `TaskView.linked_owners`): `remind`, `restart`, `resume` and the agent ops never reach another
+  person's session, even on their person's task. Settling a proposal into a task (`fold`, `subtask`) takes a task of the
+  proposal's project that is its person's (`ProposalTasks.owner_of`). A thread follows only tasks of its coordinator's
+  scope. A task with no owner is no coordinator's.
+- **The person of the call.** Each domain call that a person makes takes that person, and refuses another
+  (`OutOfScope`): `Coordinators.configure(config, by)` and `stop(key, by)`, `Conversations.message(..., by)` and
+  `mark_read(key, up_to, by)`, `Threads.open` (an opener of no known person opens none on a coordinator),
+  `message(key, thread, author, text, by)`, `close(key, thread, author, by)` and `mark_read(key, thread, up_to, by)`,
+  `MasterAgent.stop_for(key, by)`. The service layer gives the caller's
+  `call_subject()`, never a request field. `Conversations.wake` and `Coordinators.wake` take no person: no person calls
+  them; the work service wakes the coordinator that a wait, a quiet project or a request of its person's chain goes to
+  (routing, quiet, requests). A person wakes their coordinator by writing to it.
+- **Hand-over.** `TaskBoard.hand_over` tells its `on_owner_change` listeners; `BoardHandOvers` binds them to the
+  coordinators: routing drops what the old owner's coordinators and threads held of the task's waits
+  (`WaitRouting.handed_over`), each thread of theirs that followed the task stops following it with a line in its log
+  (`Threads.handed_over`), and the task's own waits go to the new owner's chain.
+- **Messages go down one person's chain.** A person writes to their own coordinators alone (`Conversations.message`
+  takes `by`), their Master to their own coordinators alone (`from_master`), an organisation coordinator to its
+  person's coordinators below it, a workspace's coordinator to its person's coordinators of its projects.
+- **Switches.** `Coordinators.configure(config, by)`: only its person switches a coordinator or sets its profile; a
+  switch-on records their consent (`Consent(by, at)`), a switch-off drops it. Settings → Coordinators
+  (`coordinator_settings`) stays per organisation, an Org Admin's, with the home project where the coordinators run
+  (`home_project`).
+- **Quiet** is per person: a project is quiet for a person when no agent of that person's tasks there works
+  (`Waits.working_people`, `last_worked_people`), and the candidates are that person's tasks.
+- **Proposals.** A run agent's `task.new` goes to the project coordinator of its session's owner (`ProposedTask.session_id`,
+  resolved by `BoardTaskProposals`' `session_owner`), when that owner owns the task it came from too
+  (`ProposedTask.origin_owner`): what its coordinator files is then its person's task. Else (another person's agent on
+  the task, a session with no owner, an owner that can't be read, which is logged), and when that coordinator is off,
+  the task is filed in Incoming as before.
+- **A conversation that can't run again.** A coordinator resumes its last agent session on its next start; when the
+  service refuses because the session is closed or failed (`SessionClosedError`: `SessionGone`, `ResumeRefused`), it
+  forgets that session and starts a fresh one at once. A session "not found" is no proof alone (IAM says so too to a caller
+  who may not read it): the `work` account, which reads every session under a project, reads it again, and only when
+  it finds none either is the session gone (a store reset, a move to another store). A work agent's session may be
+  in a workspace's container (a workspace coordinator's), which that account does not read: it is gone only when the
+  agent's own account finds none either (`AgentSessionAgents._gone`). That read is in the resume's own context: it
+  tells a transient "not found" from a lasting one, not a missing right from a missing session. A coordinator whose
+  account lacks the read for longer starts a fresh conversation; that case is accepted, as the rights check halts it
+  (`check_rights`). Otherwise the start fails with
+  the reason and the conversation is kept. A switch-off and on never brings back
+  a session that is closed or failed.
+- **A start that fails.** A session whose agent never started (`FAILED`) is seen with why (`SessionFailures`: its
+  last `error` event, read as the caller; `SeenAgent.error`, `lasting`), and the coordinator, a thread's agent or a
+  coordinator's Master forgets it (its next start is fresh) and shows that reason. A refusal that a retry cannot clear
+  (`LASTING_FAILURES`: `no_credential`, logins not offered or not usable: no login of its person, a program that takes
+  none) stops every start by itself: a change starts it again at once (the person adds a login or one gets room again
+  in this process, `LoginService.on_logins_changed`; the settings change), and so does the person's own act, in person:
+  their message, thread message or Wake (an agent's session key or a personal API key acting for them is not their
+  act), their approval of a coordinator's request for a Master. A change this process is not told of (logins offered
+  in the workspace, the profile, logins in another process) is checked every 30 minutes (`LASTING_RECHECK`): one start
+  by itself, with reasons waiting, or the coordinator's next request for a Master. A message of another agent (the
+  person's Master, a coordinator above, a notice) only queues. `login_not_in_person` is not lasting: it says who made
+  the call, not what the person has. Any other failure waits before the next start by itself: 30 s, doubled each time,
+  at most 30 min (`RETRY_FIRST`, `RETRY_LIMIT`). The count goes back to 0 only once an agent really started (ready, at
+  work, waiting or idle: `SeenAgent.up`), never for a session still starting, which a real launcher reports first. A
+  person's own Master that failed to start says why, and Start starts a fresh one.
+- **Tools from the start of a resume.** The agent of a resumed session may list its MCP tools before the service's
+  answer to the resume reaches the work service: the session a start resumes is the coordinator's or the Master's
+  (`live_sessions`, `sessions`) from the start of the resume, so its tool list is never empty. It is marked under the
+  chat's lock as the start is decided; a resume that fails gives it up, and so does a stop (a switch-off, a halt, a
+  thread's end), and a halted coordinator's is never listed: its agent then gets no work tools.
+- **Requests.** `RequestApprovers` (`approvers.py`), asked per step, gives who may settle a request: its person, and
+  the project's holders of `work:ApproveRequest` too when a step needs a right the person doesn't hold (then only they
+  approve it); the organisation's holders when the project has none. A request that nobody could approve is refused
+  when it is asked (`Approvers.nobody`), never left open until it goes stale. The request records `by`, and each step runs as the approver (`RequestTasks` gets their `Actor`), never
+  as the coordinator. A request needs the rights of its person's own action: a move over a gate
+  (`board.domain.workflow.crosses_a_gate`, QA to Done on Standard) needs `approve:<column>` (`work:ApproveStage`) as
+  well as `move:<column>`; a move into the column that lands while landing is on lands the task, so it needs `land`
+  (`work:LandTask`) as well, as the person's own move there does (`request_models.step_rights`), but only when the
+  task would land, as the person's own move reads it (`RequestTask.landable`, `host/landing_rules.py`: a landing
+  service, a repository, not landed, not archived). `landing:on` and `landing:off` need `work:LandTask` too: they
+  decide whether the task lands, and off keeps a failed landing's work (a discard needs `LandTask`). The request's
+  task gives its gates (`RequestTask.gates`), and a request of more than one step counts each move from where the step
+  before left the task, and each `landing:on` or `landing:off` for the moves after it. A `land` step and a move that
+  lands run the workspace's landing service (`organisation_adapters._land`, `LandingService.land` with the request's
+  `expect`) in the approver's call: each forge call is the approver's. Before such a step changes anything, the
+  approver's `source_control:Merge` on the task's repository is checked (`OrganisationBinding.merge_rights`,
+  `WorkService._require_merge`), as their own move or Land checks it up front: without it the step is refused
+  (`failed`, saying why). Without a landing service (no `source_control`) a `land` step is refused, saying why. Each step is checked again for its approver just before
+  it runs (`approvers.lacking`): a right they lost, or never held, stops the step and the rest (`failed`, saying which
+  right). A step that names a task is checked on that task's own resource (`work:task/<id>`), as the person's own
+  action on it is: a Deny on that task alone counts.
+- **A coordinator's own writes are its person's actions.** Its ops on the board (`move`, `new`, `add-subtask`,
+  `restart`, `resume`, `remind`, `note`, `after`) and its proposal settles (`file`, `subtask`, `fold`) run on the
+  domains in process, so the host asks IAM first, in the tool call's context (the agent's account for its person: the
+  account's policy and the person's rights), with the action the person's direct call needs (`MoveTask`, `CreateTask`,
+  `StartRun`, `AddNote`, `LinkTasks`; `IamActionRights`, `CheckedTaskAgents`, `Proposals(rights=)`). A refusal says
+  which right, and nothing changes. Its `retry-landing` and `reopen-pr` (a failed landing, a pull request closed on
+  the forge) are checked for `work:LandTask` on the task, as the person's own Retry and Open again are. The agent's
+  account never holds `work:LandTask` (`iam/agent_accounts.NEVER_ACTIONS`), so with IAM both are refused for every
+  person, admins too, and the refusal says to ask a request with a `land` step: its approver lands the task. They are
+  bound to the landing and pull request services all the same, so that a check without IAM (no IAM in the engine)
+  runs them; a held task's landing is never retried (only its owner lifts a hold); without those services (no
+  `source_control`) both are refused, saying why. If an agent's account is ever given `LandTask`, a landing it starts
+  must record that account as whom it acts for (`runs/domain/landing.py`), not the person. The work service's own filing of
+  a proposal (its fallback) is not checked so. A request whose task was handed over goes stale. A coordinator's Master request is the step
+  `master`.
 
 | Collection | Id | Partition | What |
 |---|---|---|---|
-| `coordinator_settings` | `<org>` | The organisation | Settings → Coordinators: recipes, wait timeout, idle stop, quiet time, open threads |
-| `coordinator_configs` | `<key>` (`project:3`, `workspace:w1`, `organisation:o1`) | The coordinator's | Its switch and recipe |
+| `coordinator_settings` | `<org>` | The organisation | Settings → Coordinators: recipes, wait timeout, idle stop, quiet time, open threads, home project |
+| `coordinator_configs` | `<key>` (`project:3:<person>`, `workspace:w1:<person>`, `organisation:o1:<person>`) | The coordinator's | Its switch and recipe, its person's, and their consent while it is on (`consent_by`, `consent_at`) |
 | `coordinator_sessions` | `<key>`, or `<key>:thread:<n>` | The coordinator's | Its agent session (or a thread's): saved with its `run_id` before the start, so a restart asks again with the same id |
 | `coordinator_reasons` | `<org>:<n>` | The coordinator's | What woke it, waiting to go in |
 | `coordinator_log` | `<org>:<n>` | The coordinator's | Its chat and its threads' logs, with copied `by_you` and `addressed` fields |
@@ -985,7 +1374,7 @@ document holds an indexed `organisation`. Numbered ids count per organisation an
 | `coordinator_task_marks` | `<org>:<thread>:<task>` | The task's project | What a thread last read of a task: a fixed id, so a repeat writes the same document |
 | `coordinator_routed_waits` | `<org>:<wait>` | The wait's project (`project`), else the platform | Which coordinator or thread a wait went to |
 | `coordinator_requests` | `<org>:<n>` | The coordinator's | A request to you (steps, a Master, a secret), its answer and the follow-ups it still owes |
-| `coordinator_proposals` | `<org>:<n>` | The project | A task an agent filed for its coordinator to settle |
+| `coordinator_proposals` | `<org>:<n>` | The project | A task an agent filed for its session owner's coordinator to settle, with that `person` |
 
 - **Settings save by CAS.** `configure_settings` and `configure` save over the version they read
   (`SettingsChanged`).
@@ -1003,8 +1392,9 @@ document holds an indexed `organisation`. Numbered ids count per organisation an
   same time both miss the key, and both take a slot of the cap. The board makes one task and gives it to both, but
   the second also logs "Created" and wakes the project coordinator again. The slot comes back when the cap's window
   goes by.
-- **Escalation** (project → workspace → organisation) is ordered writes, safe to repeat: the log entry, then each
-  moved wait, then the wake.
+- **Escalation** (the person's project coordinator → their workspace coordinator → their organisation coordinator →
+  the person, each step only to a coordinator that is on; the timeout does not change) is ordered writes, safe to
+  repeat: the log entry, then each moved wait, then the wake.
 - **Threads** are read in two reads (the open ones, then the ended ones it lists).
 - **Agent sessions.** A coordinator, a thread's agent and a Master start through the `Runs` port (`Phase.COORDINATOR`,
   `Phase.MASTER`, no task). Their briefs name operations of `runs/domain/operations.py`.
@@ -1014,6 +1404,11 @@ document holds an indexed `organisation`. Numbered ids count per organisation an
 What waits on someone now (the inbox rules, `waits/domain/rules.py`, cases in `waits/domain/wait_cases.json`), its
 history and the KPI stats. An agent's wait is `agent:<session_id>`; a task's is `task:<id>:<kind>`. A coordinator's
 own wait is placed by `coordinator_of`: its project, its workspace, or none for the organisation.
+
+Each wait is on one person (`Wait.person`): a run session's wait on the session's owner (`AgentFact.owner`), a task's
+own wait (an approval, a landing failed, a hold) on the task's owner (`TaskFact.owner_id`). Routing sends it to that
+person's chain alone, and only when the task is that person's (`Wait.task_owner`): a task with no owner has no
+coordinator, and its waits stay with "you". The holder of a routed wait names its person (`Holder.person`).
 
 | Collection | Partition | What |
 |---|---|---|
@@ -1026,16 +1421,106 @@ own wait is placed by `coordinator_of`: its project, its workspace, or none for 
 - `BoardWaitFacts` reads the board, the runs, landings, workflows, projects and the live agent sessions
   (`agent_fact`): an agent session that ended is no live agent.
 
+**"Needs you" items.** A wait that is on a person, a coordinator's request and a Master's write request are items
+in the people's "Needs you" inbox: the notification service, with its producer contract
+(`services/notification/AGENTS.md`). Each organisation's `NeedsYou` (`needs_you/`) sends them through the
+`Notifications` port, bound to `NotificationServiceNotifications`. That adapter calls `notify` and `close` as `engine`,
+in a worker thread. It never raises: a failure is a warning with the key alone, and the next sync tries again.
+
+- **Who gets them.** A wait on you (routing gave it to no coordinator; or it reached you from the top of your chain,
+  by an escalation, by the timeout, or because a coordinator is off) goes to its person: the run session's owner, or
+  the task's owner. A wait on a task with no owner goes to the holders of `work:ApproveRequest` on its project, else
+  in the organisation. A coordinator's request and a Master's write request go to its person. They also go to the
+  request approvers of the project when a step needs a right that the person does not hold. The recipients are the
+  ids that `call_subject()` gives. The first answer settles a request, and its key closes every recipient's item.
+- **One item per wait.** The wait of the open requests of a run's session has one item. When a request opens, the
+  `agent_session` runner asks the host (`WaitNotifier.taken`, bound by `WorkService.organisation_binding` to
+  `WorkHost.takes_session_wait`; async, at most 2 s). If a coordinator or a thread of the owner holds the wait or
+  takes it now (`WaitRouting.would_take`), the work service takes it. The runner records the answer with the request
+  (`Session.taken_requests`): that record is the one answer, which both services read. `agent_session` opens no item
+  for a request recorded as taken. The host reads the record with the session's state (`Runs.taken`: each open
+  request recorded as taken), into `Wait.taken`, and `NeedsYou` opens an item for a `blocked` wait only when it is
+  taken, once the wait reaches the owner. Else the wait keeps `agent_session`'s own item, and `NeedsYou` opens none
+  for it: also after a restart, on another engine, when the answer came too late (recorded as no), and when one open
+  request of the session was not taken (a coordinator switched on between two requests). A wait of one request after
+  another on the same session is one wait while the session stays waiting.
+- **Keys.** `work/<organisation>/wait/<n>`, `work/<organisation>/request/<id>` and
+  `work/<organisation>/master-request/<id>`. `n` comes from the organisation's counter `needs_you_items`; request ids
+  are never used again either. So a key is never used again: a wait that is open again, or that goes to another
+  person, is a new item with a new key.
+- **Text.** Fixed text only: `Task <n> waits on you`, the project's name and the kind of wait, and how it reached you
+  (`Your coordinator escalated it to you.`, `It waited on your coordinators for too long.`,
+  `Your coordinator could not hold it.`); `Request <id> on task <n> waits for an answer` and the steps as the rules
+  say them (`move it to Done`); `Master request <id> waits for an answer`. Never a reason, a title or a path that an
+  agent wrote.
+- **Link and container.** A wait's link opens the task's page (`/workspace/<ws>/work/tasks/<n>`). A request's opens
+  the coordinators panel of its own workspace on that request (`/workspace/<ws>/work/coordinators?request=<id>`), a
+  Master request's on it (`/workspace/<ws>/work/coordinators?master-request=<id>`). An item of no workspace (an
+  organisation coordinator's request, a Master's request with no workspace) opens the web app's home page (`/`):
+  never another workspace, which a recipient may not be a member of. The container is the project's,
+  else the workspace's (`CatalogItemPlaces`).
+- **Closed by key** at the answer, at the wait's end, when a request goes stale or expires, and at a switch-off that
+  hands the wait to the person (the person's item then opens). Each sync computes what is due now (at each change of
+  the waits, the requests and the Masters' requests, and every 30 s), closes what is no longer due and opens what is
+  new. The items open are kept, so a restart closes the items whose wait or request ended while it was down. An item
+  is kept before it is sent; without the notification service it stays unsent, and the next sync sends it.
+- **Each item alone.** A sync brings each item up to date alone: one that fails (its approvers, its place, the
+  store, the inbox) is a warning with its ref only, and the next sync tries it again; the others go on. After
+  `NeedsYou.close`, nothing starts a sync.
+- **Recipients change.** Each sync reads a request's recipients again. New ones get the open item: a `notify` of
+  the same key, which adds them and sends nothing again to the others. When one no longer answers it (no longer an
+  approver), its key closes for everyone and the item opens again for the others, with the key
+  `work/<organisation>/request/<id>/<n>` (`n` from the counter): the notification service takes no recipient away
+  from an open key.
+
+| Collection | Partition | What |
+|---|---|---|
+| `needs_you_items` | The organisation | One open item: its ref (`wait:<id>@<began>:<who>`, `request:<id>`, `master-request:<id>`), its key, its recipients, its text, and whether the notification service took it. The organisation's counter of the same name gives the waits' numbers |
+
 ## The Master's documents
 
 | Collection | Id | What |
 |---|---|---|
-| `master_sessions` | `owner:<org>`, `project:<id>`, `workspace:<id>`, `organisation:<id>` | One Master per key, in the key's partition (the owner's: its organisation's), with an indexed `organisation`; saved before its start with its `run_id`, so a restart asks again with the same id. From shape 2, `by`: the admin it runs for; a conversation is picked up again only for that admin, and a restart asks again for them |
+| `master_sessions` | `person:<org>:<person>`, `project:<id>:<person>`, `workspace:<id>:<person>`, `organisation:<id>:<person>` | One Master per key, in the key's partition (a person's own: its organisation's), with an indexed `organisation`; saved before its start with its `run_id`, so a restart asks again with the same id. From shape 2, `by`: whom it runs for; a conversation is picked up again only for them, and a restart asks again for them |
 | `master_settings` | `<org>` | The Masters' project and recipe, per organisation (organisation partition) |
-| `master_requests` | `<org>:<n>` | A Master's write request and its decision, with a copied `has_output`; `n` counts per organisation (counter `master_requests`). From shape 2, `running_until`: the hold of the process that runs an approved request |
+| `master_requests` | `<org>:<n>` | A Master's write request and its decision, with a copied `has_output`; `n` counts per organisation (counter `master_requests`). From shape 2, `running_until`: the hold of the process that runs an approved request. From shape 3, an indexed `person` (of the Master that asked): a person's latest requests are read before the limit (`RequestLog.latest_of`); one stored before it and never saved since has none stored, and `latest_of` reads those apart, by the `person` a read gives them from `master` |
 | `master_request_outputs` | `<org>:<n>` | What an approved request printed: read only when asked for |
 
-- A Master's write is a `work` API call through the `ApiDispatcher` port; it never writes a document itself.
+- **One Master per person per organisation** (`person_key`), and one per coordinator, keyed as the coordinator is
+  (its person too). A Master acts for its person alone: `master.tasks` lists their tasks, `show`, `git` on a task and an
+  `api` path that names a task refuse another person's task (`NotMine`), an `api` read of a board keeps their tasks
+  (and their tasks' `states`, `sessions` and `waits`),
+  and its `coordinator-*` reach their coordinators alone. The `api` rules read the route a path reaches (`route_of`:
+  decoded, normalised, in small letters), never the raw path: `/api/work/%74asks/44` is task 44's. The segment after
+  each `tasks` segment names a task by ASCII digits alone (`_tasks_named`): the API reads `+46`, `46.0`, `4_6` or
+  ` 46` as task 46 too, so any other form is refused for every method, and the owner check, the project's approvers
+  and the hand-over check at Approve each find the task the API acts on. A read of
+  everyone's tasks (a path with a `tasks` or `changes` segment that names no task, and is no board) is refused.
+  Its other reads (projects, workflows, schedules, a project's settings) hold no task, and the domain filters none of
+  them: IAM covers them, as the Master's account reads what its person reads. A write on a task that went to another
+  person after it was asked never runs: Approve denies it and says why (`HANDED_OVER`). Its write requests are answered by the same approvers rule as
+  a coordinator's request (`Master.approvers`): its person, and the project's request approvers when the write needs a
+  right the person doesn't hold. A `POST .../move`, or a `POST .../runs` that moves the task, over a gate needs
+  `approve:<column>` too (`StageGates`, bound to the organisation's boards: `OrganisationStageGates`). A create
+  (`POST /api/work/projects/<id>/tasks`) is on that project, and with a `stage` past a gate it needs `approve:<stage>`
+  (`StageGates.create_gate`). The body is read as the API reads it (`str(...)`). A gate that can't be read counts as
+  one, so the approvers settle it; it never fails another request's list or approval. Each write is
+  checked again for its approver as it runs, a `master_git` one too. `master_settings` stays per organisation, an Org Admin's: its project is the home
+  project.
+- A Master's write is a `work` API call through the `ApiDispatcher` port; it never writes a document itself. Its
+  routes are `api_routes.ROUTES`: its brief lists them, and `GET /api/work/routes` gives them to it; a test compares
+  each with the dispatcher and the web API's router. A `PATCH` that names a field it does not change (`stage`,
+  `column`, `archived`...) is refused with the route that changes it (`unknown_fields`), in the dispatcher and the
+  web API alike.
+- The work service makes a person's forge user before their session clones a repository (a build run, a Master), as
+  the web app's direct session start does: with IAM's email and name for them, for them, vouched by the `api`
+  account (`WorkService._ensure_forge_user`), when they have none: the forge user bound to them is read from the forge at
+  each clone (`SourceControlService.own_forge_user`), never kept in the process, and never renamed here, so a rename by
+  the web app is followed and a name another principal took since gets nothing. Then, at each clone, it gives that user
+  the access IAM lets the person
+  themself have on the project's repository, by `source_control`'s one rule (`repo_access.grant_repository_access`:
+  write, or read when they may only read, granted as `api`); a person who may not even read it gets no access, and
+  the start fails saying so. Nothing takes the access away when the right is lost (see `source_control`'s AGENTS.md).
 - Approve, deny and expire are a CAS on the request's version: a request is answered once across processes. A save
   with an output writes the output, then the request, through `WorkStore.write`.
 - One `MasterAgent` per organisation writes its `master_sessions` (no CAS on them).
@@ -1055,6 +1540,13 @@ own wait is placed by `coordinator_of`: its project, its workspace, or none for 
   `status`, `diff`, `log`, `show` or `reflog` a request (`git_policy._outside`). Without this rule, `git diff /dev/null
   <path>` would compare any file that git can read, in no-index mode, which git turns on by itself. The `MasterGit`
   adapter runs a read only in a git work tree, with no filter and no file system monitor (`MasterGit.run`).
+- `SandboxMasterGit` keeps these rules in the sandbox: a read runs only when `git_policy.is_read` takes it, and only
+  where `git rev-parse --show-toplevel` is the clone's folder; `GitRun.config` goes as `-c name=value` before the
+  subcommand; each `filter.<name>` that the repository's configuration names is emptied (`clean`, `smudge`,
+  `process`) and made optional, with `gpg.*program=false`, `diff.ignoreSubmodules=all` and `protocol.allow=never`,
+  through `GIT_CONFIG_COUNT` (a filter's name may hold a `=`, which `-c` would split); `GIT_NO_LAZY_FETCH=1`. A read
+  whose filters cannot all be listed does not run. Every run gets `core.fsmonitor=false`, no prompt, no editor and no
+  pager, and its stdin closed. A write runs only once approved, with its approver (`MasterGit.run(by=)`).
 
 ## The multi-document write
 
@@ -1192,6 +1684,52 @@ DOCUMENT_TEST_POSTGRES_DSN='postgresql://localhost/test' make test-work-core
   project), `schedules/domain/schedules_test.py` (each change refused once a move saved first),
   `host/schedules_change_events_test.py`, and the adapters' contracts (`document_schedule_jobs_test.py`,
   `iam_owner_access_test.py`).
+- The agents' accounts: `host/agent_accounts_test.py` (a switch-on by its person alone, in their own call, never by
+  code that acts for them; a thread and a Master from the coordinator's consent; the history of each change and
+  consent, a delegation from the consent in its scope only and never kept, no consent or another's, a switch-off that
+  stops a delegation made before, a person suspended or deleted, a delete, no second revocation after a switch-off, a
+  thread that follows its task; over NATS: the delegation as it is, a stream read in another thread, the next hop, a
+  renewal past half its life); IAM's side in `services/iam/agent_accounts_test.py`, `agent_session`'s in its
+  `tests/agent_session_agent_accounts_test.py`.
+- The organisations: `host/organisation_test.py` (in memory: a wait on a person's run wakes their coordinator, in
+  their chain alone; an adoption after a restart that neither wakes it again nor drops the wait it holds; a fence
+  that stops the coordinators; a handover where the coordinators' loops of two hosts never run at once; a coordinator
+  whose person lost the right stops with the reason, and stays halted after a restart; an organisation whose start
+  fails, started at a later sweep; an organisation whose composition fails, composed at a later sweep; a run session
+  the waits cannot read, whose report still reaches its run; the hosts' lease is 5 s, for loaded CI runners),
+  `tests/work_coordinators_test.py` (IAM and the `agent_session` service with the fake ACP agent: a switch-on in the
+  person's call, a wait on their run routed to their project coordinator, whose session is theirs, started by its
+  account, in the project; a person who left the workspace: their coordinator stops with the reason; a person
+  suspended: their coordinator and its thread's agent both stop, as the work service's account; an organisation
+  coordinator whose start a restart cut starts again at the adoption, in the home project), `host/work_api_test.py`
+  (another organisation's task named in a body, the waits on the board), `host/organisation_adapters_test.py` (a
+  workspace whose wait facts fail), `host/agent_acting_test.py` (a refusal to delegate says why; a fault says it too
+  and is logged with its trace), `host/coordinator_bindings_test.py`.
+- A person's coordinators and Masters: `tests/work_coordinators_contract.py` (in the generic contract: in process and
+  over NATS: a switch-on, a key named wrong, a message, a log page and its read mark, a thread, the proposals, the
+  requests, a Master and its requests, the settings and their version), `tests/work_coordinator_operations_test.py`
+  (IAM: a switch-on by its person alone, the keys, a recipe, the organisation coordinator and its reach of the home
+  project, the Masters' requests behind 60 of another person, a request approver who settles only
+  a request that names them, the Masters' requests, the settings for an organisation admin and not a Member, the
+  `service:work` cap at `read` on each write), `tests/work_nats_test.py` (their refusal codes; a Member who switches on
+  their own coordinator alone, the settings of an organisation admin, the cap over NATS) and `tests/work_sdk_test.py`.
+  The person each of their documents names in a change event: `coordinators/adapters/secondary/document_people_test.py`
+  (each collection of a person, and those of no person) and `store/change_events_test.py` (an organisation's event
+  names only the documents of a person; a person that cannot be read names no one).
+- The "Needs you" items: `needs_you/domain/items_test.py` (in memory: who gets which item, their keys and fixed text,
+  the closes, a key never used twice, a send or a close that failed and is tried again, a restart, an item that
+  fails and stops none of the others, recipients read again, no sync after the close),
+  `needs_you/adapters/secondary/*_store_test.py` (the store's contract, its partition and counter),
+  `tests/work_needs_you_test.py` (with `work_coordinators_test.py`'s world and a real notification service
+  (`NEEDS_YOU_INBOX = True`): one item for the wait a coordinator escalates and none while it holds it, the chain to
+  the timeout, a request that needs an approver's right, a task with no owner, a request not taken that stays one
+  item after a restart, an answer past the time, a request taken after one that was not, which gets its item once
+  the first is answered, with the session waiting all along), `runs/adapters/secondary/agent_session_runs_test.py`
+  (`Runs.taken`: two requests, one taken; the events that report a change), `agent_session`'s `tests/agent_session_waits_test.py` (a wait the work
+  service takes, recorded with its request; a taker that fails or is late; the runner's loop free while it waits;
+  two requests of one session with the coordinator switched on between them) and, over ABI's MCP route on SQLite and
+  PostgreSQL, Nexus's `agent_sessions__primary_adapter__MCP_work_test.py` (the escalation of the wait, its one item
+  and its close; a Workspace Admin's coordinator that does not list another person's task, and is refused on it).
 - A run's events: `host/run_events_test.py` (the rules of a run's stay, the replay before a start point) and
   `tests/work_run_events_test.py` (with `work_runs_test.py`'s world: in process, and over a local `nats-server` from a
   client: a reader of the task, a start point, `GetTask` refused, the owner's later use not given, a drain that moves
@@ -1200,7 +1738,8 @@ DOCUMENT_TEST_POSTGRES_DSN='postgresql://localhost/test' make test-work-core
 
 ## In-memory only
 
-These ports have an in-memory adapter and no ABI binding yet:
+These ports have an in-memory adapter and no ABI binding yet (the coordinators', waits' and Masters' ports are bound
+by the host: see "The organisations" and the table below):
 
 | Port | Bound by |
 |---|---|
@@ -1211,26 +1750,34 @@ These ports have an in-memory adapter and no ABI binding yet:
 | `projects.WorkflowDefaults` | `CatalogWorkflowDefaults` joins it to the workflows catalog; composed by the host |
 | `runs.Landing`, `runs.BaseUpdates`, `runs.RetargetGit` | Not bound: landing is forge only (`InMemoryLanding`, `InMemoryBaseUpdates`, `InMemoryRetargetGit` for the tests of `Lander` and `Retargeter`) |
 | `runs.TaskIssues` | The issue sources, by repository id |
-| `runs.OfferedModels` | `ProfileOfferedModels` exists (`RecipeBinding.offered_models()`); no consumer is composed with it yet |
+| `runs.OfferedModels` | `ProfileOfferedModels`: composed for the coordinators' and Masters' recipes; the stage recipes' model catalog comes later |
 | `runs.SecretSource` | The secret service: the names of a project's secrets |
 | `runs.TaskSource`, `runs.ProjectSource`, `runs.WorkflowSource` | Already joined (`BoardTasks`, `CatalogProjects`, `CatalogRunWorkflows`); composed by the host |
 | `board.ColumnSessions`, `board.TargetRules` | Already joined to the runs (`RunsColumnSessions`, `RunsTargetRules`); composed by the host |
 | `board.Landings` | Already joined to landing (`RunsLandings`); the agents' task tools compose it |
 | `board.ProjectSecrets`, `board.TaskSecrets` | The secret service and the grants of secrets to sandboxes |
-| `board.TaskProposals` | The coordinators |
 | `board.AgentTaskServer`, `board.AgentTaskClient` | The agent sessions' tools, with the API |
-| `coordinators.CoordinatorPlaces` | `CatalogCoordinatorPlaces` joins it to the projects catalog; the composition comes with the API |
-| `coordinators.CoordinatorModels`, `master.MasterModels` | The offered models of the workspace (the offer readers) |
-| `coordinators.CoordinatorLauncher` | Already joined to the runs (`RunsCoordinatorLauncher`); composed with the API |
-| `coordinators.TaskAgents`, `RequestTasks`, `ProposalTasks`, `QuietTasks`, `TaskProgress`, `CoordinatorBoard` | Already joined to the board (`BoardTaskAgents`, `BoardRequestTasks`, `BoardProposalTasks`, `BoardQuietTasks`, `BoardTaskProgress`, `RouteCoordinatorBoard`); composed with the API |
-| `coordinators.CoordinatorMasters` | Already joined to the Masters (`AgentCoordinatorMasters`); composed with the API |
-| `coordinators.OpenItems` | `LogOpenItems` on the conversation log and the proposals; composed with the API |
-| `coordinators.CoordinatorSecrets` | The secret service: names, levels and descriptions, never a value |
-| `coordinators.CoordinatorSecretRights` | The work service's access port, bound to IAM (`AllowEverySecretRight` until then) |
-| `waits.WaitFacts` | Already joined (`BoardWaitFacts`) to the board, the runs and the live agent sessions; composed with the API |
-| `waits.ProjectPlaces` | The projects catalog with the workspace names, with the API |
-| `master.ApiDispatcher` | The work API's in-process dispatcher, when its routes land: a Master's write is a `work` API call |
-| `master.MasterGit` | The `agent_session` service's sandboxes |
-| `master.MasterCoordinators`, `master.MasterEvents` | Already joined to the coordinators (`ConversationsMasterCoordinators`, `CoordinatorMasterEvents`); composed with the API |
-| `master.AgentLauncher`, `master.MasterProjects`, `master.MasterBoard` | Already joined (`RunsAgentLauncher`, `RunsMasterProjects`, `RouteMasterBoard`); composed with the API |
 | `board.ProjectLabels`, `board.ProjectDirectory`, `board.WorkflowSource` | Already joined (`CatalogProjectDirectory`, `CatalogWorkflowSource`, and the host's labels over every workspace it composed); composed by the host |
+
+The bindings of the coordinators, waits and Masters (`host/organisation.py`, `WorkService.organisation_binding`):
+
+| Port | Bound to |
+|---|---|
+| `coordinators.CoordinatorPlaces` | `CatalogCoordinatorPlaces` over the organisation's composed workspaces |
+| `coordinators.CoordinatorModels`, `master.MasterModels` | `OfferCoordinatorModels`, `OfferMasterModels`: the offers of the organisation's workspaces (`ProfileOfferedModels`, as agent_session's `OfferCheck` reads them) |
+| `coordinators.CoordinatorLauncher`, `master.AgentLauncher` | `ActingCoordinatorLauncher` on `RunsCoordinatorLauncher`, `ActingAgentLauncher` on `RunsAgentLauncher`, both on `AgentSessionAgents`; each call as the agent's account for its person |
+| `coordinators.TaskAgents`, `RequestTasks`, `ProposalTasks`, `QuietTasks`, `TaskProgress` | `OrganisationTaskAgents`, ... over each workspace's `BoardTaskAgents`, `BoardRequestTasks`, `BoardProposalTasks`, `BoardQuietTasks`, `BoardTaskProgress`; a run session read and answered as the caller (`AgentSessionRequests`), its owner from the service (`AgentSessionOwners`) |
+| `coordinators.CoordinatorBoard`, `master.MasterBoard`, `master.ApiDispatcher` | `RouteCoordinatorBoard`, `RouteMasterBoard` on `WorkApiDispatcher`: the `Work` service in process, for the organisation's workspaces (a task of another one is 404, also when the body names it: a link's `other_id`, a move's `before`), the open waits of the caller's person on the board (never another person's), a write as its approver |
+| `coordinators.CoordinatorMasters`, `master.MasterCoordinators`, `master.MasterEvents`, `master.MasterProjects` | `AgentCoordinatorMasters`, `ConversationsMasterCoordinators`, `CoordinatorMasterEvents`, `RunsMasterProjects` over the organisation's projects |
+| `coordinators.OpenItems` | `LogOpenItems` on the conversation log, the proposals and what routing holds |
+| `coordinators.CoordinatorSecrets` | `NamedCoordinatorSecrets`: names, levels, descriptions, never a value (none listed until the secret service has levels) |
+| `coordinators.CoordinatorSecretRights` | `IamCoordinatorSecretRights`: the person may read the secret (`secret:Get`) |
+| `approvers.RequestApprovers` | `IamRequestApprovers`: the person's right for each step (`approve:<column>` is `work:ApproveStage`), and the holders of `work:ApproveRequest` on the project (None: in the organisation), among the members of the project, its workspace and the organisation |
+| `master.StageGates` | `OrganisationStageGates`: whether a Master's move or run start approves a stage, on the task's own workflow |
+| `waits.WaitFacts`, `waits.ProjectPlaces` | `HostWaitFacts`, `HostProjectPlaces`: every composed workspace, the runs' live sessions and the organisations' agents |
+| `needs_you.Notifications` | `NotificationServiceNotifications`: the engine's notification service (`OrganisationBinding.notifications`), called as `engine`; without the service, nothing is sent and the item stays unsent |
+| `needs_you.NeedsYouStore`, `needs_you.ItemPlaces` | `DocumentNeedsYouStore`; `CatalogItemPlaces` over `CatalogCoordinatorPlaces` and IAM's containers (`project_container`, `workspace_container`) |
+| `needs_you.CoordinatorRequestSource`, `needs_you.MasterRequestSource` | The organisation's `Requests` and `Master` |
+| `agent_session`'s `WaitTaker` | `WorkService._takes_session_wait` → `WorkHost.takes_session_wait` (`AgentSessionService.take_waits_with`) |
+| `BoardTaskAgents(session_owners=)`, `BoardTaskProposals(session_owner=)`, `agent_fact(owner=)` | `AgentSessionOwners`; a run's session without one: its task's owner |
+| `master.MasterGit` | `SandboxMasterGit` on `AgentSessionSandboxes` (`host/master_sandboxes.py`): git as a process of a sandbox (`coding_environment.open_process`), in the folder of its clone. A task's sandbox is the sandbox of its newest run session with a clone, and only when the session's owner is the task's owner; a project's checkout is the clone in the asking Master's own sandbox (`Place.session_id`), for the home project alone, while that Master's session is live (a Master's session starts with its project's repository cloned: `AgentSessionAgents(repository_of=)`). A read reads the session as the Master's account for its person; a write, as the work service's account, after the approvers rule checked its approver. The process runs for the sandbox's owner (the engine on behalf of the owner, in the session's container), as the agent session service runs every process of a sandbox: a sandbox is personal. Without agent sessions, `RefusingMasterGit` (each run unavailable); in memory for tests (`InMemoryMasterGit`) |

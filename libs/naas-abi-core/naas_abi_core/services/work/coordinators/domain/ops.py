@@ -1,9 +1,13 @@
 """What the `coordinator.*` operations do for a coordinator.
 
 Only a live coordinator's own agent session gets an answer: the session gate finds the coordinator by the agent session
-the call came from, and its scope comes from that coordinator alone. No argument names a coordinator, a project or a
-workspace to act as. Reads run at once: `status` (its scope's tasks, their live sessions and the open waits), `show
-<task>` (a task of its scope) and `log` (its own chat). `reply` puts its words in its chat; `send` (a workspace's
+the call came from, and its scope comes from that coordinator alone. No argument names a coordinator, a project, a
+workspace or a person to act as. Its scope is its person's tasks (`owner_id`) in its project, workspace or
+organisation: every operation refuses another person's task, and a task of no one's, as outside its scope, and acts
+only on its person's own agent sessions.
+
+Reads run at once: `status` (its scope's tasks, their live sessions and the open waits), `show <task>` (a task of its
+scope) and `log` (its own chat). `reply` puts its words in its chat; `send` (a workspace's
 coordinator, or the organisation's) writes to a coordinator below it. A project's coordinator settles the tasks agents
 filed for it: `proposals` lists its open ones, and `file`, `fold`, `subtask` and `drop` settle one, each logging a
 `proposal` entry.
@@ -12,7 +16,7 @@ The waits it takes are acted on through the operations on a task of its scope an
 `session` reads an agent session's open request and latest events, `answer` answers that request (an option, or the
 text of an answer), `tell` sends a message marked as the coordinator's, `remind`, `restart` (the column's agents after
 a failed start) and `resume` (after its session ended) do what the web's buttons do, `note` and `add-subtask` write on
-the board in the owner's place, `move` moves a task the way agents may, and `escalate` hands a wait up. Each logs an
+the board in its person's place, `move` moves a task the way agents may, and `escalate` hands a wait up. Each logs an
 `action` entry in its chat with what it read or sent (`escalate`, an escalation). There is no generic call: a
 coordinator never lands, merges, discards, deletes, changes settings, workflows or secrets, reaches the Master's
 operations, or moves a task into a column that lands, is final or opens a pull request, and every operation refuses a
@@ -23,23 +27,24 @@ A project's or workspace's coordinator uses its scope's secrets as a task's agen
 message, an answer, a note, a task, a reason) holding the value of a secret of its scope is refused, naming the secret,
 and changes nothing: the organisation coordinator's, which uses none, are checked against every secret.
 
-One exception resolves a stuck landing: `retry-landing` does what the owner's Retry does, on a task in the column that
+One exception resolves a stuck landing: `retry-landing` does what its person's Retry does, on a task in the column that
 lands whose latest landing failed, with landing on, not held, archived or landing now; and `reopen-pr` reopens the pull
 request the work service made for the task when it was closed on the forge without being merged. `land` itself stays
 refused by name.
 
-The organisation coordinator has every project of every workspace of its organisation in its scope, so each operation
-on a task takes a task of any of them. Its `status` is an overview (each coordinator, each project's counts), `status
+The organisation coordinator has its person's tasks in every project of every workspace of its organisation in its
+scope, so each operation on a task takes a task of theirs in any of them. Its `status` is an overview (each coordinator, each project's counts), `status
 <coordinator>` one scope as its coordinator sees it; its `send` writes to any workspace's or project's coordinator, and
-`chat <coordinator>` reads any coordinator's chat, which no other coordinator may. It takes no wait first-hand: those
-escalated to it it acts on as any coordinator does, and its `escalate` hands them to the owner.
+`chat <coordinator>` reads any of its person's coordinators' chats, which no other coordinator may. It takes no wait first-hand: those
+escalated to it it acts on as any coordinator does, and its `escalate` hands them to its person.
 
-For what it may never do alone, a coordinator of any kind asks the owner: `ask <task>` holds up to 3 steps (land, move
-to any column, lift a hold, switch landing on or off) and its reason, logged as a `request` entry. Only the owner
-settles a request, in the web app: no operation approves or declines one.
+For what it may never do alone, a coordinator of any kind asks its person: `ask <task>` holds up to 3 steps (land, move
+to any column, lift a hold, switch landing on or off) and its reason, logged as a `request` entry. Only its person
+settles a request, in the web app, with the holders of the right to approve requests on the project when a step needs a
+right its person doesn't hold (`RequestApprovers`): no operation approves or declines one.
 
-When its operations and requests can't reach the fix, a coordinator of any kind asks the owner for a Master of its own:
-`master-ask` (a request of the kind `master`), then, once the owner approved it and while that Master is live,
+When its operations and requests can't reach the fix, a coordinator of any kind asks its person for a Master of its own:
+`master-ask` (a request of the kind `master`), then, once its person approved it and while that Master is live,
 `master-send` sends it a message, and `master-status` shows it or the open request. A coordinator reaches a Master only
 that way.
 
@@ -54,15 +59,15 @@ A thread's agent has an agent session of its own, which the gate maps to its coo
 operation from it acts as its coordinator, but anything that acts (on a task, its agents, a new task) is limited to the
 thread's projects (`acting_place`); it reads whatever its coordinator may. `send` is a message, not an act on a task: it
 reaches the coordinators its coordinator writes to, the receiving one acting on its own scope. What it does and says
-goes in the thread's log, and `log` reads it. It gets `follow <task>`, `unfollow <task>` and `wrap-up` (a summary as
-its text), and is refused, saying why, `thread-open`, the proposal operations and anything Master. Its `ask` is the
+goes in the thread's log, and `log` reads it. It gets `follow`, `unfollow` and `wrap-up` (with a summary), and is
+refused, saying why, `thread-open`, the proposal operations and anything Master. Its `ask` is the
 thread's: the request is logged in the thread, and its outcome wakes the thread.
 
 New waits on the tasks a thread follows go to the thread: its `escalate` hands the waits of a task it holds to the
 owner at once, logged in the thread, and its wrap-up is refused while it holds one. A coordinator's `status` names the
 open thread that follows each task of its scope, so it leaves those tasks to that thread.
 
-A coordinator's main session opens threads when the owner's message asks it to: `thread-open` (a title, the opening,
+A coordinator's main session opens threads when its person's message asks it to: `thread-open` (a title, the opening,
 its projects and tasks), on its own scope, opened by the coordinator; `threads` lists its threads (from a thread, its
 siblings) and `thread <n>` reads one's log. Coordinators and their threads link tasks within their scope: `after <task>
 <other>…` has the task start (or, `lands`, land) after the others, `drop` removes links, and `new … after` creates a
@@ -90,6 +95,7 @@ from naas_abi_core.services.work.coordinators.domain.models import (
     MAX_SESSION_EVENTS,
     MAX_THREAD_PROJECTS,
     MAX_THREAD_TASKS,
+    NOT_THEIRS,
     SECRETS_FORBIDDEN,
     SESSION_EVENTS,
     ActionRefused,
@@ -109,6 +115,7 @@ from naas_abi_core.services.work.coordinators.domain.models import (
     SessionView,
     TaskView,
     key_text,
+    project_key,
     whole_number,
 )
 from naas_abi_core.services.work.coordinators.domain.progress import (
@@ -172,43 +179,39 @@ NOT_IN_THREAD = {
 NOT_IN_THREAD |= {
     op: NOT_IN_THREAD["proposals"] for op in ("file", "fold", "subtask", "drop")
 }
-THREAD_ONLY = "Only a thread's agent runs `coordinator.{op}`: it follows tasks and wraps up its own thread."
+THREAD_ONLY = "Only a thread's agent calls `coordinator_{tool}`: it follows tasks and wraps up its own thread."
 NO_THREADS = "Threads aren't run here: say in your reply which thread I should open, and for what."
-THREAD_USAGE = (
-    "thread takes a thread's number to read its log, like `coordinator.thread 3`."
-)
+THREAD_USAGE = "thread takes a thread's number to read its log, like `coordinator_thread(thread=3)`."
 # Wrapped-up and closed threads `threads` lists after the open ones, the latest ended first.
 ENDED_LISTED = 10
-# How many tasks one `after` or `new --after` links at once: a task comes after 10 at most.
+# How many tasks one `after` or `new` with `after` links at once: a task comes after 10 at most.
 MOST_LINKS = 10
-AFTER_USAGE = (
-    "after takes a task and the tasks it comes after, like `coordinator.after 55 41`."
-)
+AFTER_USAGE = "`coordinator_after` takes a task and the tasks it comes after, like `coordinator_after(task=55, others=[41])`."
 # Tasks one coordinator creates in a rolling hour: enough for an owner dictating a list, few enough that a
 # coordinator gone wrong can't flood the board.
 MAX_NEW_TASKS = 20
 NEW_TASKS_WINDOW = timedelta(hours=1)
 MAX_KEY = 200  # a create's idempotency key, as the call gives it
 NAME_A_PROJECT = "Name the project: workspace/project, its name, or project:<id|name>."
-ORGANISATION_ONLY_CHAT = "Only the organisation coordinator reads other coordinators' chats: `coordinator.log` reads yours."
-ORGANISATION_ONLY_STATUS = "Only the organisation coordinator reads another coordinator's scope: `coordinator.status` reads yours."
+ORGANISATION_ONLY_CHAT = "Only the organisation coordinator reads other coordinators' chats: `coordinator_log` reads yours."
+ORGANISATION_ONLY_STATUS = "Only the organisation coordinator reads another coordinator's scope: `coordinator_status` reads yours."
 # What no coordinator ever does, whoever asks: each is refused by name, before anything is read.
 FORBIDDEN = {
-    "land": "Coordinators never land a task: landing is the owner's.",
-    "merge": "Coordinators never merge anything: merging is the owner's.",
-    "discard": "Coordinators never discard work: that is the owner's.",
-    "delete": "Coordinators never delete anything: that is the owner's.",
-    "archive": "Coordinators never archive tasks: that is the owner's.",
+    "land": "Coordinators never land a task: ask your person with `coordinator_ask`.",
+    "merge": "Coordinators never merge anything: merging is your person's.",
+    "discard": "Coordinators never discard work: that is your person's.",
+    "delete": "Coordinators never delete anything: that is your person's.",
+    "archive": "Coordinators never archive tasks: that is your person's.",
     "settings": "Coordinators never change settings.",
     "workflow": "Coordinators never change workflows.",
     "workflows": "Coordinators never change workflows.",
     "secret": SECRETS_FORBIDDEN,
     "secrets": SECRETS_FORBIDDEN,
     "api": "Coordinators have no generic API call, and never reach the Master's operations: only their own.",
-    "approve": "Only the owner settles a request, in the work service's web app.",
-    "decline": "Only the owner settles a request, in the work service's web app.",
+    "approve": "Only your person (or an approver they need) settles a request, in the work service's web app.",
+    "decline": "Only your person (or an approver they need) settles a request, in the work service's web app.",
 }
-NOT_YOURS = "Only the owner moves a task into {label}: it {does}."
+NOT_YOURS = "Only your person moves a task into {label}: it {does}."
 # How much of an agent session's view an `action` entry keeps: the end of it, where the open request is.
 SESSION_IN_LOG = 3_000
 # How much of why a landing failed a `retry-landing` entry keeps, from its start and from its end: git's output can be
@@ -217,8 +220,8 @@ ERROR_HEAD, ERROR_TAIL = 300, 1_200
 # About what one answer carries, encoded.
 BUDGET = 400_000
 NOT_A_COORDINATOR = (
-    "This agent session isn't a live coordinator's: `coordinator.*` answers a coordinator's own session only, while it "
-    "runs. An agent on a task uses `task.*`, and the Master `master.*`."
+    "This agent session isn't a live coordinator's: the `coordinator_*` tools answer a coordinator's own session only, "
+    "while it runs. An agent on a task uses its task's own operations, and a Master the `master_*` tools."
 )
 TASK = (
     "id",
@@ -314,7 +317,7 @@ class CoordinatorOps:
             )
         match op:
             case "follow" | "unfollow" | "wrap-up":
-                raise OutOfScope(THREAD_ONLY.format(op=op))
+                raise OutOfScope(THREAD_ONLY.format(tool=op.replace("-", "_")))
             case "thread-open":
                 return await self._open_thread(place, args)
         return await self._as(place, place, None, op, args)
@@ -369,7 +372,7 @@ class CoordinatorOps:
                 task_id = _number(
                     args,
                     "task",
-                    "escalate takes a task number, like `coordinator.escalate 44`",
+                    "`coordinator_escalate` takes a task number, like `coordinator_escalate(task=44, why=...)`",
                 )
                 await self._task_in_scope(acting_place(place, thread), task_id)
                 to, count = await self._routing.escalate(
@@ -402,7 +405,7 @@ class CoordinatorOps:
                 target = args.get("coordinator")
                 if target is None or not str(target).strip():
                     return await self._overview(place)
-                found = await self._conversations.find(str(target))
+                found = await self._conversations.find(str(target), place.person)
                 return await (
                     self._overview(place)
                     if found.key.kind is Kind.ORGANISATION
@@ -446,7 +449,7 @@ class CoordinatorOps:
                 task_id = _number(
                     args,
                     "task",
-                    "escalate takes a task number, like `coordinator.escalate 44`",
+                    "`coordinator_escalate` takes a task number, like `coordinator_escalate(task=44, why=...)`",
                 )
                 await self._task_in_scope(place, task_id)
                 to, count = await self._routing.escalate(
@@ -554,11 +557,11 @@ class CoordinatorOps:
         projects, tasks = args.get("projects") or [], args.get("tasks") or []
         if not isinstance(projects, list) or len(projects) > MAX_THREAD_PROJECTS:
             raise InvalidRequest(
-                f"--project names up to {MAX_THREAD_PROJECTS} projects of your scope."
+                f"`projects` names up to {MAX_THREAD_PROJECTS} projects of your scope."
             )
         if not isinstance(tasks, list) or len(tasks) > MAX_THREAD_TASKS:
             raise InvalidRequest(
-                f"--task names up to {MAX_THREAD_TASKS} tasks of your scope."
+                f"`tasks` names up to {MAX_THREAD_TASKS} tasks of your scope."
             )
         ids = []
         for wanted in projects:
@@ -566,7 +569,7 @@ class CoordinatorOps:
             ids.append(project.id)
         for task_id in tasks:
             number = whole_number(
-                task_id, "--task takes a task number, like `--task 44`."
+                task_id, "`tasks` takes task numbers, like `tasks=[44]`."
             )
             if self._tasks is not None:
                 await self._view(self._tasks, place, number)
@@ -624,7 +627,7 @@ class CoordinatorOps:
         drop, lands = args.get("drop") is True, args.get("lands") is True
         if drop and lands:
             raise InvalidRequest(
-                "--drop removes links, of either kind: it takes no --lands."
+                "`drop` removes links, of either kind: it takes no `lands`."
             )
         views = {number: await self._view(tasks, place, number) for number in others}
         who = signed(place)
@@ -663,12 +666,12 @@ class CoordinatorOps:
     async def _linkable(
         self, tasks: TaskAgents, place: Place, value: object
     ) -> dict[int, TaskView]:
-        """The tasks a new task comes after (`new --after`), read before it is made: each in its scope, not archived and
+        """The tasks a new task comes after (`new` with `after`), read before it is made: each in its scope, not archived and
         top-level. Raises InvalidRequest or OutOfScope, so a refusal makes no task."""
         if value is None or value == []:
             return {}
         found = {}
-        for number in _numbers(value, "--after takes task numbers, like `--after 41`."):
+        for number in _numbers(value, "`after` takes task numbers, like `after=[41]`."):
             other = await self._view(tasks, place, number)
             if other.archived:
                 raise InvalidRequest(f"#{number} is archived: a task comes after none.")
@@ -702,21 +705,22 @@ class CoordinatorOps:
             raise InvalidRequest("A task's description is text.")
         column = args.get("column")
         if column is not None and not isinstance(column, str):
-            raise InvalidRequest("--column names a column, by its id or label.")
+            raise InvalidRequest("`column` names a column, by its id or label.")
         after = await self._linkable(tasks, reads or place, args.get("after"))
         lands = args.get("lands") is True
         if lands and not after:
             raise InvalidRequest(
-                "--lands goes with --after: it makes those links lands-after."
+                "`lands` goes with `after`: it makes those links lands-after."
             )
         key = _create_key(place, args.get("key"))
         named = f"{workspace}/{project.name}"
         if key is not None and (made := await tasks.made_with(key)) is not None:
-            # A repeat: the task exists. It takes no slot of the cap, logs nothing and wakes no one again.
+            # A repeat: the task exists. It takes no slot of the cap, logs nothing and wakes no one again. The key holds
+            # the coordinator's key, its person too: another person's coordinator never finds it.
             made_project, created = made
             if made_project != project.id:
                 raise InvalidRequest(
-                    f"--key {args['key']!r} made #{created.task_id} in another project, not in {named}."
+                    f"`key` {args['key']!r} made #{created.task_id} in another project, not in {named}."
                 )
             return {
                 "entry": None,
@@ -729,7 +733,7 @@ class CoordinatorOps:
         now = self._reserve(place.key)
         try:
             created = await tasks.new_task(
-                project.id, title, description, column, signed(place), key
+                project.id, title, description, column, signed(place), key, place.person
             )
         except BaseException:
             self._created[place.key].remove(now)  # a refused task takes no slot
@@ -798,9 +802,9 @@ class CoordinatorOps:
     async def _tell_project(
         self, place: Place, project: ScopeProject, created: CreatedTask
     ) -> str | None:
-        """Wakes the project's coordinator with the task another coordinator created there, when it is on: its label, or
-        None when it made the task itself, is off, can't start, or the notice failed (logged)."""
-        own = CoordinatorKey(Kind.PROJECT, project.id)
+        """Wakes its person's coordinator of the project with the task another coordinator of theirs created there, when
+        it is on: its label, or None when it made the task itself, is off, can't start, or the notice failed (logged)."""
+        own = project_key(project.id, place.person)
         if place.key == own:
             return None
         marked = sender_mark(
@@ -867,7 +871,12 @@ class CoordinatorOps:
         task = await self._view(
             tasks,
             place,
-            _number(args, "task", f"{op} takes a task number, like `{op} 44`"),
+            _number(
+                args,
+                "task",
+                f"`coordinator_{op.replace('-', '_')}` takes a task number, like "
+                f"`coordinator_{op.replace('-', '_')}(task=44)`",
+            ),
         )
         project = next(p.name for p in place.projects if p.id == task.project_id)
         if op == "session":
@@ -876,13 +885,14 @@ class CoordinatorOps:
             raise InvalidRequest(f"#{task.id} is archived: it takes no changes.")
         match op:
             case "answer":
+                request_id = _request_id(args, task.id)
                 answer = message_text(args.get("answer"), MAX_ANSWER)
-                agent, session_id = self._agent(task, args)
-                await tasks.answer(session_id, answer)
-                done = f"Answered the open request of #{task.id}'s {agent} ({session_id}):\n\n{answer}"
+                agent, session_id = self._agent(task, args, place.person)
+                await tasks.answer(session_id, request_id, answer)
+                done = f"Answered request {request_id} of #{task.id}'s {agent} ({session_id}):\n\n{answer}"
             case "tell":
                 text = message_text(args.get("text"))
-                agent, session_id = self._agent(task, args)
+                agent, session_id = self._agent(task, args, place.person)
                 sender = (
                     ORGANISATION_SENDER
                     if place.key.kind is Kind.ORGANISATION
@@ -897,9 +907,17 @@ class CoordinatorOps:
                 done = f"Told #{task.id}'s {agent} ({session_id}){waits}:\n\n{text}"
             case "remind":
                 session = _one(
-                    _pick(task, args, lambda s: s.live and s.session_id is not None),
+                    _pick(
+                        task,
+                        args,
+                        lambda s: (
+                            s.live
+                            and s.session_id is not None
+                            and s.owner == place.person
+                        ),
+                    ),
                     task,
-                    "live agent to remind",
+                    "live agent of your person's to remind",
                 )
                 await tasks.remind(session.id)
                 done = f"Reminded #{task.id}'s {session.label}."
@@ -910,7 +928,7 @@ class CoordinatorOps:
                 done = f"Retried the landing of #{task.id}, which had failed: {error}"
             case "reopen-pr":
                 if task.landing in ("discarding", "discarded"):
-                    # Discarding is the owner's: so is undoing one. The service refuses it too, under its lock.
+                    # Discarding is your person's: so is undoing one. The service refuses it too, under its lock.
                     raise Forbidden(
                         f"#{task.id}'s work was discarded: its pull request stays closed."
                     )
@@ -926,15 +944,19 @@ class CoordinatorOps:
                     "retry": _retryable(task),
                 }
             case "restart" | "resume" if task.held:
-                # A manual start or resume lifts a hold (the web's buttons): only the owner does that.
+                # A manual start or resume lifts a hold (the web's buttons): only its person does that.
                 raise Forbidden(
-                    f"#{task.id} is held, a hold only the owner lifts: {task.held}"
+                    f"#{task.id} is held, a hold only your person lifts: {task.held}"
                 )
             case "restart":
                 failed = _pick(
                     task,
                     args,
-                    lambda s: s.status == "failed" and s.column == task.stage,
+                    lambda s: (
+                        s.status == "failed"
+                        and s.column == task.stage
+                        and s.owner == place.person
+                    ),
                     latest=True,
                 )
                 if not failed or any(s.live for s in task.sessions):
@@ -948,15 +970,19 @@ class CoordinatorOps:
                 ended = _pick(task, args, lambda s: s.column == task.stage, latest=True)
                 ended = [s for s in ended if not s.live and s.status != "failed"]
                 if ended and all(s.origin != "started" for s in ended):
-                    # An agent session the owner linked by hand and closed is theirs to open again, as a Stop is.
+                    # An agent session a person linked by hand and closed is theirs to open again, as a Stop is.
                     raise Forbidden(
-                        f"#{task.id}'s {', '.join(s.label for s in ended)} ran in an agent session the owner linked "
-                        "by hand: only the owner opens it again."
+                        f"#{task.id}'s {', '.join(s.label for s in ended)} ran in an agent session linked by hand: "
+                        "only your person opens it again."
                     )
                 session = _one(
-                    [s for s in ended if s.origin == "started"],
+                    [
+                        s
+                        for s in ended
+                        if s.origin == "started" and s.owner == place.person
+                    ],
                     task,
-                    "ended session to resume",
+                    "ended session of your person's to resume",
                 )
                 await tasks.resume(session.id)
                 done = f"Resumed #{task.id}'s {session.label}."
@@ -989,6 +1015,8 @@ class CoordinatorOps:
             raise InvalidRequest(f"No task #{task_id}.")
         if task.project_id not in {p.id for p in place.projects}:
             raise OutOfScope(f"#{task_id} is in a project outside your scope.")
+        if not place.owns(task.owner_id):
+            raise OutOfScope(NOT_THEIRS.format(task=task_id))
         return task
 
     async def _session(
@@ -1007,9 +1035,9 @@ class CoordinatorOps:
             or not 1 <= events <= MAX_SESSION_EVENTS
         ):
             raise InvalidRequest(
-                f"--events is a number of events, 1 to {MAX_SESSION_EVENTS}."
+                f"`events` is a number of events, 1 to {MAX_SESSION_EVENTS}."
             )
-        agent, session_id = self._agent(task, args)
+        agent, session_id = self._agent(task, args, place.person)
         text = (await tasks.session(session_id, events)).strip("\n")
         shown = text if len(text) <= SESSION_IN_LOG else "…" + text[-SESSION_IN_LOG:]
         entry = await self._conversations.action(
@@ -1025,9 +1053,12 @@ class CoordinatorOps:
             "text": text,
         }
 
-    def _agent(self, task: TaskView, args: dict[str, Any]) -> tuple[str, str]:
-        """The agent of the task an operation acts on: its label and agent session. The one named by `agent` (its id,
-        label or session), else the one whose wait is open (blocked first), else its only live one."""
+    def _agent(
+        self, task: TaskView, args: dict[str, Any], person: str
+    ) -> tuple[str, str]:
+        """The agent of the task an operation acts on: its label and agent session, one of `person`'s own sessions. The
+        one named by `agent` (its id, label or session), else the one whose wait is open (blocked first), else its only
+        live one. Another person's agent session, or one whose owner isn't known, is none of them."""
         agents: list[tuple[str, str]] = []
         for session in task.sessions:
             if session.live and session.session_id is not None:
@@ -1036,7 +1067,11 @@ class CoordinatorOps:
             if all(s != session_id for _, s in agents):
                 agents.append(("agent you linked", session_id))
         coordinators = self._coordinators.live_sessions()
-        agents = [a for a in agents if a[1] not in coordinators]
+        agents = [
+            a
+            for a in agents
+            if a[1] not in coordinators and task.session_owner(a[1]) == person
+        ]
         wanted = str(args.get("agent") or "").strip()
         if wanted:
             ids = {s.session_id: s.agent for s in task.sessions if s.live}
@@ -1069,7 +1104,7 @@ class CoordinatorOps:
         if not agents:
             raise InvalidRequest(f"#{task.id} has no live agent.")
         raise InvalidRequest(
-            f"#{task.id} has several live agents: name one with --agent ({_names(agents)})."
+            f"#{task.id} has several live agents: name one with `agent` ({_names(agents)})."
         )
 
     @staticmethod
@@ -1105,12 +1140,17 @@ class CoordinatorOps:
         return session
 
     async def _status(self, place: Place) -> dict[str, Any]:
-        """Its scope's tasks, each with its live sessions, the open thread that follows it (`thread`: that thread
-        takes its new waits and hears of it) and its columns left before Done (`to_done`), and the open waits: both
-        closest to Done first (ties in board order, waits on no task last), so a cut drops the tasks farthest from it."""
+        """Its scope's tasks (its person's, in its projects), each with its live sessions, the open thread that follows
+        it (`thread`: that thread takes its new waits and hears of it) and its columns left before Done (`to_done`), and
+        the open waits of those tasks and of its person's agents on no task: both closest to Done first (ties in board
+        order, waits on no task last), so a cut drops the tasks farthest from it."""
         board = await self._board.board()
         names = {p.id: p.name for p in place.projects}
-        tasks = [t for t in board.tasks if t.get("project_id") in names]
+        tasks = [
+            t
+            for t in board.tasks
+            if t.get("project_id") in names and place.owns(t.get("owner_id"))
+        ]
         ids = {t["id"] for t in tasks}
         following = await self._threads.following() if self._threads is not None else {}
         left = await self._left(ids)
@@ -1137,7 +1177,11 @@ class CoordinatorOps:
             w
             for w in board.waits
             if w.get("task_id") in ids
-            or (w.get("task_id") is None and w.get("project_id") in names)
+            or (
+                w.get("task_id") is None
+                and w.get("project_id") in names
+                and w.get("person") == place.person
+            )
         ]
         waits = closest_first(waits, lambda w: w.get("task_id"), left)
         scope = {
@@ -1157,20 +1201,31 @@ class CoordinatorOps:
         }
 
     async def _overview(self, place: Place) -> dict[str, Any]:
-        """The organisation coordinator's `status`: each coordinator, on or off, live or asleep, its counts and the waits it
-        holds; each project with its tasks per column and its open waits; and `waits`, the open waits escalated to the
-        organisation coordinator itself, on it or gone on to the owner, whole as a project's `status` gives them, closest
-        to Done first. The board is grouped in one pass, and every name comes from the organisation's own place."""
+        """The organisation coordinator's `status`, of its person's chain alone: each of its person's coordinators, on or
+        off, live or asleep, its counts and the waits it holds; each project with its person's tasks per column and their
+        open waits; and `waits`, the open waits escalated to the organisation coordinator itself, on it or gone on to its
+        person, whole as a project's `status` gives them, closest to Done first. The board is grouped in one pass, and
+        every name comes from the organisation's own place."""
         board = await self._board.board()
         stages: dict[Any, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+        theirs: set[Any] = set()
         for task in board.tasks:
+            if not place.owns(task.get("owner_id")):
+                continue
+            theirs.add(task.get("id"))
             stages[task.get("project_id")][str(task.get("stage"))] += 1
         waits: dict[Any, list[dict[str, Any]]] = defaultdict(list)
         held: dict[tuple[Any, Any], list[dict[str, Any]]] = defaultdict(list)
         mine: list[dict[str, Any]] = []
         for wait in board.waits:
+            if wait.get("task_id") not in theirs and not (
+                wait.get("task_id") is None and wait.get("person") == place.person
+            ):
+                continue
             waits[wait.get("project_id")].append(wait)
             holder = wait.get("held_by") or {}
+            if holder.get("person", place.person) != place.person:
+                continue
             if (holder.get("kind"), holder.get("id")) == (
                 place.key.kind.value,
                 place.key.id,
@@ -1197,7 +1252,7 @@ class CoordinatorOps:
                 "counts": counts_json(counts),
                 "holds": held[(state.key.kind.value, state.key.id)],
             }
-            for state, counts in await self._conversations.overview()
+            for state, counts in await self._conversations.overview(place.person)
             if state.key != place.key
         ]
         projects = [
@@ -1246,10 +1301,12 @@ class CoordinatorOps:
         )
 
     async def _chat(self, place: Place, args: dict[str, Any]) -> dict[str, Any]:
-        """Another coordinator's chat, a page at a time: the organisation coordinator's alone."""
+        """Another coordinator's chat of its person's chain, a page at a time: the organisation coordinator's alone."""
         if place.key.kind is not Kind.ORGANISATION:
             raise OutOfScope(ORGANISATION_ONLY_CHAT)
-        target = await self._conversations.find(str(args.get("coordinator") or ""))
+        target = await self._conversations.find(
+            str(args.get("coordinator") or ""), place.person
+        )
         entries, more = await self._conversations.page(
             target.key, args.get("before"), args.get("limit", LOG_PAGE)
         )
@@ -1264,19 +1321,23 @@ class CoordinatorOps:
 
     async def _show(self, place: Place, args: dict[str, Any]) -> dict[str, Any]:
         task_id = _number(
-            args, "task", "show takes a task number, like `coordinator.show 44`"
+            args,
+            "task",
+            "`coordinator_show` takes a task number, like `coordinator_show(task=44)`",
         )
         return _fitted("task", await self._task_in_scope(place, task_id))
 
     async def _task_in_scope(self, place: Place, task_id: int) -> dict[str, Any]:
-        """The task whole. Raises InvalidRequest when there is none, OutOfScope when it is another project's."""
+        """The task whole. Raises InvalidRequest when there is none, OutOfScope when it is another project's or another
+        person's."""
         whole = await self._board.task(task_id)
         if whole is None:
             raise InvalidRequest(f"No task #{task_id}.")
-        if (whole.get("task") or {}).get("project_id") not in {
-            p.id for p in place.projects
-        }:
+        task = whole.get("task") or {}
+        if task.get("project_id") not in {p.id for p in place.projects}:
             raise OutOfScope(f"#{task_id} is in a project outside your scope.")
+        if not place.owns(task.get("owner_id")):
+            raise OutOfScope(NOT_THEIRS.format(task=task_id))
         return whole
 
     async def _log(
@@ -1303,7 +1364,7 @@ async def named_project(
     OutOfScope (another's), saying what the coordinator `doing` ("create tasks in"): its projects."""
     every = [
         (found.workspace, found.projects[0])
-        for found in await places.places()
+        for found in await places.places(place.person)
         if found.key.kind is Kind.PROJECT and found.projects
     ]
     matches = [(c, p) for c, p in every if _names_project(text, c, p)]
@@ -1332,13 +1393,28 @@ def _create_key(place: Place, given: object) -> str | None:
         return None
     if not isinstance(given, str) or not given.strip() or len(given) > MAX_KEY:
         raise InvalidRequest(
-            f"--key is the call's idempotency key: text, up to {MAX_KEY} characters."
+            f"`key` is the call's idempotency key: text, up to {MAX_KEY} characters."
         )
     return f"coordinator:{key_text(place.key)}:{given.strip()}"
 
 
 def _number(args: dict[str, Any], name: str, usage: str) -> int:
     return whole_number(args.get(name), usage)
+
+
+MAX_REQUEST_ID = 200
+
+
+def _request_id(args: dict[str, Any], task_id: int) -> str:
+    """The request an answer is for, as `coordinator_session` shows it: an answer never goes to a request the
+    coordinator did not read. Raises InvalidRequest."""
+    value = args.get("request")
+    if not isinstance(value, str) or not value.strip() or len(value) > MAX_REQUEST_ID:
+        raise InvalidRequest(
+            "`coordinator_answer` takes the request you answer, as `coordinator_session` shows it, like "
+            f"`coordinator_answer(task={task_id}, request=..., answer=...)`."
+        )
+    return value.strip()
 
 
 def _numbers(value: object, usage: str) -> list[int]:
@@ -1431,7 +1507,7 @@ def _same(a: str, b: str) -> bool:
 
 
 def signed(place: Place) -> str:
-    """How the board names a coordinator acting in the owner's place: "The acme/web coordinator", "The acme
+    """How the board names a coordinator acting in its person's place: "The acme/web coordinator", "The acme
     coordinator", "The organisation coordinator"."""
     if place.key.kind is Kind.ORGANISATION:
         return "The organisation coordinator"
@@ -1450,15 +1526,17 @@ def _shortened(error: str, task_id: int) -> str:
     """Why a landing failed, as a chat entry keeps it: whole, or its start and its end."""
     if len(error) <= ERROR_HEAD + ERROR_TAIL:
         return error
-    return f"{error[:ERROR_HEAD]} … (cut short: `coordinator.show {task_id}` has it whole) … {error[-ERROR_TAIL:]}"
+    return f"{error[:ERROR_HEAD]} … (cut short: `coordinator_show(task={task_id})` has it whole) … {error[-ERROR_TAIL:]}"
 
 
 def _check_retry(task: TaskView) -> None:
     """A landing a coordinator may retry: the task in the column that lands, its latest landing failed, its
     landing on, not held and not landing now. Raises Forbidden or InvalidRequest, saying why."""
     if task.held:
-        # The owner's Retry lands a held task: only the owner decides to go on past the landing refusal limit.
-        raise Forbidden(f"#{task.id} is held, a hold only the owner lifts: {task.held}")
+        # The person's Retry lands a held task: only they decide to go on past the landing refusal limit.
+        raise Forbidden(
+            f"#{task.id} is held, a hold only your person lifts: {task.held}"
+        )
     lands_in = next((c for c in task.columns if c.lands), None)
     if lands_in is None:
         raise InvalidRequest(
@@ -1470,7 +1548,7 @@ def _check_retry(task: TaskView) -> None:
             "its landing retried."
         )
     if not task.lands:
-        raise Forbidden(f"Landing is off for #{task.id}: that switch is the owner's.")
+        raise Forbidden(f"Landing is off for #{task.id}: that switch is your person's.")
     if task.landing in ("landing", "discarding"):
         raise InvalidRequest(f"#{task.id} is {task.landing} now: wait for it to end.")
     if task.landing != "failed":
@@ -1528,7 +1606,7 @@ def _one(sessions: list[SessionView], task: TaskView, what: str) -> SessionView:
     if not sessions:
         raise InvalidRequest(f"#{task.id} has no {what}.")
     raise InvalidRequest(
-        f"#{task.id} has several: name one with --agent ({', '.join(s.label for s in sessions)})."
+        f"#{task.id} has several: name one with `agent` ({', '.join(s.label for s in sessions)})."
     )
 
 
@@ -1543,7 +1621,7 @@ def _task(args: dict[str, Any]) -> int | None:
     value = args.get("task")
     if value is None:
         return None
-    return _number(args, "task", "--task takes a task number")
+    return _number(args, "task", "`task` takes a task number")
 
 
 def _fitted_list(

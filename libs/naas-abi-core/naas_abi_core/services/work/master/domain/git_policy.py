@@ -85,7 +85,9 @@ def _named(arg: str, option: str) -> bool:
 def refusal(argv: Sequence[str]) -> str | None:
     """Why git can't run this at all, read or write; None when it can."""
     if not argv:
-        return "Name the git command to run, like `master.git --task 44 status`."
+        return (
+            'Name the git command to run, like `master_git(task=44, argv=["status"])`.'
+        )
     if any(not isinstance(arg, str) or "\0" in arg for arg in argv):
         return "git takes plain text arguments."
     for arg in argv:
@@ -95,7 +97,7 @@ def refusal(argv: Sequence[str]) -> str | None:
             _named(arg, option) or (option == "-C" and arg.startswith("-C"))
             for option in RELOCATING
         ):
-            return f"{arg.split('=')[0]} would take git out of its folder: use --task or --project to choose where it runs."
+            return f"{arg.split('=')[0]} would take git out of its folder: use `task` or `project` to choose where it runs."
     return None
 
 

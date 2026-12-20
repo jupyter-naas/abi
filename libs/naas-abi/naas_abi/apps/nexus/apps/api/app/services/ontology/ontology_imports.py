@@ -7,7 +7,11 @@ from urllib.parse import unquote, urlparse
 from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology_source import (
     active_reader,
     content_version,
+    graph_version,
+    is_created_id,
     is_remote_id,
+    is_store_id,
+    load_created_graph,
     load_remote_graph,
 )
 from rdflib import Graph, URIRef
@@ -18,9 +22,12 @@ _ABI = "http://ontology.naas.ai/abi/"
 
 
 def _version(path: str) -> tuple[int, int]:
-    """A change token: a file's mtime and size, or a remote text's hash and length."""
+    """A change token: a file's mtime and size, a remote text's hash and length, or a
+    created ontology's triples' (its named graph)."""
     if is_remote_id(path):
         return content_version(active_reader().read(path))
+    if is_created_id(path):
+        return graph_version(load_created_graph(path))
     stat = Path(path).stat()
     return stat.st_mtime_ns, stat.st_size
 
@@ -35,6 +42,8 @@ _FORMATS = {".ttl": "turtle", ".nt": "nt", ".owl": "xml", ".rdf": "xml"}
 def _parse(path: str) -> Graph:
     if is_remote_id(path):
         return load_remote_graph(path)
+    if is_created_id(path):
+        return load_created_graph(path)
     return Graph().parse(path, format=_FORMATS.get(Path(path).suffix.lower()))
 
 
@@ -59,7 +68,7 @@ def _resolve(
     by_iri: dict[str, set[str]] = {}
     suffixes: dict[str, set[str]] = {}
     for path, graph in graphs.items():
-        if not is_remote_id(path):
+        if not is_store_id(path):
             by_iri.setdefault(Path(path).resolve().as_uri(), set()).add(path)
         for subject in graph.subjects(RDF.type, OWL.Ontology):
             by_iri.setdefault(str(subject), set()).add(path)

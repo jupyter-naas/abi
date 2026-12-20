@@ -4,6 +4,7 @@ of a profile; and the workspace profiles' operations with a real IAM."""
 
 from __future__ import annotations
 
+import json
 import threading
 from pathlib import Path
 from typing import Any
@@ -43,9 +44,11 @@ from naas_abi_core.services.agent_session.ontologies.modules.AgentSessionEventOn
     AgentSessionProfileUpdated,
 )
 from naas_abi_core.services.agent_session.ProfilePorts import (
+    RESERVED_META_KEYS,
     ProfileSpec,
     Program,
     SecretSlot,
+    check_program,
     check_spec,
     secret_key_name,
     spec_from_input,
@@ -337,6 +340,95 @@ def test_acp_meta_gives_the_prompt_as_the_system_prompt(tmp_path: Path):
         assert '"append": "Answer in French."' in said
     finally:
         service.stop_runner()
+
+
+ALLOW_ABI = {"claudeCode": {"options": {"allowedTools": ["mcp__abi"]}}}
+
+
+def _meta_said(service: Any, profile_id: str) -> Any:
+    session = service.start(workspace_id="ws-1", profile_id=profile_id, prompt="meta")
+    wait_turn_end(service, session.id, _first_turn(service, session.id))
+    said = "".join(e.data["text"] for e in of_kind(service, session.id, EventKind.TEXT))
+    return json.loads(said)["meta"], session
+
+
+def test_a_work_agent_s_profile_gets_its_program_s_tools_meta(tmp_path: Path):
+    """A profile that names a work tool group gets its program's ``tools_meta``
+    in ``session/new`` (with the prompt's ``systemPrompt``), and its session's
+    copy keeps it; another profile of the same program does not get it."""
+    profile = _with_prompt("Coordinate.", "acp_meta")
+    program = program_of(profile, tools_meta=ALLOW_ABI)
+    profiles = ProfileCatalog(
+        programs=[program],
+        builtins=[
+            ("coordinator", spec_of(profile, tools=("coordinator", "ask"))),
+            ("plain", spec_of(profile, tools=("ask",))),
+        ],
+    )
+    service = build(tmp_path, profiles=profiles)
+    service.start_runner("engine-1")
+    try:
+        meta, session = _meta_said(service, "coordinator")
+        assert meta == {**ALLOW_ABI, "systemPrompt": {"append": "Coordinate."}}
+        stored = service.store.get_session(session.id)
+        assert stored is not None and stored.profile is not None
+        assert stored.profile.meta == ALLOW_ABI
+        plain, _ = _meta_said(service, "plain")
+        assert plain == {"systemPrompt": {"append": "Coordinate."}}
+    finally:
+        service.stop_runner()
+
+
+@pytest.mark.parametrize(
+    "meta",
+    [
+        {"claudeCode": {"options": {"env": {"X": "sk-ant-" + "a" * 40}}}},
+        {"big": "x" * 5000},
+        {"not": object()},
+    ],
+)
+def test_a_program_s_tools_meta_holds_no_secret(meta: Any):
+    with pytest.raises(ValueError, match="tools_meta"):
+        check_program(program_of(FAKE, tools_meta=meta))
+
+
+@pytest.mark.parametrize("key", RESERVED_META_KEYS)
+def test_a_program_s_tools_meta_names_no_parameter_of_session_new(key: str):
+    """A key the ACP client takes as a parameter would fail the start (``cwd``)
+    or set that parameter (``system_prompt``): refused at load."""
+    meta = {**ALLOW_ABI, key: "x"}
+    with pytest.raises(ValueError, match=f"tools_meta cannot hold {key}"):
+        check_program(program_of(FAKE, tools_meta=meta))
+
+
+def test_the_reserved_keys_are_every_parameter_of_session_new_and_load():
+    import inspect
+
+    from acp import ClientSideConnection
+
+    named = {
+        name
+        for method in (
+            ClientSideConnection.new_session,
+            ClientSideConnection.load_session,
+        )
+        for name, parameter in inspect.signature(method).parameters.items()
+        if name != "self" and parameter.kind is not inspect.Parameter.VAR_KEYWORD
+    }
+    assert named <= set(RESERVED_META_KEYS)
+
+
+@pytest.mark.parametrize("other", ["list_agents", "ask_agent"])
+@pytest.mark.parametrize("group", ["coordinator", "master"])
+def test_a_work_agent_s_profile_reaches_no_other_agent(group: str, other: str):
+    """A work agent calls ABI's tools with no permission request: its profile
+    never names a tool that reaches another agent."""
+    profile = _with_prompt("Coordinate.", "acp_meta")
+    programs = {profile.id: program_of(profile, tools_meta=ALLOW_ABI)}
+    with pytest.raises(InvalidProfileError, match="calls ABI's tools unasked"):
+        check_spec(spec_of(profile, tools=(group, "ask", other)), programs)
+    assert check_spec(spec_of(profile, tools=(group, "ask")), programs) is not None
+    assert check_spec(spec_of(profile, tools=(other, "ask")), programs) is not None
 
 
 def test_first_prompt_puts_the_prompt_before_the_first_prompt_only(tmp_path: Path):

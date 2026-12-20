@@ -134,6 +134,23 @@ export function movedActivityPath(old: OldActivityPage, params: URLSearchParams)
   return query ? `${ACTIVITY_PATH}?${query}` : ACTIVITY_PATH;
 }
 
+/** Access › Audit, removed (#1862): its changes are Activity's Administration filter. */
+export const OLD_AUDIT_PATH = `${PLATFORM_ACCESS_PATH}/audit`;
+
+/**
+ * Where a link to Access › Audit goes (#1862): Activity's Events under its Administration filter
+ * (`scope=admin`), its filters, search and open change kept (the same URL keys). An old Roles &
+ * permissions `section=audit` goes there too.
+ */
+export function movedAuditPath(params: URLSearchParams): string {
+  const rest = new URLSearchParams(params);
+  rest.delete('section');
+  rest.delete('view');
+  rest.delete('scope');
+  const query = new URLSearchParams([['view', 'events'], ['scope', 'admin'], ...rest]);
+  return `${ACTIVITY_PATH}?${query.toString()}`;
+}
+
 /**
  * Where a link to the old Activity log page goes: Requests (#1873), its query kept. The data
  * browser's place in it reads as the Requests page's: an actor (`in`) narrows the requests to

@@ -10,6 +10,7 @@ from __future__ import annotations
 from naas_abi_core.services.iam.catalog import (
     ActionCatalog,
     ResourceType,
+    event_types,
     service_action,
     stream_subjects,
 )
@@ -17,6 +18,9 @@ from naas_abi_core.services.iam.names import path_parts
 
 SERVICE = "object_storage"
 SUBJECT_PREFIX = "abi.svc.object_storage.v1"
+# The namespace of its event types (``ActionSpec.events``); each names the actions
+# it realizes (``abi:realizesAction``) in ``ontologies/modules/*EventOntology.ttl``.
+EVENTS = "http://ontology.naas.ai/abi/object_storage/"
 STREAM = stream_subjects(f"{SUBJECT_PREFIX}.transfer")
 OBJECT = "object"
 
@@ -48,9 +52,27 @@ CATALOG = ActionCatalog(
             "GetObjectMetadata", "read", (OBJECT,), _subject("get_object_metadata")
         ),
         service_action("GetObjectStream", "read", (OBJECT,), *STREAM),
-        service_action("PutObject", "write", (OBJECT,), _subject("put_object")),
-        service_action("PutObjectStream", "write", (OBJECT,), *STREAM),
-        service_action("DeleteObject", "write", (OBJECT,), _subject("delete_object")),
+        service_action(
+            "PutObject",
+            "write",
+            (OBJECT,),
+            _subject("put_object"),
+            events=event_types(EVENTS, "ObjectPut"),
+        ),
+        service_action(
+            "PutObjectStream",
+            "write",
+            (OBJECT,),
+            *STREAM,
+            events=event_types(EVENTS, "ObjectPut"),
+        ),
+        service_action(
+            "DeleteObject",
+            "write",
+            (OBJECT,),
+            _subject("delete_object"),
+            events=event_types(EVENTS, "ObjectDeleted"),
+        ),
     ),
 )
 

@@ -115,12 +115,15 @@ def service_key_source(
     timeout: float = 10.0,
     audience: str = NATS_AUDIENCE,
     delegate: Callable[[Any, str | None, Any], IssuedToken] | None = None,
+    renew: Callable[[str], IssuedToken] | None = None,
 ) -> RenewingTokenSource:
     """A token source exchanging ``key``, renewed at half the token's life.
 
     ``identity`` names the source before the first exchange (connection
     names); it defaults to the key id. ``delegate``: how it carries a user
-    (``delegation``), for the one source that may: a client-role engine's.
+    (``delegation``), for the one source that may: a client-role engine's;
+    ``renew``: how it renews a delegation it holds for another actor
+    (``renewal``).
     """
     auth = _auth()
     _, key_id, _ = auth.parse_key(key)
@@ -128,6 +131,7 @@ def service_key_source(
         identity or f"key:{key_id}",
         lambda: exchange_key(nats_url, key, timeout=timeout, audience=audience),
         delegate=delegate,
+        renew=renew,
     )
 
 
@@ -144,6 +148,7 @@ def client_engine_source(
         identity="engine",
         timeout=timeout,
         delegate=delegation(iam, "engine"),
+        renew=renewal(iam, "engine"),
     )
 
 
@@ -239,19 +244,45 @@ def delegation(
     return delegate
 
 
+def renewal(iam: Any, identity: str) -> Callable[[str], IssuedToken]:
+    """What a first-party ``identity`` calls to renew a delegation it holds
+    for another actor (a work agent's account for its person, or a module's
+    delegation it serves): a token exchange of that token as a JWT, as
+    ``identity``. IAM keeps its actor, user and scope, and its start: no
+    renewal goes past eight hours after it began."""
+    from naas_abi_core.engine.call_context import as_service_account
+    from naas_abi_core.services.iam.IAMPorts import TOKEN_TYPE_JWT, TokenExchange
+
+    def renew(token: str) -> IssuedToken:
+        request = TokenExchange(
+            subject_token=token,
+            subject_token_type=TOKEN_TYPE_JWT,
+            audience=_auth().AGENT_AUDIENCE,
+        )
+        with as_service_account(identity):
+            return iam.exchange_token(request)
+
+    return renew
+
+
 def issuer_source(
     iam: IAMService, name: str, audience: str = NATS_AUDIENCE
 ) -> RenewingTokenSource:
     """Tokens of the engine's own service account ``name``, signed in process,
     for ``audience`` (``abi:host:<recipient>`` for the calls it makes to one module
     host). ``api`` and ``engine`` carry the users they serve in a delegation
-    (``token_for``); a host token is the account's own."""
+    (``token_for``); a host token is the account's own.
+
+    The source never hands out a held token IAM refuses (``_revoked``): its
+    own token once ``name`` is revoked, a delegation once its user or its actor
+    (``name``, or the module of its recipient) is. It gets a new one instead."""
     delegates = audience == NATS_AUDIENCE and name in DELEGATING_ACCOUNTS
     return _auth().RenewingTokenSource(
         name,
         lambda: iam.issue_service_token(name, audience=audience),
         delegate=delegation(iam, name) if delegates else None,
-        revoked=_revoked_since(iam) if delegates else None,
+        revoked=_revoked(iam),
+        renew=renewal(iam, name) if delegates else None,
     )
 
 
@@ -291,13 +322,13 @@ class JobAccountSource:
         return getattr(self._engine, name)
 
 
-def _revoked_since(iam: Any) -> Callable[[Any, IssuedToken], bool]:
-    """Whether a delegation was made at or before its user's tokens were
-    revoked (IAM's floor): the cache must not hand it out again. Its issue
-    instant is ``abi_iat_us``, else ``iat``; one it cannot read counts as
-    revoked."""
+def _revoked(iam: IAMService) -> Callable[[IssuedToken], bool]:
+    """Whether IAM refuses a token a source holds, by the rule every verifier
+    uses (``IAMService.token_revoked``): it was issued at or before the
+    revocation floor of its subject or of its actor. The issue instant is
+    ``abi_iat_us``, else ``iat``; a token it cannot read counts as revoked."""
 
-    def revoked(user: Any, issued: IssuedToken) -> bool:
+    def revoked(issued: IssuedToken) -> bool:
         import jwt
         from naas_abi_core.engine.nats_auth import (
             InvalidServiceTokenError,
@@ -310,7 +341,7 @@ def _revoked_since(iam: Any) -> Callable[[Any, IssuedToken], bool]:
             )
         except (jwt.InvalidTokenError, InvalidServiceTokenError):
             return True
-        return bool(iam.revoked_since(user.id, claims.issued_instant))
+        return bool(iam.token_revoked(claims))
 
     return revoked
 

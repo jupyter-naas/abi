@@ -182,7 +182,6 @@ def turn_llm_model(
     models: WorkspaceModels,
     *,
     provider_type: str,
-    endpoint: str | None,
     provider_model: str | None,
     llm_model: str | None,
     agent_models: Callable[[], set[str]] | None = None,
@@ -195,17 +194,17 @@ def turn_llm_model(
       offered (its sub-agents are switched as the turn runs, ``provider_runtime``);
     * a remote module's agent: unchanged, the engine switches what it resolves
       (``substitute``);
-    * an ABI server's agent, or an agent with a provider of its own (workspace keys,
-      Ollama, inference servers): there is no model of theirs to switch to, so one not
-      offered is refused (``ModelNotOfferedError``).
+    * an agent with a provider of its own (workspace keys, Ollama, inference servers):
+      there is no model of theirs to switch to, so one not offered is refused
+      (``ModelNotOfferedError``).
+
+    An ``abi`` agent always runs in process (the ABI server path is removed, #1458).
     """
     if not models.restricted:
         return llm_model
     if provider_type == "remote":
         return llm_model
     if provider_type == "abi":
-        if not (endpoint or "").startswith("inprocess://"):
-            raise ModelNotOfferedError(llm_model or provider_model)
         if llm_model:
             return models.model_for(llm_model)
         own = agent_models() if agent_models is not None else set()

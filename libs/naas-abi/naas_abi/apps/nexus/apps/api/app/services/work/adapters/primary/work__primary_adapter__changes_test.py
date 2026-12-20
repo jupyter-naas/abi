@@ -9,6 +9,7 @@ The people and workspaces are those of ``services/work/testing.py``.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import contextvars
 import signal
 import subprocess
@@ -36,14 +37,17 @@ from naas_abi.apps.nexus.apps.api.app.services.work.testing import (
     activity,
     build_app,
     document_root,
+    grouped_iam,
     names,
     served_work,
     wait_for,
     work_iam,
 )
-from naas_abi_core.engine.call_context import ANONYMOUS
+from naas_abi_core.engine.call_context import ANONYMOUS, as_service_account
+from naas_abi_core.engine.call_context_types import CallContext, Principal
 from naas_abi_core.services.document.DocumentOutboxRelay import DocumentOutboxRelay
 from naas_abi_core.services.document.DocumentPort import OutboxEvent
+from naas_abi_core.services.work.coordinators.domain.models import project_key
 from naas_abi_core.services.work.store.change_events import Change, OutboxChangeEvents
 from naas_abi_core.services.work.store.documents import NAMESPACE, Partition
 from naas_abi_core.services.work.WorkService import WorkService
@@ -123,15 +127,33 @@ class Live:
 
 
 @contextmanager
-def live_world(tmp_path: Any, hub: changes.ChangeHub | None = None) -> Iterator[Live]:
+def live_world(
+    tmp_path: Any,
+    hub: changes.ChangeHub | None = None,
+    *,
+    organisations: bool = False,
+    grouped: bool = False,
+) -> Iterator[Live]:
     """The served work service, the outbox relay on an in-memory bus, a live hub and
-    the routes on uvicorn."""
+    the routes on uvicorn. ``organisations``: with the organisations' coordinators and
+    Masters; ``grouped``: ``ws-1`` as Nexus makes it (``grouped_iam``)."""
     hub = hub or changes.ChangeHub()
     bus = Bus()
+    with contextlib.ExitStack() as stack:
+        nexus = (
+            stack.enter_context(grouped_iam()).nexus if grouped else stack.enter_context(work_iam())
+        )
+        with _live(tmp_path, hub, bus, nexus, organisations) as live:
+            yield live
+
+
+@contextmanager
+def _live(
+    tmp_path: Any, hub: changes.ChangeHub, bus: Bus, nexus: NexusIam, organisations: bool
+) -> Iterator[Live]:
     with (
-        work_iam() as nexus,
         document_root(tmp_path) as root,
-        served_work(nexus, root, tmp_path) as service,
+        served_work(nexus, root, tmp_path, organisations=organisations) as service,
         activity(),
     ):
         adapter: Any = root.adapter
@@ -222,6 +244,31 @@ def test_a_change_event_of_the_store_is_read_with_its_ids_and_versions():
 
 TASK = {"collection": "tasks", "id": "7", "version": 3}
 GOOD = {"workspace": "ws-1", "project": 42, "documents": [TASK]}
+MINE = {"collection": "coordinator_log", "id": "org-1:4", "version": 1, "person": "usr_ann"}
+OF_ORG = {"workspace": None, "project": None, "organisation": "org-1", "documents": [MINE]}
+
+
+def test_a_change_names_the_person_of_a_document_and_never_sends_it():
+    made = OutboxChangeEvents().event(
+        Partition.organisation("org-1"),
+        None,
+        [Change("coordinator_log", "org-1:4", 1, person="usr_ann"), Change("other", "x")],
+    )
+    assert made is not None and made.payload == OF_ORG
+    change = changes.read_change(envelope("organisation:org-1", made.payload))
+    assert change is not None
+    assert (change.organisation, change.workspace, change.project) == ("org-1", "", None)
+    assert change.documents[0].person == "usr_ann"
+    assert change.data()["documents"] == [
+        {"collection": "coordinator_log", "id": "org-1:4", "version": 1}
+    ]
+    mine = {**GOOD, "documents": [{**TASK, "person": "usr_ann"}]}
+    read = changes.read_change(envelope("project:42", mine))
+    assert read is not None and read.documents[0].person == "usr_ann"
+    assert read.data() == GOOD
+    every = {**OF_ORG, "documents": [], "all": True}
+    read = changes.read_change(envelope("organisation:org-1", every))
+    assert read is not None and read.all and read.organisation == "org-1"
 
 
 @pytest.mark.parametrize(
@@ -246,6 +293,18 @@ GOOD = {"workspace": "ws-1", "project": 42, "documents": [TASK]}
         ("project:42", {**GOOD, "documents": [{**TASK, "deleted": True}]}, {}),
         ("project:42", {**GOOD, "documents": [{**TASK, "collection": "Tasks!"}]}, {}),
         ("project:42", {**GOOD, "documents": [{**TASK, "id": "a/b"}]}, {}),
+        ("project:42", {**GOOD, "documents": [{**TASK, "person": "a/b"}]}, {}),
+        ("project:42", {**GOOD, "documents": [{**TASK, "person": 7}]}, {}),
+        ("project:42", {**GOOD, "organisation": "org-1"}, {}),
+        # An organisation's change: of its own partition, with no workspace or project,
+        # and only documents of a person.
+        ("organisation:org-2", OF_ORG, {}),
+        ("organisation:org-1", {**OF_ORG, "workspace": "ws-1"}, {}),
+        ("organisation:org-1", {**OF_ORG, "project": 4}, {}),
+        ("organisation:org-1", {**OF_ORG, "organisation": None}, {}),
+        ("organisation:org-1", {**OF_ORG, "documents": [TASK]}, {}),
+        ("organisation:org-1", {**OF_ORG, "documents": []}, {}),
+        ("platform", {**OF_ORG}, {}),
     ],
 )
 def test_a_message_that_is_not_a_work_change_is_dropped(partition, payload, changed):
@@ -493,6 +552,112 @@ def test_the_coordinators_and_masters_documents_of_a_workspace_are_not_sent(live
     assert heard.data["project"] is None
 
 
+def _ask_land(live: Live, person: str, project: int, task: int) -> int:
+    """``person``'s coordinator of the project asks them to land the task (a step that
+    takes an admin's right)."""
+
+    async def ask() -> int:
+        organisation = await live.service.host.organisation("org-1")
+        key = project_key(project, live.nexus.principal(person))
+        place = await organisation.coordinators._places.place(key)
+        request, _ = await organisation.requests.ask(place, task, ["land"], "It is done.")
+        return request.id
+
+    with as_service_account("engine"):
+        return live.service.host.run(ask)
+
+
+def _personal(reader: ChangeReader) -> set[str]:
+    return {
+        d["collection"]
+        for h in list(reader.heard)
+        for d in h.data["documents"]
+        if d["collection"] in changes.PERSONAL_COLLECTIONS
+    }
+
+
+def test_a_person_s_coordinators_and_master_reach_their_own_streams_alone(tmp_path):
+    """Two streams of Olga (two browsers) hear each change of her coordinators, of her
+    organisation coordinator and of her Master; Max and Ada, in the same workspace, hear
+    none of it. A request of Max's coordinator that takes an admin goes to Max and to Ada,
+    who may approve it; not to Mia."""
+    with live_world(tmp_path, organisations=True) as live:
+        live.nexus.grant("olga", "admin", live.nexus.org("org-1"))
+        olga = live.client("olga")
+        pid = created(live.client("ada"), "/workspaces/ws-1/projects", {"name": "web"})["id"]
+        one, two = live.reader("olga"), live.reader("olga")
+        max_, ada, mia = live.reader("max"), live.reader("ada"), live.reader("mia")
+        me = live.nexus.principal("olga")
+
+        on = olga.put(f"/coordinators/project:{pid}", json={"enabled": True})
+        assert on.status_code == 200, on.text
+        for reader in (one, two):
+            reader.wait(
+                lambda h: f"project:{pid}:{me}" in names(h.data, "coordinator_configs"),
+                what="the switch, in each browser",
+            )
+        said = olga.post(f"/coordinators/project:{pid}/messages", json={"text": "Hello"})
+        assert said.status_code == 201, said.text
+        two.wait(lambda h: bool(names(h.data, "coordinator_log")), what="the message")
+
+        ws = {"workspace_id": "ws-1"}
+        org = olga.put("/coordinators/organisation:org-1", params=ws, json={"enabled": True})
+        assert org.status_code == 200, org.text
+        heard = one.wait(
+            lambda h: f"organisation:org-1:{me}" in names(h.data, "coordinator_configs"),
+            what="the organisation coordinator's switch",
+        )
+        # An organisation's change, as a change of the stream's workspace.
+        assert (heard.data["workspace"], heard.data["project"]) == ("ws-1", None)
+        assert heard.data["organisation"] == "org-1"
+        started = olga.post("/masters/start", params=ws)
+        assert started.status_code in (200, 422), started.text
+        if started.status_code == 200:
+            two.wait(lambda h: bool(names(h.data, "master_sessions")), what="the Master")
+
+        time.sleep(0.5)
+
+        # Olga's coordinators and Master are hers alone.
+        for reader in (max_, ada, mia):
+            assert _personal(reader) == set(), _personal(reader)
+        for reader in (one, two):
+            assert all("person" not in d for h in reader.heard for d in h.data["documents"])
+
+
+def test_a_request_goes_to_its_person_and_to_who_may_approve_it_alone(tmp_path):
+    """In a workspace as Nexus makes it: Mia's coordinator asks her to land a task, which
+    takes an admin's right. Mia and Ada (an admin, a request approver of the project)
+    hear the request; Max, a Member, hears nothing of Mia's coordinator. Ada's approval
+    reaches Mia's stream."""
+    with live_world(tmp_path, organisations=True, grouped=True) as live:
+        pid = created(live.client("ada"), "/workspaces/ws-1/projects", {"name": "web"})["id"]
+        mia_, ada, max_ = live.reader("mia"), live.reader("ada"), live.reader("max")
+        mia = live.client("mia")
+        assert mia.put(f"/coordinators/project:{pid}", json={"enabled": True}).status_code == 200
+        task = created(mia, f"/projects/{pid}/tasks", {"title": "Docs", "stage": "ready"})["id"]
+        asked = _ask_land(live, "mia", pid, task)
+        for reader in (mia_, ada):
+            reader.wait(
+                lambda h: f"org-1:{asked}" in names(h.data, "coordinator_requests"),
+                what="the request, to its person and to an approver",
+            )
+        count = len(mia_.heard)
+        approved = live.client("ada").post(
+            f"/coordinators/requests/{asked}/approve", params={"workspace_id": "ws-1"}
+        )
+        assert approved.status_code == 200, approved.text
+        mia_.wait(
+            lambda h: (
+                h in mia_.heard[count:]
+                and f"org-1:{asked}" in names(h.data, "coordinator_requests")
+            ),
+            what="the approval, in Mia's stream",
+        )
+        time.sleep(0.5)
+        assert _personal(ada) == {"coordinator_requests"}, _personal(ada)
+        assert _personal(max_) == set(), _personal(max_)
+
+
 # -- the parts -------------------------------------------------------------------------
 
 
@@ -716,6 +881,165 @@ def test_of_a_workspace_change_a_stream_sends_only_what_the_board_reads_and_may_
     # "all" of a workspace: the board reads again, through the routes.
     every = changes.BoardChange("ws-1", None, (), True)
     assert asyncio.run(rights.visible(every)) == every
+
+
+# -- the coordinators panel: a person's documents ---------------------------------------
+
+ORG_1 = "abi:nexus:organization/org-1"
+ANN, BOB = "usr_ann", "usr_bob"
+
+
+def as_(person: str) -> CallContext:
+    """A stream's context whose caller is ``person``."""
+    return CallContext(principal=Principal(id=person, kind="user"))
+
+
+def mine(collection: str, id_: str, person: str = ANN) -> changes.ChangedDocument:
+    return changes.ChangedDocument(collection, id_, 1, person=person)
+
+
+def coordinator(project: int | str, person: str = ANN, place: str = "project") -> str:
+    container = {"project": f"{WS}/work:project/{project}", "workspace": WS}.get(place, ORG_1)
+    return f"{container}/work:coordinator/{person}/{place}%3A{project}"
+
+
+def test_a_coordinator_s_documents_go_only_to_its_person_who_may_read_it(monkeypatch):
+    iam = CountingIam()
+    monkeypatch.setattr(changes, "_iam", lambda: iam)
+    ann = changes.StreamRights(as_(ANN), WS, _yes, workspace="ws-1")
+    bob = changes.StreamRights(as_(BOB), WS, _yes, workspace="ws-1")
+    change = a_change(
+        5,
+        mine("coordinator_configs", f"project:5:{ANN}"),
+        mine("coordinator_log", "org-1:12"),
+        mine("coordinator_threads", "org-1:2"),
+        mine("coordinator_proposals", "org-1:3"),
+        mine("coordinator_log", "org-1:13", BOB),
+        doc("coordinator_log", "org-1:14"),  # of no known person: no one
+        doc("coordinator_reasons", "org-1:9"),  # no page reads it
+    )
+    found = asyncio.run(ann.visible(change))
+    assert found is not None
+    assert [d.id for d in found.documents] == [f"project:5:{ANN}", "org-1:12", "org-1:2", "org-1:3"]
+    # Its own coordinator's name, as the routes check it; nothing else is asked.
+    assert set(iam.asked) == {("work:GetCoordinator", coordinator(5))}
+    assert "person" not in changes.sse_message(found)
+    seen = asyncio.run(bob.visible(change))
+    assert seen is not None and [d.id for d in seen.documents] == ["org-1:13"]
+    # A person who may not read their coordinator (a cap, a lost right) hears nothing of it.
+    iam.denied.add(coordinator(5))
+    denied = changes.StreamRights(as_(ANN), WS, _yes, workspace="ws-1")
+    assert asyncio.run(denied.visible(change)) is None
+
+
+def test_a_workspace_s_and_an_organisation_s_coordinator_are_named_in_their_place(monkeypatch):
+    iam = CountingIam()
+    monkeypatch.setattr(changes, "_iam", lambda: iam)
+    ann = changes.StreamRights(as_(ANN), WS, _yes, workspace="ws-1")
+    assert (ann.organisation, ann.me) == ("org-1", ANN)
+    of_workspace = a_change(None, mine("coordinator_log", "org-1:12"))
+    assert asyncio.run(ann.visible(of_workspace)) == of_workspace
+    of_org = changes.BoardChange(
+        "",
+        None,
+        (mine("coordinator_log", "org-1:13"), mine("master_sessions", f"person:org-1:{ANN}")),
+        organisation="org-1",
+    )
+    found = asyncio.run(ann.visible(of_org))
+    # As a change of the stream's own workspace, naming the organisation.
+    assert found is not None and found.workspace == "ws-1" and found.organisation == "org-1"
+    assert [d.collection for d in found.documents] == ["coordinator_log", "master_sessions"]
+    assert set(iam.asked) == {
+        ("work:GetCoordinator", coordinator("ws-1", place="workspace")),
+        ("work:GetCoordinator", coordinator("org-1", place="organisation")),
+        ("work:GetCoordinator", f"{ORG_1}/work:master/{ANN}"),
+    }
+    assert changes.sse_message(found).startswith(
+        'event: work.changed\ndata: {"workspace":"ws-1","project":null,'
+    )
+
+
+def test_a_master_session_goes_to_its_person_in_its_own_partition(monkeypatch):
+    iam = CountingIam()
+    monkeypatch.setattr(changes, "_iam", lambda: iam)
+    ann = changes.StreamRights(as_(ANN), WS, _yes, workspace="ws-1")
+    # A coordinator's Master, keyed as its coordinator: checked as the coordinator.
+    found = asyncio.run(ann.visible(a_change(5, mine("master_sessions", f"project:5:{ANN}"))))
+    assert found is not None
+    assert iam.asked == [("work:GetCoordinator", coordinator(5))]
+    # A Master's document in a partition that is not its own: sent to no one.
+    for change in (
+        a_change(5, mine("master_sessions", f"person:org-1:{ANN}")),
+        a_change(None, mine("master_sessions", f"project:5:{ANN}")),
+        a_change(5, mine("master_sessions", f"odd:5:{ANN}")),
+    ):
+        assert asyncio.run(ann.visible(change)) is None
+
+
+def test_a_request_of_another_person_goes_to_who_may_approve_one_where_it_is(monkeypatch):
+    project = f"{WS}/work:project/5"
+    iam = CountingIam()
+    monkeypatch.setattr(changes, "_iam", lambda: iam)
+    ada = changes.StreamRights(as_("usr_ada"), WS, _yes, workspace="ws-1")
+    of_project = a_change(
+        5, mine("coordinator_requests", "org-1:7"), mine("coordinator_log", "org-1:8")
+    )
+    found = asyncio.run(ada.visible(of_project))
+    # The request alone: Ann's chat is hers.
+    assert found is not None and [d.id for d in found.documents] == ["org-1:7"]
+    assert iam.asked == [("work:ApproveRequest", project)]
+    iam.asked.clear()
+    of_workspace = a_change(None, mine("coordinator_requests", "org-1:9"))
+    assert asyncio.run(ada.visible(of_workspace)) == of_workspace
+    of_org = changes.BoardChange(
+        "",
+        None,
+        (mine("coordinator_requests", "org-1:10"), mine("master_requests", "org-1:3")),
+        organisation="org-1",
+    )
+    found = asyncio.run(ada.visible(of_org))
+    assert found is not None and len(found.documents) == 2
+    assert set(iam.asked) == {
+        ("work:ApproveRequest", f"{ORG_1}/work:project/-"),
+        ("work:ApproveRequest", f"{WS}/work:project/-"),
+    }
+    # Who may approve no request there hears none of them.
+    iam.denied |= {project, f"{WS}/work:project/-", f"{ORG_1}/work:project/-"}
+    mia = changes.StreamRights(as_("usr_mia"), WS, _yes, workspace="ws-1")
+    for change in (of_project, of_workspace, of_org):
+        assert asyncio.run(mia.visible(change)) is None
+
+
+def test_the_hub_gives_an_organisation_s_change_to_the_streams_of_its_workspaces():
+    async def run() -> list[int]:
+        hub = changes.ChangeHub()
+        hub.start(Bus())
+        one = hub.open("ws-1", "ann", organisation="org-1")
+        two = hub.open("ws-2", "ann", organisation="org-1")
+        other = hub.open("ws-3", "ann", organisation="org-2")
+        alone = hub.open("ws-4", "ann")
+        assert one and two and other and alone
+        of_org = changes.BoardChange(
+            "", None, (mine("coordinator_log", "org-1:1"),), organisation="org-1"
+        )
+        counts = [hub.deliver(of_org), hub.deliver(a_change())]
+        for listener in (one, two, other, alone):
+            listener.close()
+        counts.append(hub.deliver(of_org))
+        assert hub.open_streams == 0
+        hub.stop()
+        return counts
+
+    assert asyncio.run(run()) == [2, 1, 0]
+
+
+def test_the_organisation_of_a_workspace_is_the_one_its_container_sits_in():
+    assert changes.organisation_of("ws-1", WS) == ("org-1", ORG_1)
+    alone = "abi:nexus:workspace/ws-9"
+    assert changes.organisation_of("ws-9", alone) == (
+        "ws-9",
+        "abi:nexus:organization/ws-9",
+    )
 
 
 def test_a_failed_check_raises_and_keeps_nothing(monkeypatch):

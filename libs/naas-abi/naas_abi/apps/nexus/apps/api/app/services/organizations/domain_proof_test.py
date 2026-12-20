@@ -189,3 +189,36 @@ def test_a_domain_in_another_case_is_the_same_domain(world, nexus_db) -> None:
     assert world.as_("pat").get(f"/organizations/{first}/domains").json()[0]["domain"] == (
         "Verified.example"
     )
+
+
+# -- each domain change is an administration change of the organization (#1868) ------
+
+
+def test_each_domain_change_is_recorded_as_a_domain_change(world, admin_changes) -> None:
+    org = world.org("pat", "pat")
+    http = world.as_("pat")
+    claim = http.post(f"/organizations/{org}/domains", json={"domain": "acme.example"}).json()
+    world.publish(claim)
+    assert http.post(f"/organizations/{org}/domains/{claim['id']}/verify").status_code == 200
+    assert http.delete(f"/organizations/{org}/domains/{claim['id']}").status_code == 200
+    done = [
+        (r.action.operation, r.action.actor_id, r.action.detail)
+        for r in admin_changes.records
+        if r.phase == "succeeded"
+    ]
+    assert done == [
+        ("add_domain", "pat", "acme.example"),
+        ("verify_domain", "pat", f"acme.example of {org}"),
+        ("remove_domain", "pat", f"of {org}"),
+    ]
+    assert [r.phase for r in admin_changes.records] == ["requested", "succeeded"] * 3
+
+
+def test_no_record_no_domain(world, admin_changes) -> None:
+    org = world.org("pat", "pat")
+    http = world.as_("pat")
+    admin_changes.fail = "no event log"
+    refused = http.post(f"/organizations/{org}/domains", json={"domain": "acme.example"})
+    assert refused.status_code == 503
+    admin_changes.fail = ""
+    assert http.get(f"/organizations/{org}/domains").json() == []

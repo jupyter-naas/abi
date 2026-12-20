@@ -324,6 +324,85 @@ def test_renewing_source_keeps_a_valid_token_when_renewal_fails():
         source.token()
 
 
+def test_renewing_source_fetches_again_when_its_held_token_is_revoked():
+    """The hook asks IAM about the held token: a revoked one is fetched again
+    before its renewal time, and the new one is held as usual."""
+    now = [0.0]
+    issued: list[str] = []
+    revoked: set[str] = set()
+    asked: list[str] = []
+
+    def fetch():
+        issued.append(f"t{len(issued) + 1}")
+        return IssuedToken(issued[-1], now[0] + 600)
+
+    def is_revoked(token: IssuedToken) -> bool:
+        asked.append(token.token)
+        return token.token in revoked
+
+    source = RenewingTokenSource(
+        "engine", fetch, revoked=is_revoked, clock=lambda: now[0]
+    )
+    assert source.token() == "t1"
+    now[0] = 100
+    assert source.token() == "t1"
+    assert asked == ["t1"]  # a token just fetched is not asked about
+    revoked.add("t1")
+    assert source.token() == "t2"
+    assert source.token() == "t2"
+    assert issued == ["t1", "t2"]
+
+
+def test_a_revoked_token_is_never_handed_out_when_the_fetch_fails():
+    """A failed renewal keeps a held token that has not expired, but not one
+    IAM refuses: the call fails instead."""
+    now = [0.0]
+    calls = [0]
+    revoked: set[str] = set()
+
+    def fetch():
+        calls[0] += 1
+        if calls[0] > 1:
+            raise ConnectionError("engine away")
+        return IssuedToken("t1", 600)
+
+    source = RenewingTokenSource(
+        "engine",
+        fetch,
+        revoked=lambda token: token.token in revoked,
+        clock=lambda: now[0],
+    )
+    assert source.token() == "t1"
+    now[0] = 100
+    revoked.add("t1")
+    with pytest.raises(ConnectionError):
+        source.token()
+    now[0] = 400  # past the renewal time, and the fetch fails again
+    with pytest.raises(ConnectionError):
+        source.token()
+
+
+def test_a_delegation_the_hook_says_is_revoked_is_made_again():
+    issued: list[str] = []
+    revoked: set[str] = set()
+
+    def delegate(user, recipient, scope=None):
+        issued.append(f"d{len(issued) + 1}")
+        return IssuedToken(issued[-1], time.time() + 600)
+
+    source = RenewingTokenSource(
+        "api",
+        lambda: IssuedToken("own", time.time() + 600),
+        delegate=delegate,
+        revoked=lambda token: token.token in revoked,
+    )
+    assert source.token_for(_user()) == "d1"
+    assert source.token_for(_user()) == "d1"
+    revoked.add("d1")
+    assert source.token_for(_user()) == "d2"
+    assert source.token_for(_user()) == "d2"
+
+
 def test_parse_key():
     assert parse_key("abi_sk_abcdefghijklmnop_c2VjcmV0_-x") == (
         "abi_sk_",
@@ -443,6 +522,44 @@ def test_a_delegation_that_cannot_be_made_is_an_error_not_the_sources_own_token(
     )
     with pytest.raises(InvalidServiceTokenError, match="suspended"):
         source.token_for(_user())
+
+
+def test_a_delegation_is_renewed_again_from_its_newest_renewal():
+    """A block longer than two half lives: each renewal is made from the one
+    before (the token first held is past its life by then), while the caller
+    keeps sending the token it was given."""
+    now = [1000.0]
+    renewed_from: list[str] = []
+
+    def held(issued_at: float, number: int) -> str:
+        return jwt.encode(
+            {"iat": issued_at, "exp": issued_at + 600, "n": number},
+            "a-test-signing-key-of-32-bytes!!",
+            algorithm="HS256",
+        )
+
+    def renew(token: str) -> IssuedToken:
+        renewed_from.append(token)
+        return IssuedToken(held(now[0], len(renewed_from)), now[0] + 600)
+
+    source = RenewingTokenSource(
+        "engine",
+        lambda: IssuedToken("own", now[0] + 600),
+        renew=renew,
+        clock=lambda: now[0],
+    )
+    first = held(now[0], 0)
+    assert source.renew_delegation(first) == first  # young: as it is
+    now[0] += 301
+    second = source.renew_delegation(first)
+    assert renewed_from == [first]
+    assert source.renew_delegation(first) == second  # held until its half life
+    now[0] += 301
+    third = source.renew_delegation(first)
+    now[0] += 301
+    fourth = source.renew_delegation(first)
+    assert renewed_from == [first, second, third]
+    assert len({first, second, third, fourth}) == 4
 
 
 def test_a_delegation_failing_to_renew_is_an_error_not_the_held_token():

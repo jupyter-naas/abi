@@ -40,3 +40,12 @@ export function getBfoBucket(uri: string | undefined): BfoBucketDef | null {
   if (!uri) return null;
   return BFO_BUCKET_BY_URI[uri] ?? null;
 }
+
+/** What a bucket is called where its type would read as jargon: GDC (generically dependent continuant) is Information. */
+const BUCKET_DISPLAY: Record<string, string> = { GDC: 'Information' };
+
+/** A bucket's name with its question, as the charts show it: "Process (What)", "Information (How we know)"; Unknown and Entity alone. */
+export function bfoBucketName(bucket: Pick<BfoBucketDef, 'type' | 'label'>): string {
+  const name = BUCKET_DISPLAY[bucket.type] ?? bucket.type;
+  return bucket.label === bucket.type ? name : `${name} (${bucket.label})`;
+}

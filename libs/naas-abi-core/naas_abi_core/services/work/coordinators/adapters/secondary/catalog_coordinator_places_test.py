@@ -72,11 +72,11 @@ async def test_instructions_for_every_project_reach_both_unless_turned_off():
     await globex.add_project("docs")
     places = organisation.places()
 
-    assert "Use uv." in (await places.place(project_key(3))).instructions
-    assert "Use uv." in (await places.place(workspace_key("w1"))).instructions
-    own = await places.place(workspace_key("w2"))
+    assert "Use uv." in (await places.place(project_key(3, "ann"))).instructions
+    assert "Use uv." in (await places.place(workspace_key("w1", "ann"))).instructions
+    own = await places.place(workspace_key("w2", "ann"))
     assert "Use uv." not in own.instructions and "Own rules." in own.instructions
-    assert "Use uv." not in (await places.place(project_key(5))).instructions
+    assert "Use uv." not in (await places.place(project_key(5, "ann"))).instructions
 
 
 async def test_the_organisation_gets_the_instructions_for_every_project_once_and_every_workspace_s():
@@ -88,7 +88,7 @@ async def test_the_organisation_gets_the_instructions_for_every_project_once_and
     await globex.update_workspace(instructions="Own rules.", use_organisation=False)
     await globex.add_project("docs")
 
-    org = await organisation.places().place(organisation_key("o1"))
+    org = await organisation.places().place(organisation_key("o1", "ann"))
 
     assert [(p.workspace, p.name) for p in org.projects] == [
         ("acme", "web"),
@@ -98,7 +98,7 @@ async def test_the_organisation_gets_the_instructions_for_every_project_once_and
     assert org.instructions.count("Use uv.") == 1
     assert "Be brief." in org.instructions and "Own rules." in org.instructions
     assert "Run the suites." not in org.instructions
-    listed = await organisation.places().places()
+    listed = await organisation.places().places("ann")
     assert listed[0].instructions == ""  # only a start reads them
 
 
@@ -108,7 +108,7 @@ async def test_the_organisation_leaves_out_the_instructions_for_every_project_wh
     await globex.set_organisation_instructions("Use uv.")
     await globex.update_workspace(instructions="Own rules.", use_organisation=False)
 
-    org = await organisation.places().place(organisation_key("o1"))
+    org = await organisation.places().place(organisation_key("o1", "ann"))
 
     assert "Use uv." not in org.instructions and "Own rules." in org.instructions
     assert (org.projects, [w.name for w in org.workspaces]) == ((), ["globex"])
@@ -117,6 +117,10 @@ async def test_the_organisation_leaves_out_the_instructions_for_every_project_wh
 async def test_another_organisation_and_an_unknown_place_are_not_found():
     places = (await seeded()).places()
 
-    for key in (organisation_key("o2"), workspace_key("w9"), project_key(99)):
+    for key in (
+        organisation_key("o2", "ann"),
+        workspace_key("w9", "ann"),
+        project_key(99, "ann"),
+    ):
         with pytest.raises(LookupError):
             await places.place(key)

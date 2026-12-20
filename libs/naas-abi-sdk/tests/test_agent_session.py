@@ -527,3 +527,23 @@ def test_access_request_calls_send_the_answer_and_read_the_records():
         False,
     )
     assert [r.id for r in page.items] == ["ar_1"] and page.cursor == "next"
+
+
+def test_a_session_s_open_requests_say_which_another_service_took():
+    from naas_abi_sdk.services._codec import decode
+    from naas_abi_sdk.services.models import RequestRef
+
+    session = decode(
+        pb.AgentSession(
+            id="s1",
+            open_requests=[
+                pb.RequestRef(request_id="r1", kind="permission"),
+                pb.RequestRef(request_id="r2", kind="question", taken=True),
+            ],
+        )
+    )
+
+    assert session.open_requests == [
+        RequestRef("r1", "permission"),
+        RequestRef("r2", "question", taken=True),
+    ]

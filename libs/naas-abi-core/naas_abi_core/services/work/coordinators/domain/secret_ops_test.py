@@ -44,7 +44,7 @@ from naas_abi_core.services.work.coordinators.domain.secret_ops import (
 
 pytestmark = pytest.mark.anyio
 
-DOCS = project_key(5)
+DOCS = project_key(5, "ann")
 DOCS_PLACE = Place(
     DOCS,
     "w2",
@@ -63,7 +63,7 @@ COMMAND = [
 class Vault(Desk):
     def __init__(self) -> None:
         super().__init__()
-        self.parts.places.places_by_key[DOCS] = (
+        self.parts.places.places_by_key[DOCS.scope] = (
             DOCS_PLACE  # another workspace's project
         )
         self.secrets = seeded()

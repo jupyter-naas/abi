@@ -5,7 +5,8 @@
  * (number and link, state, checks, mergeable, head commit), its landing's status and error, and
  * the landing buttons the caller may use (`landingButtons`): Land, Retry, Reopen and retry,
  * Discard (with a confirmation) and Retry of a pull request that did not open. The change stream
- * keeps it up to date (`useLanding`).
+ * keeps it up to date (`useLanding`). A button the work service refuses keeps its reason in the
+ * card until the next click: a toast alone fades before it is read.
  */
 import { useState } from 'react';
 import { ExternalLink, GitMerge, GitPullRequest, RotateCcw, Trash2 } from 'lucide-react';
@@ -30,6 +31,7 @@ import {
   safeLink,
   type CardTone,
 } from '@/lib/work/landing';
+import { errorMessage } from '@/lib/work/api';
 import { shortSha } from '@/lib/work/task-changes';
 import type { TaskLandingState } from '@/lib/work/types';
 import type { PanelState } from './panel-state';
@@ -49,6 +51,7 @@ export function PullRequestCard({ panel, landing }: { panel: PanelState; landing
   const { api, task, detail, definition, allowed } = panel;
   const { confirm, dialog } = useConfirm();
   const [busy, setBusy] = useState<Action | null>(null);
+  const [refused, setRefused] = useState<string | null>(null);
   const state = landing.value;
   const buttons = landingButtons({ allowed, task, definition, state, history: detail.history });
 
@@ -63,6 +66,7 @@ export function PullRequestCard({ panel, landing }: { panel: PanelState; landing
       if (!sure) return;
     }
     setBusy(action);
+    setRefused(null);
     try {
       if (action === 'land' || action === 'retry') await api.land(task.id);
       else if (action === 'reopen') await api.land(task.id, true);
@@ -72,6 +76,7 @@ export function PullRequestCard({ panel, landing }: { panel: PanelState; landing
       landing.reload();
       panel.done();
     } catch (error) {
+      setRefused(`${REFUSED[action]}: ${errorMessage(error)}`);
       panel.report(error, REFUSED[action]);
       landing.reload();
     } finally {
@@ -260,6 +265,11 @@ export function PullRequestCard({ panel, landing }: { panel: PanelState; landing
               Discard
             </Button>
           )}
+        </div>
+      )}
+      {refused && (
+        <div className="work-pr-card-refused" data-testid="work-land-refused">
+          <Notice tone="error">{refused}</Notice>
         </div>
       )}
       {dialog}

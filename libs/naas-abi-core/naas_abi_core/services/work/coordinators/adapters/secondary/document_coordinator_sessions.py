@@ -13,6 +13,7 @@ from naas_abi_core.services.work.coordinators.adapters.secondary.document_keys i
     OrganisationDocuments,
     chat_id,
     partition_of,
+    person_of,
 )
 from naas_abi_core.services.work.coordinators.domain.models import (
     CoordinatorKey,
@@ -22,7 +23,9 @@ from naas_abi_core.services.work.coordinators.domain.models import (
 )
 from naas_abi_core.services.work.store.documents import Collection, Stored, WorkStore
 
-SESSIONS = Collection("coordinator_sessions", None, (ORGANISATION, KEY, THREAD))
+SESSIONS = Collection(
+    "coordinator_sessions", None, (ORGANISATION, KEY, THREAD), person=person_of
+)
 
 
 def _session(stored: Stored) -> CoordinatorSession:

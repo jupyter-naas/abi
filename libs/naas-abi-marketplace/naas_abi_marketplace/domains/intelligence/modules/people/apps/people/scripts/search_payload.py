@@ -10,9 +10,18 @@ from __future__ import annotations
 
 from typing import Any
 
+import numpy as np
 from naas_abi_core.services.dataset.DatasetService import DatasetService
 from naas_abi_marketplace.domains.intelligence.modules.people.apps.people.scripts import (
     datasets as ds,
+)
+from naas_abi_marketplace.domains.intelligence.modules.people.apps.people.scripts.memory_people_store import (
+    MemoryPeopleStore,
+)
+from naas_abi_marketplace.domains.intelligence.modules.people.apps.people.scripts.search_index import (
+    CHILD_TABLES,
+    SearchIndex,
+    ready_index,
 )
 from naas_abi_marketplace.domains.intelligence.modules.people.apps.people.scripts.text import (
     query_tokens,
@@ -50,7 +59,9 @@ def field_words(
 ) -> dict[str, list[str]]:
     """The searchable words of one person, kept apart by field so they can be weighted."""
     return {
-        "full_name": words(person.get("full_name")),
+        # The name a person is shown under and the one their source gave are
+        # one field: searching either finds them, ranked as a name.
+        "full_name": words(person.get("full_name")) + words(person.get("profile_name")),
         "headline": words(person.get("headline")),
         "about": words(person.get("about")),
         "office": words(person.get("office")) + words(person.get("city")),
@@ -153,6 +164,104 @@ def hit_count(
         for word in field_word_list
         if any(word.startswith(token) for token in tokens)
     )
+
+
+def _index(service: Any) -> SearchIndex | None:
+    """The word index of a directory held in memory, once it is built.
+
+    None for a SQL-backed directory, and for one whose index is still being built
+    (search_index.ready_index): both are scanned.
+    """
+    if isinstance(service, MemoryPeopleStore):
+        return ready_index(service, field_words)
+    return None
+
+
+def _ranks(
+    index: SearchIndex, tokens: list[str], weights: dict[str, float]
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """The candidates that match a token, and everyone's score, matches and hits.
+
+    What the scan gives person by person (score, hit_count over the people
+    _like_clause returns), for everyone at once.
+    """
+    best, hits = index.rank(tokens, weights, EXACT_MATCH_BONUS)
+    # Token by token, in query order, as score() adds them.
+    totals = best[0].copy()
+    for row in best[1:]:
+        totals += row
+    matched = np.count_nonzero(best, axis=0)
+    candidates = np.flatnonzero(index.candidates(tokens))[:CANDIDATE_LIMIT]
+    return candidates[matched[candidates] > 0], totals, matched, hits
+
+
+def _select_from_index(
+    service: Any,
+    config: dict[str, Any],
+    index: SearchIndex,
+    tokens: list[str],
+    *,
+    facet: str,
+    sort: str,
+) -> tuple[str, list[dict[str, Any]], np.ndarray, np.ndarray]:
+    """``_select_by_scan`` over the index: mode, facets, the people kept in order
+    (ids into index.people) and everyone's hits. No dict is built per person.
+    """
+    search_config = config["search"]
+    mode = "all"
+    if tokens:
+        kept, totals, matched, hits = _ranks(index, tokens, search_config["weights"])
+        complete = kept[matched[kept] == len(tokens)]
+        if complete.size or len(tokens) == 1:
+            kept = complete
+        else:
+            mode = "any"
+        # The scan's sort, with the id standing for the name: ids are in name order.
+        kept = kept[np.lexsort((kept, -totals[kept], -hits[kept], -matched[kept]))]
+    else:
+        kept = np.arange(min(len(index.people), CANDIDATE_LIMIT))
+        hits = np.zeros(len(index.people), dtype=np.int64)
+
+    if sort == "connections":
+        counts = index.connections[kept]
+        kept, counts = kept[counts > 0], counts[counts > 0]
+        # Stable: people with as many connections keep their search order.
+        kept = kept[np.argsort(-counts, kind="stable")]
+
+    unspecified = search_config["unspecified_facet_label"]
+    codes, labels = index.facet_codes(search_config["facet_field"], unspecified)
+    tally = np.bincount(codes[kept], minlength=len(labels))
+    facets = [
+        {"value": labels[code], "count": int(tally[code])}
+        for code in sorted(
+            np.flatnonzero(tally).tolist(),
+            key=lambda code: (
+                labels[code] == unspecified,
+                -int(tally[code]),
+                labels[code],
+            ),
+        )
+    ]
+    if facet:
+        wanted = labels.index(facet) if facet in labels else -1
+        kept = kept[codes[kept] == wanted]
+    return mode, facets, kept, hits
+
+
+def _children_by_table(
+    service: Any, config: dict[str, Any], slugs: list[str]
+) -> dict[str, dict[str, list[dict[str, Any]]]]:
+    data = config["data"]
+    return {
+        logical: ds.fetch_children(
+            service,
+            namespace=data["namespace"],
+            table=data["tables"][logical],
+            slugs=slugs,
+            order_by="skill_name" if logical == "skills" else "seq",
+        )
+        for logical in CHILD_TABLES
+    }
 
 
 def _sentences(text: str) -> list[str]:
@@ -322,92 +431,47 @@ def search(
 
     ``sort="connections"`` keeps only people with a connection, most connected first.
     """
-    data = config["data"]
-    namespace = data["namespace"]
-    tables = data["tables"]
     search_config = config["search"]
-    weights = search_config["weights"]
     page_size = search_config["page_size"]
     facet_field = search_config["facet_field"]
 
     tokens = query_tokens(query)
-    where = _like_clause(tokens) if tokens else ""
-    people = ds.fetch_people(
-        service,
-        namespace=namespace,
-        table=tables["people"],
-        where=where,
-        limit=CANDIDATE_LIMIT,
-    )
-
-    slugs = [person["slug"] for person in people]
-    children_by_table = {
-        logical: ds.fetch_children(
-            service,
-            namespace=namespace,
-            table=tables[logical],
-            slugs=slugs,
-            order_by="skill_name" if logical == "skills" else "seq",
+    index = _index(service)
+    if index is not None:
+        # A directory in memory: its words were folded once, when it was loaded,
+        # and people are only made into results for the page shown.
+        mode, facets, kept, hit_counts = _select_from_index(
+            service, config, index, tokens, facet=facet, sort=sort
         )
-        for logical in (
-            "skills",
-            "experience",
-            "education",
-            "certifications",
-            "languages",
-            "interests",
-        )
-    }
-
-    def children_of(slug: str) -> dict[str, list[dict[str, Any]]]:
-        return {
-            logical: grouped.get(slug, [])
-            for logical, grouped in children_by_table.items()
-        }
-
-    scored: list[dict[str, Any]] = []
-    for person in people:
-        children = children_of(person["slug"])
-        if tokens:
-            fields = field_words(person, children)
-            total, matched, _ = score(fields, tokens, weights)
-            if not matched:
-                continue
-            hits = hit_count(fields, tokens, weights)
-        else:
-            total, matched, hits = 0.0, 0, 0
-        scored.append(
-            {
-                "person": person,
-                "children": children,
-                "score": total,
-                "matched": matched,
-                "hits": hits,
-            }
-        )
-
-    mode = "all"
-    if tokens:
-        complete = [hit for hit in scored if hit["matched"] == len(tokens)]
-        if complete or len(tokens) == 1:
-            hits = complete
-        else:
-            # Nobody matches every word. Showing the partial matches with a
-            # notice beats an empty page that looks like nobody works here.
-            hits = scored
-            mode = "any"
+        total_hits = int(kept.size)
     else:
-        hits = scored
-
-    hits.sort(
-        key=lambda hit: (
-            # Everyone matching every word comes first; then the most hits.
-            -hit["matched"],
-            -hit["hits"],
-            -hit["score"],
-            str(hit["person"].get("full_name") or ""),
+        mode, facets, hits = _select_by_scan(
+            service, config, tokens, facet=facet, sort=sort
         )
-    )
+        total_hits = len(hits)
+
+    pages = max(1, -(-total_hits // page_size))
+    # A page past the end is the last page: a stale link should still show people.
+    page = min(max(1, int(page)), pages)
+    start = (page - 1) * page_size
+    if index is not None:
+        window_ids = kept[start : start + page_size].tolist()
+        shown = _children_by_table(
+            service, config, [index.people[pid]["slug"] for pid in window_ids]
+        )
+        window = [
+            {
+                "person": index.people[pid],
+                "children": {
+                    logical: grouped.get(index.people[pid]["slug"], [])
+                    for logical, grouped in shown.items()
+                },
+                "hits": int(hit_counts[pid]),
+            }
+            for pid in window_ids
+        ]
+    else:
+        window = hits[start : start + page_size]
 
     # Imported here: connections_payload draws its network with
     # network_payload, which imports this module.
@@ -415,33 +479,14 @@ def search(
         connection_counts,
     )
 
-    if sort == "connections":
-        everyone = connection_counts(
-            service, config, [hit["person"]["slug"] for hit in hits]
+    if index is not None:
+        counts = {
+            index.people[pid]["slug"]: int(index.connections[pid]) for pid in window_ids
+        }
+    else:
+        counts = connection_counts(
+            service, config, [hit["person"]["slug"] for hit in window]
         )
-        hits = [hit for hit in hits if everyone.get(hit["person"]["slug"])]
-        # Stable: people with as many connections keep their search order.
-        hits.sort(key=lambda hit: -everyone[hit["person"]["slug"]])
-
-    unspecified = search_config["unspecified_facet_label"]
-    facets = facet_counts(hits, facet_field, unspecified)
-
-    if facet:
-        hits = [
-            hit
-            for hit in hits
-            if facet_value(hit["person"], facet_field, unspecified) == facet
-        ]
-
-    total_hits = len(hits)
-    pages = max(1, -(-total_hits // page_size))
-    # A page past the end is the last page: a stale link should still show people.
-    page = min(max(1, int(page)), pages)
-    start = (page - 1) * page_size
-    window = hits[start : start + page_size]
-    counts = connection_counts(
-        service, config, [hit["person"]["slug"] for hit in window]
-    )
 
     return {
         "query": query,
@@ -472,6 +517,110 @@ def search(
     }
 
 
+def _select_by_scan(
+    service: Any,
+    config: dict[str, Any],
+    tokens: list[str],
+    *,
+    facet: str,
+    sort: str,
+) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]]]:
+    """Mode, facets and the hits in order, by scoring every candidate SQL returns."""
+    search_config = config["search"]
+    facet_field = search_config["facet_field"]
+    scored = _scored_by_scan(service, config, tokens, search_config["weights"])
+
+    mode = "all"
+    if tokens:
+        complete = [hit for hit in scored if hit["matched"] == len(tokens)]
+        if complete or len(tokens) == 1:
+            hits = complete
+        else:
+            # Nobody matches every word. Showing the partial matches with a
+            # notice beats an empty page that looks like nobody works here.
+            hits = scored
+            mode = "any"
+    else:
+        hits = scored
+
+    hits.sort(
+        key=lambda hit: (
+            # Everyone matching every word comes first; then the most hits.
+            -hit["matched"],
+            -hit["hits"],
+            -hit["score"],
+            str(hit["person"].get("full_name") or ""),
+        )
+    )
+
+    if sort == "connections":
+        from naas_abi_marketplace.domains.intelligence.modules.people.apps.people.scripts.connections_payload import (
+            connection_counts,
+        )
+
+        everyone = connection_counts(
+            service, config, [hit["person"]["slug"] for hit in hits]
+        )
+        hits = [hit for hit in hits if everyone.get(hit["person"]["slug"])]
+        # Stable: people with as many connections keep their search order.
+        hits.sort(key=lambda hit: -everyone[hit["person"]["slug"]])
+
+    unspecified = search_config["unspecified_facet_label"]
+    facets = facet_counts(hits, facet_field, unspecified)
+
+    if facet:
+        hits = [
+            hit
+            for hit in hits
+            if facet_value(hit["person"], facet_field, unspecified) == facet
+        ]
+    return mode, facets, hits
+
+
+def _scored_by_scan(
+    service: Any,
+    config: dict[str, Any],
+    tokens: list[str],
+    weights: dict[str, float],
+) -> list[dict[str, Any]]:
+    """Candidates from SQL (``search_text LIKE``), then each one scored here."""
+    data = config["data"]
+    people = ds.fetch_people(
+        service,
+        namespace=data["namespace"],
+        table=data["tables"]["people"],
+        where=_like_clause(tokens) if tokens else "",
+        limit=CANDIDATE_LIMIT,
+    )
+    children_by_table = _children_by_table(
+        service, config, [person["slug"] for person in people]
+    )
+    scored: list[dict[str, Any]] = []
+    for person in people:
+        children = {
+            logical: grouped.get(person["slug"], [])
+            for logical, grouped in children_by_table.items()
+        }
+        if tokens:
+            fields = field_words(person, children)
+            total, matched, _ = score(fields, tokens, weights)
+            if not matched:
+                continue
+            hits = hit_count(fields, tokens, weights)
+        else:
+            total, matched, hits = 0.0, 0, 0
+        scored.append(
+            {
+                "person": person,
+                "children": children,
+                "score": total,
+                "matched": matched,
+                "hits": hits,
+            }
+        )
+    return scored
+
+
 def suggest(
     service: DatasetService, config: dict[str, Any], *, query: str
 ) -> list[dict[str, Any]]:
@@ -480,19 +629,30 @@ def suggest(
     tokens = query_tokens(query)
     if not tokens:
         return []
-    data = config["data"]
-    people = ds.fetch_people(
-        service,
-        namespace=data["namespace"],
-        table=data["tables"]["people"],
-        where=_like_clause(tokens),
-        limit=CANDIDATE_LIMIT,
-    )
     weights = search_config["weights"]
-    ranked = []
+    ranked: list[tuple[int, float, dict[str, Any]]] = []
+    index = _index(service)
+    if index is not None:
+        names = {field: weights.get(field, 0.0) for field in ("full_name", "headline")}
+        kept, totals, matches, _ = _ranks(index, tokens, names)
+        for pid, count, total in zip(
+            kept.tolist(), matches[kept].tolist(), totals[kept].tolist()
+        ):
+            ranked.append((count, total, index.people[pid]))
+        people: list[dict[str, Any]] = []
+    else:
+        data = config["data"]
+        people = ds.fetch_people(
+            service,
+            namespace=data["namespace"],
+            table=data["tables"]["people"],
+            where=_like_clause(tokens),
+            limit=CANDIDATE_LIMIT,
+        )
     for person in people:
         fields = {
-            "full_name": words(person.get("full_name")),
+            "full_name": words(person.get("full_name"))
+            + words(person.get("profile_name")),
             "headline": words(person.get("headline")),
         }
         total, matched, _ = score(fields, tokens, weights)

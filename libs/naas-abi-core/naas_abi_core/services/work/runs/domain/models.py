@@ -1354,6 +1354,31 @@ class SessionBlocked(SessionFailed):
     """The agent session waits for an answer to a request: it takes no prompt until someone answers it."""
 
 
+class SessionGone(SessionFailed):
+    """The agent session can't be resumed: the service says it is closed or failed. A new one starts. (A session not found
+    is not gone: IAM gives "not found" to a caller who may not read it too.)"""
+
+
+# The codes of a failed start that a retry cannot clear: only a change does (the person adds or fixes a login, a profile
+# change, the offer of logins). The agent session service names them in the session's `error` event. Not
+# `login_not_in_person`: it says who made the call (a recovery not made in person), not what the person has, and the
+# next start may be made for them: it waits as any other failure, longer each time.
+LASTING_FAILURES = frozenset({"no_credential", "login_not_offered", "login_not_usable"})
+
+
+@dataclass(frozen=True)
+class SessionFailure:
+    """Why an agent session failed, as the agent session service said it: its text and its code."""
+
+    reason: str | None = None
+    code: str | None = None
+
+    @property
+    def lasting(self) -> bool:
+        """A retry cannot clear it: only a change does."""
+        return self.code in LASTING_FAILURES
+
+
 class SessionUnavailable(SessionFailed):
     """The agent session service does not serve the call here now (this process runs no agent): nothing was done, and
     the same call may work shortly."""

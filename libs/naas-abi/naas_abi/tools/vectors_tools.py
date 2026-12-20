@@ -157,9 +157,12 @@ def _execute(op: Op) -> Any:
         return ctx
     user_id, workspace_id = ctx
 
-    async def _run(_db: Any) -> Any:
+    async def _run(db: Any) -> Any:
         try:
-            return await op(_service(), _caller(user_id), workspace_id)
+            # The routes read conversation owners on this call's session: the tool
+            # runs on a loop of its own, not the API's (``access.reading_on``).
+            with _access().reading_on(db):
+                return await op(_service(), _caller(user_id), workspace_id)
         except _Unknown as exc:
             return {"error": str(exc)}
         except Exception as exc:
@@ -422,7 +425,7 @@ def vectors_tools() -> list[BaseTool]:
                 embedding_model=embedding_model.strip() or None
             )
             after = await routes.set_collection_model(
-                name, request, workspace_id, vectors=service
+                name, request, workspace_id, current_user=user, vectors=service
             )
             return {"collection": _collection_row(after, workspace_id)}
 

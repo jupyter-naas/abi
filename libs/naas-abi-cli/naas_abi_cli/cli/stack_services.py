@@ -99,6 +99,20 @@ SERVICE_CATALOG: dict[str, ServiceDefinition] = {
         description="In-memory cache and broker.",
         tcp_targets=(("127.0.0.1", 6379),),
     ),
+    "jaeger": ServiceDefinition(
+        key="jaeger",
+        display_name="Jaeger",
+        category="Observability",
+        description="Traces of the engine and Nexus API, kept on disk for 7 days.",
+        urls=("http://127.0.0.1:16686",),
+    ),
+    "jaeger-init": ServiceDefinition(
+        key="jaeger-init",
+        display_name="Jaeger Init",
+        category="Observability",
+        description="Gives the Jaeger volume to the Jaeger user.",
+        is_one_shot=True,
+    ),
     "service-portal": ServiceDefinition(
         key="service-portal",
         display_name="Service Portal",

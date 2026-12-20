@@ -11,7 +11,8 @@ A repository id from a request is never trusted on its own (a repo id a client n
   the repository as placed. There is no role list here: a workspace role
   reaches a repository only once the repository is placed in that workspace;
 * the grant itself (``AddCollaborator``, an admin action) is made as ``api``,
-  only after that check passed.
+  only after that check passed. The rule is core's
+  (``source_control.repo_access``), which the work service's clones share.
 
 Nexus works on the engine's default forge only: an id that names another
 forge (``<forge>:<owner>/<name>``) is never a workspace's repository.
@@ -51,6 +52,11 @@ from naas_abi_core.services.iam.guard import ServiceGuard
 from naas_abi_core.services.iam.IAMPorts import IIAMService
 from naas_abi_core.services.iam.names import NONE, PLATFORM, encode_id, encode_segment
 from naas_abi_core.services.source_control.iam_catalog import CATALOG
+from naas_abi_core.services.source_control.repo_access import (
+    WRITE,
+    RepositoryAccessRefused,
+    grant_repository_access,
+)
 from naas_abi_core.services.source_control.SourceControlPorts import Repo, SourceControlError
 from naas_abi_core.services.source_control.SourceControlService import (
     SourceControlService,
@@ -154,11 +160,18 @@ def authorize_environment(iam: IIAMService | None, environment_id: str, workspac
         raise EnvironmentNotInWorkspace(environment_id)
 
 
-def grant_write(sc: SourceControlService, repo_id: str, username: str) -> None:
-    """Make ``username`` a writer of ``repo_id``: an admin action, done as ``api``
-    once ``authorize_repo(..., write=True)`` passed."""
-    with as_service_account("api"):
-        sc.add_collaborator(repo_id=repo_id, username=username, permission="write")
+def grant_write(
+    sc: SourceControlService, iam: IIAMService | None, repo_id: str, username: str
+) -> None:
+    """Make ``username`` a writer of ``repo_id`` once ``authorize_repo(...,
+    write=True)`` passed: core's rule (``grant_repository_access``), which checks
+    the caller's write again and grants as ``api``."""
+    if iam is None:
+        raise AuthorizationUnavailable("Authorization is unavailable")
+    try:
+        grant_repository_access(sc, iam, repo_id, username, need=WRITE)
+    except RepositoryAccessRefused as refused:
+        raise RepoAccessDenied(str(refused)) from None
 
 
 def ensure_author(sc: SourceControlService, *, external_id: str, email: str, username: str) -> None:

@@ -21,6 +21,7 @@ import pytest
 from naas_abi_sdk.openshell.fake_gateway import FakeState, fake_gateway
 
 from naas_abi_core import logger
+from naas_abi_core.engine.call_context import as_service_account
 from naas_abi_core.services.agent_session.adapters.secondary.McpSessionKeyAdapters import (
     McpSessionKeyInMemoryAdapter,
 )
@@ -536,6 +537,36 @@ def test_the_sandbox_stays_while_stopped_and_goes_at_the_close(world, running):
         running.service.close(session.id)
     assert (workspace, sandbox) not in world.state.sandboxes
     assert not [p for (ws, _n), p in world.state.providers.items() if ws == workspace]
+
+
+def test_the_close_deletes_the_sandbox_of_an_owner_who_lost_the_right(world, running):
+    """A person who left may no longer delete their environments (their sandbox is not found to them): the close of
+    their session still removes its sandbox, as the engine's own."""
+    alice = _owner(world)
+    session = _start(world, running, alice)
+    wait_state(running.service, session.id, "idle")
+    environment = running.service.store.get_session(session.id).environment_id
+    workspace, sandbox = _split(environment)
+    world.h.grant(alice.id, statement("Deny", ["coding_environment:*"], ["*"]))
+    with world.h.as_(actor="api", on_behalf_of=alice):
+        running.service.close(session.id)
+    assert (workspace, sandbox) not in world.state.sandboxes
+    # The agent's credentials go with it.
+    assert not [p for (ws, _n), p in world.state.providers.items() if ws == workspace]
+
+
+def test_the_sweep_deletes_the_sandbox_of_an_owner_who_lost_the_right(world, running):
+    """A sandbox whose delete did not happen at the close goes at the sweep, also when its owner left."""
+    alice = _owner(world)
+    session = _start(world, running, alice)
+    wait_state(running.service, session.id, "idle")
+    environment = running.service.store.get_session(session.id).environment_id
+    workspace, sandbox = _split(environment)
+    world.h.grant(alice.id, statement("Deny", ["coding_environment:*"], ["*"]))
+    sandboxes = running.service.runner.sandboxes
+    with as_service_account("engine"):
+        assert sandboxes.sweep(lambda _session_id: False) == [session.id]
+    assert (workspace, sandbox) not in world.state.sandboxes
 
 
 def test_a_failed_start_deletes_its_sandbox(world, running):

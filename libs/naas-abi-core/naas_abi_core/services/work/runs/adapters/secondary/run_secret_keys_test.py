@@ -151,3 +151,55 @@ async def test_a_profile_not_read_for_a_run_with_no_keys_stops_the_scan_by_its_n
     with pytest.raises(SecretsUnopened) as refused:
         await keys(1, "work/1")
     assert refused.value.names == ("the secrets of agent profile gone",)
+
+
+async def test_the_keys_a_run_s_session_got_stand_for_the_keys_of_its_profile():
+    """A run on its person's own login: its session's launches got no organisation key, so its branch is not scanned
+    for it (a mover with no right to scan that key moves it all the same). A session that records nothing keeps the
+    keys the run's start recorded."""
+    on_login = dataclasses.replace(
+        run("a", 1, "claude", branch="work/1", keys=("ORG_KEY", "GH_TOKEN")),
+        session_id="s-login",
+    )
+    unrecorded = dataclasses.replace(
+        run("b", 1, "claude", task_id=2, branch="work/2", keys=("ORG_KEY",)),
+        session_id="s-old",
+    )
+    runs = await runs_of(on_login, unrecorded)
+    given = {"s-login": ("GH_TOKEN",), "s-old": None}
+    keys = RunSecretKeys(
+        runs, lambda provider: provider, refusing, given=given.__getitem__
+    )
+    assert await keys(1, "work/1") == ("GH_TOKEN",)
+    assert await keys(1, "work/2") == ("ORG_KEY",)
+
+
+async def test_keys_no_launch_recorded_count_only_for_those_their_starter_may_use():
+    """A run whose session recorded no keys: its start's slots count only for those its starter may use (a slot naming
+    another key was refused, never sent); with no starter known, a key the mover may not use stops the scan."""
+    old = dataclasses.replace(
+        run("a", 1, "claude", branch="work/1", keys=("ORG_KEY", "DB_PASSWORD")),
+        session_id="s-old",
+    )
+    no_session = run("b", 1, "claude", task_id=2, branch="work/2", keys=("ORG_KEY",))
+    runs = await runs_of(old, no_session)
+    asked: list[tuple[str | None, tuple[str, ...]]] = []
+
+    def usable(session_id, keys):
+        asked.append((session_id, tuple(keys)))
+        if session_id == "s-old":  # its owner may use the organisation's key only
+            return tuple(k for k in keys if k == "ORG_KEY"), ()
+        return (), tuple(keys)  # no starter known, and the mover may use none
+
+    keys = RunSecretKeys(
+        runs,
+        lambda provider: provider,
+        refusing,
+        given=lambda session_id: None,
+        usable=usable,
+    )
+    assert await keys(1, "work/1") == ("ORG_KEY",)
+    with pytest.raises(SecretsUnopened) as stopped:
+        await keys(1, "work/2")
+    assert stopped.value.names == ("ORG_KEY",)
+    assert asked == [("s-old", ("ORG_KEY", "DB_PASSWORD")), (None, ("ORG_KEY",))]

@@ -19,6 +19,10 @@ role attached at one brings the platform companions (workspaces).
 A module may export ``PLATFORM_ACCESS``: its platform-level resources the
 roles' platform companions reach (``PlatformAccess``, core's ``catalog.py``).
 
+``events`` are the IRIs of the event types (``abi:LogProcess`` classes) that record
+the action's runs (``ActionSpec.events``, #1863): each names the action back with
+``abi:realizesAction`` in its ontology, and ``iam/action_types_test.py`` keeps both equal.
+
 ``feature`` is the ``FeatureKey`` whose ``UseFeature`` the action also needs
 (see "Roles, features and platform types" in ``services/iam/AGENTS.md``), checked first by ``authz``.
 """
@@ -74,6 +78,7 @@ def action(
     creates: bool = False,
     deletes: bool = False,
     description: str = "",
+    events: tuple[str, ...] = (),
 ) -> NexusAction:
     return NexusAction(
         ActionSpec(
@@ -84,6 +89,7 @@ def action(
             description=description,
             owner_only=owner_only,
             deletes=deletes,
+            events=events,
         ),
         feature=feature,
     )

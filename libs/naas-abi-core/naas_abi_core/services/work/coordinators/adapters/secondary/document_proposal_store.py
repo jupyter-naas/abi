@@ -1,6 +1,6 @@
 """The tasks agents filed for their project's coordinator, in the work service's documents:
 `coordinator_proposals/<organisation>:<n>`, numbered by the organisation's counter `coordinator_proposals`, in the
-project's partition (its coordinator's). A settle is a CAS on its open state: read, check it is open, write by the
+project's partition (its coordinator's), with the person whose coordinator settles it (`person`). A settle is a CAS on its open state: read, check it is open, write by the
 version read, read again on a conflict."""
 
 from __future__ import annotations
@@ -16,12 +16,12 @@ from naas_abi_core.services.work.coordinators.adapters.secondary.document_keys i
     STATE,
     OrganisationDocuments,
     chunks,
+    person_field,
     utc,
 )
 from naas_abi_core.services.work.coordinators.domain.models import (
     CoordinatorKey,
     Kind,
-    project_key,
 )
 from naas_abi_core.services.work.coordinators.domain.proposal_models import (
     Proposal,
@@ -44,6 +44,7 @@ PROPOSALS = Collection(
         STATE,
         FieldSpec(name="origin", type="int", indexed=True),
     ),
+    person=person_field,
 )
 COUNTER = "coordinator_proposals"
 
@@ -61,6 +62,7 @@ def _proposal_data(proposal: Proposal) -> dict[str, Value]:
         "task": proposal.task_id,
         "reason": proposal.reason,
         "by_work": proposal.by_work,
+        "person": proposal.person,
     }
 
 
@@ -79,6 +81,7 @@ def _proposal(stored: Stored) -> Proposal:
         data["task"],
         data["reason"],
         data["by_work"],
+        data.get("person") or "",
     )
 
 
@@ -96,6 +99,7 @@ class DocumentProposalStore:
             draft.title,
             draft.description,
             utc(at),  # type: ignore[arg-type]
+            person=draft.person or "",
         )
         await self._documents.put(
             PROPOSALS,
@@ -118,7 +122,11 @@ class DocumentProposalStore:
         opened = await self._documents.all(
             PROPOSALS, ("state", "eq", Settled.OPEN.value), *of_key
         )
-        return sorted((_proposal(s) for s in opened), key=lambda p: (p.at, p.id))
+        found = (_proposal(s) for s in opened)
+        return sorted(
+            (p for p in found if key is None or p.person == key.person),
+            key=lambda p: (p.at, p.id),
+        )
 
     async def settle(
         self,
@@ -173,5 +181,12 @@ class DocumentProposalStore:
                 ("state", "eq", Settled.OPEN.value),
                 ("project", "in", list(part)),
             ):
-                counts[project_key(stored.data["project"])] += 1
+                person = stored.data.get("person") or ""
+                found = (stored.data["project"], person)
+                for key in keys:
+                    if (
+                        key.kind is Kind.PROJECT
+                        and (key.project_id, key.person) == found
+                    ):
+                        counts[key] += 1
         return counts

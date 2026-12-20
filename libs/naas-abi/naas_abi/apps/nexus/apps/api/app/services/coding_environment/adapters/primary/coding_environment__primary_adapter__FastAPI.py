@@ -40,6 +40,7 @@ from naas_abi.apps.nexus.apps.api.app.models import (
     CodingEnvironmentModel,
     WorkspaceModel,
 )
+from naas_abi.apps.nexus.apps.api.app.services.audit import audited_change
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment import agent_credentials
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.adapters.primary.coding_environment__primary_adapter__guard import (  # noqa: E501
     KernelRoute,
@@ -252,6 +253,7 @@ def _continue_agent_ids() -> list[str]:
 
 def _prepare_clone(
     sc: SourceControlService,
+    iam: IIAMService | None,
     *,
     repo_id: str,
     external_id: str,
@@ -272,7 +274,7 @@ def _prepare_clone(
     # Per-user push: the user pushes branch-per-workspace changes to a shared
     # monorepo they don't own, so they need write access. The caller checked
     # ``_authorize_repo(..., write=True)`` first.
-    grant_write(sc, repo_id, username)
+    grant_write(sc, iam, repo_id, username)
 
     if new_branch:
         existing = {b.name for b in sc.list_branches(repo_id=repo_id)}
@@ -592,7 +594,7 @@ async def create_repo(
             email=str(current_user.email),
             username=username,
         )
-        await run_in_threadpool(grant_write, source_control, repo_id, username)
+        await run_in_threadpool(grant_write, source_control, iam, repo_id, username)
     except RepoNameTaken:
         raise taken from None
     except SourceControlError as exc:
@@ -713,7 +715,7 @@ async def generate_git_token(
             username=username,
         )
         if repo_id:
-            await run_in_threadpool(grant_write, source_control, repo_id, username)
+            await run_in_threadpool(grant_write, source_control, iam, repo_id, username)
         # The token is the caller's: the service mints for the call's user.
         token = await run_in_threadpool(source_control.mint_git_token)
     except SourceControlError as exc:
@@ -753,8 +755,21 @@ async def set_default_repo(
     ).scalar_one_or_none()
     if row is None:
         raise HTTPException(status_code=404, detail="Workspace not found.")
-    row.coding_default_repo_id = body.repo_id
-    await db.commit()
+
+    async def set_repo() -> None:
+        row.coding_default_repo_id = body.repo_id
+        await db.commit()
+
+    # A configuration change of the workspace's settings, recorded first (#1868).
+    await audited_change(
+        "settings.",
+        "code",
+        "set_default_repo",
+        body.workspace_id,
+        set_repo,
+        user=current_user,
+        detail=f"repository {body.repo_id}",
+    )
     return DefaultRepoResponse(repo_id=body.repo_id)
 
 
@@ -920,6 +935,7 @@ async def provision_environment(
             repo_url, checkout_branch = await run_in_threadpool(
                 _prepare_clone,
                 source_control,
+                iam,
                 repo_id=repo_id,
                 external_id=current_user.id,
                 email=str(current_user.email),
@@ -1161,6 +1177,7 @@ async def ensure_sandbox_runtime(
             repo_url, checkout_branch = await run_in_threadpool(
                 _prepare_clone,
                 source_control,
+                iam,
                 repo_id=repo_id,
                 external_id=current_user.id,
                 email=str(current_user.email),

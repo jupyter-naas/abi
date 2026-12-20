@@ -17,8 +17,22 @@ operations of ``WorkPorts.WorkSchedules``; ``UpdateSchedule`` covers a hand over
 schedule owner's, not the caller's). A schedule's file bytes travel on the transfer stream too (operations
 ``add_schedule_file`` and ``read_schedule_file``): ``UpdateSchedule`` names its subjects with the upload's ``write``,
 ``GetSchedule`` without it. ``GetTask`` names a task's landing read (``get_landing``) too; ``LandTask`` names its
-landing writes (land, retry, reopen and retry, discard, open the pull request again). The coordinators and import
-subjects are named now; their operations come with the tasks that serve them.
+landing writes (land, retry, reopen and retry, discard, open the pull request again). The coordinators' and Masters'
+subjects name the operations of
+``WorkPorts.WorkCoordinators``: ``GetCoordinator`` its reads (the lists of requests too, whose items the service
+keeps to the caller's own and to those that name the caller as an approver), ``TalkToCoordinator`` a message, a read
+mark, a wake, a thread opened or closed, and a Master's Start, New and Stop. The import subjects are named now;
+their operations come with the tasks that serve them.
+
+A coordinator is personal, as an agent session is: ``coordinator/<person>/<key>``, placed in its project, its
+workspace or its organisation; a person's Master is ``master/<person>``, placed in its organisation. The person of the
+call is its owner, never a request field. A person holds the actions on their own coordinators and Master (their role
+reaches ``${principal.id}``; their organisation coordinator and Master through ``builtin.self``, which the service
+keeps to the people of the organisation), and nobody else reads them. ``ConfigureCoordinator`` (write) is a person's switch of
+their own coordinator. ``ApproveRequest`` (admin) answers a request: on a person's own coordinator and Master through
+``builtin.self`` (``roles.PERSONAL_PLACED``), and on a project for the people who answer the requests a person may not
+(Workspace Admins by default). ``UpdateCoordinatorSettings`` (admin) is Settings > Coordinators of an organisation,
+on ``<organisation>/work:coordinator_settings/-``.
 """
 
 from __future__ import annotations
@@ -49,12 +63,14 @@ TASK = "task"
 WORKFLOW = "workflow"
 SCHEDULE = "schedule"
 COORDINATOR = "coordinator"
+MASTER = "master"
+COORDINATOR_SETTINGS = "coordinator_settings"
 
 
 def _action(
     name: str,
     level: str,
-    resource_type: str,
+    resource_type: str | tuple[str, ...],
     *operations: str,
     creates: bool = False,
     deletes: bool = False,
@@ -64,7 +80,9 @@ def _action(
     return ActionSpec(
         name=name,
         level=level,  # type: ignore[arg-type]
-        resource_types=(resource_type,),
+        resource_types=(
+            (resource_type,) if isinstance(resource_type, str) else resource_type
+        ),
         creates=creates,
         deletes=deletes,
         subjects=(
@@ -77,7 +95,10 @@ def _action(
 
 CATALOG = ActionCatalog(
     service=SERVICE,
-    version=1,
+    # 2: a coordinator is personal (``coordinator/<person>/<key>``), a person's Master (``master``), Settings >
+    # Coordinators (``coordinator_settings``, UpdateCoordinatorSettings); ConfigureCoordinator is a person's write.
+    # 3: the subjects of each coordinator's and Master's operation.
+    version=3,
     resource_types=(
         ResourceType(
             PROJECT,
@@ -95,7 +116,22 @@ CATALOG = ActionCatalog(
         ResourceType(SCHEDULE, description="schedule/<id>: a schedule of a project."),
         ResourceType(
             COORDINATOR,
-            description="coordinator/<key>: the coordinator of a project, a workspace or an organisation.",
+            id="path",
+            personal=True,
+            description="coordinator/<person>/<key>: a person's coordinator of a project, a workspace or an "
+            "organisation, placed there.",
+        ),
+        ResourceType(
+            MASTER,
+            id="opaque",
+            personal=True,
+            description="master/<person>: a person's Master, placed in its organisation.",
+        ),
+        ResourceType(
+            COORDINATOR_SETTINGS,
+            id="singleton",
+            description="coordinator_settings/-: Settings > Coordinators of an organisation (recipes, limits, home "
+            "project).",
         ),
     ),
     actions=(
@@ -207,17 +243,67 @@ CATALOG = ActionCatalog(
             "remove its files.",
         ),
         _action("DeleteSchedule", "admin", SCHEDULE, "delete_schedule"),
-        # Coordinators.
-        _action("GetCoordinator", "read", COORDINATOR, "get_coordinator"),
-        _action("TalkToCoordinator", "write", COORDINATOR, "talk_to_coordinator"),
-        _action("ConfigureCoordinator", "admin", COORDINATOR, "configure_coordinator"),
+        # Coordinators and Masters: each person's own.
+        _action(
+            "GetCoordinator",
+            "read",
+            (COORDINATOR, MASTER),
+            "list_coordinators",
+            "get_coordinator",
+            "read_coordinator_log",
+            "list_coordinator_threads",
+            "list_coordinator_proposals",
+            "list_coordinator_requests",
+            "get_master",
+            "list_master_requests",
+            "read_master_output",
+            description="Read one's own coordinator or Master: its state, its conversation, its threads, proposals and "
+            "requests.",
+        ),
+        _action(
+            "TalkToCoordinator",
+            "write",
+            (COORDINATOR, MASTER),
+            "talk_to_coordinator",
+            "mark_coordinator_read",
+            "wake_coordinator",
+            "open_coordinator_thread",
+            "close_coordinator_thread",
+            "start_master",
+            "new_master",
+            "stop_master",
+            "agent_tools",
+            "agent_operation",
+            description="Talk to one's own coordinator or Master: a message, the read mark, a wake, a thread; start, "
+            "renew or stop one's Master. Its agent session's tools over MCP (agent_tools, agent_operation) are its "
+            "person's call too: each runs as the agent's account.",
+        ),
+        _action(
+            "ConfigureCoordinator",
+            "write",
+            COORDINATOR,
+            "configure_coordinator",
+            description="Switch one's own coordinator on (the consent that its account acts for one) or off, and "
+            "set its profile.",
+        ),
         _action(
             "ApproveRequest",
             "admin",
-            COORDINATOR,
-            "approve_request",
-            "deny_request",
-            description="Answer a coordinator's request: steps, a Master's write, a secret.",
+            (COORDINATOR, MASTER, PROJECT),
+            "approve_coordinator_request",
+            "decline_coordinator_request",
+            "approve_master_request",
+            "deny_master_request",
+            description="Answer a coordinator's or a Master's request: steps, a Master's write, a secret. A person "
+            "on their own (builtin.self); on a project, for the requests its people may not do themselves.",
+        ),
+        _action(
+            "UpdateCoordinatorSettings",
+            "admin",
+            COORDINATOR_SETTINGS,
+            "get_coordinator_settings",
+            "update_coordinator_settings",
+            description="Settings > Coordinators of an organisation: recipes, limits and the home project.",
         ),
     ),
 )

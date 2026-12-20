@@ -20,9 +20,9 @@ class TestInMemoryCoordinatorSecretRights(CoordinatorSecretRightsContract):
 
 async def test_a_denied_name_is_denied_to_that_coordinator_alone():
     rights = InMemoryCoordinatorSecretRights()
-    rights.deny(project_key(3), "TOKEN")
+    rights.deny(project_key(3, "ann"), "TOKEN")
 
     token = ScopeSecret("TOKEN", "organisation", None)
     other = ScopeSecret("OTHER", "organisation", None)
-    assert await rights.usable(project_key(3), [token, other]) == [False, True]
-    assert await rights.usable(project_key(4), [token]) == [True]
+    assert await rights.usable(project_key(3, "ann"), [token, other]) == [False, True]
+    assert await rights.usable(project_key(4, "ann"), [token]) == [True]

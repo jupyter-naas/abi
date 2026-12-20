@@ -9,7 +9,11 @@ here (``engine/AGENTS.md``, "The call context"):
   account); with ``act``, the actor is ``act.sub`` and ``sub`` the user it
   acts for. ``grp`` and ``abi_scope`` become the groups and the narrowing;
 * the user it acts for is named by the token and nothing else: a delegated
-  token (``abi:delegated:agent``) carries it. The ``Abi-On-Behalf-Of`` header
+  token (``abi:delegated:agent``) carries it. When its actor is not first
+  party (a module, a work agent's account), the verified token stays on the
+  context (``delegated_token``): a call the handler makes over NATS for that
+  user sends it on (``NatsRPCClient``), never the engine's own delegation,
+  which would drop the actor's side. The ``Abi-On-Behalf-Of`` header
   of the earlier stage is gone, and a request that carries one is refused (a
   header naming a user can only narrow a call, so dropping it would widen it);
 * the trace id and the container of the call come from the request's
@@ -27,7 +31,11 @@ from dataclasses import replace
 from typing import Any
 
 from naas_abi_core import logger
-from naas_abi_core.engine.call_context import CallContext, Principal
+from naas_abi_core.engine.call_context import (
+    FIRST_PARTY_ACCOUNTS,
+    CallContext,
+    Principal,
+)
 from naas_abi_core.engine.nats_auth import (
     InvalidServiceTokenError,
     TokenClaims,
@@ -60,18 +68,21 @@ def caller_context(
     the ``Abi-On-Behalf-Of`` header.
     """
     headers = headers or {}
-    claims = verifier.verify(headers.get(AUTH_HEADER, ""), at=at)
+    token = headers.get(AUTH_HEADER, "")
+    claims = verifier.verify(token, at=at)
     if any(name.lower() == REFUSED_HEADER and value for name, value in headers.items()):
         identity = claims.name or claims.subject
         raise OnBehalfOfRefusedError(
             f"{identity!r} sent the Abi-On-Behalf-Of header, which is no longer "
             "accepted: act for a user with a delegated token"
         )
-    return token_context(claims)
+    return token_context(claims, token=token)
 
 
-def token_context(claims: TokenClaims) -> CallContext:
-    """The ``CallContext`` a verified token stands for."""
+def token_context(claims: TokenClaims, *, token: str | None = None) -> CallContext:
+    """The ``CallContext`` a verified token stands for. ``token``: the token
+    itself, kept as the context's delegation when it is one whose actor is
+    not first party, so it goes on unchanged over the next hop."""
     groups = frozenset(claims.groups)
     sub = Principal(
         id=claims.subject,
@@ -79,11 +90,14 @@ def token_context(claims: TokenClaims) -> CallContext:
         name=claims.name if claims.kind == "service_account" else None,
         groups=groups if claims.kind == "user" else frozenset(),
     )
+    delegated = None
     if claims.actor is not None:
         actor = Principal(
             id=claims.actor, kind="service_account", name=claims.actor_name
         )
         principal, on_behalf_of = actor, sub
+        if (claims.actor_name or claims.actor) not in FIRST_PARTY_ACCOUNTS:
+            delegated = token or None
     else:
         principal, on_behalf_of = sub, None
     return CallContext(
@@ -93,6 +107,7 @@ def token_context(claims: TokenClaims) -> CallContext:
         token_id=claims.token_id,
         token_issued_at=claims.issued_instant,
         scope=claims.scope,
+        delegated_token=delegated,
     )
 
 

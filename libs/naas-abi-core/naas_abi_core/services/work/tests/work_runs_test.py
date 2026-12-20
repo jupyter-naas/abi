@@ -15,6 +15,7 @@ import time
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
@@ -60,7 +61,7 @@ from naas_abi_core.services.iam.IAMService import IAMService
 from naas_abi_core.services.iam.tests.iam_harness import NEXUS, IAMHarness, statement
 from naas_abi_core.services.work.board.domain.models import AgentLink
 from naas_abi_core.services.work.host.history import InMemoryHistory
-from naas_abi_core.services.work.host.host import WorkHost
+from naas_abi_core.services.work.host.host import WorkHost, _Followed
 from naas_abi_core.services.work.iam_catalog import CATALOG
 from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs import (
     _STATES,
@@ -71,6 +72,7 @@ from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs impo
 )
 from naas_abi_core.services.work.runs.domain.models import (
     SessionFailed,
+    SessionStarted,
     SessionUnavailable,
     StopDue,
     StopKind,
@@ -124,15 +126,30 @@ class LocalBus:
     def __init__(self) -> None:
         self._subscribers: list[tuple[str, Callable[[bytes], None]]] = []
         self._lock = threading.Lock()
+        self._idle = threading.Condition(self._lock)
+        self._delivering = 0
         self.dropping = False  # a bus can lose messages
 
     def publish(self, topic: str, routing_key: str, payload: bytes) -> None:
-        if self.dropping:
-            return
         with self._lock:
+            if self.dropping:
+                return
             subscribers = [cb for t, cb in self._subscribers if t == topic]
-        for callback in subscribers:
-            callback(payload)
+            self._delivering += 1
+        try:
+            for callback in subscribers:
+                callback(payload)
+        finally:
+            with self._lock:
+                self._delivering -= 1
+                self._idle.notify_all()
+
+    def drop_from_now(self) -> None:
+        """It loses every message from now on, once the ones it delivers now are given: a report given before stays
+        given, and the host's `settled` waits for its read."""
+        with self._idle:
+            self.dropping = True
+            assert self._idle.wait_for(lambda: self._delivering == 0, 10.0)
 
     def subscribe(
         self, topic: str, routing_key: str, callback: Callable[[bytes], None]
@@ -362,7 +379,8 @@ def test_a_request_and_the_end_of_a_session_reach_the_run(world: World, project)
 
 def test_a_lost_report_is_read_again_by_the_sweep(world: World, project):
     task_id, build = _started_task(world, project)
-    world.bus.dropping = True
+    world.bus.drop_from_now()
+    world.work.host.run_settled()  # the reports given before are read, before the close
     with world.as_("mia"):
         world.agent.close(sid(build))
     world.work.host.run_settled()
@@ -374,6 +392,35 @@ def test_a_lost_report_is_read_again_by_the_sweep(world: World, project):
     with as_service_account("engine"):
         world.work.host.run(follow_up)
     assert world.run_of(task_id).status == "exited"
+
+
+def test_a_session_read_as_gone_keeps_its_read_number_only_while_the_host_follows_it(
+    world: World, project, monkeypatch
+):
+    """A read that finds no session records its read number (an older read never writes over it), and no state: the
+    number goes once the host no longer follows the session, so an ended session leaves nothing behind."""
+    task_id, build = _started_task(world, project)
+    session = sid(build)
+    host = world.work.host
+
+    async def gone(session_id: str) -> None:
+        return None
+
+    monkeypatch.setattr(world.runs, "state", gone)
+
+    async def read() -> None:
+        await host._read_run(session, task_id)
+
+    async def facts() -> None:
+        await host._agent_facts()
+
+    with as_service_account("engine"):
+        host.run(read)
+        host.run(facts)
+        assert session in host._run_written and session not in host._run_seen
+        host._following.pop(session)  # the sweep no longer follows it
+        host.run(facts)
+    assert session not in host._run_written
 
 
 def test_who_reads_a_run_s_session_and_who_prompts_it(world: World, project):
@@ -388,11 +435,10 @@ def test_who_reads_a_run_s_session_and_who_prompts_it(world: World, project):
     with as_service_account("work"):
         assert world.agent.events(session_id)
         assert world.agent.get(session_id).id == session_id
-        # It prompts nothing, answers nothing, closes nothing.
+        # It prompts nothing and answers nothing. (It may close a session under a project, for the Master of a person
+        # who left whose own account may no longer act: `work_agent_tools_test`.)
         with pytest.raises(PermissionDeniedError):
             world.agent.prompt(session_id, "text")
-        with pytest.raises(PermissionDeniedError):
-            world.agent.close(session_id)
     with world.as_("max"), pytest.raises((PermissionDeniedError, SessionNotFoundError)):
         world.agent.prompt(session_id, "text")
     # Its owner does.
@@ -595,6 +641,50 @@ def test_a_session_followed_during_a_sweep_stays_followed(world: World, project)
     follow(complete=True)
     assert "started-meanwhile" in host._following
     assert "ended-before" not in host._following
+
+
+def test_a_session_started_just_before_a_sweep_stays_followed_until_its_run_names_it(
+    world: World, project
+):
+    """A run's start follows its session as the start returns, and writes the run's session after: a sweep that reads
+    the runs in between does not find it. It stays followed (its wait still reaches its coordinator); the next sweep
+    forgets it if its run still does not name it."""
+    host = world.work.host
+
+    class Unnamed:
+        """A complete read of the runs that names no session yet: no run of the task names it either."""
+
+        class runs:
+            @staticmethod
+            async def sessions(task_id: int) -> list[Any]:
+                return []
+
+        async def follow_up(self) -> tuple[dict[str, int], bool]:
+            return {}, True
+
+    class Sessions:
+        async def start(self, spec: Any) -> SessionStarted:
+            return SessionStarted("just-started")
+
+    async def start() -> None:  # the stage engine's start of a run, through the host
+        followed = _Followed(
+            cast(Any, Sessions()),
+            host._following,
+            WS,
+            host._followed,
+            host._follows_soon,
+        )
+        await followed.start(cast(Any, SimpleNamespace(task_id=7)))
+
+    def follow() -> None:
+        host.run(lambda: host._follow_up(WS, cast(Any, Unnamed())))
+
+    with as_service_account("engine"):
+        host.run(start)
+        follow()
+        assert "just-started" in host._following
+        follow()
+        assert "just-started" not in host._following
 
 
 def test_an_automatic_stop_where_no_agent_runs_keeps_the_run_and_says_why(
@@ -837,7 +927,8 @@ def test_one_run_that_cannot_be_read_does_not_stop_the_follow_up(
 ):
     _, unreadable = _started_task(world, project)
     closed_task, closed = _started_task(world, project)
-    world.bus.dropping = True
+    world.bus.drop_from_now()
+    world.work.host.run_settled()  # the reports given before are read, before the close
     with world.as_("mia"):
         world.agent.close(sid(closed))
     world.work.host.run_settled()

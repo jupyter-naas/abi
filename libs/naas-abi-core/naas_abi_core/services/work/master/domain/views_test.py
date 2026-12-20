@@ -10,14 +10,14 @@ from naas_abi_core.services.work.master.domain.models import (
     Outcome,
     Place,
     RequestState,
-    owner_key,
+    person_key,
 )
 from naas_abi_core.services.work.master.domain.views import request_json
 
 pytestmark = pytest.mark.anyio
 
 T0 = datetime(2026, 10, 15, 9, 0, tzinfo=UTC)
-OWNER = owner_key("o1")
+OWNER = person_key("o1", "ann")
 
 
 def test_a_request_shows_exactly_what_runs_once_approved():
@@ -39,7 +39,12 @@ def test_a_request_shows_exactly_what_runs_once_approved():
     }
     assert (shown["api"], shown["kind"], shown["state"]) == (None, "git", "pending")
     assert shown["expires_at"] == "2026-10-15T09:30:00+00:00"
-    assert shown["master"] == {"kind": "owner", "id": "o1", "label": None}
+    assert shown["master"] == {
+        "kind": "person",
+        "id": "o1",
+        "person": "ann",
+        "label": None,
+    }
 
 
 def test_without_output_the_log_says_whether_there_is_one():
