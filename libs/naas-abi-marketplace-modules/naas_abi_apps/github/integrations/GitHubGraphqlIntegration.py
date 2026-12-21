@@ -3,19 +3,125 @@
 Port of ``naas_abi_marketplace.applications.github.integrations``: same
 methods and tool names. GraphQL errors come back as ``{"error": ...}`` as
 before; HTTP errors raise ``IntegrationConnectionError``.
+
+The paged reads of the daily collection (``iter_repository_pull_requests``,
+``iter_project_items``) go through ``query_data``, which raises instead: a
+GraphQL error is an ``IntegrationConnectionError``, a rate limit (HTTP, or
+a ``RATE_LIMITED`` error) a ``GitHubRateLimitError``.
 """
 
 import logging
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import httpx
 from naas_abi_apps.common.agents import schema_tool as _tool
 from naas_abi_apps.common.http import HttpConfiguration, request
-from naas_abi_sdk.integration import Integration
+from naas_abi_apps.github.integrations.GitHubIntegration import (
+    GitHubRateLimitError,
+    rate_limit_error,
+    request_error,
+)
+from naas_abi_sdk.integration import Integration, IntegrationConnectionError
 from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
+
+# The pull requests of a repository, the most recently updated first.
+PULL_REQUESTS_QUERY = """
+query($owner: String!, $name: String!, $first: Int!, $after: String) {
+    repository(owner: $owner, name: $name) {
+        pullRequests(
+            first: $first
+            after: $after
+            orderBy: {field: UPDATED_AT, direction: DESC}
+        ) {
+            pageInfo { hasNextPage endCursor }
+            nodes {
+                id
+                number
+                title
+                body
+                state
+                isDraft
+                mergedAt
+                headRefName
+                baseRefName
+                author { login }
+                createdAt
+                updatedAt
+                closedAt
+                url
+                labels(first: 50) { nodes { name } }
+                assignees(first: 20) { nodes { login } }
+                closingIssuesReferences(first: 50) {
+                    nodes { number repository { nameWithOwner } }
+                }
+            }
+        }
+    }
+}
+"""
+
+_FIELD_NAME = "field { ... on ProjectV2FieldCommon { name } }"
+
+# The items of an organization's project board, with their field values.
+PROJECT_ITEMS_QUERY = f"""
+query($org: String!, $number: Int!, $first: Int!, $after: String) {{
+    organization(login: $org) {{
+        projectV2(number: $number) {{
+            title
+            items(first: $first, after: $after) {{
+                pageInfo {{ hasNextPage endCursor }}
+                nodes {{
+                    id
+                    type
+                    createdAt
+                    updatedAt
+                    content {{
+                        __typename
+                        ... on Issue {{
+                            number title repository {{ nameWithOwner }}
+                        }}
+                        ... on PullRequest {{
+                            number title repository {{ nameWithOwner }}
+                        }}
+                        ... on DraftIssue {{ title }}
+                    }}
+                    fieldValues(first: 50) {{
+                        nodes {{
+                            __typename
+                            ... on ProjectV2ItemFieldSingleSelectValue {{
+                                name {_FIELD_NAME}
+                            }}
+                            ... on ProjectV2ItemFieldIterationValue {{
+                                title startDate {_FIELD_NAME}
+                            }}
+                            ... on ProjectV2ItemFieldTextValue {{
+                                text {_FIELD_NAME}
+                            }}
+                            ... on ProjectV2ItemFieldDateValue {{
+                                date {_FIELD_NAME}
+                            }}
+                            ... on ProjectV2ItemFieldNumberValue {{
+                                number {_FIELD_NAME}
+                            }}
+                        }}
+                    }}
+                }}
+            }}
+        }}
+    }}
+}}
+"""
+
+
+def _parse_time(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    return datetime.fromisoformat(value)
 
 
 @dataclass
@@ -77,6 +183,126 @@ class GitHubGraphqlIntegration(Integration):
             logger.error("GraphQL query failed: %s", result["errors"])
             return {"error": result["errors"]}
         return result
+
+    async def query_data(
+        self, query: str, variables: dict | None = None
+    ) -> dict[str, Any]:
+        """The ``data`` of a GraphQL query; any failure raises.
+
+        Raises:
+            GitHubRateLimitError: GitHub refused it for its rate limit
+            IntegrationConnectionError: another HTTP or GraphQL error
+        """
+        response = await request(
+            self.__configuration,
+            "POST",
+            self.__configuration.api_url,
+            service="Github GraphQL",
+            headers=self.headers,
+            json={"query": query, "variables": variables},
+            raise_for_status=False,
+        )
+        limited = rate_limit_error(response, "GitHub GraphQL")
+        if limited is not None:
+            raise limited
+        try:
+            response.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            raise request_error("Github GraphQL", exc) from None
+        result = response.json()
+        errors = result.get("errors") or []
+        if any(error.get("type") == "RATE_LIMITED" for error in errors):
+            raise GitHubRateLimitError(
+                "GitHub GraphQL API rate limit reached: try again later"
+            )
+        if errors:
+            messages = "; ".join(str(error.get("message", error)) for error in errors)
+            raise IntegrationConnectionError(f"GitHub GraphQL query failed: {messages}")
+        return result.get("data") or {}
+
+    async def iter_repository_pull_requests(
+        self,
+        owner: str,
+        name: str,
+        since: datetime | None = None,
+        per_page: int = 100,
+    ) -> AsyncIterator[list[dict[str, Any]]]:
+        """The pull requests of a repository, one page at a time, the most
+        recently updated first; with ``since``, it stops at the first one
+        updated before it (that one is left out).
+
+        Args:
+            owner (str): The repository owner
+            name (str): The repository name
+            since (datetime, optional): Only pull requests updated at or after it
+            per_page (int, optional): Pull requests per page, at most 100
+
+        Yields:
+            list[dict]: The pull request nodes of one page
+        """
+        after: str | None = None
+        while True:
+            data = await self.query_data(
+                PULL_REQUESTS_QUERY,
+                {"owner": owner, "name": name, "first": per_page, "after": after},
+            )
+            repository = data.get("repository")
+            if repository is None:
+                raise IntegrationConnectionError(
+                    f"GitHub repository {owner}/{name} not found or not readable"
+                )
+            connection = repository["pullRequests"]
+            nodes = [node for node in connection["nodes"] if node]
+            kept = nodes
+            if since is not None:
+                kept = []
+                for node in nodes:
+                    updated = _parse_time(node.get("updatedAt"))
+                    if updated is not None and updated < since:
+                        break
+                    kept.append(node)
+            if kept:
+                yield kept
+            if len(kept) < len(nodes) or not connection["pageInfo"]["hasNextPage"]:
+                return
+            after = connection["pageInfo"]["endCursor"]
+
+    async def iter_project_items(
+        self, organization: str, number: int, per_page: int = 100
+    ) -> AsyncIterator[list[dict[str, Any]]]:
+        """Every item of an organization's project board (ProjectV2), one page
+        at a time, with its content and field values.
+
+        Args:
+            organization (str): The organization login name
+            number (int): The project number
+
+        Yields:
+            list[dict]: The item nodes of one page
+        """
+        after: str | None = None
+        while True:
+            data = await self.query_data(
+                PROJECT_ITEMS_QUERY,
+                {
+                    "org": organization,
+                    "number": int(number),
+                    "first": per_page,
+                    "after": after,
+                },
+            )
+            project = (data.get("organization") or {}).get("projectV2")
+            if project is None:
+                raise IntegrationConnectionError(
+                    f"GitHub project {organization}#{number} not found or not readable"
+                )
+            connection = project["items"]
+            nodes = [node for node in connection["nodes"] if node]
+            if nodes:
+                yield nodes
+            if not connection["pageInfo"]["hasNextPage"]:
+                return
+            after = connection["pageInfo"]["endCursor"]
 
     async def get_project_node_id(
         self, organization: str, number: int

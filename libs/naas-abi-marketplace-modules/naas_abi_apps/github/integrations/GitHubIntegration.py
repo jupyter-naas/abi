@@ -9,15 +9,22 @@ Every endpoint is checked one path segment at a time before it is sent
 (``checked_endpoint``), and a configuration may keep requests to
 ``repositories``. Deleting a repository and writing or deleting an Actions
 secret are methods only: no tool of ``as_tools`` does either.
+
+``iter_repository_issues`` pages through a repository's issues for the daily
+collection (``naas_abi_apps.github.collection``); a rate limit raises
+``GitHubRateLimitError`` (``rate_limit_error``).
 """
 
 import inspect
 import re
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import httpx
 from naas_abi_apps.common.agents import schema_tool as _tool
-from naas_abi_apps.common.http import HttpConfiguration, request
+from naas_abi_apps.common.http import HttpConfiguration, error_message, request
 from naas_abi_sdk.integration import Integration, IntegrationConnectionError
 from pydantic import BaseModel, Field
 
@@ -88,6 +95,76 @@ def checked_endpoint(endpoint: str, repositories: list[str] | None = None) -> st
     return endpoint
 
 
+class GitHubRateLimitError(IntegrationConnectionError):
+    """GitHub refused a request for its rate limit; ``reset_at`` is when it
+    says to try again (None when it did not say)."""
+
+    def __init__(self, message: str, reset_at: datetime | None = None):
+        super().__init__(message)
+        self.reset_at = reset_at
+
+
+class GitHubRequestError(IntegrationConnectionError):
+    """GitHub answered an error status; ``status_code`` is that status."""
+
+    def __init__(self, message: str, status_code: int):
+        super().__init__(message)
+        self.status_code = status_code
+
+
+def request_error(service: str, exc: httpx.HTTPStatusError) -> GitHubRequestError:
+    """The ``GitHubRequestError`` of an HTTP error status."""
+    return GitHubRequestError(error_message(service, exc), exc.response.status_code)
+
+
+def rate_limit_error(
+    response: httpx.Response, service: str = "GitHub"
+) -> GitHubRateLimitError | None:
+    """The rate-limit error ``response`` stands for, or None: a 429, or a 403
+    with ``retry-after`` or no request left (``x-ratelimit-remaining: 0``).
+    The message says when to try again (``retry-after`` seconds, else the
+    ``x-ratelimit-reset`` epoch)."""
+    headers = response.headers
+    limited = response.status_code == 429 or (
+        response.status_code == 403
+        and ("retry-after" in headers or headers.get("x-ratelimit-remaining") == "0")
+    )
+    if not limited:
+        return None
+    reset_at: datetime | None = None
+    try:
+        if "retry-after" in headers:
+            reset_at = datetime.now(UTC) + timedelta(
+                seconds=int(headers["retry-after"])
+            )
+        elif "x-ratelimit-reset" in headers:
+            reset_at = datetime.fromtimestamp(int(headers["x-ratelimit-reset"]), UTC)
+    except ValueError:
+        reset_at = None
+    when = (
+        f"try again after {reset_at.strftime('%Y-%m-%dT%H:%M:%SZ')}"
+        if reset_at
+        else "try again later"
+    )
+    return GitHubRateLimitError(
+        f"{service} API rate limit reached ({response.status_code}): {when}",
+        reset_at,
+    )
+
+
+def next_page(response: httpx.Response) -> int | None:
+    """The page number of the ``Link: <...>; rel="next"`` header, or None.
+
+    Only the number is taken: GitHub's next link may name the repository by id
+    (``/repositories/<id>/issues``), which ``checked_endpoint`` would refuse,
+    so the next request is the same endpoint with ``page`` set."""
+    url = response.links.get("next", {}).get("url")
+    if not url:
+        return None
+    page = httpx.URL(url).params.get("page")
+    return int(page) if page and page.isdigit() else None
+
+
 class GitHubIntegration(Integration):
     """Github API integration client.
 
@@ -127,6 +204,66 @@ class GitHubIntegration(Integration):
             params=params,
         )
         return response.json() if response.content else []
+
+    async def _get_page(self, endpoint: str, params: dict) -> httpx.Response:
+        """One GET of a listing: a rate limit raises ``GitHubRateLimitError``,
+        another error status ``IntegrationConnectionError``."""
+        endpoint = checked_endpoint(endpoint, self.__configuration.repositories)
+        response = await request(
+            self.__configuration,
+            "GET",
+            f"{self.__configuration.base_url}{endpoint}",
+            service="Github",
+            headers=self.headers,
+            params=params,
+            raise_for_status=False,
+        )
+        limited = rate_limit_error(response)
+        if limited is not None:
+            raise limited
+        try:
+            response.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            raise request_error("Github", exc) from None
+        return response
+
+    async def iter_repository_issues(
+        self,
+        repo_name: str,
+        since: datetime | None = None,
+        per_page: int = 100,
+    ) -> AsyncIterator[list[dict]]:
+        """Every issue of a repository (pull requests included, with their
+        ``pull_request`` key), one page at a time, the least recently updated
+        first (``state=all&sort=updated&direction=asc``).
+
+        Args:
+            repo_name (str): Repository in 'owner/repo' format
+            since (datetime, optional): Only issues updated at or after it;
+                None: the whole history
+            per_page (int, optional): Issues per page, at most 100
+
+        Yields:
+            list[dict]: The issues of one page, as the REST API returns them
+        """
+        params: dict[str, Any] = {
+            "state": "all",
+            "sort": "updated",
+            "direction": "asc",
+            "per_page": per_page,
+        }
+        if since is not None:
+            params["since"] = since.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        page: int | None = 1
+        while page is not None:
+            response = await self._get_page(
+                f"/repos/{repo_name}/issues", {**params, "page": page}
+            )
+            items = response.json() if response.content else []
+            if items:
+                yield items
+            following = next_page(response)
+            page = following if following and following > page else None
 
     async def get_user_details(self, username: str) -> list | dict:
         """Get detailed information about a specific GitHub user.
