@@ -37,7 +37,7 @@ describe('SystemOverview', () => {
     const text = mounted.host.textContent ?? '';
 
     expect(text).toContain('13 / 15');
-    expect(text).toContain('12.3k');
+    expect(text).toContain('12.3K');
     expect(text).toContain('2 ready of 3');
     expect(text).toContain('2.14.7');
   });

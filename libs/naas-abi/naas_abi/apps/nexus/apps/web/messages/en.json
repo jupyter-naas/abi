@@ -1064,7 +1064,225 @@
     },
     "platform": {
       "system": {
-        "data": {}
+        "data": {},
+        "views": {
+          "overview": {
+            "title": "Overview",
+            "description": "Health of the kernel services, modules and the NATS network"
+          },
+          "services": {
+            "title": "Services",
+            "description": "Kernel services and their adapters"
+          },
+          "modules": {
+            "title": "Modules",
+            "description": "Engine and remote modules, their leases and readiness"
+          },
+          "agents": {
+            "title": "Agents",
+            "description": "Agents of the engine and of remote modules"
+          },
+          "orchestrations": {
+            "title": "Orchestrations",
+            "description": "Jobs and workflows of the modules: their schedules, runs and failures"
+          },
+          "nats": {
+            "title": "NATS",
+            "description": "The broker, its connections and JetStream"
+          },
+          "traces": {
+            "title": "Traces",
+            "description": "Search traces and read their spans, or follow calls live"
+          },
+          "events": {
+            "title": "Activity",
+            "description": "What happened on the platform: the event log, its figures and its types"
+          },
+          "requests": {
+            "title": "Requests",
+            "description": "Who called the API: every request, its status and duration, by actor"
+          }
+        },
+        "tracesModes": {
+          "search": "Search",
+          "live": "Live"
+        },
+        "failed": {
+          "access": "Access",
+          "thisView": "This view"
+        },
+        "ui": {
+          "sourceUnavailable": "<strong>{label} unavailable.</strong> {reason}",
+          "refresh": "Refresh",
+          "manual": "manual"
+        },
+        "format": {
+          "expired": "expired",
+          "expiresInMinutes": "in {minutes}m {seconds}s",
+          "expiresInSeconds": "in {seconds}s"
+        },
+        "sources": {
+          "engine": "Engine",
+          "nats": "NATS services",
+          "discovery": "Discovery",
+          "nats_monitor": "NATS monitoring"
+        },
+        "overview": {
+          "atAGlance": "At a glance",
+          "kernelServing": "Kernel services serving",
+          "natsInstances": "{count} NATS instances",
+          "requestsServed": "Requests served",
+          "sinceStarted": "since each instance started",
+          "engineModules": "Engine modules",
+          "remoteModules": "Remote modules",
+          "readyOf": "{ready} ready of {total}",
+          "natsHint": "{connections} connections · up {uptime}",
+          "monitoringUnavailable": "monitoring unavailable",
+          "tracing": "Tracing",
+          "on": "On",
+          "off": "Off",
+          "openJaeger": "Open Jaeger",
+          "telemetryOff": "telemetry.enabled is off",
+          "streams": "{count, plural, one {# stream} other {# streams}}",
+          "jetstreamHint": "{consumers} consumers · {messages} messages",
+          "sources": "Sources",
+          "sourcesDescription": "Where this dashboard reads from.",
+          "reachable": "Reachable"
+        },
+        "services": {
+          "status": {
+            "serving": "Serving",
+            "silent": "No responders",
+            "not_exposed": "Not on NATS"
+          },
+          "service": "Service",
+          "adapters": "Adapters",
+          "natsService": "NATS service",
+          "instances": "Instances",
+          "requests": "Requests",
+          "errors": "Errors",
+          "avgLatency": "Avg latency",
+          "started": "v{version} · started {started}",
+          "endpoint": "Endpoint",
+          "subject": "Subject",
+          "avg": "Avg",
+          "lastError": "Last error",
+          "footnote": "Counters are per instance since it started. Domain errors travel in the reply body and are not counted here."
+        },
+        "modules": {
+          "engineTitle": "Engine modules",
+          "engineDescription": "Loaded in the engine process this API runs in.",
+          "noEngine": "No modules loaded.",
+          "module": "Module",
+          "name": "Name",
+          "agents": "Agents",
+          "orchestrations": "Orchestrations",
+          "ontologies": "Ontologies",
+          "jobs": "Jobs",
+          "remoteTitle": "Remote modules",
+          "remoteDescription": "Registered in NATS discovery, one row per module.",
+          "noRemote": "No module instance is registered.",
+          "instances": "Instances",
+          "version": "Version",
+          "nextLeaseExpiry": "Next lease expiry",
+          "instance": "Instance",
+          "contract": "Contract",
+          "leaseExpiry": "Lease expiry",
+          "evictLabel": "Evict {instance}",
+          "evictTitle": "Remove this registration (crashed or stuck instances)",
+          "evict": "Evict",
+          "evictNoun": "instance",
+          "evictWarning": "Its registration is removed from discovery. A live process registers again under the same instance id on its next heartbeat, so evicting is for crashed or stuck registrations; runs it owns are not stopped."
+        },
+        "nats": {
+          "version": "Version",
+          "uptime": "Uptime",
+          "connections": "Connections",
+          "sinceStart": "{count} since start",
+          "subscriptions": "Subscriptions",
+          "messagesInOut": "Messages in / out",
+          "bytesInOut": "Bytes in / out",
+          "memoryCpu": "Memory / CPU",
+          "slowConsumers": "Slow consumers",
+          "maxPayload": "Max payload",
+          "jetstreamOn": "JetStream on",
+          "jetstreamOff": "JetStream off",
+          "name": "Name",
+          "address": "Address",
+          "client": "Client",
+          "subs": "Subs",
+          "msgsInOut": "Msgs in / out",
+          "pending": "Pending",
+          "unnamed": "(unnamed)",
+          "streams": "Streams",
+          "consumers": "Consumers",
+          "messages": "Messages",
+          "storage": "Storage",
+          "inMemory": "{size} in memory",
+          "apiRequests": "API requests",
+          "errors": "{count} errors",
+          "stream": "Stream",
+          "kind": "Kind",
+          "subjects": "Subjects",
+          "bytes": "Bytes",
+          "seq": "Seq",
+          "consumer": "Consumer",
+          "filter": "Filter",
+          "ackPending": "Ack pending",
+          "redelivered": "Redelivered",
+          "waiting": "Waiting",
+          "serverTitle": "Server",
+          "serverDescription": "From the broker’s monitoring endpoint (/varz).",
+          "connectionsDescription": "Every client connected to the broker (/connz).",
+          "jetstreamTitle": "JetStream",
+          "jetstreamDescription": "Streams and their consumers (/jsz): discovery KV, jobs, bus."
+        },
+        "traffic": {
+          "toolbar": "Live traffic",
+          "kind": "Kind",
+          "allKinds": "All kinds",
+          "filterPlaceholder": "Filter by subject, service, caller, error, trace…",
+          "errorsOnly": "Errors only",
+          "byService": "By service",
+          "callsInView": "{count, plural, one {# call in view} other {# calls in view}}",
+          "nothingYet": "Nothing yet",
+          "nothingYetDescription": "Start live traffic to see calls per service.",
+          "serviceMethod": "Service.method",
+          "calls": "Calls",
+          "errors": "Errors",
+          "avgLatency": "Avg latency",
+          "bytes": "Bytes",
+          "recentCalls": "Recent calls",
+          "recentCallsDescription": "Newest first. A call with a trace opens it.",
+          "noCalls": "No calls match",
+          "noCallsDescription": "Clear the filters, or wait for calls.",
+          "time": "Time",
+          "caller": "Caller",
+          "request": "Request",
+          "reply": "Reply",
+          "latency": "Latency",
+          "status": "Status",
+          "trace": "Trace",
+          "stop": "Stop",
+          "start": "Start live traffic",
+          "resume": "Resume",
+          "pause": "Pause",
+          "clear": "Clear",
+          "paused": "{label} (paused)",
+          "connecting": "Connecting…",
+          "stopped": "Stopped",
+          "ended": "Ended: {reason}",
+          "streamEnded": "stream ended",
+          "dropped": "{count} dropped (viewer too slow)",
+          "footnote": "Metadata only: payloads and tokens are never read. From traces, each call is its span (the caller is the process that made it; a file transfer is one row with its total size). From the NATS bus (fallback), the API receives every reply while this runs; stop it when you are done.",
+          "adminRequired": "Platform admin role required",
+          "live": "Live",
+          "liveFrom": "Live from {source, select, traces {traces} nats {the NATS bus} other {{source}}}",
+          "liveFromSkipped": "Live from {source, select, traces {traces} nats {the NATS bus} other {{source}}} (tracing unavailable: {why})"
+        },
+        "tracesPage": {
+          "modesLabel": "Traces modes"
+        }
       },
       "title": "Platform settings",
       "forbidden": {

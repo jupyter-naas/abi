@@ -4,7 +4,6 @@
  * One place for the texts, so the same page reads the same at every level. Short fragments,
  * no final period, as the dock's tips.
  */
-import { SYSTEM_VIEWS } from '@/app/settings/system/system-tabs';
 
 /** A workspace's pages, by link (`/settings/<page>`). */
 export const WORKSPACE_PAGE_DESCRIPTIONS: Record<string, string> = {
@@ -109,7 +108,15 @@ export const PLATFORM_PAGE_DESCRIPTIONS: Record<string, string> = {
   'system-diagrams': 'The ABI code as a diagram',
   drives: 'Where the platform stores files',
   tables: 'The raw tables of the Nexus database',
-  ...Object.fromEntries(SYSTEM_VIEWS.map((view) => [`system-${view.id}`, view.description])),
+  'system-overview': 'Health of the kernel services, modules and the NATS network',
+  'system-services': 'Kernel services and their adapters',
+  'system-modules': 'Engine and remote modules, their leases and readiness',
+  'system-agents': 'Agents of the engine and of remote modules',
+  'system-orchestrations': 'Jobs and workflows of the modules: their schedules, runs and failures',
+  'system-nats': 'The broker, its connections and JetStream',
+  'system-traces': 'Search traces and read their spans, or follow calls live',
+  'system-events': 'What happened on the platform: the event log, its figures and its types',
+  'system-requests': 'Who called the API: every request, its status and duration, by actor',
   ...Object.fromEntries(Object.entries(SERVICE_DESCRIPTIONS).map(([service, text]) => [`service-${service}`, text])),
 };
 

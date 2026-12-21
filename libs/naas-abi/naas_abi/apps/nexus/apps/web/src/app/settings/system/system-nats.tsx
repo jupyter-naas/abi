@@ -1,6 +1,7 @@
 'use client';
 
 import { Fragment, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { Card } from '@/components/ui/card';
 import { KpiCard } from '@/components/ui/kpi-card';
 import { Loading } from '@/components/ui/spinner';
@@ -16,44 +17,47 @@ function Unavailable({ state }: { state: Exclude<Resource<unknown>, null | { ok:
 }
 
 function ServerSummary({ server }: { server: NatsServer }) {
+  const t = useTranslations('settings.platform.system.nats');
   return (
     <div className="system-kpis">
-      <KpiCard label="Version" value={server.version} hint={server.server_name || server.server_id} />
-      <KpiCard label="Uptime" value={server.uptime} />
-      <KpiCard label="Connections" value={formatCount(server.connections)} hint={`${formatCount(server.total_connections)} since start`} />
-      <KpiCard label="Subscriptions" value={formatCount(server.subscriptions)} />
-      <KpiCard label="Messages in / out" value={`${formatCount(server.in_msgs)} / ${formatCount(server.out_msgs)}`} />
-      <KpiCard label="Bytes in / out" value={`${formatBytes(server.in_bytes)} / ${formatBytes(server.out_bytes)}`} />
-      <KpiCard label="Memory / CPU" value={`${formatBytes(server.mem_bytes)} / ${server.cpu_percent}%`} />
-      <KpiCard label="Slow consumers" value={formatCount(server.slow_consumers)} />
-      <KpiCard label="Max payload" value={formatBytes(server.max_payload)} hint={server.jetstream ? 'JetStream on' : 'JetStream off'} />
+      <KpiCard label={t('version')} value={server.version} hint={server.server_name || server.server_id} />
+      <KpiCard label={t('uptime')} value={server.uptime} />
+      <KpiCard label={t('connections')} value={formatCount(server.connections)} hint={t('sinceStart', { count: formatCount(server.total_connections) })} />
+      <KpiCard label={t('subscriptions')} value={formatCount(server.subscriptions)} />
+      <KpiCard label={t('messagesInOut')} value={`${formatCount(server.in_msgs)} / ${formatCount(server.out_msgs)}`} />
+      <KpiCard label={t('bytesInOut')} value={`${formatBytes(server.in_bytes)} / ${formatBytes(server.out_bytes)}`} />
+      <KpiCard label={t('memoryCpu')} value={`${formatBytes(server.mem_bytes)} / ${server.cpu_percent}%`} />
+      <KpiCard label={t('slowConsumers')} value={formatCount(server.slow_consumers)} />
+      <KpiCard label={t('maxPayload')} value={formatBytes(server.max_payload)} hint={server.jetstream ? t('jetstreamOn') : t('jetstreamOff')} />
     </div>
   );
 }
 
 function Connections({ connections }: { connections: NatsConnection[] }) {
+  const t = useTranslations('settings.platform.system.nats');
+  const tc = useTranslations('common');
   return (
     <div className="system-table-wrap">
       <table className="system-table">
         <thead>
           <tr>
             <th className="system-num">CID</th>
-            <th>Name</th>
-            <th>Address</th>
-            <th>Client</th>
-            <th>Uptime</th>
+            <th>{tc('name')}</th>
+            <th>{t('address')}</th>
+            <th>{t('client')}</th>
+            <th>{t('uptime')}</th>
             <th>RTT</th>
-            <th className="system-num">Subs</th>
-            <th className="system-num">Msgs in / out</th>
-            <th className="system-num">Bytes in / out</th>
-            <th className="system-num">Pending</th>
+            <th className="system-num">{t('subs')}</th>
+            <th className="system-num">{t('msgsInOut')}</th>
+            <th className="system-num">{t('bytesInOut')}</th>
+            <th className="system-num">{t('pending')}</th>
           </tr>
         </thead>
         <tbody>
           {connections.map((c) => (
             <tr key={c.cid} className="system-table-row" data-connection={c.cid}>
               <td className="system-num">{c.cid}</td>
-              <td className={c.name ? 'system-mono' : 'system-empty-cell'}>{c.name || '(unnamed)'}</td>
+              <td className={c.name ? 'system-mono' : 'system-empty-cell'}>{c.name || t('unnamed')}</td>
               <td className="system-mono">{c.ip}:{c.port}</td>
               <td>{c.lang} {c.version}</td>
               <td>{c.uptime}</td>
@@ -71,27 +75,28 @@ function Connections({ connections }: { connections: NatsConnection[] }) {
 }
 
 function JetStream({ summary }: { summary: JetStreamSummary }) {
+  const t = useTranslations('settings.platform.system.nats');
   const [open, setOpen] = useState<Set<string>>(new Set());
   return (
     <>
       <div className="system-kpis">
-        <KpiCard label="Streams" value={summary.streams.length} />
-        <KpiCard label="Consumers" value={summary.consumers} />
-        <KpiCard label="Messages" value={formatCount(summary.messages)} />
-        <KpiCard label="Storage" value={formatBytes(summary.storage_bytes)} hint={`${formatBytes(summary.memory_bytes)} in memory`} />
-        <KpiCard label="API requests" value={formatCount(summary.api_requests)} hint={`${formatCount(summary.api_errors)} errors`} />
+        <KpiCard label={t('streams')} value={summary.streams.length} />
+        <KpiCard label={t('consumers')} value={summary.consumers} />
+        <KpiCard label={t('messages')} value={formatCount(summary.messages)} />
+        <KpiCard label={t('storage')} value={formatBytes(summary.storage_bytes)} hint={t('inMemory', { size: formatBytes(summary.memory_bytes) })} />
+        <KpiCard label={t('apiRequests')} value={formatCount(summary.api_requests)} hint={t('errors', { count: formatCount(summary.api_errors) })} />
       </div>
       <div className="system-table-wrap">
         <table className="system-table">
           <thead>
             <tr>
-              <th>Stream</th>
-              <th>Kind</th>
-              <th>Subjects</th>
-              <th className="system-num">Messages</th>
-              <th className="system-num">Bytes</th>
-              <th className="system-num">Seq</th>
-              <th className="system-num">Consumers</th>
+              <th>{t('stream')}</th>
+              <th>{t('kind')}</th>
+              <th>{t('subjects')}</th>
+              <th className="system-num">{t('messages')}</th>
+              <th className="system-num">{t('bytes')}</th>
+              <th className="system-num">{t('seq')}</th>
+              <th className="system-num">{t('consumers')}</th>
             </tr>
           </thead>
           <tbody>
@@ -122,12 +127,12 @@ function JetStream({ summary }: { summary: JetStreamSummary }) {
                         <table className="system-table system-table-nested">
                           <thead>
                             <tr>
-                              <th>Consumer</th>
-                              <th>Filter</th>
-                              <th className="system-num">Pending</th>
-                              <th className="system-num">Ack pending</th>
-                              <th className="system-num">Redelivered</th>
-                              <th className="system-num">Waiting</th>
+                              <th>{t('consumer')}</th>
+                              <th>{t('filter')}</th>
+                              <th className="system-num">{t('pending')}</th>
+                              <th className="system-num">{t('ackPending')}</th>
+                              <th className="system-num">{t('redelivered')}</th>
+                              <th className="system-num">{t('waiting')}</th>
                             </tr>
                           </thead>
                           <tbody>
@@ -166,12 +171,13 @@ export function SystemNats({
   connections: Resource<NatsConnection[]>;
   jetstream: Resource<JetStreamSummary>;
 }) {
+  const t = useTranslations('settings.platform.system.nats');
   return (
     <div className="system-tab-body">
-      <Card title="Server" description="From the broker's monitoring endpoint (/varz)." bodyClassName="space-y-3">
+      <Card title={t('serverTitle')} description={t('serverDescription')} bodyClassName="space-y-3">
         {server === null ? <Loading /> : server.ok ? <ServerSummary server={server.data} /> : <Unavailable state={server} />}
       </Card>
-      <Card title="Connections" description="Every client connected to the broker (/connz)." bodyClassName="space-y-3">
+      <Card title={t('connections')} description={t('connectionsDescription')} bodyClassName="space-y-3">
         {connections === null ? (
           <Loading />
         ) : connections.ok ? (
@@ -180,7 +186,7 @@ export function SystemNats({
           <Unavailable state={connections} />
         )}
       </Card>
-      <Card title="JetStream" description="Streams and their consumers (/jsz): discovery KV, jobs, bus." bodyClassName="space-y-3">
+      <Card title={t('jetstreamTitle')} description={t('jetstreamDescription')} bodyClassName="space-y-3">
         {jetstream === null ? <Loading /> : jetstream.ok ? <JetStream summary={jetstream.data} /> : <Unavailable state={jetstream} />}
       </Card>
     </div>

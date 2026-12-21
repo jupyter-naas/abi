@@ -1,20 +1,18 @@
 'use client';
 
 import { Fragment, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { formatCount, formatMs } from './system-format';
 import { averageLatency, serviceTone } from './system-model';
 import type { KernelServiceStatus, KernelServicesView } from './system-types';
 import { Chips, RowToggle, SourceNotes, Status, toggled } from './system-ui';
 
-const STATUS_LABELS: Record<KernelServiceStatus, string> = {
-  serving: 'Serving',
-  silent: 'No responders',
-  not_exposed: 'Not on NATS',
-};
-
 /** Kernel services: configured adapters plus live NATS micro-service stats. */
 export function SystemServices({ view }: { view: KernelServicesView }) {
+  const t = useTranslations('settings.platform.system.services');
+  const tc = useTranslations('common');
   const [open, setOpen] = useState<Set<string>>(new Set());
+  const statusLabel = (status: KernelServiceStatus) => t(`status.${status}`);
 
   return (
     <div className="system-tab-body">
@@ -23,14 +21,14 @@ export function SystemServices({ view }: { view: KernelServicesView }) {
         <table className="system-table">
           <thead>
             <tr>
-              <th>Service</th>
-              <th>Adapters</th>
-              <th>NATS service</th>
-              <th>Status</th>
-              <th className="system-num">Instances</th>
-              <th className="system-num">Requests</th>
-              <th className="system-num">Errors</th>
-              <th className="system-num">Avg latency</th>
+              <th>{t('service')}</th>
+              <th>{t('adapters')}</th>
+              <th>{t('natsService')}</th>
+              <th>{tc('status')}</th>
+              <th className="system-num">{t('instances')}</th>
+              <th className="system-num">{t('requests')}</th>
+              <th className="system-num">{t('errors')}</th>
+              <th className="system-num">{t('avgLatency')}</th>
             </tr>
           </thead>
           <tbody>
@@ -52,7 +50,7 @@ export function SystemServices({ view }: { view: KernelServicesView }) {
                     </td>
                     <td><Chips values={service.adapters} /></td>
                     <td className="system-mono">{service.nats_service ?? '–'}</td>
-                    <td><Status tone={serviceTone(service.status)} label={STATUS_LABELS[service.status]} /></td>
+                    <td><Status tone={serviceTone(service.status)} label={statusLabel(service.status)} /></td>
                     <td className="system-num">{service.instances.length}</td>
                     <td className="system-num">{formatCount(requests)}</td>
                     <td className="system-num">{formatCount(errors)}</td>
@@ -66,18 +64,18 @@ export function SystemServices({ view }: { view: KernelServicesView }) {
                             <p className="system-detail-title">
                               <span className="system-mono">{instance.instance_id}</span>
                               <span className="system-detail-meta">
-                                v{instance.version} · started {instance.started}
+                                {t('started', { version: instance.version, started: instance.started })}
                               </span>
                             </p>
                             <table className="system-table system-table-nested">
                               <thead>
                                 <tr>
-                                  <th>Endpoint</th>
-                                  <th>Subject</th>
-                                  <th className="system-num">Requests</th>
-                                  <th className="system-num">Errors</th>
-                                  <th className="system-num">Avg</th>
-                                  <th>Last error</th>
+                                  <th>{t('endpoint')}</th>
+                                  <th>{t('subject')}</th>
+                                  <th className="system-num">{t('requests')}</th>
+                                  <th className="system-num">{t('errors')}</th>
+                                  <th className="system-num">{t('avg')}</th>
+                                  <th>{t('lastError')}</th>
                                 </tr>
                               </thead>
                               <tbody>
@@ -105,8 +103,7 @@ export function SystemServices({ view }: { view: KernelServicesView }) {
         </table>
       </div>
       <p className="system-footnote">
-        Counters are per instance since it started. Domain errors travel in the reply body and are
-        not counted here.
+        {t('footnote')}
       </p>
     </div>
   );

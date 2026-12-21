@@ -1,4 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { testTranslator } from '@/i18n/testing';
+import type { Message } from '@/i18n/message';
+
+const t = testTranslator('en');
+const en = (m: Message | string) => (typeof m === 'string' ? m : t(m.key, m.values as never));
 import {
   appendTraffic,
   liveSourceLabel,
@@ -94,11 +99,11 @@ describe('tracesLinkable', () => {
 
 describe('liveSourceLabel', () => {
   it('names the source and why the preferred one was skipped', () => {
-    expect(liveSourceLabel('traces', {})).toBe('Live from traces');
-    expect(liveSourceLabel('nats', {})).toBe('Live from the NATS bus');
-    expect(liveSourceLabel('nats', { tracing: 'connection refused' })).toBe(
+    expect(en(liveSourceLabel('traces', {}))).toBe('Live from traces');
+    expect(en(liveSourceLabel('nats', {}))).toBe('Live from the NATS bus');
+    expect(en(liveSourceLabel('nats', { tracing: 'connection refused' }))).toBe(
       'Live from the NATS bus (tracing unavailable: connection refused)',
     );
-    expect(liveSourceLabel(null, {})).toBe('Live');
+    expect(en(liveSourceLabel(null, {}))).toBe('Live');
   });
 });

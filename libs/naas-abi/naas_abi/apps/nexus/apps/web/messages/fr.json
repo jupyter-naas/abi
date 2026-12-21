@@ -1064,7 +1064,225 @@
     },
     "platform": {
       "system": {
-        "data": {}
+        "data": {},
+        "views": {
+          "overview": {
+            "title": "Vue d’ensemble",
+            "description": "État des services du noyau, des modules et du réseau NATS"
+          },
+          "services": {
+            "title": "Services",
+            "description": "Les services du noyau et leurs adaptateurs"
+          },
+          "modules": {
+            "title": "Modules",
+            "description": "Les modules du moteur et distants, leurs baux et leur disponibilité"
+          },
+          "agents": {
+            "title": "Agents",
+            "description": "Les agents du moteur et des modules distants"
+          },
+          "orchestrations": {
+            "title": "Orchestrations",
+            "description": "Les tâches planifiées et workflows des modules : leurs planifications, exécutions et échecs"
+          },
+          "nats": {
+            "title": "NATS",
+            "description": "Le broker, ses connexions et JetStream"
+          },
+          "traces": {
+            "title": "Traces",
+            "description": "Rechercher des traces et lire leurs spans, ou suivre les appels en direct"
+          },
+          "events": {
+            "title": "Activité",
+            "description": "Ce qui s’est passé sur la plateforme : le journal des événements, ses chiffres et ses types"
+          },
+          "requests": {
+            "title": "Requêtes",
+            "description": "Qui a appelé l’API : chaque requête, son statut et sa durée, par acteur"
+          }
+        },
+        "tracesModes": {
+          "search": "Recherche",
+          "live": "Direct"
+        },
+        "failed": {
+          "access": "Accès",
+          "thisView": "Cette vue"
+        },
+        "ui": {
+          "sourceUnavailable": "<strong>{label} indisponible.</strong> {reason}",
+          "refresh": "Actualiser",
+          "manual": "manuel"
+        },
+        "format": {
+          "expired": "expiré",
+          "expiresInMinutes": "dans {minutes} min {seconds} s",
+          "expiresInSeconds": "dans {seconds} s"
+        },
+        "sources": {
+          "engine": "Moteur",
+          "nats": "Services NATS",
+          "discovery": "Découverte",
+          "nats_monitor": "Supervision NATS"
+        },
+        "overview": {
+          "atAGlance": "En un coup d’œil",
+          "kernelServing": "Services du noyau actifs",
+          "natsInstances": "{count} instances NATS",
+          "requestsServed": "Requêtes traitées",
+          "sinceStarted": "depuis le démarrage de chaque instance",
+          "engineModules": "Modules du moteur",
+          "remoteModules": "Modules distants",
+          "readyOf": "{ready} prêts sur {total}",
+          "natsHint": "{connections} connexions · actif depuis {uptime}",
+          "monitoringUnavailable": "supervision indisponible",
+          "tracing": "Traçage",
+          "on": "Activé",
+          "off": "Désactivé",
+          "openJaeger": "Ouvrir Jaeger",
+          "telemetryOff": "telemetry.enabled est désactivé",
+          "streams": "{count, plural, one {# flux} other {# flux}}",
+          "jetstreamHint": "{consumers} consommateurs · {messages} messages",
+          "sources": "Sources",
+          "sourcesDescription": "Les sources lues par ce tableau de bord.",
+          "reachable": "Joignable"
+        },
+        "services": {
+          "status": {
+            "serving": "Actif",
+            "silent": "Aucun répondeur",
+            "not_exposed": "Absent de NATS"
+          },
+          "service": "Service",
+          "adapters": "Adaptateurs",
+          "natsService": "Service NATS",
+          "instances": "Instances",
+          "requests": "Requêtes",
+          "errors": "Erreurs",
+          "avgLatency": "Latence moy.",
+          "started": "v{version} · démarré {started}",
+          "endpoint": "Point d’accès",
+          "subject": "Sujet",
+          "avg": "Moy.",
+          "lastError": "Dernière erreur",
+          "footnote": "Les compteurs sont propres à chaque instance depuis son démarrage. Les erreurs métier voyagent dans le corps de la réponse et ne sont pas comptées ici."
+        },
+        "modules": {
+          "engineTitle": "Modules du moteur",
+          "engineDescription": "Chargés dans le processus du moteur où tourne cette API.",
+          "noEngine": "Aucun module chargé.",
+          "module": "Module",
+          "name": "Nom",
+          "agents": "Agents",
+          "orchestrations": "Orchestrations",
+          "ontologies": "Ontologies",
+          "jobs": "Tâches planifiées",
+          "remoteTitle": "Modules distants",
+          "remoteDescription": "Enregistrés dans la découverte NATS, une ligne par module.",
+          "noRemote": "Aucune instance de module n’est enregistrée.",
+          "instances": "Instances",
+          "version": "Version",
+          "nextLeaseExpiry": "Prochaine expiration de bail",
+          "instance": "Instance",
+          "contract": "Contrat",
+          "leaseExpiry": "Expiration du bail",
+          "evictLabel": "Évincer {instance}",
+          "evictTitle": "Supprimer cet enregistrement (instances plantées ou bloquées)",
+          "evict": "Évincer",
+          "evictNoun": "instance",
+          "evictWarning": "Son enregistrement est retiré de la découverte. Un processus actif s’enregistre de nouveau sous le même identifiant d’instance à son prochain battement de cœur : l’éviction sert donc aux enregistrements plantés ou bloqués ; les exécutions qu’il possède ne sont pas arrêtées."
+        },
+        "nats": {
+          "version": "Version",
+          "uptime": "Disponibilité",
+          "connections": "Connexions",
+          "sinceStart": "{count} depuis le démarrage",
+          "subscriptions": "Abonnements",
+          "messagesInOut": "Messages entrants / sortants",
+          "bytesInOut": "Octets entrants / sortants",
+          "memoryCpu": "Mémoire / CPU",
+          "slowConsumers": "Consommateurs lents",
+          "maxPayload": "Charge utile max.",
+          "jetstreamOn": "JetStream activé",
+          "jetstreamOff": "JetStream désactivé",
+          "name": "Nom",
+          "address": "Adresse",
+          "client": "Client",
+          "subs": "Abonn.",
+          "msgsInOut": "Msgs entrants / sortants",
+          "pending": "En attente",
+          "unnamed": "(sans nom)",
+          "streams": "Flux",
+          "consumers": "Consommateurs",
+          "messages": "Messages",
+          "storage": "Stockage",
+          "inMemory": "{size} en mémoire",
+          "apiRequests": "Requêtes d’API",
+          "errors": "{count} erreurs",
+          "stream": "Flux",
+          "kind": "Type",
+          "subjects": "Sujets",
+          "bytes": "Octets",
+          "seq": "Séq.",
+          "consumer": "Consommateur",
+          "filter": "Filtre",
+          "ackPending": "Acquittements en attente",
+          "redelivered": "Relivrés",
+          "waiting": "En attente de requête",
+          "serverTitle": "Serveur",
+          "serverDescription": "Depuis le point de supervision du broker (/varz).",
+          "connectionsDescription": "Chaque client connecté au broker (/connz).",
+          "jetstreamTitle": "JetStream",
+          "jetstreamDescription": "Les flux et leurs consommateurs (/jsz) : KV de découverte, tâches planifiées, bus."
+        },
+        "traffic": {
+          "toolbar": "Trafic en direct",
+          "kind": "Type",
+          "allKinds": "Tous les types",
+          "filterPlaceholder": "Filtrer par sujet, service, appelant, erreur, trace…",
+          "errorsOnly": "Erreurs uniquement",
+          "byService": "Par service",
+          "callsInView": "{count, plural, one {# appel affiché} other {# appels affichés}}",
+          "nothingYet": "Rien pour l’instant",
+          "nothingYetDescription": "Démarrez le trafic en direct pour voir les appels par service.",
+          "serviceMethod": "Service.méthode",
+          "calls": "Appels",
+          "errors": "Erreurs",
+          "avgLatency": "Latence moy.",
+          "bytes": "Octets",
+          "recentCalls": "Appels récents",
+          "recentCallsDescription": "Les plus récents d’abord. Un appel avec une trace l’ouvre.",
+          "noCalls": "Aucun appel ne correspond",
+          "noCallsDescription": "Effacez les filtres, ou attendez des appels.",
+          "time": "Heure",
+          "caller": "Appelant",
+          "request": "Requête",
+          "reply": "Réponse",
+          "latency": "Latence",
+          "status": "Statut",
+          "trace": "Trace",
+          "stop": "Arrêter",
+          "start": "Démarrer le trafic en direct",
+          "resume": "Reprendre",
+          "pause": "Pause",
+          "clear": "Effacer",
+          "paused": "{label} (en pause)",
+          "connecting": "Connexion…",
+          "stopped": "Arrêté",
+          "ended": "Terminé : {reason}",
+          "streamEnded": "flux terminé",
+          "dropped": "{count} ignorés (affichage trop lent)",
+          "footnote": "Métadonnées uniquement : les charges utiles et les jetons ne sont jamais lus. Depuis les traces, chaque appel est son span (l’appelant est le processus qui l’a fait ; un transfert de fichier est une ligne avec sa taille totale). Depuis le bus NATS (solution de repli), l’API reçoit chaque réponse tant que ceci tourne ; arrêtez-le quand vous avez terminé.",
+          "adminRequired": "Rôle d’administrateur de la plateforme requis",
+          "live": "Direct",
+          "liveFrom": "En direct depuis {source, select, traces {les traces} nats {le bus NATS} other {{source}}}",
+          "liveFromSkipped": "En direct depuis {source, select, traces {les traces} nats {le bus NATS} other {{source}}} (traçage indisponible : {why})"
+        },
+        "tracesPage": {
+          "modesLabel": "Modes des traces"
+        }
       },
       "title": "Paramètres de la plateforme",
       "forbidden": {
