@@ -121,6 +121,15 @@
 
 <!-- version list -->
 
+## v8.19.1 (2026-12-21)
+
+### Bug Fixes
+
+- **nexus**: Keep the type scale in cn() and the chat button in its corner under a tablet drawer
+  ([#2160](https://github.com/jupyter-naas/abi/pull/2160),
+  [`53bd496`](https://github.com/jupyter-naas/abi/commit/53bd496a53376202f3831b83343309533fe8eff1))
+
+
 ## v8.19.0 (2026-12-21)
 
 ### Bug Fixes
