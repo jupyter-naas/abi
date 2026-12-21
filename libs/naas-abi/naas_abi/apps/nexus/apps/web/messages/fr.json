@@ -124,6 +124,44 @@
     "globalError": {
       "title": "Erreur globale NEXUS",
       "retry": "Réessayer"
+    },
+    "columnFilter": {
+      "searchValues": "Rechercher des valeurs…",
+      "loadFailed": "Impossible de charger les valeurs",
+      "noValues": "Aucune valeur",
+      "empty": "vide",
+      "match": "Correspondre à",
+      "matchAll": "toutes (ET)",
+      "matchAny": "au moins une (OU)",
+      "removeCondition": "Supprimer la condition",
+      "value": "Valeur…",
+      "from": "De",
+      "to": "À",
+      "addCondition": "Ajouter une condition",
+      "operators": {
+        "eq": "est égal à",
+        "neq": "n’est pas égal à",
+        "contains": "contient",
+        "notContains": "ne contient pas",
+        "startsWith": "commence par",
+        "endsWith": "se termine par",
+        "lt": "inférieur à",
+        "lte": "au plus",
+        "gt": "supérieur à",
+        "gte": "au moins",
+        "between": "entre",
+        "in": "est l’une de",
+        "notIn": "n’est aucune de",
+        "isEmpty": "est vide",
+        "isNotEmpty": "n’est pas vide",
+        "is": "est",
+        "isNot": "n’est pas",
+        "hasRelation": "a la relation"
+      }
+    },
+    "imageUpload": {
+      "failed": "Impossible d’importer l’image.",
+      "unreadable": "L’image importée est illisible."
     }
   },
   "shell": {
@@ -184,7 +222,71 @@
       },
       "graph": {
         "title": "Graphe de connaissances",
-        "description": "Explorer les instances et composer des vues du graphe"
+        "description": "Explorer les instances et composer des vues du graphe",
+        "request": {
+          "unavailable": "Cette sélection de graphes n’est pas disponible. Choisissez Tous les graphes pour la réinitialiser.",
+          "failed": "Impossible de charger les données du graphe. Veuillez réessayer."
+        },
+        "search": {
+          "failed": "La recherche n’a pas pu se charger. Veuillez réessayer.",
+          "failedShort": "La recherche n’a pas pu se charger."
+        },
+        "listing": {
+          "failed": "Les instances n’ont pas pu se charger."
+        },
+        "explorer": {
+          "countingInstances": "Comptage des instances…",
+          "instances": "{count, plural, one {# instance} other {# instances}}",
+          "instancesOf": "{selected, number} sur {count, plural, one {# instance} other {# instances}}",
+          "graphCount": "{count, plural, one {# graphe} other {# graphes}}",
+          "classCount": "{count, plural, one {# classe} other {# classes}}",
+          "allGraphs": "Tous les graphes",
+          "allClasses": "Toutes les classes",
+          "allGraphsHome": "Tous les graphes",
+          "graphsNoun": "graphes",
+          "classesNoun": "classes",
+          "collapseNode": "Réduire {name}",
+          "expandNode": "Développer {name}",
+          "noMatchingClasses": "Aucune classe correspondante.",
+          "searchLabel": "Rechercher des instances et des classes",
+          "searchPlaceholder": "Rechercher des instances et des classes…",
+          "clearSearch": "Effacer la recherche",
+          "clearFilters": "Effacer tous les filtres",
+          "searchResults": "Résultats de recherche",
+          "typeTwoCharacters": "Saisissez au moins deux caractères.",
+          "searching": "Recherche…",
+          "noMatchingInstancesOrClasses": "Aucune instance ni classe correspondante dans les graphes sélectionnés.",
+          "listLayout": "Disposition de la liste des classes",
+          "layouts": {
+            "az": "A-Z",
+            "hierarchy": "Hiérarchie",
+            "bfo": "BFO 7B"
+          },
+          "loadingClasses": "Chargement des classes…",
+          "countWithPending": "{count} · comptage {pending, plural, one {d’# graphe supplémentaire} other {de # graphes supplémentaires}}…",
+          "classesAndInstances": "Classes et instances",
+          "instancesAz": "Instances A-Z",
+          "loadingInstances": "Chargement des instances…",
+          "showMoreInstances": "Afficher plus d’instances",
+          "noInstances": "Aucune instance dans les graphes sélectionnés.",
+          "noClassInstances": "Aucune instance.",
+          "firstShown": "Les {count, number} premières affichées. Ouvrez la classe pour toutes les voir."
+        },
+        "composer": {
+          "loadFailed": "Impossible de charger les vues enregistrées.",
+          "deleteTitle": "Supprimer la vue « {name} » ?",
+          "deleteDescription": "Cette action supprime la vue enregistrée et sa requête. Elle est irréversible.",
+          "deleteConfirm": "Supprimer la vue",
+          "deleteFailed": "Impossible de supprimer la vue enregistrée.",
+          "searchLabel": "Rechercher dans les vues enregistrées",
+          "searchPlaceholder": "Rechercher des vues…",
+          "views": "Vues",
+          "newView": "Nouvelle vue Composer",
+          "loading": "Chargement des vues…",
+          "noMatching": "Aucune vue correspondante.",
+          "empty": "Aucune vue enregistrée pour l’instant.",
+          "deleteLabel": "Supprimer {name}"
+        }
       },
       "search": {
         "title": "Recherche",
@@ -335,7 +437,140 @@
           "restrictionsDescription": "Déclarations owl:Restriction sur cette classe ou ses parents.",
           "thisClass": "Cette classe",
           "noRestrictions": "Aucune restriction sur cette classe ou ses parents.",
-          "definedIn": "Défini dans {count, plural, one {# fichier source} other {# fichiers sources}}"
+          "definedIn": "Défini dans {count, plural, one {# fichier source} other {# fichiers sources}}",
+          "backTo": "{view, select, classes {Classes} relations {Propriétés d’objet} attributes {Propriétés de données} annotations {Annotations} individuals {Individus} other {Dictionnaire}}",
+          "termNetwork": {
+            "referencedTerm": "Terme référencé",
+            "inherited": "{label} · hérité",
+            "inheritsProperty": "hérite de la propriété",
+            "hasDomain": "a pour domaine",
+            "loading": "Chargement du réseau…",
+            "showsProperty": "Cette propriété d’objet et les classes que ses restrictions relient, placées dans les 7 catégories BFO.",
+            "showsClass": "Cette classe et les classes visées par ses restrictions, placées dans les 7 catégories BFO.",
+            "label": "Réseau de {name}",
+            "title": "Réseau",
+            "classes": "{count, plural, one {# classe} other {# classes}}",
+            "restrictions": "{count, plural, one {# restriction} other {# restrictions}}",
+            "zone": "Zone",
+            "explore": "Explorer le réseau",
+            "empty": "Aucune restriction à afficher.",
+            "flowLabel": "Réseau de l’ontologie",
+            "inspector": {
+              "ledgerEntry": "Entrée du registre",
+              "label": "Inspecteur de {name}",
+              "bucketKind": "{bucket} · {kind}",
+              "close": "Fermer l’inspecteur",
+              "definition": "Définition",
+              "inProcess": "Dans le processus",
+              "ontologyTerm": "Terme de l’ontologie",
+              "ledgerConnections": "Liens du registre",
+              "connections": "Liens dans cette vue",
+              "inspect": "Inspecter {name}",
+              "sources": "{count, plural, one {Source} other {Sources}}",
+              "focus": "Centrer sur le nœud",
+              "openFullPage": "Ouvrir la page complète",
+              "openProcessPage": "Ouvrir la page du processus",
+              "explore": "Explorer les liens"
+            }
+          },
+          "usedIn": {
+            "title": "Utilisé dans",
+            "note": "Références dans les définitions d’ontologie.",
+            "groups": {
+              "processes": "Processus",
+              "others": "Autres définitions"
+            },
+            "classRestriction": "Restriction de classe",
+            "empty": "Aucune référence entrante dans les déclarations d’ontologie chargées.",
+            "showFewer": "Afficher moins",
+            "showAll": "Afficher toutes les références",
+            "notConnected": "Les correspondances de questions et les preuves d’exécution ne sont pas encore reliées."
+          }
+        },
+        "kinds": {
+          "entity": "Classe",
+          "relationship": "Propriété d’objet",
+          "attribute": "Propriété de données",
+          "annotation": "Annotation",
+          "individual": "Individu",
+          "ontology": "Ontologie"
+        },
+        "bfo": {
+          "bucketName": "{name} ({question})",
+          "bucketTag": "{question} · {name}",
+          "material": {
+            "name": "Entité matérielle",
+            "question": "Qui",
+            "description": "Objets, personnes, organisations"
+          },
+          "process": {
+            "name": "Processus",
+            "question": "Quoi",
+            "description": "Événements, activités, changements"
+          },
+          "temporal": {
+            "name": "Région temporelle",
+            "question": "Quand",
+            "description": "Périodes, instants"
+          },
+          "site": {
+            "name": "Site",
+            "question": "Où",
+            "description": "Emplacements, lieux"
+          },
+          "quality": {
+            "name": "Qualité",
+            "question": "Comment c’est",
+            "description": "Propriétés, attributs"
+          },
+          "realizable": {
+            "name": "Réalisable",
+            "question": "Pourquoi",
+            "description": "Rôles et dispositions"
+          },
+          "information": {
+            "name": "Information",
+            "question": "Comment on le sait",
+            "description": "Documents, données, plans"
+          },
+          "entity": {
+            "name": "Entité",
+            "question": "Entité",
+            "description": "Entité"
+          },
+          "unknown": {
+            "name": "Inconnu",
+            "question": "Inconnu",
+            "description": "Catégorie non classée ou non résolue"
+          }
+        },
+        "dictionaryStore": {
+          "refreshFailed": "Impossible d’actualiser la catégorie BFO ({status}).",
+          "loadFailedStatus": "Impossible de charger le dictionnaire de l’espace de travail ({status}).",
+          "invalidResponse": "La réponse du dictionnaire n’est pas valide.",
+          "metadataUnavailable": "Les métadonnées de l’ontologie ne sont pas disponibles. Actualisez une fois l’API mise à jour.",
+          "loadFailed": "Impossible de charger le dictionnaire de l’espace de travail."
+        },
+        "icons": {
+          "loadFailed": "Impossible de charger les icônes de l’espace de travail.",
+          "invalidResponse": "Les icônes de l’espace de travail n’ont pas pu être lues.",
+          "saveFailed": "Impossible d’enregistrer l’icône. Veuillez réessayer."
+        },
+        "systemTree": {
+          "collapse": "Réduire {name}",
+          "expand": "Développer {name}",
+          "openNode": "{action} : {name}",
+          "label": "Système par catégorie BFO",
+          "heading": "BFO 7 catégories",
+          "noGraph": "Aucun graphe de système à explorer.",
+          "noMatching": "Aucun élément correspondant.",
+          "bucketTitle": "{name} · {description}",
+          "emptyBucketTitle": "{name} · {description}\nAucun élément dans ce graphe."
+        },
+        "inventory": {
+          "fetchFailed": "Impossible de récupérer les fichiers d’ontologie : {status}",
+          "unreadable": "La liste des ontologies n’a pas pu être lue.",
+          "loadFailed": "Impossible de charger les ontologies de l’espace de travail."
         }
       },
       "tree": {
@@ -850,6 +1085,14 @@
       "uploadFailed": "Impossible d’importer le fichier",
       "readFailed": "Impossible de lire le fichier",
       "saveFailed": "Impossible d’enregistrer le fichier"
+    },
+    "graphExport": {
+      "ready": "Export prêt",
+      "readyIndividuals": "{graph} ({format}) — {count, plural, one {# individu prêt} other {# individus prêts}} à télécharger",
+      "readyDetail": "{graph} ({format}) — Export prêt à télécharger",
+      "failed": "Échec de l’export",
+      "failedStatus": "Échec de l’export ({status})",
+      "failedDetail": "{graph} : {reason}"
     }
   },
   "auth": {
@@ -1044,8 +1287,1852 @@
   "orchestrations": {},
   "verticals": {},
   "help": {},
-  "graph": {},
-  "ontology": {},
+  "graph": {
+    "explore": {
+      "composer": {
+        "title": "Explorer le graphe"
+      },
+      "breadcrumb": {
+        "showing": "Affichage",
+        "currentRows": "Lignes actuelles",
+        "goBackTo": "Revenir à {label}",
+        "filterCount": "{count, plural, one {# filtre} other {# filtres}}"
+      },
+      "saveViewDialog": {
+        "title": "Enregistrer la vue",
+        "namePlaceholder": "p. ex. Extractions Solitude × Sport",
+        "descriptionHint": "Facultatif — à quelle question cette vue répond-elle ?",
+        "descriptionPlaceholder": "p. ex. Quelles extractions relient une disposition Solitude à un processus Sport ?",
+        "folder": "Dossier",
+        "folderHint": "Facultatif, p. ex. Recherche/PHASES",
+        "folderPlaceholder": "Recherche/PHASES"
+      },
+      "searchBar": {
+        "placeholder": "Rechercher dans le graphe — trouvez une classe ou une instance par son nom…",
+        "failed": "La recherche a échoué",
+        "searching": "Recherche…",
+        "noMatches": "Aucun résultat",
+        "classes": "Classes",
+        "instances": "Instances",
+        "instanceCount": "{count, plural, one {# instance} other {# instances}}"
+      },
+      "instanceDrawer": {
+        "resize": "Faire glisser pour redimensionner",
+        "instance": "Instance",
+        "notFound": "Aucun détail trouvé pour cette instance dans le ou les graphes sélectionnés.",
+        "properties": "Propriétés",
+        "openFull": "Ouvrir dans la vue Instances",
+        "relations": "Relations",
+        "inspect": "Inspecter {uri}",
+        "outgoing": "→ Relations sortantes ({count, number})",
+        "incoming": "← Relations entrantes ({count, number})",
+        "none": "Aucune."
+      },
+      "resultsTable": {
+        "sortHint": "Trier (faites glisser l’en-tête pour réordonner)",
+        "inspectUri": "Inspecter {uri}",
+        "empty": "Aucune ligne ne correspond aux filtres actuels.",
+        "count": "{shown, number} sur {total, plural, one {# ligne} other {# lignes}}{status, select, exact {} cached { (en cache)} other { ({status})}}",
+        "offsetPagingHint": "La page triée utilise une pagination par décalage",
+        "offsetPaging": "pagination par décalage",
+        "filterToHint": "Filtrer les lignes où cette colonne vaut « {value} »",
+        "filterBy": "Filtrer par <strong>{value}</strong>",
+        "inspect": "Inspecter",
+        "openFull": "Ouvrir dans la vue Instances"
+      },
+      "builderPanel": {
+        "graphs": "Graphes",
+        "startFrom": "Partir de (classe)",
+        "selectClass": "Sélectionnez une classe",
+        "classOption": "{label} ({count, number})",
+        "pinned": "Épinglées",
+        "unpin": "Désépingler cette instance",
+        "columns": "Colonnes",
+        "moveLeft": "Déplacer à gauche",
+        "moveRight": "Déplacer à droite",
+        "collapseHint": "Comment afficher plusieurs valeurs liées sur une ligne",
+        "collapse": {
+          "concat": "toutes",
+          "first": "première",
+          "count": "nombre"
+        },
+        "selectGraphs": "Sélectionnez des graphes",
+        "graphCount": "{count, plural, one {# graphe} other {# graphes}}",
+        "noGraphs": "Aucun graphe",
+        "addColumn": "Ajouter une colonne",
+        "searchColumns": "Rechercher des colonnes…",
+        "loadingColumns": "Chargement des colonnes…",
+        "columnsFailed": "Impossible de charger les colonnes.",
+        "noMoreColumns": "Plus aucune colonne",
+        "relBadge": "rel",
+        "addFieldFrom": "Ajouter un champ de {label}",
+        "loadingLabel": "Chargement de {label}…",
+        "noFields": "Aucun champ",
+        "earlierLevels": "Des niveaux précédents",
+        "maxDepth": "Profondeur maximale atteinte",
+        "followHint": "Suivre une relation — les lignes deviennent le type lié",
+        "follow": "Suivre",
+        "drillInto": "Descendre vers un type lié",
+        "maxDepthHint": "Profondeur maximale atteinte — retirez un niveau pour aller plus loin.",
+        "loadingRelations": "Chargement des relations…",
+        "noRelations": "Aucune relation à suivre d’ici"
+      },
+      "useExplore": {
+        "columnsFailed": "Impossible de charger les colonnes. Veuillez réessayer.",
+        "queryFailed": "La requête a échoué"
+      },
+      "workbench": {
+        "instanceNotFound": "Cette instance est introuvable dans les graphes sélectionnés.",
+        "openFailed": "Impossible d’ouvrir cette instance.",
+        "labelColumn": "Libellé",
+        "selectGraphFirst": "Sélectionnez d’abord un graphe.",
+        "saveFailed": "Impossible d’enregistrer la vue",
+        "saveDescriptionFailed": "Impossible d’enregistrer la description",
+        "updateFailed": "Impossible de mettre à jour la vue",
+        "nothingToExport": "Rien à exporter.",
+        "exportFailed": "Impossible d’exporter le CSV.",
+        "title": "Composer",
+        "total": "{mode, select, aggregate {{count, plural, one {# groupe} other {# groupes}}} other {{count, plural, one {# ligne} other {# lignes}}}}",
+        "runningQuery": "Exécution de la requête…",
+        "loadingColumns": "Chargement des colonnes…",
+        "unsavedHint": "Cette vue a des modifications non enregistrées",
+        "savedHint": "Vue enregistrée affichée",
+        "modified": "Modifiée",
+        "moreActions": "Plus d’actions du Composer",
+        "clearFiltersHint": "Retirer tous les filtres de colonne",
+        "clearFilters": "Effacer les filtres",
+        "resetHint": "Recommencer (effacer le graphe, les colonnes et les filtres)",
+        "sparqlHint": "Afficher le SPARQL exécuté par le serveur",
+        "exportHint": "Exporter l’ensemble des résultats (toutes les lignes) dans un fichier CSV",
+        "exportCsv": "Exporter en CSV",
+        "alwaysRefreshHint": "Ignorer le cache de résultats du serveur et toujours relancer la requête (plus lent, toujours à jour). Sinon, les résultats sont mis en cache quelques minutes.",
+        "alwaysRefresh": "Toujours actualiser",
+        "updateHint": "Enregistrer les modifications de cette vue",
+        "noChanges": "Aucune modification non enregistrée",
+        "updateView": "Mettre à jour la vue",
+        "saveAsHint": "Enregistrer comme nouvelle vue",
+        "saveAs": "Enregistrer sous",
+        "saveView": "Enregistrer la vue",
+        "descriptionPlaceholder": "À quelle question cette vue répond-elle ?",
+        "noDescription": "Pas encore de description.",
+        "editDescription": "Modifier la description",
+        "columnsFailed": "Impossible de charger les colonnes : {reason}",
+        "retryColumns": "Recharger les colonnes",
+        "executedSparql": "SPARQL exécuté",
+        "running": "Exécution…",
+        "resultsFailed": "Impossible de charger les résultats. Utilisez Actualiser pour réessayer.",
+        "pickGraphAndClass": "Choisissez un graphe et une classe pour commencer l’exploration.",
+        "addColumnHint": "Ajoutez une colonne pour voir les résultats.",
+        "buildingQuery": "Construction de la requête…"
+      },
+      "page": {
+        "title": "Explorer le graphe",
+        "loadingGraph": "Chargement du graphe...",
+        "previewTypes": {
+          "network": "Réseau",
+          "sparql": "Requête SPARQL",
+          "table": "Triplets",
+          "flat": "Tableau"
+        },
+        "loadGraphsFailedStatus": "Échec du chargement des graphes ({status})",
+        "loadGraphsFailed": "Échec du chargement des graphes",
+        "searchFailedStatus": "La recherche a échoué ({status})",
+        "searchFailed": "La recherche a échoué",
+        "relationsFailedStatus": "Échec du chargement des relations ({status})",
+        "relationsFailed": "Échec du chargement des relations",
+        "steps": {
+          "search": "Recherche : « {query} »",
+          "classes": "Classes : {names}",
+          "classesMore": "{names} +{count, number}",
+          "properties": "Propriétés : {count, number} sélectionnée(s)",
+          "excludeIndividuals": "Exclure {count, plural, one {# individu} other {# individus}}",
+          "selectIndividuals": "Sélectionner {count, plural, one {# individu} other {# individus}}",
+          "excludeRelationRows": "Exclure {count, plural, one {# ligne de relation} other {# lignes de relation}}",
+          "relations": "Relations : {rows, plural, one {# ligne} other {# lignes}} · {types, plural, one {# type} other {# types}}",
+          "defaultProperties": "Propriétés par défaut (rdf:type, rdfs:label)",
+          "projection": "{name} → {count, plural, one {# propriété} other {# propriétés}}",
+          "relationIndividuals": "Propriétés de données de {count, plural, one {# individu trouvé} other {# individus trouvés}} via les relations"
+        },
+        "noGraphsInWorkspace": "Aucun graphe disponible dans cet espace de travail.",
+        "columns": {
+          "bfoBucket": "Catégorie BFO",
+          "label": "Libellé",
+          "class": "Classe",
+          "bfoBucketTitle": "Catégorie BFO",
+          "domain": "Domaine",
+          "relation": "Relation",
+          "range": "Portée",
+          "subject": "s (sujet)",
+          "predicate": "p (prédicat)",
+          "object": "o (objet)"
+        },
+        "counts": {
+          "classes": "{count, plural, one {# classe} other {# classes}}",
+          "individuals": "{count, plural, one {# individu} other {# individus}}",
+          "relations": "{count, plural, one {# relation} other {# relations}}",
+          "triples": "{count, plural, one {# triplet} other {# triplets}}",
+          "rows": "{count, plural, one {# ligne} other {# lignes}}",
+          "selected": "({count, plural, one {# sélectionnée} other {# sélectionnées}})"
+        },
+        "draw": "Afficher",
+        "drawModes": {
+          "classes": "Classes",
+          "individuals": "Individus"
+        },
+        "networkIndividualsHint": "Les individus trouvés par la recherche et les relations entre eux ; les lignes cochées sont mises en évidence.",
+        "networkClassesHint": "Les classes des individus trouvés par la recherche, reliées par les relations entre leurs individus.",
+        "networkEmpty": "Lancez une recherche dans le tableau des individus pour remplir le réseau. Cochez des lignes pour les mettre en évidence.",
+        "cappedAt": "limité à {count, number}",
+        "exportCsv": "Exporter en CSV",
+        "searchPlaceholder": "Rechercher des instances — appuyez sur Entrée",
+        "clearSearch": "Effacer la recherche",
+        "graph": "Graphe",
+        "noGraphs": "Aucun graphe disponible.",
+        "properties": "Propriétés",
+        "selectProperty": "Sélectionnez au moins une propriété pour que la recherche fonctionne.",
+        "noProperties": "Aucune propriété trouvée.",
+        "clearAllHint": "Effacer tous les filtres, sélections et aperçus",
+        "clearFilters": "Effacer les filtres",
+        "individuals": "Individus",
+        "searchHint": "Saisissez une recherche et appuyez sur Entrée, ou cochez une classe pour charger des individus.",
+        "searching": "Recherche...",
+        "noIndividuals": "Aucun individu correspondant. Sélectionnez moins de classes ou effacez la recherche.",
+        "truncated": "Affichage {count, plural, one {du premier individu} other {des # premiers individus}} — il peut en exister d’autres. Affinez les filtres ou la recherche pour réduire l’ensemble.",
+        "relations": "Relations",
+        "relationsHint": "Lancez une recherche dans le tableau des individus pour voir les relations.",
+        "noRelations": "Aucune relation pour la sélection actuelle.",
+        "restorePreview": "Restaurer l’aperçu",
+        "restoreSplit": "Revenir à la vue partagée",
+        "expandFull": "Agrandir sur toute la largeur",
+        "collapsePreview": "Réduire l’aperçu",
+        "maxPreviews": "Deux aperçus au maximum à la fois",
+        "hidePreview": "Masquer {name}",
+        "showPreview": "Afficher {name}",
+        "splitSideBySide": "Partager côte à côte",
+        "splitStacked": "Partager en hauteur",
+        "noPreview": "Sélectionnez Réseau, Requête SPARQL, Triplets ou Tableau ci-dessus pour afficher un aperçu.",
+        "exportTriplesHint": "Exporter tous les triplets (rdflib, regroupés par URI de sujet)",
+        "export": "Exporter",
+        "previewEmpty": "Cochez des individus ou des relations pour remplir l’aperçu.",
+        "previewIndividuals": "Individus · {count, number}",
+        "previewRelations": "Relations · {count, number}",
+        "loadingTriples": "Chargement des triplets...",
+        "noTriples": "Aucun triplet disponible. Sélectionnez un graphe contenant des individus à explorer.",
+        "flatEmpty": "Sélectionnez des individus ou des relations pour remplir ce tableau.",
+        "noRowsMatch": "Aucune ligne ne correspond aux filtres actuels.",
+        "deselectAllRows": "Désélectionner toutes les lignes",
+        "selectAllRows": "Sélectionner toutes les lignes",
+        "unselectVisibleRows": "Désélectionner toutes les lignes visibles",
+        "selectVisibleRows": "Sélectionner toutes les lignes visibles",
+        "filterPlaceholder": "Filtrer...",
+        "checkedCount": "{checked, number} / {total, number}",
+        "noValues": "Aucune valeur",
+        "emptyValue": "vide",
+        "relationColumns": {
+          "domain_uri": "URI du domaine",
+          "domain": "domaine",
+          "relation": "relation",
+          "range_uri": "URI de la portée",
+          "range": "portée"
+        },
+        "columnsMenu": "Colonnes",
+        "rowsPerPage": "Lignes par page :",
+        "range": "{start, number}–{end, number} sur {total, number}",
+        "previousPage": "Page précédente",
+        "pageOf": "Page {page, number} sur {pages, number}",
+        "nextPage": "Page suivante",
+        "importPane": {
+          "analysisFailedStatus": "L’analyse a échoué : {status}",
+          "analysisFailed": "L’analyse a échoué",
+          "importFailedStatus": "L’import a échoué : {status}",
+          "importFailed": "L’import a échoué",
+          "title": "Importer un graphe",
+          "target": "Cible : <strong>{name}</strong>",
+          "noGraph": "Aucun graphe sélectionné",
+          "selectFile": "Sélectionner un fichier",
+          "analysing": "Analyse…",
+          "chooseFile": "Choisir un fichier…",
+          "supported": "Formats pris en charge : {formats}",
+          "analysisComplete": "Analyse terminée",
+          "subjects": "Sujets",
+          "triples": "Triplets",
+          "total": "Total",
+          "rows": {
+            "namedIndividuals": "Individus nommés OWL",
+            "classes": "Classes OWL",
+            "objectProperties": "Propriétés d’objet",
+            "datatypeProperties": "Propriétés de type de données",
+            "restrictions": "Restrictions",
+            "unknown": "Inconnu"
+          },
+          "noIndividuals": "Aucun individu nommé OWL trouvé.",
+          "ready": "Prêt à importer {count, plural, one {# individu} other {# individus}}.",
+          "importing": "Import…"
+        }
+      }
+    },
+    "exploration": {
+      "modes": {
+        "explore": {
+          "label": "Explorer",
+          "description": "Construisez pas à pas un sous-graphe d’instances réelles, à partir d’une classe, d’une instance ou d’une page du graphe : ouvrez une instance pour ajouter ses voisins, gardez ou masquez des catégories et des types de relation dans les filtres."
+        },
+        "clusters": {
+          "label": "Groupes",
+          "description": "Voyez la structure du graphe sans ses instances : ses classes regroupées par catégorie BFO (ou un groupe par classe), dimensionnées selon leurs instances et reliées par les relations comptées entre elles."
+        },
+        "paths": {
+          "label": "Chemins",
+          "description": "Découvrez comment deux instances sont reliées : les chaînes de relations qui mènent de l’une à l’autre."
+        },
+        "timeline": {
+          "label": "Chronologie",
+          "description": "Placez les instances du graphe dans le temps, d’après les dates qu’elles portent."
+        }
+      },
+      "layouts": {
+        "force": {
+          "label": "Force",
+          "title": "Les positions suivent les liens : les instances liées se rapprochent"
+        },
+        "radial": {
+          "label": "Radial",
+          "title": "Des anneaux de sauts autour de l’instance ciblée"
+        },
+        "zones": {
+          "label": "Zones BFO",
+          "title": "Chaque instance dans la zone de sa catégorie BFO"
+        }
+      },
+      "notice": "{left, number} instances de plus ont été laissées de côté : le canevas en contient {budget, number}. Masquez ou réinitialisez pour explorer plus loin."
+    },
+    "explorerPage": {
+      "tabs": {
+        "overview": "Vue d’ensemble",
+        "individuals": "Instances",
+        "details": "Détails"
+      },
+      "counts": {
+        "outgoing": "{count, plural, one {# sortante} other {# sortantes}}",
+        "incoming": "{count, plural, one {# entrante} other {# entrantes}}",
+        "properties": "{count, plural, one {# propriété} other {# propriétés}}"
+      }
+    },
+    "explorerStore": {
+      "catalogFailed": "Impossible de charger l’explorateur.",
+      "listFailedStatus": "Échec du chargement des graphes ({status})",
+      "listFailed": "Impossible de charger les graphes."
+    },
+    "exploreMode": {
+      "loadingNetwork": "Chargement du réseau…",
+      "loading": {
+        "seed": "Chargement du point de départ…",
+        "neighbours": "Chargement des voisins…",
+        "category": "Chargement de la catégorie…"
+      },
+      "errors": {
+        "network": "Impossible de charger le réseau.",
+        "neighbours": "Impossible de charger les voisins.",
+        "category": "Impossible de charger la catégorie."
+      },
+      "allHidden": "Toutes les instances sont masquées ou filtrées.",
+      "nothingToExplore": "Rien à explorer dans ce graphe pour l’instant.",
+      "canvasLabel": "Canevas d’exploration",
+      "count": "{instances, plural, one {# instance} other {# instances}} · {relations, plural, one {# relation} other {# relations}}",
+      "filters": "Filtres",
+      "inspector": "Inspecteur",
+      "selectToInspect": "Sélectionnez une instance pour l’inspecter",
+      "resetTitle": "Repartir du point de départ",
+      "resetLabel": "Réinitialiser le canevas",
+      "fullScreen": "Plein écran",
+      "filtersPanel": "Filtres d’exploration",
+      "closeFilters": "Fermer les filtres",
+      "resetFiltersTitle": "Afficher de nouveau chaque catégorie, classe, relation et instance masquée",
+      "resetFilters": "Réinitialiser tous les filtres",
+      "instances": "Instances",
+      "clickToSelect": "Cliquez sur une instance du canevas pour la sélectionner.",
+      "clearInstances": "Effacer toutes les instances",
+      "scope": "Portée",
+      "currentGraph": "Graphe actuel",
+      "scopesLater": "Les portées Connaissances connectées et Espace de travail arrivent avec #2029",
+      "connectedKnowledge": "Connaissances connectées",
+      "bfoCategories": "Catégories BFO",
+      "absentBucket": "{total, number} dans le graphe : cochez pour en afficher",
+      "noneDrawn": "Aucune affichée pour l’instant.",
+      "classes": "Classes",
+      "noClass": "Aucune classe",
+      "showFewer": "Afficher moins",
+      "showAll": "Tout afficher ({count, number})",
+      "relationships": "Relations",
+      "noRelation": "Aucune relation affichée.",
+      "display": "Affichage",
+      "relations": "Relations",
+      "predicatesLeftOut": "Masqués au-delà de {count, number} relations",
+      "predicateLabels": "Libellés des prédicats",
+      "zones": "Zones",
+      "pinned": "Épinglées",
+      "hidden": "Masquées",
+      "showHidden": "Afficher les {count, number} masquées",
+      "layout": "Disposition",
+      "explore": "Explorer",
+      "relationsTruncated": "Certaines relations du point de départ ont été laissées de côté (200 au plus) : développez une instance pour parcourir les siennes page par page.",
+      "legend": "Légende",
+      "legendNote": "Double-cliquez sur une instance pour charger ses voisins.",
+      "selectedInstance": "Instance sélectionnée",
+      "openPageOf": "Ouvrir la page de {name}",
+      "openPage": "Ouvrir sa page",
+      "closeInspector": "Fermer l’inspecteur",
+      "neighbours": "Voisins",
+      "pin": "Épingler",
+      "centre": "Centrer",
+      "manyNeighbours": "{total, number} voisins : chargez-les groupe par groupe, {page, number} à la fois.",
+      "load": "Charger",
+      "findInstance": "Trouver une instance",
+      "instancesFound": "Instances trouvées",
+      "searching": "Recherche…",
+      "noMatch": "Aucune instance ne correspond."
+    },
+    "facetHead": {
+      "deselectAll": "Tout désélectionner"
+    },
+    "flowCanvas": {
+      "pinned": "Épinglé",
+      "neighboursLoaded": "Voisins chargés"
+    },
+    "logo": {
+      "failed": "Le logo n’a pas pu être lu ni enregistré.",
+      "alt": "Logo de {name}",
+      "description": "Enregistré dans le logo de ce graphe (une URL) ou dans logo_path (un chemin de fichier).",
+      "disabled": "Votre rôle dans ce graphe ne permet pas de changer son logo"
+    },
+    "recount": {
+      "failed": "Impossible de recompter ce graphe. Veuillez réessayer.",
+      "title": "Recompter ce graphe : ses triplets, individus, classes et relations",
+      "label": "Recompter"
+    },
+    "export": {
+      "title": "Exporter le graphe",
+      "intro": "Choisissez un graphe et un format de sérialisation, puis préparez un téléchargement.",
+      "graph": "Graphe",
+      "noGraph": "Aucun graphe sélectionné",
+      "individuals": "Individus",
+      "individualsHint": "NamedIndividuals OWL uniques de ce graphe",
+      "relations": "Relations",
+      "relationsHint": "Liens de propriétés d’objet entre individus",
+      "properties": "Propriétés",
+      "propertiesHint": "Valeurs littérales rattachées aux individus",
+      "format": "Format",
+      "formats": {
+        "ttl": "Syntaxe RDF lisible. Compacte et largement prise en charge.",
+        "owl": "Web Ontology Language. Idéal pour les outils d’ontologie.",
+        "nt": "Format simple, une ligne par triplet. Facile à analyser par programme."
+      },
+      "exporting": "Export en cours…",
+      "exportAs": "Exporter en {extension}",
+      "backgroundNote": "Les exports sont préparés en arrière-plan. Téléchargez-les depuis l’historique ci-dessous. Les fichiers restent disponibles 7 jours.",
+      "history": "Historique des exports",
+      "processing": "En cours",
+      "ready": "Prêt",
+      "downloadTitle": "Télécharger {graph} ({format})",
+      "downloadFailed": "Échec du téléchargement",
+      "loadGraphsFailed": "Impossible de charger les graphes",
+      "loadGraphsFailedStatus": "Impossible de charger les graphes ({status})"
+    },
+    "import": {
+      "title": "Importer un graphe",
+      "intro": "Importez un fichier Turtle, OWL ou N-Triples pour ajouter des individus nommés à un graphe.",
+      "processing": "En cours",
+      "parseErrorStatus": "Erreur d’analyse ({status})",
+      "analyzeFailed": "Impossible d’analyser le fichier",
+      "unsupported": "Format non pris en charge. Formats acceptés : {formats}",
+      "nameRequired": "Le nom du graphe est obligatoire",
+      "createFailedStatus": "Impossible de créer le graphe ({status})",
+      "noGraphSelected": "Aucun graphe sélectionné",
+      "importFailedStatus": "Échec de l’import ({status})",
+      "importFailed": "Échec de l’import",
+      "complete": "Import terminé",
+      "completeDetail": "{count, plural, one {# triplet importé} other {# triplets importés}} dans « {graph} »",
+      "dropTitle": "Déposez votre fichier RDF ici",
+      "dropHint": "ou cliquez pour parcourir — {formats}",
+      "removeFile": "Retirer le fichier",
+      "parseError": "Erreur d’analyse du fichier",
+      "classes": "Classes",
+      "individuals": "Individus",
+      "totalTriples": "Triplets au total",
+      "objectProperties": "Propriétés d’objet",
+      "destination": "Graphe de destination",
+      "createNew": "Créer un graphe",
+      "graphName": "Nom du graphe *",
+      "graphNamePlaceholder": "p. ex. Graphe clients",
+      "importExisting": "Importer dans un graphe existant",
+      "loadingGraphs": "Chargement des graphes…",
+      "noGraphs": "Aucun graphe disponible dans cet espace de travail.",
+      "importing": "Import en cours…",
+      "history": "Historique des imports",
+      "file": "Fichier",
+      "graph": "Graphe",
+      "triples": "Triplets"
+    },
+    "createGraph": {
+      "rolePlaceholder": "Rechercher ou créer un rôle…",
+      "adminRole": "Le rôle Admin ne peut pas être attribué",
+      "noMatchingRole": "Aucun rôle correspondant",
+      "createRole": "Créer <name>« {role} »</name>",
+      "loadForEditFailed": "Impossible de charger le graphe à modifier",
+      "updateFailedStatus": "Impossible de mettre à jour le graphe ({status})",
+      "createFailedStatus": "Impossible de créer le graphe ({status})",
+      "updateFailed": "Impossible de mettre à jour le graphe",
+      "createFailed": "Impossible de créer le graphe",
+      "updatedToast": "Graphe mis à jour",
+      "createdToast": "Graphe créé",
+      "toastName": "« {name} »",
+      "newTitle": "Nouveau graphe",
+      "editTitle": "Modifier le graphe",
+      "editIntro": "Modifiez le libellé, le rôle et la description de ce graphe.",
+      "newIntro": "Créez un nouveau graphe nommé dans le triple store.",
+      "updatedSuccess": "Graphe « {name} » mis à jour.",
+      "createdSuccess": "Graphe « {name} » créé.",
+      "roleLine": "Rôle : {role}",
+      "backToNetwork": "Retour au réseau",
+      "createAnother": "En créer un autre",
+      "openInExplore": "Ouvrir dans Explorer",
+      "label": "Libellé *",
+      "labelPlaceholder": "p. ex. Graphe de connaissances clients",
+      "role": "Rôle *",
+      "loadingRoles": "Chargement des rôles…",
+      "existingInRole": "Graphes existants avec ce rôle",
+      "noGraphsInRole": "Aucun graphe n’utilise actuellement le rôle « {role} ».",
+      "optional": "(facultatif)",
+      "descriptionPlaceholder": "Brève description de ce graphe…",
+      "accessNoun": "graphe",
+      "saveChanges": "Enregistrer les modifications",
+      "createGraph": "Créer le graphe"
+    },
+    "sparqlQueryPreview": {
+      "title": "Aperçu de la requête SPARQL",
+      "collapseAllSteps": "Replier toutes les étapes",
+      "expandAllSteps": "Déplier toutes les étapes",
+      "collapseAll": "Tout replier",
+      "expandAll": "Tout déplier",
+      "copyFullQueryTitle": "Copier la requête CONSTRUCT complète dans le presse-papiers",
+      "copyFullQuery": "Copier la requête complète",
+      "empty": "Aucune étape enregistrée pour l’instant. Utilisez Rechercher, Filtre de classe, ou sélectionnez des instances pour construire une requête.",
+      "fullQuery": "Requête CONSTRUCT complète",
+      "stepCount": "{count, plural, one {# étape} other {# étapes}}",
+      "removeStep": "Supprimer l’étape",
+      "steps": {
+        "search": "Recherche",
+        "class_filter": "Filtre de classe",
+        "property_filter": "Filtre de propriété",
+        "instance_select": "Sélection d’instance",
+        "relation_select": "Sélection de relation",
+        "exclusion": "Exclusion",
+        "default_properties": "Propriétés par défaut",
+        "property_projection": "Projection de propriétés"
+      }
+    },
+    "checkboxFilter": {
+      "selected": "{count, plural, one {# sélectionné} other {# sélectionnés}}",
+      "filterPlaceholder": "Filtrer...",
+      "visibleSelected": "{selected} / {total}",
+      "noOptions": "Aucune option"
+    },
+    "detailNetwork": {
+      "label": "Réseau",
+      "open": "Ouvrir le réseau",
+      "closeRelationship": "Fermer la relation",
+      "noConnections": "Aucune connexion à afficher dans ce réseau.",
+      "noRestrictions": "Aucune restriction à afficher.",
+      "searchTerms": "Rechercher des termes…"
+    },
+    "instanceNetworkCanvas": {
+      "loading": "Chargement du réseau…",
+      "searchInstances": "Rechercher des instances…",
+      "searchLabel": "Rechercher dans ce réseau",
+      "clearSearch": "Effacer la recherche",
+      "showing": "{shown} sur {total} affichés"
+    },
+    "graphMenuBar": {
+      "confirmTitle": "{action, select, clear {Vider le graphe « {name} » ?} other {Supprimer le graphe « {name} » ?}}",
+      "confirmDescription": "{action, select, clear {Supprime tous les triplets de ce graphe. Le graphe est conservé. Cette action est irréversible.} other {Supprime ce graphe et tous ses triplets. Cette action est irréversible.}}",
+      "confirmLabel": "{action, select, clear {Vider le graphe} other {Supprimer le graphe}}",
+      "failed": "{action, select, refresh {Échec de l’actualisation. Veuillez réessayer.} clear {Impossible de vider le graphe. Veuillez réessayer.} other {Impossible de supprimer le graphe. Veuillez réessayer.}}",
+      "menusLabel": "Menus du graphe de connaissances",
+      "title": "Graphe de connaissances",
+      "file": {
+        "label": "Fichier",
+        "createGraph": "Créer un graphe",
+        "createInstance": "Créer une instance",
+        "import": "Importer des triplets…",
+        "export": "Exporter des triplets…",
+        "edit": "Modifier le graphe…",
+        "clear": "Vider le graphe…",
+        "delete": "Supprimer le graphe…"
+      },
+      "view": {
+        "label": "Affichage",
+        "mode": "{mode, select, explorer {Explorateur} other {Composeur}}",
+        "openNetwork": "Ouvrir le réseau",
+        "manageInstances": "Gérer les instances",
+        "refreshing": "Actualisation…"
+      }
+    },
+    "graphObjectPage": {
+      "instances": "Instances",
+      "instance": "Instance",
+      "graphAccess": "{graph} · {access, select, editable {Modifiable} other {Lecture seule}}",
+      "refresh": "Actualiser l’instance",
+      "views": "Vues de l’instance",
+      "view": "{view, select, details {Détails} other {Réseau}}",
+      "selectGraph": "Sélectionnez un graphe pour ouvrir cette instance.",
+      "loadingNetwork": "Chargement du réseau…",
+      "loadingInstance": "Chargement de l’instance…",
+      "schemaNotice": "Cette instance provient du graphe Schema. Ses propriétés sont gérées dans l’ontologie source et sont ici en lecture seule.",
+      "readOnlyNotice": "Ce graphe est en lecture seule dans cet espace de travail.",
+      "checkingAccess": "Vérification des droits de modification…",
+      "permissionsFailed": "Impossible de charger les autorisations du graphe."
+    },
+    "individualsTable": {
+      "columns": {
+        "graph": "Graphe",
+        "uri": "URI",
+        "label": "Libellé",
+        "class": "Classe",
+        "bucket": "Catégorie",
+        "outgoing": "Propriétés d’objet sortantes (domaine)",
+        "incoming": "Propriétés d’objet entrantes (portée)",
+        "properties": "Propriétés"
+      },
+      "removeTitle": "{count, plural, one {Supprimer # instance ?} other {Supprimer # instances ?}}",
+      "removeDescription": "{count, plural, one {# instance et tous ses triplets seront définitivement supprimés du graphe. Cette action est irréversible.} other {# instances et tous leurs triplets seront définitivement supprimés du graphe. Cette action est irréversible.}}",
+      "removeConfirm": "{count, plural, one {Supprimer # instance} other {Supprimer # instances}}",
+      "count": "{count, plural, one {# instance} other {# instances}}",
+      "countSelected": "{count, plural, one {# instance sélectionnée} other {# instances sélectionnées}}",
+      "removing": "Suppression…",
+      "removeSelected": "Supprimer la sélection ({count})",
+      "selectAll": "Sélectionner toutes les instances",
+      "selectOne": "Sélectionner {name}"
+    },
+    "columnResizeHandle": {
+      "label": "Redimensionner la colonne {column}",
+      "hint": "Faites glisser pour redimensionner · Double-cliquez pour ajuster au contenu"
+    },
+    "instanceInspector": {
+      "label": "Détails de l’instance",
+      "close": "Fermer l’inspecteur",
+      "graph": "Graphe",
+      "loading": "Chargement des détails…",
+      "properties": "Propriétés",
+      "noProperties": "Aucune propriété enregistrée.",
+      "relationships": "Relations",
+      "direction": "Sens de la relation",
+      "role": "{role, select, domain {Sortantes} other {Entrantes}}",
+      "noRelationships": "{role, select, domain {Aucune relation sortante enregistrée.} other {Aucune relation entrante enregistrée.}}",
+      "identifiers": "Identifiants",
+      "class": "Classe",
+      "openPage": "Ouvrir la page",
+      "openFullPage": "Ouvrir la page complète"
+    },
+    "visNetwork": {
+      "ledgerConnection": "Lien du registre source",
+      "bfoBuckets": "Les 7 catégories BFO"
+    },
+    "relationPickers": {
+      "selectTarget": "Rechercher et choisir la cible",
+      "searchTargets": "Rechercher des instances cibles…",
+      "searching": "Recherche…",
+      "noMatches": "Aucune instance correspondante"
+    },
+    "individualsBrowser": {
+      "title": "Instances",
+      "graphsFailedStatus": "Impossible de charger les graphes ({status})",
+      "graphsFailed": "Impossible de charger les graphes",
+      "searchFailedStatus": "La recherche a échoué ({status})",
+      "searchFailed": "La recherche a échoué",
+      "noGraphsInWorkspace": "Aucun graphe disponible dans cet espace de travail.",
+      "selectAllVisible": "Sélectionner toutes les instances visibles",
+      "selected": "{count, plural, one {# sélectionnée} other {# sélectionnées}}",
+      "searchPlaceholder": "Rechercher des instances, puis Entrée",
+      "clearSearch": "Effacer la recherche",
+      "graph": "Graphe",
+      "noGraphs": "Aucun graphe disponible.",
+      "buckets": "Catégories",
+      "noBuckets": "Aucune catégorie disponible.",
+      "classes": "Classes",
+      "noClasses": "Aucune classe trouvée.",
+      "selectClass": "Choisissez une classe",
+      "emptyHint": "Saisissez une recherche et appuyez sur Entrée, ou sélectionnez une ou plusieurs classes (avec Tout sélectionner) pour afficher les résultats.",
+      "noInstances": "Aucune instance trouvée.",
+      "selectHint": "Sélectionnez une instance dans le panneau de gauche pour voir ses propriétés de données et d’objet, ou créez une instance.",
+      "newInstance": "Nouvelle instance"
+    },
+    "clustersMode": {
+      "groupings": {
+        "class": "Classes",
+        "instances": "Instances",
+        "bucket": "BFO 7B"
+      },
+      "instancesFailed": "Impossible de charger les instances.",
+      "allBuckets": "Toutes les catégories",
+      "groupBy": "Regrouper par",
+      "instanceCount": "{instances, plural, one {# instance} other {# instances}} · {relations, plural, one {# relation} other {# relations}}",
+      "clusterCount": "{clusters, plural, one {# groupe} other {# groupes}} · {links, plural, one {# lien} other {# liens}}",
+      "searchInstances": "Rechercher dans les instances",
+      "searchClusters": "Rechercher dans les groupes",
+      "filters": "Filtres",
+      "filtersPanel": "Filtres des groupes",
+      "closeFilters": "Fermer les filtres",
+      "bfoCategories": "Catégories BFO",
+      "classes": "Classes",
+      "showFewer": "Afficher moins",
+      "showAll": "Tout afficher ({count, number})",
+      "showEveryCategory": "Afficher toutes les catégories et classes",
+      "instances": "Instances",
+      "instancesHint": "Les {count, number} premières instances du graphe avec leurs voisins et leurs relations (200 au plus), colorées par catégorie BFO. Sélectionnez-en une pour voir ses liens ; ouvrez-la dans Explorer pour les suivre plus loin.",
+      "relationsBetween": "Relations entre groupes",
+      "relationsHint": "Une ligne relie deux groupes quand leurs instances sont liées ; son nombre indique combien de relations. À 1, toutes les lignes s’affichent ; augmentez-le pour masquer les lignes ayant moins de relations.",
+      "minWeightTitle": "Masquer les lignes entre groupes ayant moins de relations que ce nombre",
+      "atLeast": "Au moins",
+      "layout": "Disposition",
+      "relationsTruncated": "Certaines relations ont été laissées de côté (200 au plus) : ouvrez une instance dans Explorer pour parcourir les siennes page par page.",
+      "instancesCanvas": "Canevas des instances",
+      "loadingInstances": "Chargement des instances…",
+      "instancesLegend": "Double-cliquez sur une instance pour l’explorer.",
+      "selectedInstance": "Instance sélectionnée",
+      "openPageOf": "Ouvrir la page de {name}",
+      "openPage": "Ouvrir sa page",
+      "relationsShown": "Relations affichées",
+      "openInExplore": "Ouvrir dans Explorer",
+      "loadingCounts": "Chargement des décomptes du graphe…",
+      "noCountedClass": "Aucune classe décomptée dans ce graphe pour l’instant : ses décomptes sont encore en cours de calcul.",
+      "clusters": "Groupes",
+      "linksPending": "Les relations entre groupes seront calculées lors de la prochaine actualisation des décomptes de ce graphe. Les groupes et leurs tailles sont déjà réels.",
+      "clusterInstances": "{count, plural, one {# instance} other {# instances}}",
+      "clustersCanvas": "Canevas des groupes",
+      "clustersLegend": "Les positions viennent d’une disposition par forces selon les liens entre groupes : la proximité indique qu’ils sont liés, pas qu’ils ont le même sens. Double-cliquez sur une catégorie pour ouvrir ses classes, sur une classe pour explorer ses instances.",
+      "selectedCluster": "Groupe sélectionné",
+      "internalRelations": "Relations internes",
+      "externalRelations": "Relations externes",
+      "drillDown": "Détailler",
+      "mostLinked": "Le plus lié à",
+      "composition": "Composition",
+      "classCount": "{count, plural, one {# classe} other {# classes}}",
+      "explore": "Explorer",
+      "moreClasses": "Et {count, plural, one {# autre classe} other {# autres classes}}.",
+      "pending": {
+        "planned": "<strong>{title} est prévu pour {planned}</strong> (#{issue}) ; rien n’est simulé ici.",
+        "shows": "Ce qu’il affichera",
+        "needs": "Ce qu’il attend"
+      }
+    },
+    "individualPage": {
+      "saveFailed": "La modification n’a pas pu être enregistrée. Veuillez réessayer.",
+      "exploreTitle": "Explorer",
+      "exploreDescription": "Cette instance au centre de son graphe : ouvrez les liens d’un voisin, filtrez, changez la disposition.",
+      "notSpecified": "Non renseigné",
+      "notTyped": "Sans type",
+      "filterClasses": "Filtrer les classes",
+      "noClassMatches": "Aucune classe ne correspond à « {query} ».",
+      "valuesCount": "{count, plural, one {# valeur} other {# valeurs}}",
+      "hideDefinition": "Masquer sa définition",
+      "showDefinition": "Afficher sa définition",
+      "example": "Exemple",
+      "searchInstancePlaceholder": "Rechercher une instance de ce graphe par son nom…",
+      "searchInstance": "Rechercher une instance",
+      "instances": "Instances",
+      "searching": "Recherche…",
+      "noInstanceNamed": "Aucune instance de ce graphe ne porte ce nom.",
+      "typeToFind": "Saisissez un nom pour trouver l’instance à lier.",
+      "relinkLabel": "Lier une autre instance à la place de {name}",
+      "relinkTitle": "Lier une autre instance à la place",
+      "unlinkLabel": "Supprimer le lien vers {name}",
+      "unlinkTitle": "Supprimer ce lien",
+      "allLinksRemoved": "Tous les liens ont été retirés : l’enregistrement les supprime.",
+      "flowProperty": "propriété",
+      "flowInstance": "instance",
+      "relationsLabel": "{direction, select, outgoing {Relations sortantes} other {Relations entrantes}}",
+      "directionTitle": "{direction, select, outgoing {Sortantes} other {Entrantes}}",
+      "directionCounts": "{properties, plural, one {# propriété} other {# propriétés}}, {links, plural, one {# lien} other {# liens}}",
+      "noOutgoing": "Cette instance n’est liée à aucune autre instance.",
+      "noIncoming": "Aucune autre instance n’est liée à celle-ci.",
+      "valueLabel": "{name} {index}",
+      "empty": "Vide",
+      "doneEditingValue": "Terminer la modification de {name} {index}",
+      "editValue": "Modifier {name} {index}",
+      "removeValue": "Supprimer {name} {index}",
+      "allValuesRemoved": "Toutes les valeurs ont été retirées : l’enregistrement les supprime.",
+      "noImageAtPath": "Aucune image à ce chemin dans le stockage (un nouveau chemin s’affiche une fois enregistré).",
+      "imageDead": "Cette image ne se charge pas (le lien est mort ou refuse ce site).",
+      "imageBroken": "L’image ne se charge pas",
+      "readTriplesFailed": "Impossible de lire ses triplets.",
+      "removeFailed": "Impossible de supprimer l’instance.",
+      "removeTitle": "Supprimer {name}",
+      "removeDescription": "Supprime chaque triplet de ce graphe où figure l’instance : les siens, et ceux qui la mentionnent comme objet.",
+      "removing": "Suppression…",
+      "removeTriples": "{count, plural, one {Supprimer # triplet} other {Supprimer # triplets}}",
+      "readingTriples": "Lecture de ses triplets…",
+      "subject": "Sujet",
+      "predicate": "Prédicat",
+      "object": "Objet",
+      "typeCount": "Saisissez <strong>{count}</strong>, le nombre de triplets, pour les supprimer",
+      "triplesCount": "Nombre de triplets",
+      "loadingInstance": "Chargement de l’instance…",
+      "unreadable": "Cette instance n’a pas pu être lue.",
+      "instanceSection": "Instance {name}",
+      "instanceBadge": "Instance",
+      "readOnlyTitle": "Cet espace de travail lit ce graphe mais n’y écrit pas : ses paramètres de graphes listent les graphes où il écrit.",
+      "readOnly": "Lecture seule",
+      "logoAlt": "Logo de {name}",
+      "logoDescription": "Enregistré dans le logo de cette instance (une URL) ou logo_path (un chemin de fichier), avec Enregistrer les modifications.",
+      "logoDisabled": "Votre rôle dans ce graphe ne permet pas de modifier cette instance",
+      "removeInstance": "Supprimer l’instance",
+      "savedBang": "Enregistré !",
+      "saveChanges": "Enregistrer les modifications",
+      "unsaved": "Modifications non enregistrées.",
+      "discard": "Annuler les modifications",
+      "graph": "Graphe",
+      "dataProperties": "Propriétés de données",
+      "dataPropertiesDescription": "{count, plural, one {# propriété} other {# propriétés}} de cette instance, par nom.",
+      "noDataProperty": "Aucune autre propriété de données enregistrée pour cette instance.",
+      "relationships": "Relations",
+      "relationshipsDescription": "Ses liens vers d’autres instances de ce graphe : celles vers lesquelles elle pointe, puis celles qui pointent vers elle.",
+      "noRelationships": "Aucune relation enregistrée pour cette instance."
+    },
+    "knowledgeGraphPage": {
+      "title": "Graphe de connaissances",
+      "descriptionWorkspace": "Les graphes nommés que lit cet espace de travail : ouvrez-en un pour explorer ses instances",
+      "descriptionPlatform": "Chaque graphe nommé du triple store, par rôle",
+      "tabs": {
+        "knowledge": "Connaissances",
+        "instances": "Instances"
+      },
+      "loadingGraphs": "Chargement des graphes…",
+      "noGraphs": "Aucun graphe pour l’instant",
+      "noGraphsWorkspace": "Créez un graphe, ou demandez à un administrateur d’en partager un avec cet espace de travail.",
+      "noGraphsPlatform": "Le triple store ne contient encore aucun graphe nommé.",
+      "newGraph": "Nouveau graphe",
+      "filtered": "Filtré :",
+      "figuresLabel": "Chiffres des graphes",
+      "figures": {
+        "graphs": {
+          "label": "Graphes",
+          "title": "Nombre de graphes nommés listés dans cette vue, après les filtres de la barre latérale.",
+          "hint": "Graphes nommés dans cette vue"
+        },
+        "classes": {
+          "label": "Classes",
+          "title": "Objets distincts de rdf:type autres que owl:NamedIndividual (et les types de schéma OWL/RDFS). Une classe utilisée dans plusieurs graphes compte une fois.",
+          "hint": "rdf:type uniques autres que owl:NamedIndividual"
+        },
+        "instances": {
+          "label": "Instances",
+          "title": "Sujets distincts avec rdf:type owl:NamedIndividual (déclarations de schéma exclues). Un sujet présent dans plusieurs graphes compte une fois.",
+          "hint": "Sujets uniques typés owl:NamedIndividual"
+        },
+        "triples": {
+          "label": "Triplets",
+          "title": "Les déclarations (sujet, prédicat, objet) stockées dans les graphes listés, additionnées graphe par graphe : une déclaration stockée dans deux graphes compte deux fois.",
+          "hint": "Déclarations sujet, prédicat, objet"
+        }
+      },
+      "kpis": {
+        "counting": "Décompte en cours…",
+        "unreadable": "Lecture impossible",
+        "instances": {
+          "label": "Instances",
+          "note": "Uniques dans ce graphe",
+          "title": "IRI typées distinctes dans ce graphe. Les déclarations de schéma et les nœuds vides sont exclus."
+        },
+        "triples": {
+          "label": "Triplets",
+          "note": "Stockés dans ce graphe",
+          "title": "Triplets stockés de ce graphe nommé."
+        },
+        "coverage": {
+          "label": "Couverture des libellés",
+          "note": "{labeled} avec libellé · {missing} sans",
+          "title": "Instances ayant un libellé RDFS non vide dans ce graphe."
+        },
+        "breakdown": {
+          "classes": {
+            "label": "Classes",
+            "title": "Classes distinctes utilisées par les instances."
+          },
+          "named_individuals": {
+            "label": "Instances nommées",
+            "title": "Instances déclarées explicitement owl:NamedIndividual."
+          },
+          "predicates": {
+            "label": "Prédicats",
+            "title": "Prédicats distincts utilisés dans ce graphe."
+          },
+          "relations": {
+            "label": "Relations",
+            "title": "Triplets dont l’objet est une IRI, hors rdf:type."
+          },
+          "literal_values": {
+            "label": "Valeurs littérales",
+            "title": "Triplets dont l’objet est un littéral."
+          }
+        }
+      },
+      "overview": "Vue d’ensemble",
+      "breakdown": "Détail",
+      "acrossGraphs": "Les instances des graphes sélectionnés",
+      "instances": {
+        "classInstances": "Instances de la classe",
+        "classCount": "{count, plural, one {# classe} other {# classes}}",
+        "allInstances": "Toutes les instances",
+        "selectedGraph": "Graphe sélectionné",
+        "graphCount": "{count, plural, one {# graphe} other {# graphes}}",
+        "allGraphs": "Tous les graphes",
+        "loading": "Chargement des instances…",
+        "noMatchTitle": "Aucune instance ne correspond à cette recherche.",
+        "noMatchDescription": "Rien dans {graph} ne correspond à « {search} ».",
+        "none": "Aucune instance dans cette sélection.",
+        "rowNote": "une ligne par instance et par graphe",
+        "section": "Instances",
+        "inSelectedGraphs": "{count, plural, one {# instance} other {# instances}} dans les graphes sélectionnés",
+        "selectToInspect": "sélectionnez une instance pour l’inspecter",
+        "readOnly": "lecture seule",
+        "openInOntology": "Ouvrir dans Ontologie",
+        "search": "Rechercher des instances",
+        "searchPlaceholder": "Rechercher des instances, appuyez sur Entrée…",
+        "instance": "Instance"
+      }
+    },
+    "networkBar": {
+      "modes": "Modes du réseau",
+      "plannedFor": "Prévu pour {when}"
+    },
+    "networkWorkspace": {
+      "paths": {
+        "title": "Chemins",
+        "shows": {
+          "chains": "Les chaînes de relations affirmées entre une instance source et une instance cible, en graphe et en liste",
+          "details": "Leurs instances intermédiaires, prédicats, sauts et le graphe d’où vient chaque triplet",
+          "options": "Profondeur (3 par défaut), sens, prédicats autorisés ou exclus, nœuds génériques écartés"
+        },
+        "needs": {
+          "search": "Une recherche de chemins bornée sur le serveur (profondeur, plafond de voisins par étape, délai, 10 chemins au plus), limitée aux graphes que vous pouvez lire",
+          "today": "Aujourd’hui, le serveur lit les voisins d’une instance à la fois (Explorer) : une recherche de chemins construite dessus dans le navigateur serait illimitée"
+        }
+      },
+      "timeline": {
+        "title": "Chronologie",
+        "shows": {
+          "process": "Une chronologie des processus : rôles, mandats, projets, processus et événements en lignes et en intervalles",
+          "network": "Un réseau temporel : les relations actives à une date ou sur une période",
+          "undated": "Les relations sans date connue dans un groupe à part, jamais lues comme actives ou inactives"
+        },
+        "needs": {
+          "inventory": "Un inventaire des propriétés temporelles que portent les ontologies et ce graphe (dates d’événements, début et fin de processus, validité des relations)",
+          "dates": "Distinguer les dates d’événements des dates d’import et d’assertion, que le graphe n’enregistre pas encore"
+        }
+      }
+    },
+    "graphIndividualsDatabase": {
+      "columns": {
+        "name": "Instance",
+        "class": "Classe",
+        "bucket": "BFO 7 buckets",
+        "iri": "IRI",
+        "outgoing": "Sortantes",
+        "incoming": "Entrantes",
+        "properties": "Propriétés"
+      },
+      "views": {
+        "gallery": "Galerie",
+        "table": "Tableau"
+      },
+      "factTitle": "{label} : {value}",
+      "instance": "Instance",
+      "instances": "Instances",
+      "loadFailed": "Impossible de charger les instances.",
+      "exportSheet": "Instances",
+      "count": "{count, plural, one {# instance} other {# instances}}",
+      "searchedServer": "Les instances de tout le graphe dont le nom ou l’IRI contient la recherche.",
+      "searchedServerFirst": "Les instances de tout le graphe dont le nom ou l’IRI contient la recherche (les {count, number} premières).",
+      "truncated": "Les {count, number} premières instances de ce graphe : la recherche les lit toutes.",
+      "loading": "Chargement des instances…",
+      "noMatch": "Aucune instance ne correspond à cette vue. Modifiez la recherche ou les filtres.",
+      "empty": "Ce graphe ne contient aucune instance.",
+      "showMore": "Afficher plus d’instances ({shown, number} sur {count, number})"
+    },
+    "graphIndividualsNetwork": {
+      "loading": "Chargement du réseau…",
+      "network": "Réseau",
+      "bucketsView": "BFO 7 Buckets",
+      "instances": "{count, plural, one {# instance} other {# instances}}",
+      "relations": "{count, plural, one {# relation} other {# relations}}",
+      "firstOfGraph": "les {count, number} premières du graphe",
+      "relationsLeftOut": "certaines relations écartées",
+      "noMatch": "Aucune instance ne correspond à la recherche.",
+      "empty": "Ce graphe ne contient aucune instance à dessiner.",
+      "graph": "Graphe",
+      "zone": "Zone",
+      "relationsToggle": "Relations",
+      "graphNetwork": "Réseau du graphe",
+      "instance": "Instance"
+    },
+    "graphsDatabase": {
+      "badge": "{count, plural, one {# graphe} other {# graphes}}",
+      "columns": {
+        "name": "Graphe",
+        "description": "Description",
+        "role": "Rôle",
+        "iri": "IRI",
+        "triples": "Triplets",
+        "instances": "Instances",
+        "classes": "Classes",
+        "owner": "Espace de travail propriétaire",
+        "access": "Accès",
+        "updated": "Mis à jour"
+      },
+      "thisWorkspace": "Cet espace de travail",
+      "otherWorkspace": "Un autre espace de travail",
+      "access": {
+        "write": "Lecture et écriture",
+        "read": "Lecture seule"
+      },
+      "views": {
+        "gallery": "Galerie",
+        "table": "Tableau",
+        "graphs": "Graphes"
+      },
+      "counting": "Comptage…",
+      "unavailable": "Indisponible : {metrics}",
+      "incomplete": "Mesures incomplètes",
+      "open": "Ouvrir {name}",
+      "noMatch": "Aucun graphe ne correspond à cette vue. Modifiez la recherche ou les filtres."
+    },
+    "graphTabsPage": {
+      "loadingUniverse": "Chargement de l’univers de connaissances…",
+      "notSpecified": "Non renseigné",
+      "thisWorkspace": "Cet espace de travail",
+      "otherWorkspace": "Un autre espace de travail",
+      "readWrite": "Lecture et écriture",
+      "readOnly": "Lecture seule",
+      "graphLabel": "Graphe {name}",
+      "fields": {
+        "iri": "IRI",
+        "role": "Rôle",
+        "owner": "Espace de travail propriétaire",
+        "access": "Accès",
+        "triples": "Triplets",
+        "instances": "Instances",
+        "named": "Instances nommées",
+        "classes": "Classes",
+        "predicates": "Prédicats",
+        "relations": "Relations",
+        "literals": "Valeurs littérales",
+        "coverage": "Couverture des libellés",
+        "updated": "Dernière modification",
+        "computed": "Compté le"
+      },
+      "views": {
+        "label": "Vues du graphe",
+        "table": "Tableau",
+        "gallery": "Galerie"
+      },
+      "badges": {
+        "triples": {
+          "title": "Triplets stockés dans ce graphe nommé.",
+          "value": "{count, plural, one {# triplet} other {# triplets}}"
+        },
+        "instances": {
+          "title": "IRI typées distinctes de ce graphe, chacune comptée une fois. Les déclarations de schéma et les nœuds anonymes sont exclus.",
+          "value": "{count, plural, one {# instance} other {# instances}}"
+        }
+      },
+      "knowledgeUniverse": "Univers de connaissances",
+      "knowledgeComposition": "Composition des connaissances",
+      "allGraphs": "Tous les graphes",
+      "close": "Fermer le graphe"
+    },
+    "graphCompositionDetail": {
+      "readFailed": "Impossible de lire les instances.",
+      "description": "{unit, select, relations {{count, plural, one {# relation} other {# relations}}} other {{count, plural, one {# instance} other {# instances}}}}",
+      "descriptionListed": "{unit, select, relations {{count, plural, one {# relation} other {# relations}}} other {{count, plural, one {# instance} other {# instances}}}} · {more, select, yes {{listed, number}+ instances listées} other {{listed, plural, one {# instance listée} other {# instances listées}}}}",
+      "exploreSelected": "Explorer les {count, number} sélectionnées",
+      "searchPlaceholder": "Rechercher dans les instances…",
+      "searchLabel": "Rechercher dans les instances de {name}",
+      "noMatch": "Aucune instance ne correspond à « {search} ».",
+      "empty": "Aucune instance à lister.",
+      "listLabel": "Instances de {name}",
+      "select": "Sélectionner {name}",
+      "exploreAround": "Explorer le graphe autour de {name}",
+      "openPageOf": "Ouvrir la page de {name}",
+      "openPage": "Ouvrir sa page",
+      "reading": "Lecture des instances…"
+    },
+    "graphKnowledgeComposition": {
+      "sets": {
+        "buckets": "BFO 7 buckets",
+        "classes": "Classes",
+        "relations": "Relations"
+      },
+      "sumTitle": "{unit, select, relations {{count, plural, one {# relation} other {# relations}}} other {{count, plural, one {# instance} other {# instances}}}} dans les barres ci-dessous",
+      "share": "{count, number} ({share, number, ::percent})",
+      "bar": "{name} : {share} des {unit, select, relations {relations} other {instances}}",
+      "barAction": "{name} : {share} des {unit, select, relations {relations} other {instances}}. {action}",
+      "label": "Composition",
+      "dataShown": "Données affichées",
+      "openClusters": "Ouvrir les clusters",
+      "openItsClusters": "Ouvrir ses clusters",
+      "showInstances": "Afficher ses instances",
+      "counting": "Comptage…",
+      "openInstances": "Ouvrir les instances",
+      "exploreInGraph": "Explorer dans le graphe",
+      "openGraphs": "Ouvrir les graphes",
+      "openInGraphs": "Ouvrir dans les graphes",
+      "showLinkedFrom": "Afficher les instances d’où elle part",
+      "relationsPending": "Calculé au prochain recomptage de ce graphe.",
+      "noRelations": "Aucune relation entre les instances."
+    },
+    "graphKnowledgeUniverse": {
+      "empty": "Aucune classe comptée pour l’instant : l’univers apparaît une fois les comptes du graphe calculés.",
+      "label": "Univers de connaissances",
+      "meta": "{classes, plural, one {# classe} other {# classes}} · {links, plural, one {# lien} other {# liens}}",
+      "metaLeftOut": "{classes, plural, one {# classe} other {# classes}} · {links, plural, one {# lien} other {# liens}} · les {classes, number} plus grandes sur {total, number}",
+      "resetCamera": "Réinitialiser la caméra",
+      "fullScreen": "Plein écran",
+      "stage3d": "Univers de connaissances : classes en 3D",
+      "stage2d": "Univers de connaissances : classes en 2D",
+      "nodeFacts": "{count, plural, one {# instance} other {# instances}} · {bucket}",
+      "nodeTitle": "{name} : {count, plural, one {# instance} other {# instances}}",
+      "explore": "Explorer dans les graphes",
+      "legendLabel": "Comment le lire",
+      "legend": "Taille : instances de la classe. Épaisseur : relations entre classes. Positions : une disposition par forces sur les liens, pas une mesure du sens.",
+      "legendPending": "Taille : instances de la classe. Épaisseur : relations entre classes. Positions : une disposition par forces sur les liens, pas une mesure du sens. Les liens apparaissent au prochain recomptage de ce graphe."
+    },
+    "graphsInstancesTable": {
+      "columns": {
+        "name": "Instance",
+        "class": "Classe",
+        "bucket": "BFO 7 buckets",
+        "graph": "Graphe",
+        "iri": "IRI"
+      },
+      "sheet": "Instances",
+      "loading": "Chargement des instances…",
+      "indexing": "Ces graphes sont encore en cours d’indexation : leurs instances s’affichent une fois leurs comptes calculés.",
+      "empty": "Aucune instance dans ces graphes.",
+      "showMore": "Afficher plus d’instances ({count, number} affichées)"
+    },
+    "graphsKnowledge": {
+      "loadingUniverse": "Chargement de l’univers de connaissances…",
+      "graphs": "Les graphes",
+      "seeMore": "Voir plus ({next, number} sur {count, number})",
+      "universe": "Univers de connaissances",
+      "composition": "Composition des connaissances",
+      "loading": "Chargement des connaissances de ces graphes…"
+    },
+    "instancesTable": {
+      "columns": {
+        "label": "Libellé",
+        "class": "Classe",
+        "graph": "Graphe",
+        "uri": "URI",
+        "bucket": "Catégorie",
+        "outgoing": "Sortantes",
+        "incoming": "Entrantes",
+        "properties": "Propriétés"
+      },
+      "sheet": "Instances",
+      "onPage": "{count, plural, one {# instance sur cette page} other {# instances sur cette page}}",
+      "pagingTitle": "Le serveur pagine les instances ; un en-tête trie et filtre la page affichée.",
+      "paging": "les en-têtes trient et filtrent cette page",
+      "label": "Instances",
+      "noun": "instances"
+    },
+    "createIndividual": {
+      "classOption": "{label} ({count})",
+      "selectClass": "Sélectionnez une classe",
+      "searchClasses": "Rechercher des classes…",
+      "clearSelection": "Effacer la sélection",
+      "noMatchingClass": "Aucune classe correspondante",
+      "bucketNotClassified": "Catégorie BFO : non classée",
+      "bucketLabel": "Catégorie BFO :",
+      "createFailedStatus": "Impossible de créer l’individu ({status})",
+      "createFailed": "Impossible de créer l’individu",
+      "title": "Nouvel individu",
+      "intro": "Ajoutez un NamedIndividual OWL avec les propriétés de données de sa classe.",
+      "createdSuccess": "Individu « {name} » créé.",
+      "typeLine": "Type : {type}",
+      "properties": "Propriétés",
+      "createAnother": "En créer un autre",
+      "openInExplore": "Ouvrir dans Explorer",
+      "label": "Libellé *",
+      "labelPlaceholder": "p. ex. Acme Corporation",
+      "class": "Classe",
+      "classAggregated": "(cumulé sur tous les graphes)",
+      "loadingClasses": "Chargement des classes…",
+      "loadingClassMeta": "Chargement des métadonnées de la classe…",
+      "graph": "Graphe *",
+      "loadingGraphs": "Chargement des graphes…",
+      "noWritableGraphs": "Aucun graphe modifiable disponible. Les graphes d’administration (schema, nexus) ne peuvent pas être sélectionnés.",
+      "adminExcluded": "Les graphes d’administration sont exclus de cette liste.",
+      "selectClassForProperties": "Sélectionnez une classe pour voir les propriétés de données autorisées.",
+      "loadingProperties": "Chargement des propriétés de la classe sélectionnée…",
+      "noDatatypeProperties": "Aucune propriété de données déclarée pour cette classe dans le graphe du schéma.",
+      "valueFor": "Valeur de {property}",
+      "relations": "Relations",
+      "noObjectPropertiesTitle": "Aucune propriété d’objet déclarée pour cette classe",
+      "addRelation": "Ajouter une relation",
+      "selectClassForRelations": "Sélectionnez une classe pour voir les propriétés d’objet et les portées autorisées.",
+      "loadingRelations": "Chargement des relations de la classe sélectionnée…",
+      "noObjectProperties": "Aucune propriété d’objet ni restriction déclarée pour cette classe dans le graphe du schéma.",
+      "relationsHint": "Ajoutez des relations avec les propriétés d’objet autorisées pour cette classe. Les cibles sont filtrées d’après les restrictions de la classe et les portées déclarées.",
+      "anyIndividual": "N’importe quel individu de ce graphe",
+      "searchRelation": "Rechercher une relation…",
+      "searchRelationLabel": "Rechercher un libellé de relation…",
+      "noMatchingRelations": "Aucune relation correspondante",
+      "removeRelation": "Retirer la relation",
+      "allowedRange": "Portée autorisée : {range}",
+      "createIndividual": "Créer l’individu"
+    },
+    "nodeTable": {
+      "csv": {
+        "title": "Options d’export CSV",
+        "encoding": "Encodage",
+        "encodings": {
+          "utf-8": "UTF-8",
+          "utf-8-bom": "UTF-8 avec BOM (Excel)",
+          "windows-1252": "Windows-1252 (Europe occidentale)",
+          "latin-1": "Latin-1 / ISO-8859-1",
+          "iso-8859-15": "ISO-8859-15 (Latin-9, signe €)"
+        },
+        "columnSeparator": "Séparateur de colonnes",
+        "semicolon": "Point-virgule ( ; )",
+        "comma": "Virgule ( , )",
+        "tab": "Tabulation",
+        "pipe": "Barre verticale ( | )",
+        "decimalSeparator": "Séparateur décimal",
+        "period": "Point ( . )"
+      },
+      "searchValues": "Rechercher des valeurs…",
+      "selectAll": "(Tout sélectionner)",
+      "noValues": "Aucune valeur",
+      "allSelected": "Tout est sélectionné",
+      "selectedCount": "{selected, number} / {total, number}",
+      "rowsShown": "{shown, number} sur {total, plural, one {# ligne affichée} other {# lignes affichées}}",
+      "clearFilters": "Effacer tous les filtres",
+      "exportTitle": "Exporter les lignes visibles en CSV",
+      "exportCsv": "Exporter en CSV",
+      "filterActive": "Filtre actif ({count, plural, one {# valeur} other {# valeurs}})",
+      "noRows": "Aucune ligne ne correspond aux filtres.",
+      "range": "{from}–{to} sur {total, plural, one {# ligne} other {# lignes}}",
+      "rows": "Lignes :",
+      "relationColumn": "Relation"
+    },
+    "instanceEditor": {
+      "saveFailed": "La modification n’a pas pu être enregistrée. Veuillez réessayer.",
+      "readOnly": "Ce graphe est en lecture seule.",
+      "deleteDataPropertyTitle": "Supprimer la propriété de données ?",
+      "deleteDataPropertyBody": "Retirer « {property} » = « {value} » de cette instance.",
+      "addRelationFailed": "Impossible d’ajouter la relation ({status})",
+      "deleteObjectPropertyTitle": "Supprimer la propriété d’objet ?",
+      "deleteObjectPropertyBody": "Retirer « {property} » → « {target} » de cette instance.",
+      "addPropertyFailed": "Impossible d’ajouter la propriété ({status})",
+      "deleteInstanceTitle": "Supprimer l’instance ?",
+      "deleteInstanceBody": "« {name} » et tous ses triplets seront définitivement supprimés du graphe.",
+      "noIdentifier": "Cette instance n’a pas d’identifiant.",
+      "imageDisabled": "Votre rôle dans l’espace de travail ne permet pas de modifier cette image",
+      "loadingProperties": "Chargement des propriétés…",
+      "properties": "Propriétés",
+      "noProperties": "Aucune propriété pour l’instant.",
+      "editProperty": "Modifier la propriété",
+      "removeValue": "Retirer cette valeur",
+      "valueFor": "Valeur de {property}",
+      "propertyValue": "Valeur de la propriété",
+      "saveProperty": "Enregistrer la propriété",
+      "removeRow": "Retirer la ligne",
+      "addProperty": "Ajouter une propriété",
+      "newProperty": "Nouvelle propriété",
+      "anotherRow": "Autre ligne",
+      "loadingAvailableProperties": "Chargement des propriétés disponibles…",
+      "noDatatypeProperties": "Aucune propriété de données trouvée pour cette classe.",
+      "assignClassForProperties": "Attribuez une classe à cette instance pour ajouter des propriétés de données.",
+      "enterValue": "Saisissez une valeur",
+      "network": "Réseau",
+      "noNetwork": "Aucun réseau à afficher.",
+      "connections": "Connexions",
+      "noConnections": "Aucune connexion pour l’instant.",
+      "searchRelation": "Rechercher une relation…",
+      "searchRelationLabel": "Rechercher un libellé de relation…",
+      "noMatchingRelations": "Aucune relation correspondante",
+      "saveRelation": "Enregistrer la relation",
+      "editRelation": "Modifier la relation",
+      "removeRelation": "Retirer la relation",
+      "addConnection": "Ajouter une connexion",
+      "newConnection": "Nouvelle connexion",
+      "loadingRelations": "Chargement des relations disponibles…",
+      "noObjectProperties": "Aucune propriété d’objet trouvée pour cette classe.",
+      "assignClassForRelations": "Attribuez une classe à cette instance pour ajouter des relations."
+    }
+  },
+  "ontology": {
+    "dashboard": {
+      "kinds": {
+        "ontology": "Ontologie",
+        "entity": "Classe",
+        "relationship": "Propriété d’objet",
+        "attribute": "Propriété de données",
+        "annotation": "Propriété d’annotation",
+        "individual": "Individus",
+        "restriction": "Restriction OWL"
+      }
+    },
+    "spacing": {
+      "compact": "Compact",
+      "comfortable": "Confortable",
+      "spacious": "Spacieux"
+    },
+    "model": {
+      "number": "{value, number}",
+      "percent": "{value, number, percent}",
+      "ontologiesBadge": "{count, plural, one {# ontologie} other {# ontologies}}",
+      "source": "{source, select, workspace {Espace de travail} other {Module}}",
+      "ontologyColumns": {
+        "name": "Ontologie",
+        "module": "Module",
+        "source": "Source",
+        "description": "Description",
+        "types": "Types",
+        "classes": "Classes",
+        "properties": "Propriétés",
+        "individuals": "Individus",
+        "coverage": "Couverture",
+        "imports": "Imports"
+      },
+      "appliedFilter": "{property} {operator} {value}",
+      "appliedFilterNoValue": "{property} {operator}",
+      "viewTypes": {
+        "gallery": "Galerie",
+        "table": "Tableau",
+        "list": "Liste",
+        "network": "Réseau"
+      },
+      "bucketsView": "BFO 7 catégories",
+      "figures": {
+        "entity": "Classes",
+        "relationship": "Propriétés d’objet",
+        "attribute": "Propriétés de données",
+        "annotation": "Propriétés d’annotation",
+        "restriction": "Restrictions"
+      },
+      "metadataDefinitions": {
+        "label": "rdfs:label donne un nom lisible à une ressource (classe, propriété, individu ou ontologie).",
+        "definition": "skos:definition énonce le sens d’un concept, en prose ou dans un autre littéral.",
+        "example": "skos:example donne un exemple d’utilisation ou d’instanciation d’un concept."
+      },
+      "returnTo": "{view, select, overview {Vue d’ensemble} types {Réseau} network {BFO 7 catégories} terms {Termes} details {Détails} other {Toutes les ontologies}}",
+      "termColumns": {
+        "name": "Nom",
+        "type": "Type",
+        "definition": "Définition",
+        "iri": "IRI",
+        "subClassOf": "Sous-classe de",
+        "instanceOf": "Instance de",
+        "bucket": "Catégorie BFO",
+        "domain": "Domaine",
+        "range": "Portée",
+        "inverse": "Inverse",
+        "examples": "Exemples",
+        "property": "Propriété",
+        "constraint": "Contrainte",
+        "target": "Cible"
+      }
+    },
+    "views": {
+      "classes": "Classes",
+      "relations": "Propriétés d’objet",
+      "attributes": "Propriétés de données",
+      "annotations": "Annotations",
+      "individuals": "Individus",
+      "network": "Réseau",
+      "overview": "Tableau de bord",
+      "details": "Détails",
+      "system": "Système"
+    },
+    "menu": {
+      "label": "Menus de l’ontologie",
+      "title": "Ontologie",
+      "file": "Fichier",
+      "view": "Affichage",
+      "newClass": "Nouvelle classe",
+      "newObjectProperty": "Nouvelle propriété d’objet",
+      "importOntology": "Importer une ontologie…",
+      "exportOntology": "Exporter une ontologie…",
+      "sidebar": "Barre latérale",
+      "files": "Fichiers",
+      "dictionary": "Dictionnaire",
+      "connectors": "Connecteurs",
+      "rightAngles": "Angles droits",
+      "curves": "Courbes",
+      "spacing": "Espacement",
+      "refreshing": "Actualisation…",
+      "refreshFailedStatus": "Échec de l’actualisation ({status}).",
+      "refreshFailed": "Échec de l’actualisation. Réessayez."
+    },
+    "overview": {
+      "loading": "Chargement des ontologies…",
+      "unreadFiles": "{count, plural, one {# fichier d’ontologie n’a pas pu être lu.} other {# fichiers d’ontologie n’ont pas pu être lus.}} Les décomptes reflètent les données chargées.",
+      "label": "Ontologies",
+      "title": "Ontologie",
+      "description": "Le vocabulaire de l’espace de travail : ouvrez une ontologie pour explorer ses types",
+      "newOntology": "Nouvelle ontologie",
+      "figures": "Chiffres des ontologies",
+      "emptyHint": "Aucune ontologie n’est encore proposée à cet espace de travail : un administrateur les attribue dans Paramètres › Ontologies."
+    },
+    "owl": {
+      "ontologies": {
+        "label": "Ontologies",
+        "definition": "En OWL, l’information est regroupée en ontologies, qui peuvent ensuite être stockées comme documents sur le World Wide Web. Un document OWL se compose d’en-têtes d’ontologie facultatifs et d’un nombre quelconque d’axiomes de classe, d’axiomes de propriété et de faits sur des individus."
+      },
+      "classes": {
+        "label": "Classes",
+        "definition": "Les classes offrent un mécanisme d’abstraction pour regrouper des ressources aux caractéristiques semblables. Chaque classe OWL est associée à un ensemble d’individus, appelé l’extension de la classe. Les individus de l’extension de la classe sont appelés les instances de la classe."
+      },
+      "objectProperties": {
+        "label": "Propriétés d’objet",
+        "definition": "Les propriétés d’objet relient des individus à des individus."
+      },
+      "dataProperties": {
+        "label": "Propriétés de données",
+        "definition": "Les propriétés de type de données relient des individus à des valeurs de données."
+      },
+      "annotationProperties": {
+        "label": "Propriétés d’annotation",
+        "definition": "Les propriétés d’annotation annotent les classes, les propriétés, les individus et les en-têtes d’ontologie. Elles n’ont aucune portée logique."
+      },
+      "restrictions": {
+        "label": "Restrictions",
+        "definition": "Une restriction de propriété est un type particulier de description de classe : la classe de tous les individus qui satisfont la restriction (owl:allValuesFrom, owl:someValuesFrom, owl:hasValue, cardinalité)."
+      }
+    },
+    "detail": {
+      "tabs": {
+        "overview": "Vue d’ensemble",
+        "types": "Réseau",
+        "terms": "Termes",
+        "details": "Détails"
+      },
+      "allOntologies": "Toutes les ontologies",
+      "close": "Fermer l’ontologie",
+      "tabsLabel": "Vues de l’ontologie",
+      "notInSelection": "Cette ontologie n’est pas dans l’espace de travail ni dans la sélection de la barre latérale.",
+      "kpis": "Indicateurs de l’ontologie",
+      "restrictionsTitle": "Énoncés owl:Restriction distincts faits dans cette ontologie. Ouvrez-les dans Termes.",
+      "figureTitle": "Filtrer la barre latérale et ouvrir Termes pour {kind}",
+      "openNetwork": "Ouvrir le réseau pour {kind}",
+      "saveUnavailable": "L’enregistrement de cette ontologie n’est pas encore disponible",
+      "unreadable": "Cette ontologie n’a pas pu être lue.",
+      "noClassesToDraw": "Aucune classe à dessiner.",
+      "noRestrictions": "Cette ontologie n’énonce aucune restriction.",
+      "noTypesOfKind": "Aucun type du genre choisi dans cette ontologie.",
+      "noTypes": "Aucun type n’est déclaré dans cette ontologie.",
+      "section": "Ontologie {name}"
+    },
+    "page": {
+      "loadingGraph": "Chargement du graphe...",
+      "created": "Ontologie créée",
+      "createdName": "« {name} »",
+      "graphFailed": "Impossible de charger le graphe de l’ontologie.",
+      "title": "Ontologie",
+      "ontologies": "Ontologies",
+      "views": "Vues de l’ontologie",
+      "connectionsAcross": "Connexions entre les fichiers d’ontologie de l’espace de travail",
+      "allFiles": "Tous les fichiers d’ontologie de l’espace de travail",
+      "fileImports": " · Imports de fichiers",
+      "loadingConnections": "Chargement des connexions du terme…",
+      "partialConnections": "Certains fichiers de l’espace de travail n’ont pas pu être lus. Les connexions peuvent être incomplètes.",
+      "termUnavailable": "Ce terme n’est pas disponible dans cet espace de travail.",
+      "searchTerms": "Rechercher des termes et des définitions",
+      "searchTermsPlaceholder": "Rechercher des termes…",
+      "referencedTitle": "Déclaré ailleurs ; une restriction de ce fichier y renvoie",
+      "referenced": "(référencé)",
+      "noMatchingTerms": "Aucun terme correspondant dans ce périmètre.",
+      "editingUnavailable": "La modification des fichiers d’ontologie n’est pas disponible dans cette vue.",
+      "browseClasses": "Parcourir les classes",
+      "network": {
+        "noComment": "Aucun commentaire",
+        "noDefinition": "Aucune définition",
+        "searchOntologies": "Rechercher des ontologies...",
+        "searchClasses": "Rechercher des classes...",
+        "clearSearch": "Effacer la recherche",
+        "hideHierarchy": "Masquer la hiérarchie SubclassOf",
+        "showHierarchy": "Afficher toute la hiérarchie SubclassOf (rdfs:subClassOf)",
+        "subclassOf": "SubclassOf",
+        "subclassOfLevels": "SubclassOf ({count, number})",
+        "hideTopLevel": "Masquer le premier niveau (−1)",
+        "showTopLevel": "Afficher un niveau supérieur de plus (+1)",
+        "topDown": "Hiérarchie de haut en bas (entité en haut)",
+        "leftRight": "Hiérarchie de gauche à droite (entité à gauche)",
+        "restrictionsTitle": "Afficher ou masquer les restrictions OWL (owl:Restriction)",
+        "restrictions": "Restrictions",
+        "propertiesTitle": "Afficher ou masquer les propriétés d’objet (rdfs:domain / rdfs:range)",
+        "properties": "Propriétés d’objet",
+        "legendTitle": "Afficher ou masquer la légende des 7 catégories BFO et ses filtres",
+        "legend": "Légende BFO",
+        "showing": "{shown, number} sur {total, number} {kind, select, ontologies {ontologies} other {classes}} affichées",
+        "focused": " (ciblé)",
+        "hidden": " · {count, plural, one {# masqué} other {# masqués}}",
+        "loading": "Chargement du graphe de l’ontologie...",
+        "noOntologies": "Aucune ontologie trouvée pour cette sélection.",
+        "noClasses": "Aucune classe trouvée pour cette ontologie.",
+        "inspector": "Inspecteur",
+        "closeInspector": "Fermer l’inspecteur",
+        "type": "Type",
+        "ontology": "Ontologie",
+        "class": "Classe",
+        "uriRef": "URIRef",
+        "comment": "Commentaire",
+        "definition": "Définition",
+        "versionInfo": "Informations de version",
+        "subclassOfField": "Sous-classe de",
+        "notAvailable": "N/D",
+        "none": "Aucune",
+        "sourcePath": "Chemin source",
+        "bfoBucket": "Catégorie BFO",
+        "level": "Niveau",
+        "nodeHidden": "Ce nœud est masqué par la recherche ou les filtres BFO actuels",
+        "showAllTitle": "Afficher tous les nœuds correspondant aux filtres actuels",
+        "focusTitle": "N’afficher que ce nœud (mêmes relations et filtres)",
+        "showAll": "Afficher tous les nœuds",
+        "focus": "Cibler",
+        "dependency": "Dépendance",
+        "relation": "Relation",
+        "kind": "Genre",
+        "importer": "Importateur",
+        "from": "De",
+        "imported": "Ontologie importée",
+        "to": "Vers",
+        "description": "Description"
+      }
+    },
+    "details": {
+      "notSpecified": "Non renseigné",
+      "namedGraphFile": "Aucun : un graphe nommé ({name}.ttl à télécharger)",
+      "section": "Ontologie {name}",
+      "iri": "IRI",
+      "file": "Fichier",
+      "module": "Module",
+      "source": "Source",
+      "imports": "Imports",
+      "license": "Licence",
+      "contributors": "Contributeurs",
+      "lastModifiedBy": "Dernière modification par",
+      "lastModifiedAt": "Dernière modification le"
+    },
+    "metadataCoverage": {
+      "label": "Couverture des métadonnées",
+      "averageTitle": "Moyenne sur tous les types déclarés dans cette ontologie",
+      "barLabel": "{metadata} sur {kind}"
+    },
+    "systemView": {
+      "inspect": "Inspecter",
+      "loading": "Chargement des systèmes…",
+      "system": "Système",
+      "systemGone": "Ce système n’est plus disponible dans cette sélection.",
+      "noSelectedSystems": "Aucun des systèmes sélectionnés n’est disponible dans cet espace de travail.",
+      "noSystems": "Aucune vue d’ensemble de système n’est déclarée dans les ontologies de l’espace de travail.",
+      "showSystems": "Afficher les systèmes disponibles",
+      "label": "Vue système",
+      "systems": "Systèmes",
+      "systemCount": "{count, plural, one {# système} other {# systèmes}}",
+      "subsystemCount": "{count, plural, one {# sous-système} other {# sous-systèmes}}",
+      "processCount": "{count, plural, one {# processus} other {# processus}}",
+      "scope": "{level, select, process {Ce processus et les regroupements du registre qu’il porte.} subsystem {Ce sous-système et les processus qu’il regroupe.} system {Ce système, ses sous-systèmes et les processus que chacun regroupe.} other {Les systèmes que déclarent les ontologies de l’espace de travail, chacun avec ses sous-systèmes et ses processus.}}",
+      "subsystem": "Sous-système",
+      "allSubsystems": "Tous les sous-systèmes",
+      "process": "Processus",
+      "allProcesses": "Tous les processus",
+      "partial": "Certains fichiers de l’espace de travail n’ont pas pu être lus. Cette vue d’ensemble peut être incomplète.",
+      "selectionUnavailable": "Cette sélection n’est pas disponible avec le filtre de fichiers actuel.",
+      "showProcesses": "Afficher les processus disponibles",
+      "noProcesses": "Aucun processus dans les fichiers sélectionnés. Modifiez les cases des ontologies dans la barre latérale.",
+      "explore": "{level, select, process {Explorer le processus} subsystem {Explorer le sous-système} other {Tous les sous-systèmes}}"
+    },
+    "termNetwork": {
+      "relations": {
+        "hierarchy": "liens de sous-classe",
+        "restrictions": "restrictions",
+        "properties": "propriétés d’objet"
+      },
+      "showsProcess": "Les regroupements du registre de ce processus et les connexions source entre eux.",
+      "shows": "{subject, select, relationship {Cette propriété d’objet} other {Cette classe}} et les termes auxquels ses {relations} la relient{placement, select, bfo {, placés dans les 7 catégories BFO} network {, disposés en réseau} TD {, de haut en bas} other {, de gauche à droite}}.",
+      "showsNothing": "Activez Restrictions ou Propriétés d’objet pour dessiner ses connexions.",
+      "processBuckets": "Catégories du processus",
+      "inspect": "Inspecter",
+      "label": "Réseau de {name}",
+      "inspectTerm": "Inspecter {name}",
+      "elements": "{count, plural, one {# élément} other {# éléments}}",
+      "terms": "{count, plural, one {# terme} other {# termes}}",
+      "relationCount": "{count, plural, one {# relation} other {# relations}}",
+      "presentation": "Présentation du processus",
+      "process": "Processus",
+      "ontology": "Ontologie",
+      "layout": "Disposition",
+      "layouts": {
+        "bfo": "BFO 7 catégories",
+        "network": "Réseau",
+        "TD": "De haut en bas",
+        "LR": "De gauche à droite"
+      },
+      "graph": "Graphe",
+      "zoneTitle": "Une zone et son titre pour chaque catégorie BFO : Qui, Quoi, Quand, Où, Pourquoi, Comment c’est, Comment on le sait",
+      "zone": "Zone",
+      "topLevelTitle": "Les zones de premier niveau et leurs titres : occurrents et continuants",
+      "topLevel": "Premier niveau",
+      "hierarchyTitle": "La hiérarchie de classes et les ancêtres",
+      "subclassOf": "SubclassOf",
+      "hierarchy": "Hiérarchie",
+      "restrictionsTitle": "Restrictions déclarées sur ce terme et ses ancêtres",
+      "restrictions": "Restrictions",
+      "propertiesTitle": "Domaines et portées des propriétés d’objet",
+      "properties": "Propriétés d’objet",
+      "legendTitle": "Afficher ou masquer la légende des 7 catégories BFO et ses filtres",
+      "legend": "Légende BFO",
+      "viewOntology": "Voir l’ontologie",
+      "exploreConnections": "Explorer les connexions",
+      "domainRangeDeclaration": " · Déclaration de domaine / portée",
+      "ledgerTitle": "Regroupements d’origine du registre. Ontologie affiche les types et relations BFO formels.",
+      "ledger": "Vue du registre",
+      "clearSelection": "Effacer la sélection",
+      "selectHint": "Sélectionnez un nœud à inspecter",
+      "resetFilters": "Réinitialiser les filtres"
+    },
+    "fileNetwork": {
+      "referencedTerm": "Terme référencé",
+      "superclasses": "{count, plural, one {# superclasse} other {# superclasses}}",
+      "loading": "Chargement du réseau…",
+      "slicesFailed": "Impossible de charger les fichiers de processus.",
+      "label": "Réseau de l’ontologie",
+      "graph": "Graphe",
+      "zone": "Zone",
+      "restrictions": "Restrictions",
+      "objectProperties": "Propriétés d’objet",
+      "filterByProcess": "Filtrer par fichier de processus",
+      "processes": "Processus",
+      "loadingProcesses": "Chargement des fichiers de processus…",
+      "count": "{classes, plural, one {# classe} other {# classes}} · {relations, plural, one {# relation} other {# relations}}",
+      "empty": "Aucune classe ni restriction à dessiner.",
+      "explore": "Explorer le réseau"
+    },
+    "hierarchyQuality": {
+      "gaps": {
+        "label": "Libellé",
+        "definition": "Définition",
+        "example": "Exemple",
+        "bfoBucket": "BFO 7B"
+      },
+      "stat": "{count} ({pct})",
+      "barLabel": "{name} : {stat} des classes. Afficher le détail",
+      "detailCount": "{count, plural, one {# classe} other {# classes}} dans ce fichier{searching, select, yes { · {matches, plural, one {# résultat} other {# résultats}}} other {}}{more, select, yes { · {listed} affichées} other {}}",
+      "noClasses": "Aucune classe dans cette catégorie pour ce fichier d’ontologie.",
+      "searchPlaceholder": "Rechercher les classes…",
+      "searchLabel": "Rechercher les classes de {name}",
+      "noMatch": "Aucune classe ne correspond à « {query} ».",
+      "classesOf": "Classes de {name}",
+      "subclassOf": "Sous-classe de : {chain}",
+      "label": "Qualité et répartition BFO",
+      "bfoHeading": "BFO 7 catégories",
+      "openNetwork": "Ouvrir le réseau",
+      "gapsHeading": "À compléter",
+      "gapsNote": "Il manque un rdfs:label, une skos:definition, un skos:example ou une catégorie BFO (classes).",
+      "complete": "Tous les types déclarés dans ce fichier sont complets.",
+      "quickAccess": "Accès rapide",
+      "gapFilter": "{label} ({count})",
+      "noTermMatches": "Aucun terme ne correspond aux filtres sélectionnés."
+    },
+    "processGraph": {
+      "ledgerEntry": "Entrée du registre",
+      "ledgerDefinition": "{bucket} dans le registre du processus source.",
+      "buckets": {
+        "what": {
+          "question": "Quoi",
+          "description": "Le processus sélectionné"
+        },
+        "who": {
+          "question": "Qui",
+          "description": "Acteurs et systèmes"
+        },
+        "where": {
+          "question": "Où",
+          "description": "Lieux et contextes"
+        },
+        "when": {
+          "question": "Quand",
+          "description": "Déclencheurs et cadence"
+        },
+        "howItIs": {
+          "question": "Comment c’est",
+          "description": "Statut et indicateurs"
+        },
+        "why": {
+          "question": "Pourquoi",
+          "description": "Objectifs et résultats attendus"
+        },
+        "howWeKnow": {
+          "question": "Comment on le sait",
+          "description": "Enregistrements et preuves"
+        }
+      }
+    },
+    "iconLibrary": {
+      "loadFailed": "Impossible de charger la bibliothèque d’icônes.",
+      "invalidLibrary": "La bibliothèque d’icônes n’a pas pu être lue.",
+      "iconUnavailable": "Cette icône n’est pas disponible dans la bibliothèque.",
+      "iconsLoadFailed": "Impossible de charger ces icônes.",
+      "invalidIcons": "Ces icônes n’ont pas pu être lues."
+    },
+    "store": {
+      "fetchClassesFailed": "Impossible de récupérer les classes : {status}",
+      "fetchRelationshipsFailed": "Impossible de récupérer les relations : {status}",
+      "fetchViewFailed": "Impossible de récupérer {view} : {status}",
+      "apiUnavailable": "API indisponible",
+      "importFailed": "Échec de l’import de l’ontologie"
+    },
+    "iconPicker": {
+      "libraryFailed": "Impossible de charger la bibliothèque d’icônes. Réessayez.",
+      "saveFailed": "Impossible d’enregistrer l’icône.",
+      "iconsFailed": "Impossible de charger ces icônes.",
+      "changeFor": "Changer l’icône de {name}",
+      "roleCannotChange": "Votre rôle dans l’espace de travail ne permet pas de changer cette icône",
+      "change": "Changer l’icône",
+      "description": "Material Symbols Light · partagé avec cet espace de travail",
+      "close": "Fermer le sélecteur d’icônes",
+      "searchPlaceholder": "Rechercher des icônes…",
+      "searchLabel": "Rechercher des icônes",
+      "count": "{count, plural, one {# icône} other {# icônes}}",
+      "suggested": "Icônes suggérées",
+      "loadingWorkspace": "Chargement des icônes de l’espace de travail…",
+      "choices": "Choix d’icônes",
+      "noMatch": "Aucune icône ne correspond à « {query} ».",
+      "loadingLibrary": "Chargement de la bibliothèque…",
+      "browse": "Parcourir toute la bibliothèque",
+      "loadMore": "Charger plus ({shown} sur {total})",
+      "reset": "Revenir à l’icône suggérée"
+    },
+    "newTermDialog": {
+      "failedStatus": "Échec de l’ajout de {kind, select, class {la classe} other {la propriété d’objet}} ({status}).",
+      "failed": "Échec de l’ajout de {kind, select, class {la classe} other {la propriété d’objet}}.",
+      "added": "{kind, select, class {Classe ajoutée} other {Propriété d’objet ajoutée}}",
+      "addedName": "« {name} »",
+      "title": "{kind, select, class {Nouvelle classe} other {Nouvelle propriété d’objet}}",
+      "savedInto": "Enregistrée dans {name}.",
+      "add": "{kind, select, class {Ajouter la classe} other {Ajouter la propriété d’objet}}",
+      "label": "Libellé",
+      "iriEnds": "L’IRI se termine par /{local}",
+      "startWithLetter": "Commencez par une lettre.",
+      "definition": "Définition",
+      "optionalHint": "Facultatif."
+    },
+    "newOntologyDialog": {
+      "failed": "Échec de la création de l’ontologie.",
+      "title": "Nouvelle ontologie",
+      "description": "Une ontologie de cet espace de travail : ajoutez-y des classes et des propriétés, téléchargez-la au format Turtle.",
+      "create": "Créer l’ontologie",
+      "label": "Libellé",
+      "labelPlaceholder": "p. ex. Pipeline commercial",
+      "nameHint": "En PascalCase, la dernière partie de son IRI. Proposé à partir du libellé.",
+      "namePlaceholder": "PipelineCommercial",
+      "optionalHint": "Facultatif."
+    },
+    "createdOntologyActions": {
+      "driveFailedStatus": "Impossible d’enregistrer dans le drive ({status})",
+      "downloadFailedStatus": "Impossible de télécharger l’ontologie ({status})",
+      "savedToDrive": "Enregistrée dans le drive",
+      "driveFailed": "Impossible d’enregistrer dans le drive",
+      "downloadFailed": "Impossible de télécharger l’ontologie",
+      "saveToDrive": "Enregistrer dans le drive",
+      "download": "Télécharger le .ttl"
+    },
+    "ontologiesDatabase": {
+      "views": {
+        "gallery": "Galerie",
+        "table": "Tableau"
+      },
+      "seeLess": "Voir moins",
+      "seeMore": "Voir plus",
+      "couldNotLoad": "Chargement impossible",
+      "open": "Ouvrir {name}",
+      "appliedFilters": "Filtres appliqués",
+      "clearFilter": "Retirer {label}",
+      "count": "{count, plural, one {# ontologie} other {# ontologies}}",
+      "filterByModule": "Filtrer par module",
+      "noMatch": "Aucune ontologie ne correspond à cette vue. Modifiez la recherche, les filtres ou la barre latérale.",
+      "empty": "Aucune ontologie n’est disponible dans cet espace de travail."
+    },
+    "ontologyTermsDatabase": {
+      "views": {
+        "gallery": "Galerie",
+        "table": "Tableau",
+        "list": "Liste",
+        "network": "Réseau"
+      },
+      "factTitle": "{label} : {value}",
+      "terms": "Termes",
+      "count": "{noun, select, class {{count, plural, one {# classe} other {# classes}}} restriction {{count, plural, one {# restriction} other {# restrictions}}} other {{count, plural, one {# type} other {# types}}}}",
+      "graph": "Graphe",
+      "zone": "Zone",
+      "restrictions": "Restrictions",
+      "objectProperties": "Propriétés d’objet",
+      "noClassesToDraw": "Aucune classe à dessiner.",
+      "noMatch": "{noun, select, class {Aucune classe ne correspond} restriction {Aucune restriction ne correspond} other {Aucun type ne correspond}} à cette vue. Modifiez la recherche ou les filtres.",
+      "showMore": "Afficher plus de {noun, select, class {classes} restriction {restrictions} other {types}} ({shown} sur {total})"
+    },
+    "exportPage": {
+      "loadFailedStatus": "Impossible de charger les ontologies ({status})",
+      "unknownModule": "Module inconnu",
+      "loadFailed": "Impossible de charger les ontologies",
+      "statsFailedStatus": "Impossible de charger les statistiques de l’ontologie ({status})",
+      "exportFailedStatus": "Échec de l’export de l’ontologie ({status})",
+      "exportFailed": "Échec de l’export",
+      "title": "Exporter une ontologie",
+      "intro": "Choisissez une ontologie et téléchargez-la sous forme de fichier Turtle (.ttl).",
+      "ontology": "Ontologie",
+      "noneSelected": "Aucune ontologie sélectionnée",
+      "classes": "Classes",
+      "classesHint": "Classes OWL définies dans cette ontologie",
+      "objectProperties": "Propriétés d’objet",
+      "objectPropertiesHint": "Relations entre les classes",
+      "dataProperties": "Propriétés de données",
+      "dataPropertiesHint": "Attributs de données littérales des classes",
+      "exporting": "Export en cours…",
+      "exportTtl": "Exporter en .ttl",
+      "note": "Exporte le fichier de définition de l’ontologie tel quel. Le téléchargement démarre immédiatement."
+    },
+    "importPage": {
+      "status": {
+        "processing": "En cours",
+        "error": "Erreur",
+        "done": "Terminé"
+      },
+      "unsupported": "Format non pris en charge. Formats acceptés : {formats}",
+      "importFailedFallback": "Échec de l’import de l’ontologie",
+      "complete": "Import terminé",
+      "completeDetail": "« {name} » importée — {classes, plural, one {# classe} other {# classes}}, {properties, plural, one {# propriété} other {# propriétés}}",
+      "failed": "Échec de l’import",
+      "title": "Importer une ontologie",
+      "intro": "Importez un fichier Turtle, OWL ou RDF pour l’enregistrer comme ontologie de référence.",
+      "drop": "Déposez votre fichier d’ontologie ici",
+      "browse": "ou cliquez pour parcourir — {formats}",
+      "removeFile": "Retirer le fichier",
+      "classes": "Classes",
+      "objectProperties": "Propriétés d’objet",
+      "importing": "Import en cours…",
+      "history": "Historique des imports",
+      "columns": {
+        "file": "Fichier",
+        "ontology": "Ontologie",
+        "classes": "Classes",
+        "properties": "Propriétés"
+      }
+    }
+  },
   "maps": {},
   "datasets": {},
   "vectors": {},

@@ -6,12 +6,19 @@ import { authFetch, hasSession, useAuthStore } from './auth';
 import { getApiUrl } from '@/lib/config';
 import { readGraph } from '@/hooks/use-graph-request';
 import { pendingPollDelay, type ExplorerCatalog, type ExplorerGraph } from '@/lib/graph-explorer';
+import { msg, UserError, type Message, type Text } from '@/i18n/message';
+
+/** What a failed read shows: our own message, else what the API or the browser said, else `fallback`. */
+function failureText(error: unknown, fallback: Message): Text {
+  if (error instanceof UserError) return error.text;
+  return error instanceof Error && error.message ? error.message : fallback;
+}
 
 interface State {
   key: string;
   data: ExplorerCatalog | null;
   loading: boolean;
-  error: string | null;
+  error: Text | null;
   revision: number;
   fetchedAt: number;
   loadStartedAt: number;
@@ -80,7 +87,7 @@ export const useGraphExplorerStore = create<State>((set, get) => ({
           data: null,
           loading: false,
           loadStartedAt: 0,
-          error: error instanceof Error ? error.message : 'Could not load Explorer.',
+          error: failureText(error, msg('graph.explorerStore.catalogFailed')),
         });
     }
   },
@@ -105,7 +112,7 @@ interface ListState {
   workspaceId: string;
   graphs: ExplorerGraph[];
   loading: boolean;
-  error: string | null;
+  error: Text | null;
   fetchedAt: number;
   load: (workspaceId: string, force?: boolean) => Promise<void>;
 }
@@ -143,7 +150,7 @@ export const useWorkspaceGraphListStore = create<ListState>((set, get) => ({
         `${getApiUrl()}/api/graph/list?workspace_id=${encodeURIComponent(workspaceId)}`,
         { signal: controller.signal },
       );
-      if (!response.ok) throw new Error(`Failed to load graphs (${response.status})`);
+      if (!response.ok) throw new UserError(msg('graph.explorerStore.listFailedStatus', { status: response.status }));
       const packs = (await response.json()) as GraphPack[];
       const seen = new Set<string>();
       const graphs: ExplorerGraph[] = [];
@@ -161,7 +168,7 @@ export const useWorkspaceGraphListStore = create<ListState>((set, get) => ({
       if (!controller.signal.aborted && get().workspaceId === workspaceId) {
         set({
           loading: false,
-          error: error instanceof Error ? error.message : 'Could not load graphs.',
+          error: failureText(error, msg('graph.explorerStore.listFailed')),
         });
       }
     }

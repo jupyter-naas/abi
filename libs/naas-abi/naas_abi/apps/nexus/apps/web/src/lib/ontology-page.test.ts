@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { sanitizeViews } from '@/components/database-view/use-database-views';
+import { testTranslator } from '@/i18n/testing';
+import type { Text } from '@/i18n/message';
 import { buildOntologyDashboard, type OntologyDeclaration } from './ontology-dashboard';
 import type { DictionaryTerm } from './ontology-dictionary-tree';
 import {
-  ONTOLOGY_VIEWS,
+  ontologiesSchema,
+  ontologyViews,
+  termsSchema,
   TERM_COLUMNS,
   importName,
   limitGroups,
@@ -31,6 +35,15 @@ import {
   termViewsFor,
   termsKind,
 } from './ontology-page';
+
+const en = testTranslator('en');
+const fr = testTranslator('fr');
+/** The page's `useText()`, in English (French for the tests that say so). */
+const text = (value: Text) => (typeof value === 'string' ? value : en(value.key as never, value.values as never));
+const french = (value: Text) => (typeof value === 'string' ? value : fr(value.key as never, value.values as never));
+const ONTOLOGY_VIEWS = ontologyViews(text);
+const ONTOLOGIES_SCHEMA = ontologiesSchema(text);
+const TERMS_SCHEMA = termsSchema(text);
 
 const people = { path: '/m/people/PeopleOntology.ttl', name: 'People', moduleName: 'people' };
 const places = { path: '/m/places/PlacesOntology.ttl', name: 'Places', moduleName: 'places' };
@@ -80,13 +93,16 @@ describe('the ontologies database', () => {
     const byName = Object.fromEntries(records.map((r) => [r.name, r]));
     // People: Person, lives in, age, Alice and its owl:Ontology declaration.
     expect(byName.People).toMatchObject({
-      module: 'people', source: 'Module', types: 5, classes: 1, properties: 2, individuals: 1,
+      module: 'people', source: 'module', types: 5, classes: 1, properties: 2, individuals: 1,
       imports: ['PlacesOntology', 'bfo'],
     });
     // Labels 5/5, definitions 3/5, examples 1/5: the mean of the three.
     expect(byName.People.coverage).toBeCloseTo((1 + 0.6 + 0.2) / 3);
     expect(byName.Places).toMatchObject({ types: 1, imports: [] });
-    expect(byName.Extra).toMatchObject({ source: 'Workspace', types: 0, coverage: null });
+    expect(byName.Extra).toMatchObject({ source: 'workspace', types: 0, coverage: null });
+    // The views name the source in the page's language.
+    expect(ONTOLOGIES_SCHEMA.propertyText(byName.Extra, 'source')).toBe('Workspace');
+    expect(ontologiesSchema(french).propertyText(byName.Extra, 'source')).toBe('Espace de travail');
   });
 
   it('takes types and coverage from the server when it counted them (#1737), with when', () => {
@@ -137,9 +153,9 @@ describe('the ontologies database', () => {
   it('names an applied filter and skips one still empty', () => {
     const moduleFilter = { id: 'quick-module', property: 'module' as const, operator: 'is' as const, value: 'bfo' };
     const draft = { id: 'd', property: 'source' as const, operator: 'is' as const, value: '  ' };
-    expect(appliedFilterLabel(moduleFilter)).toBe('Module is BFO');
+    expect(appliedFilterLabel(moduleFilter, ONTOLOGIES_SCHEMA, text)).toBe('Module is BFO');
     expect(appliedOntologyFilters([moduleFilter, draft])).toEqual([moduleFilter]);
-    expect(appliedFilterLabel({ id: 'e', property: 'description', operator: 'is_empty', value: '' })).toBe('Description is empty');
+    expect(appliedFilterLabel({ id: 'e', property: 'description', operator: 'is_empty', value: '' }, ONTOLOGIES_SCHEMA, text)).toBe('Description is empty');
   });
 
   it('uses an ontology comment when the file lists no description', () => {
@@ -157,7 +173,7 @@ describe('the ontologies database', () => {
     const records = ontologyRecords(tiles(), TERMS, ONTOLOGIES);
     const table = { id: 't', ...ONTOLOGY_VIEWS.createView('table', 'Table') };
     const names = (patch: Partial<typeof table>, search = '') =>
-      ontologyGroups(records, { ...table, ...patch }, search).flatMap((g) => g.records.map((r) => r.name));
+      ontologyGroups(records, { ...table, ...patch }, search, ONTOLOGIES_SCHEMA).flatMap((g) => g.records.map((r) => r.name));
     expect(names({})).toEqual(['Extra', 'People', 'Places']);
     expect(names({}, 'plac')).toEqual(['Places']);
     expect(names({ filters: [{ id: 'f', property: 'module', operator: 'is', value: 'people' }] })).toEqual(['Extra', 'People']);
@@ -173,9 +189,10 @@ describe('the ontologies database', () => {
   });
 
   it('badges the ontologies shown', () => {
-    expect(ontologiesBadge(0)).toBe('0 ontologies');
-    expect(ontologiesBadge(1)).toBe('1 ontology');
-    expect(ontologiesBadge(12)).toBe('12 ontologies');
+    expect(text(ontologiesBadge(0))).toBe('0 ontologies');
+    expect(text(ontologiesBadge(1))).toBe('1 ontology');
+    expect(text(ontologiesBadge(12))).toBe('12 ontologies');
+    expect(french(ontologiesBadge(1))).toBe('1 ontologie');
   });
 
   it('breaks the properties of the ontologies listed down by kind and counts their restrictions', () => {
@@ -198,7 +215,7 @@ describe('the ontology detail', () => {
     expect(kpis.breakdown.map((b) => [b.type, b.count])).toEqual([
       ['entity', 1], ['relationship', 1], ['attribute', 1], ['annotation', 0], ['individual', 1], ['restriction', 1],
     ]);
-    expect(kpis.figures.map((figure) => [figure.label, figure.count, figure.labelRatio, figure.definitionRatio, figure.exampleRatio])).toEqual([
+    expect(kpis.figures.map((figure) => [text(figure.label), figure.count, figure.labelRatio, figure.definitionRatio, figure.exampleRatio])).toEqual([
       ['Classes', 1, 1, 1, 0],
       ['Object Properties', 1, 1, 0, 0],
       ['Data Properties', 1, 1, 1, 1],
@@ -216,10 +233,10 @@ describe('the ontology detail', () => {
     const kpis = ontologyKpis(tile, TERMS, ONTOLOGIES);
     const cards = ontologyMetadataCoverage(kpis.figures);
     expect(cards.map((card) => card.label)).toEqual(['RDFS:label', 'SKOS:definition', 'SKOS:example']);
-    expect(cards.every((card) => card.definition.length > 20)).toBe(true);
+    expect(cards.every((card) => text(card.definition).length > 20)).toBe(true);
     // Weighted over Class, properties and annotations only; restrictions are excluded.
     expect(cards.map((card) => card.average)).toEqual([1, 2 / 3, 1 / 3]);
-    expect(cards[1].byKind.map((row) => [row.label, row.ratio])).toEqual([
+    expect(cards[1].byKind.map((row) => [text(row.label), row.ratio])).toEqual([
       ['Classes', 1],
       ['Object Properties', 0],
       ['Data Properties', 1],
@@ -298,7 +315,7 @@ describe('the ontology detail', () => {
     expect(page.get('termType')).toBe('entity');
     expect(page.get('from')).toBe('network');
     expect(page.get('dashboardFile')).toBe(people.path);
-    expect(termPageReturnLabel(page.toString())).toBe('BFO 7 Buckets');
+    expect(text(termPageReturnLabel(page.toString()))).toBe('BFO 7 Buckets');
     const back = termPageReturnRoute(page.toString());
     expect(back.get('view')).toBe('network');
     expect(back.has('term')).toBe(false);
@@ -306,7 +323,7 @@ describe('the ontology detail', () => {
     const direct = termPageRoute('browser=dictionary&view=overview', person);
     expect(direct.get('view')).toBe('term');
     expect(direct.has('dashboardFile')).toBe(false);
-    expect(termPageReturnLabel(direct.toString())).toBe('All Ontologies');
+    expect(text(termPageReturnLabel(direct.toString()))).toBe('All Ontologies');
   });
 });
 
@@ -325,7 +342,8 @@ describe('the terms by type', () => {
     expect(termRecords({ kind: 'all', kinds: [] }, fileTerms, []).map((r) => r.name)).toEqual(['Person', 'lives in', 'age', 'Alice']);
     expect(termRecords({ kind: 'all', kinds: ['entity', 'individual'] }, fileTerms, []).map((r) => r.name)).toEqual(['Person', 'Alice']);
     const [cls] = termRecords({ kind: 'entity', kinds: ['entity'] }, fileTerms, []);
-    expect(cls).toMatchObject({ name: 'Person', typeLabel: 'Class', definition: 'A human being.', parents: ['material entity'], bucket: 'Material Entity' });
+    expect(TERMS_SCHEMA.propertyText(cls, 'type')).toBe('Class');
+    expect(cls).toMatchObject({ name: 'Person', definition: 'A human being.', parents: ['material entity'], bucket: 'Material Entity' });
     const [property] = termRecords({ kind: 'relationship', kinds: ['relationship'] }, fileTerms, []);
     expect(property).toMatchObject({ domain: ['Person'], range: ['Place'], inverse: ['has resident'] });
     const [restriction] = termRecords({ kind: 'restriction', kinds: [] }, fileTerms, [
@@ -341,14 +359,14 @@ describe('the terms by type', () => {
     expect(TERM_COLUMNS.attribute).toEqual(['domain', 'range', 'definition']);
     expect(TERM_COLUMNS.individual).toEqual(['instanceOf', 'definition']);
     expect(TERM_COLUMNS.restriction).toEqual(['property', 'constraint', 'target']);
-    const table = termViewsFor('relationship').defaultViews().find((v) => v.type === 'table')!;
+    const table = termViewsFor('relationship', text).defaultViews().find((v) => v.type === 'table')!;
     expect(table.visible).toEqual(TERM_COLUMNS.relationship);
   });
 
   it('saves each type\'s views apart, and gives the same options for a type every time', () => {
-    expect(termViewsFor('entity').storagePrefix).not.toBe(termViewsFor('relationship').storagePrefix);
-    expect(termViewsFor('entity')).toBe(termViewsFor('entity'));
-    expect(termViewsFor('entity').defaultViews().map((v) => [v.type, v.name])).toEqual([
+    expect(termViewsFor('entity', text).storagePrefix).not.toBe(termViewsFor('relationship', text).storagePrefix);
+    expect(termViewsFor('entity', text)).toBe(termViewsFor('entity', text));
+    expect(termViewsFor('entity', text).defaultViews().map((v) => [v.type, v.name])).toEqual([
       ['gallery', 'Gallery'],
       ['table', 'Table'],
       ['network', 'BFO 7 Buckets'],
@@ -357,8 +375,8 @@ describe('the terms by type', () => {
 
   it('searches and sorts the terms', () => {
     const records = termRecords({ kind: 'all', kinds: [] }, [person, livesIn, age, alice], []);
-    const view = { id: 'v', ...termViewsFor('all').createView('table', 'Table') };
-    const names = (patch: Partial<typeof view>, search = '') => termGroups(records, { ...view, ...patch }, search).flatMap((g) => g.records.map((r) => r.name));
+    const view = { id: 'v', ...termViewsFor('all', text).createView('table', 'Table') };
+    const names = (patch: Partial<typeof view>, search = '') => termGroups(records, { ...view, ...patch }, search, TERMS_SCHEMA).flatMap((g) => g.records.map((r) => r.name));
     expect(names({})).toEqual(['age', 'Alice', 'lives in', 'Person']);
     expect(names({}, 'human')).toEqual(['Person']);
     expect(names({ filters: [{ id: 'f', property: 'type', operator: 'is', value: 'Data Property' }] })).toEqual(['age']);

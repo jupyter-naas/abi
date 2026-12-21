@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { Box, Loader2, Search, Table2, X } from 'lucide-react'
+import { useTranslations } from 'next-intl'
 import { cn } from '@/lib/utils'
 import { searchEntities, type SearchHit } from '@/lib/graph-query/client'
 import { compactUri } from './format'
@@ -21,6 +22,8 @@ const DEBOUNCE_MS = 300
  * pin for individuals) — an alternative entry point to the explicit graph + class pickers.
  */
 export function SearchBar({ workspaceId, graphUris, onPick }: SearchBarProps) {
+  const t = useTranslations('graph.explore.searchBar')
+  const tc = useTranslations('common')
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -66,7 +69,7 @@ export function SearchBar({ workspaceId, graphUris, onPick }: SearchBarProps) {
         .catch((e) => {
           if (my === token.current) {
             setHits([])
-            setError(e instanceof Error ? e.message : 'Search failed')
+            setError(e instanceof Error ? e.message : '')
           }
         })
         .finally(() => {
@@ -128,7 +131,7 @@ export function SearchBar({ workspaceId, graphUris, onPick }: SearchBarProps) {
               inputRef.current?.blur()
             }
           }}
-          placeholder="Search the graph — find a class or an instance by name…"
+          placeholder={t('placeholder')}
           data-testid="explore-search-input"
           className="flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
         />
@@ -140,7 +143,7 @@ export function SearchBar({ workspaceId, graphUris, onPick }: SearchBarProps) {
               setHits([])
             }}
             className="shrink-0 text-muted-foreground hover:text-foreground"
-            title="Clear"
+            title={tc('clear')}
           >
             <X size={13} />
           </button>
@@ -152,16 +155,16 @@ export function SearchBar({ workspaceId, graphUris, onPick }: SearchBarProps) {
           className="absolute left-0 right-0 top-full z-40 mt-1 max-h-96 overflow-y-auto rounded-md border bg-background py-1 shadow-lg"
           data-testid="explore-search-results"
         >
-          {error ? (
-            <p className="px-3 py-2 text-xs text-destructive">{error}</p>
+          {error !== null ? (
+            <p className="px-3 py-2 text-xs text-destructive">{error || t('failed')}</p>
           ) : loading && hits.length === 0 ? (
-            <p className="px-3 py-2 text-xs text-muted-foreground">Searching…</p>
+            <p className="px-3 py-2 text-xs text-muted-foreground">{t('searching')}</p>
           ) : hits.length === 0 ? (
-            <p className="px-3 py-2 text-xs text-muted-foreground">No matches</p>
+            <p className="px-3 py-2 text-xs text-muted-foreground">{t('noMatches')}</p>
           ) : (
             <>
               {classes.length > 0 && (
-                <Group title="Classes">
+                <Group title={t('classes')}>
                   {classes.map((h, i) => (
                     <ResultRow
                       key={`c:${h.uri}:${h.graph_uri}`}
@@ -176,7 +179,7 @@ export function SearchBar({ workspaceId, graphUris, onPick }: SearchBarProps) {
                 </Group>
               )}
               {individuals.length > 0 && (
-                <Group title="Instances">
+                <Group title={t('instances')}>
                   {individuals.map((h, i) => {
                     const idx = classes.length + i
                     return (
@@ -225,6 +228,7 @@ function ResultRow({
   innerRef?: React.Ref<HTMLButtonElement>
   onHover?: () => void
 }) {
+  const t = useTranslations('graph.explore.searchBar')
   return (
     <button
       ref={innerRef}
@@ -244,7 +248,7 @@ function ResultRow({
         <span className="truncate text-[10px] text-muted-foreground">
           {hit.kind === 'individual'
             ? hit.class_label
-            : `${hit.instance_count.toLocaleString()} instances`}{' '}
+            : t('instanceCount', { count: hit.instance_count })}{' '}
           · {compactUri(hit.graph_uri)}
         </span>
       </span>

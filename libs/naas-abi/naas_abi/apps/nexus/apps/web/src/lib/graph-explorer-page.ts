@@ -1,3 +1,4 @@
+import { msg, type Message, type Text } from '@/i18n/message';
 import { BFO_BUCKET_BY_TYPE, BFO_BUCKET_BY_URI, type BfoBucketDef } from './bfo-buckets';
 import { bfoBucketResolver } from './detail-network';
 import { classTerms, explorerQuery, type ExplorerClass } from './graph-explorer';
@@ -14,10 +15,11 @@ import type { GraphEdge, GraphNode } from '@/stores/knowledge-graph';
  */
 export type GraphTab = 'overview' | 'individuals' | 'details';
 
-export const GRAPH_TABS: Array<{ id: GraphTab; label: string }> = [
-  { id: 'overview', label: 'Overview' },
-  { id: 'individuals', label: 'Instances' },
-  { id: 'details', label: 'Details' },
+/** The tabs of a graph's page; their names are the catalog's (`graph.explorerPage.tabs`). */
+export const GRAPH_TABS: Array<{ id: GraphTab; label: Message }> = [
+  { id: 'overview', label: msg('graph.explorerPage.tabs.overview') },
+  { id: 'individuals', label: msg('graph.explorerPage.tabs.individuals') },
+  { id: 'details', label: msg('graph.explorerPage.tabs.details') },
 ];
 
 /** Overview keeps `view=instances`, the view every link to a graph already opens. */
@@ -77,13 +79,13 @@ export function individualPageQuery(query: string, uri: string, options: { from?
 }
 
 /** Where an individual's back control leads, and what it says. */
-export function individualReturn(query: string): { query: string; label: string } {
+export function individualReturn(query: string): { query: string; label: Message } {
   const p = new URLSearchParams(query);
   const from = p.get('from');
   const changes = { selected: null, selectedGraph: null, from: null };
   if (isTab(from)) return { query: explorerQuery(query, { ...changes, view: TAB_VIEW[from] }), label: GRAPH_TABS.find((tab) => tab.id === from)!.label };
   const single = p.getAll('graph').length === 1 && !p.get('class') && !p.has('classFilter');
-  return { query: explorerQuery(query, { ...changes, view: 'instances' }), label: single ? 'Overview' : 'Instances' };
+  return { query: explorerQuery(query, { ...changes, view: 'instances' }), label: single ? msg('graph.explorerPage.tabs.overview') : msg('graph.explorerPage.tabs.individuals') };
 }
 
 const UNKNOWN = BFO_BUCKET_BY_TYPE.Unknown;
@@ -208,8 +210,7 @@ export function keptNetworkData(data: IndividualsNetworkData, keep: ReadonlySet<
   return { items, neighbors, relations };
 }
 
-const counted = (value: number | null, one: string, many: string) =>
-  value === null ? '' : `${value.toLocaleString()} ${value === 1 ? one : many}`;
+type CountKind = 'outgoing' | 'incoming' | 'properties';
 
 /**
  * The lines the view's Properties ask the network to write under each individual, after its
@@ -219,7 +220,11 @@ export function presentIndividualsNetwork(
   network: { nodes: GraphNode[]; edges: GraphEdge[] },
   records: IndividualRecord[],
   fields: readonly string[],
+  /** The component's `useText()`: the counts are written "3 outgoing", "1 property" in the page's language. */
+  text: (value: Text) => string,
 ): { nodes: GraphNode[]; edges: GraphEdge[] } {
+  const counted = (value: number | null, kind: CountKind) =>
+    value === null ? '' : text(msg(`graph.explorerPage.counts.${kind}`, { count: value }));
   const shown = fields.filter((key) => key !== 'name' && key !== 'class');
   if (!shown.length) return network;
   const byUri = new Map(records.map((record) => [record.uri, record]));
@@ -232,9 +237,9 @@ export function presentIndividualsNetwork(
       for (const key of shown) {
         if (key === 'bucket' && record.bucket.type !== 'Unknown') parts.push(record.bucket.type);
         else if (key === 'iri') parts.push(record.uri);
-        else if (key === 'outgoing') parts.push(counted(record.outgoing, 'outgoing', 'outgoing'));
-        else if (key === 'incoming') parts.push(counted(record.incoming, 'incoming', 'incoming'));
-        else if (key === 'properties') parts.push(counted(record.properties, 'property', 'properties'));
+        else if (key === 'outgoing') parts.push(counted(record.outgoing, 'outgoing'));
+        else if (key === 'incoming') parts.push(counted(record.incoming, 'incoming'));
+        else if (key === 'properties') parts.push(counted(record.properties, 'properties'));
       }
       return { ...node, properties: { ...node.properties, detail: parts.filter(Boolean).join(' · ') } };
     }),

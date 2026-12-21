@@ -5,6 +5,13 @@ import { authFetch } from '@/stores/auth';
 import { getApiUrl } from '@/lib/config';
 import { isImageHref, isMaterialIconValue } from '@/lib/image-square';
 import { iconTargetKey, type IconTarget } from '@/lib/ontology-icon-library';
+import { msg, translate } from '@/i18n/message';
+
+/**
+ * The store's failures, in the page's language: a save's error is shown as text by the image picker
+ * of every page that edits an icon (the shell's term entry among them), so it is written when it happens.
+ */
+const failure = (key: 'loadFailed' | 'invalidResponse' | 'saveFailed') => translate(msg(`shell.sidebar.ontology.icons.${key}`));
 
 type IconRecord = IconTarget & { icon: string };
 type IconsState = {
@@ -31,14 +38,14 @@ export const useOntologyIconsStore = create<IconsState>((set, get) => ({
     set({ workspaceId, loading: true, error: null, ...(previous.workspaceId !== workspaceId ? { icons: {}, canEdit: false, loadedAt: 0 } : {}) });
     try {
       const response = await authFetch(`${getApiUrl()}/api/ontology/icons?${new URLSearchParams({ workspace_id: workspaceId })}`, { signal: AbortSignal.timeout(20000) });
-      if (!response.ok) throw new Error('Could not load the workspace icons.');
+      if (!response.ok) throw new Error(failure('loadFailed'));
       const data: { items?: IconRecord[]; can_edit?: boolean } = await response.json();
-      if (!Array.isArray(data.items)) throw new Error('The workspace icons could not be read.');
+      if (!Array.isArray(data.items)) throw new Error(failure('invalidResponse'));
       const icons: Record<string, string> = {};
       for (const item of data.items) if (typeof item.kind === 'string' && typeof item.resource_id === 'string' && typeof item.icon === 'string' && (isMaterialIconValue(item.icon) || isImageHref(item.icon))) icons[iconTargetKey(item)] = item.icon;
       if (request === generation) set({ ...(revision === writeRevision ? { icons } : {}), canEdit: data.can_edit === true, loading: false, loadedAt: Date.now() });
     } catch (error) {
-      if (request === generation) set({ loading: false, error: error instanceof Error ? error.message : 'Could not load the workspace icons.' });
+      if (request === generation) set({ loading: false, error: error instanceof Error ? error.message : failure('loadFailed') });
     }
   },
   save: async (workspaceId, target, icon) => {
@@ -50,7 +57,7 @@ export const useOntologyIconsStore = create<IconsState>((set, get) => ({
     });
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));
-      throw new Error(typeof data.detail === 'string' ? data.detail : 'Could not save the icon. Please try again.');
+      throw new Error(typeof data.detail === 'string' ? data.detail : failure('saveFailed'));
     }
     writeRevision++;
     if (epoch === workspaceEpoch && get().workspaceId === workspaceId) set(state => {

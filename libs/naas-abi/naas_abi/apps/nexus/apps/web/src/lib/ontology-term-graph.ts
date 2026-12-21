@@ -1,17 +1,25 @@
 import type { GraphNode, GraphEdge } from '../stores/knowledge-graph';
-import { BFO_BUCKET_BY_URI } from './bfo-buckets';
+import { BFO_BUCKET_BY_TYPE, BFO_BUCKET_BY_URI } from './bfo-buckets';
 import { classHierarchyIndex, serverBfoBuckets } from './detail-network';
 import { classProperties } from './ontology-class-properties';
 import { ontologyConnections, termKey, type TermRef, type TermConnection } from './ontology-context';
 import { dictionaryKindLabel, type DictionaryTerm } from './ontology-dictionary-tree';
+import { msg, translate, type Text } from '@/i18n/message';
+
+const TEXT = 'shell.sidebar.ontology.entry.termNetwork' as const;
 
 export type TermGraph = { rootId: string; nodes: GraphNode[]; edges: GraphEdge[] };
 export type TermGraphRelations = { hierarchy: boolean; restrictions: boolean; properties: boolean };
 /** What the BFO 7 buckets view shows by default, on the Network page and the Details preview: restrictions only. */
 export const BFO_LAYOUT_RELATIONS: TermGraphRelations = { hierarchy: false, restrictions: true, properties: false };
 
-/** Adapt the permitted dictionary declarations to the existing network canvas. */
-export function buildTermGraph(term: DictionaryTerm, terms: DictionaryTerm[]): TermGraph {
+/**
+ * Adapt the permitted dictionary declarations to the existing network canvas. `text` writes the
+ * kinds and edge labels in the page's language: the component's `useText()` (by default, every
+ * namespace the page received).
+ */
+export function buildTermGraph(term: DictionaryTerm, terms: DictionaryTerm[], text: (value: Text) => string = translate): TermGraph {
+  const inheritedLabel = (label: string) => text(msg(`${TEXT}.inherited`, { label }));
   const byKey = new Map(terms.map(item => [termKey(item), item]));
   const hierarchyOf = classHierarchyIndex(terms);
   const serverBuckets = serverBfoBuckets(terms);
@@ -57,9 +65,9 @@ export function buildTermGraph(term: DictionaryTerm, terms: DictionaryTerm[]): T
       const bfo = bucket(ref);
       nodes.set(key, {
         id: key, label: loaded?.name || ref.name,
-        type: bfo ? BFO_BUCKET_BY_URI[bfo].type : 'Unknown',
+        type: (bfo ? BFO_BUCKET_BY_URI[bfo] : BFO_BUCKET_BY_TYPE.Unknown).type,
         properties: {
-          iri: ref.id, term_type: ref.type, kind: ref.type ? dictionaryKindLabel(ref.type) : 'Referenced term',
+          iri: ref.id, term_type: ref.type, kind: text(ref.type ? dictionaryKindLabel(ref.type) : msg(`${TEXT}.referencedTerm`)),
           definition: loaded?.description || '', bfo_parent_iri: bfo,
           source_files: loaded?.sources || [], is_primary: key === termKey(term),
           ...(!ref.type || ref.type === 'entity' ? hierarchyOf(ref.id) : {}),
@@ -119,7 +127,7 @@ export function buildTermGraph(term: DictionaryTerm, terms: DictionaryTerm[]): T
     // Domain declarations for a selected class are projected with their ranges below.
     if (term.type === 'entity' && to === rootId && edge.label === 'has domain') continue;
     const category = edge.kind === 'restriction' ? 'restriction' : 'object_property';
-    addEdge(inherited ? term : edge.from, edge.to, edge.label + (inherited ? ' · inherited' : ''), category, edge.sources, {
+    addEdge(inherited ? term : edge.from, edge.to, inherited ? inheritedLabel(edge.label) : edge.label, category, edge.sources, {
       property_iri: edge.property?.id, declared_on: inherited ? edge.from.name : undefined,
       declaration: edge.kind,
     });
@@ -129,10 +137,10 @@ export function buildTermGraph(term: DictionaryTerm, terms: DictionaryTerm[]): T
     const sources = declaredOn.flatMap(domain => domain.sources || []);
     const inherited = !declaredOn.some(domain => domain.id === term.id);
     if (!property.range?.length) {
-      addEdge(inherited ? term : property, inherited ? property : term, inherited ? 'inherits property' : 'has domain', 'object_property', sources, { property_iri: property.id, declaration: 'domain', declared_on: declaredOn.map(domain => domain.name).join(', ') });
+      addEdge(inherited ? term : property, inherited ? property : term, text(msg(inherited ? `${TEXT}.inheritsProperty` : `${TEXT}.hasDomain`)), 'object_property', sources, { property_iri: property.id, declaration: 'domain', declared_on: declaredOn.map(domain => domain.name).join(', ') });
     }
     for (const range of property.range || []) {
-      addEdge(term, resolve(range, property.type === 'relationship' ? 'entity' : undefined), property.name + (inherited ? ' · inherited' : ''), 'object_property', [...sources, ...(range.sources || [])], {
+      addEdge(term, resolve(range, property.type === 'relationship' ? 'entity' : undefined), inherited ? inheritedLabel(property.name) : property.name, 'object_property', [...sources, ...(range.sources || [])], {
         property_iri: property.id, declaration: 'domain / range', declared_on: declaredOn.map(domain => domain.name).join(', '),
       });
     }

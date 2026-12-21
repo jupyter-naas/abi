@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { ChevronLeft, ChevronRight, ExternalLink, Loader2, X } from 'lucide-react'
+import { useTranslations } from 'next-intl'
 import { fetchInstanceDetail, type InstanceDetail, type InstanceRelation } from '@/lib/graph-query/client'
 import { sortInstanceProperties } from '@/lib/instance-property-order'
 import { compactUri } from './format'
@@ -42,6 +43,8 @@ export function InstanceDrawer({
   onNavigate,
   onJumpTo,
 }: InstanceDrawerProps) {
+  const t = useTranslations('graph.explore.instanceDrawer')
+  const tc = useTranslations('common')
   const uri = trail[trail.length - 1]
   const canBack = trail.length > 1
 
@@ -150,7 +153,7 @@ export function InstanceDrawer({
       <div
         onMouseDown={startResize}
         className="absolute -left-1 top-0 z-10 h-full w-2 cursor-col-resize hover:bg-workspace-accent/30"
-        title="Drag to resize"
+        title={t('resize')}
         data-testid="instance-drawer-resize"
       />
 
@@ -160,7 +163,7 @@ export function InstanceDrawer({
             <button
               onClick={() => onJumpTo(trail.length - 2)}
               className="mt-0.5 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-              title="Back"
+              title={tc('back')}
               data-testid="instance-drawer-back"
             >
               <ChevronLeft size={14} />
@@ -171,13 +174,13 @@ export function InstanceDrawer({
               {detail?.label || compactUri(uri)}
             </div>
             <div className="truncate text-[11px] text-muted-foreground" title={detail?.class_uri || ''}>
-              {detail?.class_label || (detail?.class_uri ? compactUri(detail.class_uri) : 'Instance')}
+              {detail?.class_label || (detail?.class_uri ? compactUri(detail.class_uri) : t('instance'))}
             </div>
             <div className="truncate font-mono text-[10px] text-muted-foreground/70" title={uri}>
               {uri}
             </div>
           </div>
-          <button onClick={onClose} className="rounded p-1 hover:bg-muted" title="Close" data-testid="instance-drawer-close">
+          <button onClick={onClose} className="rounded p-1 hover:bg-muted" title={tc('close')} data-testid="instance-drawer-close">
             <X size={14} />
           </button>
         </div>
@@ -212,13 +215,13 @@ export function InstanceDrawer({
       <div className="flex-1 overflow-y-auto px-3 py-2 text-xs">
         {loading ? (
           <div className="flex items-center gap-2 py-6 text-muted-foreground">
-            <Loader2 className="animate-spin" size={14} /> Loading…
+            <Loader2 className="animate-spin" size={14} /> {tc('loading')}
           </div>
         ) : notFound || !detail ? (
-          <p className="py-6 text-muted-foreground">No detail found for this instance in the selected graph(s).</p>
+          <p className="py-6 text-muted-foreground">{t('notFound')}</p>
         ) : (
           <>
-            <Section title="Properties">
+            <Section title={t('properties')}>
               {detail.data_properties.length === 0 ? (
                 <Empty />
               ) : (
@@ -244,7 +247,7 @@ export function InstanceDrawer({
           className="flex w-full items-center justify-center gap-1.5 rounded border px-2 py-1 text-xs hover:bg-muted"
           data-testid="instance-drawer-open-full"
         >
-          <ExternalLink size={12} /> Open in Instances view
+          <ExternalLink size={12} /> {t('openFull')}
         </button>
       </footer>
     </aside>
@@ -263,9 +266,10 @@ function RelationSections({
   relations: InstanceRelation[]
   onNavigate: (uri: string) => void
 }) {
+  const t = useTranslations('graph.explore.instanceDrawer')
   if (relations.length === 0) {
     return (
-      <Section title="Relations">
+      <Section title={t('relations')}>
         <Empty />
       </Section>
     )
@@ -277,7 +281,7 @@ function RelationSections({
       key={i}
       onClick={() => onNavigate(r.other_uri)}
       className="flex w-full items-center gap-1.5 border-b py-1 text-left last:border-0 hover:bg-muted"
-      title={`Inspect ${r.other_uri}`}
+      title={t('inspect', { uri: r.other_uri })}
     >
       <span className="truncate text-muted-foreground">{r.predicate_label || compactUri(r.predicate_uri)}</span>
       <span className="ml-auto max-w-[150px] truncate font-medium" title={r.other_uri}>
@@ -288,10 +292,10 @@ function RelationSections({
   return (
     <>
       {outgoing.length > 0 && (
-        <Section title={`→ Outgoing relations (${outgoing.length})`}>{outgoing.map(row)}</Section>
+        <Section title={t('outgoing', { count: outgoing.length })}>{outgoing.map(row)}</Section>
       )}
       {incoming.length > 0 && (
-        <Section title={`← Incoming relations (${incoming.length})`}>{incoming.map(row)}</Section>
+        <Section title={t('incoming', { count: incoming.length })}>{incoming.map(row)}</Section>
       )}
     </>
   )
@@ -307,5 +311,6 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 }
 
 function Empty() {
-  return <p className="py-1 text-muted-foreground/60">None.</p>
+  const t = useTranslations('graph.explore.instanceDrawer')
+  return <p className="py-1 text-muted-foreground/60">{t('none')}</p>
 }

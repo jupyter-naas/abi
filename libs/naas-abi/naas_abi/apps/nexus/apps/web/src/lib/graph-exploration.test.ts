@@ -22,6 +22,11 @@ import {
   universeModel,
   visibleExploration, declutterLabels, packComponents } from './graph-exploration';
 import type { ExplorerClass } from './graph-explorer';
+import { testTranslator } from '@/i18n/testing';
+import type { Text } from '@/i18n/message';
+
+const en = testTranslator('en');
+const text = (value: Text) => (typeof value === 'string' ? value : en(value.key as never, value.values as never));
 
 const G = 'urn:graph';
 const bucketOf = (uri: string) =>
@@ -54,7 +59,7 @@ describe('exploration state', () => {
   it('keeps to the subgraph budget and says what it left out', () => {
     const state = addToExploration(emptyExploration(G), [person(1), person(2), person(3)], [], { budget: 2 });
     expect(Object.keys(state.nodes)).toHaveLength(2);
-    expect(state.notice).toMatch(/1 more instances were left out/);
+    expect(text(state.notice!)).toMatch(/1 more instances were left out/);
   });
 
   it('marks the expanded individual and keeps what an individual already had', () => {
@@ -162,12 +167,12 @@ describe('overview and clusters', () => {
   });
 
   it('groups classes by BFO category, links between groups, internal ones apart', () => {
-    const { clusters, links: between } = clusterGraph(classes, links, bucketOf, new Map(), 'bucket');
+    const { clusters, links: between } = clusterGraph(classes, links, bucketOf, new Map(), 'bucket', (bucket) => text(bucket.name));
     const material = clusters.find((c) => c.id === 'Material Entity')!;
     expect(material).toMatchObject({ count: 35, internal: 45, external: 9 });
     expect(material.classes.map((c) => c.uri)).toEqual(['urn:Person', 'urn:Firm']);
     expect(between).toEqual([{ source: 'Material Entity', target: 'Realizable', count: 9 }]);
-    const inside = clusterGraph(classes, links, bucketOf, new Map(), 'class', 'Material Entity');
+    const inside = clusterGraph(classes, links, bucketOf, new Map(), 'class', (bucket) => text(bucket.name), 'Material Entity');
     expect(inside.clusters.map((c) => c.id)).toEqual(['urn:Person', 'urn:Firm']);
     expect(inside.links).toEqual([{ source: 'urn:Firm', target: 'urn:Person', count: 42 }]);
   });
