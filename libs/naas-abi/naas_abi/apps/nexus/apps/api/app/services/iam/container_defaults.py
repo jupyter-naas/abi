@@ -68,7 +68,6 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
     Item,
     Known,
     Offer,
-    in_offer_form,
     instances_only,
     offer_document,
     offer_of,
@@ -502,17 +501,26 @@ def platform_maps() -> Offer:
 
 def widen_offer(iam: Any, policy_id: str | None, offer: Offer) -> bool:
     """Add ``offer`` to the allow-list ``policy_id`` (an "<O> access" or a
-    "<W> access" in offer form): never removes. A ceiling of an older version
-    (not in offer form) is left to the access migration. As ``api``; whether it
-    changed."""
+    "<W> access" that is an allow-list, ``feature_access.is_allow_list``: its access
+    levels and an organization's every-file statement set aside): never removes. A ceiling
+    of an older version (a wildcard) is left to the start's conversion (``access_model``
+    for a workspace's, ``organization_allow_lists`` for an organization's), which expands
+    the wildcard. As ``api``; whether it changed."""
+    from naas_abi.apps.nexus.apps.api.app.services.feature_access.service import (
+        is_allow_list,
+    )
+
     if not policy_id or offer.is_empty():
         return False
     try:
         policy = iam.get_policy(policy_id)
     except (IAMNotFoundError, ResourceNotFoundError):
         return False
-    if not in_offer_form(policy.document):
-        logger.info(f"{policy_id} ({policy.name}) is no allow-list yet: the access migration's")
+    if not is_allow_list(policy.document):
+        logger.info(
+            f"{policy_id} ({policy.name}) is no allow-list yet: it already allows everything, "
+            "until a start converts it"
+        )
         return False
     held = offer_of(policy.document)
     wanted = held.merged(offer)
