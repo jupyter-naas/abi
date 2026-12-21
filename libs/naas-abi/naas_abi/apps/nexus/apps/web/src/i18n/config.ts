@@ -1,17 +1,17 @@
+import languages from '../../../../languages.json';
+
 /**
- * The languages Nexus speaks (#2138). Adding one: its catalog `messages/<code>.json` and one line
- * here (and the code in the API's `SUPPORTED_LANGUAGES`, which validates what an account saves;
- * `config.test.ts` checks both lists agree). Nothing else reads a list of languages.
+ * The languages Nexus speaks (#2138). One list, `languages.json` at the root of the Nexus app, read
+ * by this file and by the API (`apps/api/app/core/languages.py`, which validates what an account
+ * saves). Adding one: its catalog `messages/<code>.json` and one line in that file.
  *
  * `name` is the language's own name (an endonym): it reads the same whatever the interface's
  * language, so it is not in the catalog.
  */
-export const LANGUAGES = [
-  { code: 'en', name: 'English' },
-  { code: 'fr', name: 'Français' },
-] as const;
+export const LANGUAGES: readonly { code: string; name: string }[] = languages;
 
-export type Locale = (typeof LANGUAGES)[number]['code'];
+/** A language code of `languages.json`. */
+export type Locale = string;
 
 export const LOCALES: readonly Locale[] = LANGUAGES.map((language) => language.code);
 

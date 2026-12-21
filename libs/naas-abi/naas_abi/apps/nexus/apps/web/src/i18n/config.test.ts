@@ -11,13 +11,14 @@ describe('the languages Nexus speaks (#2138)', () => {
     expect(LANGUAGES.every((language) => language.name.trim().length > 0)).toBe(true);
   });
 
-  it('agrees with the API, which validates what an account and an organization save', () => {
-    const python = fs.readFileSync(
-      path.resolve(__dirname, '../../../api/app/core/languages.py'),
-      'utf8',
-    );
-    const declared = /SUPPORTED_LANGUAGES[^=]*=\s*\(([^)]*)\)/.exec(python)?.[1] ?? '';
-    expect([...declared.matchAll(/"([^"]+)"/g)].map((m) => m[1])).toEqual([...LOCALES]);
+  it('reads the one file the API reads (languages.json), which names a catalog per language', () => {
+    const file = path.resolve(__dirname, '../../../../languages.json');
+    const entries: { code: string; name: string }[] = JSON.parse(fs.readFileSync(file, 'utf8'));
+    expect(LANGUAGES).toEqual(entries);
+    expect([...LOCALES]).toEqual(entries.map((entry) => entry.code));
+    for (const code of LOCALES) {
+      expect(fs.existsSync(path.resolve(__dirname, `../../messages/${code}.json`))).toBe(true);
+    }
   });
 
   it('accepts the pseudo-language only where it is enabled (development)', () => {

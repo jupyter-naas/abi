@@ -9,9 +9,11 @@ is kept by a test (the guard, below) that every pull request runs. Decisions: AD
 
 - **Library:** next-intl (D1), without the language in the URL (D3): URLs, redirects and
   `/org/<slug>/…` are the same in every language. `next.config.js` names `src/i18n/request.ts`.
-- **Languages:** listed once, in `config.ts` (`LANGUAGES`: code and own name). The API keeps the
-  same codes in `apps/api/app/core/languages.py` (`SUPPORTED_LANGUAGES`); `config.test.ts` fails
-  when the two lists differ.
+- **Languages:** one list, `apps/nexus/languages.json` (code and own name), read by `config.ts`
+  (`LANGUAGES`) and by the API (`apps/api/app/core/languages.py`, `SUPPORTED_LANGUAGES`). It sits at
+  the root of the Nexus app because both sides reach it there: the `naas-abi` wheel packages it
+  (package data) and the web images copy it next to `apps/web` (`COPY languages.json`).
+  `config.test.ts` and `languages_test.py` prove both read the file.
 - **Where a page's language comes from (D4)**, decided by one pure function, `resolve.ts`
   (`resolveLocale`), on the server and in the browser alike:
   1. the person's choice: their account's `language` (Account › Appearance), mirrored in the
@@ -224,8 +226,8 @@ fails `nexus-web-tests`.
   give it to your routes with `IntlScope`. A namespace every page needs goes into `ROOT_NAMESPACES`
   (rarely: it is sent with every page).
 - **Add a language:** `messages/<code>.json` with every key of `en.json` (start from a copy), and one
-  line in `LANGUAGES` (`config.ts`): its code and its own name. The API validates the code: add it to
-  `SUPPORTED_LANGUAGES` in `apps/api/app/core/languages.py` (`config.test.ts` checks both). The
+  line in `languages.json` (its code and its own name). The API validates the code from the same file:
+  nothing else to edit. The
   Language card, the organization's field and the resolution pick it up.
 - **Pseudo-language (development only):** in `next dev`, Account › Appearance › Language offers
   "Pseudo-language (development)", or set the cookie yourself: `nexus-language=en-XA` (in the browser's
