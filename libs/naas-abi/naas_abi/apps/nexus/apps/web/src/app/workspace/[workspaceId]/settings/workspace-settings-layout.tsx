@@ -56,6 +56,7 @@ function WorkspaceSettingsLayout({
   children: React.ReactNode;
 }) {
   const settingsText = useWorkspaceSettingsText();
+  const tc = useTranslations('common');
   const pathname = usePathname() ?? '';
   const router = useRouter();
   const fetchWorkspaces = useWorkspaceStore((state) => state.fetchWorkspaces);
@@ -117,7 +118,7 @@ function WorkspaceSettingsLayout({
           tabs={tabs}
           tabsPending={!pagesReady}
           onBack={handleBack}
-          backAriaLabel="Back to workspace"
+          backAriaLabel={tc('backToWorkspace')}
         />
 
         <div data-org-settings-body="" className="org-settings-layout-body">

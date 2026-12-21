@@ -2,6 +2,9 @@
 
 import { createContext, useContext, useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 import { usePathname } from 'next/navigation';
+import { useMessages } from 'next-intl';
+import type { AbstractIntlMessages } from 'next-intl';
+import { IntlScopeProvider } from '@/i18n/client-provider';
 
 /**
  * Pages declare their topnav content by rendering `<Header title=... />`.
@@ -41,7 +44,12 @@ const useRegisterEffect = typeof window === 'undefined' ? useEffect : useLayoutE
 export function useRegisterTopNav(entry: Omit<TopNavEntry, 'pathname'>): void {
   const register = useContext(TopNavRegisterContext);
   const pathname = usePathname();
-  const { title, subtitle, nav, actions } = entry;
+  const messages = useMessages() as AbstractIntlMessages;
+  const { title, subtitle } = entry;
+  // `TopNav` paints this content outside the page's tree, where the page's namespaces (a menu bar's
+  // labels) are not provided: carry them with it.
+  const nav = entry.nav ? <IntlScopeProvider messages={messages}>{entry.nav}</IntlScopeProvider> : entry.nav;
+  const actions = entry.actions ? <IntlScopeProvider messages={messages}>{entry.actions}</IntlScopeProvider> : entry.actions;
 
   useRegisterEffect(() => {
     register({ title, subtitle, nav, actions, pathname });

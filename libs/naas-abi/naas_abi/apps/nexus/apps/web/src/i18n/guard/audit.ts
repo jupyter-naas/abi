@@ -96,7 +96,8 @@ export function auditSource(file: string, source: string): Finding[] {
     if (ts.isJsxText(n)) {
       if (isLabel(n.text)) add(n, 'jsx-text', n.text);
     } else if (ts.isJsxAttribute(n) && n.initializer) {
-      if (ATTRS.has(n.name.getText(sf))) {
+      const attribute = n.name.getText(sf);
+      if (ATTRS.has(attribute) || /(AriaLabel|Placeholder|Tooltip|Caption)$/.test(attribute)) {
         const t = textOf(n.initializer);
         if (t !== null && isLabel(t)) {
           add(n, 'attribute', t);
