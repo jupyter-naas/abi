@@ -62,5 +62,20 @@
     "text": "New topic",
     "file": "src/lib/search-topics.ts",
     "reason": "The starting name of a new search topic: record data the person renames in Settings › Search (S5's editor) and the API stores, not a label."
+  },
+  {
+    "text": "scale( )",
+    "file": "src/app/workspace/[workspaceId]/home/components/desk-wallpaper.tsx",
+    "reason": "A CSS transform value built from the wallpaper's zoom, not words."
+  },
+  {
+    "text": "opacity-0 focus-within:opacity-100 group-hover/widget:opacity-100 [@media(hover:none)]:opacity-100",
+    "file": "src/app/workspace/[workspaceId]/home/components/home-widgets.tsx",
+    "reason": "Tailwind classes chosen by a condition, not words."
+  },
+  {
+    "text": "absolute bottom-6 left-1/2 z-30 w-[min(56rem,calc(100%-4rem))] -translate-x-1/2",
+    "file": "src/app/workspace/[workspaceId]/home/components/home-widgets.tsx",
+    "reason": "Tailwind classes chosen by a condition, not words."
   }
 ]

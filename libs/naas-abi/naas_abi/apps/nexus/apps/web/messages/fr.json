@@ -1560,7 +1560,103 @@
       "importFailed": "Impossible d’importer les secrets"
     }
   },
-  "home": {},
+  "home": {
+    "menu": {
+      "label": "Menus de l’accueil",
+      "file": "Fichier",
+      "noItems": "Aucun élément",
+      "wallpaper": "Fond d’écran du bureau…",
+      "wallpaperAdminsOnly": "Seuls les administrateurs de l’espace de travail peuvent changer le fond d’écran",
+      "widgets": "Modifier les widgets…",
+      "widgetsAdminsOnly": "Seuls les administrateurs de l’espace de travail peuvent modifier les widgets"
+    },
+    "widgets": {
+      "label": "Widgets",
+      "kinds": {
+        "clock": {
+          "label": "Horloge",
+          "description": "L’heure et la date."
+        },
+        "note": {
+          "label": "Note",
+          "description": "Un message pour tous : un mot d’accueil, une annonce."
+        },
+        "links": {
+          "label": "Liens",
+          "description": "Les favoris que l’équipe utilise chaque jour."
+        },
+        "conversations": {
+          "label": "Conversations récentes",
+          "description": "Vos derniers chats dans cet espace de travail."
+        },
+        "starred": {
+          "label": "Favoris",
+          "description": "Vos fichiers et dossiers favoris."
+        },
+        "apps": {
+          "label": "Applications",
+          "description": "Les applications de cet espace de travail."
+        }
+      },
+      "sizes": {
+        "small": "Petit",
+        "medium": "Moyen",
+        "large": "Grand"
+      },
+      "notSaved": "Widget non enregistré",
+      "allNotSaved": "Widgets non enregistrés",
+      "loadFailed": "Impossible de charger les widgets",
+      "saveFailed": "Impossible d’enregistrer les widgets",
+      "removeTitle": "Retirer le widget « {kind} » ?",
+      "removeWhenDone": "Il quitte le bureau quand vous cliquez sur Terminé.",
+      "removeForEveryone": "Il disparaît de l’accueil de tous les membres de cet espace de travail.",
+      "editKind": "Modifier : {kind}",
+      "removeKind": "Retirer : {kind}",
+      "gallery": "Galerie de widgets",
+      "addOne": "Ajouter un widget",
+      "add": "Ajouter des widgets",
+      "dragHint": "{kind} : faites-le glisser, ou utilisez Alt et les flèches",
+      "editTitle": "Modifier le widget « {kind} »",
+      "title": "Titre",
+      "text": "Texte",
+      "linkLabel": "Libellé {index}",
+      "linkLabelPlaceholder": "Libellé",
+      "removeLink": "Retirer le lien",
+      "badLink": "Chaque lien doit avoir une adresse http(s).",
+      "addLink": "Ajouter un lien",
+      "emptyNote": "Note vide",
+      "noLinks": "Aucun lien pour l’instant",
+      "noConversations": "Aucune conversation pour l’instant",
+      "noStarred": "Ajoutez un fichier ou un dossier aux favoris dans Fichiers pour le voir ici",
+      "noApps": "Aucune application pour l’instant"
+    },
+    "background": {
+      "dialogTitle": "Modifier l’image de fond",
+      "formats": "PNG, JPEG, GIF, WEBP ou AVIF, jusqu’à {size} Mo.",
+      "tooLarge": "Image trop volumineuse ({size} Mo maximum)",
+      "loadFailed": "Impossible de charger l’image",
+      "previewFailed": "Impossible de prévisualiser l’image",
+      "currentFailed": "Impossible de charger l’image de fond actuelle",
+      "saveFailed": "Impossible d’enregistrer l’image de fond",
+      "removeFailed": "Impossible de retirer l’image de fond",
+      "source": "Source de l’image",
+      "fromComputer": "Depuis l’ordinateur",
+      "fromUrl": "Depuis une URL",
+      "choose": "Choisissez une image ou déposez-la ici",
+      "url": "URL de l’image",
+      "load": "Charger",
+      "preview": "Aperçu de l’image de fond",
+      "previewHint": "Aperçu de l’image de fond. Faites glisser ou utilisez les flèches pour la déplacer, Ctrl + molette ou + et − pour zoomer.",
+      "loadingPreview": "Chargement de l’aperçu",
+      "frameHint": "Faites glisser pour déplacer · Ctrl + molette pour zoomer",
+      "zoom": "Zoom",
+      "zoomIn": "Zoom avant",
+      "zoomOut": "Zoom arrière",
+      "resetFraming": "Réinitialiser la position et le zoom",
+      "remove": "Retirer le fond d’écran",
+      "validate": "Valider"
+    }
+  },
   "search": {
     "scopes": {
       "chat": {
@@ -1708,16 +1804,97 @@
       "requestFailed": "La requête a échoué ({status})"
     }
   },
-  "files": {},
+  "files": {
+    "imageSquare": {
+      "object": "l’objet",
+      "iconsFailed": "Impossible de charger ces icônes.",
+      "libraryFailed": "Impossible de charger la bibliothèque d’icônes. Réessayez.",
+      "saveFailed": "Impossible d’enregistrer l’image.",
+      "badUrl": "Collez l’URL http(s) d’une image.",
+      "badPath": "Saisissez le chemin d’un fichier, tel que Fichiers l’affiche.",
+      "badType": "Importez une image PNG, JPG, GIF, WEBP, SVG ou AVIF.",
+      "tooLarge": "L’image doit faire {size} Mo au plus.",
+      "uploadFailed": "Impossible d’importer l’image.",
+      "changeFor": "Changer l’image de {label}",
+      "roleCannot": "Votre rôle dans l’espace de travail ne permet pas de changer cette image",
+      "changeHint": "Changer l’icône ou l’image",
+      "change": "Changer",
+      "title": "Changer l’image",
+      "description": "Icône, import ou URL. Partagée avec cet espace de travail.",
+      "close": "Fermer le choix d’image",
+      "source": "Source de l’image",
+      "tabs": {
+        "icon": "Icône",
+        "upload": "Importer",
+        "url": "URL",
+        "path": "Chemin de stockage"
+      },
+      "searchPlaceholder": "Rechercher des icônes…",
+      "search": "Rechercher des icônes",
+      "iconCount": "{count, plural, one {# icône} other {# icônes}}",
+      "suggested": "Icônes suggérées",
+      "choices": "Choix d’icônes",
+      "noMatch": "Aucune icône ne correspond à « {query} ».",
+      "loadingLibrary": "Chargement de la bibliothèque…",
+      "browse": "Parcourir toute la bibliothèque",
+      "loadMore": "Charger plus ({shown} sur {total})",
+      "uploadHint": "Importez une image carrée. PNG, JPG, GIF, WEBP, SVG ou AVIF. {size} Mo maximum.",
+      "uploading": "Import…",
+      "choose": "Choisir une image",
+      "url": "URL de l’image",
+      "saveUrl": "Enregistrer l’URL",
+      "savePath": "Enregistrer le chemin"
+    }
+  },
   "documents": {},
   "sheets": {},
   "slides": {},
   "tasks": {},
   "apps": {},
   "marketplace": {},
-  "orchestrations": {},
-  "verticals": {},
-  "help": {},
+  "orchestrations": {
+    "loading": "Chargement des orchestrations…",
+    "description": "Les jobs et workflows des modules de cet espace de travail : leurs planifications, leurs exécutions et leurs échecs"
+  },
+  "verticals": {
+    "subtitle": "Applications verrouillées composées sur le code, les agents et la revue",
+    "items": {
+      "data-pipeline": {
+        "title": "Création de pipelines de données",
+        "description": "Rédigez et relisez les pipelines de données d’un module sans ouvrir tout l’IDE — un éditeur intégré et restreint, avec un agent qui connaît les pipelines."
+      },
+      "ontology-editor": {
+        "title": "Éditeur d’ontologie",
+        "description": "Modifiez l’ontologie d’un module avec un assistant qui comprend le graphe de connaissances, puis proposez la modification en revue."
+      }
+    },
+    "select": "Choisissez une verticale.",
+    "module": "Module : <code>{module}</code>",
+    "openEditor": "Ouvrir l’éditeur",
+    "review": "Relire les modifications",
+    "about": "Cette vue est volontairement minimale : une verticale compose les mêmes briques que l’IDE complet, limitées à un module, pour qu’un utilisateur non technique ne voie que ce dont il a besoin. Le panneau de l’agent, à droite, parle à l’agent de cette verticale par la passerelle compatible OpenAI.",
+    "agent": {
+      "title": "Agent · {agent}",
+      "empty": "Posez une question à l’agent pour commencer.",
+      "placeholder": "Écrire à l’agent",
+      "send": "Envoyer",
+      "noResponse": "(aucune réponse)",
+      "error": "Erreur : {error}"
+    }
+  },
+  "help": {
+    "subtitle": "Obtenir de l’aide et la documentation",
+    "title": "Besoin d’aide ?",
+    "lead": "Choisissez une option ci-dessous pour obtenir de l’aide",
+    "support": "Contacter le support",
+    "docs": "Lire la documentation",
+    "notAvailable": {
+      "title": "Fonctionnalité indisponible",
+      "reason": "Votre rôle dans l’espace de travail ne donne pas encore accès à {section}.",
+      "reasonUnknown": "Votre rôle dans l’espace de travail ne donne pas encore accès à cette section.",
+      "back": "Aller à une section disponible"
+    }
+  },
   "graph": {
     "explore": {
       "composer": {

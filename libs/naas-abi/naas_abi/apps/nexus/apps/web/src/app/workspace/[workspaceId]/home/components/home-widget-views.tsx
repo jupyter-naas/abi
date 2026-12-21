@@ -2,7 +2,9 @@
 
 import { useEffect, useState, type ReactNode } from 'react';
 import { ExternalLink, File, Folder, MessageSquare } from 'lucide-react';
+import { useFormatter, useTranslations } from 'next-intl';
 import type { AppItem } from '@/stores/apps';
+import { UNTITLED_CONVERSATION_TITLE } from '@/stores/workspace';
 import type { StarredItem } from '@/stores/files';
 import { linkLabel, widgetRows, type HomeWidget, type HomeWidgetSize } from '@/lib/home-widgets';
 
@@ -40,8 +42,9 @@ function useNow(): Date {
 
 function ClockWidget({ size }: { size: HomeWidgetSize }) {
   const now = useNow();
-  const time = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  const date = now.toLocaleDateString([], {
+  const format = useFormatter();
+  const time = format.dateTime(now, { hour: '2-digit', minute: '2-digit' });
+  const date = format.dateTime(now, {
     weekday: 'long',
     day: 'numeric',
     month: size === 'small' ? 'short' : 'long',
@@ -69,6 +72,7 @@ function ClockWidget({ size }: { size: HomeWidgetSize }) {
 }
 
 function NoteWidget({ widget }: { widget: HomeWidget }) {
+  const t = useTranslations('home.widgets');
   const text = widget.config.text?.trim();
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -76,19 +80,20 @@ function NoteWidget({ widget }: { widget: HomeWidget }) {
       {text ? (
         <p className="min-h-0 flex-1 overflow-hidden whitespace-pre-wrap break-words text-[13px] leading-snug">{text}</p>
       ) : (
-        <Empty>Empty note</Empty>
+        <Empty>{t('emptyNote')}</Empty>
       )}
     </div>
   );
 }
 
 function LinksWidget({ widget, data }: { widget: HomeWidget; data: HomeWidgetData }) {
+  const t = useTranslations('home.widgets');
   const links = (widget.config.links ?? []).slice(0, widgetRows(widget.size));
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <Title>{widget.config.title || 'Links'}</Title>
+      <Title>{widget.config.title || t('kinds.links.label')}</Title>
       {links.length === 0 ? (
-        <Empty>No links yet</Empty>
+        <Empty>{t('noLinks')}</Empty>
       ) : (
         <ul className="min-h-0 space-y-0.5 overflow-hidden">
           {links.map((link, index) => (
@@ -112,12 +117,14 @@ function LinksWidget({ widget, data }: { widget: HomeWidget; data: HomeWidgetDat
 }
 
 function ConversationsWidget({ widget, data }: { widget: HomeWidget; data: HomeWidgetData }) {
+  const t = useTranslations('home.widgets');
+  const tl = useTranslations('chat.list');
   const rows = data.conversations.slice(0, widgetRows(widget.size));
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <Title>{widget.config.title || 'Recent conversations'}</Title>
+      <Title>{widget.config.title || t('kinds.conversations.label')}</Title>
       {rows.length === 0 ? (
-        <Empty>No conversations yet</Empty>
+        <Empty>{t('noConversations')}</Empty>
       ) : (
         <ul className="min-h-0 space-y-0.5 overflow-hidden">
           {rows.map((conversation) => (
@@ -129,7 +136,9 @@ function ConversationsWidget({ widget, data }: { widget: HomeWidget; data: HomeW
                 onClick={() => data.onOpenConversation(conversation.id)}
               >
                 <MessageSquare size={13} className="shrink-0 text-white/75" />
-                <span className="truncate">{conversation.title || 'Untitled conversation'}</span>
+                <span className="truncate">
+                  {!conversation.title || conversation.title === UNTITLED_CONVERSATION_TITLE ? tl('untitled') : conversation.title}
+                </span>
               </button>
             </li>
           ))}
@@ -140,12 +149,13 @@ function ConversationsWidget({ widget, data }: { widget: HomeWidget; data: HomeW
 }
 
 function StarredWidget({ widget, data }: { widget: HomeWidget; data: HomeWidgetData }) {
+  const t = useTranslations('home.widgets');
   const rows = data.starred.slice(0, widgetRows(widget.size));
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <Title>{widget.config.title || 'Starred'}</Title>
+      <Title>{widget.config.title || t('kinds.starred.label')}</Title>
       {rows.length === 0 ? (
-        <Empty>Star a file or a folder in Files to see it here</Empty>
+        <Empty>{t('noStarred')}</Empty>
       ) : (
         <ul className="min-h-0 space-y-0.5 overflow-hidden">
           {rows.map((item) => (
@@ -173,14 +183,15 @@ function StarredWidget({ widget, data }: { widget: HomeWidget; data: HomeWidgetD
 }
 
 function AppsWidget({ widget, data }: { widget: HomeWidget; data: HomeWidgetData }) {
+  const t = useTranslations('home.widgets');
   const limit = widget.size === 'large' ? 16 : widget.size === 'medium' ? 8 : 4;
   const apps = data.apps.slice(0, limit);
   const columns = widget.size === 'small' ? 'grid-cols-2' : 'grid-cols-4';
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <Title>{widget.config.title || 'Apps'}</Title>
+      <Title>{widget.config.title || t('kinds.apps.label')}</Title>
       {apps.length === 0 ? (
-        <Empty>No apps yet</Empty>
+        <Empty>{t('noApps')}</Empty>
       ) : (
         <div className={`grid ${columns} gap-2`}>
           {apps.map((app) => (

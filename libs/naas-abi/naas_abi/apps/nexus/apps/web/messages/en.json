@@ -1560,7 +1560,103 @@
       "importFailed": "Failed to import secrets"
     }
   },
-  "home": {},
+  "home": {
+    "menu": {
+      "label": "Home menus",
+      "file": "File",
+      "noItems": "No items",
+      "wallpaper": "Desktop wallpaper…",
+      "wallpaperAdminsOnly": "Only workspace admins can change the desktop wallpaper",
+      "widgets": "Edit widgets…",
+      "widgetsAdminsOnly": "Only workspace admins can edit the widgets"
+    },
+    "widgets": {
+      "label": "Widgets",
+      "kinds": {
+        "clock": {
+          "label": "Clock",
+          "description": "The time and the date."
+        },
+        "note": {
+          "label": "Note",
+          "description": "A message for everyone: a welcome, an announcement."
+        },
+        "links": {
+          "label": "Links",
+          "description": "Bookmarks the team uses every day."
+        },
+        "conversations": {
+          "label": "Recent conversations",
+          "description": "Your latest chats in this workspace."
+        },
+        "starred": {
+          "label": "Starred",
+          "description": "Your starred files and folders."
+        },
+        "apps": {
+          "label": "Apps",
+          "description": "The apps of this workspace."
+        }
+      },
+      "sizes": {
+        "small": "Small",
+        "medium": "Medium",
+        "large": "Large"
+      },
+      "notSaved": "Widget not saved",
+      "allNotSaved": "Widgets not saved",
+      "loadFailed": "Could not load the widgets",
+      "saveFailed": "Could not save the widgets",
+      "removeTitle": "Remove the {kind} widget?",
+      "removeWhenDone": "It leaves the desk when you click Done.",
+      "removeForEveryone": "It leaves the Home of everyone in this workspace.",
+      "editKind": "Edit {kind}",
+      "removeKind": "Remove {kind}",
+      "gallery": "Widget gallery",
+      "addOne": "Add a widget",
+      "add": "Add widgets",
+      "dragHint": "{kind}: drag it, or Alt and the arrow keys",
+      "editTitle": "Edit {kind}",
+      "title": "Title",
+      "text": "Text",
+      "linkLabel": "Label {index}",
+      "linkLabelPlaceholder": "Label",
+      "removeLink": "Remove link",
+      "badLink": "Each link needs an http(s) address.",
+      "addLink": "Add a link",
+      "emptyNote": "Empty note",
+      "noLinks": "No links yet",
+      "noConversations": "No conversations yet",
+      "noStarred": "Star a file or a folder in Files to see it here",
+      "noApps": "No apps yet"
+    },
+    "background": {
+      "dialogTitle": "Edit background image",
+      "formats": "PNG, JPEG, GIF, WEBP or AVIF, up to {size} MB.",
+      "tooLarge": "Image is too large (max {size} MB)",
+      "loadFailed": "Could not load the image",
+      "previewFailed": "Could not preview the image",
+      "currentFailed": "Could not load the current background image",
+      "saveFailed": "Could not save the background image",
+      "removeFailed": "Could not remove the background image",
+      "source": "Image source",
+      "fromComputer": "From computer",
+      "fromUrl": "From URL",
+      "choose": "Choose an image or drop it here",
+      "url": "Image URL",
+      "load": "Load",
+      "preview": "Background image preview",
+      "previewHint": "Background image preview. Drag or use arrow keys to move, Ctrl + scroll or + and − to zoom.",
+      "loadingPreview": "Loading preview",
+      "frameHint": "Drag to move · Ctrl + scroll to zoom",
+      "zoom": "Zoom",
+      "zoomIn": "Zoom in",
+      "zoomOut": "Zoom out",
+      "resetFraming": "Reset position and zoom",
+      "remove": "Remove wallpaper",
+      "validate": "Validate"
+    }
+  },
   "search": {
     "scopes": {
       "chat": {
@@ -1708,16 +1804,97 @@
       "requestFailed": "Request failed ({status})"
     }
   },
-  "files": {},
+  "files": {
+    "imageSquare": {
+      "object": "object",
+      "iconsFailed": "Could not load these icons.",
+      "libraryFailed": "Could not load the icon library. Try again.",
+      "saveFailed": "Could not save the image.",
+      "badUrl": "Paste an http(s) image URL.",
+      "badPath": "Enter a file path, as Files shows it.",
+      "badType": "Upload a PNG, JPG, GIF, WEBP, SVG, or AVIF image.",
+      "tooLarge": "Image must be {size}MB or smaller.",
+      "uploadFailed": "Could not upload the image.",
+      "changeFor": "Change image for {label}",
+      "roleCannot": "Your workspace role cannot change this image",
+      "changeHint": "Change icon or image",
+      "change": "Change",
+      "title": "Change image",
+      "description": "Icon, upload, or URL. Shared with this workspace.",
+      "close": "Close image picker",
+      "source": "Image source",
+      "tabs": {
+        "icon": "Icon",
+        "upload": "Upload",
+        "url": "URL",
+        "path": "Storage path"
+      },
+      "searchPlaceholder": "Search icons…",
+      "search": "Search icons",
+      "iconCount": "{count, plural, one {# icon} other {# icons}}",
+      "suggested": "Suggested icons",
+      "choices": "Icon choices",
+      "noMatch": "No icons match “{query}”.",
+      "loadingLibrary": "Loading library…",
+      "browse": "Browse full library",
+      "loadMore": "Load more ({shown} of {total})",
+      "uploadHint": "Upload a square image. PNG, JPG, GIF, WEBP, SVG, or AVIF. {size}MB max.",
+      "uploading": "Uploading…",
+      "choose": "Choose image",
+      "url": "Image URL",
+      "saveUrl": "Save URL",
+      "savePath": "Save path"
+    }
+  },
   "documents": {},
   "sheets": {},
   "slides": {},
   "tasks": {},
   "apps": {},
   "marketplace": {},
-  "orchestrations": {},
-  "verticals": {},
-  "help": {},
+  "orchestrations": {
+    "loading": "Loading orchestrations…",
+    "description": "The jobs and workflows of this workspace's modules: their schedules, runs and failures"
+  },
+  "verticals": {
+    "subtitle": "Locked-down apps composed over coding + agents + review",
+    "items": {
+      "data-pipeline": {
+        "title": "Data pipeline builder",
+        "description": "Author and review data pipelines for a module without touching the full IDE — an embedded, scoped editor plus a pipeline-savvy agent."
+      },
+      "ontology-editor": {
+        "title": "Ontology editor",
+        "description": "Edit a module ontology with an assistant that understands the knowledge graph, then propose the change for review."
+      }
+    },
+    "select": "Select a vertical.",
+    "module": "Module: <code>{module}</code>",
+    "openEditor": "Open editor",
+    "review": "Review changes",
+    "about": "This view is intentionally minimal: a vertical composes the same primitives the full IDE uses, scoped to one module, so a non-technical user only sees what they need. The agent panel on the right talks to this vertical's agent through the OpenAI-compatible shim.",
+    "agent": {
+      "title": "Agent · {agent}",
+      "empty": "Ask the agent to get started.",
+      "placeholder": "Message the agent",
+      "send": "Send",
+      "noResponse": "(no response)",
+      "error": "Error: {error}"
+    }
+  },
+  "help": {
+    "subtitle": "Get support and documentation",
+    "title": "Need Help?",
+    "lead": "Choose an option below to get support",
+    "support": "Call Support",
+    "docs": "Read the Docs",
+    "notAvailable": {
+      "title": "Feature not available",
+      "reason": "Your workspace role does not grant access to {section} yet.",
+      "reasonUnknown": "Your workspace role does not grant access to this section yet.",
+      "back": "Go to an available section"
+    }
+  },
   "graph": {
     "explore": {
       "composer": {
