@@ -4,8 +4,10 @@ import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import Link from 'next/link';
 import { MessageSquare, ChevronRight, MoreVertical, Edit2, Trash2, Star, Zap } from 'lucide-react';
 import { useRouter, usePathname } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import { useIsMobile } from '@/hooks/use-is-mobile';
-import { useWorkspaceStore } from '@/stores/workspace';
+import { UNTITLED_CONVERSATION_TITLE, useWorkspaceStore } from '@/stores/workspace';
+import { useNavText } from '@/components/shell/nav-registry';
 import { useWorkspaceConversationSummaries } from '@/stores/conversation-list-selectors';
 import { useAgentsStore } from '@/stores/agents';
 import { useSkillsStore } from '@/stores/skills';
@@ -26,6 +28,10 @@ import { chatRosterSections } from './chat-section-agents';
 import './chat-components.css';
 
 export function ChatSection({ collapsed, detailOnly }: { collapsed: boolean; detailOnly?: boolean }) {
+  const t = useTranslations('chat.section');
+  const tl = useTranslations('chat.list');
+  const tc = useTranslations('common');
+  const nav = useNavText();
   const isMobile = useIsMobile();
   const isMobilePanel = isMobile && !!detailOnly;
   const iconSize = isMobilePanel ? 14 : 12;
@@ -178,11 +184,12 @@ export function ChatSection({ collapsed, detailOnly }: { collapsed: boolean; det
   );
   const handleDelete = useCallback(
     async (id: string, title: string) => {
-      if (await confirm({ title: `Delete "${title}"?` })) {
+      const name = title === UNTITLED_CONVERSATION_TITLE ? tl('untitled') : title;
+      if (await confirm({ title: t('deleteConversation', { name }) })) {
         deleteConversation(id);
       }
     },
-    [deleteConversation, confirm]
+    [deleteConversation, confirm, t, tl]
   );
 
   useEffect(() => {
@@ -209,16 +216,16 @@ export function ChatSection({ collapsed, detailOnly }: { collapsed: boolean; det
       <CollapsibleSection
         id="chat"
         icon={<MessageSquare size={18} />}
-        label="Chat"
-        description="Interact with ABI-powered agents"
+        label={nav.label('chat')}
+        description={t('description')}
         href={getWorkspacePath(currentWorkspaceId, '/chat')}
         collapsed={collapsed}
         detailOnly={detailOnly}
         onNavigate={handleChatHeaderNavigate}
       >
         <SidebarNewItem
-          label="New Chat"
-          title="New chat (Ctrl+I)"
+          label={t('newChat')}
+          title={t('newChatHint')}
           onClick={handleNewChat}
           active={isNewChatActive}
           mobilePanel={isMobilePanel}
@@ -230,13 +237,13 @@ export function ChatSection({ collapsed, detailOnly }: { collapsed: boolean; det
               href={getWorkspacePath(currentWorkspaceId, '/settings/agents')}
               className={labelClass(true)}
             >
-              Agents
+              {t('agents')}
             </Link>
           ) : (
-            <p className={labelClass()}>Agents</p>
+            <p className={labelClass()}>{t('agents')}</p>
           )}
           {visibleAgents.length === 0 && (
-            <p className="chat-section-hint">No agents available yet</p>
+            <p className="chat-section-hint">{t('noAgents')}</p>
           )}
           {visibleAgents.map((agent) => {
             const isSelected = isNewChatState && agentExplicitlySelected && selectedAgent === agent.id;
@@ -260,7 +267,7 @@ export function ChatSection({ collapsed, detailOnly }: { collapsed: boolean; det
                   </span>
                   <span className="chat-list-row-title">{agent.name}</span>
                   {agent.isDefault && (
-                    <span className="chat-list-row-badge">Default</span>
+                    <span className="chat-list-row-badge">{t('default')}</span>
                   )}
                   <div
                     className="chat-list-row-menu-trigger touch-target"
@@ -289,7 +296,7 @@ export function ChatSection({ collapsed, detailOnly }: { collapsed: boolean; det
                         className="chat-context-menu-item"
                       >
                         <Star size={12} />
-                        {agent.isDefault ? 'Default agent' : 'Set as default'}
+                        {agent.isDefault ? t('defaultAgent') : t('setDefault')}
                       </button>
                       {canManageAgents && (
                         <button
@@ -302,7 +309,7 @@ export function ChatSection({ collapsed, detailOnly }: { collapsed: boolean; det
                           className="chat-context-menu-item"
                         >
                           <Edit2 size={12} />
-                          Edit agent
+                          {t('editAgent')}
                         </button>
                       )}
                     </div>
@@ -321,7 +328,7 @@ export function ChatSection({ collapsed, detailOnly }: { collapsed: boolean; det
                 size={iconSize}
                 className={`chat-section-show-more-chevron${showAllAgents ? ' is-expanded' : ''}`}
               />
-              <span>{showAllAgents ? 'Show less' : `Show ${hiddenAgentCount} more`}</span>
+              <span>{showAllAgents ? tc('showLess') : t('showMore', { count: hiddenAgentCount })}</span>
             </button>
           )}
         </div>
@@ -332,10 +339,10 @@ export function ChatSection({ collapsed, detailOnly }: { collapsed: boolean; det
               href={getWorkspacePath(currentWorkspaceId, '/settings/skills')}
               className={labelClass(true)}
             >
-              Skills
+              {t('skills')}
             </Link>
             {sortedSkills.length === 0 && (
-              <p className="chat-section-hint">Type /create-skill in the chat and the Skills agent adds one</p>
+              <p className="chat-section-hint">{t('noSkills')}</p>
             )}
             {visibleSkills.map((skill) => (
               <div key={skill.id} className="chat-list-row-wrap">
@@ -376,7 +383,7 @@ export function ChatSection({ collapsed, detailOnly }: { collapsed: boolean; det
                         className="chat-context-menu-item"
                       >
                         <Edit2 size={12} />
-                        Edit skill
+                        {t('editSkill')}
                       </button>
                       {(skill.scope !== 'user' || skill.userId === currentUserId) && (
                         <button
@@ -384,16 +391,16 @@ export function ChatSection({ collapsed, detailOnly }: { collapsed: boolean; det
                           onClick={async (e) => {
                             e.stopPropagation();
                             setSkillMenuId(null);
-                            if (await confirm({ title: `Delete skill "/${skill.slug}"?` })) {
+                            if (await confirm({ title: t('deleteSkill', { slug: skill.slug }) })) {
                               void deleteSkill(skill.id).catch((err) =>
-                                toast.error('Failed to delete skill', err instanceof Error ? err.message : undefined)
+                                toast.error(t('deleteSkillFailed'), err instanceof Error ? err.message : undefined)
                               );
                             }
                           }}
                           className="chat-context-menu-item is-destructive"
                         >
                           <Trash2 size={12} />
-                          Delete
+                          {tc('delete')}
                         </button>
                       )}
                     </div>
@@ -411,7 +418,7 @@ export function ChatSection({ collapsed, detailOnly }: { collapsed: boolean; det
                   size={iconSize}
                   className={`chat-section-show-more-chevron${showAllSkills ? ' is-expanded' : ''}`}
                 />
-                <span>{showAllSkills ? 'Show less' : `Show ${hiddenSkillCount} more`}</span>
+                <span>{showAllSkills ? tc('showLess') : t('showMore', { count: hiddenSkillCount })}</span>
               </button>
             )}
           </div>
@@ -419,7 +426,7 @@ export function ChatSection({ collapsed, detailOnly }: { collapsed: boolean; det
 
         {pinnedConvs.length > 0 && (
           <div className="chat-section-group">
-            <p className={labelClass()}>Pinned</p>
+            <p className={labelClass()}>{t('pinned')}</p>
             {pinnedConvs.map((conv) => (
               <ConversationItem
                 key={conv.id}
@@ -461,7 +468,7 @@ export function ChatSection({ collapsed, detailOnly }: { collapsed: boolean; det
 
         {recentConvs.length > 0 && (
           <div className="chat-section-group">
-            <p className={labelClass()}>Recent</p>
+            <p className={labelClass()}>{t('recent')}</p>
             {recentConvs.slice(0, 10).map((conv) => (
               <ConversationItem
                 key={conv.id}
@@ -483,9 +490,9 @@ export function ChatSection({ collapsed, detailOnly }: { collapsed: boolean; det
         )}
 
         {privateTo ? (
-          <PrivateToPerson what="Chat history" />
+          <PrivateToPerson what={t('history')} />
         ) : (
-          conversations.length === 0 && <p className="chat-section-empty">No conversations yet</p>
+          conversations.length === 0 && <p className="chat-section-empty">{t('noConversations')}</p>
         )}
       </CollapsibleSection>
     </>

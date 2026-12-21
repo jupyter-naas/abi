@@ -1274,9 +1274,440 @@
       }
     }
   },
-  "chat": {},
+  "chat": {
+    "interface": {
+      "documentTitle": "Chat | {app}",
+      "slash": {
+        "skills": {
+          "name": "Lister les compétences",
+          "description": "Afficher toutes les compétences disponibles dans cet espace de travail"
+        },
+        "createSkill": {
+          "name": "Créer une compétence",
+          "description": "Confier la tâche à l’agent Skills, qui la rédige et l’enregistre"
+        }
+      },
+      "skillListing": {
+        "empty": "Aucune compétence pour l’instant. Tapez `/create-skill '<ce que doit faire la compétence>'` et l’agent Skills en rédigera et enregistrera une.",
+        "title": "**Compétences disponibles ({count})**",
+        "footer": "Lancez-en une avec `/'<slug>' [instructions supplémentaires]`, ou `/create-skill '<description>'` pour que l’agent Skills en ajoute une."
+      },
+      "unknownCommand": "Commande inconnue `/{command}`. Tapez `/skills` pour voir les compétences disponibles ou `/create-skill '<description>'` pour que l’agent Skills en ajoute une.",
+      "openInNewTab": "Ouvrir dans un nouvel onglet",
+      "pdf": {
+        "defaultName": "Document.pdf",
+        "loadFailed": "Impossible de charger le PDF",
+        "preview": "Aperçu du PDF"
+      },
+      "ingestion": {
+        "defaultFileName": "fichier",
+        "indexFailed": "Impossible d’indexer `{name}` : {error}",
+        "indexFailedUnknown": "Impossible d’indexer `{name}` : erreur inconnue",
+        "failed": "Échec de l’ingestion de {name}",
+        "timeout": "Délai dépassé pour l’ingestion de {name}",
+        "ingestFailed": "Impossible d’ingérer {name}",
+        "jobFailed": "Échec : {name}",
+        "jobFailedWithError": "Échec : {name} — {error}",
+        "jobUploaded": "{name} — importé",
+        "jobStatus": "{name} — {status, select, queued {en attente} processing {en cours de traitement} running {en cours} pending {en attente} other {{status}}}",
+        "jobProgress": "{name} — {status, select, queued {en attente} processing {en cours de traitement} running {en cours} pending {en attente} other {{status}}} ({progress} %)",
+        "retry": "Relancer l’ingestion"
+      },
+      "upload": {
+        "failed": "Impossible d’importer {name}",
+        "unsupported": "Fichier non pris en charge : {name}. Formats acceptés : images, PDF, DOCX, PPTX, TXT, MD, JSON, CSV.",
+        "tooLarge": "Fichier trop volumineux : {name}. Taille maximale : {size}."
+      },
+      "voice": {
+        "unsupported": "Le micro n’est pas pris en charge par ce navigateur.",
+        "denied": "L’accès au micro a été refusé. Autorisez-le dans les paramètres de votre navigateur.",
+        "noMicrophone": "Aucun micro n’a été trouvé sur cet appareil.",
+        "unavailable": "Impossible d’accéder au micro",
+        "noAudio": "Aucun son n’a été enregistré. Veuillez réessayer.",
+        "noSpeech": "Aucune parole n’a été détectée. Veuillez réessayer.",
+        "transcriptionFailed": "Échec de la transcription",
+        "transcriptionFailedStatus": "Échec de la transcription ({status})",
+        "transcribing": "Transcription…",
+        "cancel": "Annuler l’enregistrement",
+        "cancelHint": "Annuler l’enregistrement (Échap)",
+        "confirm": "Valider l’enregistrement",
+        "confirmHint": "Valider (Ctrl + M)"
+      },
+      "paneRefused": {
+        "title": "Non envoyé : le volet de chat était sur un autre espace de travail",
+        "description": "Il est maintenant sur cet espace de travail. Vérifiez l’agent, puis renvoyez le message."
+      },
+      "imageQuestion": "Que contient cette image ?",
+      "processing": "Traitement…",
+      "streamError": "Erreur : {error}",
+      "activity": {
+        "question": "Question : {question}"
+      },
+      "steps": {
+        "thinking": "Réflexion",
+        "toolResponse": "Lecture de la réponse de l’outil",
+        "routingTo": "Transmis à {name}",
+        "handoffTo": "Confié à {name}",
+        "count": "{count, plural, one {# étape} other {# étapes}}",
+        "processingFor": "Traitement {duration}",
+        "processedIn": "Traité en {duration} · {steps}",
+        "copy": "Copier l’étape dans le presse-papiers",
+        "copied": "Copié dans le presse-papiers",
+        "copyHint": "Copier cette étape (nom, entrée, sortie)",
+        "input": "Entrée",
+        "output": "Sortie",
+        "inputHeading": "Entrée :",
+        "outputHeading": "Sortie :"
+      },
+      "composer": {
+        "attachedImage": "Pièce jointe {index}",
+        "removeImage": "Retirer l’image",
+        "removeAttachment": "Retirer la pièce jointe",
+        "dropToAttach": "Déposez le fichier pour le joindre",
+        "placeholder": {
+          "image": "Posez une question sur l’image…",
+          "file": "Posez une question sur le fichier…",
+          "slides": "Décrivez la présentation : sujet, public, nombre de diapositives…",
+          "documents": "Décrivez le document : sujet, public…",
+          "default": "Écrivez un message…"
+        },
+        "attach": "Joindre une image ou un document",
+        "myFilesPick": "Choisir un fichier dans Mes fichiers",
+        "myFiles": "Mes fichiers",
+        "myFilesEmpty": "Aucun fichier dans Mes fichiers",
+        "record": "Enregistrer un message vocal (Ctrl+M)",
+        "sendToBoth": "Envoyer aux deux chats",
+        "stop": "Arrêter la génération",
+        "send": "Envoyer le message"
+      },
+      "you": "Vous",
+      "assistant": "Assistant",
+      "copyCode": "Copier le code",
+      "imageAlt": "Image {index}",
+      "reasoning": "Raisonnement",
+      "sources": "Sources",
+      "sourcesCount": "Sources ({count})",
+      "copyMessage": "Copier le message",
+      "readAloud": {
+        "state": "{state, select, playing {Arrêter la lecture} loading {Génération de l’audio…} error {Échec de la lecture à voix haute} other {Lire à voix haute}}"
+      },
+      "feedback": {
+        "title": "Donner un avis négatif",
+        "typeLabel": "Quel type de problème souhaitez-vous signaler ? (facultatif)",
+        "typePlaceholder": "Choisir…",
+        "types": {
+          "inaccurate": "Réponse inexacte",
+          "off_topic": "Hors sujet",
+          "hallucination": "Hallucination / information inventée",
+          "incomplete": "Réponse incomplète",
+          "unjustified_refusal": "Refus injustifié",
+          "tone": "Style ou ton inapproprié",
+          "harmful": "Contenu nuisible ou problématique",
+          "other": "Autre"
+        },
+        "detailLabel": "Précisez : (facultatif)",
+        "detailPlaceholder": "Décrivez le problème rencontré…",
+        "severityLabel": "À quel point cette réponse est-elle insatisfaisante ? (facultatif)",
+        "severityHint": "1 = un peu insatisfaisante · 5 = totalement insatisfaisante",
+        "severity": "Gravité {value}",
+        "notice": "En envoyant ce signalement, vous transmettez toute la conversation en cours à notre équipe pour nous aider à améliorer nos modèles.",
+        "like": "J’aime",
+        "removeLike": "Retirer le « J’aime »",
+        "dislike": "Je n’aime pas",
+        "removeDislike": "Retirer le « Je n’aime pas »"
+      },
+      "regenerate": "Relancer cette demande"
+    },
+    "emptyState": {
+      "greeting": "Bonjour.",
+      "greetingNamed": "Bonjour {name}.",
+      "whoAmI": "Je suis {agent}.",
+      "help": "Bonjour. Ici {agent}, comment puis-je vous aider ?",
+      "helpNamed": "Bonjour {name}. Ici {agent}, comment puis-je vous aider ?",
+      "slides": {
+        "about": "Cette présentation suit le modèle {template}.",
+        "ask": "Indiquez-moi le sujet et je rédigerai les diapositives."
+      },
+      "documents": {
+        "about": "Ce document suit le modèle {template}.",
+        "ask": "Indiquez-moi le sujet et je rédigerai les documents."
+      }
+    },
+    "contextUsage": {
+      "title": "Utilisation du contexte",
+      "tooltip": "Utilisation du contexte {percent}",
+      "tooltipHeavy": "Utilisation du contexte {percent}. La conversation contient un deck.html complet avec des images intégrées.",
+      "ariaLabel": "Utilisation du contexte {percent}, {used} sur {window} jetons",
+      "total": "{used} / {window} jetons",
+      "reserve": "+~{tokens} réservés à la réponse",
+      "buckets": {
+        "last_request": "Dernière requête",
+        "system": "Prompt système",
+        "conversation": "Conversation",
+        "draft": "Brouillon",
+        "attachments": "Pièces jointes",
+        "output_reserve": "Réserve de réponse"
+      }
+    },
+    "composerDisclaimer": {
+      "text": "L’IA ne remplace pas votre jugement. Vous êtes responsable de son usage.",
+      "about": "À propos des réponses de l’IA"
+    },
+    "exportMenu": {
+      "moreActions": "Autres actions du chat",
+      "actions": "Actions du chat",
+      "transcript": "Exporter la transcription",
+      "text": "Exporter en texte"
+    },
+    "transcript": {
+      "untitled": "Conversation sans titre",
+      "user": "Utilisateur",
+      "assistant": "Assistant",
+      "assistantNamed": "Assistant ({agent})",
+      "md": {
+        "conversationId": "**ID de la conversation :** `{id}`",
+        "exported": "**Exportée le :** {date}",
+        "workspace": "**Espace de travail :** `{id}`",
+        "messages": "**Messages :** {count}"
+      },
+      "txt": {
+        "conversation": "Conversation : {title}",
+        "id": "ID : {id}",
+        "exported": "Exportée le : {date}",
+        "workspace": "Espace de travail : {id}",
+        "messages": "Messages : {count}",
+        "timestamp": "Horodatage : {date}",
+        "user": "[UTILISATEUR]",
+        "assistant": "[ASSISTANT]",
+        "assistantNamed": "[ASSISTANT ({agent})]"
+      }
+    },
+    "providerError": {
+      "contextWindow": "Cette requête dépasse la fenêtre de contexte du modèle. Ne chargez pas des fichiers entiers avec des images intégrées, puis réessayez.",
+      "rateLimited": "Ce modèle est limité en débit. Choisissez un autre modèle dans le menu des agents et réessayez.",
+      "failed": "Le fournisseur du modèle a échoué. Choisissez un autre modèle et réessayez.",
+      "status": "Erreur de l’API : {status}",
+      "failure": "❌ Erreur : {message}\n\nVeuillez réessayer ou vérifier les paramètres de votre fournisseur."
+    },
+    "typing": {
+      "someone": "Quelqu’un",
+      "typing": "{count, plural, one {{names} est en train d’écrire…} other {{names} sont en train d’écrire…}}"
+    },
+    "versionInfo": {
+      "validated": "Version validée",
+      "notValidated": "Version non validée",
+      "history": "Historique des versions"
+    },
+    "composerBlocks": {
+      "files": "{count, plural, one {# fichier} other {# fichiers}}",
+      "changedDocumentFiles": "Fichiers du document modifiés",
+      "changedDeckFiles": "Fichiers de la présentation modifiés",
+      "suggestions": "{count, plural, one {# suggestion} other {# suggestions}}",
+      "suggestedQuestions": "Questions suggérées"
+    },
+    "section": {
+      "description": "Échangez avec les agents propulsés par ABI",
+      "newChat": "Nouveau chat",
+      "newChatHint": "Nouveau chat (Ctrl+I)",
+      "agents": "Agents",
+      "noAgents": "Aucun agent disponible pour l’instant",
+      "default": "Par défaut",
+      "defaultAgent": "Agent par défaut",
+      "setDefault": "Définir par défaut",
+      "editAgent": "Modifier l’agent",
+      "showMore": "{count} de plus",
+      "skills": "Compétences",
+      "noSkills": "Tapez /create-skill dans le chat et l’agent Skills en ajoute une",
+      "editSkill": "Modifier la compétence",
+      "deleteSkill": "Supprimer la compétence « /{slug} » ?",
+      "deleteSkillFailed": "Impossible de supprimer la compétence",
+      "deleteConversation": "Supprimer « {name} » ?",
+      "pinned": "Épinglées",
+      "recent": "Récentes",
+      "history": "L’historique des chats",
+      "noConversations": "Aucune conversation pour l’instant"
+    },
+    "list": {
+      "untitled": "Nouvelle conversation",
+      "pin": "Épingler",
+      "unpin": "Désépingler",
+      "archive": "Archiver"
+    },
+    "menu": {
+      "label": "Menus du chat",
+      "file": "Fichier",
+      "newChat": "Nouveau chat"
+    },
+    "agentSelector": {
+      "search": "Rechercher des agents…",
+      "auto": "Auto",
+      "autoHint": "Auto : agent par défaut de l’espace de travail",
+      "agent": "Agent",
+      "agents": "Agents",
+      "custom": "Personnalisés",
+      "noMatches": "Aucun résultat pour « {query} »",
+      "picker": "Choix de l’agent"
+    },
+    "agents": {
+      "loadFailed": "Impossible de charger les agents (HTTP {status})",
+      "setDefaultFailed": "Impossible de définir l’agent par défaut"
+    },
+    "secrets": {
+      "fetchFailed": "Impossible de charger les secrets",
+      "createFailed": "Impossible de créer le secret",
+      "updateFailed": "Impossible de modifier le secret",
+      "deleteFailed": "Impossible de supprimer le secret",
+      "importFailed": "Impossible d’importer les secrets"
+    }
+  },
   "home": {},
-  "search": {},
+  "search": {
+    "scopes": {
+      "chat": {
+        "label": "Chats",
+        "description": "Titres des conversations"
+      },
+      "apps": {
+        "label": "Applications",
+        "description": "Applications du catalogue de l’espace de travail"
+      },
+      "slides": {
+        "label": "Présentations",
+        "description": "Titres des présentations"
+      },
+      "documents": {
+        "label": "Documents",
+        "description": "Titres des documents"
+      },
+      "sheets": {
+        "label": "Feuilles de calcul",
+        "description": "Titres des classeurs"
+      },
+      "files": {
+        "label": "Fichiers",
+        "description": "Noms des fichiers de l’espace de travail"
+      },
+      "datasets": {
+        "label": "Jeux de données",
+        "description": "Noms et colonnes des jeux de données"
+      },
+      "vectors": {
+        "label": "Vecteurs",
+        "description": "Noms des collections de vecteurs"
+      },
+      "ontology": {
+        "label": "Ontologie",
+        "description": "Classes, propriétés et individus des ontologies de l’espace de travail"
+      },
+      "graph": {
+        "label": "Graphe de connaissances",
+        "description": "Libellés et définitions des graphes que cet espace de travail peut lire"
+      },
+      "maps": {
+        "label": "Cartes",
+        "description": "Couches de carte"
+      },
+      "agents": {
+        "label": "Agents",
+        "description": "Agents disponibles dans l’espace de travail"
+      },
+      "web": {
+        "label": "Web",
+        "description": "Moteurs web et sources privées — la requête quitte Nexus"
+      }
+    },
+    "menu": {
+      "label": "Menus de la recherche",
+      "file": "Fichier",
+      "newTopic": "Nouveau sujet",
+      "editorsOnly": "Seuls les éditeurs de l’espace de travail peuvent créer des sujets"
+    },
+    "sparql": {
+      "query": "Requête SPARQL",
+      "hide": "Masquer : {label}",
+      "copy": "Copier le SPARQL"
+    },
+    "page": {
+      "placeholderScope": "Rechercher dans {scope}…",
+      "placeholderAll": "Rechercher dans {count, plural, one {# périmètre} other {# périmètres}}…",
+      "subtitle": "Personnes, organisations, applications, fichiers, chats, ontologie et plus",
+      "refreshHint": "Actualiser : interroger à nouveau les graphes au lieu des résultats gardés une journée",
+      "refresh": "Actualiser les résultats",
+      "clear": "Effacer la recherche",
+      "scopes": "Périmètres de recherche",
+      "topics": "Sujets",
+      "landing": "Recherchez des personnes, des organisations, des applications, des fichiers, des chats, l’ontologie et plus."
+    },
+    "topic": {
+      "searching": "Recherche…",
+      "count": "{count} {noun}",
+      "countMatching": "{count} {noun} correspondant à « {query} »",
+      "none": "Aucun résultat ({noun}) dans les graphes que cet espace de travail peut lire.",
+      "noneMatching": "Aucun résultat ({noun}) pour « {query} ».",
+      "results": "Résultats",
+      "ontology": "Ontologie",
+      "openHint": "Ouvrez un élément ({noun}) dans les résultats pour voir ici sa fiche ({detail}).",
+      "detailFailed": "Impossible de charger les détails",
+      "source": "Source",
+      "back": "Retour aux résultats",
+      "sectionFailed": "Impossible de charger cette section : {error}",
+      "client": "Client :",
+      "skills": "Compétences et langues"
+    },
+    "period": {
+      "range": "{start} – {end}",
+      "since": "{start} – aujourd’hui",
+      "until": "jusqu’à {end}"
+    },
+    "topicOntology": {
+      "searchedBy": "Classe recherchée par <strong>{topic}</strong>",
+      "open": "Ouvrir dans l’ontologie",
+      "noClass": "Ce sujet ne nomme aucune classe. Définissez-en une dans les paramètres de la recherche pour afficher sa définition ici.",
+      "loading": "Chargement de la définition de la classe…",
+      "notDefined": "Cette classe n’est définie dans aucune des ontologies que charge cet espace de travail."
+    },
+    "scopeViews": {
+      "allOff": "Tous les périmètres sont désactivés. Activez-en dans la barre latérale.",
+      "seeAll": "Tout voir",
+      "nothingMatches": "Aucun résultat pour « {query} » dans les périmètres activés.",
+      "noMatchIn": "Aucun résultat dans : {scopes}.",
+      "searching": "Recherche dans {scope}…",
+      "results": "{shown} {count, plural, one {résultat} other {résultats}}",
+      "resultsFor": "{shown} {count, plural, one {résultat} other {résultats}} pour « {query} »",
+      "noneMatching": "Aucun résultat dans {scope} pour « {query} ».",
+      "noneFound": "Aucun résultat dans {scope}.",
+      "showingFirst": "Affichage des {count} premiers. Affinez la recherche pour la restreindre.",
+      "failed": "La recherche a échoué"
+    },
+    "web": {
+      "engines": "Moteurs web",
+      "searching": "Recherche…",
+      "found": "<strong>{count}</strong> résultats pour « {query} »",
+      "searchingEngines": "Recherche dans {engines}",
+      "noEngine": "Aucun moteur web n’est activé",
+      "enginesCount": "Moteurs ({count})",
+      "noResults": "Aucun résultat pour « {query} ». Essayez d’autres mots-clés ou activez d’autres sources.",
+      "hint": "Tapez dans la zone de recherche pour interroger Wikipédia et DuckDuckGo.",
+      "failed": "La recherche a échoué",
+      "engineFailed": "Échec de la recherche web : {status}",
+      "privateFailed": "Échec de la recherche privée : {status}",
+      "customFailed": "Échec de la recherche personnalisée : {status}"
+    },
+    "sources": {
+      "wikipedia": "Rechercher dans les articles de Wikipédia (API gratuite)",
+      "duckduckgo": "Réponses instantanées de DuckDuckGo (API gratuite)",
+      "google": "Rechercher sur le web avec Google (clé d’API requise)",
+      "brave": "Recherche web respectueuse de la vie privée (clé d’API requise)",
+      "conversations": "Rechercher dans votre historique de chat",
+      "files": "Rechercher dans les fichiers du Lab",
+      "knowledge-graph": "Rechercher des entités et des relations",
+      "ontology": "Rechercher dans les définitions de l’ontologie",
+      "contacts": "Rechercher dans vos contacts"
+    },
+    "api": {
+      "requestFailed": "La requête a échoué ({status})"
+    }
+  },
   "files": {},
   "documents": {},
   "sheets": {},

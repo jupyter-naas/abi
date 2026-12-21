@@ -47,5 +47,20 @@
     "text": "RDFS:label",
     "file": "src/lib/ontology-page.ts",
     "reason": "The predicate rdfs:label as the metadata coverage card names it, beside SKOS:definition and SKOS:example: an identifier, the same in every language."
+  },
+  {
+    "text": "Auto-created agent for",
+    "file": "src/stores/agents.ts",
+    "reason": "Record data of an agent made by syncAgentsFromProviders, which nothing calls; an agent's description is the person's data (D6)."
+  },
+  {
+    "text": "useWebSocket must be used within WebSocketProvider",
+    "file": "src/contexts/websocket-context.tsx",
+    "reason": "A programming error for developers (a hook used outside its provider), never shown to a person."
+  },
+  {
+    "text": "New topic",
+    "file": "src/lib/search-topics.ts",
+    "reason": "The starting name of a new search topic: record data the person renames in Settings › Search (S5's editor) and the API stores, not a label."
   }
 ]

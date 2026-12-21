@@ -1,6 +1,8 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
+import { useNavText } from '@/components/shell/nav-registry';
 import { Menu, MenuBar } from '@/components/ui/menu';
 
 /**
@@ -9,16 +11,18 @@ import { Menu, MenuBar } from '@/components/ui/menu';
  * Topics are created in Settings → Search, so "New topic" goes there.
  */
 export function SearchMenuBar({ workspaceId, canEdit }: { workspaceId: string; canEdit: boolean }) {
+  const t = useTranslations('search.menu');
+  const nav = useNavText();
   const router = useRouter();
   return (
-    <MenuBar label="Search menus" title="Search" testId="search-menu-bar">
+    <MenuBar label={t('label')} title={nav.label('search')} testId="search-menu-bar">
       <Menu
-        label="File"
+        label={t('file')}
         items={[{
           id: 'new-topic',
-          label: 'New topic',
+          label: t('newTopic'),
           disabled: !canEdit,
-          title: canEdit ? undefined : 'Only workspace editors can create topics',
+          title: canEdit ? undefined : t('editorsOnly'),
           onSelect: () => router.push(`/workspace/${encodeURIComponent(workspaceId)}/settings/search`),
         }]}
       />

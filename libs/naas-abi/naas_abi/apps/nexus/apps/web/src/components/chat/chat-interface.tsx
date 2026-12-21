@@ -2,6 +2,9 @@
 
 import React, { useState, useRef, useEffect, useMemo, useCallback, useLayoutEffect } from 'react';
 import { createPortal } from 'react-dom';
+import { useFormatter, useTranslations } from 'next-intl';
+import type { Formatter } from '@/i18n/format';
+import { UserError, useText } from '@/i18n/message';
 import { Send, Plus, Bot, AlertCircle, Brain, ChevronDown, X, ArrowUp, ExternalLink, HardDrive, RefreshCw, Mic, Check, Loader2, Wrench, Copy, FileText, ThumbsUp, ThumbsDown, Volume2, Square, Columns2 } from 'lucide-react';
 import Image from 'next/image';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
@@ -13,7 +16,7 @@ import { Dialog } from '@/components/ui/dialog';
 import { Field } from '@/components/ui/field';
 import { Select, Textarea } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
-import { useWorkspaceStore, getModelHistory, UNTITLED_CONVERSATION_TITLE, type AgentType, type Message, type MessageFeedback, type MessageFeedbackDetails, type SidebarSection, type ToolCall } from '@/stores/workspace';
+import { useWorkspaceStore, getModelHistory, UNTITLED_CONVERSATION_TITLE, type Message, type MessageFeedback, type MessageFeedbackDetails, type SidebarSection, type ToolCall } from '@/stores/workspace';
 import { useSurfaceConversation } from '@/stores/chat-thread-selectors';
 import { nextChatUrl } from '@/app/workspace/[workspaceId]/chat/lib/chat-route';
 import { useIntegrationsStore } from '@/stores/integrations';
@@ -89,7 +92,7 @@ import { isPdfUrl } from './citation-frames';
 import { BreakableUrl, isUrlText } from './url-wrap';
 import { ChatTable, ChatTableCell } from './chat-table';
 import { useIsMobile } from '@/hooks/use-is-mobile';
-import { COMPOSER_DISCLAIMER, ComposerDisclaimerInfo } from './composer-disclaimer';
+import { ComposerDisclaimer, ComposerDisclaimerInfo } from './composer-disclaimer';
 import { getApiUrl, getOllamaUrl } from '@/lib/config';
 import { getLogoUrl } from '@/lib/logo-url';
 import { activeSuggestions, type ChatSuggestion } from '@/lib/suggestion-row';
@@ -110,23 +113,19 @@ const URL_REGEX = /https?:\/\/[^\s<>\]\)]+?(?=[\s<>\]\)]|$)/g;
 // "/command optional args" at the start of a message
 const SLASH_COMMAND_RE = /^\/([a-zA-Z0-9][a-zA-Z0-9_-]*)\s*([\s\S]*)$/;
 
+/** The built-in commands; their names and descriptions are `chat.interface.slash.<id>`. */
 const BUILTIN_SLASH_COMMANDS = [
-  {
-    slug: 'skills',
-    name: 'List skills',
-    description: 'Show all skills available in this workspace',
-  },
-  {
-    slug: 'create-skill',
-    name: 'Create a skill',
-    description: 'Hand the task to the Skills agent, which writes and saves it',
-  },
-];
+  { slug: 'skills', id: 'skills' },
+  { slug: 'create-skill', id: 'createSkill' },
+] as const;
 
-function formatSkillListing(skills: Skill[]): string {
+type ChatInterfaceText = ReturnType<typeof useTranslations<'chat.interface'>>;
+
+/** The `/skills` answer: a markdown list of the workspace's skills, in the page's language. */
+function formatSkillListing(skills: Skill[], t: ChatInterfaceText): string {
   const enabled = skills.filter((s) => s.enabled);
   if (enabled.length === 0) {
-    return 'No skills yet. Type `/create-skill <what the skill should do>` and the Skills agent will write and save one.';
+    return t('skillListing.empty');
   }
   const lines = [...enabled]
     .sort((a, b) => a.slug.localeCompare(b.slug))
@@ -135,11 +134,11 @@ function formatSkillListing(skills: Skill[]): string {
         `- \`/${s.slug}\` — **${s.name}**${s.description ? `: ${s.description}` : ''} _(${s.scope})_`
     );
   return [
-    `**Available skills (${enabled.length})**`,
+    t('skillListing.title', { count: enabled.length }),
     '',
     ...lines,
     '',
-    'Run one with `/<slug> [extra instructions]`, or `/create-skill <description>` to have the Skills agent add one.',
+    t('skillListing.footer'),
   ].join('\n');
 }
 
@@ -247,6 +246,8 @@ function panelSize(width?: number): React.CSSProperties | undefined {
  *  creates a blob URL, and renders it with PdfViewer (PDFium WASM).
  */
 function PdfPreviewPanel({ url, onClose, width }: { url: string; onClose: () => void; width?: number }) {
+  const t = useTranslations('chat.interface');
+  const tc = useTranslations('common');
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -255,11 +256,11 @@ function PdfPreviewPanel({ url, onClose, width }: { url: string; onClose: () => 
   const filename = useMemo(() => {
     try {
       const parts = new URL(url).pathname.split('/');
-      return decodeURIComponent(parts[parts.length - 1]) || 'Document.pdf';
+      return decodeURIComponent(parts[parts.length - 1]) || t('pdf.defaultName');
     } catch {
-      return 'Document.pdf';
+      return t('pdf.defaultName');
     }
-  }, [url]);
+  }, [url, t]);
 
   const apiBase = useMemo(() => getApiBase(), []);
   const isInternal = useMemo(
@@ -309,7 +310,7 @@ function PdfPreviewPanel({ url, onClose, width }: { url: string; onClose: () => 
         objectUrl = URL.createObjectURL(pdfBlob);
         setBlobUrl(objectUrl);
       } catch (err) {
-        if (!cancelled) setError(err instanceof Error ? err.message : 'Failed to load PDF');
+        if (!cancelled) setError(err instanceof Error ? err.message : t('pdf.loadFailed'));
       } finally {
         if (!cancelled) setIsLoading(false);
       }
@@ -319,7 +320,7 @@ function PdfPreviewPanel({ url, onClose, width }: { url: string; onClose: () => 
       cancelled = true;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [fetchUrl, isInternal]);
+  }, [fetchUrl, isInternal, t]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col border-border bg-background" style={panelSize(width)}>
@@ -331,7 +332,7 @@ function PdfPreviewPanel({ url, onClose, width }: { url: string; onClose: () => 
           target="_blank"
           rel="noopener noreferrer"
           className="touch-target flex h-7 w-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
-          title="Open in new tab"
+          title={t('openInNewTab')}
         >
           <ExternalLink size={14} />
         </a>
@@ -339,7 +340,7 @@ function PdfPreviewPanel({ url, onClose, width }: { url: string; onClose: () => 
           type="button"
           onClick={onClose}
           className="touch-target flex h-7 w-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
-          title="Close"
+          title={tc('close')}
         >
           <X size={14} />
         </button>
@@ -362,7 +363,7 @@ function PdfPreviewPanel({ url, onClose, width }: { url: string; onClose: () => 
               rel="noopener noreferrer"
               className="flex items-center gap-1 text-workspace-accent hover:underline"
             >
-              <ExternalLink size={14} /> Open in new tab
+              <ExternalLink size={14} /> {t('openInNewTab')}
             </a>
           </div>
         )}
@@ -384,6 +385,7 @@ function LinkWithPreview({
   children: React.ReactNode;
   isUserBubble?: boolean;
 }) {
+  const t = useTranslations('chat.interface');
   const linkRef = useRef<HTMLAnchorElement>(null);
   const [showPreview, setShowPreview] = useState(false);
   const [position, setPosition] = useState<{ top: number; left: number } | null>(null);
@@ -431,7 +433,7 @@ function LinkWithPreview({
             className="mt-2 flex items-center gap-1.5 text-xs text-workspace-accent hover:underline"
           >
             <ExternalLink size={12} />
-            Open in new tab
+            {t('openInNewTab')}
           </a>
         </div>
       </span>
@@ -467,6 +469,9 @@ export function ChatInterface({
   /** `pane` = right AI / compare surface (independent conversation + agent). */
   surface?: ChatSurface;
 } = {}) {
+  const t = useTranslations('chat.interface');
+  const tc = useTranslations('common');
+  const text = useText();
   const isPane = surface === 'pane';
   const [mounted, setMounted] = useState(false);
   const [input, setInputValue] = useState('');
@@ -877,15 +882,15 @@ export function ChatInterface({
   // which resets the title after every pathname change.
   useEffect(() => {
     if (!mounted || isPane) return;
-    const t = setTimeout(() => {
+    const timer = setTimeout(() => {
       if (activeConversationTitle && activeConversationTitle !== UNTITLED_CONVERSATION_TITLE) {
         document.title = `${activeConversationTitle} | ${tabTitle}`;
       } else {
-        document.title = `Chat | ${tabTitle}`;
+        document.title = t('documentTitle', { app: tabTitle });
       }
     }, 700);
-    return () => clearTimeout(t);
-  }, [activeConversationTitle, mounted, tabTitle, isPane]);
+    return () => clearTimeout(timer);
+  }, [activeConversationTitle, mounted, tabTitle, isPane, t]);
 
   // Keep the typing cursor in the chat bar whenever the active conversation changes
   // (including null = new chat state).
@@ -928,9 +933,13 @@ export function ChatInterface({
         return a.slug.localeCompare(b.slug);
       })
       .map((s) => ({ slug: s.slug, name: s.name, description: s.description }));
-    const builtinOptions = BUILTIN_SLASH_COMMANDS.filter((c) => c.slug.includes(slashQuery));
+    const builtinOptions = BUILTIN_SLASH_COMMANDS.filter((c) => c.slug.includes(slashQuery)).map((c) => ({
+      slug: c.slug,
+      name: t(`slash.${c.id}.name`),
+      description: t(`slash.${c.id}.description`),
+    }));
     return [...skillOptions, ...builtinOptions].slice(0, 8);
-  }, [slashQuery, workspaceSkills]);
+  }, [slashQuery, workspaceSkills, t]);
 
   useEffect(() => {
     setSlashIndex(0);
@@ -1043,10 +1052,12 @@ export function ChatInterface({
       if (status === 'failed' && conversation_id) {
         setIngestionJobs((prev) => {
           const existing = prev.get(job_id);
-          const filename = existing?.filename ?? 'file';
+          const filename = existing?.filename ?? t('ingestion.defaultFileName');
           addMessage(conversation_id, {
             role: 'system',
-            content: `Failed to index \`${filename}\`: ${error || 'Unknown error'}`,
+            content: error
+              ? t('ingestion.indexFailed', { name: filename, error })
+              : t('ingestion.indexFailedUnknown', { name: filename }),
           });
           // Keep in map so the user can retry
           const next = new Map(prev);
@@ -1062,7 +1073,7 @@ export function ChatInterface({
     return () => {
       socket.off('chat.ingestion.status', handleIngestionStatus);
     };
-  }, [socket, addMessage]);
+  }, [socket, addMessage, t]);
 
   // Abort all polling loops on unmount
   useEffect(() => {
@@ -1219,11 +1230,11 @@ export function ChatInterface({
             if (existing) next.set(jobId, { ...existing, status: 'failed', error: job.error_message });
             return next;
           });
-          throw new Error(job.error_message || `Ingestion failed for ${filename}`);
+          throw new Error(job.error_message || t('ingestion.failed', { name: filename }));
         }
       }
 
-      throw new Error(`Ingestion timeout for ${filename}`);
+      throw new Error(t('ingestion.timeout', { name: filename }));
     } catch (err) {
       if ((err as Error).name === 'AbortError') return; // WS already handled it
       throw err;
@@ -1257,7 +1268,7 @@ export function ChatInterface({
 
     if (!response.ok) {
       const payload = await response.json().catch(() => ({}));
-      throw new Error(payload?.detail || `Failed to upload ${file.name}`);
+      throw new Error(payload?.detail || t('upload.failed', { name: file.name }));
     }
 
     const result = await response.json();
@@ -1327,7 +1338,7 @@ export function ChatInterface({
 
     if (!res.ok) {
       const payload = await res.json().catch(() => ({}));
-      throw new Error(payload?.detail || `Failed to ingest ${filename}`);
+      throw new Error(payload?.detail || t('ingestion.ingestFailed', { name: filename }));
     }
 
     const result = await res.json();
@@ -1369,13 +1380,13 @@ export function ChatInterface({
       const isDocument = isSupportedDocument(file);
       
       if (!isImage && !isDocument) {
-        setImageError(`Unsupported file: ${file.name}. Supported: images, PDF, DOCX, PPTX, TXT, MD, JSON, CSV.`);
+        setImageError(t('upload.unsupported', { name: file.name }));
         continue;
       }
       
       // Validate file size
       if (file.size > MAX_IMAGE_SIZE) {
-        setImageError(`File too large: ${file.name}. Max size is 10MB.`);
+        setImageError(t('upload.tooLarge', { name: file.name, size: '10 MB' }));
         continue;
       }
       
@@ -1384,7 +1395,7 @@ export function ChatInterface({
         try {
           await uploadDocumentToChat(file);
         } catch (err) {
-          const detail = err instanceof Error ? err.message : `Failed to upload ${file.name}`;
+          const detail = err instanceof Error ? err.message : t('upload.failed', { name: file.name });
           setImageError(detail);
         }
         continue;
@@ -1449,7 +1460,7 @@ export function ChatInterface({
     }
     setVoiceError(null);
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-      setVoiceError('Microphone is not supported in this browser.');
+      setVoiceError(t('voice.unsupported'));
       return;
     }
     try {
@@ -1510,17 +1521,17 @@ export function ChatInterface({
     } catch (err) {
       const name = (err as { name?: string })?.name;
       if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
-        setVoiceError('Microphone access was denied. Please allow it in your browser settings.');
+        setVoiceError(t('voice.denied'));
       } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
-        setVoiceError('No microphone was found on this device.');
+        setVoiceError(t('voice.noMicrophone'));
       } else {
-        const message = err instanceof Error ? err.message : 'Unable to access microphone';
+        const message = err instanceof Error ? err.message : t('voice.unavailable');
         setVoiceError(message);
       }
       stopVoiceStream();
       setVoiceMode('idle');
     }
-  }, [isLoading, stopVoiceStream]);
+  }, [isLoading, stopVoiceStream, t]);
 
   const cancelVoiceRecording = useCallback(() => {
     stopVoiceStream();
@@ -1571,7 +1582,7 @@ export function ChatInterface({
     analyserRef.current = null;
 
     if (blob.size === 0) {
-      setVoiceError('No audio was captured. Please try again.');
+      setVoiceError(t('voice.noAudio'));
       setVoiceMode('idle');
       return;
     }
@@ -1598,7 +1609,7 @@ export function ChatInterface({
 
       if (!response.ok) {
         const errData = await response.json().catch(() => ({}));
-        throw new Error(errData.error || `Transcription failed (${response.status})`);
+        throw new Error(errData.error || t('voice.transcriptionFailedStatus', { status: response.status }));
       }
 
       const { text, conversation_id: echoedConversationId } =
@@ -1610,7 +1621,7 @@ export function ChatInterface({
       audioChunksRef.current = [];
 
       if (!transcript) {
-        setVoiceError('No speech was detected. Please try again.');
+        setVoiceError(t('voice.noSpeech'));
         return;
       }
 
@@ -1638,7 +1649,7 @@ export function ChatInterface({
         preservedConversationId ?? undefined
       );
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Transcription failed';
+      const message = err instanceof Error ? err.message : t('voice.transcriptionFailed');
       setVoiceError(message);
       setVoiceMode('idle');
       setRecordingSeconds(0);
@@ -1807,10 +1818,7 @@ export function ChatInterface({
         rebindPaneToCurrentWorkspace(getPaneSurfaceForPath(pathname), {
           appAgentRef: appAgentRefForPane(pathname, useFeaturePaneStore.getState().resource),
         });
-        toast.error(
-          'Not sent: the chat pane was on another workspace',
-          'It is now on this workspace. Check the agent, then send again.',
-        );
+        toast.error(t('paneRefused.title'), t('paneRefused.description'));
         isSubmittingRef.current = false;
         return;
       }
@@ -1890,7 +1898,7 @@ export function ChatInterface({
         addMessage(conversationId, {
           role: 'assistant',
           agent: effectiveAgent,
-          content: formatSkillListing(skillsStore.getWorkspaceSkills(workspaceIdNow)),
+          content: formatSkillListing(skillsStore.getWorkspaceSkills(workspaceIdNow), t),
         });
         finishLocalCommand();
         return;
@@ -1903,7 +1911,7 @@ export function ChatInterface({
           addMessage(conversationId, { role: 'user', content: sourceText.trim() });
           addMessage(conversationId, {
             role: 'system',
-            content: `Unknown command \`/${command}\`. Type \`/skills\` to see available skills or \`/create-skill <description>\` to have the Skills agent add one.`,
+            content: t('unknownCommand', { command }),
           });
           finishLocalCommand();
           return;
@@ -1921,7 +1929,7 @@ export function ChatInterface({
     // Add user message with images and file attachments
     addMessage(conversationId, {
       role: 'user',
-      content: sourceText.trim() || (attachedImages.length > 0 ? 'What is in this image?' : ''),
+      content: sourceText.trim() || (attachedImages.length > 0 ? t('imageQuestion') : ''),
       images: currentImages.length > 0 ? currentImages : undefined,
       fileAttachments: currentFileAttachments.length > 0 ? currentFileAttachments : undefined,
       // Flags the duplicate so later turns don't send the model the same
@@ -1929,7 +1937,7 @@ export function ChatInterface({
       ...(regenerateOf ? { replayedPrompt: true, regenerateOf } : {}),
     });
 
-    const userMessage = sourceText.trim() || (currentImages.length > 0 ? 'What is in this image?' : '');
+    const userMessage = sourceText.trim() || (currentImages.length > 0 ? t('imageQuestion') : '');
     const conversationAfterSend = useWorkspaceStore
       .getState()
       .conversations.find((conversation) => conversation.id === conversationId);
@@ -2028,7 +2036,7 @@ export function ChatInterface({
           // content: searchEnabled ? '🌐 Searching the web...' : '▌',
           agent: effectiveAgent,
           modelId: llmModel,
-          activityLine: 'Processing...',
+          activityLine: t('processing'),
           // activityLine: searchEnabled ? 'Web search in progress' : 'Processing...',
           // Records which answer this one re-runs, so later turns leave the
           // superseded answer out of the model's context.
@@ -2058,7 +2066,7 @@ export function ChatInterface({
         let thinkingContent = '';   // Accumulated thinking text
         let responseContent = '';   // Accumulated response text
         let streamSources: string[] = [];  // RAG source filenames
-        let streamActivityLine: string | undefined = 'Processing...';
+        let streamActivityLine: string | undefined = t('processing');
         let streamToolCalls: ToolCall[] = [];
         let hasDetailedActivity = false;
         let firstCallModelSeen = false;
@@ -2103,7 +2111,7 @@ export function ChatInterface({
             status: 'running',
             ...(input ? { input } : {}),
           });
-          streamActivityLine = prefix === 'Routing to' ? `${prefix} ${name}` : name;
+          streamActivityLine = prefix === 'Routing to' ? t('steps.routingTo', { name }) : name;
           hasDetailedActivity = true;
           if (isSlidesWriteTool(rawTool)) {
             useSlidesStore.getState().setAgentWriting(true);
@@ -2250,9 +2258,8 @@ export function ChatInterface({
           const stepName = formatToolName(rawAgent);
           if (!stepName) return;
 
-          const label = labelOverride ?? (stepType === 'call_model'
-            ? 'Thinking'
-            : `Routing to ${stepName}`);
+          // Stable markers, translated where the step is shown (`stepLabel`): the steps are stored.
+          const label = labelOverride ?? (stepType === 'call_model' ? AGENT_STEP_THINKING : stepName);
 
           const last = streamToolCalls[streamToolCalls.length - 1];
           if (last && last.status === 'running') {
@@ -2262,7 +2269,7 @@ export function ChatInterface({
           streamToolCalls.push({
             id: `tc-${Date.now()}-${streamToolCalls.length}`,
             toolName: label,
-            prefix: 'Agent',
+            prefix: AGENT_STEP_PREFIX[stepType],
             rawName: `${stepType}:${rawAgent}`,
             status: 'running',
           });
@@ -2302,7 +2309,7 @@ export function ChatInterface({
             case 'agent.question': {
               const question = getStringValue(payload.question);
               if (!question) return false;
-              streamActivityLine = `Question: ${truncateLine(singleLine(question), 110)}`;
+              streamActivityLine = t('activity.question', { question: truncateLine(singleLine(question), 110) });
               hasDetailedActivity = true;
               return true;
             }
@@ -2317,12 +2324,10 @@ export function ChatInterface({
                 lastEventWasToolResponse = false;
                 return true;
               }
-              const callModelLabel = lastEventWasToolResponse
-                ? 'Processing Tool Response'
-                : 'Thinking';
+              const callModelLabel = lastEventWasToolResponse ? AGENT_STEP_TOOL_RESPONSE : AGENT_STEP_THINKING;
               lastEventWasToolResponse = false;
               handleAgentStepEvent('call_model', rawAgent, callModelLabel);
-              streamActivityLine = callModelLabel;
+              streamActivityLine = t(`steps.${callModelLabel}`);
               hasDetailedActivity = true;
               return true;
             }
@@ -2332,7 +2337,7 @@ export function ChatInterface({
               const agentName = formatToolName(rawAgent);
               if (!agentName) return false;
               handleAgentStepEvent('agent_routing', rawAgent);
-              streamActivityLine = `Routing to ${agentName}`;
+              streamActivityLine = t('steps.routingTo', { name: agentName });
               hasDetailedActivity = true;
               return true;
             }
@@ -2508,7 +2513,7 @@ export function ChatInterface({
                 }
                 if (parsed.error) {
                   // Show error in current message and throw to trigger modal
-                  fullContent = `Error: ${parsed.error}`;
+                  fullContent = t('streamError', { error: String(parsed.error) });
                   updateLastMessage(conversationId!, fullContent);
                   throw new Error(parsed.error);
                 }
@@ -2656,17 +2661,18 @@ export function ChatInterface({
     } catch (error) {
       // console.error('Chat API error:', error);
       // For other errors, update the placeholder if it exists, otherwise add new message
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+      const errorMessage =
+        error instanceof UserError ? text(error.text) : error instanceof Error ? error.message : tc('unknown');
       // Stop leaves whatever already arrived in place; it is not a failure.
       const wasAborted =
         (error as { name?: string } | null)?.name === 'AbortError' || stopRequestedRef.current;
       if (conversationId && !wasAborted) {
           if (isStreaming) {
-            updateLastMessage(conversationId, chatFailureText(errorMessage));
+            updateLastMessage(conversationId, text(chatFailureText(errorMessage)));
           } else {
             addMessage(conversationId, {
               role: 'assistant',
-              content: chatFailureText(errorMessage),
+              content: text(chatFailureText(errorMessage)),
               agent: effectiveAgent,
             });
           }
@@ -2899,7 +2905,7 @@ export function ChatInterface({
                   <div key={idx} className="group relative">
                     <Image
                       src={`data:image/jpeg;base64,${img}`}
-                      alt={`Attached ${idx + 1}`}
+                      alt={t('composer.attachedImage', { index: idx + 1 })}
                       width={80}
                       height={80}
                       className="h-20 w-20 rounded-lg border border-border object-cover"
@@ -2909,8 +2915,8 @@ export function ChatInterface({
                       type="button"
                       onClick={() => removeImage(idx)}
                       className="touch-target absolute -right-2 -top-2 flex h-5 w-5 items-center justify-center rounded-full bg-destructive text-destructive-foreground opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
-                      title="Remove image"
-                      aria-label="Remove image"
+                      title={t('composer.removeImage')}
+                      aria-label={t('composer.removeImage')}
                     >
                       <X size={12} />
                     </button>
@@ -2933,8 +2939,8 @@ export function ChatInterface({
                       type="button"
                       onClick={() => setPendingFileAttachments((prev) => prev.filter((_, i) => i !== idx))}
                       className="touch-target ml-0.5 rounded p-0.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                      aria-label="Remove attachment"
-                      title="Remove attachment"
+                      aria-label={t('composer.removeAttachment')}
+                      title={t('composer.removeAttachment')}
                     >
                       <X size={11} />
                     </button>
@@ -2977,15 +2983,19 @@ export function ChatInterface({
                       )}
                       <span className="flex-1 truncate">
                         {isFailed
-                          ? `Failed: ${job.filename}${job.error ? ` — ${job.error}` : ''}`
+                          ? job.error
+                            ? t('ingestion.jobFailedWithError', { name: job.filename, error: job.error })
+                            : t('ingestion.jobFailed', { name: job.filename })
                           : isUploaded
-                            ? `${job.filename} — uploaded`
-                            : `${job.filename} — ${job.status}${job.progress != null ? ` (${job.progress}%)` : ''}`}
+                            ? t('ingestion.jobUploaded', { name: job.filename })
+                            : job.progress != null
+                              ? t('ingestion.jobProgress', { name: job.filename, status: job.status, progress: job.progress })
+                              : t('ingestion.jobStatus', { name: job.filename, status: job.status })}
                       </span>
                       {isFailed && (
                         <button
                           type="button"
-                          title="Retry ingestion"
+                          title={t('ingestion.retry')}
                           className="ml-1 flex shrink-0 items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium hover:bg-destructive/20"
                           onClick={() => {
                             setIngestionJobs((prev) => { const next = new Map(prev); next.delete(jobId); return next; });
@@ -2993,13 +3003,13 @@ export function ChatInterface({
                           }}
                         >
                           <RefreshCw size={11} />
-                          Retry
+                          {tc('retry')}
                         </button>
                       )}
                       {isUploaded && (
                         <button
                           type="button"
-                          title="Dismiss"
+                          title={tc('dismiss')}
                           className="ml-1 shrink-0 rounded-md p-0.5 hover:bg-green-500/20"
                           onClick={() => setIngestionJobs((prev) => { const next = new Map(prev); next.delete(jobId); return next; })}
                         >
@@ -3021,7 +3031,7 @@ export function ChatInterface({
                   type="button"
                   onClick={() => setVoiceError(null)}
                   className="ml-auto rounded p-0.5 hover:bg-destructive/10"
-                  aria-label="Dismiss"
+                  aria-label={tc('dismiss')}
                 >
                   <X size={12} />
                 </button>
@@ -3067,7 +3077,7 @@ export function ChatInterface({
             >
               {isDragOver && (
                 <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-2xl">
-                  <span className="text-sm font-medium text-workspace-accent">Drop file to attach</span>
+                  <span className="text-sm font-medium text-workspace-accent">{t('composer.dropToAttach')}</span>
                 </div>
               )}
               {/* Hidden file input */}
@@ -3156,14 +3166,14 @@ export function ChatInterface({
                   }}
                   placeholder={
                     attachedImages.length > 0
-                      ? 'Ask about the image...'
+                      ? t('composer.placeholder.image')
                       : pendingFileAttachments.length > 0
-                        ? 'Ask about the file...'
+                        ? t('composer.placeholder.file')
                         : officeSurfaceFromPath(pathname).onSlides
-                          ? 'Describe the deck: topic, audience, how many slides...'
+                          ? t('composer.placeholder.slides')
                           : officeSurfaceFromPath(pathname).onDocuments
-                            ? 'Describe the document: topic, audience...'
-                            : 'Send a message...'
+                            ? t('composer.placeholder.documents')
+                            : t('composer.placeholder.default')
                   }
                   // placeholder={searchEnabled ? "Search the web..." : attachedImages.length > 0 ? "Ask about the image..." : "Send a message..."}
                   className="chat-composer-input max-h-36 min-h-[24px] w-full resize-none overflow-y-hidden bg-transparent outline-none ring-0 focus:ring-0 focus:outline-none placeholder:text-muted-foreground"
@@ -3185,7 +3195,7 @@ export function ChatInterface({
                         'chat-composer-action',
                         (attachedImages.length > 0 || pendingFileAttachments.length > 0) && 'is-active'
                       )}
-                      title="Attach image or document"
+                      title={t('composer.attach')}
                     >
                       <Plus size={20} />
                     </button>
@@ -3206,7 +3216,7 @@ export function ChatInterface({
                           'chat-composer-action',
                           showMyDrivePicker && 'is-active',
                         )}
-                        title="Select file from My Files"
+                        title={t('composer.myFilesPick')}
                       >
                         <HardDrive size={16} />
                       </button>
@@ -3214,7 +3224,7 @@ export function ChatInterface({
                       {showMyDrivePicker && (
                         <div className="absolute bottom-10 left-0 z-50 w-72 rounded-xl border border-border bg-popover shadow-lg">
                           <div className="flex items-center justify-between border-b border-border px-3 py-2">
-                            <span className="text-xs font-medium">My Files</span>
+                            <span className="text-xs font-medium">{t('composer.myFiles')}</span>
                             {myDrivePath && (
                               <button
                                 type="button"
@@ -3226,13 +3236,14 @@ export function ChatInterface({
                                   void fetchMyDriveFiles(parent);
                                 }}
                               >
-                                ← Back
+                                ← {tc('back')}
                               </button>
                             )}
                             <button
                               type="button"
                               className="text-muted-foreground hover:text-foreground"
                               onClick={() => setShowMyDrivePicker(false)}
+                              aria-label={tc('close')}
                             >
                               <X size={14} />
                             </button>
@@ -3246,7 +3257,7 @@ export function ChatInterface({
                             )}
                             {!myDriveLoading && myDriveFiles.length === 0 && (
                               <p className="px-3 py-3 text-center text-xs text-muted-foreground">
-                                No files in My Files
+                                {t('composer.myFilesEmpty')}
                               </p>
                             )}
                             {!myDriveLoading &&
@@ -3261,7 +3272,7 @@ export function ChatInterface({
                                     } else {
                                       void ingestFromMyDrive(file.path, file.name).catch((err) => {
                                         setImageError(
-                                          err instanceof Error ? err.message : `Failed to ingest ${file.name}`,
+                                          err instanceof Error ? err.message : t('ingestion.ingestFailed', { name: file.name }),
                                         );
                                       });
                                     }
@@ -3272,7 +3283,7 @@ export function ChatInterface({
                                   </span>
                                   <span className="flex-1 truncate text-left">{file.name}</span>
                                   {file.type === 'file' && (
-                                    <span className="shrink-0 text-muted-foreground">Add</span>
+                                    <span className="shrink-0 text-muted-foreground">{tc('add')}</span>
                                   )}
                                 </button>
                               ))}
@@ -3291,8 +3302,8 @@ export function ChatInterface({
                       onClick={startVoiceRecording}
                       disabled={isLoading}
                       className="chat-composer-action"
-                      title="Record voice message (Ctrl+M)"
-                      aria-label="Record voice message (Ctrl+M)"
+                      title={t('composer.record')}
+                      aria-label={t('composer.record')}
                     >
                       <Mic size={18} />
                     </button>
@@ -3307,8 +3318,8 @@ export function ChatInterface({
                           'chat-composer-action',
                           input.trim() && !isLoading && 'is-active'
                         )}
-                        title="Send to both chats"
-                        aria-label="Send to both chats"
+                        title={t('composer.sendToBoth')}
+                        aria-label={t('composer.sendToBoth')}
                       >
                         <Columns2 size={16} />
                       </button>
@@ -3323,8 +3334,8 @@ export function ChatInterface({
                         type="button"
                         onClick={stableStopStream}
                         className="chat-composer-action chat-composer-action-send is-ready"
-                        title="Stop generation"
-                        aria-label="Stop generation"
+                        title={t('composer.stop')}
+                        aria-label={t('composer.stop')}
                       >
                         <Square size={14} fill="currentColor" />
                       </button>
@@ -3336,7 +3347,7 @@ export function ChatInterface({
                           'chat-composer-action chat-composer-action-send',
                           (input.trim() || attachedImages.length > 0 || pendingFileAttachments.length > 0) && 'is-ready'
                         )}
-                        aria-label="Send message"
+                        aria-label={t('composer.send')}
                       >
                         <ArrowUp size={18} />
                       </button>
@@ -3356,7 +3367,7 @@ export function ChatInterface({
             )}
             {/* Small screens show it behind the toolbar's "i" instead. */}
             <p className="chat-composer-disclaimer mt-2 text-center text-micro text-muted-foreground">
-              {COMPOSER_DISCLAIMER}
+              <ComposerDisclaimer />
             </p>
           </form>
         </div>
@@ -3369,7 +3380,7 @@ export function ChatInterface({
 
     {/* Phone: the preview is a full-screen sheet, so it never shrinks the chat. */}
     {previewUrl && isMobile && (
-      <Dialog size="full" bare title="PDF preview" onClose={closePreview}>
+      <Dialog size="full" bare title={t('pdf.preview')} onClose={closePreview}>
         {renderPreview()}
       </Dialog>
     )}
@@ -3431,6 +3442,7 @@ function EmptyState({
   logoUrl?: string | null;
   slidesOpen?: boolean;
 }) {
+  const t = useTranslations('chat.emptyState');
   const { user } = useAuthStore();
   const workspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
   const slug = useSlidesStore((s) => s.selectedSlug);
@@ -3438,7 +3450,6 @@ function EmptyState({
   const [templateName, setTemplateName] = useState<string | null>(null);
 
   const firstName = user?.name?.split(' ')[0];
-  const greeting = firstName ? `Hello, ${firstName}.` : 'Hello.';
 
   useEffect(() => {
     if (!slidesOpen || !workspaceId || !slug) {
@@ -3472,21 +3483,52 @@ function EmptyState({
       <EmptyStateLogo src={resolvedLogoUrl} name={selectedAgentName} />
       <p className="mb-6 text-center text-muted-foreground">
         {slidesOpen
-          ? slidesEmptyStateCopy({
-              firstName,
-              agentName: selectedAgentName,
-              templateName,
-            })
-          : `${greeting} ${selectedAgentName} here, how can I help?`}
+          ? slidesEmptyStateCopy(
+              {
+                firstName,
+                agentName: selectedAgentName,
+                templateName,
+              },
+              t,
+            )
+          : firstName
+            ? t('helpNamed', { name: firstName, agent: selectedAgentName })
+            : t('help', { agent: selectedAgentName })}
       </p>
     </div>
   );
 }
 
-function formatToolCallLabel(prefix: string, name: string): string {
-  if (prefix === 'Agent') return name;
+/**
+ * An agent step's stored name: `thinking` (the model is called) or `toolResponse` (it reads a
+ * tool's answer). Stored with the steps, so the label is chosen where the step is shown.
+ */
+const AGENT_STEP_THINKING = 'thinking' as const;
+const AGENT_STEP_TOOL_RESPONSE = 'toolResponse' as const;
+
+/** How an agent event is stored as a step: a routing names the agent routed to. */
+const AGENT_STEP_PREFIX: Record<'agent_routing' | 'call_model', ToolCall['prefix']> = {
+  agent_routing: 'Routing to',
+  call_model: 'Agent',
+};
+
+/** The stored step names an agent step shows translated (older steps stored the English label). */
+const AGENT_STEP_IDS: Record<string, 'thinking' | 'toolResponse'> = {
+  [AGENT_STEP_THINKING]: 'thinking',
+  [AGENT_STEP_TOOL_RESPONSE]: 'toolResponse',
+  Thinking: 'thinking',
+  'Processing Tool Response': 'toolResponse',
+};
+
+/** A step's label in the page's language: the tool or agent name, or what the agent does. */
+function formatToolCallLabel(prefix: string, name: string, t: ChatInterfaceText): string {
+  if (prefix === 'Agent') {
+    const step = AGENT_STEP_IDS[name];
+    return step ? t(`steps.${step}`) : name;
+  }
   if (prefix === 'Tool') return name;
-  if (prefix === 'Routing to' || prefix === 'Handoff to') return `${prefix} ${name}`;
+  if (prefix === 'Routing to') return t('steps.routingTo', { name });
+  if (prefix === 'Handoff to') return t('steps.handoffTo', { name });
   return `${prefix}: ${name}`;
 }
 
@@ -3512,18 +3554,14 @@ function ToolCallsDropdown({
   // view already shows the live last step, which is what the old auto-open was
   // for. Expanding is therefore always a deliberate act, so nothing collapses
   // it again behind the user's back.
+  const t = useTranslations('chat.interface');
+  const format = useFormatter();
   const [isOpen, setIsOpen] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [lastDurationSeconds, setLastDurationSeconds] = useState<number | null>(null);
   const processingStartRef = useRef<number | null>(null);
 
-  const formatDuration = (seconds: number) => {
-    if (seconds < 1) return '<1s';
-    if (seconds < 60) return `${Math.round(seconds)}s`;
-    const mins = Math.floor(seconds / 60);
-    const secs = Math.round(seconds % 60);
-    return `${mins}m ${secs}s`;
-  };
+  const formatDuration = (seconds: number) => stepDuration(seconds, format);
 
   useEffect(() => {
     if (!isProcessing) return;
@@ -3567,11 +3605,11 @@ function ToolCallsDropdown({
       ? toolCalls.slice(-1)
       : [];
 
-  const stepsLabel = `${toolCalls.length} step${toolCalls.length !== 1 ? 's' : ''}`;
+  const stepsLabel = t('steps.count', { count: toolCalls.length });
   const headerLabel = isProcessing
-    ? `Processing ${formatDuration(elapsedSeconds)}`
+    ? t('steps.processingFor', { duration: formatDuration(elapsedSeconds) })
     : lastDurationSeconds !== null
-      ? `Processed in ${formatDuration(lastDurationSeconds)} · ${stepsLabel}`
+      ? t('steps.processedIn', { duration: formatDuration(lastDurationSeconds), steps: stepsLabel })
       : stepsLabel;
 
   return (
@@ -3621,20 +3659,22 @@ function pprintLikeString(text: string): string {
 const TOOL_DETAIL_PRE =
   'mt-0.5 max-h-48 w-full min-h-0 min-w-0 max-w-full overflow-auto whitespace-pre-wrap font-mono text-micro leading-relaxed text-muted-foreground';
 
-function formatToolUsageForClipboard(tool: ToolCall): string {
-  const lines: string[] = [formatToolCallLabel(tool.prefix, tool.toolName)];
+function formatToolUsageForClipboard(tool: ToolCall, t: ChatInterfaceText): string {
+  const lines: string[] = [formatToolCallLabel(tool.prefix, tool.toolName, t)];
   if (tool.input?.trim()) {
-    lines.push('', 'Input:', tool.input.trim());
+    lines.push('', t('steps.inputHeading'), tool.input.trim());
   }
   if (tool.output?.trim()) {
     const out =
       tool.prefix === 'Tool' ? pprintLikeString(tool.output) : tool.output.trim();
-    lines.push('', 'Output:', out.trimEnd());
+    lines.push('', t('steps.outputHeading'), out.trimEnd());
   }
   return lines.join('\n');
 }
 
 function ToolCallRow({ tool }: { tool: ToolCall }) {
+  const t = useTranslations('chat.interface');
+  const tc = useTranslations('common');
   const [expanded, setExpanded] = useState(false);
   const [usageCopied, setUsageCopied] = useState(false);
   const isToolCall = tool.prefix === 'Tool';
@@ -3645,7 +3685,7 @@ function ToolCallRow({ tool }: { tool: ToolCall }) {
     [tool.output],
   );
 
-  const clipboardText = useMemo(() => formatToolUsageForClipboard(tool), [tool]);
+  const clipboardText = useMemo(() => formatToolUsageForClipboard(tool, t), [tool, t]);
 
   const handleCopyToolUsage = useCallback(async () => {
     try {
@@ -3677,7 +3717,7 @@ function ToolCallRow({ tool }: { tool: ToolCall }) {
           <Check size={11} className="shrink-0 text-green-500 dark:text-green-400" />
         )}
         <span className="flex-1 text-left font-medium text-foreground/80">
-          {formatToolCallLabel(tool.prefix, tool.toolName)}
+          {formatToolCallLabel(tool.prefix, tool.toolName, t)}
         </span>
         {hasDetails && (
           <ChevronDown size={10} className={cn('shrink-0 transition-transform', expanded && 'rotate-180')} />
@@ -3689,21 +3729,21 @@ function ToolCallRow({ tool }: { tool: ToolCall }) {
           <div className="flex justify-end">
             <button
               type="button"
-              aria-label={usageCopied ? 'Copied to clipboard' : 'Copy tool step to clipboard'}
+              aria-label={usageCopied ? t('steps.copied') : t('steps.copy')}
               onClick={(e) => {
                 e.stopPropagation();
                 void handleCopyToolUsage();
               }}
               className="inline-flex items-center gap-1 rounded border border-border/70 px-2 py-0.5 text-micro text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-              title="Copy this step (name, input, output)"
+              title={t('steps.copyHint')}
             >
               <Copy size={10} className="shrink-0" aria-hidden />
-              {usageCopied ? 'Copied' : 'Copy'}
+              {usageCopied ? tc('copied') : tc('copy')}
             </button>
           </div>
           {!isToolCall && tool.input && (
             <div>
-              <p className="text-micro font-semibold uppercase tracking-wide text-muted-foreground/60">Input</p>
+              <p className="text-micro font-semibold uppercase tracking-wide text-muted-foreground/60">{t('steps.input')}</p>
               <pre className={TOOL_DETAIL_PRE}>{tool.input}</pre>
             </div>
           )}
@@ -3712,7 +3752,7 @@ function ToolCallRow({ tool }: { tool: ToolCall }) {
           )}
           {!isToolCall && tool.output && (
             <div>
-              <p className="text-micro font-semibold uppercase tracking-wide text-muted-foreground/60">Output</p>
+              <p className="text-micro font-semibold uppercase tracking-wide text-muted-foreground/60">{t('steps.output')}</p>
               <pre className={TOOL_DETAIL_PRE}>{tool.output}</pre>
             </div>
           )}
@@ -3722,10 +3762,19 @@ function ToolCallRow({ tool }: { tool: ToolCall }) {
   );
 }
 
-function formatMessageStamp(value: Date | string | undefined): string {
+/** "<1s", "42s", "2m 5s": how long a run or its reasoning took, in the page's language. */
+function stepDuration(seconds: number, format: Formatter): string {
+  const unit = (value: number, name: 'second' | 'minute') =>
+    format.number(value, { style: 'unit', unit: name, unitDisplay: 'narrow' });
+  if (seconds < 1) return `<${unit(1, 'second')}`;
+  if (seconds < 60) return unit(Math.round(seconds), 'second');
+  return `${unit(Math.floor(seconds / 60), 'minute')} ${unit(Math.round(seconds % 60), 'second')}`;
+}
+
+function formatMessageStamp(value: Date | string | undefined, format: Formatter): string {
   const date = value instanceof Date ? value : value ? new Date(value) : null;
   if (!date || Number.isNaN(date.getTime())) return '';
-  return date.toLocaleString(undefined, {
+  return format.dateTime(date, {
     day: 'numeric',
     month: 'short',
     hour: '2-digit',
@@ -3750,6 +3799,10 @@ const MessageBubble = React.memo(function MessageBubble({
   onRegenerate?: (message: Message) => void;
   regenerateDisabled?: boolean;
 }) {
+  const t = useTranslations('chat.interface');
+  const tc = useTranslations('common');
+  const format = useFormatter();
+  const text = useText();
   const isUser = message.role === 'user';
   const [showThinking, setShowThinking] = useState(false);
   const [autoCollapsed, setAutoCollapsed] = useState(false);
@@ -3782,8 +3835,8 @@ const MessageBubble = React.memo(function MessageBubble({
   // user's name, which caused historical messages to appear as if they were
   // authored by whoever is currently viewing the conversation.
   const senderName = isUser
-    ? (message.authorName || user?.name || 'You')
-    : (agent?.name || message.agent || 'Assistant');
+    ? (message.authorName || user?.name || t('you'))
+    : (agent?.name || message.agent || t('assistant'));
 
   // Unwrap JSON-wrapped content if the provider returned {"content": "..."}
   const displayContent = (() => {
@@ -3864,20 +3917,13 @@ const MessageBubble = React.memo(function MessageBubble({
   }, [isStillProcessing, autoCollapsed]);
   
   // Format thinking duration
-  const formatDuration = (seconds: number) => {
-    if (seconds < 1) return '<1s';
-    if (seconds < 60) return `${Math.round(seconds)}s`;
-    const mins = Math.floor(seconds / 60);
-    const secs = Math.round(seconds % 60);
-    return `${mins}m ${secs}s`;
-  };
+  const formatDuration = (seconds: number) => stepDuration(seconds, format);
 
   // Show thinking section only when explicit reasoning content exists.
   const hasThinkingSection = !isUser && Boolean(thinking);
   const activityLine = !isUser
     ? (message.activityLine?.trim()
-      || (isStillProcessing && showConnecting ? 'Processing...' : '')
-      || (isStillProcessing ? 'Processing...' : ''))
+      || (isStillProcessing ? t('processing') : ''))
     : '';
 
   const contentUrls = useMemo(() => {
@@ -3893,8 +3939,8 @@ const MessageBubble = React.memo(function MessageBubble({
   // collapsible panel below handles display.
   const responseForRender = useMemo(() => {
     if (isUser || typeof responseForDisplay !== 'string') return responseForDisplay;
-    return humanizeChatProviderError(stripTrailingSources(responseForDisplay));
-  }, [isUser, responseForDisplay]);
+    return text(humanizeChatProviderError(stripTrailingSources(responseForDisplay)));
+  }, [isUser, responseForDisplay, text]);
 
   const handleCopyCode = useCallback(async (code: string, key: string) => {
     try {
@@ -3974,9 +4020,9 @@ const MessageBubble = React.memo(function MessageBubble({
                   type="button"
                   onClick={() => handleCopyCode(codeContent, copyKey)}
                   className="rounded border border-border/70 px-2 py-0.5 text-micro text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                  title="Copy code"
+                  title={t('copyCode')}
                 >
-                  {copiedCodeKey === copyKey ? 'Copied' : 'Copy'}
+                  {copiedCodeKey === copyKey ? tc('copied') : tc('copy')}
                 </button>
               )}
             </div>
@@ -3985,7 +4031,7 @@ const MessageBubble = React.memo(function MessageBubble({
         );
       },
     }),
-    [copiedCodeKey, handleCopyCode, onPreviewUrl]
+    [copiedCodeKey, handleCopyCode, onPreviewUrl, t, tc]
   );
 
   return (
@@ -4031,7 +4077,7 @@ const MessageBubble = React.memo(function MessageBubble({
               <Image
                 key={idx}
                 src={`data:image/jpeg;base64,${img}`}
-                alt={`Image ${idx + 1}`}
+                alt={t('imageAlt', { index: idx + 1 })}
                 width={200}
                 height={200}
                 className="max-h-48 w-auto rounded-xl border border-border object-contain"
@@ -4071,7 +4117,7 @@ const MessageBubble = React.memo(function MessageBubble({
                 <span className="font-medium tabular-nums">{formatDuration(elapsedSeconds)}</span>
               ) : (
                 <span className="font-medium">
-                  Reasoning
+                  {t('reasoning')}
                 </span>
               )}
               {thinking && !isStillProcessing && (
@@ -4098,7 +4144,7 @@ const MessageBubble = React.memo(function MessageBubble({
           )}
         >
           {(() => {
-            const when = formatMessageStamp(message.timestamp);
+            const when = formatMessageStamp(message.timestamp, format);
             // A user's own message needs no byline — the side and fill say who
             // sent it. Only the agent line names its sender and model.
             if (isUser) return when;
@@ -4133,11 +4179,7 @@ const MessageBubble = React.memo(function MessageBubble({
           )}
           {!isUser && !message.toolCalls && activityLine && (
             <div className="mb-2 flex min-w-0 items-center gap-2 text-caption text-muted-foreground">
-              {activityLine ? (
-                <span className="truncate">{activityLine}</span>
-              ) : (
-                <span className="truncate">Processing...</span>
-              )}
+              <span className="truncate">{activityLine || t('processing')}</span>
             </div>
           )}
           
@@ -4216,7 +4258,7 @@ const MessageBubble = React.memo(function MessageBubble({
                 <polyline points="9 18 15 12 9 6" />
               </svg>
               <span className="text-micro font-semibold uppercase tracking-wider text-muted-foreground">
-                {sourcesExpanded ? 'Sources' : `Sources (${contentUrls.length})`}
+                {sourcesExpanded ? t('sources') : t('sourcesCount', { count: contentUrls.length })}
               </span>
             </button>
             {sourcesExpanded && (
@@ -4267,6 +4309,7 @@ const MessageBubble = React.memo(function MessageBubble({
 });
 
 function CopyMessageButton({ content }: { content: string }) {
+  const t = useTranslations('chat.interface');
   const [copied, setCopied] = useState(false);
   const handleCopy = async () => {
     const text = typeof content === 'string' ? content : '';
@@ -4292,7 +4335,7 @@ function CopyMessageButton({ content }: { content: string }) {
   return (
     <button
       onClick={handleCopy}
-      title="Copy message"
+      title={t('copyMessage')}
       className="touch-target flex h-6 w-6 items-center justify-center rounded border border-transparent transition-colors hover:border-border hover:bg-muted/40"
     >
       {copied ? <Check size={12} className="text-emerald-600" /> : <Copy size={12} />}
@@ -4307,6 +4350,7 @@ let activeReadAloud: {
 } | null = null;
 
 function ReadAloudButton({ messageId, content }: { messageId: string; content: string }) {
+  const t = useTranslations('chat.interface');
   const [state, setState] = useState<'idle' | 'loading' | 'playing' | 'error'>('idle');
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const objectUrlRef = useRef<string | null>(null);
@@ -4391,14 +4435,7 @@ function ReadAloudButton({ messageId, content }: { messageId: string; content: s
     }
   };
 
-  const title =
-    state === 'playing'
-      ? 'Stop reading'
-      : state === 'loading'
-        ? 'Generating audio...'
-        : state === 'error'
-          ? 'Read aloud failed'
-          : 'Read aloud';
+  const title = t('readAloud.state', { state });
 
   return (
     <button
@@ -4431,15 +4468,16 @@ function UserMessageActions({ message }: { message: Message }) {
   );
 }
 
+/** The issue types a dislike can name: the API's values; labels are `chat.interface.feedback.types.<value>`. */
 const FEEDBACK_TYPE_OPTIONS = [
-  { value: 'inaccurate', label: 'Inaccurate response' },
-  { value: 'off_topic', label: 'Off topic' },
-  { value: 'hallucination', label: 'Hallucination / made-up information' },
-  { value: 'incomplete', label: 'Incomplete response' },
-  { value: 'unjustified_refusal', label: 'Unjustified refusal' },
-  { value: 'tone', label: 'Inappropriate style or tone' },
-  { value: 'harmful', label: 'Harmful or problematic content' },
-  { value: 'other', label: 'Other' },
+  'inaccurate',
+  'off_topic',
+  'hallucination',
+  'incomplete',
+  'unjustified_refusal',
+  'tone',
+  'harmful',
+  'other',
 ] as const;
 
 function FeedbackDislikeDialog({
@@ -4455,6 +4493,8 @@ function FeedbackDislikeDialog({
   onSubmit: (details: MessageFeedbackDetails) => void;
   onCancel: () => void;
 }) {
+  const t = useTranslations('chat.interface.feedback');
+  const tc = useTranslations('common');
   const [type, setType] = useState<string>('');
   const [detail, setDetail] = useState<string>('');
   const [severity, setSeverity] = useState<number | null>(null);
@@ -4478,46 +4518,43 @@ function FeedbackDislikeDialog({
   return (
     <Dialog
       open={open}
-      title="Provide negative feedback"
+      title={t('title')}
       dismissible={!submitting}
       onClose={onCancel}
       onSubmit={() => !submitting && handleSubmit()}
       footer={
         <>
           <Button variant="ghost" onClick={onCancel} disabled={submitting}>
-            Cancel
+            {tc('cancel')}
           </Button>
           <Button onClick={handleSubmit} disabled={submitting}>
             {submitting && <Spinner size={12} />}
-            Submit
+            {tc('submit')}
           </Button>
         </>
       }
     >
-      <Field label="What type of issue would you like to report? (optional)" htmlFor="feedback-dislike-type">
+      <Field label={t('typeLabel')} htmlFor="feedback-dislike-type">
         <Select id="feedback-dislike-type" value={type} onChange={(e) => setType(e.target.value)}>
-          <option value="">Select...</option>
-          {FEEDBACK_TYPE_OPTIONS.map((opt) => (
-            <option key={opt.value} value={opt.value}>
-              {opt.label}
+          <option value="">{t('typePlaceholder')}</option>
+          {FEEDBACK_TYPE_OPTIONS.map((value) => (
+            <option key={value} value={value}>
+              {t(`types.${value}`)}
             </option>
           ))}
         </Select>
       </Field>
-      <Field label="Please provide details: (optional)" htmlFor="feedback-dislike-detail">
+      <Field label={t('detailLabel')} htmlFor="feedback-dislike-detail">
         <Textarea
           id="feedback-dislike-detail"
           value={detail}
           onChange={(e) => setDetail(e.target.value)}
           rows={4}
           className="resize-none"
-          placeholder="Describe the issue you encountered..."
+          placeholder={t('detailPlaceholder')}
         />
       </Field>
-      <Field
-        label="How unsatisfactory was this response? (optional)"
-        hint="1 = slightly unsatisfactory · 5 = completely unsatisfactory"
-      >
+      <Field label={t('severityLabel')} hint={t('severityHint')}>
         <div className="flex items-center gap-1">
           {[1, 2, 3, 4, 5].map((value) => (
             <Button
@@ -4525,7 +4562,7 @@ function FeedbackDislikeDialog({
               variant={severity !== null && value <= severity ? 'destructive' : 'secondary'}
               size="icon"
               onClick={() => setSeverity(severity === value ? null : value)}
-              aria-label={`Severity ${value}`}
+              aria-label={t('severity', { value })}
               aria-pressed={severity !== null && value <= severity}
             >
               {value}
@@ -4534,7 +4571,7 @@ function FeedbackDislikeDialog({
         </div>
       </Field>
       <p className="text-xs text-muted-foreground">
-        By submitting this report, you send the entire current conversation to our team to help us improve our models.
+        {t('notice')}
       </p>
     </Dialog>
   );
@@ -4549,6 +4586,7 @@ function AssistantMessageActions({
   onRegenerate?: (message: Message) => void;
   regenerateDisabled?: boolean;
 }) {
+  const t = useTranslations('chat.interface');
   const updateMessageFeedback = useWorkspaceStore((s) => s.updateMessageFeedback);
   const activeConversationId = useWorkspaceStore((s) => s.activeConversationId);
   const [busy, setBusy] = useState<null | 'like' | 'dislike'>(null);
@@ -4581,7 +4619,7 @@ function AssistantMessageActions({
           }),
         },
       );
-      if (!res.ok) throw new Error(`Save failed (${res.status})`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return true;
     } catch (error) {
       console.error('Failed to save feedback:', error);
@@ -4621,7 +4659,7 @@ function AssistantMessageActions({
         <button
           onClick={handleLikeClick}
           disabled={busy !== null}
-          title={feedback === 'like' ? 'Remove like' : 'Like'}
+          title={feedback === 'like' ? t('feedback.removeLike') : t('feedback.like')}
           className={`touch-target flex h-6 w-6 items-center justify-center rounded border border-transparent transition-colors hover:border-border hover:bg-muted/40 disabled:opacity-60 ${
             feedback === 'like' ? 'text-emerald-600 border-emerald-600/40 bg-emerald-50/40' : ''
           }`}
@@ -4639,7 +4677,7 @@ function AssistantMessageActions({
         <button
           onClick={handleDislikeClick}
           disabled={busy !== null}
-          title={feedback === 'dislike' ? 'Remove dislike' : 'Dislike'}
+          title={feedback === 'dislike' ? t('feedback.removeDislike') : t('feedback.dislike')}
           className={`touch-target flex h-6 w-6 items-center justify-center rounded border border-transparent transition-colors hover:border-border hover:bg-muted/40 disabled:opacity-60 ${
             feedback === 'dislike' ? 'text-red-600 border-red-600/40 bg-red-50/40' : ''
           }`}
@@ -4658,8 +4696,8 @@ function AssistantMessageActions({
           <button
             onClick={() => onRegenerate(message)}
             disabled={regenerateDisabled}
-            title="Run this request again"
-            aria-label="Run this request again"
+            title={t('regenerate')}
+            aria-label={t('regenerate')}
             className="touch-target flex h-6 w-6 items-center justify-center rounded border border-transparent transition-colors hover:border-border hover:bg-muted/40 disabled:cursor-not-allowed disabled:opacity-40"
           >
             <RefreshCw size={12} />
@@ -4698,6 +4736,7 @@ function VoiceRecorderBar({
   onCancel: () => void;
   onConfirm: () => void;
 }) {
+  const t = useTranslations('chat.interface.voice');
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   // Rolling history of amplitudes (oldest -> newest, left -> right).
@@ -4826,7 +4865,7 @@ function VoiceRecorderBar({
         {isTranscribing ? (
           <>
             <Loader2 size={14} className="animate-spin text-workspace-accent" />
-            <span>Transcribing…</span>
+            <span>{t('transcribing')}</span>
           </>
         ) : (
           <>
@@ -4856,8 +4895,8 @@ function VoiceRecorderBar({
           onClick={onCancel}
           disabled={isTranscribing}
           className="chat-composer-action"
-          title="Cancel recording (Esc)"
-          aria-label="Cancel recording"
+          title={t('cancelHint')}
+          aria-label={t('cancel')}
         >
           <X size={18} />
         </button>
@@ -4869,8 +4908,8 @@ function VoiceRecorderBar({
             'chat-composer-action chat-composer-action-send',
             !isTranscribing && 'is-ready'
           )}
-          title="Validate (Ctrl + M)"
-          aria-label="Validate recording"
+          title={t('confirmHint')}
+          aria-label={t('confirm')}
         >
           {isTranscribing ? (
             <Loader2 size={16} className="animate-spin" />
@@ -4881,31 +4920,4 @@ function VoiceRecorderBar({
       </div>
     </div>
   );
-}
-
-function getMockResponse(userMessage: string, agent: AgentType): string {
-  const responses: Record<string, string[]> = {
-    abi: [
-      "As your supervisor agent, I've analyzed the full context of your request...",
-      "Let me orchestrate the right resources to help with this...",
-    ],
-    aia: [
-      "I've analyzed your request. Here's what I found based on your personal knowledge graph...",
-      'Let me help you with that. Based on your recent activity and preferences...',
-    ],
-    bob: [
-      "From a business perspective, here's my analysis of this situation...",
-      "I've examined the organizational data relevant to your query...",
-    ],
-    system: [
-      'Processing your request through the NEXUS system...',
-      "I've queried the platform APIs and here's the result...",
-    ],
-  };
-
-  const fallback = ["I'm processing your request..."];
-  const agentResponses = responses[agent] || fallback;
-  const prefix = agentResponses[Math.floor(Math.random() * agentResponses.length)];
-
-  return `${prefix}\n\nRegarding "${userMessage.slice(0, 50)}${userMessage.length > 50 ? '...' : ''}":\n\nCould not reach the AI provider. Please check that Ollama is running or configure a provider in Settings.`;
 }
