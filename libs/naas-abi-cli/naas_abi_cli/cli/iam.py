@@ -22,6 +22,7 @@ it drops its cache at once instead of within a minute.
     abi iam group unbind acme "Data readers" --workspace W --org O --role viewer
     abi iam group list
     abi iam migrate-access --dry-run [--json]
+    abi iam migrate-org-access --dry-run [--json]
 
 ``invite`` and ``group`` act through the engine's services, like
 ``abi chat``: the running engine when there is one, as its own account. They
@@ -748,6 +749,68 @@ def migrate_access(
             click.echo(line)
     click.echo(
         "Dry run: nothing changed. Nexus applies the move at its next start.", err=True
+    )
+
+
+_NEXUS_ORG_ALLOW_LISTS = (
+    "naas_abi.apps.nexus.apps.api.app.services.iam.organization_allow_lists"
+)
+
+
+@iam.command("migrate-org-access")
+@click.option(
+    "--dry-run",
+    is_flag=True,
+    default=False,
+    help="Print what the conversion would write now. Required: Nexus applies it at start.",
+)
+@click.option(
+    "--database-url",
+    envvar="DATABASE_URL",
+    default=None,
+    help="Nexus's database (default: nexus_config.database_url of the project's configuration).",
+)
+@click.option(
+    "--json",
+    "as_json",
+    is_flag=True,
+    default=False,
+    help="Print the report as JSON.",
+)
+@click.pass_context
+def migrate_org_access(
+    ctx: click.Context, dry_run: bool, database_url: str | None, as_json: bool
+) -> None:
+    """Report how each organization's access still in an older form (wildcards) would
+    become an allow-list.
+
+    For each organization, the module items and features its wildcards would name,
+    what its Denies take out and the statements dropped. The module items are those
+    IAM's policies name and the workspaces offer (the command loads no module; Nexus
+    also counts what the engine lists). Nothing is written anywhere: Nexus converts
+    them once, at its next start.
+    """
+    from .user import _configured_database_url, _configured_nexus_settings
+
+    if not dry_run:
+        raise click.ClickException(
+            "Nexus converts the organizations' access at its start: run with --dry-run to "
+            "see its report"
+        )
+    module = importlib.import_module(_NEXUS_ORG_ALLOW_LISTS)
+    url = database_url or _configured_database_url()
+    settings = _configured_nexus_settings()
+    with _iam(ctx) as project_iam:
+        report = asyncio.run(
+            module.migrate_from_cli(url, project_iam, settings=settings)
+        )
+    if as_json:
+        click.echo(json.dumps(report.to_dict()))
+    else:
+        for line in report.lines():
+            click.echo(line)
+    click.echo(
+        "Dry run: nothing changed. Nexus converts them at its next start.", err=True
     )
 
 
