@@ -1137,7 +1137,331 @@
   "access": {},
   "people": {},
   "invitations": {},
-  "activity": {},
+  "activity": {
+    "title": "Activité",
+    "typesBadge": "{count, plural, one {# type d’événement} other {# types d’événements}}",
+    "framePeriod": "{moved, select, true {dans cette fenêtre de {window} h} other {sur les dernières {window} h}}",
+    "tabs": {
+      "label": "Vues de l’activité",
+      "overview": {
+        "label": "Vue d’ensemble",
+        "description": "Ce qui s’est passé sur une période : ses événements, ses acteurs et ses erreurs, par service"
+      },
+      "events": {
+        "label": "Événements",
+        "description": "Le journal des événements, du plus récent au plus ancien, en tableau, en liste ou en graphe : ouvrez un événement pour voir ses champs, sa charge utile, son graphe et sa trace"
+      },
+      "types": {
+        "label": "Types",
+        "description": "Chaque type d’événement, avec son service, le nombre stocké et le dernier"
+      }
+    },
+    "denied": {
+      "platform": {
+        "title": "Le journal des événements ne vous est pas accessible",
+        "description": "La lecture de l’activité de la plateforme est réservée à un administrateur de la plateforme."
+      },
+      "admin": {
+        "title": "Les modifications d’administration ne vous sont pas accessibles",
+        "description": "La lecture des modifications apportées aux accès et à la plateforme est réservée à un administrateur de la plateforme."
+      }
+    },
+    "header": {
+      "liveOff": "Le direct suit le présent : revenez à maintenant",
+      "adminOnTitle": "Administration : seulement les modifications apportées aux accès et à la plateforme. Cliquez pour voir tous les événements.",
+      "adminOffTitle": "Seulement les modifications apportées aux accès et à la plateforme : qui a modifié quoi, et avec quel résultat",
+      "administration": "Administration",
+      "refreshTitle": "Actualiser : relire la période et les événements"
+    },
+    "typesFailed": "Impossible de lire les types d’événements : {reason}",
+    "frame": {
+      "label": "Période",
+      "window": "{hours} h",
+      "back": "Reculer d’une fenêtre",
+      "now": "Maintenant",
+      "forward": "Avancer d’une fenêtre",
+      "bar": "Période de l’activité",
+      "type": "Type d’événement",
+      "allTypes": "Tous les types d’événements"
+    },
+    "kpis": {
+      "label": "Chiffres",
+      "events": "Événements",
+      "eventsHint": "Enregistrés {period}",
+      "actors": "Acteurs",
+      "actorsHint": "Utilisateurs concernés par des événements {period}",
+      "errors": "Erreurs",
+      "errorsHint": "Événements d’erreur {period}",
+      "noErrorsHint": "Aucun événement d’erreur {period}"
+    },
+    "timeline": {
+      "label": "Chronologie par service",
+      "legend": "Services",
+      "events": "{count, plural, one {# événement} other {# événements}}",
+      "barTitle": "{at} : {count}"
+    },
+    "overview": {
+      "lastEvents": "Derniers événements",
+      "noEvent": "Aucun événement dans cette période.",
+      "activeActors": "Acteurs les plus actifs",
+      "actorEvents": "{count, plural, one {# événement} other {# événements}}",
+      "noActor": "Aucun événement de cette période ne nomme un utilisateur.",
+      "logFailed": "Impossible de lire le journal des événements : {reason}",
+      "reading": "Lecture de la période…",
+      "truncated": "Cette période contient plus d’événements qu’un résumé n’en lit : les chiffres portent sur les {count, number} premiers. Choisissez une période plus courte ou un type.",
+      "emptyTitle": "Aucun événement {period}",
+      "emptyDescription": "Choisissez une autre période, ou tous les types d’événements."
+    },
+    "events": {
+      "label": "Événements",
+      "count": "{scope, select, admin {{count, plural, one {# modification{loaded, select, true { chargée} other {}}} other {# modifications{loaded, select, true { chargées} other {}}}}} other {{count, plural, one {# événement{loaded, select, true { chargé} other {}}} other {# événements{loaded, select, true { chargés} other {}}}}}}",
+      "failed": "Impossible de lire le journal des événements : {reason}",
+      "reading": "Lecture du journal des événements…",
+      "noMatch": "{scope, select, admin {Aucune modification ne correspond} other {Aucun événement ne correspond}}",
+      "noMatchDescription": "Modifiez les filtres ou la recherche.",
+      "empty": {
+        "platform": {
+          "title": "Aucun événement enregistré pour l’instant",
+          "description": "Les événements apparaissent ici à mesure que la plateforme les enregistre."
+        },
+        "admin": {
+          "title": "Aucune modification enregistrée pour l’instant",
+          "description": "Les modifications des accès et de la plateforme apparaissent ici à mesure qu’elles sont faites."
+        }
+      },
+      "anError": "Une erreur",
+      "loadOlder": "Charger les plus anciens",
+      "db": {
+        "properties": {
+          "type": "Type",
+          "time": "Heure",
+          "service": "Service",
+          "actor": "Acteur",
+          "workspace": "Espace de travail",
+          "seq": "Séq.",
+          "operation": "Opération",
+          "target": "Service modifié",
+          "resource": "Ressource",
+          "outcome": "Résultat"
+        },
+        "viewTypes": {
+          "table": "Tableau",
+          "list": "Liste",
+          "graph": "Graphe"
+        },
+        "views": {
+          "events": "Événements",
+          "changes": "Modifications",
+          "byService": "Par service",
+          "byActor": "Par acteur"
+        }
+      }
+    },
+    "types": {
+      "never": "Jamais",
+      "count": "{count, plural, one {# type} other {# types}}",
+      "noMatch": "Aucun type d’événement ne correspond à cette vue. Modifiez la recherche ou les filtres.",
+      "open": "Ouvrir {name}",
+      "db": {
+        "properties": {
+          "label": "Type",
+          "domain": "Domaine",
+          "service": "Service",
+          "count": "Stockés",
+          "lastAt": "Vu pour la dernière fois",
+          "origin": "Origine"
+        },
+        "viewTypes": {
+          "table": "Tableau",
+          "list": "Liste",
+          "gallery": "Galerie"
+        },
+        "views": {
+          "table": "Tableau",
+          "byService": "Par service",
+          "gallery": "Galerie"
+        },
+        "origins": {
+          "registered": "Enregistré",
+          "logOnly": "Journal seulement"
+        }
+      }
+    },
+    "live": {
+      "live": "Direct",
+      "paused": "En pause",
+      "unavailable": "Direct indisponible",
+      "pausedHint": "En pause : {noun, select, requests {les nouvelles requêtes attendent} other {les nouveaux événements attendent}} Direct ou Actualiser",
+      "unavailableHint": "{reason}. Cliquez pour actualiser et réessayer le direct.",
+      "liveHint": "Direct : {noun, select, requests {les nouvelles requêtes apparaissent} other {les nouveaux événements apparaissent}} à mesure qu’ils sont stockés. Cliquez pour mettre en pause.",
+      "connecting": "Connexion…",
+      "cannotStream": "Le journal ne peut pas être diffusé",
+      "adminRequired": "Rôle d’administrateur de la plateforme requis"
+    },
+    "graph": {
+      "label": "Graphe",
+      "drawing": "Dessin du graphe…",
+      "count": "{drawn, number} sur {matched, plural, one {# processus} other {# processus}} dessinés, à partir {rows, plural, one {du # événement le plus récent} other {des # événements les plus récents}}"
+    },
+    "emits": {
+      "heartbeat": "Aucun événement : un battement de cœur, seuls ses refus sont enregistrés (ActionDenied)",
+      "performed": "Aucun événement propre : IAM l’enregistre comme ActionPerformed",
+      "read": "Aucun événement : une lecture autorisée n’est pas enregistrée",
+      "chipTitle": "{type} : ouvrir ses événements dans Activité.",
+      "note": "Les types d’événements de chaque action ; ouvrez-en un dans Activité pour voir ses événements."
+    },
+    "authorization": {
+      "allowed": "Autorisé",
+      "denied": "Refusé",
+      "deniedHidden": "Refusé (masqué comme introuvable)",
+      "sameCall": "Dans le même appel",
+      "authorizedBy": "Autorisé par",
+      "heading": "Autorisation",
+      "noRecord": "Aucun enregistrement d’autorisation pour cet événement. IAM enregistre les actions d’écriture et d’administration qu’il a autorisées et chaque refus ; une lecture autorisée, le compte propre du moteur, un enregistrement écarté par échantillonnage ou un événement antérieur au journal des actions n’en ont pas.",
+      "noTrace": "Cet événement ne nomme aucune trace : son autorisation est introuvable.",
+      "looking": "Recherche de l’enregistrement d’IAM…",
+      "failed": "Impossible de lire son autorisation : {reason}",
+      "unavailable": "Le journal des événements est illisible : son autorisation est introuvable.",
+      "askSimulator": "Interroger le Simulateur sur {action}",
+      "others": "{count, plural, one {# autre action enregistrée} other {# autres actions enregistrées}} dans cet appel : {actions}",
+      "action": "Action",
+      "decision": "Décision",
+      "policy": "Stratégie",
+      "statement": "instruction {statement}",
+      "decidedBy": "(de {owner})",
+      "noneMatched": "Aucune correspondance",
+      "principal": "Principal",
+      "resource": "Ressource",
+      "simulate": "Simuler cette décision",
+      "openRecord": "Ouvrir l’enregistrement d’IAM"
+    },
+    "inspector": {
+      "tabs": {
+        "fields": "Champs",
+        "payload": "Charge utile",
+        "graph": "Graphe",
+        "trace": "Trace"
+      },
+      "label": "Événement sélectionné",
+      "copyIri": "Copier l’IRI de l’événement",
+      "service": "Service",
+      "when": "Quand",
+      "actor": "Acteur",
+      "action": "Action",
+      "outcome": "Résultat",
+      "policy": "Stratégie",
+      "noneMatched": "aucune correspondance",
+      "seq": "Séq.",
+      "views": "Vues de l’événement",
+      "noFields": "Cet événement ne porte aucun champ propre."
+    }
+  },
   "analytics": {},
-  "requests": {}
+  "requests": {
+    "title": "Requêtes",
+    "badge": "{count, plural, one {# requête} other {# requêtes}}",
+    "refreshTitle": "Actualiser : relire la période et les requêtes",
+    "failed": "Impossible de lire le journal des requêtes : {reason}",
+    "tabs": {
+      "label": "Vues des requêtes",
+      "overview": {
+        "label": "Vue d’ensemble",
+        "description": "Les appels à l’API sur une période : combien, combien en échec, à quelle vitesse, et par qui"
+      },
+      "requests": {
+        "label": "Requêtes",
+        "description": "Chaque appel à l’API, du plus récent au plus ancien : ouvrez-en un pour voir ce qui a été demandé et répondu"
+      },
+      "actors": {
+        "label": "Acteurs",
+        "description": "Qui a appelé l’API sur la période : utilisateurs, services et appels anonymes"
+      }
+    },
+    "denied": {
+      "title": "Le journal des requêtes ne vous est pas accessible",
+      "description": "Savoir qui a appelé l’API de la plateforme est réservé à un administrateur de la plateforme."
+    },
+    "kpis": {
+      "requests": "Requêtes",
+      "requestsHint": "Servies {period}",
+      "errorRate": "Taux d’erreur",
+      "errorRateHint": "{errors, plural, one {# erreur serveur} other {# erreurs serveur}} (5xx), {clientErrors, number} refusées ou introuvables (4xx)",
+      "p95": "p95",
+      "p95Hint": "95 % des requêtes {period} ont pris moins de temps",
+      "actors": "Acteurs",
+      "actorsHint": "Utilisateurs et services qui ont appelé {period}"
+    },
+    "overview": {
+      "frame": "Période des requêtes",
+      "lastRequests": "Dernières requêtes",
+      "noRequest": "Aucune requête dans cette période.",
+      "actorRequests": "{count, plural, one {# requête} other {# requêtes}}",
+      "actorFailed": "{count, number} en échec",
+      "failed": "Impossible de lire le journal des requêtes : {reason}",
+      "truncated": "Cette période contient plus de requêtes qu’un résumé n’en lit : les chiffres portent sur les {count, number} premières. Choisissez une période plus courte.",
+      "emptyTitle": "Aucune requête {period}",
+      "emptyDescription": "Choisissez une autre période.",
+      "timeline": "Chronologie par statut",
+      "legend": "Classes de statut"
+    },
+    "table": {
+      "label": "Requêtes",
+      "toolbar": "Barre d’outils des requêtes",
+      "searchPlaceholder": "Rechercher une méthode, un chemin, un statut, un acteur…",
+      "searchLabel": "Rechercher des requêtes",
+      "everyActor": "Tous les acteurs (actuellement {actor})",
+      "failed": "Impossible de lire le journal des requêtes : {reason}",
+      "reading": "Lecture du journal des requêtes…",
+      "noMatch": "Aucune requête ne correspond",
+      "emptyTitle": "Aucune requête dans cette période",
+      "noMatchDescription": "Modifiez l’acteur ou la recherche.",
+      "emptyDescription": "Choisissez une autre période.",
+      "columns": {
+        "time": "Heure",
+        "method": "Méthode",
+        "path": "Chemin",
+        "duration": "Durée",
+        "actor": "Acteur"
+      },
+      "loadOlder": "Charger les plus anciennes"
+    },
+    "inspector": {
+      "tabs": {
+        "request": "Requête",
+        "trace": "Trace"
+      },
+      "label": "Requête sélectionnée",
+      "copyId": "Copier l’identifiant de la requête",
+      "duration": "Durée",
+      "when": "Quand",
+      "actor": "Acteur",
+      "views": "Vues de la requête",
+      "noFields": "Rien d’autre n’a été enregistré avec cette requête."
+    },
+    "actors": {
+      "count": "{count, plural, one {# acteur} other {# acteurs}}",
+      "noMatch": "Aucun acteur de cette période ne correspond à cette vue.",
+      "open": "Ouvrir {name}",
+      "db": {
+        "properties": {
+          "name": "Acteur",
+          "kind": "Type",
+          "count": "Requêtes",
+          "errors": "Erreurs serveur",
+          "p95": "p95",
+          "lastAt": "Dernier appel"
+        },
+        "viewTypes": {
+          "table": "Tableau",
+          "list": "Liste",
+          "gallery": "Galerie"
+        },
+        "views": {
+          "table": "Tableau",
+          "byKind": "Par type",
+          "gallery": "Galerie"
+        }
+      }
+    }
+  }
 }

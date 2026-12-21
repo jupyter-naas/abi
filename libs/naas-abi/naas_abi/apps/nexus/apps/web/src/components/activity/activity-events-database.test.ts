@@ -1,15 +1,28 @@
 import { describe, expect, it } from 'vitest';
 import type { PlatformEvent } from '@/app/settings/system/events/bfo-event-projection';
 import { readSavedViews } from '@/components/database-view/use-database-views';
+import { testTranslator } from '@/i18n/testing';
 import {
-  ADMIN_EVENT_VIEWS,
-  ADMIN_EVENTS_SCHEMA,
-  EVENT_VIEWS,
+  adminEventViews,
+  adminEventsSchema,
   changeOutcome,
   eventGroups,
   eventRecord,
   eventsDatabase,
+  eventViews,
+  type EventsText,
 } from './activity-events-database';
+
+// The database's words in English, as a page under the English catalog has them.
+const t = testTranslator('en');
+const EN: EventsText = {
+  property: (key) => t(`activity.events.db.properties.${key}`),
+  viewType: (type) => t(`activity.events.db.viewTypes.${type}`),
+  view: (name) => t(`activity.events.db.views.${name}`),
+};
+const EVENT_VIEWS = eventViews(EN);
+const ADMIN_EVENT_VIEWS = adminEventViews(EN);
+const ADMIN_EVENTS_SCHEMA = adminEventsSchema(EN);
 
 const KV = 'http://ontology.naas.ai/abi/keyvalue/KeyValueSet';
 const BUS_ERROR = 'http://ontology.naas.ai/abi/bus/BusError';
@@ -136,8 +149,9 @@ describe('the Administration database (#1875, #1862)', () => {
       ['By actor', 'list', 'actor'],
       ['Graph', 'graph', null],
     ]);
-    expect(eventsDatabase('admin')).toMatchObject({ views: ADMIN_EVENT_VIEWS, schema: ADMIN_EVENTS_SCHEMA, plural: 'changes' });
-    expect(eventsDatabase('platform').views).toBe(EVENT_VIEWS);
+    expect(eventsDatabase('admin', EN).views.propertyKeys).toEqual(ADMIN_EVENT_VIEWS.propertyKeys);
+    expect(eventsDatabase('admin', EN).views.defaultViews()[0].name).toBe('Changes');
+    expect(eventsDatabase('platform', EN).views.propertyKeys).toEqual(EVENT_VIEWS.propertyKeys);
     // The whole log's views know none of the changes' properties.
     expect(EVENT_VIEWS.propertyKeys).not.toContain('outcome');
   });

@@ -1137,7 +1137,331 @@
   "access": {},
   "people": {},
   "invitations": {},
-  "activity": {},
+  "activity": {
+    "title": "Activity",
+    "typesBadge": "{count, plural, one {# event type} other {# event types}}",
+    "framePeriod": "{moved, select, true {in this {window} h frame} other {in the last {window} h}}",
+    "tabs": {
+      "label": "Activity views",
+      "overview": {
+        "label": "Overview",
+        "description": "What happened in a frame of time: its events, actors and errors, by service"
+      },
+      "events": {
+        "label": "Events",
+        "description": "The event log, newest first, as a table, a list or a graph: open an event for its fields, payload, graph and trace"
+      },
+      "types": {
+        "label": "Types",
+        "description": "Every event type, with its service, how many are stored and the last one"
+      }
+    },
+    "denied": {
+      "platform": {
+        "title": "The event log is not yours to read",
+        "description": "Reading the platform’s activity takes a platform administrator."
+      },
+      "admin": {
+        "title": "The administration changes are not yours to read",
+        "description": "Reading the changes made to access and to the platform takes a platform administrator."
+      }
+    },
+    "header": {
+      "liveOff": "Live follows the present: go back to now",
+      "adminOnTitle": "Administration: only the changes made to access and to the platform. Click for every event.",
+      "adminOffTitle": "Only the changes made to access and to the platform: who changed what, and how it ended",
+      "administration": "Administration",
+      "refreshTitle": "Refresh: read the frame and the events again"
+    },
+    "typesFailed": "The event types cannot be read: {reason}",
+    "frame": {
+      "label": "Frame",
+      "window": "{hours} h",
+      "back": "Back one window",
+      "now": "Now",
+      "forward": "Forward one window",
+      "bar": "Activity frame",
+      "type": "Event type",
+      "allTypes": "All event types"
+    },
+    "kpis": {
+      "label": "Figures",
+      "events": "Events",
+      "eventsHint": "Recorded {period}",
+      "actors": "Actors",
+      "actorsHint": "Users events happened for {period}",
+      "errors": "Errors",
+      "errorsHint": "Error events {period}",
+      "noErrorsHint": "No error event {period}"
+    },
+    "timeline": {
+      "label": "Timeline by service",
+      "legend": "Services",
+      "events": "{count, plural, one {# event} other {# events}}",
+      "barTitle": "{at}: {count}"
+    },
+    "overview": {
+      "lastEvents": "Last events",
+      "noEvent": "No event in this frame.",
+      "activeActors": "Most active actors",
+      "actorEvents": "{count, plural, one {# event} other {# events}}",
+      "noActor": "No event of this frame names a user.",
+      "logFailed": "The event log cannot be read: {reason}",
+      "reading": "Reading the frame…",
+      "truncated": "This frame holds more events than one summary reads: the figures are of its first {count, number}. Pick a shorter frame or a type.",
+      "emptyTitle": "No event {period}",
+      "emptyDescription": "Pick another frame, or every event type."
+    },
+    "events": {
+      "label": "Events",
+      "count": "{scope, select, admin {{count, plural, one {# change} other {# changes}}} other {{count, plural, one {# event} other {# events}}}}{loaded, select, true { loaded} other {}}",
+      "failed": "The event log cannot be read: {reason}",
+      "reading": "Reading the event log…",
+      "noMatch": "{scope, select, admin {No change matches} other {No event matches}}",
+      "noMatchDescription": "Change the filters or the search.",
+      "empty": {
+        "platform": {
+          "title": "No event recorded yet",
+          "description": "Events appear here as the platform records them."
+        },
+        "admin": {
+          "title": "No change recorded yet",
+          "description": "Changes to access and to the platform appear here as they are made."
+        }
+      },
+      "anError": "An error",
+      "loadOlder": "Load older",
+      "db": {
+        "properties": {
+          "type": "Type",
+          "time": "Time",
+          "service": "Service",
+          "actor": "Actor",
+          "workspace": "Workspace",
+          "seq": "Seq",
+          "operation": "Operation",
+          "target": "Changed service",
+          "resource": "Resource",
+          "outcome": "Outcome"
+        },
+        "viewTypes": {
+          "table": "Table",
+          "list": "List",
+          "graph": "Graph"
+        },
+        "views": {
+          "events": "Events",
+          "changes": "Changes",
+          "byService": "By service",
+          "byActor": "By actor"
+        }
+      }
+    },
+    "types": {
+      "never": "Never",
+      "count": "{count, plural, one {# type} other {# types}}",
+      "noMatch": "No event type matches this view. Change the search or the filters.",
+      "open": "Open {name}",
+      "db": {
+        "properties": {
+          "label": "Type",
+          "domain": "Domain",
+          "service": "Service",
+          "count": "Stored",
+          "lastAt": "Last seen",
+          "origin": "Origin"
+        },
+        "viewTypes": {
+          "table": "Table",
+          "list": "List",
+          "gallery": "Gallery"
+        },
+        "views": {
+          "table": "Table",
+          "byService": "By service",
+          "gallery": "Gallery"
+        },
+        "origins": {
+          "registered": "Registered",
+          "logOnly": "Log only"
+        }
+      }
+    },
+    "live": {
+      "live": "Live",
+      "paused": "Paused",
+      "unavailable": "Live unavailable",
+      "pausedHint": "Paused: new {noun, select, requests {requests} other {events}} wait for Live or Refresh",
+      "unavailableHint": "{reason}. Click to refresh and try live again.",
+      "liveHint": "Live: new {noun, select, requests {requests} other {events}} appear as they are stored. Click to pause.",
+      "connecting": "Connecting…",
+      "cannotStream": "The log cannot be streamed",
+      "adminRequired": "Platform admin role required"
+    },
+    "graph": {
+      "label": "Graph",
+      "drawing": "Drawing the graph…",
+      "count": "{drawn, number} of {matched, plural, one {# process} other {# processes}} drawn, from the {rows, plural, one {# newest event} other {# newest events}}"
+    },
+    "emits": {
+      "heartbeat": "No event: a heartbeat, only its refusals are recorded (ActionDenied)",
+      "performed": "No event of its own: IAM records it as ActionPerformed",
+      "read": "No event: an allowed read is not recorded",
+      "chipTitle": "{type}: open its events in Activity.",
+      "note": "Each action’s event types; open one in Activity to see its events."
+    },
+    "authorization": {
+      "allowed": "Allowed",
+      "denied": "Denied",
+      "deniedHidden": "Denied (hidden as not found)",
+      "sameCall": "In the same call",
+      "authorizedBy": "Authorized by",
+      "heading": "Authorization",
+      "noRecord": "No authorization record for this event. IAM records the write and admin actions it allowed and every refusal; an allowed read, the engine’s own account, a record sampled out or an event recorded before the log of actions has none.",
+      "noTrace": "This event names no trace, so its authorization cannot be found.",
+      "looking": "Looking for IAM’s record…",
+      "failed": "Its authorization cannot be read: {reason}",
+      "unavailable": "The event log cannot be read, so its authorization cannot be found.",
+      "askSimulator": "Ask the Simulator about {action}",
+      "others": "{count, plural, one {# more action} other {# more actions}} recorded in this call: {actions}",
+      "action": "Action",
+      "decision": "Decision",
+      "policy": "Policy",
+      "statement": "statement {statement}",
+      "decidedBy": "({owner}’s)",
+      "noneMatched": "None matched",
+      "principal": "Principal",
+      "resource": "Resource",
+      "simulate": "Simulate this decision",
+      "openRecord": "Open IAM’s record"
+    },
+    "inspector": {
+      "tabs": {
+        "fields": "Fields",
+        "payload": "Payload",
+        "graph": "Graph",
+        "trace": "Trace"
+      },
+      "label": "Selected event",
+      "copyIri": "Copy event IRI",
+      "service": "Service",
+      "when": "When",
+      "actor": "Actor",
+      "action": "Action",
+      "outcome": "Outcome",
+      "policy": "Policy",
+      "noneMatched": "none matched",
+      "seq": "Seq",
+      "views": "Event views",
+      "noFields": "This event carries no field of its own."
+    }
+  },
   "analytics": {},
-  "requests": {}
+  "requests": {
+    "title": "Requests",
+    "badge": "{count, plural, one {# request} other {# requests}}",
+    "refreshTitle": "Refresh: read the frame and the requests again",
+    "failed": "The request log cannot be read: {reason}",
+    "tabs": {
+      "label": "Requests views",
+      "overview": {
+        "label": "Overview",
+        "description": "The API calls of a frame of time: how many, how many failed, how fast, and by whom"
+      },
+      "requests": {
+        "label": "Requests",
+        "description": "Every API call, newest first: open one for what was asked and answered"
+      },
+      "actors": {
+        "label": "Actors",
+        "description": "Who called the API in the frame: users, services and anonymous calls"
+      }
+    },
+    "denied": {
+      "title": "The request log is not yours to read",
+      "description": "Reading who called the platform’s API takes a platform administrator."
+    },
+    "kpis": {
+      "requests": "Requests",
+      "requestsHint": "Served {period}",
+      "errorRate": "Error rate",
+      "errorRateHint": "{errors, plural, one {# server error} other {# server errors}} (5xx), {clientErrors, number} refused or not found (4xx)",
+      "p95": "p95",
+      "p95Hint": "95 % of the requests {period} took less",
+      "actors": "Actors",
+      "actorsHint": "Users and services that called {period}"
+    },
+    "overview": {
+      "frame": "Requests frame",
+      "lastRequests": "Last requests",
+      "noRequest": "No request in this frame.",
+      "actorRequests": "{count, plural, one {# request} other {# requests}}",
+      "actorFailed": "{count, number} failed",
+      "failed": "The request log cannot be read: {reason}",
+      "truncated": "This frame holds more requests than one summary reads: the figures are of its first {count, number}. Pick a shorter frame.",
+      "emptyTitle": "No request {period}",
+      "emptyDescription": "Pick another frame.",
+      "timeline": "Timeline by status",
+      "legend": "Status classes"
+    },
+    "table": {
+      "label": "Requests",
+      "toolbar": "Requests toolbar",
+      "searchPlaceholder": "Search method, path, status, actor…",
+      "searchLabel": "Search requests",
+      "everyActor": "Every actor (now {actor})",
+      "failed": "The request log cannot be read: {reason}",
+      "reading": "Reading the request log…",
+      "noMatch": "No request matches",
+      "emptyTitle": "No request in this frame",
+      "noMatchDescription": "Change the actor or the search.",
+      "emptyDescription": "Pick another frame.",
+      "columns": {
+        "time": "Time",
+        "method": "Method",
+        "path": "Path",
+        "duration": "Duration",
+        "actor": "Actor"
+      },
+      "loadOlder": "Load older"
+    },
+    "inspector": {
+      "tabs": {
+        "request": "Request",
+        "trace": "Trace"
+      },
+      "label": "Selected request",
+      "copyId": "Copy request id",
+      "duration": "Duration",
+      "when": "When",
+      "actor": "Actor",
+      "views": "Request views",
+      "noFields": "Nothing else was recorded with this request."
+    },
+    "actors": {
+      "count": "{count, plural, one {# actor} other {# actors}}",
+      "noMatch": "No actor in this frame matches this view.",
+      "open": "Open {name}",
+      "db": {
+        "properties": {
+          "name": "Actor",
+          "kind": "Kind",
+          "count": "Requests",
+          "errors": "Server errors",
+          "p95": "p95",
+          "lastAt": "Last call"
+        },
+        "viewTypes": {
+          "table": "Table",
+          "list": "List",
+          "gallery": "Gallery"
+        },
+        "views": {
+          "table": "Table",
+          "byKind": "By kind",
+          "gallery": "Gallery"
+        }
+      }
+    }
+  }
 }
