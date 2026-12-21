@@ -109,8 +109,8 @@ export function OntologyOverview({ onNewOntology }: {
   const kpis = ontologiesKpis(shown, workspaceTerms);
   const open = (record: OntologyRecord) => router.push(`?${dashboardRoute(query, record.path)}`, { scroll: false });
   return <div className="ontology-page">
-    <main className="ontology-page-body" aria-label={t('label')}>
-      <PageHeader title={t('title')} description={t('description')}
+    <main className="ontology-page-body" aria-label={tc('ontologies')}>
+      <PageHeader title={tc('ontology')} description={t('description')}
         badge={text(ontologiesBadge(shown.length))}
         actions={onNewOntology ? <Button size="sm" onClick={onNewOntology}><Plus size={14} aria-hidden="true" />{t('newOntology')}</Button> : undefined} />
       {notice}

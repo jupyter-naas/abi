@@ -20,7 +20,7 @@ import {
   downloadJsonExport,
   downloadWorkbookExport,
 } from '@/components/settings/users-table/users-table-export';
-import { ColumnFilterPopover } from '@/components/graph/explore/ColumnFilterPopover';
+import { ColumnFilterPopover } from '@/components/ui/column-filter-popover';
 import { isBlank } from '@/lib/graph-query/filters';
 import type { FacetBucket } from '@/lib/graph-query/types';
 import { rowMatchesColumnFilter } from '@/components/settings/users-table/users-table-filter';
@@ -313,7 +313,7 @@ export default function NexusTablesPage() {
                 setColumnFilters(() => ({}));
               }}
             >
-              {t('clearFilters')}
+              {tc('clearSearchAndFilters')}
             </button>
           </p>
         )}

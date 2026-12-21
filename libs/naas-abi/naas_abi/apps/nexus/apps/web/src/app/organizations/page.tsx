@@ -13,6 +13,7 @@ import { openableOrganizations } from '@/hooks/use-organization-settings-access'
 export default function OrganizationsPage() {
   const router = useRouter();
   const t = useTranslations('settings.organization.list');
+  const tc = useTranslations('common');
   const currentWorkspaceId = useWorkspaceStore((state) => state.currentWorkspaceId);
   const fetchOrganizations = useOrganizationStore((state) => state.fetchOrganizations);
   // Only the organizations whose settings open for the caller (`opensOrganization`).
@@ -75,7 +76,7 @@ export default function OrganizationsPage() {
         <button
           onClick={handleCancel}
           className="mr-3 flex items-center justify-center rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-          title={t('backToWorkspace')}
+          title={tc('backToWorkspace')}
         >
           <ArrowLeft size={20} />
         </button>

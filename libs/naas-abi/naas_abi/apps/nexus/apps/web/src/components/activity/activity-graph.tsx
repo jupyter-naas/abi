@@ -39,9 +39,10 @@ export function EventsGraph({
   );
   const drawn = model.nodes.filter((node) => node.isProcess).length;
   const t = useTranslations('activity.graph');
+  const tc = useTranslations('common');
 
   return (
-    <div className="activity-graph-view" aria-label={t('label')} data-activity-graph="">
+    <div className="activity-graph-view" aria-label={tc('graph')} data-activity-graph="">
       <div className="activity-graph-canvas">
         <EventGraphCanvas
           model={model}

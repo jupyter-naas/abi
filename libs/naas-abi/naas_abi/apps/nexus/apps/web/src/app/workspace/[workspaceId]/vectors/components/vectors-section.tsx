@@ -33,6 +33,7 @@ import './vectors-section.css';
 export function VectorsCollectionList({ dense }: { dense?: boolean }) {
   // The shell renders this outside the Vectors route: its words are the shell's.
   const t = useTranslations('shell.sidebar.vectors');
+  const tc = useTranslations('common');
   const format = useFormatter();
   const text = useText();
   const noModel = t('noModel');
@@ -112,7 +113,7 @@ export function VectorsCollectionList({ dense }: { dense?: boolean }) {
             >
               <Boxes size={14} className="vectors-section-row__icon" aria-hidden="true" />
               <span className="vectors-section-row__label">{collection.name}</span>
-              <span className="vectors-section-row__count" title={t('vectors')}>
+              <span className="vectors-section-row__count" title={tc('vectors')}>
                 {formatCount(collection.vectors, format)}
               </span>
             </button>

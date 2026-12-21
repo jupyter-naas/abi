@@ -106,9 +106,10 @@ export interface JobsTableText {
 
 export function useJobsTableText(): JobsTableText {
   const t = useTranslations('settings.platform.system.orchestrations.table');
+  const tc = useTranslations('common');
   const text = useText();
   return useMemo(
-    () => ({ text, state: (state: JobState) => t(`state.${state}`), none: t('none'), never: t('never') }),
+    () => ({ text, state: (state: JobState) => t(`state.${state}`), none: t('none'), never: tc('never') }),
     [t, text],
   );
 }
@@ -306,6 +307,7 @@ export function JobsTable({
   onStop?: (run: RunSummary) => void;
 }) {
   const t = useTranslations('settings.platform.system.orchestrations.table');
+  const tCommon = useTranslations('common');
   const text = useText();
   const tz = useTimeZone();
   const scroll = useScrollEdges<HTMLDivElement>(total > 0);
@@ -377,7 +379,7 @@ export function JobsTable({
                 </td>
                 <td className="jobs-last-run" title={lastRunAt(job) === null ? undefined : absoluteTime(job.last_run?.started_at ?? job.last_run?.fired_at, tz)}>
                   {lastRunAt(job) === null ? (
-                    <span className="data-muted">{t('never')}</span>
+                    <span className="data-muted">{tCommon('never')}</span>
                   ) : (
                     shortTime(lastRunAt(job)!, tz)
                   )}

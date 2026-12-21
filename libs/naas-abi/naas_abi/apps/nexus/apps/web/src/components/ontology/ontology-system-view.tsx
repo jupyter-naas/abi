@@ -22,6 +22,7 @@ const VisNetwork = dynamic(() => import('@/components/graph/vis-network').then(m
 
 export function OntologySystemView({ terms, loading, error, partial }: { terms: DictionaryTerm[]; loading: boolean; error: string | null; partial: boolean }) {
   const t = useTranslations('ontology.systemView');
+  const tc = useTranslations('common');
   const router = useRouter(); const params = useSearchParams();
   const query = params?.toString() || '';
   const spacing = ontologySpacing(query);
@@ -67,12 +68,12 @@ export function OntologySystemView({ terms, loading, error, partial }: { terms: 
   }
   usePublishOntologySystemTree(Boolean(!loading && !error && graph.nodes.length && (!requestedSystem || system) && !processId && (!subsystemId || subsystem)), {
     nodes: graph?.nodes || [], edges: graph?.edges || [], selectedNodeId: selectedNode?.id || null,
-    onSelect: selectNode, onOpen: selectNode, canOpen: id => Boolean(graph?.nodes.some(node => node.id === id)), openLabel: t('inspect'),
+    onSelect: selectNode, onOpen: selectNode, canOpen: id => Boolean(graph?.nodes.some(node => node.id === id)), openLabel: tc('inspect'),
   });
 
   if (loading) return <p className="ontology-system-message" role="status">{t('loading')}</p>;
   if (error) return <p className="ontology-system-message" role="alert">{error}</p>;
-  if (!visibleSystems.length || (requestedSystem && !system)) return <section className="ontology-system-message"><h1>{t('system')}</h1><p>{requestedSystem ? t('systemGone') : selectedSystems(query).length ? t('noSelectedSystems') : t('noSystems')}</p>{(requestedSystem || selectedSystems(query).length > 0) && <button type="button" onClick={() => router.push(`?${systemFilterRoute(query, [])}`, {scroll: false})}>{t('showSystems')}</button>}</section>;
+  if (!visibleSystems.length || (requestedSystem && !system)) return <section className="ontology-system-message"><h1>{tc('system')}</h1><p>{requestedSystem ? t('systemGone') : selectedSystems(query).length ? t('noSelectedSystems') : t('noSystems')}</p>{(requestedSystem || selectedSystems(query).length > 0) && <button type="button" onClick={() => router.push(`?${systemFilterRoute(query, [])}`, {scroll: false})}>{t('showSystems')}</button>}</section>;
   const unavailable = (!!subsystemId && !subsystem) || (!!processId && !process);
   return <section className="ontology-system-view" aria-label={t('label')}>
     {!process && <div className="ontology-system-head">
@@ -88,7 +89,7 @@ export function OntologySystemView({ terms, loading, error, partial }: { terms: 
       {system && <><label>{t('subsystem')}<select aria-label={t('subsystem')} value={subsystem?.term.id || ''} onChange={event => navigate(system.term.id, event.target.value)}>
         <option value="">{t('allSubsystems')}</option>{system.subsystems.map(group => <option key={group.term.id} value={group.term.id}>{group.term.name.replace(/ processes$/, '')}</option>)}
       </select></label>
-      <label>{t('process')}<select aria-label={t('process')} value={process?.id || ''} disabled={!processes.length} onChange={event => navigate(system.term.id, subsystem?.term.id, event.target.value)}>
+      <label>{tc('process')}<select aria-label={tc('process')} value={process?.id || ''} disabled={!processes.length} onChange={event => navigate(system.term.id, subsystem?.term.id, event.target.value)}>
         <option value="">{t('allProcesses')}</option>{processes.map(term => <option key={term.id} value={term.id}>{systemProcessLabel(term)}</option>)}
       </select></label></>}
     </div>

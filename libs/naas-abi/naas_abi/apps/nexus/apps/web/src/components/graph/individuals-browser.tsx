@@ -595,7 +595,7 @@ export default function IndividualsPage() {
 
   return (
     <div className="flex h-full flex-col">
-      <Header title={t('title')} />
+      <Header title={tc('instances')} />
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
 
@@ -630,7 +630,7 @@ export default function IndividualsPage() {
                   <div className="border-b p-4">
                     <div className="mb-3 flex items-center gap-2">
                       <Users size={18} className="text-orange-500 dark:text-orange-400" />
-                      <h2 className="font-semibold">{t('title')}</h2>
+                      <h2 className="font-semibold">{tc('instances')}</h2>
                       {hasActiveFilter && (
                         <span className="text-xs text-muted-foreground">
                           ({format.number(filteredInstances.length)})
@@ -679,7 +679,7 @@ export default function IndividualsPage() {
                             setSearch('');
                             handleSubmitSearch('');
                           }}
-                          title={t('clearSearch')}
+                          title={tc('clearSearch')}
                           className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
                         >
                           <X size={14} />
@@ -691,7 +691,7 @@ export default function IndividualsPage() {
                       <div className="flex gap-2">
                         <div className="flex-1">
                           <CheckboxFilter
-                            label={t('graph')}
+                            label={tc('graph')}
                             loading={graphsLoading}
                             options={allGraphs.map((g) => ({
                               uri: g.uri,
@@ -728,7 +728,7 @@ export default function IndividualsPage() {
                       </div>
 
                       <CheckboxFilter
-                        label={t('classes')}
+                        label={tc('classes')}
                         loading={classesLoading}
                         options={classes.map((cls) => ({
                           uri: cls.uri,
@@ -879,7 +879,7 @@ export default function IndividualsPage() {
                             <Users size={32} className="text-orange-500 dark:text-orange-400" />
                           </div>
                         </div>
-                        <h2 className="mb-2 text-lg font-semibold">{t('title')}</h2>
+                        <h2 className="mb-2 text-lg font-semibold">{tc('instances')}</h2>
                         <p className="mb-6 max-w-md text-muted-foreground">
                           {t('selectHint')}
                         </p>

@@ -23,6 +23,7 @@ import {
 } from '@/lib/access-model/workspace-offer';
 import { isOrgTarget, listsEveryItem } from '@/lib/access-model/target';
 import { createIamAdminApi, type IamAdminApi } from '@/lib/iam-admin/api';
+import { UserError, translate } from '@/i18n/message';
 import {
   catalogItems,
   catalogModules,
@@ -38,7 +39,7 @@ const DEFAULT_IAM_API = createIamAdminApi();
 const ITEM_LIMIT = 200;
 const MAX_PAGES = 10;
 
-const message = (e: unknown, fallback: string) => (e instanceof Error && e.message ? e.message : fallback);
+const message = (e: unknown, fallback: string) => (e instanceof UserError ? translate(e.text) : e instanceof Error && e.message ? e.message : fallback);
 
 /** Whether the state read is "<W> access", the workspace's offer (not another policy of it). */
 const editsOffer = (state: OfferState | null) =>

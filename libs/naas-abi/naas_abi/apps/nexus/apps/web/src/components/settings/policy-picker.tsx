@@ -30,13 +30,14 @@ export function PolicyPicker({
   disabled?: boolean;
 }) {
   const t = useTranslations('settings.workspace.shared.policyPicker');
+  const tc = useTranslations('common');
   const listed = policies && policies.length > 0 ? policies : current ? [current] : [];
   if (listed.length === 0) return null;
   return (
     <label className={PICKER_LABEL_CLASS}>
-      <span className="text-muted-foreground">{t('label')}</span>
+      <span className="text-muted-foreground">{tc('policy')}</span>
       <select
-        aria-label={t('label')}
+        aria-label={tc('policy')}
         title={t('title')}
         data-field="policy"
         className={PICKER_SELECT_CLASS}

@@ -23,7 +23,7 @@ import { useOrganizationStore } from '@/stores/organization';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { getWorkspaceHomePath } from '@/lib/feature-access';
 import { Checkbox } from '@/components/ui/checkbox';
-import { ColumnFilterPopover } from '@/components/graph/explore/ColumnFilterPopover';
+import { ColumnFilterPopover } from '@/components/ui/column-filter-popover';
 import { isBlank, type ColumnFilterState } from '@/lib/graph-query/filters';
 import type { FacetBucket } from '@/lib/graph-query/types';
 import { matchesSearch } from '@/app/settings/lib/search';
@@ -33,6 +33,7 @@ import { rowMatchesColumnFilter } from '@/components/settings/users-table/users-
 import { downloadTableExport, type UsersExportFormat } from '@/components/settings/users-table/users-table-export';
 import { isOrgAdminRole, orgSettingsSectionPath } from '../lib/nav';
 import { featureLabel } from '@/lib/feature-labels';
+import { useText } from '@/i18n/message';
 import { BulkEditModal } from './bulk-edit-modal';
 import '../components/org-settings-components.css';
 import '../users/users.css';
@@ -81,10 +82,6 @@ function assetUrl(url?: string | null): string {
 
 /** Feature chips shown in a row; the rest collapses into "+N" (all in the tooltip). */
 const FEATURES_SHOWN = 3;
-
-function featuresOf(workspace: OrgWorkspace): string[] {
-  return (workspace.features ?? []).map(featureLabel);
-}
 
 /** Workspace logo, else the org logo, else the emoji or initial (also when an image fails). */
 function WorkspaceLogo({ workspace }: { workspace: OrgWorkspace }) {
@@ -145,6 +142,11 @@ export default function OrganizationWorkspacesPage() {
   const orgId = params.orgId as string;
   const t = useTranslations('settings.organization.workspaces');
   const tc = useTranslations('common');
+  const text = useText();
+  const featuresOf = useCallback(
+    (workspace: OrgWorkspace): string[] => (workspace.features ?? []).map((feature) => text(featureLabel(feature))),
+    [text]
+  );
   const format = useFormatter();
   const { fetchMembers, membersCache } = useOrganizationStore();
 
@@ -247,7 +249,7 @@ export default function OrganizationWorkspacesPage() {
       const created = parseDate(workspace.created_at);
       return [created ? format.dateTime(created, { year: 'numeric', month: 'numeric', day: 'numeric' }) : ''];
     },
-    [ownerName, memberCounts, tc, format]
+    [ownerName, memberCounts, tc, format, featuresOf]
   );
 
   const visibleWorkspaces = useMemo(() => {
@@ -282,7 +284,7 @@ export default function OrganizationWorkspacesPage() {
       return sortDir === 'asc' ? cmp : -cmp;
     });
     return rows;
-  }, [workspaces, search, columnFilters, cellValues, sortKey, sortDir, ownerName, memberCounts]);
+  }, [workspaces, search, columnFilters, cellValues, sortKey, sortDir, ownerName, memberCounts, featuresOf]);
 
   const loadFacets = useCallback(
     async (columnId: string, query: string): Promise<FacetBucket[]> => {
@@ -318,10 +320,10 @@ export default function OrganizationWorkspacesPage() {
       [
         tc('name'),
         t('export.slug'),
-        t('columns.group'),
+        tc('group'),
         tc('owner'),
         tc('members'),
-        t('columns.features'),
+        tc('features'),
         tc('created'),
       ],
       visibleWorkspaces.map((workspace) => [
@@ -476,7 +478,7 @@ export default function OrganizationWorkspacesPage() {
                 setColumnFilters({});
               }}
             >
-              {t('clearFilters')}
+              {tc('clearSearchAndFilters')}
             </button>
           </p>
         )}
@@ -604,7 +606,7 @@ export default function OrganizationWorkspacesPage() {
                           <Checkbox
                             checked={selected.has(workspace.id)}
                             onCheckedChange={(checked) => toggleOne(workspace.id, checked)}
-                            aria-label={t('select', { name: workspace.name })}
+                            aria-label={tc('selectNamed', { name: workspace.name })}
                           />
                         </td>
                       )}

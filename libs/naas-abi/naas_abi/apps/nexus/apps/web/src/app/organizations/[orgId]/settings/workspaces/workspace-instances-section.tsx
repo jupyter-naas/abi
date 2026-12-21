@@ -131,6 +131,7 @@ export function WorkspaceInstancesSection({
   disabled?: boolean;
 }) {
   const t = useTranslations('settings.organization.workspaces.instances');
+  const tc = useTranslations('common');
   const [catalog, setCatalog] = useState<InstanceCatalog | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -176,7 +177,7 @@ export function WorkspaceInstancesSection({
       title={
         <span className="flex items-center gap-2">
           <Package size={16} className="text-muted-foreground" />
-          {t('title')}
+          {tc('instances')}
         </span>
       }
       description={t('description')}

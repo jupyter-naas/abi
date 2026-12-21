@@ -130,12 +130,13 @@ export function FrameBar({
 
 export function ActivityKpis({ summary, period: periodText }: { summary: EventSummary; period: Text }) {
   const t = useTranslations('activity.kpis');
+  const tc = useTranslations('common');
   const text = useText();
   const format = useFormatter();
   const period = text(periodText);
   return (
     <section className="activity-kpis" aria-label={t('label')}>
-      <KpiCard label={t('events')} value={format.number(summary.total)} icon={Shapes} hint={t('eventsHint', { period })} />
+      <KpiCard label={tc('events')} value={format.number(summary.total)} icon={Shapes} hint={t('eventsHint', { period })} />
       <KpiCard label={t('actors')} value={format.number(summary.actors)} icon={Users} hint={t('actorsHint', { period })} />
       <KpiCard
         label={t('errors')}

@@ -8,7 +8,7 @@ import { cn } from '@/lib/utils'
 import { isBlank, type ColumnFilterState } from '@/lib/graph-query/filters'
 import type { ExploreAction, ExploreState } from '@/lib/graph-query/explore-state'
 import type { Datatype, FacetBucket, GraphQueryResponse } from '@/lib/graph-query/types'
-import { ColumnFilterPopover } from './ColumnFilterPopover'
+import { ColumnFilterPopover } from '@/components/ui/column-filter-popover'
 import { formatCell } from './format'
 
 import { useGraphTableSizing } from '../table/use-graph-table-sizing'
@@ -369,7 +369,7 @@ export function ResultsTable({
                 className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent"
                 data-testid="explore-row-menu-inspect"
               >
-                <PanelRight size={12} /> {t('inspect')}
+                <PanelRight size={12} /> {tc('inspect')}
               </button>
             )}
             {menu.uri && onOpenIndividual && (

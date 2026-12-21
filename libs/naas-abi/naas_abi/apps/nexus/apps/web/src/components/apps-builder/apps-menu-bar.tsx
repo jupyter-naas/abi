@@ -40,6 +40,7 @@ export function AppsMenuBar({
   trailing,
 }: AppsMenuBarProps) {
   const t = useTranslations('apps.menu');
+  const tc = useTranslations('common');
   const nav = useNavText();
   const fileItems: MenuEntry[] = [
     { id: 'new', label: t('newApp'), disabled: !onNewApp || newAppDisabled, onSelect: () => onNewApp?.() },
@@ -48,7 +49,7 @@ export function AppsMenuBar({
 
   return (
     <MenuBar label={t('label')} title={nav.label('apps')} leading={leading} trailing={trailing} testId="apps-menu-bar" className="flex-wrap">
-      <Menu label={t('file')} items={fileItems} testId="apps-menu-file" itemTestIdPrefix="apps-menuitem-" />
+      <Menu label={tc('file')} items={fileItems} testId="apps-menu-file" itemTestIdPrefix="apps-menuitem-" />
       {editItems?.length || editDisabled ? (
         <Menu
           label={t('edit')}

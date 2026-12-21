@@ -125,7 +125,7 @@ export function GraphComposerSidebar({ workspaceId }: { workspaceId: string }) {
                 <button
                   type="button"
                   className="graph-explorer-view-delete hover-reveal"
-                  aria-label={t('deleteLabel', { name: view.name || view.label })}
+                  aria-label={tc('deleteNamed', { name: view.name || view.label })}
                   onClick={() => void remove(view)}
                 >
                   <Trash2 size={12} />

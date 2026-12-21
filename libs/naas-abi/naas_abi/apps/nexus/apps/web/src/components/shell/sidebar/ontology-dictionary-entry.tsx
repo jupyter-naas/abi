@@ -136,7 +136,7 @@ export function OntologyDictionaryEntry({
   const target = iconTarget(term);
   const override = target && icons.workspaceId === workspaceId ? icons.icons[iconTargetKey(target)] : undefined;
   const imageValue = !override ? owlImage : isMaterialIconValue(override) ? undefined : override;
-  const notSpecified = t('notSpecified');
+  const notSpecified = tc('notSpecified');
   const missing = <span className="text-muted-foreground">{notSpecified}</span>;
   const bucket = BFO_BUCKET_BY_URI[resolveBucket(term.id) || ''] || BFO_BUCKET_BY_TYPE.Unknown;
   const refreshBucket = async () => {
@@ -248,7 +248,7 @@ export function OntologyDictionaryEntry({
                 {rows.length ? (
                   <div className="overflow-x-auto">
                     <table className="access-policy-table ontology-term-table">
-                      <thead><tr><th>{t('property')}</th><th>{t('range')}</th><th>{t('declaredOn')}</th></tr></thead>
+                      <thead><tr><th>{tc('property')}</th><th>{t('range')}</th><th>{t('declaredOn')}</th></tr></thead>
                       <tbody>{rows.map(({ property, declaredOn }) => <tr key={property.id}>
                         <td>{linkedTerm(property.id, property.name, property.type)}</td>
                         <td>{renderLinks(property.range)}</td>
@@ -262,11 +262,11 @@ export function OntologyDictionaryEntry({
             );
           })}
           {term.type === 'entity' && (
-            <Card flush title={t('restrictions')} description={t('restrictionsDescription')}>
+            <Card flush title={tc('restrictions')} description={t('restrictionsDescription')}>
               {restrictions.length ? (
                 <div className="overflow-x-auto">
                   <table className="access-policy-table ontology-term-table">
-                    <thead><tr><th>{t('property')}</th><th>{t('constraint')}</th><th>{t('filler')}</th><th>{t('declaredOn')}</th><th>{t('statedIn')}</th></tr></thead>
+                    <thead><tr><th>{tc('property')}</th><th>{t('constraint')}</th><th>{t('filler')}</th><th>{t('declaredOn')}</th><th>{t('statedIn')}</th></tr></thead>
                     <tbody>{restrictions.map(item => <tr key={item.key}>
                       <td>{linkedTerm(item.property.id, item.property.name, 'relationship')}</td>
                       <td className="font-mono text-xs text-muted-foreground">{item.constraint || 'some'}</td>

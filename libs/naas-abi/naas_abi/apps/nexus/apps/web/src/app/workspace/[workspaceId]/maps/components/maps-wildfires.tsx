@@ -2,6 +2,7 @@
 
 import { useCallback, useState } from 'react';
 import { useTranslations } from 'next-intl';
+import { msg, translate } from '@/i18n/message';
 import { MAPS_PUBLIC_FEEDS } from '../lib/datasets';
 import type { MapsPinMarker } from '../lib/leaflet-map';
 import { wildfiresFeedLegend } from '../lib/maps-layer-feed-legends';
@@ -49,7 +50,7 @@ export async function fetchPins(signal: AbortSignal): Promise<MapsPinMarker[]> {
       id: String(event.id ?? `${lat},${lng}`),
       lat,
       lng,
-      label: event.title ?? 'Wildfire',
+      label: event.title ?? translate(msg('maps.feeds.wildfires.pinFallback')),
       detail: [acres, when].filter(Boolean).join(' · '),
       color: '#dc2626',
     });

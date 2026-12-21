@@ -27,8 +27,8 @@ const run = (patch: Partial<AgentRunSummary> = {}): AgentRunSummary => ({
 
 describe('agents model', () => {
   it('labels and colors every status', () => {
-    expect(t('settings.platform.system.runStatus.TIMED_OUT')).toBe('Timed out');
-    expect(statusLabel('TIMED_OUT')).toEqual({ key: 'settings.platform.system.runStatus.TIMED_OUT' });
+    expect(t('common.runStatus.TIMED_OUT')).toBe('Timed out');
+    expect(statusLabel('TIMED_OUT')).toEqual({ key: 'common.runStatus.TIMED_OUT' });
     expect(statusLabel('SOMETHING_NEW')).toBe('Something_new');
     expect(statusTone('FAILED')).toBe('destructive');
     expect(statusTone('CANCELLING')).toBe('warning');

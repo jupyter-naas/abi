@@ -24,9 +24,10 @@ import './ontology-page.css';
 /** The view types and their names in the page's language. */
 function useViewTypes(): ViewTypeDef<OntologyViewType>[] {
   const t = useTranslations('ontology.ontologiesDatabase.views');
+  const tCommon = useTranslations('common');
   return useMemo(() => [
-    { type: 'gallery', label: t('gallery'), icon: LayoutGrid },
-    { type: 'table', label: t('table'), icon: Table2 },
+    { type: 'gallery', label: tCommon('gallery'), icon: LayoutGrid },
+    { type: 'table', label: tCommon('table'), icon: Table2 },
   ], [t]);
 }
 

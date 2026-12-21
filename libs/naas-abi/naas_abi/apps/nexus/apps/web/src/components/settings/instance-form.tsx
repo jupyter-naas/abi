@@ -35,6 +35,7 @@ export function FormSaveButton({
   disabled?: boolean;
 }) {
   const t = useTranslations('settings.workspace.shared.instanceForm');
+  const tc = useTranslations('common');
   return (
     <button
       type="button"
@@ -44,7 +45,7 @@ export function FormSaveButton({
       className={saved ? 'org-settings-primary-button org-settings-primary-button-saved' : 'org-settings-primary-button'}
     >
       <Save size={16} />
-      {saved ? t('saved') : saving ? t('saving') : (label ?? t('saveChanges'))}
+      {saved ? tc('savedBang') : saving ? t('saving') : (label ?? tc('saveChanges'))}
     </button>
   );
 }
@@ -63,16 +64,17 @@ export function UnsavedBar({
   disabled?: boolean;
 }) {
   const t = useTranslations('settings.workspace.shared.instanceForm');
+  const tCommon = useTranslations('common');
   if (!show) return null;
   return (
     <div className="org-settings-general-draft" role="status" data-unsaved-bar="">
       <p className="org-settings-general-draft-text">
         {conflicts.length > 0
           ? t('conflicts', { fields: conflicts.join(', ') })
-          : t('unsaved')}
+          : tCommon('unsavedChanges')}
       </p>
       <button type="button" onClick={onDiscard} disabled={disabled} className="org-settings-general-draft-discard" data-action="discard">
-        {t('discard')}
+        {tCommon('discardChanges')}
       </button>
     </div>
   );

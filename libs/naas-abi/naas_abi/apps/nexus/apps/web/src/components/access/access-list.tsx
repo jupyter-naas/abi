@@ -4,7 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import { createPortal } from 'react-dom';
 import { useTranslations } from 'next-intl';
 import { ChevronDown, ChevronUp, Filter } from 'lucide-react';
-import { ColumnFilterPopover } from '@/components/graph/explore/ColumnFilterPopover';
+import { ColumnFilterPopover } from '@/components/ui/column-filter-popover';
 import { rowMatchesColumnFilter } from '@/components/settings/users-table/users-table-filter';
 import { isBlank, type ColumnFilterState } from '@/lib/graph-query/filters';
 import type { FacetBucket } from '@/lib/graph-query/types';
@@ -192,6 +192,7 @@ export function ListSearch({
   onClear?: () => void;
 }) {
   const t = useTranslations('access.list');
+  const tc = useTranslations('common');
   return (
     <>
       <SearchBox value={value} onChange={onChange} placeholder={placeholder} label={label} />
@@ -199,7 +200,7 @@ export function ListSearch({
         <p className="org-settings-users-filter-meta">
           {t('shown', { shown, total, kind })}
           <button type="button" className="org-settings-users-filter-clear" onClick={onClear}>
-            {t('clear')}
+            {tc('clearSearchAndFilters')}
           </button>
         </p>
       )}
@@ -221,6 +222,7 @@ export function ListHead<T>({
   const { filters, setFilters, loadFacets, sortKey, sortDir, toggleSort } = controls;
   const [open, setOpen] = useState<{ id: string; left: number; top: number } | null>(null);
   const t = useTranslations('access.list');
+  const tCommon = useTranslations('common');
   return (
     <thead>
       <tr>
@@ -235,7 +237,7 @@ export function ListHead<T>({
                     className="org-settings-users-sort"
                     data-sort={column.id}
                     onClick={() => toggleSort(column.id)}
-                    title={t('sort')}
+                    title={tCommon('sort')}
                   >
                     <span>{column.label}</span>
                     {sortKey === column.id && sortDir === 'asc' && <ChevronUp size={12} />}
@@ -251,7 +253,7 @@ export function ListHead<T>({
                     type="button"
                     className={`org-settings-users-filter${active ? ' is-active' : ''}`}
                     data-filter-trigger=""
-                    title={t('filter')}
+                    title={tCommon('filter')}
                     aria-label={t('filterColumn', { column: column.label })}
                     onClick={(event) => {
                       if (open?.id === column.id) {
@@ -289,7 +291,7 @@ export function ListHead<T>({
             </th>
           );
         })}
-        {actions && <th aria-label={t('actions')} />}
+        {actions && <th aria-label={tCommon('actions')} />}
       </tr>
     </thead>
   );

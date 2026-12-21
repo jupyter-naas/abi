@@ -18,6 +18,7 @@ import { headline, reasonText, simulatorPrefill, statementFacts } from './simula
  *  Activity's "Authorized by", #1869): the question is asked when the person submits it. */
 export function SimulatorView({ api }: PlatformViewProps) {
   const t = useTranslations('access.simulator');
+  const tc = useTranslations('common');
   const text = useText();
   const [principals, setPrincipals] = useState<PrincipalView[]>([]);
   const [catalogs, setCatalogs] = useState<CatalogsView | null>(null);
@@ -123,7 +124,7 @@ export function SimulatorView({ api }: PlatformViewProps) {
         <div className="access-policy-field">
           <span>{t('askResource')}</span>
           <SuggestInput
-            label={t('resource')}
+            label={tc('resource')}
             value={resource}
             onChange={setResource}
             suggestions={resourceSuggestions}

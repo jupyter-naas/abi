@@ -9,9 +9,11 @@ is kept by a test (the guard, below) that every pull request runs. Decisions: AD
 
 - **Library:** next-intl (D1), without the language in the URL (D3): URLs, redirects and
   `/org/<slug>/…` are the same in every language. `next.config.js` names `src/i18n/request.ts`.
-- **Languages:** listed once, in `config.ts` (`LANGUAGES`: code and own name). The API keeps the
-  same codes in `apps/api/app/core/languages.py` (`SUPPORTED_LANGUAGES`); `config.test.ts` fails
-  when the two lists differ.
+- **Languages:** one list, `apps/nexus/languages.json` (code and own name), read by `config.ts`
+  (`LANGUAGES`) and by the API (`apps/api/app/core/languages.py`, `SUPPORTED_LANGUAGES`). It sits at
+  the root of the Nexus app because both sides reach it there: the `naas-abi` wheel packages it
+  (package data) and the web images copy it next to `apps/web` (`COPY languages.json`).
+  `config.test.ts` and `languages_test.py` prove both read the file.
 - **Where a page's language comes from (D4)**, decided by one pure function, `resolve.ts`
   (`resolveLocale`), on the server and in the browser alike:
   1. the person's choice: their account's `language` (Account › Appearance), mirrored in the
@@ -50,7 +52,7 @@ is kept by a test (the guard, below) that every pull request runs. Decisions: AD
 | `format.ts` | Formatting helpers |
 | `locale-cookies.ts`, `locale-sync.tsx` | The language cookies, and the browser side of D4 |
 | `pseudo.ts` | The pseudo-language |
-| `guard/audit.ts`, `guard/guard.test.ts`, `guard-baseline.json`, `guard-allowlist.json` | The guard |
+| `guard/audit.ts`, `guard/guard.test.ts`, `guard-allowlist.json` | The guard |
 | `testing.tsx` | Rendering with a catalog in tests |
 
 ## Namespaces
@@ -179,8 +181,7 @@ For each file of your area, until the guard counts it at zero:
     function that now returns a `Message` compares the message, or its English through
     `testTranslator('en')`. A test that renders a component without a provider fails with "context
     from `NextIntlClientProvider` was not found".
-13. **Lower the baseline:** `I18N_GUARD_UPDATE=1 pnpm test src/i18n` rewrites
-    `guard-baseline.json`; commit it with the files it counts. Never edit it by hand.
+13. **Run the guard:** `pnpm test src/i18n`: any hardcoded string a person reads fails it.
 
 ### Shared pieces already on the catalog
 
@@ -203,17 +204,11 @@ For each file of your area, until the guard counts it at zero:
 `guard/guard.test.ts` reads `src/` with the TypeScript parser and the epic's audit rules
 (`guard/audit.ts`: JSX text, the attributes a person reads, the `label` / `title` / `description` of
 config objects, `toast()` and `setError()` messages, `Error` messages, texts chosen by a condition,
-sentences built from variables). It fails when a file holds:
-
-- **more** hardcoded strings than `guard-baseline.json` says: a new label in the code; the failure
-  names the file, the line and the string;
-- **fewer**: the baseline is stale; lower it (`I18N_GUARD_UPDATE=1 pnpm test src/i18n`).
-
-A file the baseline does not name has 0: a new file starts clean. Tests, `*.testkit.ts` and
-`src/lib/testing/` are out of its scope. `guard-allowlist.json` lists what is not language, each entry
-with its text, its reason and, when it is one file's, its `file`; the test fails on an entry without a
-reason or that no longer matches anything. S7 deletes the baseline: from then on any hardcoded string
-fails `nexus-web-tests`.
+sentences built from variables). It fails when any file holds a hardcoded string: the failure names the
+file, the line and the string. There is no baseline (the count is zero, as of #2155): a new label in
+the code fails `nexus-web-tests`. Tests, `*.testkit.ts` and `src/lib/testing/` are out of its scope.
+`guard-allowlist.json` lists what is not language, each entry with its text, its reason and, when it is
+one file's, its `file`; the test fails on an entry without a reason or that no longer matches anything.
 
 ## How to
 
@@ -224,8 +219,8 @@ fails `nexus-web-tests`.
   give it to your routes with `IntlScope`. A namespace every page needs goes into `ROOT_NAMESPACES`
   (rarely: it is sent with every page).
 - **Add a language:** `messages/<code>.json` with every key of `en.json` (start from a copy), and one
-  line in `LANGUAGES` (`config.ts`): its code and its own name. The API validates the code: add it to
-  `SUPPORTED_LANGUAGES` in `apps/api/app/core/languages.py` (`config.test.ts` checks both). The
+  line in `languages.json` (its code and its own name). The API validates the code from the same file:
+  nothing else to edit. The
   Language card, the organization's field and the resolution pick it up.
 - **Pseudo-language (development only):** in `next dev`, Account › Appearance › Language offers
   "Pseudo-language (development)", or set the cookie yourself: `nexus-language=en-XA` (in the browser's
@@ -298,3 +293,13 @@ assistant) and the names of modules stay as they are.
 - Dates rendered on the server use the server's time zone, then the browser's once in the page.
 - The API's messages stay in English (D6), as does recognising a View as refusal by its English prefix
   (`lib/view-model.ts`), until the API sends a code.
+- **English kept on purpose** (the guard allowlist names each with its reason): the text export of a
+  conversation, the CSV and Turtle editor samples, the API's default names (task stages and priorities,
+  marketplace tiers, "New topic"), brand and format names, BFO class names, and programming errors
+  for developers.
+- **Labels saved by people** keep the language they were written in: saved views, Composer columns and
+  SPARQL steps.
+- **Shared words** (`common`): a word several areas read with the same meaning and the same French is
+  one key in `common`. Words an area reads through a label table (a record of ids, a dynamic key such
+  as `columns.${id}`) stay in the area's namespace: moving them means reworking that code.
+- **First load:** the shell's namespaces (`common`, `ui`, `shell`) travel with every page.

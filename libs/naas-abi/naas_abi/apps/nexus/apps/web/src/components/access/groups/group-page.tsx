@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
 import { useConfirm } from '@/components/ui/dialogs';
 import { RolePickerDialog } from '@/components/people/role-picker-dialog';
 import { IamAdminError } from '@/lib/iam-admin/api';
@@ -71,6 +72,7 @@ export function GroupPage({
   const levelLabel = useLevelText();
   const tg = useTranslations('access.groups');
   const tc = useTranslations('common');
+  const text = useText();
   const isNew = groupId === null;
   const [group, setGroup] = useState<GroupView | null>(null);
   const [held, setHeld] = useState<AttachmentView[] | null>(isNew ? [] : null);
@@ -197,7 +199,7 @@ export function GroupPage({
     isNew ? draftPolicies.map((p) => p.id) : (held ?? []).filter((a) => (a.scope ?? null) === (scope.value ?? null)).map((a) => a.policy_id),
   );
   const morePolicies = attachable.filter((p) => !heldHere.has(p.id));
-  const kind = group ? GROUP_KIND_LABELS[groupKind(group)] : GROUP_KIND_LABELS.custom;
+  const kind = text(group ? GROUP_KIND_LABELS[groupKind(group)] : GROUP_KIND_LABELS.custom);
 
   const addMember = async (member: AttachCandidate) => {
     if (isNew) {
@@ -285,7 +287,7 @@ export function GroupPage({
       setName(renamed.name ?? '');
       setDescription(renamed.description ?? '');
       setError(null);
-      setNotice(t('saved'));
+      setNotice(tc('savedDot'));
       await onChanged();
     } catch (e) {
       setError(message(e));
@@ -405,7 +407,7 @@ export function GroupPage({
       </Card>
 
       <Card
-        title={t('policies.title')}
+        title={tc('policies')}
         description={
           isNew
             ? t('policies.descNew', { where: scope.label })
@@ -422,11 +424,11 @@ export function GroupPage({
             <p className="text-sm text-muted-foreground">{t('policies.none')}</p>
           ) : (
             <div className="access-table-wrap">
-              <table className="access-table" aria-label={t('policies.title')}>
+              <table className="access-table" aria-label={tc('policies')}>
                 <thead>
                   <tr>
-                    <th>{t('policies.policy')}</th>
-                    <th title={t('policies.scopeTitle')}>{t('policies.scope')}</th>
+                    <th>{tc('policy')}</th>
+                    <th title={t('policies.scopeTitle')}>{tc('scope')}</th>
                     <th aria-label={tc('actions')} />
                   </tr>
                 </thead>
@@ -482,7 +484,7 @@ export function GroupPage({
             <table className="access-table" aria-label={tc('members')}>
               <thead>
                 <tr>
-                  <th>{t('members.member')}</th>
+                  <th>{tc('member')}</th>
                   <th>{t('members.kind')}</th>
                   {!isNew && <th>{t('members.joined')}</th>}
                   <th aria-label={tc('actions')} />
@@ -574,7 +576,7 @@ export function GroupPage({
                   void run(() => api.mapIdpGroup(group!.id, { provider, claim_value: value })).then(() => setClaim(''));
                 }}
               >
-                <select className="access-input" aria-label={t('idp.providerAria')} value={provider} onChange={(e) => setProvider(e.target.value)}>
+                <select className="access-input" aria-label={tc('identityProvider')} value={provider} onChange={(e) => setProvider(e.target.value)}>
                   {providers.providers.length === 0 && <option value="">{t('idp.noProvider')}</option>}
                   {providers.providers.map((p) => (
                     <option key={p.name} value={p.name}>

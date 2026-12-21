@@ -27,6 +27,7 @@ export function OntologyNodeInspector({ node, nodes, edges, terms, context, onCl
   placement?: 'side' | 'below';
 }) {
   const t = useTranslations('shell.sidebar.ontology.entry.termNetwork.inspector');
+  const tc = useTranslations('common');
   const text = useText();
   const heading = useRef<HTMLHeadingElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -57,7 +58,7 @@ export function OntologyNodeInspector({ node, nodes, edges, terms, context, onCl
         <h2 ref={heading} tabIndex={-1}>{node.label}</h2>
         {uri ? <p className="ontology-node-inspector-uri">{uri}</p> : null}
       </div>
-      <button type="button" className="ontology-node-inspector-close" aria-label={t('close')} onClick={onClose}><X size={15} /></button>
+      <button type="button" className="ontology-node-inspector-close" aria-label={tc('closeInspector')} onClick={onClose}><X size={15} /></button>
     </header>
     <div ref={content} className="ontology-node-inspector-content">
       {definition && <section><h3>{t('definition')}</h3><p>{definition}</p></section>}

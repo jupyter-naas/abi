@@ -102,7 +102,7 @@ function RestorePicker({
           {t('oneGraph')}
         </label>
         {mode === 'graph' ? (
-          <Field label={t('graph')} htmlFor={selectId}>
+          <Field label={tc('graph')} htmlFor={selectId}>
             <select
               id={selectId}
               className="h-9 w-full rounded-md border border-border bg-background px-2 text-sm"
@@ -229,7 +229,7 @@ export function KnowledgeGraphSnapshots() {
           <thead>
             <tr className="text-left text-muted-foreground">
               <th className="py-1 font-medium">{tc('date')}</th>
-              <th className="py-1 font-medium">{t('graphs')}</th>
+              <th className="py-1 font-medium">{tc('graphs')}</th>
               <th className="py-1 font-medium">{t('triples')}</th>
               <th className="py-1 font-medium">{tc('size')}</th>
               <th className="py-1 font-medium">{tc('status')}</th>

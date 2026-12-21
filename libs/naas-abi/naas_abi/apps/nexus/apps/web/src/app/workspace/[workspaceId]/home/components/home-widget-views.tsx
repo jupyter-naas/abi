@@ -184,12 +184,13 @@ function StarredWidget({ widget, data }: { widget: HomeWidget; data: HomeWidgetD
 
 function AppsWidget({ widget, data }: { widget: HomeWidget; data: HomeWidgetData }) {
   const t = useTranslations('home.widgets');
+  const tc = useTranslations('common');
   const limit = widget.size === 'large' ? 16 : widget.size === 'medium' ? 8 : 4;
   const apps = data.apps.slice(0, limit);
   const columns = widget.size === 'small' ? 'grid-cols-2' : 'grid-cols-4';
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <Title>{widget.config.title || t('kinds.apps.label')}</Title>
+      <Title>{widget.config.title || tc('apps')}</Title>
       {apps.length === 0 ? (
         <Empty>{t('noApps')}</Empty>
       ) : (

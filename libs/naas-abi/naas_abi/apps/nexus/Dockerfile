@@ -10,6 +10,7 @@ RUN apk add --no-cache inotify-tools
 
 COPY pnpm-lock.yaml pnpm-workspace.yaml package.json turbo.json ./
 COPY apps/web ./apps/web
+COPY languages.json ./languages.json
 
 WORKDIR /app/apps/web
 

@@ -47,7 +47,7 @@ export function TopicDetailView({ detail, loading, error, backHref, linkFor }: {
             <span className="truncate font-mono" title={detail.uri}>{detail.uri}</span>
             {detail.url && /^https?:\/\//i.test(detail.url) && (
               <a href={detail.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-workspace-accent hover:underline">
-                {t('source')} <ExternalLink size={11} />
+                {tc('source')} <ExternalLink size={11} />
               </a>
             )}
           </div>
@@ -217,6 +217,7 @@ function ItemBody({ item, linkTopic, linkFor, linkTitle = false }: {
   linkTitle?: boolean;
 }) {
   const t = useTranslations('search.topic');
+  const tCommon = useTranslations('common');
   const tp = useTranslations('search.period');
   const format = useFormatter();
   const period = formatPeriod(item.start, item.end, format, tp);
@@ -256,7 +257,7 @@ function ItemBody({ item, linkTopic, linkFor, linkTitle = false }: {
       )}
       {item.url && /^https?:\/\//i.test(item.url) && (
         <a href={item.url} target="_blank" rel="noopener noreferrer" className="mt-1 inline-flex items-center gap-1 text-xs text-workspace-accent hover:underline">
-          {t('source')} <ExternalLink size={10} />
+          {tCommon('source')} <ExternalLink size={10} />
         </a>
       )}
     </div>

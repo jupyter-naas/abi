@@ -42,6 +42,7 @@ function OrganizationSettingsShell({ children }: { children: React.ReactNode }) 
   const router = useRouter();
   const params = useParams();
   const t = useTranslations('settings.organization.layout');
+  const tc = useTranslations('common');
   const orgLabel = useOrgSettingsNavLabel();
   const orgId = params.orgId as string;
   // The list already carries the caller's role: the tabs use it without waiting for this
@@ -164,7 +165,7 @@ function OrganizationSettingsShell({ children }: { children: React.ReactNode }) 
   return (
     <SettingsLayoutRoot brand={orgColors} borderRadius={borderRadius}>
       <div className="org-settings-layout-left">
-      <SettingsShellHeader tabs={tabs} tabsPending={!pagesReady} onBack={handleBack} backAriaLabel={t('backToWorkspace')} />
+      <SettingsShellHeader tabs={tabs} tabsPending={!pagesReady} onBack={handleBack} backAriaLabel={tc('backToWorkspace')} />
 
       <div data-org-settings-body="" className="org-settings-layout-body">
         <SettingsLevelsNav level={level} />

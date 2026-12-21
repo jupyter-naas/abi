@@ -7,22 +7,22 @@ import { msg, type Message } from '@/i18n/message';
 import type { OrganizationMember } from '@/stores/organization';
 
 /** What a row with no level nor org admin says: linked through a workspace. */
-export const WORKSPACE_ACCESS_ONLY = 'Workspace access only';
+export const WORKSPACE_ACCESS_ONLY = msg('settings.organization.users.workspaceAccessOnly');
 
 type Access = Pick<OrganizationMember, 'role' | 'orgAdmin' | 'level'>;
 
 /** The access column's text (filters, facets, export): "Org admin", else the level. */
-export function orgUserRoleLabel(user: Access): string {
-  if (user.orgAdmin || user.role === 'admin') return 'Org admin';
+export function orgUserRoleLabel(user: Access): Message {
+  if (user.orgAdmin || user.role === 'admin') return msg('settings.organization.users.roleOrgAdmin');
   const level = user.level ?? (user.role === 'member' || user.role === 'viewer' ? user.role : null);
   return level ? LEVEL_LABELS[level] : WORKSPACE_ACCESS_ONLY;
 }
 
-const RANK: Record<string, number> = { 'Org admin': 0, Member: 1, Viewer: 2 };
-
 /** Org admins first, then Members, Viewers, and those with workspace access only. */
 export function orgUserRoleRank(user: Access): number {
-  return RANK[orgUserRoleLabel(user)] ?? 3;
+  if (user.orgAdmin || user.role === 'admin') return 0;
+  const level = user.level ?? (user.role === 'member' || user.role === 'viewer' ? user.role : null);
+  return level === 'member' ? 1 : level === 'viewer' ? 2 : 3;
 }
 
 /** Whether "Remove from organization" applies: to anyone but oneself. The last org admin is

@@ -7,7 +7,7 @@
  */
 import { useMemo } from 'react';
 import { useTranslations } from 'next-intl';
-import { msg, type Message } from '@/i18n/message';
+import { msg, UserError, type Message } from '@/i18n/message';
 import { authFetch } from '@/stores/auth';
 import { targetApiPath } from './target';
 
@@ -16,12 +16,12 @@ type Fetcher = (url: string, options?: RequestInit) => Promise<Response>;
 export type AccessLevel = 'none' | 'read' | 'write' | 'admin';
 export type LevelKind = 'feature' | 'service';
 
-/** A level's name in English; a component shows it in the page's language with `useLevelLabel`. */
-export const LEVEL_LABELS: Record<AccessLevel, string> = {
-  none: 'None',
-  read: 'Read',
-  write: 'Write',
-  admin: 'Admin',
+/** A level's name as a message; a component can show it with `useText` or `useLevelLabel`. */
+export const LEVEL_LABELS: Record<AccessLevel, Message> = {
+  none: msg('access.levels.label.none'),
+  read: msg('access.levels.label.read'),
+  write: msg('access.levels.label.write'),
+  admin: msg('access.levels.label.admin'),
 };
 
 export type LevelRow = {
@@ -82,7 +82,17 @@ export class AccessLevelsError extends Error {
   }
 }
 
-async function failure(response: Response, fallback: string): Promise<AccessLevelsError> {
+/** A refusal with no words of its own: a message of the catalog (a `UserError`), with its status. */
+class AccessLevelsRefusal extends UserError {
+  readonly status: number;
+
+  constructor(text: Message, status: number) {
+    super(text);
+    this.status = status;
+  }
+}
+
+async function failure(response: Response, fallback: Message): Promise<AccessLevelsError | AccessLevelsRefusal> {
   let detail = '';
   try {
     const raw = (await response.json())?.detail;
@@ -91,7 +101,7 @@ async function failure(response: Response, fallback: string): Promise<AccessLeve
   } catch {
     // no JSON body
   }
-  return new AccessLevelsError(detail || fallback, response.status);
+  return detail ? new AccessLevelsError(detail, response.status) : new AccessLevelsRefusal(fallback, response.status);
 }
 
 /** A level's name in the page's language (`access.levels.label`). */
@@ -118,7 +128,7 @@ export function createAccessLevelsApi(fetcher: Fetcher = authFetch) {
   return {
     read: async (workspaceId: string, kind: LevelKind, policyId?: string | null): Promise<LevelsState> => {
       const response = await fetcher(path(workspaceId, kind, policyId));
-      if (!response.ok) throw await failure(response, `Could not read the access levels (HTTP ${response.status}).`);
+      if (!response.ok) throw await failure(response, msg('access.levels.apiErrors.read', { status: response.status }));
       return (await response.json()) as LevelsState;
     },
     /** One write of the policy edited: every change or none (403, 422 name why). */
@@ -133,7 +143,7 @@ export function createAccessLevelsApi(fetcher: Fetcher = authFetch) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ changes }),
       });
-      if (!response.ok) throw await failure(response, `Could not save the access levels (HTTP ${response.status}).`);
+      if (!response.ok) throw await failure(response, msg('access.levels.apiErrors.save', { status: response.status }));
       return (await response.json()) as LevelsState;
     },
   };

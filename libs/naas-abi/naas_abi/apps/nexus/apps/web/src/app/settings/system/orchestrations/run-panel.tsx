@@ -222,7 +222,7 @@ export function RunPanel({
     { id: 'logs', label: t('tabs.logs'), count: detail?.logs.length || undefined },
     { id: 'payload', label: workflow ? t('tabs.input') : t('tabs.payload') },
     { id: 'result', label: run.status === 'SUCCEEDED' ? t('tabs.result') : t('tabs.output') },
-    ...(showTrace ? [{ id: 'trace' as const, label: t('tabs.trace') }] : []),
+    ...(showTrace ? [{ id: 'trace' as const, label: tc('trace') }] : []),
   ];
   const restricted = Boolean(detail?.restricted);
 
@@ -253,7 +253,7 @@ export function RunPanel({
         <div className="data-inspector-facts">
           <RunStatus status={run.status} />
           <span className="data-fact">
-            <span className="data-fact-label">{t('module')}</span>
+            <span className="data-fact-label">{tc('module')}</span>
             <span className="data-fact-value" title={run.module_id}>
               {moduleLabel(run.module_id)}
             </span>

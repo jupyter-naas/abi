@@ -361,7 +361,7 @@ export default function OrgUserProfilePage() {
               data-action="save-profile"
             >
               <Save size={16} />
-              {saved ? t('saved') : saving ? t('saving') : t('save')}
+              {saved ? tc('savedBang') : saving ? t('saving') : tc('saveChanges')}
             </button>
             <button
               type="button"
@@ -394,10 +394,10 @@ export default function OrgUserProfilePage() {
                     )
                     .join(', '),
                 })
-              : t('draft.unsaved')}
+              : tc('unsavedChanges')}
           </p>
           <button type="button" onClick={pageDraft.discard} className="org-settings-general-draft-discard">
-            {t('draft.discard')}
+            {tc('discardChanges')}
           </button>
         </div>
       ) : null}

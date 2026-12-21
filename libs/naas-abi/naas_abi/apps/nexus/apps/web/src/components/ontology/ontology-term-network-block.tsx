@@ -37,6 +37,7 @@ export function OntologyTermNetworkBlock({
   basePath?: string;
 }) {
   const t = useTranslations('shell.sidebar.ontology.entry.termNetwork');
+  const tc = useTranslations('common');
   const text = useText();
   const router = useRouter();
   const params = useSearchParams();
@@ -75,9 +76,9 @@ export function OntologyTermNetworkBlock({
       <div className="ontology-context-network-head">
         <div className="min-w-0">
           <div className="flex min-w-0 items-center gap-2">
-            <h2>{t('title')}</h2>
+            <h2>{tc('network')}</h2>
             <span className="inline-flex shrink-0 items-center bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
-              {t('classes', { count: classCount })}
+              {tc('classCount', { count: classCount })}
             </span>
             <span className="inline-flex shrink-0 items-center bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
               {t('restrictions', { count: restrictionCount })}
@@ -86,7 +87,7 @@ export function OntologyTermNetworkBlock({
           <p className="mt-0.5 text-sm text-muted-foreground">{shows}</p>
         </div>
         {graph.edges.length > 0 && (
-          <button type="button" className="ontology-quick-filter" aria-pressed={zones} onClick={() => setZones((on) => !on)}>{t('zone')}</button>
+          <button type="button" className="ontology-quick-filter" aria-pressed={zones} onClick={() => setZones((on) => !on)}>{tc('zone')}</button>
         )}
       </div>
       {graph.edges.length ? (

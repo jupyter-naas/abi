@@ -268,7 +268,7 @@ export function GraphClustersMode({
       </section>
       <section className="graph-workspace-section">
         <FacetHead
-          title={t('classes')}
+          title={tc('classes')}
           all={facets.classes.every((item) => classShown({ hiddenBuckets, hiddenClasses }, item))}
           none={!!facets.classes.length && facets.classes.every((item) => !classShown({ hiddenBuckets, hiddenClasses }, item))}
           onAll={() => { setHiddenClasses([]); setHiddenBuckets([]); }}
@@ -307,7 +307,7 @@ export function GraphClustersMode({
       </section>
       {showInstances ? (
         <section className="graph-workspace-section">
-          <h4>{t('instances')}</h4>
+          <h4>{tc('instances')}</h4>
           <p className="graph-workspace-hint">{t('instancesHint', { count: EXPLORE_BUDGET.seed })}</p>
         </section>
       ) : (
@@ -322,7 +322,7 @@ export function GraphClustersMode({
       </section>
       )}
       <section className="graph-workspace-section graph-workspace-layout-section">
-        <h4>{t('layout')}</h4>
+        <h4>{tc('layout')}</h4>
         {choices}
       </section>
     </aside>
@@ -334,7 +334,7 @@ export function GraphClustersMode({
         {bar(slots)}
         <div className="graph-workspace-body" data-mode="clusters">
           {filters}
-          <section className="graph-workspace-centre" aria-label={t('instances')}>
+          <section className="graph-workspace-centre" aria-label={tc('instances')}>
             {instancePage.page?.relations_truncated ? (
               <p className="graph-workspace-notice" role="status">{t('relationsTruncated')}</p>
             ) : null}
@@ -428,7 +428,7 @@ export function GraphClustersMode({
             nodes={model.clusters.map((item) => ({
               id: item.id,
               label: item.label,
-              detail: t('clusterInstances', { count: item.count }),
+              detail: tc('instanceCount', { count: item.count }),
               color: item.color,
               border: item.border,
               size: Math.round(56 + Math.sqrt(item.count / heaviest) * 120),
@@ -466,7 +466,7 @@ export function GraphClustersMode({
           </div>
           <dl className="graph-cluster-figures">
             <div>
-              <dt>{t('instances')}</dt>
+              <dt>{tc('instances')}</dt>
               <dd>{format.number(cluster.count)}</dd>
             </div>
             <div>
@@ -509,7 +509,7 @@ export function GraphClustersMode({
           ) : null}
           <section className="graph-workspace-section">
             <h4>
-              {t('composition')} <small>{t('classCount', { count: cluster.classes.length })}</small>
+              {t('composition')} <small>{tc('classCount', { count: cluster.classes.length })}</small>
             </h4>
             {cluster.classes.slice(0, 25).map((item) => (
               <div key={item.uri} className="graph-neighbour-group">

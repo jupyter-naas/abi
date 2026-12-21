@@ -232,7 +232,7 @@ export default function ModelDetailPage() {
                 />
               </Field>
 
-              <Field label={t('imageUrl')}>
+              <Field label={tc('imageUrl')}>
                 <Input
                   type="text"
                   value={form.image}
@@ -266,13 +266,13 @@ export default function ModelDetailPage() {
 
           <div className="flex items-center gap-3 border-t border-border pt-5">
             <Button onClick={() => void handleSave()} disabled={!isDirty || saving || contextWindowInvalid}>
-              {saving ? tc('saving') : t('saveChanges')}
+              {saving ? tc('saving') : tc('saveChanges')}
             </Button>
             <Button variant="secondary" onClick={handleReset} disabled={!isDirty || saving}>
               {tc('reset')}
             </Button>
             {error && <span className="text-sm text-destructive">{text(error)}</span>}
-            {!error && savedAt && !isDirty && <span className="text-sm text-primary">{t('saved')}</span>}
+            {!error && savedAt && !isDirty && <span className="text-sm text-primary">{tc('savedDot')}</span>}
           </div>
         </div>
       ) : null}

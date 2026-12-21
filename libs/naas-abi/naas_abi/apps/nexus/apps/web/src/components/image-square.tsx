@@ -295,7 +295,7 @@ function ImageSquarePicker({
               <form className="image-square-picker-url" onSubmit={event => { event.preventDefault(); void applyUrl(); }}>
                 <label>
                   <Link2 size={15} />
-                  <input value={urlDraft} placeholder="https://…" aria-label={t('url')} onChange={event => setUrlDraft(event.target.value)} />
+                  <input value={urlDraft} placeholder="https://…" aria-label={tc('imageUrl')} onChange={event => setUrlDraft(event.target.value)} />
                 </label>
                 <button type="submit" className="image-square-picker-more" disabled={saving || disabled}>{t('saveUrl')}</button>
               </form>

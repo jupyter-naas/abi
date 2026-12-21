@@ -75,15 +75,15 @@ export function RequestInspector({
             </span>
           </span>
           <span className="data-fact">
-            <span className="data-fact-label">{t('duration')}</span>
+            <span className="data-fact-label">{tc('duration')}</span>
             <span className="data-fact-value">{formatDuration(format, row.duration_ms)}</span>
           </span>
           <span className="data-fact">
-            <span className="data-fact-label">{t('when')}</span>
+            <span className="data-fact-label">{tc('when')}</span>
             <span className="data-fact-value">{absoluteTime(row.at, timeZone) || '—'}</span>
           </span>
           <span className="data-fact">
-            <span className="data-fact-label">{t('actor')}</span>
+            <span className="data-fact-label">{tc('actor')}</span>
             <button type="button" className="data-fact-value activity-list-name" title={row.actor} onClick={() => onOpenActor(row.actor)}>
               {actorLabel(row)}
             </button>

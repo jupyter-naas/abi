@@ -60,7 +60,7 @@ export function negotiateLocale(header: string | null | undefined): Locale | nul
 
 /** The language a locale formats like: the pseudo-language formats as English. */
 export function baseLocale(locale: string): Locale {
-  if (isLocale(locale)) return locale;
   const language = locale.split('-')[0];
+  if (isLocale(locale)) return locale;
   return isLocale(language) ? language : DEFAULT_LOCALE;
 }

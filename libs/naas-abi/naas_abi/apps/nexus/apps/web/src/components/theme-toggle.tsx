@@ -54,6 +54,7 @@ export function ThemeToggle() {
 
 export function ThemeToggleDropdown() {
   const t = useTranslations('ui.themeToggle');
+  const tc = useTranslations('common');
   const { theme, setTheme } = useTheme();
   const [mounted, setMounted] = React.useState(false);
   const [open, setOpen] = React.useState(false);
@@ -92,7 +93,7 @@ export function ThemeToggleDropdown() {
     <div ref={ref} className="relative">
       <button
         onClick={() => setOpen(!open)}
-        aria-label={t('label')}
+        aria-label={tc('theme')}
         className={cn(
           'flex h-9 w-9 items-center justify-center rounded-lg text-muted-foreground transition-colors',
           'hover:bg-accent hover:text-accent-foreground',

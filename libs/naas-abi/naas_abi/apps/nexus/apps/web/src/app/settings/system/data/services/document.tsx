@@ -250,7 +250,7 @@ function DocumentPreview({ detail }: { detail: ResourceDetail }) {
       </div>
       <dl className="data-document-meta">
         <div>
-          <dt>{t('version')}</dt>
+          <dt>{tc('version')}</dt>
           <dd>v{detail.entry.attributes.version ?? '—'}</dd>
         </div>
         <div>
@@ -264,7 +264,7 @@ function DocumentPreview({ detail }: { detail: ResourceDetail }) {
           </dd>
         </div>
         <div>
-          <dt>{t('updated')}</dt>
+          <dt>{tc('updated')}</dt>
           <dd>
             <RelativeTime iso={detail.entry.modified} />
           </dd>

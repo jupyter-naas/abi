@@ -152,7 +152,7 @@ function Search() {
               className={cn('min-w-0 flex-1 bg-transparent caret-[color:var(--workspace-accent,#22c55e)] outline-none focus-visible:ring-0 placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:appearance-none', landing ? 'text-base' : 'text-sm')}
             />
             {input && (
-              <button type="button" aria-label={t('clear')} onClick={() => { typing.current = false; setInput(''); go({ q: '' }, 'replace'); }}
+              <button type="button" aria-label={tc('clearSearch')} onClick={() => { typing.current = false; setInput(''); go({ q: '' }, 'replace'); }}
                 className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground">
                 <X size={16} />
               </button>

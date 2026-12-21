@@ -112,7 +112,7 @@ export function BuilderPanel({
   return (
     <div className="flex flex-col gap-2 border-b bg-muted/30 px-4 py-3" data-testid="explore-builder">
       <div className="flex flex-wrap items-end gap-3">
-        <Field label={t('graphs')}>
+        <Field label={tc('graphs')}>
           <GraphMultiSelect
             graphs={graphs}
             loading={graphsLoading}
@@ -174,7 +174,7 @@ export function BuilderPanel({
       <Breadcrumb spine={state.spine} onDrillTo={(index) => dispatch({ type: 'drillTo', index })} />
 
       <div className="flex flex-col gap-1">
-        <span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">{t('columns')}</span>
+        <span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">{tc('columns')}</span>
         <div className="flex flex-wrap items-center gap-1" data-testid="explore-columns">
           {state.columns.map((col, i) => (
             <span
@@ -345,7 +345,7 @@ function GraphMultiSelect({
       ? t('selectGraphs')
       : selected.length === 1
         ? allGraphs.find((g) => g.uri === selected[0])?.label ?? compactUri(selected[0])
-        : t('graphCount', { count: selected.length })
+        : tc('graphCount', { count: selected.length })
 
   return (
     <div ref={ref} className="relative">

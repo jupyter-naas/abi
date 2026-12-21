@@ -299,7 +299,7 @@ export function TaskDrawer({
           className="tasks-drawer-title w-full"
           value={title}
           maxLength={300}
-          aria-label={tProperties('title')}
+          aria-label={tc('title')}
           onChange={(e) => setTitle(e.target.value)}
           onBlur={commitTitle}
           onKeyDown={(e) => e.key === 'Enter' && (e.currentTarget as HTMLInputElement).blur()}
@@ -311,11 +311,11 @@ export function TaskDrawer({
           <span>
             {task.archived ? (
               <Button variant="secondary" size="sm" onClick={() => void onArchive(false).catch(() => undefined)}>
-                <ArchiveRestore size={13} /> {t('restore')}
+                <ArchiveRestore size={13} /> {tc('restore')}
               </Button>
             ) : (
               <Button variant="secondary" size="sm" onClick={() => void onArchive(true).catch(() => undefined)}>
-                <Archive size={13} /> {t('archive')}
+                <Archive size={13} /> {tc('archive')}
               </Button>
             )}
           </span>
@@ -411,7 +411,7 @@ export function TaskDrawer({
           ))}
         </select>
 
-        <span className="tasks-drawer-label">{tProperties('workspace')}</span>
+        <span className="tasks-drawer-label">{tc('workspace')}</span>
         <span className="tasks-drawer-readonly" title={task.workspace_id}>{workspaceName(task.workspace_id)}</span>
 
         <label className="tasks-drawer-label" htmlFor="tasks-task-priority">{tProperties('priority')}</label>
@@ -456,11 +456,11 @@ export function TaskDrawer({
       </div>
 
       <div>
-        <p className="tasks-drawer-section-title">{tProperties('content')}</p>
+        <p className="tasks-drawer-section-title">{tc('content')}</p>
         <MarkdownEditor
           value={content}
           maxLength={20000}
-          ariaLabel={tProperties('content')}
+          ariaLabel={tc('content')}
           placeholder={t('contentPlaceholder')}
           onChange={setContent}
           onBlur={() => content !== task.content && save({ content })}
@@ -484,7 +484,7 @@ export function TaskDrawer({
               className={cn('tasks-drawer-tab', tab === key && 'tasks-drawer-tab-active')}
               onClick={() => setTab(key)}
             >
-              {key === 'comments' ? t('commentsTab', { count: comments.length }) : t('activityTab')}
+              {key === 'comments' ? t('commentsTab', { count: comments.length }) : tc('activity')}
             </button>
           ))}
         </div>

@@ -132,6 +132,7 @@ function FilterDropdown({
   anchorRef: React.MutableRefObject<HTMLButtonElement | null>;
 }) {
   const t = useTranslations('analytics.conversations');
+  const tc = useTranslations('common');
   const dropRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const [search, setSearch] = useState('');
@@ -202,7 +203,7 @@ function FilterDropdown({
           ref={inputRef}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder={t('searchValues')}
+          placeholder={tc('searchValues')}
           className="flex-1 bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
           onKeyDown={(e) => e.key === 'Escape' && onClose()}
         />
@@ -230,7 +231,7 @@ function FilterDropdown({
       {/* Value list */}
       <div className="overflow-y-auto">
         {displayed.length === 0 ? (
-          <p className="px-2 py-3 text-center text-xs text-muted-foreground">{t('noValues')}</p>
+          <p className="px-2 py-3 text-center text-xs text-muted-foreground">{tc('noValues')}</p>
         ) : (
           displayed.map((val) => (
             <label
@@ -280,6 +281,7 @@ export function ConversationsTable({
   onExternalFilterClear,
 }: Props) {
   const t = useTranslations('analytics.conversations');
+  const tCommon = useTranslations('common');
   const format = useFormatter();
   const cells = useMemo<CellText>(
     () => ({
@@ -403,7 +405,7 @@ export function ConversationsTable({
           <ListFilter className="h-3 w-3 shrink-0" />
           <span>{t('rowsShown', { shown: sorted.length, total: rows.length })}</span>
           <button onClick={clearAllFilters} className="ml-auto underline hover:text-foreground">
-            {t('clearFilters')}
+            {tCommon('clearAllFilters')}
           </button>
         </div>
       )}
@@ -456,7 +458,7 @@ export function ConversationsTable({
                         )}
                         title={isActiveFilter
                           ? t('filterActive', { count: (filters[key] ?? []).length })
-                          : t('filter')}
+                          : tCommon('filter')}
                       >
                         <ListFilter className={cn('h-3 w-3', isActiveFilter && 'fill-primary/20')} />
                       </button>
@@ -576,7 +578,7 @@ export function ConversationsTable({
       <div className="flex items-center justify-between gap-4 pt-1 text-xs text-muted-foreground">
         <span>
           {sorted.length === 0
-            ? t('noResults')
+            ? tCommon('noResults')
             : t('range', {
                 from: pageStart + 1,
                 to: Math.min(pageStart + pageSize, sorted.length),

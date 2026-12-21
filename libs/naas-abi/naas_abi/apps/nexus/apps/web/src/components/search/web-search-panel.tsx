@@ -162,6 +162,7 @@ function ResultCard({ result, source, rank }: { result: SearchResult; source?: S
 
 export function WebSearchPanel({ query }: { query: string }) {
   const t = useTranslations('search.web');
+  const tc = useTranslations('common');
   const format = useFormatter();
   const text = useText();
   const [showFilters, setShowFilters] = useState(false);
@@ -183,7 +184,7 @@ export function WebSearchPanel({ query }: { query: string }) {
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-2">
         <p className="text-sm text-muted-foreground">
-          {loading ? t('searching') : sortedResults.length > 0 && lastQuery
+          {loading ? tc('searching') : sortedResults.length > 0 && lastQuery
             ? t.rich('found', {
                 count: sortedResults.length,
                 query: lastQuery,

@@ -195,7 +195,7 @@ export default function GeneralSettingsPage() {
   const currentBackgroundUrl = themeBackgroundUrl || driveBackgroundUrl;
 
   if (!workspace || !currentWorkspaceId) {
-    return <EmptyState framed title={t('noWorkspace')} />;
+    return <EmptyState framed title={tc('noWorkspaceSelected')} />;
   }
 
   const logoSrc = assetUrl(theme.logoUrl);
@@ -385,10 +385,10 @@ export default function GeneralSettingsPage() {
                     .map((f) => ({ name: tc('name'), description: tc('description'), group: t('fields.group') })[f] ?? f)
                     .join(', '),
                 })
-              : t('draft.unsaved')}
+              : tc('unsavedChanges')}
           </p>
           <button type="button" onClick={discardDetails} className="org-settings-general-draft-discard">
-            {t('draft.discard')}
+            {tc('discardChanges')}
           </button>
         </div>
       ) : null}

@@ -97,7 +97,148 @@
     "size": "Size",
     "today": "Today",
     "yesterday": "Yesterday",
-    "items": "{count, plural, one {# item} other {# items}}"
+    "items": "{count, plural, one {# item} other {# items}}",
+    "clearSearch": "Clear search",
+    "theme": "Theme",
+    "light": "Light",
+    "dark": "Dark",
+    "system": "System",
+    "searchValues": "Search values…",
+    "noValues": "No values",
+    "documents": "Documents",
+    "sheets": "Sheets",
+    "slides": "Slides",
+    "code": "Code",
+    "instanceCount": "{count, plural, one {# instance} other {# instances}}",
+    "graphCount": "{count, plural, one {# graph} other {# graphs}}",
+    "classCount": "{count, plural, one {# class} other {# classes}}",
+    "clearAllFilters": "Clear all filters",
+    "searching": "Searching…",
+    "deleteNamed": "Delete {name}",
+    "folder": "Folder",
+    "class": "Class",
+    "ontology": "Ontology",
+    "files": "Files",
+    "classes": "Classes",
+    "objectProperties": "Object Properties",
+    "dataProperties": "Data Properties",
+    "individuals": "Individuals",
+    "notSpecified": "Not specified",
+    "domain": "Domain",
+    "property": "Property",
+    "restrictions": "Restrictions",
+    "network": "Network",
+    "zone": "Zone",
+    "closeInspector": "Close inspector",
+    "processes": "Processes",
+    "who": "Who",
+    "process": "Process",
+    "when": "When",
+    "types": "Types",
+    "events": "Events",
+    "agents": "Agents",
+    "tools": "Tools",
+    "ontologies": "Ontologies",
+    "workflows": "Workflows",
+    "pipelines": "Pipelines",
+    "apps": "Apps",
+    "module": "Module",
+    "tier": "Tier",
+    "version": "Version",
+    "license": "License",
+    "openInNewTab": "Open in new tab",
+    "deleteNamedConfirm": "Delete \"{name}\"?",
+    "maps": "Maps",
+    "datasets": "Datasets",
+    "vectors": "Vectors",
+    "activity": "Activity",
+    "url": "URL",
+    "noWorkspaceSelected": "No workspace selected",
+    "backToWorkspace": "Back to workspace",
+    "thisWorkspace": "This workspace",
+    "access": "Access",
+    "features": "Features",
+    "groups": "Groups",
+    "graphs": "Graphs",
+    "models": "Models",
+    "skills": "Skills",
+    "never": "Never",
+    "key": "Key",
+    "readOnly": "Read only",
+    "revoke": "Revoke",
+    "savedBang": "Saved!",
+    "unsavedChanges": "Unsaved changes.",
+    "discardChanges": "Discard changes",
+    "viewCount": "{count, plural, one {# view} other {# views}}",
+    "overview": "Overview",
+    "conversation": "Conversation",
+    "pin": "Pin",
+    "archive": "Archive",
+    "file": "File",
+    "title": "Title",
+    "label": "Label",
+    "imageUrl": "Image URL",
+    "knowledgeGraph": "Knowledge graph",
+    "source": "Source",
+    "refreshing": "Refreshing…",
+    "layout": "Layout",
+    "list": "List",
+    "spacing": "Spacing",
+    "compact": "Compact",
+    "selectNamed": "Select {name}",
+    "rowsPerPage": "Rows per page",
+    "restore": "Restore",
+    "undo": "Undo",
+    "gallery": "Gallery",
+    "table": "Table",
+    "content": "Content",
+    "section": "Section",
+    "board": "Board",
+    "off": "Off",
+    "savedDot": "Saved.",
+    "installed": "Installed",
+    "instances": "Instances",
+    "instance": "Instance",
+    "inspect": "Inspect",
+    "columns": "Columns",
+    "graph": "Graph",
+    "previousPage": "Previous page",
+    "nextPage": "Next page",
+    "inspector": "Inspector",
+    "scope": "Scope",
+    "saveChanges": "Save changes",
+    "readAndWrite": "Read and write",
+    "counting": "Counting…",
+    "group": "Group",
+    "clearSearchAndFilters": "Clear search and filters",
+    "member": "Member",
+    "noRole": "No role",
+    "policy": "Policy",
+    "policies": "Policies",
+    "platform": "Platform",
+    "duration": "Duration",
+    "actor": "Actor",
+    "time": "Time",
+    "trace": "Trace",
+    "resource": "Resource",
+    "identityProvider": "Identity provider",
+    "denied": "Denied",
+    "lastSeen": "Last seen",
+    "namespace": "Namespace",
+    "runStatus": {
+      "ACCEPTED": "Accepted",
+      "QUEUED": "Queued",
+      "RUNNING": "Running",
+      "RETRYING": "Retrying",
+      "CANCELLING": "Cancelling",
+      "SUCCEEDED": "Succeeded",
+      "SKIPPED": "Skipped",
+      "FAILED": "Failed",
+      "CANCELLED": "Cancelled",
+      "TIMED_OUT": "Timed out"
+    },
+    "zoomIn": "Zoom in",
+    "zoomOut": "Zoom out"
   },
   "ui": {
     "dialogs": {
@@ -105,12 +246,10 @@
       "typeToConfirm": "Type <code>{text}</code> to confirm"
     },
     "toast": {
-      "region": "Notifications",
-      "dismiss": "Dismiss"
+      "region": "Notifications"
     },
     "searchBox": {
-      "placeholder": "Search…",
-      "clearSearch": "Clear search"
+      "placeholder": "Search…"
     },
     "themeToggle": {
       "label": "Theme",
@@ -126,9 +265,7 @@
       "retry": "Try again"
     },
     "columnFilter": {
-      "searchValues": "Search values…",
       "loadFailed": "Could not load values",
-      "noValues": "No values",
       "empty": "empty",
       "match": "Match",
       "matchAll": "all (AND)",
@@ -165,7 +302,6 @@
     },
     "databaseView": {
       "viewOptions": "View options",
-      "layout": "Layout",
       "duplicate": "Duplicate",
       "deleteView": "Delete view",
       "addView": "Add a view",
@@ -224,7 +360,8 @@
       "notifications": "Notifications",
       "privateTitle": "Private to {name}",
       "privateNote": "nothing of it is shown in a view.",
-      "privateNoteWhat": "{what}: nothing of it is shown in a view."
+      "privateNoteWhat": "{what}: nothing of it is shown in a view.",
+      "stopFailed": "Could not stop the view."
     },
     "sidebar": {
       "office": {
@@ -261,7 +398,6 @@
         }
       },
       "code": {
-        "title": "Code",
         "description": "Repositories, workspaces and reviews",
         "allRepositories": "All repositories",
         "newRepository": "New repository",
@@ -286,8 +422,6 @@
           "countingInstances": "Counting instances…",
           "instances": "{count, plural, one {# instance} other {# instances}}",
           "instancesOf": "{selected, number} of {count, plural, one {# instance} other {# instances}}",
-          "graphCount": "{count, plural, one {# graph} other {# graphs}}",
-          "classCount": "{count, plural, one {# class} other {# classes}}",
           "allGraphs": "All Graphs",
           "allClasses": "All Classes",
           "allGraphsHome": "All graphs",
@@ -298,11 +432,8 @@
           "noMatchingClasses": "No matching classes.",
           "searchLabel": "Search instances and classes",
           "searchPlaceholder": "Search instances and classes…",
-          "clearSearch": "Clear search",
-          "clearFilters": "Clear all filters",
           "searchResults": "Search results",
           "typeTwoCharacters": "Type at least two characters.",
-          "searching": "Searching…",
           "noMatchingInstancesOrClasses": "No matching instances or classes in the selected graphs.",
           "listLayout": "Class list layout",
           "layouts": {
@@ -332,8 +463,7 @@
           "newView": "New Composer view",
           "loading": "Loading views…",
           "noMatching": "No matching views.",
-          "empty": "No saved views yet.",
-          "deleteLabel": "Delete {name}"
+          "empty": "No saved views yet."
         }
       },
       "search": {
@@ -381,10 +511,8 @@
         }
       },
       "ontology": {
-        "title": "Ontology",
         "description": "Define classes, relationships, and schemas",
         "dashboard": "Dashboard",
-        "files": "Files",
         "filesTree": "Ontology files",
         "noFiles": "No ontology files found",
         "loadingOntologies": "Loading ontologies...",
@@ -432,7 +560,6 @@
           "searchSystemPlaceholder": "Search system elements…",
           "searchTerms": "Search types and definitions",
           "searchTermsPlaceholder": "Search types and definitions…",
-          "clearFilters": "Clear all filters",
           "viewLabel": "Sidebar view",
           "layouts": {
             "alphabetical": "A–Z",
@@ -449,7 +576,6 @@
           "bfoUnknown": "Unknown"
         },
         "entry": {
-          "notSpecified": "Not specified",
           "loadingDictionary": "Loading the workspace dictionary…",
           "selectTerm": "Select a term",
           "termUnavailable": "This term is not available in the current selection.",
@@ -474,14 +600,12 @@
           "range": "Range",
           "inverse": "Inverse",
           "propertyCount": "{count} with a declared domain on this class or its parents.",
-          "property": "Property",
           "declaredOn": "Declared on",
           "constraint": "Constraint",
           "filler": "Filler",
           "statedIn": "Stated in",
           "noProperties": "{kind, select, relationship {No object properties with a named domain on this class or its parents.} other {No data properties with a named domain on this class or its parents.}}",
           "propertiesIncomplete": "Some workspace files could not be read. {kind, select, relationship {Object Properties} other {Data Properties}} may be incomplete.",
-          "restrictions": "Restrictions",
           "restrictionsDescription": "owl:Restriction statements on this class or its parents.",
           "thisClass": "This class",
           "noRestrictions": "No restrictions on this class or its parents.",
@@ -496,10 +620,8 @@
             "showsProperty": "This object property and the classes its restrictions join, placed in the BFO 7 buckets.",
             "showsClass": "This class and the classes its restrictions point to, placed in the BFO 7 buckets.",
             "label": "Network for {name}",
-            "title": "Network",
             "classes": "{count, plural, one {# class} other {# classes}}",
             "restrictions": "{count, plural, one {# restriction} other {# restrictions}}",
-            "zone": "Zone",
             "explore": "Explore network",
             "empty": "No restrictions to display.",
             "flowLabel": "Ontology network",
@@ -507,7 +629,6 @@
               "ledgerEntry": "Ledger entry",
               "label": "{name} inspector",
               "bucketKind": "{bucket} · {kind}",
-              "close": "Close inspector",
               "definition": "Definition",
               "inProcess": "In process",
               "ontologyTerm": "Ontology term",
@@ -635,7 +756,6 @@
         "badgedLabel": "{label}, {badge}"
       },
       "panel": {
-        "loading": "Loading…",
         "resizeColumn": "Drag to resize column"
       },
       "orchestrations": {
@@ -736,13 +856,9 @@
           "module": "Module",
           "maintainer": "Maintainer",
           "author": "Author",
-          "tier": "Tier",
-          "version": "Version",
-          "license": "License",
           "keywords": "Keywords",
           "modulePath": "Module path"
         },
-        "openInNewTab": "Open in new tab",
         "appDetails": "App details",
         "facets": {
           "category": {
@@ -790,12 +906,10 @@
         "invalidName": "Invalid name",
         "systemNameReadOnly": "Names starting with \".\" are system files, which are read-only.",
         "nameRules": "Name cannot be empty and cannot contain path separators (/ or \\).",
-        "deleteTitle": "Delete \"{name}\"?",
         "deleteFolderWarning": "This folder and all its contents will be permanently deleted.",
         "deleteFileWarning": "This file will be permanently deleted.",
         "searchLabel": "Search files explorer",
         "searchPlaceholder": "Search files…",
-        "clearSearch": "Clear search",
         "explorer": "Files explorer",
         "starred": "Starred",
         "noStarred": "No starred items yet",
@@ -809,7 +923,6 @@
       },
       "dock": {
         "label": "Dock",
-        "more": "More",
         "moreNeedsLooking": "More, something needs looking at",
         "moreDescription": "Sections that do not fit on the dock",
         "moreSections": "More sections",
@@ -819,7 +932,6 @@
         "loadFailed": "Activity could not be loaded ({status})"
       },
       "maps": {
-        "title": "Maps",
         "description": "Data layers on the map",
         "activeLayers": "Active layers",
         "onCount": "{on}/{total} on",
@@ -938,7 +1050,6 @@
         "loading": "Loading collections…",
         "empty": "No collections yet",
         "noMatch": "No collection matches",
-        "vectors": "Vectors",
         "allCollections": "All collections",
         "modelsNoun": "models",
         "dimensionsNoun": "dimensions",
@@ -1065,8 +1176,7 @@
       "backToMaps": "Back to maps",
       "backToOffice": "{kind, select, documents {Back to documents} slides {Back to slides} sheets {Back to sheets} other {Back}}",
       "backToOrchestrations": "Back to orchestrations",
-      "abiPane": "Abi",
-      "activityPane": "Activity"
+      "abiPane": "Abi"
     },
     "apiStatus": {
       "labelConnected": "API: connected",
@@ -1081,7 +1191,6 @@
       "stateConnected": "connected",
       "stateUnreachable": "unreachable",
       "stateChecking": "checking",
-      "url": "URL",
       "inFlight": "In flight",
       "shown": "({count, number} shown)",
       "requests": "Requests this session",
@@ -1153,8 +1262,7 @@
       "appearance": "Appearance",
       "apiKeys": "API Keys",
       "usage": "Usage",
-      "backToSettings": "Back to settings",
-      "backToWorkspace": "Back to workspace"
+      "backToSettings": "Back to settings"
     },
     "accountMenu": {
       "trigger": "Account menu",
@@ -1163,11 +1271,9 @@
       "logOut": "Log out"
     },
     "activityPane": {
-      "title": "Activity",
       "close": "Close activity",
       "scope": "Activity scope",
       "thisPage": "This page",
-      "thisWorkspace": "This workspace",
       "loadFailed": "Activity could not be loaded",
       "emptyTitle": "No changes yet",
       "emptyPage": "Changes made to what this page shows appear here.",
@@ -1212,7 +1318,6 @@
       "showDock": "Show dock",
       "closePanel": "Close panel",
       "openPanel": "Open panel",
-      "activity": "Activity",
       "toggleActivity": "Toggle activity panel",
       "toggleChatShortcut": "Toggle Abi chat pane (⌘K)",
       "toggleChat": "Toggle Abi chat pane"
@@ -1332,11 +1437,8 @@
       "atLimit": "You can have {max} active keys: revoke one first",
       "loading": "Loading your API keys…",
       "empty": "No API keys created yet",
-      "never": "Never",
       "revokedOn": "Revoked {date}",
       "columns": {
-        "key": "Key",
-        "access": "Access",
         "lastUsed": "Last Used",
         "expires": "Expires"
       },
@@ -1356,7 +1458,6 @@
         "namePlaceholder": "Key name (e.g., Production, CI/CD)",
         "expiresAfter": "Expires after",
         "expiresIn": "Expires in {days, select, 365 {1 year} other {{days} days}}",
-        "access": "Access",
         "accessFull": "Full access (as you)",
         "accessRead": "Read only (reads and lists)",
         "accessCustom": "Custom (your own statements)",
@@ -1373,7 +1474,6 @@
       },
       "revoke": {
         "confirm": "Revoke this key?",
-        "action": "Revoke",
         "revoking": "Revoking…",
         "keep": "Keep",
         "label": "Revoke key {name}"
@@ -1400,13 +1500,10 @@
     "profile": {
       "subtitle": "Manage your personal information",
       "save": "Save Changes",
-      "saved": "Saved!",
       "unknownError": "Unknown error",
       "saveFailed": "Failed to save profile",
       "draft": {
-        "unsaved": "Unsaved changes.",
-        "conflicts": "Changed elsewhere since you began editing: {fields}. Saving keeps your version.",
-        "discard": "Discard changes"
+        "conflicts": "Changed elsewhere since you began editing: {fields}. Saving keeps your version."
       },
       "fields": {
         "name": "Full Name",
@@ -1474,10 +1571,8 @@
       },
       "loadFailed": "Could not load usage.",
       "loading": "Loading usage…",
-      "events": "Events",
       "pageViews": "Page Views",
       "topPage": "Top Page",
-      "views": "{count, plural, one {# view} other {# views}}",
       "overview": "Overview",
       "overviewSubtitle": "{count, plural, one {# event} other {# events}} in highlighted days · Last year of activity{hasNote, select, true { · {note}} other {}}",
       "historyNote": "Activity recorded since {date}",
@@ -1489,8 +1584,7 @@
       "calendar": {
         "label": "Daily activity over the last year",
         "intensity": "Activity intensity",
-        "less": "Less",
-        "more": "More"
+        "less": "Less"
       }
     }
   },
@@ -1513,7 +1607,6 @@
         "footer": "Run one with `/'<slug>' [extra instructions]`, or `/create-skill '<description>'` to have the Skills agent add one."
       },
       "unknownCommand": "Unknown command `/{command}`. Type `/skills` to see available skills or `/create-skill '<description>'` to have the Skills agent add one.",
-      "openInNewTab": "Open in new tab",
       "pdf": {
         "defaultName": "Document.pdf",
         "loadFailed": "Failed to load PDF",
@@ -1729,19 +1822,16 @@
       "description": "Interact with ABI-powered agents",
       "newChat": "New Chat",
       "newChatHint": "New chat (Ctrl+I)",
-      "agents": "Agents",
       "noAgents": "No agents available yet",
       "default": "Default",
       "defaultAgent": "Default agent",
       "setDefault": "Set as default",
       "editAgent": "Edit agent",
       "showMore": "Show {count} more",
-      "skills": "Skills",
       "noSkills": "Type /create-skill in the chat and the Skills agent adds one",
       "editSkill": "Edit skill",
       "deleteSkill": "Delete skill \"/{slug}\"?",
       "deleteSkillFailed": "Failed to delete skill",
-      "deleteConversation": "Delete \"{name}\"?",
       "pinned": "Pinned",
       "recent": "Recent",
       "history": "Chat history",
@@ -1749,13 +1839,10 @@
     },
     "list": {
       "untitled": "New Conversation",
-      "pin": "Pin",
-      "unpin": "Unpin",
-      "archive": "Archive"
+      "unpin": "Unpin"
     },
     "menu": {
       "label": "Chat menus",
-      "file": "File",
       "newChat": "New Chat"
     },
     "agentSelector": {
@@ -1763,7 +1850,6 @@
       "auto": "Auto",
       "autoHint": "Auto: workspace default agent",
       "agent": "Agent",
-      "agents": "Agents",
       "custom": "Custom",
       "noMatches": "No matches for “{query}”",
       "picker": "Agent picker"
@@ -1783,7 +1869,6 @@
   "home": {
     "menu": {
       "label": "Home menus",
-      "file": "File",
       "noItems": "No items",
       "wallpaper": "Desktop wallpaper…",
       "wallpaperAdminsOnly": "Only workspace admins can change the desktop wallpaper",
@@ -1837,10 +1922,8 @@
       "add": "Add widgets",
       "dragHint": "{kind}: drag it, or Alt and the arrow keys",
       "editTitle": "Edit {kind}",
-      "title": "Title",
       "text": "Text",
       "linkLabel": "Label {index}",
-      "linkLabelPlaceholder": "Label",
       "removeLink": "Remove link",
       "badLink": "Each link needs an http(s) address.",
       "addLink": "Add a link",
@@ -1863,7 +1946,6 @@
       "fromComputer": "From computer",
       "fromUrl": "From URL",
       "choose": "Choose an image or drop it here",
-      "url": "Image URL",
       "load": "Load",
       "preview": "Background image preview",
       "previewHint": "Background image preview. Drag or use arrow keys to move, Ctrl + scroll or + and − to zoom.",
@@ -1934,7 +2016,6 @@
     },
     "menu": {
       "label": "Search menus",
-      "file": "File",
       "newTopic": "New topic",
       "editorsOnly": "Only workspace editors can create topics"
     },
@@ -1949,22 +2030,18 @@
       "subtitle": "People, organizations, apps, files, chats, ontology and more",
       "refreshHint": "Refresh: search the graphs again instead of the results kept for a day",
       "refresh": "Refresh search results",
-      "clear": "Clear search",
       "scopes": "Search scopes",
       "topics": "Topics",
       "landing": "Search people, organizations, apps, files, chats, the ontology and more."
     },
     "topic": {
-      "searching": "Searching…",
       "count": "{count} {noun}",
       "countMatching": "{count} {noun} matching “{query}”",
       "none": "No {noun} in the graphs this workspace can read.",
       "noneMatching": "No {noun} match “{query}”.",
       "results": "Results",
-      "ontology": "Ontology",
       "openHint": "Open a {noun} from the results to see its {detail} here.",
       "detailFailed": "Could not load details",
-      "source": "Source",
       "back": "Back to results",
       "sectionFailed": "This section could not be loaded: {error}",
       "client": "Client:",
@@ -1997,7 +2074,6 @@
     },
     "web": {
       "engines": "Web engines",
-      "searching": "Searching…",
       "found": "Found <strong>{count}</strong> results for “{query}”",
       "searchingEngines": "Searching {engines}",
       "noEngine": "No web engine is switched on",
@@ -2061,7 +2137,6 @@
       "uploadHint": "Upload a square image. PNG, JPG, GIF, WEBP, SVG, or AVIF. {size}MB max.",
       "uploading": "Uploading…",
       "choose": "Choose image",
-      "url": "Image URL",
       "saveUrl": "Save URL",
       "savePath": "Save path"
     },
@@ -2099,18 +2174,13 @@
     },
     "menu": {
       "menus": "Files menus",
-      "file": "File",
       "view": "View",
       "newFile": "New File",
       "newFolder": "New Folder",
       "upload": "Upload…",
-      "refreshing": "Refreshing…",
       "myDownloads": "My downloads…",
       "driveSettings": "Drive settings…",
-      "layout": "Layout",
-      "list": "List",
       "grid": "Grid",
-      "spacing": "Spacing",
       "spacingOptions": {
         "compact": "Compact",
         "comfortable": "Comfortable",
@@ -2136,12 +2206,10 @@
       "loadingSize": "Loading size…"
     },
     "folderDetails": {
-      "folder": "Folder",
       "title": "Folder details",
       "calculate": "Calculate size",
       "location": "Location",
       "calculating": "Calculating…",
-      "files": "Files",
       "counted": "Counted",
       "countedAt": "at {time}"
     },
@@ -2215,7 +2283,6 @@
       "renameDescription": "Rename \"{name}\" to:",
       "nameExists": "Name already exists",
       "nameExistsDescription": "A file or folder named \"{name}\" already exists. Choose a different name.",
-      "deleteTitle": "Delete \"{name}\"?",
       "deleteFolderDescription": "This folder and all its contents will be permanently deleted.",
       "deleteFileDescription": "This file will be permanently deleted.",
       "deleteSelectedTitle": "{count, plural, one {Delete # item?} other {Delete # items?}}",
@@ -2248,7 +2315,6 @@
       "downloadOriginal": "Download original",
       "closePreview": "Close file preview",
       "currentFolder": "Current folder",
-      "viewCount": "{count, plural, one {# view} other {# views}}",
       "searchPlaceholder": "Search files…",
       "search": "Search files",
       "selected": "{count, plural, one {# selected} other {# selected}}",
@@ -2268,10 +2334,7 @@
       "noMatchText": "Try a different search term",
       "emptyText": "Create a file, make a folder, or upload from File in the app menu. You can also drop files here.",
       "modified": "Modified",
-      "selectItem": "Select {name}",
       "preparingDownload": "Preparing download…",
-      "list": "Files",
-      "rowsPerPage": "Rows per page",
       "range": "{start}–{end} of {total}",
       "page": "Page {page} of {total}"
     }
@@ -2329,21 +2392,14 @@
       },
       "assetReadFailed": "Failed to read asset",
       "menu": {
-        "restore": "Restore",
-        "archive": "Archive",
-        "file": "File",
         "edit": "Edit",
         "view": "View",
         "insert": "Insert",
-        "undo": "Undo",
         "redo": "Redo",
         "manualEdit": "Manual edit",
-        "save": "Save",
         "saveToMyFiles": "Save to My Files",
         "printPdf": "Print / Save as PDF",
-        "exportHtml": "Export HTML",
-        "preview": "Preview",
-        "code": "Code"
+        "exportHtml": "Export HTML"
       },
       "gallery": {
         "newDialogDescription": "Start blank or from a template."
@@ -2357,19 +2413,14 @@
       },
       "database": {
         "properties": {
-          "title": "Title",
           "template": "Template",
           "status": "Status",
           "updated": "Updated"
         },
         "status": {
-          "active": "Active",
           "archived": "Archived"
         },
         "views": {
-          "gallery": "Gallery",
-          "table": "Table",
-          "list": "List",
           "archived": "Archived"
         },
         "templatesTab": "Templates",
@@ -2501,7 +2552,6 @@
       "resizeRow": "Resize row {row}",
       "deleteConfirm": "Delete sheet “{name}”?",
       "tools": "Spreadsheet tools",
-      "undo": "Undo",
       "undoHint": "Undo (Ctrl/⌘ Z)",
       "redo": "Redo",
       "redoHint": "Redo (Ctrl/⌘ Shift Z)",
@@ -2604,20 +2654,20 @@
       "calendar": "Calendar"
     },
     "properties": {
-      "title": "Title",
       "stage": "Stage",
       "assignees": "Assignees",
       "priority": "Priority",
-      "workspace": "Workspace",
       "labels": "Labels",
       "github_issue": "GitHub issue",
       "due_date": "Due date",
       "iteration": "Iteration",
-      "content": "Content",
       "created_by": "Created by",
       "created_at": "Created",
       "updated_by": "Last updated by",
-      "updated_at": "Last updated"
+      "updated_at": "Last updated",
+      "title": "Title",
+      "content": "Content",
+      "workspace": "Workspace"
     },
     "page": {
       "iterationWithScope": "{range} ({scope, select, last {last} next {next} other {current}})",
@@ -2652,8 +2702,6 @@
       "ariaLabel": "Task {title}",
       "removeChip": "Remove {value}",
       "reply": "Reply",
-      "restore": "Restore",
-      "archive": "Archive",
       "unassign": "Unassign {name}",
       "assign": "Assign",
       "noMembers": "No workspace members found.",
@@ -2663,7 +2711,6 @@
       "updatedBy": "Last updated by {name}",
       "archivedOn": "Archived {date}",
       "commentsTab": "Comments ({count})",
-      "activityTab": "Activity",
       "noComments": "No comments yet.",
       "replyPlaceholder": "Write a reply…",
       "commentPlaceholder": "Write a comment…",
@@ -2687,12 +2734,10 @@
     },
     "menu": {
       "label": "Tasks menus",
-      "file": "File",
       "settings": "Settings…"
     },
     "tabs": {
       "dragToReorder": "Drag to reorder the tabs",
-      "layout": "Layout",
       "changeLayout": "Change layout"
     },
     "githubIssue": {
@@ -2708,7 +2753,6 @@
       "subtitle": "Iterations, stages, priorities, labels and activity feed of this workspace's tasks",
       "readOnly": "Only workspace owners and admins can change these settings.",
       "back": "Back to tasks",
-      "system": "System",
       "moveUp": "Move up",
       "moveDown": "Move down",
       "required": "{name} is required",
@@ -2767,7 +2811,6 @@
         "description": "The latest task events of the workspace, newest first, in the Tasks sidebar. Turned off, the sidebar lists the tasks instead.",
         "show": "Show in sidebar",
         "on": "On",
-        "off": "Off",
         "limit": "Events shown",
         "groups": {
           "tasks": "Tasks",
@@ -2792,8 +2835,6 @@
           "comment_removed": "Comment removed"
         }
       },
-      "saved": "Saved.",
-      "discard": "Discard changes",
       "save": "Save settings"
     },
     "events": {
@@ -2870,7 +2911,6 @@
     "menu": {
       "label": "Apps menus",
       "newApp": "New App",
-      "file": "File",
       "edit": "Edit"
     },
     "newApp": {
@@ -2884,7 +2924,6 @@
       "openFailed": "Failed to open the app",
       "tokenFailed": "Failed to mint app token",
       "editMenu": {
-        "apps": "Apps",
         "editCopy": "Edit a copy of {name} in the Apps editor",
         "external": "{name} is an external app — there is no source to edit",
         "projects": "App projects",
@@ -2961,13 +3000,11 @@
         "branch": "Open a review branch in {repo}"
       },
       "files": {
-        "title": "Files",
         "newFile": "New file",
         "delete": "Delete {path}",
         "unsaved": "unsaved"
       },
       "preview": {
-        "title": "Preview",
         "devices": {
           "desktop": "Desktop width",
           "tablet": "Tablet width",
@@ -3038,7 +3075,6 @@
       "paidToModelProvider": "Paid directly to your {model} provider. Not included in the maintenance fee.",
       "paidToProvider": "Paid directly to your model provider. Not included in the maintenance fee.",
       "columns": {
-        "tier": "Tier",
         "queries": "Queries/mo",
         "llmCost": "LLM cost",
         "tco": "TCO"
@@ -3160,22 +3196,16 @@
         "namePlaceholder": "e.g. Solitude × Sport extractions",
         "descriptionHint": "Optional — what question does this view answer?",
         "descriptionPlaceholder": "e.g. Which extractions link a Solitude disposition to a Sport process?",
-        "folder": "Folder",
         "folderHint": "Optional, e.g. Research/PHASES",
         "folderPlaceholder": "Research/PHASES"
       },
       "searchBar": {
         "placeholder": "Search the graph — find a class or an instance by name…",
         "failed": "Search failed",
-        "searching": "Searching…",
-        "noMatches": "No matches",
-        "classes": "Classes",
-        "instances": "Instances",
-        "instanceCount": "{count, plural, one {# instance} other {# instances}}"
+        "noMatches": "No matches"
       },
       "instanceDrawer": {
         "resize": "Drag to resize",
-        "instance": "Instance",
         "notFound": "No detail found for this instance in the selected graph(s).",
         "properties": "Properties",
         "openFull": "Open in Instances view",
@@ -3194,17 +3224,14 @@
         "offsetPaging": "offset paging",
         "filterToHint": "Filter to rows where this column is \"{value}\"",
         "filterBy": "Filter by <strong>{value}</strong>",
-        "inspect": "Inspect",
         "openFull": "Open in Instances view"
       },
       "builderPanel": {
-        "graphs": "Graphs",
         "startFrom": "Start from (class)",
         "selectClass": "Select a class",
         "classOption": "{label} ({count, number})",
         "pinned": "Pinned",
         "unpin": "Unpin this instance",
-        "columns": "Columns",
         "moveLeft": "Move left",
         "moveRight": "Move right",
         "collapseHint": "How to show multiple related values in one row",
@@ -3214,7 +3241,6 @@
           "count": "count"
         },
         "selectGraphs": "Select graphs",
-        "graphCount": "{count, plural, one {# graph} other {# graphs}}",
         "noGraphs": "No graphs",
         "addColumn": "Add column",
         "searchColumns": "Search columns…",
@@ -3241,7 +3267,6 @@
       "workbench": {
         "instanceNotFound": "This instance was not found in the selected graphs.",
         "openFailed": "Could not open this instance.",
-        "labelColumn": "Label",
         "selectGraphFirst": "Select a graph first.",
         "saveFailed": "Could not save view",
         "saveDescriptionFailed": "Could not save description",
@@ -3286,9 +3311,9 @@
         "title": "Explore Graph",
         "loadingGraph": "Loading graph...",
         "previewTypes": {
-          "network": "Network",
           "sparql": "Sparql Query",
           "table": "Triples",
+          "network": "Network",
           "flat": "Table"
         },
         "loadGraphsFailedStatus": "Failed to load graphs ({status})",
@@ -3314,9 +3339,7 @@
         "columns": {
           "bfoBucket": "BFO bucket",
           "label": "Label",
-          "class": "Class",
           "bfoBucketTitle": "BFO Bucket",
-          "domain": "Domain",
           "relation": "Relation",
           "range": "Range",
           "subject": "s (subject)",
@@ -3324,7 +3347,6 @@
           "object": "o (object)"
         },
         "counts": {
-          "classes": "{count, plural, one {# class} other {# classes}}",
           "individuals": "{count, plural, one {# individual} other {# individuals}}",
           "relations": "{count, plural, one {# relation} other {# relations}}",
           "triples": "{count, plural, one {# triple} other {# triples}}",
@@ -3342,15 +3364,12 @@
         "cappedAt": "capped at {count, number}",
         "exportCsv": "Export CSV",
         "searchPlaceholder": "Search instances — press Enter",
-        "clearSearch": "Clear search",
-        "graph": "Graph",
         "noGraphs": "No graphs available.",
         "properties": "Properties",
         "selectProperty": "Select at least one property for search to work.",
         "noProperties": "No properties found.",
         "clearAllHint": "Clear all filters, selections, and previews",
         "clearFilters": "Clear filters",
-        "individuals": "Individuals",
         "searchHint": "Type a search and press Enter, or tick a class to load individuals.",
         "searching": "Searching...",
         "noIndividuals": "No matching individuals. Try selecting fewer classes or clear the search.",
@@ -3369,7 +3388,6 @@
         "splitStacked": "Split stacked",
         "noPreview": "Select Network, Sparql Query, Triples or Table above to show a preview.",
         "exportTriplesHint": "Export all triples (rdflib, grouped by subject URI)",
-        "export": "Export",
         "previewEmpty": "Check individuals or relations to populate the preview.",
         "previewIndividuals": "Individuals · {count, number}",
         "previewRelations": "Relations · {count, number}",
@@ -3383,7 +3401,6 @@
         "selectVisibleRows": "Select all visible rows",
         "filterPlaceholder": "Filter...",
         "checkedCount": "{checked, number} / {total, number}",
-        "noValues": "No values",
         "emptyValue": "empty",
         "relationColumns": {
           "domain_uri": "domain uri",
@@ -3392,12 +3409,9 @@
           "range_uri": "range uri",
           "range": "range"
         },
-        "columnsMenu": "Columns",
         "rowsPerPage": "Rows per page:",
         "range": "{start, number}–{end, number} of {total, number}",
-        "previousPage": "Previous page",
         "pageOf": "Page {page, number} of {pages, number}",
-        "nextPage": "Next page",
         "importPane": {
           "analysisFailedStatus": "Analysis failed: {status}",
           "analysisFailed": "Analysis failed",
@@ -3497,7 +3511,6 @@
       "canvasLabel": "Explore canvas",
       "count": "{instances, plural, one {# instance} other {# instances}} · {relations, plural, one {# relation} other {# relations}}",
       "filters": "Filters",
-      "inspector": "Inspector",
       "selectToInspect": "Select an instance to inspect it",
       "resetTitle": "Start again from the seed",
       "resetLabel": "Reset the canvas",
@@ -3506,17 +3519,14 @@
       "closeFilters": "Close the filters",
       "resetFiltersTitle": "Show every category, class, relationship and hidden instance again",
       "resetFilters": "Reset all filters",
-      "instances": "Instances",
       "clickToSelect": "Click an instance on the canvas to select it.",
       "clearInstances": "Clear all instances",
-      "scope": "Scope",
       "currentGraph": "Current graph",
       "scopesLater": "Connected knowledge and Workspace scopes come with #2029",
       "connectedKnowledge": "Connected knowledge",
       "bfoCategories": "BFO categories",
       "absentBucket": "{total, number} in the graph: tick to draw some",
       "noneDrawn": "None drawn yet.",
-      "classes": "Classes",
       "noClass": "No class",
       "showFewer": "Show fewer",
       "showAll": "Show all {count, number}",
@@ -3530,7 +3540,6 @@
       "pinned": "Pinned",
       "hidden": "Hidden",
       "showHidden": "Show the {count, number} hidden",
-      "layout": "Layout",
       "explore": "Explore",
       "relationsTruncated": "Some relations of the seed were left out (200 at most): expand an instance to page through its own.",
       "legend": "Legend",
@@ -3540,13 +3549,11 @@
       "openPage": "Open its page",
       "closeInspector": "Close the inspector",
       "neighbours": "Neighbours",
-      "pin": "Pin",
       "centre": "Centre",
       "manyNeighbours": "{total, number} neighbours: load them group by group, {page, number} at a time.",
       "load": "Load",
       "findInstance": "Find an instance",
       "instancesFound": "Instances found",
-      "searching": "Searching…",
       "noMatch": "No instance matches."
     },
     "facetHead": {
@@ -3570,9 +3577,7 @@
     "export": {
       "title": "Export Graph",
       "intro": "Pick a graph and a serialization format, then prepare a download.",
-      "graph": "Graph",
       "noGraph": "No graph selected",
-      "individuals": "Individuals",
       "individualsHint": "Unique OWL NamedIndividuals in this graph",
       "relations": "Relations",
       "relationsHint": "Object property links between individuals",
@@ -3613,10 +3618,7 @@
       "dropHint": "or click to browse — {formats}",
       "removeFile": "Remove file",
       "parseError": "File parse error",
-      "classes": "Classes",
-      "individuals": "Individuals",
       "totalTriples": "Total Triples",
-      "objectProperties": "Object Properties",
       "destination": "Graph destination",
       "createNew": "Create new graph",
       "graphName": "Graph name *",
@@ -3626,8 +3628,6 @@
       "noGraphs": "No graphs available in this workspace.",
       "importing": "Importing…",
       "history": "Import History",
-      "file": "File",
-      "graph": "Graph",
       "triples": "Triples"
     },
     "createGraph": {
@@ -3706,7 +3706,6 @@
       "loading": "Loading network…",
       "searchInstances": "Search instances…",
       "searchLabel": "Search this network",
-      "clearSearch": "Clear search",
       "showing": "Showing {shown} of {total}"
     },
     "graphMenuBar": {
@@ -3730,13 +3729,10 @@
         "label": "View",
         "mode": "{mode, select, explorer {Explorer} other {Composer}}",
         "openNetwork": "Open Network",
-        "manageInstances": "Manage Instances",
-        "refreshing": "Refreshing…"
+        "manageInstances": "Manage Instances"
       }
     },
     "graphObjectPage": {
-      "instances": "Instances",
-      "instance": "Instance",
       "graphAccess": "{graph} · {access, select, editable {Editable} other {Read-only}}",
       "refresh": "Refresh instance",
       "views": "Instance views",
@@ -3751,10 +3747,8 @@
     },
     "individualsTable": {
       "columns": {
-        "graph": "Graph",
         "uri": "URI",
         "label": "Label",
-        "class": "Class",
         "bucket": "Bucket",
         "outgoing": "Outgoing object properties (domain)",
         "incoming": "Incoming object properties (range)",
@@ -3763,12 +3757,10 @@
       "removeTitle": "{count, plural, one {Remove # instance?} other {Remove # instances?}}",
       "removeDescription": "{count, plural, one {This will permanently remove # instance and all their triples from the graph. This action cannot be undone.} other {This will permanently remove # instances and all their triples from the graph. This action cannot be undone.}}",
       "removeConfirm": "{count, plural, one {Remove # instance} other {Remove # instances}}",
-      "count": "{count, plural, one {# instance} other {# instances}}",
       "countSelected": "{count, plural, one {# instance selected} other {# instances selected}}",
       "removing": "Removing…",
       "removeSelected": "Remove {count} selected",
-      "selectAll": "Select all instances",
-      "selectOne": "Select {name}"
+      "selectAll": "Select all instances"
     },
     "columnResizeHandle": {
       "label": "Resize {column} column",
@@ -3776,8 +3768,6 @@
     },
     "instanceInspector": {
       "label": "Instance details",
-      "close": "Close inspector",
-      "graph": "Graph",
       "loading": "Loading details…",
       "properties": "Properties",
       "noProperties": "No properties recorded.",
@@ -3786,7 +3776,6 @@
       "role": "{role, select, domain {Outgoing} other {Incoming}}",
       "noRelationships": "{role, select, domain {No outgoing relationships recorded.} other {No incoming relationships recorded.}}",
       "identifiers": "Identifiers",
-      "class": "Class",
       "openPage": "Open page",
       "openFullPage": "Open full page"
     },
@@ -3801,7 +3790,6 @@
       "noMatches": "No matching instances"
     },
     "individualsBrowser": {
-      "title": "Instances",
       "graphsFailedStatus": "Failed to load graphs ({status})",
       "graphsFailed": "Failed to load graphs",
       "searchFailedStatus": "Search failed ({status})",
@@ -3810,12 +3798,9 @@
       "selectAllVisible": "Select all visible instances",
       "selected": "{count, plural, other {# selected}}",
       "searchPlaceholder": "Search instances — press Enter",
-      "clearSearch": "Clear search",
-      "graph": "Graph",
       "noGraphs": "No graphs available.",
       "buckets": "Buckets",
       "noBuckets": "No buckets available.",
-      "classes": "Classes",
       "noClasses": "No classes found.",
       "selectClass": "Select a class",
       "emptyHint": "Type a search and press Enter, or select one or more classes (use Select all) to display results.",
@@ -3840,17 +3825,14 @@
       "filtersPanel": "Cluster filters",
       "closeFilters": "Close the filters",
       "bfoCategories": "BFO categories",
-      "classes": "Classes",
       "showFewer": "Show fewer",
       "showAll": "Show all {count, number}",
       "showEveryCategory": "Show every category and class",
-      "instances": "Instances",
       "instancesHint": "The graph’s first {count, number} instances with their neighbours and relations (200 at most), coloured by BFO category. Select one to see its links; open it in Explore to follow them further.",
       "relationsBetween": "Relations between groups",
       "relationsHint": "A line joins two groups when their instances are related; its number is how many relations. At 1 every line shows; raise it to hide the lines with fewer relations.",
       "minWeightTitle": "Hide the lines between groups with fewer relations than this",
       "atLeast": "At least",
-      "layout": "Layout",
       "relationsTruncated": "Some relations were left out (200 at most): open an instance in Explore to page through its own.",
       "instancesCanvas": "Instances canvas",
       "loadingInstances": "Loading the instances…",
@@ -3864,7 +3846,6 @@
       "noCountedClass": "No counted class in this graph yet: its counts are still being computed.",
       "clusters": "Clusters",
       "linksPending": "The relations between clusters are computed with this graph’s next count refresh. The clusters and their sizes are already real.",
-      "clusterInstances": "{count, plural, one {# instance} other {# instances}}",
       "clustersCanvas": "Clusters canvas",
       "clustersLegend": "Positions come from a force layout over the links between clusters: closeness says they are linked, not that they mean the same. Double click a category to open its classes, a class to explore its instances.",
       "selectedCluster": "Selected cluster",
@@ -3873,7 +3854,6 @@
       "drillDown": "Drill down",
       "mostLinked": "Most linked to",
       "composition": "Composition",
-      "classCount": "{count, plural, one {# class} other {# classes}}",
       "explore": "Explore",
       "moreClasses": "And {count, plural, one {# more class} other {# more classes}}.",
       "pending": {
@@ -3886,7 +3866,6 @@
       "saveFailed": "The change could not be saved. Please try again.",
       "exploreTitle": "Explore",
       "exploreDescription": "This instance at the centre of its graph: open a neighbour's links, filter, change the layout.",
-      "notSpecified": "Not specified",
       "notTyped": "Not typed",
       "filterClasses": "Filter classes",
       "noClassMatches": "No class matches “{query}”.",
@@ -3896,8 +3875,6 @@
       "example": "Example",
       "searchInstancePlaceholder": "Search an instance of this graph by name…",
       "searchInstance": "Search an instance",
-      "instances": "Instances",
-      "searching": "Searching…",
       "noInstanceNamed": "No instance of this graph has this name.",
       "typeToFind": "Type a name to find the instance to link.",
       "relinkLabel": "Link another instance instead of {name}",
@@ -3936,19 +3913,11 @@
       "loadingInstance": "Loading instance…",
       "unreadable": "This instance could not be read.",
       "instanceSection": "Instance {name}",
-      "instanceBadge": "Instance",
       "readOnlyTitle": "This workspace reads this graph but does not write it: its graph settings list the graphs it writes.",
-      "readOnly": "Read only",
       "logoAlt": "{name} logo",
       "logoDescription": "Saved in this instance's logo (a URL) or logo_path (a file path), with Save changes.",
       "logoDisabled": "Your role in this graph cannot change this instance",
       "removeInstance": "Remove instance",
-      "savedBang": "Saved!",
-      "saveChanges": "Save changes",
-      "unsaved": "Unsaved changes.",
-      "discard": "Discard changes",
-      "graph": "Graph",
-      "dataProperties": "Data Properties",
       "dataPropertiesDescription": "{count, plural, one {# property} other {# properties}} of this instance, by name.",
       "noDataProperty": "No other data property recorded for this instance.",
       "relationships": "Relationships",
@@ -3956,12 +3925,10 @@
       "noRelationships": "No relationships recorded for this instance."
     },
     "knowledgeGraphPage": {
-      "title": "Knowledge graph",
       "descriptionWorkspace": "The named graphs this workspace reads: open one to explore its instances",
       "descriptionPlatform": "Every named graph of the triple store, by role",
       "tabs": {
-        "knowledge": "Knowledge",
-        "instances": "Instances"
+        "knowledge": "Knowledge"
       },
       "loadingGraphs": "Loading graphs…",
       "noGraphs": "No graphs yet",
@@ -4038,24 +4005,20 @@
       "acrossGraphs": "The instances across the selected graphs",
       "instances": {
         "classInstances": "Class instances",
-        "classCount": "{count, plural, one {# class} other {# classes}}",
         "allInstances": "All instances",
         "selectedGraph": "Selected graph",
-        "graphCount": "{count, plural, one {# graph} other {# graphs}}",
         "allGraphs": "All graphs",
         "loading": "Loading instances…",
         "noMatchTitle": "No instances match this search.",
         "noMatchDescription": "Nothing in {graph} matches “{search}”.",
         "none": "No instances in this selection.",
         "rowNote": "one row per instance per graph",
-        "section": "Instances",
         "inSelectedGraphs": "{count, plural, one {# instance} other {# instances}} in the selected graphs",
         "selectToInspect": "select an instance to inspect",
         "readOnly": "read only",
         "openInOntology": "Open in Ontology",
         "search": "Search instances",
-        "searchPlaceholder": "Search instances, press Enter…",
-        "instance": "Instance"
+        "searchPlaceholder": "Search instances, press Enter…"
       }
     },
     "networkBar": {
@@ -4091,46 +4054,36 @@
     "graphIndividualsDatabase": {
       "columns": {
         "name": "Instance",
-        "class": "Class",
         "bucket": "BFO 7 buckets",
         "iri": "IRI",
         "outgoing": "Outgoing",
         "incoming": "Incoming",
         "properties": "Properties"
       },
-      "views": {
-        "gallery": "Gallery",
-        "table": "Table"
-      },
       "factTitle": "{label}: {value}",
-      "instance": "Instance",
-      "instances": "Instances",
       "loadFailed": "Could not load the instances.",
-      "exportSheet": "Instances",
-      "count": "{count, plural, one {# instance} other {# instances}}",
       "searchedServer": "The instances of the whole graph whose name or IRI holds the search.",
       "searchedServerFirst": "The instances of the whole graph whose name or IRI holds the search (the first {count, number}).",
       "truncated": "The first {count, number} instances of this graph: the search reads all of them.",
       "loading": "Loading instances…",
       "noMatch": "No instance matches this view. Change the search or the filters.",
       "empty": "This graph holds no instances.",
-      "showMore": "Show more instances ({shown, number} of {count, number})"
+      "showMore": "Show more instances ({shown, number} of {count, number})",
+      "views": {
+        "gallery": "Gallery",
+        "table": "Table"
+      }
     },
     "graphIndividualsNetwork": {
       "loading": "Loading network…",
-      "network": "Network",
       "bucketsView": "BFO 7 Buckets",
-      "instances": "{count, plural, one {# instance} other {# instances}}",
       "relations": "{count, plural, one {# relation} other {# relations}}",
       "firstOfGraph": "the first {count, number} of the graph",
       "relationsLeftOut": "some relations left out",
       "noMatch": "No instance matches the search.",
       "empty": "This graph holds no instances to draw.",
-      "graph": "Graph",
-      "zone": "Zone",
       "relationsToggle": "Relations",
-      "graphNetwork": "Graph network",
-      "instance": "Instance"
+      "graphNetwork": "Graph network"
     },
     "graphsDatabase": {
       "badge": "{count, plural, one {# graph} other {# graphs}}",
@@ -4157,7 +4110,6 @@
         "table": "Table",
         "graphs": "Graphs"
       },
-      "counting": "Counting…",
       "unavailable": "Unavailable: {metrics}",
       "incomplete": "Incomplete metrics",
       "open": "Open {name}",
@@ -4165,21 +4117,13 @@
     },
     "graphTabsPage": {
       "loadingUniverse": "Loading the knowledge universe…",
-      "notSpecified": "Not specified",
-      "thisWorkspace": "This workspace",
       "otherWorkspace": "Another workspace",
-      "readWrite": "Read and write",
-      "readOnly": "Read only",
       "graphLabel": "Graph {name}",
       "fields": {
         "iri": "IRI",
-        "role": "Role",
         "owner": "Owner workspace",
-        "access": "Access",
         "triples": "Triples",
-        "instances": "Instances",
         "named": "Named instances",
-        "classes": "Classes",
         "predicates": "Predicates",
         "relations": "Relationships",
         "literals": "Literal values",
@@ -4188,9 +4132,7 @@
         "computed": "Counted At"
       },
       "views": {
-        "label": "Graph views",
-        "table": "Table",
-        "gallery": "Gallery"
+        "label": "Graph views"
       },
       "badges": {
         "triples": {
@@ -4238,7 +4180,6 @@
       "openClusters": "Open Clusters",
       "openItsClusters": "Open its clusters",
       "showInstances": "Show its instances",
-      "counting": "Counting…",
       "openInstances": "Open Instances",
       "exploreInGraph": "Explore in the graph",
       "openGraphs": "Open Graphs",
@@ -4296,7 +4237,6 @@
         "incoming": "Incoming",
         "properties": "Properties"
       },
-      "sheet": "Instances",
       "onPage": "{count, plural, one {# instance on this page} other {# instances on this page}}",
       "pagingTitle": "The server pages the instances; a header sorts and filters the page shown.",
       "paging": "headers sort and filter this page",
@@ -4322,7 +4262,6 @@
       "openInExplore": "Open in Explore",
       "label": "Label *",
       "labelPlaceholder": "e.g., Acme Corporation",
-      "class": "Class",
       "classAggregated": "(aggregated across all graphs)",
       "loadingClasses": "Loading classes...",
       "loadingClassMeta": "Loading class metadata...",
@@ -4368,13 +4307,10 @@
         "decimalSeparator": "Decimal separator",
         "period": "Period ( . )"
       },
-      "searchValues": "Search values…",
       "selectAll": "(Select All)",
-      "noValues": "No values",
       "allSelected": "All selected",
       "selectedCount": "{selected, number} / {total, number}",
       "rowsShown": "{shown, number} of {total, plural, one {# row} other {# rows}} shown",
-      "clearFilters": "Clear all filters",
       "exportTitle": "Export visible rows as CSV",
       "exportCsv": "Export CSV",
       "filterActive": "Filter active ({count, plural, one {# value} other {# values}})",
@@ -4412,7 +4348,6 @@
       "noDatatypeProperties": "No datatype properties found for this class.",
       "assignClassForProperties": "Assign a class to this instance to add data properties.",
       "enterValue": "Enter value",
-      "network": "Network",
       "noNetwork": "No network to display.",
       "connections": "Connections",
       "noConnections": "No connections yet.",
@@ -4515,21 +4450,16 @@
     },
     "menu": {
       "label": "Ontology menus",
-      "title": "Ontology",
-      "file": "File",
       "view": "View",
       "newClass": "New Class",
       "newObjectProperty": "New Object Property",
       "importOntology": "Import Ontology…",
       "exportOntology": "Export Ontology…",
       "sidebar": "Sidebar",
-      "files": "Files",
       "dictionary": "Dictionary",
       "connectors": "Connectors",
       "rightAngles": "Right angles",
       "curves": "Curves",
-      "spacing": "Spacing",
-      "refreshing": "Refreshing…",
       "refreshFailedStatus": "Refresh failed ({status}).",
       "refreshFailed": "Refresh failed. Try again."
     },
@@ -4537,7 +4467,6 @@
       "loading": "Loading ontologies…",
       "unreadFiles": "{count, plural, one {# ontology file could not be read.} other {# ontology files could not be read.}} Counts reflect the loaded data.",
       "label": "Ontologies",
-      "title": "Ontology",
       "description": "The workspace’s vocabulary: open an ontology to explore its types",
       "newOntology": "New ontology",
       "figures": "Ontology figures",
@@ -4597,8 +4526,6 @@
       "created": "Ontology created",
       "createdName": "\"{name}\"",
       "graphFailed": "Could not load the ontology graph.",
-      "title": "Ontology",
-      "ontologies": "Ontologies",
       "views": "Ontology views",
       "connectionsAcross": "Connections across workspace ontology files",
       "allFiles": "All workspace ontology files",
@@ -4618,7 +4545,6 @@
         "noDefinition": "No definition",
         "searchOntologies": "Search ontologies...",
         "searchClasses": "Search classes...",
-        "clearSearch": "Clear search",
         "hideHierarchy": "Hide SubclassOf hierarchy",
         "showHierarchy": "Show full SubclassOf hierarchy (rdfs:subClassOf)",
         "subclassOf": "SubclassOf",
@@ -4628,9 +4554,7 @@
         "topDown": "Top-down hierarchy (entity on top)",
         "leftRight": "Left-to-right hierarchy (entity on left)",
         "restrictionsTitle": "Toggle OWL Restrictions (owl:Restriction)",
-        "restrictions": "Restrictions",
         "propertiesTitle": "Toggle Object Properties (rdfs:domain / rdfs:range)",
-        "properties": "Object Properties",
         "legendTitle": "Show or hide the BFO 7 buckets legend and its filters",
         "legend": "BFO legend",
         "showing": "Showing {shown, number} of {total, number} {kind, select, ontologies {ontologies} other {classes}}",
@@ -4639,11 +4563,7 @@
         "loading": "Loading ontology graph...",
         "noOntologies": "No ontologies found for this selection.",
         "noClasses": "No classes found for this ontology.",
-        "inspector": "Inspector",
-        "closeInspector": "Close inspector",
         "type": "Type",
-        "ontology": "Ontology",
-        "class": "Class",
         "uriRef": "URIRef",
         "comment": "Comment",
         "definition": "Definition",
@@ -4665,20 +4585,15 @@
         "importer": "Importer",
         "from": "From",
         "imported": "Imported Ontology",
-        "to": "To",
-        "description": "Description"
+        "to": "To"
       }
     },
     "details": {
-      "notSpecified": "Not specified",
       "namedGraphFile": "None: a named graph ({name}.ttl to download)",
       "section": "Ontology {name}",
       "iri": "IRI",
-      "file": "File",
       "module": "Module",
-      "source": "Source",
       "imports": "Imports",
-      "license": "License",
       "contributors": "Contributors",
       "lastModifiedBy": "Last Modified by",
       "lastModifiedAt": "Last Modified At"
@@ -4689,9 +4604,7 @@
       "barLabel": "{metadata} on {kind}"
     },
     "systemView": {
-      "inspect": "Inspect",
       "loading": "Loading systems…",
-      "system": "System",
       "systemGone": "This system is no longer available in this selection.",
       "noSelectedSystems": "No selected systems are available in this workspace.",
       "noSystems": "No system overview is declared in the workspace ontologies.",
@@ -4704,7 +4617,6 @@
       "scope": "{level, select, process {This process and the ledger groupings it carries.} subsystem {This subsystem and the processes it groups.} system {This system, its subsystems and the processes each one groups.} other {The systems the workspace ontologies declare, each with its subsystems and processes.}}",
       "subsystem": "Subsystem",
       "allSubsystems": "All subsystems",
-      "process": "Process",
       "allProcesses": "All processes",
       "partial": "Some workspace files could not be read. This overview may be incomplete.",
       "selectionUnavailable": "This selection is not available in the current file filter.",
@@ -4722,32 +4634,24 @@
       "shows": "{subject, select, relationship {This object property} other {This class}} and the terms its {relations} connect it to{placement, select, bfo {, placed in the BFO 7 buckets} network {, laid out as a network} TD {, top to bottom} other {, left to right}}.",
       "showsNothing": "Turn on Restrictions or Object properties to draw its connections.",
       "processBuckets": "Process buckets",
-      "inspect": "Inspect",
       "label": "Network for {name}",
       "inspectTerm": "Inspect {name}",
       "elements": "{count, plural, one {# element} other {# elements}}",
       "terms": "{count, plural, one {# term} other {# terms}}",
       "relationCount": "{count, plural, one {# relation} other {# relations}}",
       "presentation": "Process presentation",
-      "process": "Process",
-      "ontology": "Ontology",
-      "layout": "Layout",
       "layouts": {
         "bfo": "BFO 7 buckets",
-        "network": "Network",
         "TD": "Top to bottom",
         "LR": "Left to right"
       },
-      "graph": "Graph",
       "zoneTitle": "A zone and its title for each BFO bucket: Who, What, When, Where, Why, How it is, How we know",
-      "zone": "Zone",
       "topLevelTitle": "The top-level zones and their titles: Occurrents and Continuants",
       "topLevel": "Top level",
       "hierarchyTitle": "The class hierarchy and ancestors",
       "subclassOf": "SubclassOf",
       "hierarchy": "Hierarchy",
       "restrictionsTitle": "Restrictions declared on this term and its ancestors",
-      "restrictions": "Restrictions",
       "propertiesTitle": "Object property domains and ranges",
       "properties": "Object properties",
       "legendTitle": "Show or hide the BFO 7 buckets legend and its filters",
@@ -4767,12 +4671,8 @@
       "loading": "Loading network…",
       "slicesFailed": "Could not load the process files.",
       "label": "Ontology network",
-      "graph": "Graph",
-      "zone": "Zone",
-      "restrictions": "Restrictions",
       "objectProperties": "Object properties",
       "filterByProcess": "Filter by process file",
-      "processes": "Processes",
       "loadingProcesses": "Loading process files…",
       "count": "{classes, plural, one {# class} other {# classes}} · {relations, plural, one {# relation} other {# relations}}",
       "empty": "No classes or restrictions to draw.",
@@ -4908,10 +4808,6 @@
       "download": "Download .ttl"
     },
     "ontologiesDatabase": {
-      "views": {
-        "gallery": "Gallery",
-        "table": "Table"
-      },
       "seeLess": "See less",
       "seeMore": "See more",
       "couldNotLoad": "Could not load",
@@ -4921,7 +4817,11 @@
       "count": "{count, plural, one {# ontology} other {# ontologies}}",
       "filterByModule": "Filter by module",
       "noMatch": "No ontology matches this view. Change the search, the filters or the sidebar.",
-      "empty": "No ontology is available in this workspace."
+      "empty": "No ontology is available in this workspace.",
+      "views": {
+        "gallery": "Gallery",
+        "table": "Table"
+      }
     },
     "ontologyTermsDatabase": {
       "views": {
@@ -4933,9 +4833,6 @@
       "factTitle": "{label}: {value}",
       "terms": "Terms",
       "count": "{noun, select, class {{count, plural, one {# class} other {# classes}}} restriction {{count, plural, one {# restriction} other {# restrictions}}} other {{count, plural, one {# type} other {# types}}}}",
-      "graph": "Graph",
-      "zone": "Zone",
-      "restrictions": "Restrictions",
       "objectProperties": "Object properties",
       "noClassesToDraw": "No classes to draw.",
       "noMatch": "No {noun, select, class {class} restriction {restriction} other {type}} matches this view. Change the search or the filters.",
@@ -4950,13 +4847,9 @@
       "exportFailed": "Export failed",
       "title": "Export Ontology",
       "intro": "Pick an ontology and download it as a Turtle (.ttl) file.",
-      "ontology": "Ontology",
       "noneSelected": "No ontology selected",
-      "classes": "Classes",
       "classesHint": "OWL classes defined in this ontology",
-      "objectProperties": "Object Properties",
       "objectPropertiesHint": "Relationships between classes",
-      "dataProperties": "Data Properties",
       "dataPropertiesHint": "Literal data attributes on classes",
       "exporting": "Exporting…",
       "exportTtl": "Export as .ttl",
@@ -4964,9 +4857,7 @@
     },
     "importPage": {
       "status": {
-        "processing": "Processing",
-        "error": "Error",
-        "done": "Done"
+        "processing": "Processing"
       },
       "unsupported": "Unsupported format. Accepted: {formats}",
       "importFailedFallback": "Failed to import ontology",
@@ -4978,16 +4869,26 @@
       "drop": "Drop your ontology file here",
       "browse": "or click to browse — {formats}",
       "removeFile": "Remove file",
-      "classes": "Classes",
-      "objectProperties": "Object Properties",
       "importing": "Importing…",
       "history": "Import History",
       "columns": {
-        "file": "File",
-        "ontology": "Ontology",
-        "classes": "Classes",
         "properties": "Properties"
       }
+    },
+    "create": {
+      "nameRequired": "A name is required.",
+      "nameStartsWithLetter": "The name must start with a letter.",
+      "namePascalCase": "Use letters and digits only, in PascalCase (e.g. SalesPipeline).",
+      "nameReserved": "\"{name}\" is reserved: choose another name.",
+      "nameTaken": "An ontology with this name exists already.",
+      "nameInvalid": "This name cannot be used.",
+      "mayNotCreate": "You may not create ontologies in this workspace.",
+      "targetRefused": "You may not give this ontology to one of the targets.",
+      "targetInvalid": "One of the targets cannot be given this ontology.",
+      "failedStatus": "Failed to create the ontology ({status}).",
+      "menuOpenFirst": "Open an ontology created in this workspace to add classes and properties.",
+      "menuModuleReadOnly": "Module ontologies are read-only: create an ontology to add classes and properties.",
+      "menuReadOnlyHere": "This ontology is read-only here: its own workspace changes it."
     }
   },
   "maps": {
@@ -5609,7 +5510,8 @@
       "earthquakes": {
         "title": "Earthquakes",
         "loading": "Loading USGS…",
-        "ready": "{count, plural, one {# event} other {# events}} (M≥2.5, past day) · USGS"
+        "ready": "{count, plural, one {# event} other {# events}} (M≥2.5, past day) · USGS",
+        "pinFallback": "Earthquake"
       },
       "graph": {
         "loading": "Loading graph locations…",
@@ -5625,7 +5527,8 @@
         "readyFirms": "VIIRS 24h hotspots (FIRMS) · {count, plural, one {# named incident} other {# named incidents}} (EONET, 7d)",
         "readyNoFirms": "{count, plural, one {# named incident} other {# named incidents}} (EONET, 7d) · FIRMS WMS off (no MAP_KEY)",
         "title": "Wildfires",
-        "loading": "Loading EONET…"
+        "loading": "Loading EONET…",
+        "pinFallback": "Wildfire"
       }
     },
     "accessMode": {
@@ -6410,7 +6313,6 @@
         "descriptionGrant": "What <link>{name}</link> grants whoever holds it, within the workspace's offer.",
         "descriptionOffer": "What {target, select, organization {the workspaces of this organization may offer} other {this workspace offers}}{policy, select, yes { (<link>{name}</link>)} other {}}: None takes a feature out.",
         "draft": {
-          "unsaved": "Unsaved changes.",
           "refused": "Some changes were refused: see the rows marked.",
           "discard": "Discard changes"
         },
@@ -6492,7 +6394,6 @@
         }
       },
       "general": {
-        "noWorkspace": "No workspace selected",
         "subtitle": "The workspace's name, group, logo, description, desktop wallpaper, colors and config preseeding.",
         "saveButton": "{state, select, saved {Saved!} saving {Saving...} other {Save changes}}",
         "noOrganization": "No organization",
@@ -6508,9 +6409,7 @@
           "removeLogo": "Failed to remove the logo"
         },
         "draft": {
-          "conflicts": "Changed elsewhere since you began editing: {fields}. Saving keeps your version.",
-          "unsaved": "Unsaved changes.",
-          "discard": "Discard changes"
+          "conflicts": "Changed elsewhere since you began editing: {fields}. Saving keeps your version."
         },
         "logo": {
           "alt": "Workspace logo",
@@ -6615,7 +6514,6 @@
         "shownLabel": "{name} shown",
         "colorLabel": "{name} color",
         "editLabel": "Edit {name}",
-        "deleteLabel": "Delete {name}",
         "access": {
           "sharedFrom": "Shared from {name}",
           "allWorkspaces": "All workspaces"
@@ -6785,7 +6683,6 @@
             "order": "Order"
           },
           "graphs": {
-            "legend": "Graphs",
             "all": "All graphs this workspace can read",
             "default": "(default)",
             "only": "Only these graphs",
@@ -6889,12 +6786,10 @@
         "searchPlaceholder": "Search name, email, level, admin, invited…",
         "noun": "member",
         "plural": "members",
-        "clearFilters": "Clear search and filters",
         "noMatch": "No members match the current search and filters",
         "roles": {
           "policy": "Policy attached to them{hasScope, select, yes { at {scope}} other {}}",
-          "implied": "They reach this workspace through their admins group",
-          "group": "Group"
+          "implied": "They reach this workspace through their admins group"
         },
         "editRoles": "Edit their roles",
         "editRolesOf": "Edit the roles of {name}",
@@ -6917,7 +6812,6 @@
         "filteredCount": "{shown} of {total, plural, one {# member} other {# members}}"
       },
       "workspaceAccess": {
-        "thisWorkspace": "This workspace",
         "subtitles": {
           "policies": "The policies of this workspace, and who holds each",
           "groups": "Groups of people of this workspace, and what each holds"
@@ -6951,12 +6845,8 @@
           "use": "Use {color}"
         },
         "instanceForm": {
-          "saveChanges": "Save changes",
-          "saved": "Saved!",
           "saving": "Saving...",
-          "conflicts": "Changed elsewhere since you began editing: {fields}. Saving keeps your version.",
-          "unsaved": "Unsaved changes.",
-          "discard": "Discard changes"
+          "conflicts": "Changed elsewhere since you began editing: {fields}. Saving keeps your version."
         },
         "models": {
           "columns": {
@@ -6982,7 +6872,6 @@
           "emptyTitle": "No models discovered",
           "emptyDescription": "The naas_abi_marketplace.ai catalog is empty or unreachable.",
           "search": "Search by model, provider, or canonical id...",
-          "columnsButton": "Columns",
           "toggleColumns": "Toggle columns",
           "meta": "{filtered, select, true {{shown} of {total}} other {{total}}} {total, plural, one {model} other {models}} · {configured, plural, other {# configured}} · {providers, plural, other {# providers}}",
           "noun": "models",
@@ -7040,7 +6929,6 @@
             }
           },
           "module": "Module",
-          "key": "Key",
           "moduleLink": "What this policy allows of {module}: Access › Modules"
         },
         "moduleLink": {
@@ -7067,7 +6955,6 @@
         "yamlEditor": {
           "invalid": "Invalid YAML format",
           "intro": "Edit provider configuration as YAML. For full editing, use the Lab module.",
-          "saved": "Saved!",
           "note": "Note: API keys are partially hidden for security. Edit individual models in table view to update keys."
         },
         "resourceAccess": {
@@ -7279,6 +7166,14 @@
             "label": "Cache",
             "description": "Hot and cold cache tiers"
           }
+        },
+        "unnarrowed": {
+          "named": "{policy} does not narrow anything yet: everything is allowed. It is in an older form, so items cannot be switched here.",
+          "unnamed": "This access policy does not narrow anything yet: everything is allowed. It is in an older form, so items cannot be switched here.",
+          "noPolicyOrganization": "This organization has no access policy yet.",
+          "noPolicyPlatform": "The platform has no access policy yet.",
+          "noPolicyNewOrganizations": "Default organization access is not made yet.",
+          "noPolicyWorkspace": "This workspace has no access policy yet."
         }
       },
       "agents": {
@@ -7326,7 +7221,6 @@
             "logoPreview": "Logo Preview",
             "suggestions": "Suggestions",
             "intents": "Intents",
-            "tools": "Tools",
             "subagents": "Subagents",
             "metadata": "Service Metadata"
           },
@@ -7343,7 +7237,6 @@
           },
           "metadata": {
             "id": "ID",
-            "class": "Class",
             "model": "Model"
           }
         },
@@ -7432,7 +7325,6 @@
           "displayProperties": "Display properties",
           "namePlaceholder": "Model display name",
           "descriptionPlaceholder": "Short description shown in the model list",
-          "imageUrl": "Image URL",
           "imagePlaceholder": "https://… or a relative asset path",
           "contextWindow": "Context window",
           "contextWindowPlaceholder": "e.g. 200000",
@@ -7441,9 +7333,7 @@
           "modelId": "Model ID",
           "provider": "Provider",
           "providerId": "Provider ID",
-          "modulePath": "Module path",
-          "saveChanges": "Save changes",
-          "saved": "Saved."
+          "modulePath": "Module path"
         }
       },
       "modules": {
@@ -7506,7 +7396,6 @@
           "description": "No module of this workspace has an app you may open. Policies, in Access › Policies, decide who opens which app."
         },
         "search": "Search apps...",
-        "openInNewTab": "Open in new tab",
         "columns": {
           "app": "App",
           "category": "Category",
@@ -7752,9 +7641,7 @@
           "save": "Could not save."
         },
         "draft": {
-          "conflicts": "Changed elsewhere since you began editing: saving keeps your choices.",
-          "unsaved": "Unsaved changes.",
-          "discard": "Discard changes"
+          "conflicts": "Changed elsewhere since you began editing: saving keeps your choices."
         }
       },
       "notInWorkspace": {
@@ -7809,14 +7696,11 @@
         "loading": "Loading...",
         "title": "General",
         "subtitle": "The organization’s identity, contact details, timezone and verified domains",
-        "saved": "Saved!",
         "saving": "Saving...",
         "save": "Save Changes",
         "readFailed": "The organization could not be read.",
         "draft": {
-          "conflicts": "Changed elsewhere since you began editing: {fields}. Saving keeps your version.",
-          "unsaved": "Unsaved changes.",
-          "discard": "Discard changes"
+          "conflicts": "Changed elsewhere since you began editing: {fields}. Saving keeps your version."
         },
         "logoAlt": "Organization logo",
         "yourRole": " · Your role: {role}",
@@ -7870,8 +7754,7 @@
         }
       },
       "layout": {
-        "desktopOnly": "Organization settings",
-        "backToWorkspace": "Back to workspace"
+        "desktopOnly": "Organization settings"
       },
       "analytics": {
         "title": "Analytics",
@@ -7906,7 +7789,6 @@
         "thisUser": "this user",
         "removeFailed": "Failed to remove user",
         "removeFromWorkspaces": "{count, plural, one {Remove this user from workspace: {names}?} other {Remove this user from workspaces: {names}?}}",
-        "noRole": "No role",
         "noWorkspaces": "No workspaces",
         "badge": "{count, plural, one {# user} other {# users}}",
         "subtitle": "Manage who has access to this organization and its workspaces",
@@ -7916,7 +7798,6 @@
         "searchPlaceholder": "Search name, email, role, workspace, organization, country...",
         "searchLabel": "Search users",
         "filtered": "{shown} of {count, plural, one {# user} other {# users}}",
-        "clearFilters": "Clear search and filters",
         "loading": "Loading users...",
         "emptyTitle": "No users yet",
         "emptyBodyAdmin": "Add an existing account by email to grant organization access.",
@@ -7937,7 +7818,9 @@
           "empty": "No organization workspaces yet.",
           "noMatch": "No workspaces match \"{query}\"",
           "saving": "Saving..."
-        }
+        },
+        "roleOrgAdmin": "Org admin",
+        "workspaceAccessOnly": "Workspace access only"
       },
       "domains": {
         "title": "Domains",
@@ -7956,7 +7839,6 @@
         "allServices": "All services",
         "notFound": "Service not found.",
         "embeddedFrom": ", embedded from {url}",
-        "openInNewTab": "Open in new tab",
         "notEmbeddable": "<strong>{name}</strong> can’t be embedded here, it refuses to load inside a frame (<code>X-Frame-Options: DENY</code>). Open it in a new tab instead.",
         "title": "Services",
         "subtitle": "Platform services with a web UI, opened inside Nexus",
@@ -7983,7 +7865,6 @@
       "list": {
         "loading": "Loading organizations...",
         "redirecting": "Redirecting...",
-        "backToWorkspace": "Back to workspace",
         "title": "Organizations",
         "subtitle": "Select an organization to manage",
         "emptyTitle": "No organizations found",
@@ -7994,7 +7875,6 @@
         "title": "Branding",
         "subtitle": "Logos, colors, login page, and default theme for your organization",
         "previewLogin": "Preview Login Page",
-        "saved": "Saved!",
         "saving": "Saving...",
         "save": "Save Changes",
         "saveFailed": "Failed to save branding.",
@@ -8131,16 +8011,12 @@
           "hint": "Organization picture (max 2MB): their account shows it when it has none.",
           "remove": "Remove picture"
         },
-        "saved": "Saved!",
         "saving": "Saving...",
-        "save": "Save changes",
         "cannotRemoveSelf": "You cannot remove yourself",
         "removing": "Removing...",
         "remove": "Remove from organization",
         "draft": {
-          "conflicts": "Changed elsewhere since you began editing: {fields}. Saving keeps your version.",
-          "unsaved": "Unsaved changes.",
-          "discard": "Discard changes"
+          "conflicts": "Changed elsewhere since you began editing: {fields}. Saving keeps your version."
         },
         "accountNameHint": "The account name (Account Settings > Profile)",
         "bio": "Bio",
@@ -8170,7 +8046,6 @@
         "searchPlaceholder": "Search name, slug, group, owner...",
         "searchLabel": "Search workspaces",
         "filtered": "{shown} of {count, plural, one {# workspace} other {# workspaces}}",
-        "clearFilters": "Clear search and filters",
         "loading": "Loading workspaces...",
         "emptyTitle": "No workspaces yet",
         "emptyBody": "Use Create workspace at the top right to get started.",
@@ -8195,7 +8070,6 @@
           "set": "Set {property} to <strong>{value}</strong> on {count, plural, one {# workspace} other {# workspaces}}?",
           "clear": "Clear the {property} of {count, plural, one {# workspace} other {# workspaces}}? They will list under <strong>{group}</strong>.",
           "irreversible": "This cannot be undone in one step.",
-          "propertyLabel": "Property",
           "newValue": "New {property}",
           "emptyPlaceholder": "{group} when empty"
         },
@@ -8228,7 +8102,6 @@
           "count": "({shown} of {total})",
           "searchPlaceholder": "Search {kind}…",
           "noMatch": "No matching {kind}.",
-          "title": "Instances",
           "description": "Optional roster beyond platform defaults. Office agents still follow enabled features at sync; pick client agents, apps, ontologies and map layers here.",
           "loadFailed": "Could not load the instance catalog. You can add instances later via config or settings.",
           "loading": "Loading instance catalog…",
@@ -8248,6 +8121,27 @@
           "searchPlaceholder": "Search members…",
           "searchLabel": "Search organization members",
           "noMatch": "No matching members."
+        },
+        "featureNames": {
+          "maps": "Maps",
+          "chat": "Chat",
+          "files": "Files",
+          "agents": "Agents",
+          "skills": "Skills",
+          "apps": "Apps",
+          "marketplace": "Marketplace",
+          "search": "Search",
+          "ontology": "Ontology",
+          "graph": "Graph",
+          "datasets": "Datasets",
+          "settings": "Settings",
+          "code": "Code",
+          "slides": "Slides",
+          "documents": "Documents",
+          "sheets": "Sheets",
+          "tasks": "Tasks",
+          "orchestrations": "Orchestrations",
+          "vectors": "Vectors"
         }
       },
       "workspaceNew": {
@@ -8354,7 +8248,6 @@
             "upOneLevel": "Up one level",
             "path": "Path",
             "copyId": "Copy id",
-            "deleteNamed": "Delete {name}",
             "entries": "Entries",
             "noMatches": "No matches",
             "noMatchesText": "Nothing loaded matches “{search}”.{more, select, true { Load more entries to search further.} other {}}",
@@ -8706,8 +8599,6 @@
               "specUnique": "unique together: {fields}",
               "noneDeclared": "none declared",
               "uniqueGroups": "{count, plural, one {# unique groups} other {# unique groups}}",
-              "version": "Version",
-              "updated": "Updated",
               "task": "Task",
               "writesNotice": "What each step produced before LangGraph saved the next checkpoint, grouped by thread.",
               "writesEmptyTitle": "No pending writes",
@@ -8736,7 +8627,9 @@
               "create": "New document",
               "dropCollectionAll": "Drops the {name} collection with every document in it. The module that owns it may recreate it empty on its next write, or fail if it expects the data there.",
               "dropCollection": "Drops the {name} collection with its {count, plural, one {# document} other {# documents}}. The module that owns it may recreate it empty on its next write, or fail if it expects the data there.",
-              "removeDocument": "Removes {name}. The owning module gets \"not found\" the next time it reads it; for a run record or a checkpoint, that history is gone."
+              "removeDocument": "Removes {name}. The owning module gets \"not found\" the next time it reads it; for a run record or a checkpoint, that history is gone.",
+              "version": "Version",
+              "updated": "Updated"
             },
             "bus": {
               "kind": "{kind, select, kv {KV bucket} jobs {Jobs} bus {Bus} other {Stream}}",
@@ -8800,7 +8693,6 @@
               "skipped": "Body {why, select, PATH_SKIPPED {not recorded for this path (it can carry secrets or raw values)} MULTIPART {not recorded (multipart upload)} DISABLED {body capture is disabled} other {{marker}}}{hasSize, select, true { · {size} bytes} other {}}.",
               "nothingRecorded": "Nothing recorded",
               "copyPath": "Copy path",
-              "duration": "Duration",
               "at": "At",
               "client": "Client",
               "signedIn": "Signed in",
@@ -8844,7 +8736,6 @@
               "leaseExpired": "expired {duration} ago",
               "leaseRenews": "renews within {duration}",
               "statusCount": "{count} {status}",
-              "agents": "Agents",
               "jobs": "Jobs",
               "agentsCount": "Agents · {count}",
               "noAgent": "This instance exposes no agent.",
@@ -8863,7 +8754,8 @@
               "modulesEmptyText": "Remote SDK modules appear here once they register with discovery on the NATS network (run_module with a discovery project).",
               "instancesEmptyTitle": "No live instance",
               "instancesEmptyText": "Every instance of this module has unregistered or let its lease expire.",
-              "deleteWarning": "This evicts the registration from discovery. A module that is still alive registers again under the same instance id on its next heartbeat, so evict crashed or stuck instances."
+              "deleteWarning": "This evicts the registration from discovery. A module that is still alive registers again under the same instance id on its next heartbeat, so evict crashed or stuck instances.",
+              "agents": "Agents"
             },
             "modelRegistry": {
               "free": "free",
@@ -8894,8 +8786,6 @@
             },
             "dataset": {
               "rows": "Rows",
-              "columns": "Columns",
-              "key": "Key",
               "schema": "Schema",
               "columnCount": "{count, plural, one {# columns} other {# columns}}",
               "noRows": "No rows yet. Edit the table to paste CSV, or upload a file.",
@@ -8915,14 +8805,15 @@
               "dropHint": "Drop CSV files named after a table, e.g. orders.csv, inside a namespace.",
               "invalidName": "Letters, digits and \"_\", starting with a letter (namespace/table at the top level).",
               "deleteWarningAll": "Drops {name} and all its rows from the warehouse. Jobs and queries reading it fail afterwards.",
-              "deleteWarning": "Drops {name} and all its {count, number} rows from the warehouse. Jobs and queries reading it fail afterwards."
+              "deleteWarning": "Drops {name} and all its {count, number} rows from the warehouse. Jobs and queries reading it fail afterwards.",
+              "key": "Key",
+              "columns": "Columns"
             },
             "tripleStore": {
               "triplesCount": "{count, number} triples",
               "topOf": "top {shown} of {total, number}",
               "triples": "Triples",
               "predicates": "Predicates",
-              "classes": "Classes",
               "prefixes": "Prefixes",
               "emptyGraph": "This graph is empty. Edit it to add triples in Turtle.",
               "queryWithSparql": "Query it with SPARQL",
@@ -8935,7 +8826,8 @@
               "create": "New graph",
               "invalidName": "A graph name is an absolute IRI, e.g. {example} (no spaces, <, >, quotes or braces).",
               "deleteWarning": "Drops the graph and every triple in it. Anything querying it, agents included, sees nothing afterwards.",
-              "deleteWarningCount": "Drops the graph and every triple in it ({count, number}). Anything querying it, agents included, sees nothing afterwards."
+              "deleteWarningCount": "Drops the graph and every triple in it ({count, number}). Anything querying it, agents included, sees nothing afterwards.",
+              "classes": "Classes"
             },
             "sourceControl": {
               "public": "public",
@@ -8988,7 +8880,6 @@
               "agentNotReady": "Agent not ready",
               "noOwner": "No owner recorded",
               "createdAt": "Created <time></time>",
-              "owner": "Owner",
               "description": "Developer workspaces provisioned on the orchestrator, across every user, and the templates they start from.",
               "template": "Template",
               "environmentsEmptyTitle": "No coding environment",
@@ -9002,7 +8893,6 @@
               "restoreTitle": "Restore from snapshot",
               "snapshotOf": "Snapshot of {date}",
               "oneGraph": "One graph",
-              "graph": "Graph",
               "graphOption": "{iri} ({count, number} triples)",
               "everything": "Everything ({count} graphs)",
               "started": "Snapshot started (run {run}). It appears below when it finishes.",
@@ -9016,7 +8906,6 @@
               "intro": "Every named graph, written to object storage{hasSchedule, select, true { on schedule {schedule}{hasTimeZone, select, true { ({timeZone})} other {}}} other {}}{hasRetention, select, true {; the {retention} newest are kept} other {}}.",
               "snapshotNow": "Snapshot now",
               "noSnapshot": "No snapshot yet.",
-              "graphs": "Graphs",
               "triples": "Triples",
               "status": "{status, select, complete {Complete} running {Running} failed {Failed} other {Incomplete}}",
               "restoreButton": "Restore…",
@@ -9078,16 +8967,13 @@
               "noValue": "No value (a signal for the next step).",
               "step": "Step",
               "sourceHint": "{source, select, input {Saved when the input arrived, before any step ran} loop {Saved after a step of the graph} update {Saved by a manual state update} other {Copied from another checkpoint}}",
-              "saved": "Saved",
               "messages": "Messages",
               "tokensLabel": "Tokens",
               "agent": "Agent",
               "thread": "Thread",
               "copyThread": "Copy thread id",
-              "namespace": "Namespace",
               "checkpoint": "Checkpoint",
               "copyCheckpoint": "Copy checkpoint id",
-              "previous": "Previous",
               "stepBefore": "The step before",
               "firstStep": "First step of the thread",
               "views": "Checkpoint views",
@@ -9158,6 +9044,12 @@
               "metadata": "Metadata",
               "components": "Vector components"
             }
+          },
+          "failure": {
+            "tooLarge": "Too large: the limit is {limit}.",
+            "http": "HTTP {status}",
+            "network": "The request could not be sent.",
+            "noService": "No service selected"
           }
         },
         "views": {
@@ -9203,7 +9095,6 @@
           "live": "Live"
         },
         "failed": {
-          "access": "Access",
           "thisView": "This view"
         },
         "ui": {
@@ -9235,7 +9126,6 @@
           "monitoringUnavailable": "monitoring unavailable",
           "tracing": "Tracing",
           "on": "On",
-          "off": "Off",
           "openJaeger": "Open Jaeger",
           "telemetryOff": "telemetry.enabled is off",
           "streams": "{count, plural, one {# stream} other {# streams}}",
@@ -9253,7 +9143,6 @@
           "service": "Service",
           "adapters": "Adapters",
           "natsService": "NATS service",
-          "instances": "Instances",
           "requests": "Requests",
           "errors": "Errors",
           "avgLatency": "Avg latency",
@@ -9270,17 +9159,12 @@
           "noEngine": "No modules loaded.",
           "module": "Module",
           "name": "Name",
-          "agents": "Agents",
           "orchestrations": "Orchestrations",
-          "ontologies": "Ontologies",
           "jobs": "Jobs",
           "remoteTitle": "Remote modules",
           "remoteDescription": "Registered in NATS discovery, one row per module.",
           "noRemote": "No module instance is registered.",
-          "instances": "Instances",
-          "version": "Version",
           "nextLeaseExpiry": "Next lease expiry",
-          "instance": "Instance",
           "contract": "Contract",
           "leaseExpiry": "Lease expiry",
           "evictLabel": "Evict {instance}",
@@ -9290,7 +9174,6 @@
           "evictWarning": "Its registration is removed from discovery. A live process registers again under the same instance id on its next heartbeat, so evicting is for crashed or stuck registrations; runs it owns are not stopped."
         },
         "nats": {
-          "version": "Version",
           "uptime": "Uptime",
           "connections": "Connections",
           "sinceStart": "{count} since start",
@@ -9351,18 +9234,15 @@
           "recentCallsDescription": "Newest first. A call with a trace opens it.",
           "noCalls": "No calls match",
           "noCallsDescription": "Clear the filters, or wait for calls.",
-          "time": "Time",
           "caller": "Caller",
           "request": "Request",
           "reply": "Reply",
           "latency": "Latency",
           "status": "Status",
-          "trace": "Trace",
           "stop": "Stop",
           "start": "Start live traffic",
           "resume": "Resume",
           "pause": "Pause",
-          "clear": "Clear",
           "paused": "{label} (paused)",
           "connecting": "Connecting…",
           "stopped": "Stopped",
@@ -9377,18 +9257,6 @@
         },
         "tracesPage": {
           "modesLabel": "Traces modes"
-        },
-        "runStatus": {
-          "ACCEPTED": "Accepted",
-          "QUEUED": "Queued",
-          "RUNNING": "Running",
-          "RETRYING": "Retrying",
-          "CANCELLING": "Cancelling",
-          "SUCCEEDED": "Succeeded",
-          "SKIPPED": "Skipped",
-          "FAILED": "Failed",
-          "CANCELLED": "Cancelled",
-          "TIMED_OUT": "Timed out"
         },
         "agents": {
           "filters": {
@@ -9407,7 +9275,6 @@
           "invocation": "Invocation",
           "caller": "Caller",
           "submitted": "Submitted",
-          "duration": "Duration",
           "selected": "Selected agent run",
           "copyKey": "Copy run key",
           "module": "Module",
@@ -9415,7 +9282,6 @@
           "thread": "Thread",
           "owner": "Owner instance",
           "finished": "Finished",
-          "events": "Events",
           "noEvents": "No events yet",
           "noEventsDescription": "Streamed runs record each event as the agent emits it.",
           "openTrace": "Open trace",
@@ -9450,14 +9316,12 @@
           "diagramsHelp": "Drag to pan · Scroll to zoom · Hover links for details",
           "layersHelp": "Drag to orbit · Scroll to zoom · Hover links for details",
           "snapshot": "Source snapshot · {count, plural, one {# component} other {# components}}{dependencies, select, true { · Dependencies shown} other {}}",
-          "menuFile": "File",
           "menuExport": "Export architecture…",
           "menuView": "View",
           "decompose": "Decompose",
           "dependencies": "Dependencies",
           "sidebar": "Sidebar",
           "tabArchitecture": "Architecture",
-          "tabInspector": "Inspector",
           "searchComponents": "Search components",
           "findComponent": "Find a component…",
           "files": "{count, plural, one {# file} other {# files}}",
@@ -9574,15 +9438,12 @@
           "searchProcesses": "Search processes…",
           "typeAtLeast": "Type at least {count} characters to search",
           "noMatches": "No matches",
-          "processes": "Processes",
-          "classes": "Classes",
           "bfoBuckets": "BFO buckets",
           "help3d": "drag to orbit · double-click a process to focus · Ctrl + scroll to zoom",
           "help2d": "drag to pan · drag a node to move it · double-click a process to focus · Ctrl + scroll to zoom",
           "zoomIn": "Zoom in",
           "zoomOut": "Zoom out",
           "resetView": "Reset view",
-          "inspect": "Inspect",
           "sharedBy": "· shared by {count} processes",
           "noPayload": "No payload field maps to this bucket. The event is stored as a flat <code>LogProcess</code> record, so this gap is an ontology gap, not a rendering one.",
           "focusProcess": "Focus this process"
@@ -9606,7 +9467,6 @@
           },
           "copyValue": "Copy value",
           "closeSpan": "Close span",
-          "duration": "Duration",
           "self": "Self",
           "startsAt": "Starts at",
           "ofTrace": "Of the trace",
@@ -9617,9 +9477,7 @@
           "root": "root",
           "children": "Children",
           "events": "Events · {count}",
-          "resource": "Resource",
           "links": "Links · {count}",
-          "trace": "Trace",
           "copyTraceId": "Copy trace id",
           "started": "Started",
           "spans": "Spans",
@@ -9652,7 +9510,6 @@
           "scatter": "Traces by start time and duration",
           "expand": "Expand",
           "collapse": "Collapse",
-          "error": "Error",
           "group": {
             "calls": "{count} calls to {name}",
             "totals": "{total} in total, {average} on average, {longest} at most",
@@ -9736,7 +9593,6 @@
           "pausedDetail": "Its ticks are recorded skipped, for the whole platform",
           "resumedDetail": "Its schedule runs again",
           "module": "Module",
-          "typePicker": "Type",
           "badge": "{kind} · {type}",
           "runNow": "Run now",
           "countRuns": "{total, plural, one {# run} other {# runs}}",
@@ -9771,7 +9627,6 @@
               "idle": "Idle"
             },
             "none": "None",
-            "never": "Never",
             "export": {
               "name": "Orchestration",
               "module": "Module",
@@ -9916,8 +9771,7 @@
               "input": "Input",
               "payload": "Payload",
               "result": "Result",
-              "output": "Output",
-              "trace": "Trace"
+              "output": "Output"
             },
             "copyKey": "Copy run key",
             "module": "Module",
@@ -10022,7 +9876,6 @@
             "run": "Run",
             "trigger": "Trigger",
             "started": "Started",
-            "duration": "Duration",
             "attempt": "Attempt",
             "waited": " · waited {delay}"
           }
@@ -10173,7 +10026,6 @@
         "footnote": "Drives are set in the platform's configuration (<code>services.object_storage</code>). Who opens which folder of a drive is decided by roles and policies. The status is one small read against the storage, made when the page opens."
       },
       "models": {
-        "title": "Models",
         "subtitle": "Which models people chat with directly, by level. An agent's own model is always allowed.",
         "sets": "Sets",
         "setsHint": "A Viewer chats with no model, a Member with the members' default set, an admin with every model; every Member and Viewer embeds (search). Sets come from the configuration and are kept in step at each start: read-only here.",
@@ -10197,7 +10049,6 @@
         "groupNotMade": "The group {name} is not made yet."
       },
       "workflows": {
-        "title": "Workflows",
         "count": "{filtered, select, yes {{shown, number} of {total, plural, one {# workflow} other {# workflows}}} other {{total, plural, one {# workflow} other {# workflows}}}}",
         "description": "Every workflow and pipeline of the platform's modules, and whether Orchestrations shows it. Workspaces enable them in their own settings.",
         "loading": "Loading workflows…",
@@ -10232,7 +10083,6 @@
         "searchPlaceholder": "Search tables, sections and descriptions…",
         "searchLabel": "Search tables",
         "filteredCount": "{shown, number} of {total, plural, one {# table} other {# tables}}",
-        "clearFilters": "Clear search and filters",
         "loading": "Loading tables…",
         "columns": {
           "table": "Table",
@@ -10283,8 +10133,6 @@
           "noMatch": "No rows match the current search and filters",
           "pagesLabel": "Table pages",
           "rowsRange": "Rows {from, number}–{to, number} of {total, number}",
-          "previousPage": "Previous page",
-          "nextPage": "Next page",
           "pageOf": "Page {page, number} of {count, number}",
           "footnote": "Read-only view of the database table. Click a row to open it. Credentials (password and token hashes, sign-in tokens, API keys, secrets) are masked, and long values are cut at {limit, number} characters."
         },
@@ -10332,7 +10180,6 @@
         "openSettings": "Open its settings",
         "openSettingsOf": "Open the settings of {name}",
         "renameOf": "Rename {name}",
-        "deleteOf": "Delete {name}",
         "newNameOf": "New name of {name}",
         "deleteConfirm": "Type <strong>{name}</strong> to delete it. An organization is deleted once it has no workspace left.",
         "typeToConfirm": "Type {name} to confirm",
@@ -10355,7 +10202,6 @@
         }
       },
       "users": {
-        "title": "Users",
         "count": "{count, plural, one {# user} other {# users}}",
         "filteredCount": "{shown, number} of {total, plural, one {# user} other {# users}}",
         "subtitle": "Every account of the platform, and the people invited who have not signed in yet",
@@ -10455,7 +10301,6 @@
           "fullName": "Full name",
           "fullNameHint": "Used for a new account; an existing account keeps its name",
           "roleHint": "Platform admins manage the whole platform: every organization, workspace and user.",
-          "provider": "Identity provider",
           "providerManaged": "This provider manages its people: the person signs in with the account they have there.",
           "footnote": "Their organizations, workspaces and level are given on each organization's Users page.",
           "roleIncomplete": "Their Role is not all made: {reason}. Open their page to finish it.",
@@ -10467,7 +10312,6 @@
           "organizationsHint": "The organizations they belong to. Their workspaces, groups and policies there are changed on their page in each.",
           "noOrganization": "In no organization.",
           "administers": "Administers it",
-          "member": "Member",
           "theirPage": "Their page there"
         }
       },
@@ -10476,17 +10320,13 @@
         "subtitle": "The identity every organization on this platform shares: colors, name, logo, sign-in page and addresses",
         "readFailed": "The site identity could not be read.",
         "saveFailed": "The colors could not be saved.",
-        "saved": "Saved!",
         "saving": "Saving...",
-        "saveChanges": "Save changes",
         "conflicts": "Changed elsewhere since you began editing: {fields}. Saving keeps your version.",
         "conflictFields": {
           "primary_color": "Primary",
           "accent_color": "Accent",
           "customized": "Reset"
         },
-        "unsaved": "Unsaved changes.",
-        "discard": "Discard changes",
         "logoAlt": "Platform logo",
         "sharedAt": "{address} · Shared by every organization",
         "shared": "Shared by every organization",
@@ -10635,6 +10475,10 @@
           "toast": {
             "label": "Toast",
             "use": "toast.success / toast.error from anywhere; one stack for the whole app. One action at most (Download); duration 0 keeps it until dismissed."
+          },
+          "column-filter-popover": {
+            "label": "Column filter",
+            "use": "The filter of a table column, opened from its header: conditions with operators, or values picked from the facets with their counts."
           }
         },
         "demo": {
@@ -10772,7 +10616,8 @@
       "owner": "Owner",
       "admin": "Admin",
       "member": "Member",
-      "viewer": "Viewer"
+      "viewer": "Viewer",
+      "changeFailed": "Could not change the role."
     },
     "searchSources": {
       "features": {
@@ -10857,6 +10702,10 @@
           "none": "This policy grants nothing of it.",
           "other": "Whoever holds this policy goes up to {level, select, read {Read} write {Write} other {Admin}}, within the workspace’s offer."
         }
+      },
+      "apiErrors": {
+        "read": "Could not read the access levels (HTTP {status}).",
+        "save": "Could not save the access levels (HTTP {status})."
       }
     },
     "workspaceOffer": {
@@ -10917,29 +10766,24 @@
       "readOnly": "Read-only: IAM does not let you change {name}.",
       "noPolicy": "This workspace has no access policy yet.",
       "features": {
-        "heading": "Features",
         "loading": "Loading the features…",
         "none": "No feature is enabled on this deployment.",
         "notOffered": "Not offered by the organization"
       },
       "files": {
-        "heading": "Files",
         "intro": "What the people of this workspace open beside its own files. Read and write lets a Member write; a Viewer still only reads.",
         "workspaceFiles": "Workspace Files",
         "myFiles": "My Files: every Member writes theirs; Viewers {viewers, select, read {read theirs} other {have none}} (a setting of the deployment)."
       },
       "graphs": {
-        "heading": "Graphs",
         "intro": "The graphs of other workspaces or of the platform its people read, or write (a Viewer still only reads), and what it closes of its own.",
         "link": "Change them in Settings › Graphs"
       },
       "maps": {
-        "heading": "Maps",
         "intro": "The feeds and basemaps of the platform its people read on its map, and those other workspaces share with it. Its admins still hide any of them in the workspace.",
         "link": "Change them in Settings › Maps"
       },
       "models": {
-        "heading": "Models",
         "intro": "The chat models used here, within each person’s model set. An agent built on another model runs on the default; one with a provider of its own on another model is refused.",
         "every": "Every model",
         "everyOn": "Every model is used here.",
@@ -10954,7 +10798,6 @@
         "defaultDone": "{model} is the default model."
       },
       "ontologies": {
-        "heading": "Ontologies",
         "intro": "The ontology files its people read here, as in Settings › Ontologies. An administrator of its organization adds one; a workspace admin may take one back.",
         "none": "No ontology file is listed on this deployment.",
         "every": "Every ontology",
@@ -11004,23 +10847,27 @@
       },
       "wholeModule": "Whole module",
       "itemByItem": "Item by item",
-      "notListed": "Its items are not listed: offer the whole module."
+      "notListed": "Its items are not listed: offer the whole module.",
+      "apiErrors": {
+        "read": "Could not read the workspace’s offer (HTTP {status}).",
+        "save": "Could not save the offer (HTTP {status}).",
+        "saveSearchSources": "Could not save the search sources (HTTP {status}).",
+        "saveModels": "Could not save the models (HTTP {status}).",
+        "saveFiles": "Could not save the files (HTTP {status}).",
+        "saveOntologies": "Could not save the ontologies (HTTP {status}).",
+        "forbidden": "You may not change what this workspace offers."
+      }
     },
     "groups": {
       "columns": {
         "name": "Group",
-        "kind": "Kind",
-        "owner": "Owner",
-        "members": "Members"
+        "kind": "Kind"
       },
-      "back": "Groups",
       "create": "Create group",
       "searchPlaceholder": "Search name, id, owner…",
       "searchLabel": "Search groups",
-      "tableAria": "Groups",
       "rowTitle": "Open its members and what it holds",
       "openNamed": "Open {name}",
-      "deleteNamed": "Delete {name}",
       "noMatch": "No groups match the current search and filters",
       "empty": "No groups.",
       "deleteConfirm": {
@@ -11035,7 +10882,6 @@
         "memberRemoved": "{name} removed from the group.",
         "policiesAttached": "{count, plural, one {{name} attached at {where}.} other {# policies attached at {where}.}}",
         "createdBut": "The group was created, but: {error}",
-        "saved": "Saved.",
         "openGroup": "Open the group",
         "newGroup": "New group",
         "ownedBy": "Owned by {name}",
@@ -11046,14 +10892,11 @@
         "descriptionAria": "Group description",
         "descriptionPlaceholder": "What the group is for, e.g. The analysts of the sales team",
         "policies": {
-          "title": "Policies",
           "descNew": "The policies it will hold, at {where}.",
           "descAbove": "Owned above: its policies change at its level.",
           "descHeld": "The policies it holds, at every level you may list.",
           "attach": "Attach policies",
           "none": "No policy yet.",
-          "policy": "Policy",
-          "scope": "Scope",
           "scopeTitle": "Where it applies",
           "removeNamed": "Remove {name}",
           "empty": "Nothing you may list is attached to this group."
@@ -11064,7 +10907,6 @@
           "add": "Add member",
           "noneYet": "No members yet.",
           "none": "No members.",
-          "member": "Member",
           "kind": "Kind",
           "joined": "Joined at",
           "joinedUnknown": "Joined before IAM kept the date",
@@ -11078,7 +10920,6 @@
           "unmapTitle": "Remove the claim {claim} from {provider}?",
           "unmapDescription": "People whose provider sends it no longer join this group when they sign in.",
           "none": "No mapping.",
-          "providerAria": "Identity provider",
           "noProvider": "No provider configured",
           "claimAria": "Group claim value",
           "claimPlaceholder": "Value of the group claim",
@@ -11117,7 +10958,6 @@
       "suspendCustom": "Its keys stop working at once, until it is resumed.",
       "resume": "Resume",
       "resumeNamed": "Resume {name}",
-      "deleteNamed": "Delete {name}",
       "noMatch": "No service accounts match the current search and filters",
       "empty": "No service accounts.",
       "deleteConfirm": {
@@ -11128,7 +10968,6 @@
       "policies": {
         "title": "Service-account policies",
         "intro": "What IAM's own accounts and each module act with. Managed by IAM and the module approvals: read-only, and shown nowhere else.",
-        "policy": "Policy",
         "statements": "Statements"
       },
       "keys": {
@@ -11137,7 +10976,6 @@
         "descriptionAria": "Key description",
         "descriptionPlaceholder": "What the key is for (prod, ci)",
         "create": "Create key",
-        "key": "Key",
         "expires": "Expires",
         "lastUsed": "Last used",
         "status": "{status, select, active {active} revoked {revoked} expired {expired} other {{status}}}",
@@ -11145,7 +10983,6 @@
         "rotateNamed": "Rotate {prefix}",
         "rotateTitle": "Rotate the key {prefix}…?",
         "rotateDescription": "A new key is shown once; this one stops working at once. Whatever uses it must take the new one.",
-        "revoke": "Revoke",
         "revokeNamed": "Revoke {prefix}",
         "revokeTitle": "Revoke the key {prefix}…?",
         "revokeDescription": "It stops working at once, for good.",
@@ -11163,14 +11000,12 @@
       "findPlaceholder": "Find a person by name, email or id",
       "filterPlaceholder": "Filter by name, email or id",
       "columns": {
-        "who": "Who",
         "policies": "Policies here",
         "viaGroups": "Through groups"
       },
       "openNamed": "Open {name}",
       "kind": "{kind, select, group {group} service_account {service account} other {{kind}}}",
       "roleOf": "Role of {name}",
-      "noRole": "No role",
       "inheritedTitle": "Organization owners and admins reach every workspace of the organization. Change it in the organization's settings.",
       "fromOrganization": "from organization",
       "withRoleTitle": "IAM attaches these with the role and removes them with it.",
@@ -11193,7 +11028,6 @@
         "attachHeading": "Attach a policy",
         "at": "At",
         "attachAt": "Attach at",
-        "groups": "Groups",
         "noGroup": "In no group you may see."
       },
       "accessUnavailable": "<strong>Access unavailable.</strong> {error}"
@@ -11216,9 +11050,6 @@
     "kit": {
       "tablePager": {
         "nav": "Table pages",
-        "rowsPerPage": "Rows per page",
-        "previousPage": "Previous page",
-        "nextPage": "Next page",
         "rows": "Rows {start}–{end} of {total}",
         "rowsOpen": "Rows {start}–{end}",
         "page": "Page {page} of {count}",
@@ -11227,7 +11058,6 @@
         "empty": "No rows on this page"
       },
       "settingsTable": {
-        "clear": "Clear search and filters",
         "noMatch": "No {noun} match the current search and filters",
         "noMatchRows": "No result matches the current search and filters"
       },
@@ -11282,7 +11112,6 @@
       "settingsHeader": {
         "logOut": "Log out",
         "levels": "Settings levels",
-        "backToWorkspace": "Back to workspace",
         "tabTitle": "{label}: {name}"
       },
       "pageDescriptions": {
@@ -11418,10 +11247,8 @@
     "picker": {
       "giveAccess": "Give {label} access",
       "accessFor": "Access for {label}",
-      "legend": "Access",
       "ownAlways": "This workspace always has access",
       "ownTitle": "The {noun} is made in this workspace: it always has access.",
-      "thisWorkspace": "This workspace",
       "thisWorkspaceTag": "(this workspace)",
       "everyoneIn": "Everyone in {name}",
       "loading": "Loading who else may have access…",
@@ -11435,7 +11262,6 @@
     },
     "page": {
       "manage": "Manage",
-      "scope": "Scope",
       "unavailable": "Access unavailable.",
       "refused": "You cannot manage {section, select, groups {groups} policies {policies} serviceAccounts {service accounts} approvals {module approvals} other {simulator}} here."
     },
@@ -11468,11 +11294,7 @@
       "badge": "{kind, select, group {{count, plural, one {# group} other {# groups}}} policy {{count, plural, one {# policy} other {# policies}}} other {{count, plural, one {# service account} other {# service accounts}}}}",
       "badgeMore": "{kind, select, group {{count}+ groups} policy {{count}+ policies} other {{count}+ service accounts}}",
       "shown": "{shown} of {kind, select, group {{total, plural, one {# group} other {# groups}}} policy {{total, plural, one {# policy} other {# policies}}} other {{total, plural, one {# service account} other {# service accounts}}}}",
-      "clear": "Clear search and filters",
-      "sort": "Sort",
-      "filter": "Filter",
-      "filterColumn": "Filter {column}",
-      "actions": "Actions"
+      "filterColumn": "Filter {column}"
     },
     "holdings": {
       "verb": "{verb, select, remove {Remove} other {Detach}}",
@@ -11481,9 +11303,7 @@
       "columns": {
         "policy": "Role or policy",
         "scopeHint": "Where it applies",
-        "scope": "Scope",
-        "through": "Through",
-        "actions": "Actions"
+        "through": "Through"
       },
       "roleBadge": "role",
       "comesWith": "Comes with {roles}",
@@ -11501,7 +11321,6 @@
       },
       "form": {
         "aria": "Attach a policy",
-        "policy": "Policy",
         "policyAria": "Policy to attach",
         "choose": "Choose a policy",
         "none": "No policy can be attached here",
@@ -11545,7 +11364,6 @@
       "action": "Action",
       "actionPlaceholder": "service:Action, e.g. triple_store:Query",
       "askResource": "…on this resource?",
-      "resource": "Resource",
       "asking": "Asking IAM…",
       "simulate": "Simulate",
       "decision": "Decision",
@@ -11571,7 +11389,6 @@
       "reasonPlaceholder": "Why it is rejected (the module’s owner reads this)",
       "rejectManifest": "Reject manifest",
       "staysAsSubmitted": "(stays as submitted)",
-      "actions": "Actions",
       "resources": "Resources",
       "declared": {
         "aria": "Declared actions",
@@ -11587,13 +11404,11 @@
     "policies": {
       "kind": "{kind, select, builtin {built-in} module {module} managed {managed} other {custom}}",
       "columns": {
-        "policy": "Policy",
         "kind": "Kind",
         "statements": "Statements",
         "revision": "Revision",
         "heldBy": "Held by"
       },
-      "back": "Policies",
       "heldOnly": "You may list who holds this policy here, not read what it allows.",
       "levelGrants": "What {name} grants",
       "levelNote": "A generic level policy, written once and held by its level group: it applies only in the workspaces each person belongs to. Read-only.",
@@ -11608,13 +11423,11 @@
       "searchPlaceholder": "Search name, id, owner…",
       "searchLabel": "Search policies",
       "loadingMore": "Loading policies: {count} so far; a search or filter sees those read.",
-      "tableLabel": "Policies",
       "openRow": "Open the policy",
       "deleteAsk": "Delete {name}?",
       "confirmDelete": "Confirm delete",
       "keep": "Keep",
       "openNamed": "Open {name}",
-      "deleteNamed": "Delete {name}",
       "noMatch": "No policies match the current search and filters.",
       "empty": "No policies.",
       "heldTable": "Policies held here",
@@ -11644,10 +11457,7 @@
         "bound": "Everyone in {name} reaches what is offered here: this is the workspace’s offer, changed in the workspace’s settings (Features, Files, Agents, Apps, Workflows, Models, Search, Graphs, Maps, Ontologies). Read-only.",
         "none": "Attached nowhere you may list.",
         "columns": {
-          "who": "Who",
-          "scopeHint": "Where it applies",
-          "scope": "Scope",
-          "actions": "Actions"
+          "scopeHint": "Where it applies"
         },
         "kind": "{kind, select, group {group} service_account {service account} other {{kind}}}",
         "detachFrom": "Detach from {name} at {level}",
@@ -11679,7 +11489,6 @@
         "sectionLabel": "Policy {name}",
         "newPolicy": "New policy",
         "managed": "Managed: IAM writes this policy",
-        "readOnly": "Read only",
         "parentLabel": "Parent policy",
         "subPolicyOf": "Sub-policy of <parent></parent>: it never grants more than its parent does.",
         "ownerLabel": "Policy owner",
@@ -11699,8 +11508,6 @@
         "subsTitle": "Subpolicies",
         "askingParent": "Asking IAM about this parent…",
         "parentOffers": "The builder offers only what the parent allows and you may grant.",
-        "discard": "Discard changes",
-        "saveChanges": "Save changes",
         "create": "Create policy",
         "configuration": "Configuration",
         "checking": "Checking with IAM…",
@@ -11709,7 +11516,6 @@
         "views": "Editor view",
         "advanced": "Advanced",
         "builder": "Builder",
-        "code": "Code",
         "loadingGrantable": "Loading what you may grant…",
         "noBuilder": "No builder or suggestions: {error}",
         "errors": "Validation errors",
@@ -11730,7 +11536,6 @@
       "moveUp": "Move statement {n} up",
       "moveDown": "Move statement {n} down",
       "remove": "Remove statement {n}",
-      "actions": "Actions",
       "actionsOf": "Actions of statement {n}",
       "addToActions": "Add to actions of statement {n}",
       "grantable": "{count, plural, one {# actions you may grant} other {# actions you may grant}}",
@@ -11760,7 +11565,6 @@
       "validPattern": "Valid pattern.",
       "toggle": "{open, select, yes {Close {name}} other {Open {name}}}",
       "chosenCounts": "{actions, plural, one {# action} other {# actions}} · {resources, plural, one {# resource} other {# resources}}",
-      "actions": "Actions",
       "resources": "Resources",
       "grantableOf": "What you may grant of {title}",
       "searchType": "Search {title}",
@@ -11779,6 +11583,26 @@
       "kept": "{count, plural, one {# other statement stays as written (Statements view).} other {# other statements stay as written (Statements view).}}",
       "publisherCount": "{kind, select, module {module} engine {kernel services} other {Nexus}} · {chosen} of {total} chosen",
       "groupCount": "{types, plural, one {# type} other {# types}}{chosen, plural, =0 {} other { · # chosen}}"
+    },
+    "levelPolicies": {
+      "external_viewer": "A client on a portal (#2047): no built-in role. Features: chat, files and apps; the agent and app of their portal group, the workspace’s files, their own chats. The member model set.",
+      "viewer": "Read only, in the workspaces they belong to. Features: apps. No model.",
+      "member": "Work in the workspaces they belong to: read and write. Features: apps, chat, files, datasets, graph, maps, ontology, search, tasks and vectors. The workspace’s agents and apps, and the deployment’s member model set.",
+      "admin": "Administer a workspace: its settings, people, workflows and maps. Every feature, the workspace’s workflows, pipelines and maps, and every model."
+    },
+    "capabilityGroups": {
+      "workflow_runners": "Lets its Members run the workflows and pipelines their workspaces offer.",
+      "models_all": "Lets its Members chat with every model, beyond the member model set."
+    },
+    "groupKinds": {
+      "platform-admins": "Platform admins",
+      "level": "Level",
+      "org-admins": "Org admins",
+      "workspace-admins": "Workspace admins",
+      "workspace": "Workspace",
+      "people": "Org people",
+      "capability": "Capability",
+      "custom": "Custom"
     }
   },
   "people": {
@@ -11817,7 +11641,6 @@
       "label": "Add people",
       "placeholder": "Search the organization by name or email ({min}+ characters)",
       "listLabel": "People",
-      "searching": "Searching…",
       "excluded": "{count, plural, one {# match is already a member here.} other {# matches are already members here.}}",
       "notInOrganization": "''{text}'' is not in this organization yet.",
       "noMatch": "No one in this organization matches ''{text}''.",
@@ -11840,7 +11663,6 @@
       "noOrganization": "No organization",
       "level": "Level",
       "adminOf": "Admin of {name}",
-      "provider": "Identity provider",
       "profile": {
         "organization": "Organization",
         "job_title": "Job title",
@@ -11929,8 +11751,6 @@
         "groups": "Add groups",
         "policies": "Add policies"
       },
-      "groups": "Groups",
-      "policies": "Policies",
       "empty": {
         "workspaces": "In none of its workspaces.",
         "groups": "In no group here.",
@@ -11945,16 +11765,12 @@
     },
     "roleChips": {
       "policy": "{hasScope, select, yes {Policy attached to them at {scope}} other {Policy attached to them}}",
-      "implied": "They reach it through their admins group",
-      "group": "Group"
+      "implied": "They reach it through their admins group"
     },
     "roleEditor": {
-      "noRole": "No role",
       "removeAria": "Remove {name}",
       "addAria": "Add a group or policy",
       "addPlaceholder": "Add a group or policy…",
-      "groups": "Groups",
-      "policies": "Policies",
       "levelOption": "{name} (level, in all their workspaces)"
     },
     "rolePicker": {
@@ -12000,7 +11816,6 @@
       "emailedAgain": "Invitation emailed again to {email}.",
       "notSent": "No email could be sent to {email}.",
       "revokeConfirm": "Revoke the invitation of {email}?",
-      "revoke": "Revoke",
       "provider": "Provider",
       "invited": "Invited",
       "resendTitle": "Resend the invitation",
@@ -12012,9 +11827,7 @@
       "loadFailed": "Failed to load groups",
       "changeFailed": "The change failed",
       "provider": "Provider",
-      "group": "Group",
       "removeTitle": "Remove this binding",
-      "providerAria": "Identity provider",
       "groupPlaceholder": "Group name, e.g. data-team",
       "groupAria": "Group name",
       "bind": "Bind group"
@@ -12027,7 +11840,6 @@
     }
   },
   "activity": {
-    "title": "Activity",
     "typesBadge": "{count, plural, one {# event type} other {# event types}}",
     "framePeriod": "{moved, select, true {in this {window} h frame} other {in the last {window} h}}",
     "tabs": {
@@ -12075,7 +11887,6 @@
     },
     "kpis": {
       "label": "Figures",
-      "events": "Events",
       "eventsHint": "Recorded {period}",
       "actors": "Actors",
       "actorsHint": "Users events happened for {period}",
@@ -12147,7 +11958,6 @@
       }
     },
     "types": {
-      "never": "Never",
       "count": "{count, plural, one {# type} other {# types}}",
       "noMatch": "No event type matches this view. Change the search or the filters.",
       "open": "Open {name}",
@@ -12215,12 +12025,10 @@
       "others": "{count, plural, one {# more action} other {# more actions}} recorded in this call: {actions}",
       "action": "Action",
       "decision": "Decision",
-      "policy": "Policy",
       "statement": "statement {statement}",
       "decidedBy": "({owner}’s)",
       "noneMatched": "None matched",
       "principal": "Principal",
-      "resource": "Resource",
       "simulate": "Simulate this decision",
       "openRecord": "Open IAM’s record"
     },
@@ -12234,11 +12042,8 @@
       "label": "Selected event",
       "copyIri": "Copy event IRI",
       "service": "Service",
-      "when": "When",
-      "actor": "Actor",
       "action": "Action",
       "outcome": "Outcome",
-      "policy": "Policy",
       "noneMatched": "none matched",
       "seq": "Seq",
       "views": "Event views",
@@ -12316,7 +12121,6 @@
     },
     "common": {
       "events": "{count, plural, one {# event} other {# events}}",
-      "views": "{count, plural, one {# view} other {# views}}",
       "tryAnother": "Try another period or remove the filters."
     },
     "overview": {
@@ -12375,7 +12179,6 @@
     },
     "chatDetail": {
       "backTitle": "Back to the conversations",
-      "conversation": "Conversation",
       "copyTitle": "Copy as text",
       "loading": "Loading conversation…",
       "forbidden": "You may see this conversation’s figures, not its messages.",
@@ -12415,18 +12218,13 @@
       "noAgent": "(no agent)",
       "noTools": "(no tools)",
       "noDate": "(no date)",
-      "searchValues": "Search values…",
       "selectAll": "(Select All)",
-      "noValues": "No values",
       "allSelected": "All selected",
       "selectedOf": "{selected, number} / {total, number}",
       "ok": "OK",
       "rowsShown": "{shown, number} of {total, plural, one {# row} other {# rows}} shown",
-      "clearFilters": "Clear all filters",
       "filterActive": "Filter active ({count, plural, one {# value} other {# values}})",
-      "filter": "Filter",
       "noMatch": "No conversations match the current filters.",
-      "noResults": "No results",
       "range": "{from, number}–{to, number} of {count, plural, one {# conversation} other {# conversations}}",
       "rows": "Rows:"
     },
@@ -12435,7 +12233,6 @@
       "clearFilter": "Clear the user filter",
       "notInScope": "This user is not a member of this scope.",
       "firstSeen": "First seen",
-      "lastSeen": "Last seen",
       "sessions": "Sessions",
       "pageViews": "Page views",
       "mostVisitedPage": "Most visited page",
@@ -12456,12 +12253,8 @@
       "subtitle": "{count, plural, one {# session} other {# sessions}} in this period",
       "noMatch": "No sessions match these filters.",
       "columns": {
-        "user": "User",
-        "workspace": "Workspace",
         "started": "Started",
-        "duration": "Duration",
         "pageViews": "Page views",
-        "events": "Events",
         "device": "Device"
       },
       "showingFirst": "Showing the first {shown, number} of {count, plural, one {# session} other {# sessions}}."
@@ -12469,21 +12262,15 @@
     "users": {
       "emptyTitle": "No users",
       "emptyDescription": "No member activity in this period.",
-      "title": "Users",
       "subtitle": "Click a row to see that user’s activity",
       "columns": {
-        "user": "User",
         "sessions": "Sessions",
-        "pageViews": "Page views",
-        "workspaces": "Workspaces",
-        "events": "Events",
-        "lastSeen": "Last seen"
+        "pageViews": "Page views"
       },
       "adminTitle": "Platform admin, counted because the admins are included",
       "admin": "Admin"
     },
     "workspaces": {
-      "title": "Workspaces",
       "subtitle": "Activity per workspace in this period",
       "empty": "No workspace activity.",
       "figures": {
@@ -12567,11 +12354,8 @@
       "noMatchDescription": "Change the actor or the search.",
       "emptyDescription": "Pick another frame.",
       "columns": {
-        "time": "Time",
         "method": "Method",
-        "path": "Path",
-        "duration": "Duration",
-        "actor": "Actor"
+        "path": "Path"
       },
       "loadOlder": "Load older"
     },
@@ -12582,9 +12366,6 @@
       },
       "label": "Selected request",
       "copyId": "Copy request id",
-      "duration": "Duration",
-      "when": "When",
-      "actor": "Actor",
       "views": "Request views",
       "noFields": "Nothing else was recorded with this request."
     },

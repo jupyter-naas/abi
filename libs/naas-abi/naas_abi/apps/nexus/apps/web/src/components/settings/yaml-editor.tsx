@@ -123,7 +123,7 @@ export function YamlEditor() {
             className="flex items-center gap-2 bg-primary px-4 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90"
           >
             {saved ? <Check size={14} /> : <Save size={14} />}
-            {saved ? t('saved') : tc('save')}
+            {saved ? tc('savedBang') : tc('save')}
           </button>
         </div>
       </div>

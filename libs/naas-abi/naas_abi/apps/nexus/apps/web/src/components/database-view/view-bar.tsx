@@ -180,7 +180,7 @@ function ViewTabs<K extends string, T extends string>({
                 {(close) => (
                   <div className="space-y-1">
                     <p className="px-2 pb-1 text-caption font-semibold uppercase tracking-wide text-muted-foreground">
-                      {t('layout')}
+                      {tc('layout')}
                     </p>
                     {viewTypes.map(({ type, label, icon: TypeIcon }) => (
                       <button

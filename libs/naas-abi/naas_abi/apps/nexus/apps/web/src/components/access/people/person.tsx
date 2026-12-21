@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import { useTranslations } from 'next-intl';
+import { translate, UserError } from '@/i18n/message';
 import { attachmentsByPrincipal } from '@/lib/iam-admin/batched';
 import type { AttachmentView, PrincipalView } from '@/lib/iam-admin/types';
 import { viewFlagActive } from '@/lib/view-flag';
@@ -19,7 +20,8 @@ import { changeMemberRole, type BuiltInRole, type RoleTarget } from '../roles/ro
 import { ViewAsControl, type ViewableWorkspaces } from './view-as-control';
 import './people.css';
 
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const message = (e: unknown) =>
+  e instanceof UserError ? translate(e.text) : e instanceof Error ? e.message : String(e);
 
 type Props = AccessViewProps & {
   /** The person's IAM id. */
@@ -292,8 +294,8 @@ export function PersonView({
               />
             </section>
           )}
-          <section className="access-person-section" aria-label={t('groups')}>
-            <h4 className="access-person-heading">{t('groups')}</h4>
+          <section className="access-person-section" aria-label={tc('groups')}>
+            <h4 className="access-person-heading">{tc('groups')}</h4>
             {loaded.groups.length === 0 ? (
               <p className="access-holding-empty">{t('noGroup')}</p>
             ) : (

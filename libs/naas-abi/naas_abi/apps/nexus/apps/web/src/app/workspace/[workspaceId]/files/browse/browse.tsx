@@ -804,7 +804,7 @@ function FilesBrowser() {
   const handleDelete = async (file: FileInfo) => {
     if (isSystemPath(file.path)) return;
     const confirmed = await confirm({
-      title: t('deleteTitle', { name: file.name }),
+      title: tc('deleteNamedConfirm', { name: file.name }),
       description: file.type === 'folder' ? t('deleteFolderDescription') : t('deleteFileDescription'),
       confirmLabel: tc('delete'),
       destructive: true,
@@ -1911,7 +1911,7 @@ function FilesBrowser() {
           <div className="files-browse-toolbar-desktop">
             <p className="files-browse-canvas-meta">
               {isViewsRoot
-                ? t('viewCount', { count: shownViewFolders.length })
+                ? tc('viewCount', { count: shownViewFolders.length })
                 : loading && filteredFiles.length === 0
                   ? tc('loading')
                   : tc('items', { count: pageCount })}
@@ -2229,7 +2229,7 @@ function FilesBrowser() {
                     <td className="files-browse-table-cell files-browse-table-cell-checkbox">
                       <input
                         type="checkbox"
-                        aria-label={t('selectItem', { name: file.name })}
+                        aria-label={tc('selectNamed', { name: file.name })}
                         checked={selectedFiles.includes(file.path)}
                         onChange={() => toggleSelectFile(file.path)}
                         className="files-browse-table-checkbox"
@@ -2267,7 +2267,7 @@ function FilesBrowser() {
               </tbody>
             </table>
 
-            <ul className="files-mobile-list" aria-label={t('list')}>
+            <ul className="files-mobile-list" aria-label={tc('files')}>
               {pagedFiles.map((file) => (
                 <FilesMobileRow
                   key={file.path}
@@ -2385,7 +2385,7 @@ function FilesBrowser() {
             isMobile && 'files-browse-pagination-compact',
           )}>
             <div className="files-browse-pagination-page-size">
-              <span>{t('rowsPerPage')}</span>
+              <span>{tc('rowsPerPage')}</span>
               <select
                 value={pageSize}
                 onChange={(e) => changePageSize(Number(e.target.value))}

@@ -16,7 +16,7 @@
  */
 import { useMemo } from 'react';
 import { useTranslations } from 'next-intl';
-import { msg, type Message } from '@/i18n/message';
+import { msg, UserError, type Message } from '@/i18n/message';
 import { targetApiPath } from './target';
 import { authFetch } from '@/stores/auth';
 
@@ -255,7 +255,17 @@ export class OfferError extends Error {
 
 type Fetcher = (url: string, options?: RequestInit) => Promise<Response>;
 
-async function failure(response: Response, fallback: string): Promise<OfferError> {
+/** A refusal with no words of its own: a message of the catalog (a `UserError`), with its status. */
+class OfferRefusal extends UserError {
+  readonly status: number;
+
+  constructor(text: Message, status: number) {
+    super(text);
+    this.status = status;
+  }
+}
+
+async function failure(response: Response, fallback: Message): Promise<OfferError | OfferRefusal> {
   let detail = '';
   try {
     const raw = (await response.json())?.detail;
@@ -264,8 +274,8 @@ async function failure(response: Response, fallback: string): Promise<OfferError
   } catch {
     // no JSON body
   }
-  if (!detail && response.status === 403) detail = 'You may not change what this workspace offers.';
-  return new OfferError(detail || fallback, response.status);
+  if (detail) return new OfferError(detail, response.status);
+  return new OfferRefusal(response.status === 403 ? msg('access.offer.apiErrors.forbidden') : fallback, response.status);
 }
 
 export function createOfferApi(fetcher: Fetcher = authFetch) {
@@ -276,7 +286,7 @@ export function createOfferApi(fetcher: Fetcher = authFetch) {
   return {
     read: async (workspaceId: string, policyId?: string | null): Promise<OfferState> => {
       const response = await fetcher(`${path(workspaceId)}${of(policyId)}`);
-      if (!response.ok) throw await failure(response, `Could not read the workspace's offer (HTTP ${response.status}).`);
+      if (!response.ok) throw await failure(response, msg('access.offer.apiErrors.read', { status: response.status }));
       return (await response.json()) as OfferState;
     },
     /** One write of "<W> access": every change or none (403, 422 name why). */
@@ -286,7 +296,7 @@ export function createOfferApi(fetcher: Fetcher = authFetch) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ changes }),
       });
-      if (!response.ok) throw await failure(response, `Could not save the offer (HTTP ${response.status}).`);
+      if (!response.ok) throw await failure(response, msg('access.offer.apiErrors.save', { status: response.status }));
       return (await response.json()) as OfferState;
     },
     /** Offer or stop offering sources of the search, in one write of "<W> access" (or `policyId`). */
@@ -300,7 +310,7 @@ export function createOfferApi(fetcher: Fetcher = authFetch) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ changes }),
       });
-      if (!response.ok) throw await failure(response, `Could not save the search sources (HTTP ${response.status}).`);
+      if (!response.ok) throw await failure(response, msg('access.offer.apiErrors.saveSearchSources', { status: response.status }));
       return (await response.json()) as OfferState;
     },
     /** The chat models the workspace uses (`['*']`: every one) and its default model (`policyId`:
@@ -316,7 +326,7 @@ export function createOfferApi(fetcher: Fetcher = authFetch) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ models, default: defaultModel }),
       });
-      if (!response.ok) throw await failure(response, `Could not save the models (HTTP ${response.status}).`);
+      if (!response.ok) throw await failure(response, msg('access.offer.apiErrors.saveModels', { status: response.status }));
       return (await response.json()) as OfferState;
     },
     /** Give (or stop giving) files outside the workspace, in one write of "<W> access" (or `policyId`). */
@@ -330,7 +340,7 @@ export function createOfferApi(fetcher: Fetcher = authFetch) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(changes),
       });
-      if (!response.ok) throw await failure(response, `Could not save the files (HTTP ${response.status}).`);
+      if (!response.ok) throw await failure(response, msg('access.offer.apiErrors.saveFiles', { status: response.status }));
       return (await response.json()) as OfferState;
     },
     /** Offer or stop offering ontology files (`{row id: offered}`), in one write of "<W> access"
@@ -341,7 +351,7 @@ export function createOfferApi(fetcher: Fetcher = authFetch) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ changes }),
       });
-      if (!response.ok) throw await failure(response, `Could not save the ontologies (HTTP ${response.status}).`);
+      if (!response.ok) throw await failure(response, msg('access.offer.apiErrors.saveOntologies', { status: response.status }));
       return (await response.json()) as OfferState;
     },
   };

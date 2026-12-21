@@ -271,7 +271,7 @@ function TypeSection({
         <div className="access-builder-type-body">
           {type.description && <p className="access-policy-muted">{type.description}</p>}
           <div className="access-builder-section">
-            <h5 className="access-builder-heading">{t('actions')}</h5>
+            <h5 className="access-builder-heading">{tc('actions')}</h5>
             <ul className="access-builder-items">
               {type.actions.map((action) => (
                 <li key={action.action} className="access-builder-item">

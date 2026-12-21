@@ -44,13 +44,14 @@ export type IndividualsSchema = DatabaseSchema<IndividualRecord, IndividualKey>;
 /** The individuals' columns, in the page's language (names, bucket names, counts). */
 export function useIndividualsSchema(): IndividualsSchema {
   const t = useTranslations('graph.graphIndividualsDatabase.columns');
+  const tCommon = useTranslations('common');
   const text = useText();
   const format = useFormatter();
   return useMemo(() => {
     const count = (value: number | null) => (value === null ? [] : [format.number(value)]);
     const properties: PropertyDef<IndividualRecord, IndividualKey>[] = [
-      { key: 'name', label: t('name'), type: 'title', values: (r) => [r.label] },
-      { key: 'class', label: t('class'), type: 'select', values: (r) => (r.classLabel ? [r.classLabel] : []) },
+      { key: 'name', label: tCommon('instance'), type: 'title', values: (r) => [r.label] },
+      { key: 'class', label: tCommon('class'), type: 'select', values: (r) => (r.classLabel ? [r.classLabel] : []) },
       { key: 'bucket', label: t('bucket'), type: 'select', values: (r) => [bfoBucketName(r.bucket, text)] },
       { key: 'iri', label: t('iri'), type: 'text', values: (r) => [r.uri] },
       { key: 'outgoing', label: t('outgoing'), type: 'text', values: (r) => count(r.outgoing), sortValue: (r) => numberKey(r.outgoing) },
@@ -70,8 +71,9 @@ const VIEW_ICONS = { table: Table2, gallery: LayoutGrid } as const;
 /** The saved views' options and the view types, named in the page's language. */
 function useIndividualViews() {
   const t = useTranslations('graph.graphIndividualsDatabase.views');
+  const tCommon = useTranslations('common');
   return useMemo(() => {
-    const labels: Record<IndividualViewType, string> = { gallery: t('gallery'), table: t('table') };
+    const labels: Record<IndividualViewType, string> = { gallery: tCommon('gallery'), table: tCommon('table') };
     const options: DatabaseViewsOptions<IndividualKey, IndividualViewType> = {
       // v2: Table comes first.
       storagePrefix: 'nexus.graph.individuals.views.v2',
@@ -117,6 +119,7 @@ function PropertyText({ schema, record, propertyKey }: { schema: IndividualsSche
 /** An individual as a Terms tile: its index and bucket, its class's icon, its name, its class. */
 function IndividualTile({ schema, record, index, visible, onOpen }: { schema: IndividualsSchema; record: IndividualRecord; index: number; visible: IndividualKey[]; onOpen: () => void }) {
   const t = useTranslations('graph.graphIndividualsDatabase');
+  const tCommon = useTranslations('common');
   const text = useText();
   return (
     <button
@@ -144,7 +147,7 @@ function IndividualTile({ schema, record, index, visible, onOpen }: { schema: In
           ) : null;
         })}
       <span className="ontology-dashboard-tile-meta">
-        {record.classLabel || t('instance')}
+        {record.classLabel || tCommon('instance')}
         <ArrowUpRight size={12} />
       </span>
     </button>
@@ -271,7 +274,7 @@ export function GraphIndividualsDatabase({
       shown.flatMap((group) => group.records).map((record) => columns.map((property) => property.values(record).join(', '))),
       format,
       `${exportName}_${new Date().toISOString().slice(0, 10)}`,
-      t('exportSheet'),
+      tc('instances'),
     );
   };
 
@@ -290,7 +293,7 @@ export function GraphIndividualsDatabase({
         }}
         actions={view.type === 'table' ? <UsersExportMenu onExport={exportRows} disabled={total === 0} iconOnly /> : undefined}
         count={total}
-        countLabel={(n) => t('count', { count: n })}
+        countLabel={(n) => tc('instanceCount', { count: n })}
         defaultFilterProperty="class"
         groupedTypes={[]}
         iconOnly
@@ -323,7 +326,7 @@ export function GraphIndividualsDatabase({
           {view.type === 'gallery' ? (
             visibleGroups.map((group) => {
               const grid = (
-                <div className="ontology-dashboard-grid" aria-label={group.key === '__all__' ? t('instances') : groupLabel(group)}>
+                <div className="ontology-dashboard-grid" aria-label={group.key === '__all__' ? tc('instances') : groupLabel(group)}>
                   {group.records.map((record) => (
                     <IndividualTile key={record.key} schema={schema} record={record} index={index++} visible={view.visible} onOpen={() => open(record)} />
                   ))}

@@ -9,6 +9,7 @@ const LEVELS = ['bg-muted', 'bg-primary/25', 'bg-primary/50', 'bg-primary/75', '
 
 export function ActivityCalendar({ days, periodStart }: { days: UsageDay[]; periodStart: string }) {
   const t = useTranslations('account.usage.calendar');
+  const tc = useTranslations('common');
   const text = useText();
   const format = useFormatter();
   const { columns, cells, months } = calendarLayout(days, format);
@@ -45,7 +46,7 @@ export function ActivityCalendar({ days, periodStart }: { days: UsageDay[]; peri
         <div className="usage-calendar-legend text-xs text-muted-foreground" aria-label={t('intensity')}>
           {t('less')}
           {LEVELS.map((level) => <span key={level} className={`usage-calendar-cell ${level}`} aria-hidden />)}
-          {t('more')}
+          {tc('more')}
         </div>
       </div>
     </div>

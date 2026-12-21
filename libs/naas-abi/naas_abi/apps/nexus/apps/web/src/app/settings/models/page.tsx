@@ -15,7 +15,7 @@ export default function PlatformModelsPage() {
   return (
     <div className="access-settings-page">
       <OrgSettingsPageHeader
-        title={t('title')}
+        title={tc('models')}
         subtitle={t('subtitle')}
         actions={
           <button

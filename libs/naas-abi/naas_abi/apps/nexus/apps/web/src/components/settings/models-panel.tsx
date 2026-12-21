@@ -56,6 +56,7 @@ const COLUMN_STORAGE_KEY = 'models-panel-visible-columns-v2';
 export function ModelsPanel() {
   // Links keep the policy picked (`?policy=`).
   const t = useTranslations('settings.workspace.shared.models');
+  const tc = useTranslations('common');
   const text = useText();
   const title = useWorkspaceSettingsText().item('models');
   const policyHref = usePolicyHref();
@@ -297,7 +298,7 @@ export function ModelsPanel() {
                   className={cn(columnsMenuOpen && 'bg-muted')}
                 >
                   <SlidersHorizontal size={16} />
-                  {t('columnsButton')}
+                  {tc('columns')}
                   <Badge>{orderedVisibleColumns.length}</Badge>
                 </Button>
                 {columnsMenuOpen && (

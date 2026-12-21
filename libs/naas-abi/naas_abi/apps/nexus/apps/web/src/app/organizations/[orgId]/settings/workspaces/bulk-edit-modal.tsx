@@ -108,7 +108,7 @@ export function BulkEditModal({
         </Notice>
       ) : (
         <>
-          <Field label={t('propertyLabel')} htmlFor="bulk-edit-property">
+          <Field label={tc('property')} htmlFor="bulk-edit-property">
             <Select
               id="bulk-edit-property"
               value={property}

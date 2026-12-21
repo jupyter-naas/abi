@@ -69,6 +69,7 @@ function EnvironmentCard({ entry }: { entry: ResourceEntry }) {
 
 function EnvironmentPreview({ detail }: { detail: ResourceDetail }) {
   const t = useTranslations('settings.platform.system.data.services.codingEnvironment');
+  const tc = useTranslations('common');
   const view = (detail.view ?? {}) as { phase?: string; fields?: Record<string, unknown>; created_at?: string | null };
   const a = detail.entry.attributes;
   if (isTemplate(detail.entry)) return <StatusView fields={view.fields} />;
@@ -83,7 +84,7 @@ function EnvironmentPreview({ detail }: { detail: ResourceDetail }) {
         )}
       </div>
       <div className="data-codenv-owner-block">
-        <span className="data-section-title">{t('owner')}</span>
+        <span className="data-section-title">{tc('owner')}</span>
         <Owner name={a.owner} />
       </div>
       <StatusView fields={view.fields} />

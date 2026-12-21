@@ -174,7 +174,7 @@ export function KnowledgeGraphList({
         },
         {
           id: 'instances',
-          label: t('tabs.instances'),
+          label: tc('instances'),
           icon: Rows3,
           at: 'last',
           active: tab === 'instances',
@@ -246,7 +246,7 @@ export function KnowledgeGraphList({
   return (
     <div className="knowledge-graph-page" data-scope={target.scope}>
       <PageHeader
-        title={t('title')}
+        title={tc('knowledgeGraph')}
         description={target.scope === 'workspace' ? t('descriptionWorkspace') : t('descriptionPlatform')}
         // What the database holds, after the sidebar's filters.
         badge={loading && !overview ? undefined : graphsBadge(records.length)}
@@ -277,17 +277,17 @@ export function KnowledgeGraphList({
       {!error && records.length > 0 ? (
         <div className="knowledge-graph-kpis" role="group" aria-label={t('figuresLabel')} data-testid="graphs-kpis">
           <KpiCard
-            label={t('figures.graphs.label')}
+            label={tc('graphs')}
             value={formatCount(kpis.graphs)}
             hint={<span title={t('figures.graphs.title')}>{t('figures.graphs.hint')}</span>}
           />
           <KpiCard
-            label={t('figures.classes.label')}
+            label={tc('classes')}
             value={formatCount(kpis.classes)}
             hint={<span title={t('figures.classes.title')}>{t('figures.classes.hint')}</span>}
           />
           <KpiCard
-            label={t('figures.instances.label')}
+            label={tc('instances')}
             value={formatCount(kpis.instances)}
             hint={<span title={t('figures.instances.title')}>{t('figures.instances.hint')}</span>}
           />
@@ -400,12 +400,13 @@ export function GraphDetail({
   children: ReactNode;
 }) {
   const t = useTranslations('graph.knowledgeGraphPage');
+  const tCommon = useTranslations('common');
   const format = useFormatter();
   const kpis = overview ? graphKpis(overview, format) : null;
   return (
     <div className="knowledge-graph-page knowledge-graph-detail">
       <PageHeader
-        leading={<SettingsBackButton label={t('title')} onClick={onBack} />}
+        leading={<SettingsBackButton label={tCommon('knowledgeGraph')} onClick={onBack} />}
         title={title}
         description={description}
         badge={badge}
@@ -414,7 +415,7 @@ export function GraphDetail({
       {overviewError ? <Notice tone="error">{overviewError}</Notice> : null}
       {kpis ? (
         <>
-          <KpiStrip items={kpis.summary} label={t('overview')} />
+          <KpiStrip items={kpis.summary} label={tCommon('overview')} />
           <KpiStrip items={kpis.breakdown} label={t('breakdown')} wide />
         </>
       ) : null}
@@ -481,10 +482,10 @@ export function InstancePanel({
     classes.length === 1
       ? onlyClass?.label || classes[0].split(/[/#]/).pop() || t('classInstances')
       : classes.length
-        ? t('classCount', { count: classes.length })
+        ? tc('classCount', { count: classes.length })
         : t('allInstances');
   const graphLabel =
-    graphs.length === 1 ? labels[graphs[0]] || t('selectedGraph') : graphs.length ? t('graphCount', { count: graphs.length }) : t('allGraphs');
+    graphs.length === 1 ? labels[graphs[0]] || t('selectedGraph') : graphs.length ? tc('graphCount', { count: graphs.length }) : t('allGraphs');
   const items = useMemo(
     () =>
       (request.data?.items ?? []).map((item) => {
@@ -534,7 +535,7 @@ export function InstancePanel({
     );
 
   return (
-    <section className="knowledge-graph-instances" data-revision={revision} aria-label={t('section')}>
+    <section className="knowledge-graph-instances" data-revision={revision} aria-label={tc('instances')}>
       <div className="knowledge-graph-instances-toolbar">
         <div className="knowledge-graph-instances-heading">
           <h3>{title}</h3>
@@ -591,7 +592,7 @@ export function InstancePanel({
           )}
         </div>
         {inspect && selected?.graph_uri ? (
-          <aside className="graph-instance-panel" aria-label={t('instance')}>
+          <aside className="graph-instance-panel" aria-label={tc('instance')}>
             <InstanceInspector
               key={`${selected.graph_uri}:${selected.uri}`}
               instance={selected}
@@ -652,6 +653,7 @@ export function KnowledgeGraphPage({
 }) {
   const t = useTranslations('graph.knowledgeGraphPage');
   const tInstances = useTranslations('graph.knowledgeGraphPage.instances');
+  const tCommon = useTranslations('common');
   const text = useText();
   const router = useRouter();
   const query = useSearchParams().toString();
@@ -736,7 +738,7 @@ export function KnowledgeGraphPage({
     );
   return (
     <GraphDetail
-      title={single ? graph?.label || single.split(/[/#]/).pop() || single : scope.graphs.length ? tInstances('graphCount', { count: scope.graphs.length }) : tInstances('allGraphs')}
+      title={single ? graph?.label || single.split(/[/#]/).pop() || single : scope.graphs.length ? tCommon('graphCount', { count: scope.graphs.length }) : tInstances('allGraphs')}
       description={single ?? t('acrossGraphs')}
       badge={graph?.role_label}
       onBack={toList}

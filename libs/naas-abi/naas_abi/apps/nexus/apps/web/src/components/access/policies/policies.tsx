@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, CornerDownRight, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
 import { IamAdminError } from '@/lib/iam-admin/api';
 import type { AttachmentView, PolicyView } from '@/lib/iam-admin/types';
 import type { AccessViewProps } from '../access-props';
@@ -106,6 +107,7 @@ type Props = AccessViewProps & {
 export function PoliciesView({ api, can, scope, directory, nonce = 0, open, focus = null, onFocus }: Props) {
   const t = useTranslations('access.policies');
   const tc = useTranslations('common');
+  const text = useText();
   const kindLabel = (policy: PolicyView) => t('kind', { kind: kindOf(policy) });
   const lists = can('iam:ListPolicies');
   const holdsOnly = !lists && can('iam:ListAttachments');
@@ -261,7 +263,7 @@ export function PoliciesView({ api, can, scope, directory, nonce = 0, open, focu
 
   const ownerLabel = (policy: PolicyView) => owners[policy.owner_scope ?? PLATFORM]?.label ?? '';
   const columns: ListColumn<PolicyView>[] = [
-    { id: 'name', label: t('columns.policy'), sortBy: (p) => p.name.toLowerCase(), values: (p) => [p.name] },
+    { id: 'name', label: tc('policy'), sortBy: (p) => p.name.toLowerCase(), values: (p) => [p.name] },
     { id: 'owner', label: tc('owner'), sortBy: ownerLabel, values: (p) => [ownerLabel(p)] },
     {
       id: 'kind',
@@ -291,7 +293,7 @@ export function PoliciesView({ api, can, scope, directory, nonce = 0, open, focu
   );
   const list = useListControls(listedHere, { searchText: (p) => [p.name, p.id, ownerLabel(p)], columns });
   const heldColumns: ListColumn<Held>[] = [
-    { id: 'name', label: t('columns.policy'), sortBy: (h) => h.name.toLowerCase(), values: (h) => [h.name] },
+    { id: 'name', label: tc('policy'), sortBy: (h) => h.name.toLowerCase(), values: (h) => [h.name] },
     { id: 'holders', label: t('columns.heldBy'), sortBy: (h) => h.holders, values: (h) => [String(h.holders)] },
   ];
   const heldList = useListControls(held, { searchText: (h) => [h.name, h.id], columns: heldColumns });
@@ -325,7 +327,7 @@ export function PoliciesView({ api, can, scope, directory, nonce = 0, open, focu
     return (
       <div className="access-policy-page access-instance-page" data-policy-page={selection.kind === 'new' ? NEW_POLICY : selection.kind === 'policy' ? selection.policy.id : selection.id}>
         <button type="button" className="access-policy-back" onClick={() => select(null)}>
-          <ArrowLeft size={14} /> {t('back')}
+          <ArrowLeft size={14} /> {tc('policies')}
         </button>
         {error && <p className="access-policy-error" role="alert">{error}</p>}
         {selection.kind === 'held' ? (
@@ -340,7 +342,7 @@ export function PoliciesView({ api, can, scope, directory, nonce = 0, open, focu
           {selection.kind === 'policy' && levelPolicyOf(selection.policy) && (
             <section className="access-policy-level" data-level-summary={levelPolicyOf(selection.policy)!.level}>
               <h3 className="access-policy-title">{t('levelGrants', { name: selection.policy.name })}</h3>
-              <p className="access-policy-muted">{levelPolicyOf(selection.policy)!.summary}</p>
+              <p className="access-policy-muted">{text(levelPolicyOf(selection.policy)!.summary)}</p>
               <p className="access-policy-muted">{t('levelNote')}</p>
             </section>
           )}
@@ -400,7 +402,7 @@ export function PoliciesView({ api, can, scope, directory, nonce = 0, open, focu
               <span
                 className="platform-users-badge access-policy-badge"
                 data-level-policy={levelPolicyOf(policy)!.level}
-                title={levelPolicyOf(policy)!.summary}
+                title={text(levelPolicyOf(policy)!.summary)}
               >
                 {t('levelBadge')}
               </span>
@@ -477,7 +479,7 @@ export function PoliciesView({ api, can, scope, directory, nonce = 0, open, focu
       {lists ? (
         <>
         <div className="org-settings-users-table-wrap">
-          <table className="org-settings-users-table" aria-label={t('tableLabel')}>
+          <table className="org-settings-users-table" aria-label={tc('policies')}>
             <ListHead columns={columns} controls={list} />
             <tbody>
               {paged.pageRows.map(({ policy, depth }) => (
@@ -533,7 +535,7 @@ export function PoliciesView({ api, can, scope, directory, nonce = 0, open, focu
                               type="button"
                               className="org-settings-users-remove"
                               title={tc('delete')}
-                              aria-label={t('deleteNamed', { name: policy.name })}
+                              aria-label={tc('deleteNamed', { name: policy.name })}
                               onClick={() => setConfirming(policy.id)}
                             >
                               <Trash2 size={16} />

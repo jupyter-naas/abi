@@ -47,6 +47,7 @@ export function TraceHeader({
   onExpand?: () => void;
 }) {
   const t = useTranslations('settings.platform.system.traces');
+  const tc = useTranslations('common');
   const root = useMemo(() => buildRows(trace)[0]?.span, [trace]);
   const errors = trace.services.reduce((n, s) => n + s.errors, 0);
   return (
@@ -61,7 +62,7 @@ export function TraceHeader({
               {root.name}
             </>
           ) : (
-            t('trace')
+            tc('trace')
           )}
         </h2>
         <div className="trace-id">
@@ -77,7 +78,7 @@ export function TraceHeader({
           </dd>
         </div>
         <div>
-          <dt>{t('duration')}</dt>
+          <dt>{tc('duration')}</dt>
           <dd>{formatSpanMs(trace.duration_ms)}</dd>
         </div>
         <div>

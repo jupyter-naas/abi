@@ -17,6 +17,7 @@ import type { AnalyticsEvent, OverviewResponse } from '../types';
 export function OverviewTab({ scope, filters, timeZone, granularity, onUserPick }: AnalyticsTabProps) {
   const t = useTranslations('analytics.overview');
   const tc = useTranslations('analytics.common');
+  const tCommon = useTranslations('common');
   const format = useFormatter();
   const { data, loading, error } = useAnalytics<OverviewResponse>(scope, '/overview', filters);
 
@@ -91,7 +92,7 @@ export function OverviewTab({ scope, filters, timeZone, granularity, onUserPick 
                   sublabel: p.page_path,
                   value: p.views,
                 }))}
-                valueLabel={(v) => tc('views', { count: v })}
+                valueLabel={(v) => tCommon('viewCount', { count: v })}
               />
             </Card>
           </div>

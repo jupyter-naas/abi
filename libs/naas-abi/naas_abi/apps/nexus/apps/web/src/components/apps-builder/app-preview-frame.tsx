@@ -29,6 +29,7 @@ type Props = {
  */
 export function AppPreviewFrame({ src, version, title, onError, onLoadStart }: Props) {
   const t = useTranslations('apps.editor.preview');
+  const tc = useTranslations('common');
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const [device, setDevice] = useState<Device>('desktop');
   const [loading, setLoading] = useState(true);
@@ -76,7 +77,7 @@ export function AppPreviewFrame({ src, version, title, onError, onLoadStart }: P
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex items-center gap-1 border-b border-border px-2 py-1">
         <span className="mr-auto text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-          {t('title')}
+          {tc('preview')}
         </span>
         {loading && src && <Loader2 size={12} className="mr-1 animate-spin text-muted-foreground" />}
         {deviceBtn('desktop', Laptop, t('devices.desktop'))}

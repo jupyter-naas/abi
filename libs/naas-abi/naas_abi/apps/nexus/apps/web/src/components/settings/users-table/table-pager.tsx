@@ -79,11 +79,11 @@ function PagerNav({
       <span data-field="rows-shown">{rowsShown}</span>
       <span className="settings-table-pager-controls">
         <label className="settings-table-pager-size">
-          {t('rowsPerPage')}
+          {tc('rowsPerPage')}
           <select
             value={size}
             onChange={(event) => onSize(Number(event.target.value) as PageSize)}
-            aria-label={t('rowsPerPage')}
+            aria-label={tc('rowsPerPage')}
             data-field="page-size"
             disabled={busy}
           >
@@ -99,7 +99,7 @@ function PagerNav({
           className="settings-table-pager-button"
           onClick={onPrevious}
           disabled={busy || !canPrevious}
-          aria-label={t('previousPage')}
+          aria-label={tc('previousPage')}
           data-action="previous-page"
         >
           <ChevronLeft size={14} />
@@ -111,7 +111,7 @@ function PagerNav({
           className="settings-table-pager-button"
           onClick={onNext}
           disabled={busy || !canNext}
-          aria-label={t('nextPage')}
+          aria-label={tc('nextPage')}
           data-action="next-page"
         >
           {tc('next')}

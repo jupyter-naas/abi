@@ -36,7 +36,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { useConfirm } from '@/components/ui/dialogs';
 import { PendingInvitations } from '@/components/invitations/pending-invitations';
 import { ColumnResizeHandle } from '@/components/ui/split-pane';
-import { ColumnFilterPopover } from '@/components/graph/explore/ColumnFilterPopover';
+import { ColumnFilterPopover } from '@/components/ui/column-filter-popover';
 import { useIsMobile } from '@/hooks/use-is-mobile';
 import { isBlank, type ColumnFilterState } from '@/lib/graph-query/filters';
 import type { FacetBucket } from '@/lib/graph-query/types';
@@ -414,7 +414,7 @@ export default function OrgUsersPage() {
       }
       if (columnId === 'role') {
         const names = [...new Set(user.roles.map((r) => r.name))];
-        return names.length > 0 ? names : [t('noRole')];
+        return names.length > 0 ? names : [tc('noRole')];
       }
       const names = assignedNamesByUser[user.userId] || [];
       return names.length > 0 ? names : [t('noWorkspaces')];
@@ -607,7 +607,7 @@ export default function OrgUsersPage() {
                 setColumnFilters({});
               }}
             >
-              {t('clearFilters')}
+              {tc('clearSearchAndFilters')}
             </button>
           </p>
         )}

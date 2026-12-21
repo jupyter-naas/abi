@@ -12,12 +12,13 @@ import { useStartNewChat } from '../lib/use-start-new-chat';
  */
 export function ChatMenuBar() {
   const t = useTranslations('chat.menu');
+  const tc = useTranslations('common');
   const nav = useNavText();
   const startNewChat = useStartNewChat();
   return (
     <MenuBar label={t('label')} title={nav.label('chat')} testId="chat-menu-bar">
       <Menu
-        label={t('file')}
+        label={tc('file')}
         testId="chat-menu-file"
         itemTestIdPrefix="chat-menuitem-"
         items={[{ id: 'new-chat', label: t('newChat'), shortcut: 'Ctrl+I', onSelect: startNewChat }]}

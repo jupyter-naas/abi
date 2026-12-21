@@ -109,7 +109,7 @@ export function GraphMenuBar() {
     { id: 'network', label: t('view.openNetwork'), onSelect: openNetwork },
     { id: 'individuals', label: t('view.manageInstances'), onSelect: () => router.push(`${root}/individuals${inGraph}`) },
     { id: 'sep-refresh', kind: 'separator' },
-    { id: 'refresh', label: busy ? t('view.refreshing') : tc('refresh'), disabled: busy, onSelect: () => void refresh() },
+    { id: 'refresh', label: busy ? tc('refreshing') : tc('refresh'), disabled: busy, onSelect: () => void refresh() },
   ];
   return (
     <>
@@ -119,7 +119,7 @@ export function GraphMenuBar() {
         className="flex-wrap"
         trailing={error ? <span role="alert" className="ml-2 text-xs text-destructive">{t('failed', { action: error })}</span> : null}
       >
-        <Menu label={t('file.label')} items={fileItems} />
+        <Menu label={tc('file')} items={fileItems} />
         <Menu label={t('view.label')} items={viewItems} />
       </MenuBar>
       {dialog}

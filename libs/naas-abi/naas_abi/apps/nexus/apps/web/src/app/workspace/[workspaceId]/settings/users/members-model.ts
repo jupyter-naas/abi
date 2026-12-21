@@ -74,7 +74,7 @@ export function readWorkspaceMember(m: Record<string, unknown>): WorkspaceMember
   };
 }
 
-export function levelLabel(level: Level | null): string {
+export function levelLabel(level: Level | null): Text {
   return level ? LEVEL_LABELS[level] : '—';
 }
 
@@ -129,7 +129,7 @@ export function memberCellValues(row: WorkspaceMemberRow, column: MemberColumnId
 export function memberSearchTexts(row: WorkspaceMemberRow, text: ShowText): string[] {
   return [
     ...MEMBER_COLUMNS.flatMap((column) => memberCellValues(row, column.id, text)),
-    row.level ? levelLabel(row.level) : '',
+    row.level ? text(levelLabel(row.level)) : '',
     row.status === 'invited' ? text(INVITED) : '',
   ];
 }

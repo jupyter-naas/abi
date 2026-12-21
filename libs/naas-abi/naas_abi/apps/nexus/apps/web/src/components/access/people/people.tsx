@@ -23,7 +23,8 @@ import { principalLabel } from '../attachments/attachments-model';
 import { groupHolders, peopleAt, type PersonRow } from './people-model';
 import './people.css';
 
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const message = (e: unknown) =>
+  e instanceof UserError ? translate(e.text) : e instanceof Error ? e.message : String(e);
 
 type Props = AccessViewProps & {
   /** Changes a member's role (tests pass a fake); the membership routes by default. */
@@ -189,7 +190,7 @@ export function PeopleView({
         <table className="access-table">
           <thead>
             <tr>
-              <th>{t('columns.who')}</th>
+              <th>{tc('who')}</th>
               <th>{tc('role')}</th>
               <th>{t('columns.policies')}</th>
               <th>{t('columns.viaGroups')}</th>
@@ -229,7 +230,7 @@ export function PeopleView({
                         value={person.role ?? ''}
                         onChange={(e) => void run(() => changeRole(target, person.id, e.target.value as BuiltInRole))}
                       >
-                        {person.role === null && <option value="">{t('noRole')}</option>}
+                        {person.role === null && <option value="">{tc('noRole')}</option>}
                         {roles.map((role) => (
                           <option key={role} value={role}>
                             {roleLabel(role)}

@@ -18,9 +18,10 @@ function Unavailable({ state }: { state: Exclude<Resource<unknown>, null | { ok:
 
 function ServerSummary({ server }: { server: NatsServer }) {
   const t = useTranslations('settings.platform.system.nats');
+  const tCommon = useTranslations('common');
   return (
     <div className="system-kpis">
-      <KpiCard label={t('version')} value={server.version} hint={server.server_name || server.server_id} />
+      <KpiCard label={tCommon('version')} value={server.version} hint={server.server_name || server.server_id} />
       <KpiCard label={t('uptime')} value={server.uptime} />
       <KpiCard label={t('connections')} value={formatCount(server.connections)} hint={t('sinceStart', { count: formatCount(server.total_connections) })} />
       <KpiCard label={t('subscriptions')} value={formatCount(server.subscriptions)} />

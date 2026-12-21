@@ -91,7 +91,7 @@ export function ModuleItemsPage({
   const columns = useMemo(
     () =>
       moduleItemColumns(spec, (id) =>
-        id === 'name' ? t(`pages.${page}.nameLabel`) : id === 'module' ? t('module') : tc(id)
+        id === 'name' ? t(`pages.${page}.nameLabel`) : id === 'module' ? tc('module') : tc(id)
       ),
     [spec, page, t, tc]
   );
@@ -116,7 +116,7 @@ export function ModuleItemsPage({
   const exportShown = (format: UsersExportFormat) => {
     const date = new Date().toISOString().slice(0, 10);
     const headers = MODULE_ITEM_EXPORT_COLUMNS.map((id) =>
-      id === 'name' ? tc('name') : id === 'key' ? t('key') : id === 'module' ? t('module') : tc(id)
+      id === 'name' ? tc('name') : id === 'key' ? tc('key') : id === 'module' ? tc('module') : tc(id)
     );
     downloadTableExport(headers, shown.map((item) => moduleItemExportRow(item, enabledText)), format, `${page}_${date}`, title);
   };

@@ -104,6 +104,7 @@ function hexToHSL(hex: string): string {
 export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
   const navText = useNavText();
   const t = useTranslations('shell.layout');
+  const tc = useTranslations('common');
   // Subscribe to reactive state to trigger re-render on workspace change
   const workspaces = useWorkspaceStore((state) => state.workspaces);
   const currentWorkspaceId = useWorkspaceStore((state) => state.currentWorkspaceId);
@@ -476,7 +477,7 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
               <ShellDrawer
                 key={drawer}
                 side={drawer === 'column' ? 'left' : 'right'}
-                label={drawer === 'column' && column ? navText.section(column) : drawer === 'ai' ? t('abiPane') : t('activityPane')}
+                label={drawer === 'column' && column ? navText.section(column) : drawer === 'ai' ? t('abiPane') : tc('activity')}
                 onClose={() => closeShellPane(drawer)}
               >
                 {drawer === 'column' ? <SectionPanel /> : drawer === 'ai' ? <AIPane /> : <ActivityPane />}

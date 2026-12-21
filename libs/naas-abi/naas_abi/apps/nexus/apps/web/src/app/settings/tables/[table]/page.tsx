@@ -17,7 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { authFetch } from '@/stores/auth';
-import { ColumnFilterPopover } from '@/components/graph/explore/ColumnFilterPopover';
+import { ColumnFilterPopover } from '@/components/ui/column-filter-popover';
 import { isBlank, type ColumnFilterState } from '@/lib/graph-query/filters';
 import type { FacetBucket } from '@/lib/graph-query/types';
 import { OrgSettingsPageHeader } from '@/app/organizations/[orgId]/settings/components/org-settings-page-header';
@@ -309,7 +309,7 @@ export default function PlatformTablePage() {
                 setColumnFilters({});
               }}
             >
-              {t('clearFilters')}
+              {tc('clearSearchAndFilters')}
             </button>
           </p>
         )}
@@ -436,7 +436,7 @@ export default function PlatformTablePage() {
                 className="org-settings-users-secondary-button"
                 onClick={() => goToPage(pager.page - 1)}
                 disabled={pager.page === 0}
-                aria-label={t('table.previousPage')}
+                aria-label={tc('previousPage')}
               >
                 <ChevronLeft size={14} />
                 {tc('previous')}
@@ -447,7 +447,7 @@ export default function PlatformTablePage() {
                 className="org-settings-users-secondary-button"
                 onClick={() => goToPage(pager.page + 1)}
                 disabled={pager.page >= pager.pageCount - 1}
-                aria-label={t('table.nextPage')}
+                aria-label={tc('nextPage')}
               >
                 {tc('next')}
                 <ChevronRight size={14} />

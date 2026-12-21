@@ -25,7 +25,7 @@ export function SystemServices({ view }: { view: KernelServicesView }) {
               <th>{t('adapters')}</th>
               <th>{t('natsService')}</th>
               <th>{tc('status')}</th>
-              <th className="system-num">{t('instances')}</th>
+              <th className="system-num">{tc('instances')}</th>
               <th className="system-num">{t('requests')}</th>
               <th className="system-num">{t('errors')}</th>
               <th className="system-num">{t('avgLatency')}</th>

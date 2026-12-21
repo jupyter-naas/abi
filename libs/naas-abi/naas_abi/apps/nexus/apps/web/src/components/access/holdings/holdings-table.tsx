@@ -55,6 +55,7 @@ export function HoldingsTable({ rows, names, actionsAt, here, onDetach, onOpenGr
   const levelLabel = useLevelText();
   const platformAccess = usePlatformAccessLabel();
   const t = useTranslations('access.holdings');
+  const tc = useTranslations('common');
   if (rows.length === 0) return <p className="access-holding-empty">{empty}</p>;
 
   const opens = (owner: string | null | undefined) =>
@@ -66,9 +67,9 @@ export function HoldingsTable({ rows, names, actionsAt, here, onDetach, onOpenGr
         <thead>
           <tr>
             <th>{t('columns.policy')}</th>
-            <th title={t('columns.scopeHint')}>{t('columns.scope')}</th>
+            <th title={t('columns.scopeHint')}>{tc('scope')}</th>
             <th>{t('columns.through')}</th>
-            <th aria-label={t('columns.actions')} />
+            <th aria-label={tc('actions')} />
           </tr>
         </thead>
         <tbody>

@@ -10,6 +10,7 @@ import { useText } from '@/i18n/message';
 
 export function SystemOverview({ overview }: { overview: Overview }) {
   const t = useTranslations('settings.platform.system.overview');
+  const tc = useTranslations('common');
   const text = useText();
   const remoteTotal = Object.values(overview.remote_modules).reduce((n, c) => n + c, 0);
   const ready = overview.remote_modules.READY ?? 0;
@@ -34,7 +35,7 @@ export function SystemOverview({ overview }: { overview: Overview }) {
           />
           <KpiCard
             label={t('tracing')}
-            value={overview.telemetry?.enabled ? t('on') : t('off')}
+            value={overview.telemetry?.enabled ? t('on') : tc('off')}
             hint={
               overview.telemetry?.enabled ? (
                 <>

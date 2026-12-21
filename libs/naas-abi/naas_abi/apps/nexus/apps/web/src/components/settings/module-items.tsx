@@ -9,6 +9,7 @@
 import { StatusLine } from '@/components/ui/status-line';
 import { useMemo, type MouseEvent } from 'react';
 import { useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
 import { AlertCircle } from 'lucide-react';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Notice } from '@/components/ui/notice';
@@ -31,6 +32,7 @@ const stop = (event: MouseEvent) => event.stopPropagation();
 /** What a save did, why it failed, and whether the policy may change here. */
 export function ModuleItemsStatus({ state }: { state: ModuleItems }) {
   const t = useTranslations('settings.workspace.shared.moduleItems');
+  const text = useText();
   const edited = state.offer?.policy ?? state.offer?.access_policy ?? null;
   return (
     <>
@@ -44,7 +46,7 @@ export function ModuleItemsStatus({ state }: { state: ModuleItems }) {
         <UnnarrowedNotice policy={edited?.name} />
       ) : state.offer && !state.editable ? (
         <Notice tone="info">
-          {edited ? t('readOnly', { name: edited.name }) : noAccessPolicyText(state.target)}
+          {edited ? t('readOnly', { name: edited.name }) : text(noAccessPolicyText(state.target))}
         </Notice>
       ) : null}
     </>

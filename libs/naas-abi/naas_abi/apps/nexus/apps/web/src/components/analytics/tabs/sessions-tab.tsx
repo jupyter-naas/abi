@@ -14,6 +14,7 @@ const SHOWN = 200;
 
 export function SessionsTab({ scope, filters, timeZone }: AnalyticsTabProps) {
   const t = useTranslations('analytics.sessions');
+  const tc = useTranslations('common');
   const format = useFormatter();
   const { data, loading, error } = useAnalytics<SessionsResponse>(scope, '/sessions', filters);
   if (loading && !data) return <LoadingBlock />;
@@ -29,12 +30,12 @@ export function SessionsTab({ scope, filters, timeZone }: AnalyticsTabProps) {
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-border/60 text-left text-xs uppercase tracking-wide text-muted-foreground">
-                <th className="px-5 py-3 font-medium">{t('columns.user')}</th>
-                {workspaces && <th className="px-5 py-3 font-medium">{t('columns.workspace')}</th>}
+                <th className="px-5 py-3 font-medium">{tc('user')}</th>
+                {workspaces && <th className="px-5 py-3 font-medium">{tc('workspace')}</th>}
                 <th className="px-5 py-3 font-medium">{t('columns.started')}</th>
-                <th className="px-5 py-3 text-right font-medium">{t('columns.duration')}</th>
+                <th className="px-5 py-3 text-right font-medium">{tc('duration')}</th>
                 <th className="px-5 py-3 text-right font-medium">{t('columns.pageViews')}</th>
-                <th className="px-5 py-3 text-right font-medium">{t('columns.events')}</th>
+                <th className="px-5 py-3 text-right font-medium">{tc('events')}</th>
                 <th className="px-5 py-3 font-medium">{t('columns.device')}</th>
               </tr>
             </thead>

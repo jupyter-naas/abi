@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AlertCircle } from 'lucide-react';
 import { useTranslations } from 'next-intl';
-import { useText } from '@/i18n/message';
+import { translate, UserError, useText } from '@/i18n/message';
 import { useNavText, type NavLabelId } from '@/components/shell/nav-registry';
 import { useWorkspaceSettingsText } from '@/components/shell/settings-nav';
 import { ownerHref } from '@/components/access/policies/policy-owners';
@@ -64,7 +64,7 @@ const DEFAULT_API = createFeatureAccessApi();
 const DEFAULT_LEVELS_API = createAccessLevelsApi();
 
 function message(error: unknown, fallback: string): string {
-  return error instanceof Error && error.message ? error.message : fallback;
+  return error instanceof UserError ? translate(error.text) : error instanceof Error && error.message ? error.message : fallback;
 }
 
 /** The features that are a page of the dock: their names are the dock's (`useNavText`). */
@@ -364,7 +364,7 @@ export function FeatureAccess({
       {unsavedCount > 0 || Object.keys(rowErrors).length > 0 ? (
         <div className="org-settings-general-draft" role="status">
           <p className="org-settings-general-draft-text">
-            {unsavedCount > 0 ? t('draft.unsaved') : t('draft.refused')}
+            {unsavedCount > 0 ? tc('unsavedChanges') : t('draft.refused')}
           </p>
           <button
             type="button"
@@ -373,7 +373,7 @@ export function FeatureAccess({
             className="org-settings-general-draft-discard"
             data-action="discard"
           >
-            {t('draft.discard')}
+            {tc('discardChanges')}
           </button>
         </div>
       ) : null}

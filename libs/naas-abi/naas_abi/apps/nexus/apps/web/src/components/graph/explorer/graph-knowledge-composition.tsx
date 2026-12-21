@@ -135,6 +135,7 @@ export function GraphKnowledgeComposition({
   onOpenIndividual?: (uri: string) => void;
 }) {
   const t = useTranslations('graph.graphKnowledgeComposition');
+  const tc = useTranslations('common');
   const text = useText();
   const [detail, setDetail] = useState<CompositionDetail | null>(null);
   // As an ontology's "To complete": every group shows while no filter is on; a filter keeps its groups.
@@ -203,13 +204,13 @@ export function GraphKnowledgeComposition({
                 : undefined,
               action: t('showInstances'),
             }))}
-            empty={<p className="graph-browser-muted">{t('counting')}</p>}
+            empty={<p className="graph-browser-muted">{tc('counting')}</p>}
           />
         ) : null}
         {shown.includes('classes') ? (
           <BarsGroup
             id="graph-composition-classes"
-            title={t('sets.classes')}
+            title={tc('classes')}
             open={onOpenIndividuals}
             openLabel={t('openInstances')}
             total={individuals}
@@ -238,7 +239,7 @@ export function GraphKnowledgeComposition({
                 action: t('showInstances'),
               };
             })}
-            empty={<p className="graph-browser-muted">{t('counting')}</p>}
+            empty={<p className="graph-browser-muted">{tc('counting')}</p>}
           />
         ) : null}
         {shown.includes('relations') ? (

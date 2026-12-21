@@ -367,7 +367,7 @@ export function WorkspaceOfferEditor({
     const everyClosed = part.every_closed_by ?? null;
     return (
       <div className="access-offer-section" data-offer-section="models">
-        <h4 className="access-offer-heading">{t('models.heading')}</h4>
+        <h4 className="access-offer-heading">{tc('models')}</h4>
         <p className="access-policy-muted">{t('models.intro')}</p>
         <ul className="access-offer-list">
           <li className="access-offer-row" data-offer-models-every="">
@@ -486,7 +486,7 @@ export function WorkspaceOfferEditor({
 
       {has('features') && (
       <div className="access-offer-section" data-offer-section="features">
-        <h4 className="access-offer-heading">{t('features.heading')}</h4>
+        <h4 className="access-offer-heading">{tc('features')}</h4>
         {features === null ? (
           featuresFailure === null ? (
             <p className="access-policy-muted">{t('features.loading')}</p>
@@ -510,7 +510,7 @@ export function WorkspaceOfferEditor({
 
       {has('files') && (
       <div className="access-offer-section" data-offer-section="files">
-        <h4 className="access-offer-heading">{t('files.heading')}</h4>
+        <h4 className="access-offer-heading">{tc('files')}</h4>
         <p className="access-policy-muted">{t('files.intro')}</p>
         <ul className="access-offer-list">
           {workspaceFiles && featureRow(workspaceFiles, t('files.workspaceFiles'))}
@@ -544,7 +544,7 @@ export function WorkspaceOfferEditor({
 
       {has('graphs') && offer.graphs && (
         <div className="access-offer-section" data-offer-section="graphs">
-          <h4 className="access-offer-heading">{t('graphs.heading')}</h4>
+          <h4 className="access-offer-heading">{tc('graphs')}</h4>
           <p className="access-policy-muted">{t('graphs.intro')}</p>
           <ul className="access-offer-list" data-offer-graphs="">
             {graphsSummaryLines(offer.graphs).map((line) => (
@@ -562,7 +562,7 @@ export function WorkspaceOfferEditor({
       {has('models') && offer.models && modelsSection(offer.models)}
       {has('maps') && offer.maps && (
         <div className="access-offer-section" data-offer-section="maps">
-          <h4 className="access-offer-heading">{t('maps.heading')}</h4>
+          <h4 className="access-offer-heading">{tc('maps')}</h4>
           <p className="access-policy-muted">{t('maps.intro')}</p>
           <ul className="access-offer-list" data-offer-maps="">
             {mapsSummaryLines(offer.maps).map((line) => (
@@ -579,7 +579,7 @@ export function WorkspaceOfferEditor({
 
       {has('ontologies') && offer.ontologies && (
         <div className="access-offer-section" data-offer-section="ontologies">
-          <h4 className="access-offer-heading">{t('ontologies.heading')}</h4>
+          <h4 className="access-offer-heading">{tc('ontologies')}</h4>
           <p className="access-policy-muted">{t('ontologies.intro')}</p>
           {offer.ontologies.error ? (
             <p className="access-policy-error" role="alert">

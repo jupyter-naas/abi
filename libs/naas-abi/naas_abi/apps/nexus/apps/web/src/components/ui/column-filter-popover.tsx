@@ -157,7 +157,7 @@ export function ColumnFilterPopover({
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder={t('searchValues')}
+                placeholder={tc('searchValues')}
                 data-testid={`column-filter-search-${columnId}`}
                 className="w-full border bg-background py-1 pl-7 pr-2 text-xs outline-none focus:ring-1 focus:ring-primary"
               />
@@ -171,7 +171,7 @@ export function ColumnFilterPopover({
             ) : facetsError ? (
               <p className="px-3 py-2 text-xs text-destructive">{t('loadFailed')}</p>
             ) : buckets.length === 0 ? (
-              <p className="px-3 py-2 text-xs text-muted-foreground">{t('noValues')}</p>
+              <p className="px-3 py-2 text-xs text-muted-foreground">{tc('noValues')}</p>
             ) : (
               buckets.map((b) => {
                 const checked = selected.has(b.value)

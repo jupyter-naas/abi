@@ -234,7 +234,7 @@ export function DocumentsMenuBar({
   if (onCommit) {
     saveItems.push({
       id: 'commit',
-      label: tm('save'),
+      label: tc('save'),
       shortcut: `${mod}S`,
       disabled: commitDisabled,
       onSelect: onCommit,
@@ -287,7 +287,7 @@ export function DocumentsMenuBar({
   const canToggleManualEdit = Boolean(onManualEditChange) && mode !== 'code';
   const editItems = buildSectionsEditMenu({
     labels: {
-      undo: tm('undo'),
+      undo: tc('undo'),
       redo: tm('redo'),
       duplicate: t('duplicatePage'),
       delete: t('deletePage'),
@@ -316,14 +316,14 @@ export function DocumentsMenuBar({
   const viewItems: MenuEntry[] = [
     {
       id: 'preview',
-      label: tm('preview'),
+      label: tc('preview'),
       disabled: !canChangeMode,
       checked: mode === 'preview',
       onSelect: () => onModeChange?.('preview'),
     },
     {
       id: 'code',
-      label: tm('code'),
+      label: tc('code'),
       disabled: !canChangeMode,
       checked: mode === 'code',
       onSelect: () => onModeChange?.('code'),
@@ -339,7 +339,7 @@ export function DocumentsMenuBar({
   ];
 
   const menus: [string, string, MenuEntry[]][] = [
-    ['file', tm('file'), fileItems],
+    ['file', tc('file'), fileItems],
     ['edit', tm('edit'), editItems],
     ['view', tm('view'), viewItems],
     ['insert', tm('insert'), insertItems],

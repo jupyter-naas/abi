@@ -366,7 +366,7 @@ export default function AgentEditPage() {
         )}
       </Card>
 
-      {listSection(t('cards.tools'), tools, t('noTools'))}
+      {listSection(tc('tools'), tools, t('noTools'))}
       {listSection(t('cards.subagents'), subagents, t('noSubagents'))}
 
       <Card title={t('cards.metadata')}>
@@ -375,7 +375,7 @@ export default function AgentEditPage() {
             [
               [t('metadata.id'), serviceAgent.id, true],
               [tc('workspace'), serviceAgent.workspace_id, true],
-              [t('metadata.class'), serviceAgent.class_name || tc('none'), true],
+              [tc('class'), serviceAgent.class_name || tc('none'), true],
               [t('fields.provider'), serviceAgent.provider || tc('none'), false],
               [t('metadata.model'), serviceAgent.model_id || tc('none'), false],
               [tc('created'), format.dateTime(new Date(serviceAgent.created_at), { dateStyle: 'short', timeStyle: 'medium' }), false],

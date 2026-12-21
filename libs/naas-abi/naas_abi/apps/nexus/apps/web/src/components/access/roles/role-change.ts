@@ -9,6 +9,8 @@
  */
 import { useMemo } from 'react';
 import { useTranslations } from 'next-intl';
+import { msg } from '@/i18n/message';
+import { apiFailure } from '@/lib/invitations';
 import { authFetch } from '@/stores/auth';
 import type { AccessLevel } from '../access-scope';
 
@@ -87,17 +89,6 @@ export function memberPath(target: RoleTarget, userId: string): string {
     : `/api/organizations/${encodeURIComponent(target.organizationId)}/members/${id}`;
 }
 
-async function detailOf(response: Response, fallback: string): Promise<string> {
-  try {
-    const body = await response.json();
-    if (typeof body?.detail === 'string') return body.detail;
-    if (Array.isArray(body?.detail)) return body.detail.map((d: { msg?: string }) => d.msg || String(d)).join(', ');
-  } catch {
-    // no JSON body
-  }
-  return fallback;
-}
-
 type Fetcher = (url: string, options?: RequestInit) => Promise<Response>;
 
 /** Give `userId` `role` at the target; throws IAM's or the route's words when refused. */
@@ -112,5 +103,5 @@ export async function changeMemberRole(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ role }),
   });
-  if (!response.ok) throw new Error(await detailOf(response, 'Could not change the role.'));
+  if (!response.ok) throw await apiFailure(response, msg('access.roles.changeFailed'));
 }

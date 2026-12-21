@@ -160,16 +160,17 @@ export function officeProjectViews(
 /** The database's words in the page's language, stable while it does not change. */
 export function useOfficeDatabaseLabels(): OfficeDatabaseLabels {
   const t = useTranslations('documents.office.database');
+  const tc = useTranslations('common');
   return useMemo(
     () => ({
       properties: {
-        title: t('properties.title'),
+        title: tc('title'),
         template: t('properties.template'),
-        status: t('properties.status'),
+        status: tc('status'),
         updated: t('properties.updated'),
       },
-      status: { active: t('status.active'), archived: t('status.archived') },
-      views: { gallery: t('views.gallery'), table: t('views.table'), list: t('views.list'), archived: t('views.archived') },
+      status: { active: tc('active'), archived: t('status.archived') },
+      views: { gallery: tc('gallery'), table: tc('table'), list: tc('list'), archived: t('views.archived') },
     }),
     [t],
   );

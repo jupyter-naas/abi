@@ -75,7 +75,7 @@ export function CreateKeyForm({
         <select
           value={values.access}
           onChange={(event) => onChange({ ...values, access: event.target.value as ApiKeyAccess })}
-          aria-label={t('create.access')}
+          aria-label={tc('access')}
           className="account-api-keys-create-form-select"
         >
           <option value="full">{t('create.accessFull')}</option>
@@ -205,8 +205,8 @@ export function ApiKeysTable({
       <thead>
         <tr className="account-api-keys-table-head-row">
           <th className="account-api-keys-table-head-cell">{tc('name')}</th>
-          <th className="account-api-keys-table-head-cell">{t('columns.key')}</th>
-          <th className="account-api-keys-table-head-cell">{t('columns.access')}</th>
+          <th className="account-api-keys-table-head-cell">{tc('key')}</th>
+          <th className="account-api-keys-table-head-cell">{tc('access')}</th>
           <th className="account-api-keys-table-head-cell">{tc('created')}</th>
           <th className="account-api-keys-table-head-cell">{t('columns.lastUsed')}</th>
           <th className="account-api-keys-table-head-cell">{t('columns.expires')}</th>
@@ -236,12 +236,12 @@ export function ApiKeysTable({
               {formatKeyDate(format, apiKey.created_at, '—')}
             </td>
             <td className="account-api-keys-table-cell account-api-keys-table-cell-meta">
-              {formatKeyDate(format, apiKey.last_used_at, t('never'))}
+              {formatKeyDate(format, apiKey.last_used_at, tc('never'))}
             </td>
             <td className="account-api-keys-table-cell account-api-keys-table-cell-meta">
               {apiKey.status === 'revoked'
                 ? t('revokedOn', { date: formatKeyDate(format, apiKey.revoked_at, '') }).trim()
-                : formatKeyDate(format, apiKey.expires_at, t('never'))}
+                : formatKeyDate(format, apiKey.expires_at, tc('never'))}
             </td>
             <td className="account-api-keys-table-cell account-api-keys-table-cell-actions">
               {apiKey.status === 'revoked' ? null : confirmingId === apiKey.id ? (
@@ -253,7 +253,7 @@ export function ApiKeysTable({
                     disabled={revokingId === apiKey.id}
                     className="account-api-keys-confirm-yes"
                   >
-                    {revokingId === apiKey.id ? t('revoke.revoking') : t('revoke.action')}
+                    {revokingId === apiKey.id ? t('revoke.revoking') : tc('revoke')}
                   </button>
                   <button
                     type="button"

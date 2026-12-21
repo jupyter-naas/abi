@@ -220,7 +220,7 @@ export function NewUser({
           {providers.length > 1 && (
             <div className="org-settings-field">
               <label className="org-settings-field-label" htmlFor="new-user-provider">
-                {t('provider')}
+                {tc('identityProvider')}
               </label>
               <select
                 id="new-user-provider"

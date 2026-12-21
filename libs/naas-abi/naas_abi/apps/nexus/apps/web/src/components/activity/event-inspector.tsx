@@ -148,12 +148,12 @@ export function EventInspector({
             <span className="data-fact-value">{typeService(event._class_uri)}</span>
           </span>
           <span className="data-fact">
-            <span className="data-fact-label">{t('when')}</span>
+            <span className="data-fact-label">{tc('when')}</span>
             <span className="data-fact-value">{absoluteTime(eventTime(event), timeZone) || '—'}</span>
           </span>
           {actor ? (
             <span className="data-fact">
-              <span className="data-fact-label">{t('actor')}</span>
+              <span className="data-fact-label">{tc('actor')}</span>
               <span className="data-fact-value" title={actor}>
                 {actorName ?? actor}
               </span>
@@ -174,7 +174,7 @@ export function EventInspector({
                 </span>
               ) : null}
               <span className="data-fact">
-                <span className="data-fact-label">{t('policy')}</span>
+                <span className="data-fact-label">{tc('policy')}</span>
                 <span className="data-fact-value data-mono" title={action.policy ?? undefined}>
                   {action.policy ? `${action.policy}${action.statement ? ` ${action.statement}` : ''}` : t('noneMatched')}
                 </span>

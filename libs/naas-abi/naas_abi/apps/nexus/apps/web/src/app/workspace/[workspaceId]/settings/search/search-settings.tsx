@@ -534,7 +534,7 @@ function TopicEditor({ workspaceId, topic, topics, graphs, contract, canEdit, is
           <div key={index} className="space-y-3 border border-border bg-card p-3">
             <fieldset disabled={disabled} className="grid gap-3 sm:grid-cols-[1fr_1fr_auto]">
               <Field label={t('fields.id')}><input className={cn(input, 'font-mono text-xs')} value={row.id} onChange={e => setRow(key, index, { id: e.target.value })} /></Field>
-              <Field label={t('fields.label')}><input className={input} value={row.label} onChange={e => setRow(key, index, { label: e.target.value })} /></Field>
+              <Field label={tc('label')}><input className={input} value={row.label} onChange={e => setRow(key, index, { label: e.target.value })} /></Field>
               <div className="flex items-end gap-1 pb-0.5">
                 <IconButton label={t('moveUp')} onClick={() => moveRow(key, index, -1)} disabled={index === 0}><ChevronUp size={14} /></IconButton>
                 <IconButton label={t('moveDown')} onClick={() => moveRow(key, index, 1)} disabled={index === rows.length - 1}><ChevronDown size={14} /></IconButton>
@@ -646,7 +646,7 @@ function TopicEditor({ workspaceId, topic, topics, graphs, contract, canEdit, is
       </fieldset>
 
       <fieldset disabled={disabled} className="space-y-2">
-        <legend className="mb-1 text-sm font-medium text-foreground">{t('graphs.legend')}</legend>
+        <legend className="mb-1 text-sm font-medium text-foreground">{tc('graphs')}</legend>
         <label className="flex items-center gap-2 text-sm">
           <input type="radio" className={radioClass} checked={draft.graphs.length === 0} onChange={() => set('graphs', [])} />
           {t('graphs.all')} <span className="text-xs text-muted-foreground">{t('graphs.default')}</span>
@@ -739,7 +739,7 @@ function TopicEditor({ workspaceId, topic, topics, graphs, contract, canEdit, is
           <div key={index} className="space-y-3 border border-border bg-card p-3">
             <fieldset disabled={disabled} className="grid gap-3 sm:grid-cols-[1fr_1fr_1fr_auto]">
               <Field label={t('fields.id')}><input className={cn(input, 'font-mono text-xs')} value={section.id} onChange={e => setSection(index, { id: e.target.value })} /></Field>
-              <Field label={t('fields.label')}><input className={input} value={section.label} onChange={e => setSection(index, { label: e.target.value })} /></Field>
+              <Field label={tc('label')}><input className={input} value={section.label} onChange={e => setSection(index, { label: e.target.value })} /></Field>
               <Field label={t('sections.linkTopic')}>
                 <select className={input} value={section.link_topic || ''} onChange={e => setSection(index, { link_topic: e.target.value || null })}>
                   <option value="">{t('sections.noTopic')}</option>

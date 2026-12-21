@@ -232,7 +232,7 @@ export function WorkbookGrid({ html, workspaceId, selectedIndex, onSelect, onCha
   }}>
     {!readOnly && <>
     <div className="sheets-grid-toolbar" role="toolbar" aria-label={t('tools')}>
-      <button aria-label={t('undo')} title={t('undoHint')} disabled={disabled || !history.past.length} onClick={() => undo()}><Undo2 size={16} /></button>
+      <button aria-label={tc('undo')} title={t('undoHint')} disabled={disabled || !history.past.length} onClick={() => undo()}><Undo2 size={16} /></button>
       <button aria-label={t('redo')} title={t('redoHint')} disabled={disabled || !history.future.length} onClick={() => undo(true)}><Redo2 size={16} /></button>
       <span className="sheets-grid-divider" />
       <button disabled={disabled} onClick={async () => {

@@ -30,6 +30,7 @@ const PLATFORM: KnowledgeGraphTarget = { scope: 'platform' };
 export function PlatformKnowledgeGraph() {
   const t = useTranslations('settings.platform.system.data.dashboards');
   const tNav = useTranslations('settings.platform.nav.items');
+  const tc = useTranslations('common');
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
@@ -38,7 +39,7 @@ export function PlatformKnowledgeGraph() {
   const request = useGraphRequest<ExplorerCatalog>(read.endpoint, read.body);
   const catalog = useMemo(() => ({ data: request.data, revision: 0 }), [request.data]);
   return (
-    <SystemFrame title={tNav('knowledgeGraph')} subtitle={t('graphSubtitle')} bare>
+    <SystemFrame title={tc('knowledgeGraph')} subtitle={t('graphSubtitle')} bare>
       <div className="p-6">
         <KnowledgeGraphPage
           target={PLATFORM}

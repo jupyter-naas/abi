@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AlertCircle } from 'lucide-react';
 import { useTranslations } from 'next-intl';
-import { useText } from '@/i18n/message';
+import { translate, UserError, useText } from '@/i18n/message';
 import { useWorkspaceSettingsText } from '@/components/shell/settings-nav';
 import { ownerHref } from '@/components/access/policies/policy-owners';
 import { TopicIcon } from '@/components/search/topic-icon';
@@ -45,7 +45,7 @@ import { scopeGroupLabel } from '@/lib/search-scopes';
 const DEFAULT_API = createOfferApi();
 
 function message(error: unknown, fallback: string): string {
-  return error instanceof Error && error.message ? error.message : fallback;
+  return error instanceof UserError ? translate(error.text) : error instanceof Error && error.message ? error.message : fallback;
 }
 
 /**

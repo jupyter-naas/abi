@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AlertCircle } from 'lucide-react';
 import { useTranslations } from 'next-intl';
-import { msg, useText, type Message, type Text } from '@/i18n/message';
+import { translate, UserError, msg, useText, type Message, type Text } from '@/i18n/message';
 import { useWorkspaceSettingsText } from '@/components/shell/settings-nav';
 import { ownerHref } from '@/components/access/policies/policy-owners';
 import { BulkBar, SelectAllCell, SelectRowCell, onOffActions, useRowSelection } from '@/components/settings/bulk-access';
@@ -39,7 +39,7 @@ import {
 const DEFAULT_API = createOfferApi();
 
 function message(error: unknown, fallback: Message): Text {
-  return error instanceof Error && error.message ? error.message : fallback;
+  return error instanceof UserError ? translate(error.text) : error instanceof Error && error.message ? error.message : fallback;
 }
 
 

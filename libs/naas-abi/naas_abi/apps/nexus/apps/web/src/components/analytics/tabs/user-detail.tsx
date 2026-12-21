@@ -31,6 +31,7 @@ export function UserDetailTab({
     filters
   );
   const t = useTranslations('analytics.userDetail');
+  const tCommon = useTranslations('common');
   const tc = useTranslations('analytics.common');
   const text = useText();
   const format = useFormatter();
@@ -70,7 +71,7 @@ export function UserDetailTab({
           icon={Clock}
         />
         <KpiCard
-          label={t('lastSeen')}
+          label={tCommon('lastSeen')}
           value={formatRelative(format, data.last_seen)}
           hint={formatDateTime(format, data.last_seen, timeZone)}
           icon={Activity}
@@ -80,7 +81,7 @@ export function UserDetailTab({
         <KpiCard
           label={t('mostVisitedPage')}
           value={data.most_visited_page?.title ?? '—'}
-          hint={data.most_visited_page ? tc('views', { count: data.most_visited_page.views }) : undefined}
+          hint={data.most_visited_page ? tCommon('viewCount', { count: data.most_visited_page.views }) : undefined}
           icon={FileText}
         />
         <KpiCard
@@ -101,7 +102,7 @@ export function UserDetailTab({
                 sublabel: p.page_path,
                 value: p.views,
               }))}
-              valueLabel={(v) => tc('views', { count: v })}
+              valueLabel={(v) => tCommon('viewCount', { count: v })}
               emptyText={t('noPages')}
             />
           </Card>

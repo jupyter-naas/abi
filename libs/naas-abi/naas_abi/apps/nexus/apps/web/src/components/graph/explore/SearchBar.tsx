@@ -158,13 +158,13 @@ export function SearchBar({ workspaceId, graphUris, onPick }: SearchBarProps) {
           {error !== null ? (
             <p className="px-3 py-2 text-xs text-destructive">{error || t('failed')}</p>
           ) : loading && hits.length === 0 ? (
-            <p className="px-3 py-2 text-xs text-muted-foreground">{t('searching')}</p>
+            <p className="px-3 py-2 text-xs text-muted-foreground">{tc('searching')}</p>
           ) : hits.length === 0 ? (
             <p className="px-3 py-2 text-xs text-muted-foreground">{t('noMatches')}</p>
           ) : (
             <>
               {classes.length > 0 && (
-                <Group title={t('classes')}>
+                <Group title={tc('classes')}>
                   {classes.map((h, i) => (
                     <ResultRow
                       key={`c:${h.uri}:${h.graph_uri}`}
@@ -179,7 +179,7 @@ export function SearchBar({ workspaceId, graphUris, onPick }: SearchBarProps) {
                 </Group>
               )}
               {individuals.length > 0 && (
-                <Group title={t('instances')}>
+                <Group title={tc('instances')}>
                   {individuals.map((h, i) => {
                     const idx = classes.length + i
                     return (
@@ -229,6 +229,7 @@ function ResultRow({
   onHover?: () => void
 }) {
   const t = useTranslations('graph.explore.searchBar')
+  const tCommon = useTranslations('common');
   return (
     <button
       ref={innerRef}
@@ -248,7 +249,7 @@ function ResultRow({
         <span className="truncate text-[10px] text-muted-foreground">
           {hit.kind === 'individual'
             ? hit.class_label
-            : t('instanceCount', { count: hit.instance_count })}{' '}
+            : tCommon('instanceCount', { count: hit.instance_count })}{' '}
           · {compactUri(hit.graph_uri)}
         </span>
       </span>

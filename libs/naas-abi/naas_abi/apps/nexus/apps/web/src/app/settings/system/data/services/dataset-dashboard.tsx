@@ -57,6 +57,7 @@ export function PlatformDatasetTable({
 }) {
   const t = useTranslations('settings.platform.system.data.dashboards');
   const tNav = useTranslations('settings.platform.nav.items');
+  const tc = useTranslations('common');
   const api = useMemo(() => injected ?? createPlatformDatasetsApi(), [injected]);
   // History, as in a workspace; the resources API has none (501), so no tab here.
   const history = useHistoryTab(api, namespace, table);
@@ -73,7 +74,7 @@ export function PlatformDatasetTable({
   const [reloads, setReloads] = useState(0);
   const go = (query: string) => router.push(query ? `${pathname}?${query}` : pathname);
   return (
-    <SystemFrame title={tNav('datasets')} subtitle={t('datasetsSubtitle')} bare>
+    <SystemFrame title={tc('datasets')} subtitle={t('datasetsSubtitle')} bare>
       <div className="p-6">
         <DatasetTablePage
           key={reloads}
@@ -108,6 +109,7 @@ export function PlatformDatasetTable({
 export function PlatformDatasetsDashboard({ api: injected, jobsApi }: { api?: DatasetsApi; jobsApi?: JobsApi | null }) {
   const t = useTranslations('settings.platform.system.data.dashboards');
   const tNav = useTranslations('settings.platform.nav.items');
+  const tCommon = useTranslations('common');
   const api = useMemo(() => injected ?? createPlatformDatasetsApi(), [injected]);
   // The platform's jobs, read once for the page: Fresh / Stale badges.
   const { lineageFor } = useNamespaceJobs({ scope: 'platform', api: jobsApi });
@@ -144,7 +146,7 @@ export function PlatformDatasetsDashboard({ api: injected, jobsApi }: { api?: Da
   const go = useCallback((query: string) => router.push(query ? `${pathname}?${query}` : pathname), [router, pathname]);
 
   return (
-    <SystemFrame title={tNav('datasets')} subtitle={t('datasetsSubtitle')} bare>
+    <SystemFrame title={tCommon('datasets')} subtitle={t('datasetsSubtitle')} bare>
       <div className="p-6">
         <DatasetsDashboard
           scope="platform"

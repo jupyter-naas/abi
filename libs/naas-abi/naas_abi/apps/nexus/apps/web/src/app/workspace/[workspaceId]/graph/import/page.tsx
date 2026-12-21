@@ -477,12 +477,12 @@ export default function ImportPage() {
                   ) : analysis ? (
                     <div className="grid grid-cols-4 gap-3">
                       <KpiCard
-                        label={t('classes')}
+                        label={tc('classes')}
                         value={analysis.classes_subjects}
                         icon={Network}
                       />
                       <KpiCard
-                        label={t('individuals')}
+                        label={tc('individuals')}
                         value={analysis.named_individuals_subjects}
                         icon={Users}
                       />
@@ -492,7 +492,7 @@ export default function ImportPage() {
                         icon={GitBranch}
                       />
                       <KpiCard
-                        label={t('objectProperties')}
+                        label={tc('objectProperties')}
                         value={analysis.object_properties_subjects}
                         icon={FileText}
                       />
@@ -657,8 +657,8 @@ export default function ImportPage() {
                       <thead>
                         <tr className="border-b bg-muted/30">
                           <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">{tc('date')}</th>
-                          <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">{t('file')}</th>
-                          <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">{t('graph')}</th>
+                          <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">{tc('file')}</th>
+                          <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">{tc('graph')}</th>
                           <th className="px-4 py-2.5 text-right font-medium text-muted-foreground">{t('triples')}</th>
                           <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">{tc('status')}</th>
                         </tr>

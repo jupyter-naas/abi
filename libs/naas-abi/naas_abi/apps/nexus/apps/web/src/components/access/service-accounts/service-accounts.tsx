@@ -84,7 +84,7 @@ export function ServiceAccountsView({ api, can, nonce }: PlatformViewProps) {
       sortBy: (a) => a.account_kind,
       values: (a) => [t('accountKind', { kind: a.account_kind })],
     },
-    { id: 'status', label: t('columns.status'), sortBy: (a) => a.status, values: (a) => [t('status', { status: a.status })] },
+    { id: 'status', label: tc('status'), sortBy: (a) => a.status, values: (a) => [t('status', { status: a.status })] },
     { id: 'keys', label: t('columns.keys'), sortBy: (a) => a.active_keys, values: (a) => [String(a.active_keys)] },
   ];
   const list = useListControls(accounts, {
@@ -238,7 +238,7 @@ export function ServiceAccountsView({ api, can, nonce }: PlatformViewProps) {
                           type="button"
                           className="org-settings-users-remove"
                           title={tc('delete')}
-                          aria-label={t('deleteNamed', { name: account.name ?? account.id })}
+                          aria-label={tc('deleteNamed', { name: account.name ?? account.id })}
                           onClick={() => setDeleting(account)}
                         >
                           <Trash2 size={16} />
@@ -314,6 +314,7 @@ const MAX_POLICY_PAGES = 10;
  */
 export function ServiceAccountPolicies({ api, can, nonce }: PlatformViewProps) {
   const t = useTranslations('access.serviceAccounts.policies');
+  const tCommon = useTranslations('common');
   const [policies, setPolicies] = useState<PolicyView[] | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const lists = can('iam:ListPolicies');
@@ -348,7 +349,7 @@ export function ServiceAccountPolicies({ api, can, nonce }: PlatformViewProps) {
       <table className="org-settings-users-table" aria-label={t('title')}>
         <thead>
           <tr>
-            <th>{t('policy')}</th>
+            <th>{tCommon('policy')}</th>
             <th>{t('statements')}</th>
           </tr>
         </thead>
@@ -466,7 +467,7 @@ function KeysPane({
       <table className="access-table access-table-nested">
         <thead>
           <tr>
-            <th>{t('key')}</th>
+            <th>{tc('key')}</th>
             <th>{tc('description')}</th>
             <th>{tc('created')}</th>
             <th>{t('expires')}</th>
@@ -514,13 +515,13 @@ function KeysPane({
                         const ok = await confirm({
                           title: t('revokeTitle', { prefix: key.prefix }),
                           description: t('revokeDescription'),
-                          confirmLabel: t('revoke'),
+                          confirmLabel: tc('revoke'),
                         });
                         if (ok) await run(() => api.revokeKey(account.id, key.id));
                       })()
                     }
                   >
-                    {t('revoke')}
+                    {tc('revoke')}
                   </button>
                 )}
               </td>

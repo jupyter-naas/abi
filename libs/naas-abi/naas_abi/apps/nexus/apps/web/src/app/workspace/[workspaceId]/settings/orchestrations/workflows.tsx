@@ -117,7 +117,7 @@ export default function WorkflowsSettingsPage() {
     () =>
       WORKFLOW_COLUMN_IDS.map((id) => ({
         id,
-        label: id === 'module' ? t('columns.module') : tc(id),
+        label: id === 'module' ? tc('module') : tc(id),
       })),
     [t, tc]
   );

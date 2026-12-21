@@ -1,6 +1,7 @@
 'use client';
 
 import { useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
 import { OntologyTopicIcon } from '@/components/ontology/ontology-topic-icon';
 import { useGraphRequest } from '@/hooks/use-graph-request';
 import { EXPLORER_SIDEBAR_INSTANCE_LIMIT, explorerShowsGraphHint, instanceGraphsHint, mergeInstanceHits } from '@/lib/graph-explorer';
@@ -27,6 +28,7 @@ export function ExplorerClassInstances({
 }) {
   const t = useTranslations('shell.sidebar.graph.explorer');
   const tc = useTranslations('common');
+  const text = useText();
   const request = useGraphRequest<{ items: ApiDiscoveryInstance[]; has_more: boolean }>(
     'explorer/instances',
     {
@@ -90,7 +92,7 @@ export function ExplorerClassInstances({
                 <span>{item.label || item.uri.split(/[#/]/).pop() || item.uri}</span>
                 {showGraphHint || item.graph_uris.length > 1 ? (
                   <small className="graph-explorer-graph-hint" title={instanceGraphsHint(item.graph_uris, graphLabels).title} data-instance-graphs={item.graph_uris.length}>
-                    {item.graph_uris.length > 1 ? t('graphCount', { count: item.graph_uris.length }) : instanceGraphsHint(item.graph_uris, graphLabels).text}
+                    {text(instanceGraphsHint(item.graph_uris, graphLabels).text)}
                   </small>
                 ) : null}
               </button>

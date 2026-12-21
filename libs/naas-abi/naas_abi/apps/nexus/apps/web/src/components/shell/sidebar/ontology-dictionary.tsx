@@ -216,7 +216,7 @@ export function OntologyDictionary({files, filesLoading, filesError}: {
     {hasSidebarFilters && (
       <div className="flex justify-start">
         <button type="button" className="text-xs text-workspace-accent hover:underline" onClick={clearAllFilters}>
-          {t('clearFilters')}
+          {tc('clearAllFilters')}
         </button>
       </div>
     )}

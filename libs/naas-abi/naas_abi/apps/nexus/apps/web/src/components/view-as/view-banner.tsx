@@ -4,7 +4,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { AlertTriangle, Eye, X } from 'lucide-react';
 import { useAuthStore } from '@/stores/auth';
-import { endView, viewHasEnded } from '@/lib/view-as';
+import { ViewAsError, endView, viewHasEnded } from '@/lib/view-as';
+import { msg, useText } from '@/i18n/message';
 import { clearViewFlag } from '@/lib/view-flag';
 import { minutesLeft, navigation, onViewRefusal } from '@/lib/view-model';
 import './view-banner.css';
@@ -28,6 +29,7 @@ let nextToast = 1;
 export function ViewBanner() {
   const t = useTranslations('shell.viewAs');
   const tc = useTranslations('common');
+  const text = useText();
   const view = useAuthStore((s) => s.view);
   const provider = useAuthStore((s) => s.provider);
   const [now, setNow] = useState(() => Date.now());
@@ -84,7 +86,7 @@ export function ViewBanner() {
     try {
       await endView(view);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(text(e instanceof ViewAsError ? e.text : msg('shell.viewAs.stopFailed')));
       setStopping(false);
     }
   };

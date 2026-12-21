@@ -202,15 +202,15 @@ export function TrafficView({
               <table className={settingsTable.table}>
                 <thead>
                   <tr className={settingsTable.headRow}>
-                    <th className={settingsTable.th}>{t('time')}</th>
+                    <th className={settingsTable.th}>{tc('time')}</th>
                     <th className={settingsTable.th}>{t('kind')}</th>
                     <th className={settingsTable.th}>{t('serviceMethod')}</th>
                     <th className={settingsTable.th}>{t('caller')}</th>
                     <th className={cn(settingsTable.th, 'text-right')}>{t('request')}</th>
                     <th className={cn(settingsTable.th, 'text-right')}>{t('reply')}</th>
                     <th className={cn(settingsTable.th, 'text-right')}>{t('latency')}</th>
-                    <th className={settingsTable.th}>{t('status')}</th>
-                    <th className={settingsTable.th}>{t('trace')}</th>
+                    <th className={settingsTable.th}>{tc('status')}</th>
+                    <th className={settingsTable.th}>{tc('trace')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -262,6 +262,7 @@ type StreamState =
 export function SystemTraffic({ onOpenTrace }: { onOpenTrace?: (traceId: string) => void } = {}) {
   const router = useRouter();
   const t = useTranslations('settings.platform.system.traffic');
+  const tCommon = useTranslations('common');
   const text = useText();
   const [stream, setStream] = useState<StreamState>({ state: 'idle' });
   const [events, setEvents] = useState<TrafficEvent[]>([]);
@@ -351,7 +352,7 @@ export function SystemTraffic({ onOpenTrace }: { onOpenTrace?: (traceId: string)
           </Button>
           <Button variant="secondary" size="sm" onClick={() => setEvents([])}>
             <Trash2 size={14} aria-hidden="true" />
-            {t('clear')}
+            {tCommon('clear')}
           </Button>
         </>
       }

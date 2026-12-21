@@ -20,6 +20,7 @@ import { OrgSettingsPageHeader } from '@/app/organizations/[orgId]/settings/comp
  */
 export function PlatformHolders({ can, navigate }: { can: (action: string) => boolean; navigate: (href: string) => void }) {
   const t = useTranslations('settings.platform.users');
+  const tc = useTranslations('common');
   const api = useMemo(() => createIamAdminApi(), []);
   const showsGroups = can('iam:ListGroups');
   const open = useMemo<AccessNavigation>(
@@ -31,7 +32,7 @@ export function PlatformHolders({ can, navigate }: { can: (action: string) => bo
   );
   return (
     <div className="access-settings-page">
-      <OrgSettingsPageHeader title={t('title')} subtitle={t('holdersSubtitle')} />
+      <OrgSettingsPageHeader title={tc('users')} subtitle={t('holdersSubtitle')} />
       <div className="access-tab">
         <PeopleView api={api} can={can} scope={PLATFORM_ACCESS_SCOPE} directory={EMPTY_DIRECTORY} open={open} />
       </div>

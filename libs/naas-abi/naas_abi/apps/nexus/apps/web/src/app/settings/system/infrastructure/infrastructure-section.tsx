@@ -9,6 +9,7 @@ import { useInfrastructure } from './infrastructure-store';
 import './infrastructure.css';
 export function InfrastructureSection() {
   const t = useTranslations('settings.platform.system.infrastructure');
+  const tc = useTranslations('common');
   const format = useFormatter();
   const number = (n: number) => format.number(n);
   const { layerId, componentId, search, tab, select, reset, setSearch, setTab, setComponentId } = useInfrastructure();
@@ -21,7 +22,7 @@ export function InfrastructureSection() {
   const outbound = architecture.edges.filter(e => e.source === componentId);
   const inbound = architecture.edges.filter(e => e.target === componentId);
   return <div className="infrastructure-sidebar">
-    <Tabs label={t('sidebar')} className="mb-3" value={tab} onChange={setTab} items={[{ id: 'layers', label: t('tabArchitecture') }, { id: 'inspector', label: t('tabInspector') }]} />
+    <Tabs label={t('sidebar')} className="mb-3" value={tab} onChange={setTab} items={[{ id: 'layers', label: t('tabArchitecture') }, { id: 'inspector', label: tc('inspector') }]} />
     {tab === 'layers' ? <>
       <button className={`infrastructure-tree-row ${!layerId ? 'is-active' : ''}`} onClick={reset}><Layers size={14} /><span>{t('entireSystem')}</span><small>{architecture.components.length}</small></button>
       {architecture.layers.map((item) => <button key={item.id} className={`infrastructure-tree-row ${layerId === item.id ? 'is-active' : ''}`} aria-pressed={layerId === item.id} onClick={() => select(item.id)}><span className="infrastructure-layer-dot" style={{ '--layer-color': item.color } as CSSProperties} /><span>{item.label}</span><small>{architecture.components.filter(c => c.layer === item.id).length}</small></button>)}

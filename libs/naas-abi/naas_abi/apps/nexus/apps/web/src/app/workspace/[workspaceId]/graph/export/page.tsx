@@ -261,7 +261,7 @@ export default function ExportPage() {
 
                   <div className="space-y-2">
                     <label htmlFor="export-graph" className="text-xs font-medium text-muted-foreground">
-                      {t('graph')}
+                      {tc('graph')}
                     </label>
                     {allGraphs.length > 0 ? (
                       <select
@@ -290,7 +290,7 @@ export default function ExportPage() {
                       ) : graphKpis ? (
                         <>
                           <KpiCard
-                            label={t('individuals')}
+                            label={tc('individuals')}
                             value={format.number(graphKpis.individuals)}
                             hint={t('individualsHint')}
                             icon={Users}
@@ -390,9 +390,9 @@ export default function ExportPage() {
                         <thead>
                           <tr className="border-b bg-muted/30">
                             <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">{tc('date')}</th>
-                            <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">{t('graph')}</th>
+                            <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">{tc('graph')}</th>
                             <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">{t('format')}</th>
-                            <th className="px-4 py-2.5 text-right font-medium text-muted-foreground">{t('individuals')}</th>
+                            <th className="px-4 py-2.5 text-right font-medium text-muted-foreground">{tc('individuals')}</th>
                             <th className="px-4 py-2.5 text-right font-medium text-muted-foreground">{t('relations')}</th>
                             <th className="px-4 py-2.5 text-right font-medium text-muted-foreground">{t('properties')}</th>
                             <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">{tc('status')}</th>

@@ -71,7 +71,7 @@ export default function SkillsSettingsPage() {
       scope: (scope) => t(`scopes.${scope}`),
       status: (on) => (on ? tc('enabled') : tc('disabled')),
       yesNo: (on) => (on ? tc('yes') : tc('no')),
-      never: t('never'),
+      never: tc('never'),
       format,
     }),
     [t, tc, format]

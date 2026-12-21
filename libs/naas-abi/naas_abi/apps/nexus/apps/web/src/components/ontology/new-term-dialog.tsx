@@ -85,7 +85,7 @@ export function NewTermDialog({
     >
       <div className="space-y-4">
         <Field
-          label={t('label')}
+          label={tc('label')}
           htmlFor={`${ids}-name`}
           hint={local ? t('iriEnds', { local }) : t('startWithLetter')}
         >

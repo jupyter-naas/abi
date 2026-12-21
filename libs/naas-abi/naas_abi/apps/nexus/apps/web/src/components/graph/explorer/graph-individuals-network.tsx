@@ -52,16 +52,17 @@ type NetworkViewType = 'network';
 /** The saved views' options and the view type, named in the page's language. */
 function useNetworkViews() {
   const t = useTranslations('graph.graphIndividualsNetwork');
+  const tCommon = useTranslations('common');
   return useMemo(() => {
     const options: DatabaseViewsOptions<IndividualKey, NetworkViewType> = {
       storagePrefix: 'nexus.graph.individuals.network.views.v1',
-      viewTypeLabels: { network: t('network') },
+      viewTypeLabels: { network: tCommon('network') },
       propertyKeys: INDIVIDUAL_KEYS,
       titleKey: 'name',
       createView: (type, name) => ({ name, type, visible: [], filters: [], sort: null, groupBy: null }),
       defaultViews: () => [options.createView('network', t('bucketsView'))],
     };
-    const types: ViewTypeDef<NetworkViewType>[] = [{ type: 'network', label: t('network'), icon: Share2 }];
+    const types: ViewTypeDef<NetworkViewType>[] = [{ type: 'network', label: tCommon('network'), icon: Share2 }];
     return { options, types };
   }, [t]);
 }
@@ -125,7 +126,7 @@ export function GraphIndividualsNetwork({
   const shown = kept ? kept.size : records.length;
   const countLabel = (n: number) =>
     [
-      t('instances', { count: n }),
+      tc('instanceCount', { count: n }),
       relations ? t('relations', { count: network.edges.length }) : null,
       request.data?.has_more ? t('firstOfGraph', { count: records.length }) : null,
       relations && request.data?.relations_truncated ? t('relationsLeftOut') : null,
@@ -182,9 +183,9 @@ export function GraphIndividualsNetwork({
         singleRow
         flush
         afterViews={
-          <div className="ml-2 flex shrink-0 items-center gap-1" role="group" aria-label={t('graph')}>
+          <div className="ml-2 flex shrink-0 items-center gap-1" role="group" aria-label={tc('graph')}>
             <button type="button" className="ontology-quick-filter" aria-pressed={zones} onClick={() => setZones((on) => !on)}>
-              {t('zone')}
+              {tc('zone')}
             </button>
             <button type="button" className="ontology-quick-filter" aria-pressed={relations} onClick={() => setRelations((on) => !on)}>
               {t('relationsToggle')}
@@ -196,7 +197,7 @@ export function GraphIndividualsNetwork({
         <div className="ontology-dashboard-network-stage">
           <div className="ontology-dashboard-network-canvas">{canvas}</div>
           {selected && workspaceId ? (
-            <aside className="graph-instance-panel graph-network-inspector" aria-label={t('instance')}>
+            <aside className="graph-instance-panel graph-network-inspector" aria-label={tc('instance')}>
               <InstanceInspector
                 key={selected.id}
                 instance={{

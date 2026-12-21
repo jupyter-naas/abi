@@ -69,10 +69,10 @@ export function GraphObjectPage({workspaceId, graphUri, instanceUri}: {workspace
   return <div className="graph-object-page" data-view={view}>
     <GraphHeader />
     <div className="graph-object-toolbar">
-      <Link href={back}><ArrowLeft size={14} />{t('instances')}</Link>
+      <Link href={back}><ArrowLeft size={14} />{tc('instances')}</Link>
       <span>{current && !current.error && graph
-        ? t('graphAccess', { graph: graph.label || t('instance'), access: canWrite ? 'editable' : 'readOnly' })
-        : graph?.label || t('instance')}</span>
+        ? t('graphAccess', { graph: graph.label || tc('instance'), access: canWrite ? 'editable' : 'readOnly' })
+        : graph?.label || tc('instance')}</span>
       <button type="button" onClick={refresh} aria-label={t('refresh')}><RefreshCw size={14} /></button>
     </div>
     <nav className="graph-object-tabs" aria-label={t('views')}>

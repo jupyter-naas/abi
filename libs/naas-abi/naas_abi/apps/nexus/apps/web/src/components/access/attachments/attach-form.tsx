@@ -50,6 +50,7 @@ export function AttachForm({
   onAttached: () => void;
 }) {
   const t = useTranslations('access.attachments.form');
+  const tc = useTranslations('common');
   const [policies, setPolicies] = useState<AttachablePolicy[] | null>(null);
   const [policyId, setPolicyId] = useState('');
   const [principalId, setPrincipalId] = useState('');
@@ -108,7 +109,7 @@ export function AttachForm({
       }}
     >
       <label className="access-att-field">
-        <span>{t('policy')}</span>
+        <span>{tc('policy')}</span>
         <select
           className="access-att-input"
           aria-label={t('policyAria')}

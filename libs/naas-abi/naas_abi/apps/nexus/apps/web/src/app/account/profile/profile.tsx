@@ -225,7 +225,7 @@ export default function ProfilePage() {
             }
           >
             <Save size={16} />
-            {saved ? t('saved') : t('save')}
+            {saved ? tc('savedBang') : t('save')}
           </button>
         }
       />
@@ -237,10 +237,10 @@ export default function ProfilePage() {
               ? t('draft.conflicts', {
                   fields: format.list(draft.conflicts.map((field) => t(`fields.${field}`))),
                 })
-              : t('draft.unsaved')}
+              : tc('unsavedChanges')}
           </p>
           <button type="button" onClick={draft.discard} className="account-profile-draft-discard">
-            {t('draft.discard')}
+            {tc('discardChanges')}
           </button>
         </div>
       ) : null}
@@ -322,7 +322,7 @@ export default function ProfilePage() {
             </p>
           </div>
           <div className="account-profile-field">
-            <label className="account-profile-field-label">{t('fields.organization')}</label>
+            <label className="account-profile-field-label">{tc('organization')}</label>
             <input
               type="text"
               value={organization}

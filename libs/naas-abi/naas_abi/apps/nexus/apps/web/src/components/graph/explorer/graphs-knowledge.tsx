@@ -68,8 +68,9 @@ export function GraphsKnowledge({
 }) {
   const t = useTranslations('graph.graphsKnowledge');
   const tGraphs = useTranslations('graph.graphsDatabase');
+  const tc = useTranslations('common');
   const hint = (record: GraphRecord) =>
-    graphHint(record, record.owner === THIS_WORKSPACE ? tGraphs('thisWorkspace') : record.owner === OTHER_WORKSPACE ? tGraphs('otherWorkspace') : record.owner);
+    graphHint(record, record.owner === THIS_WORKSPACE ? tc('thisWorkspace') : record.owner === OTHER_WORKSPACE ? tGraphs('otherWorkspace') : record.owner);
   const [shown, setShown] = useState(GRAPHS_SHOWN);
   const workspaceId = target.scope === 'workspace' ? target.workspaceId : null;
   const { bucketOf } = useClassBuckets(workspaceId, classes);

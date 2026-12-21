@@ -4,7 +4,7 @@ import { StatusLine } from '@/components/ui/status-line';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useTranslations } from 'next-intl';
-import { msg, useText, type Message, type Text } from '@/i18n/message';
+import { UserError, msg, useText, type Message, type Text } from '@/i18n/message';
 import { useWorkspaceSettingsText } from '@/components/shell/settings-nav';
 import { AlertCircle, ChevronDown, ChevronRight } from 'lucide-react';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -97,7 +97,7 @@ type Items =
   | { status: 'ready'; listed: boolean; items: { name: string; label: string }[] }
   | { status: 'failed'; error: Text };
 
-const message = (e: unknown, fallback: Message): Text => (e instanceof Error && e.message ? e.message : fallback);
+const message = (e: unknown, fallback: Message): Text => (e instanceof UserError ? e.text : e instanceof Error && e.message ? e.message : fallback);
 
 /** Whether the state read is "<W> access", the workspace's offer (not another policy of it). */
 const editsOffer = (state: OfferState | null) =>
@@ -386,7 +386,7 @@ export function WorkspaceModules({
         <UnnarrowedNotice policy={edited?.name} />
       ) : offer && !editable ? (
         <Notice tone="info">
-          {edited ? t('readOnly', { name: edited.name }) : noAccessPolicyText(workspaceId)}
+          {edited ? t('readOnly', { name: edited.name }) : text(noAccessPolicyText(workspaceId))}
         </Notice>
       ) : null}
 

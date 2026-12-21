@@ -81,6 +81,7 @@ const BFOBucketFilters = dynamic(
 
 export default function OntologyPage() {
   const t = useTranslations('ontology.page');
+  const tc = useTranslations('common');
   const tViews = useTranslations('ontology.views');
   const searchParams = useSearchParams();
   const router = useRouter();
@@ -181,9 +182,9 @@ export default function OntologyPage() {
   const tabs = tabIds.map((id) => ({ id: id as string, label: tViews(id) }));
   const tab = dictionaryMode && kind ? 'details' : view;
   return <div className="flex h-full flex-col overflow-hidden">
-    <Header title={t('title')} nav={<OntologyMenuBar />} />
+    <Header title={tc('ontology')} nav={<OntologyMenuBar />} />
     {view !== 'system' && !showDashboard && !termPage && <><div className="flex shrink-0 items-end gap-3 px-6 pt-4">
-      <SettingsBackButton label={t('ontologies')} onClick={() => router.push(`?${dashboardRoute(query)}`, { scroll: false })} />
+      <SettingsBackButton label={tc('ontologies')} onClick={() => router.push(`?${dashboardRoute(query)}`, { scroll: false })} />
       <Tabs label={t('views')} items={tabs} value={tab} onChange={navigate} className="min-w-0 flex-1 overflow-x-auto" />
     </div>
     <div className="shrink-0 truncate border-b px-6 py-2 text-xs text-muted-foreground" title={selectedOntologyPath || undefined}>
@@ -321,6 +322,7 @@ function OntologyNetworkView({
   graphError: string | null;
 }) {
   const t = useTranslations('ontology.page.network');
+  const tCommon = useTranslations('common');
   const text = useText();
   const searchParams = useSearchParams();
   const spacing = ontologySpacing(searchParams?.toString() || '');
@@ -810,7 +812,7 @@ function OntologyNetworkView({
               {graphSearchQuery && (
                 <button
                   onClick={() => setGraphSearchQuery('')}
-                  aria-label={t('clearSearch')}
+                  aria-label={tCommon('clearSearch')}
                   className="text-muted-foreground hover:text-foreground"
                 >
                   <X size={14} />
@@ -906,7 +908,7 @@ function OntologyNetworkView({
                   )}
                 >
                   <AlertCircle size={12} />
-                  {t('restrictions')}
+                  {tCommon('restrictions')}
                 </button>
                 <button
                   onClick={() => setShowObjectProperties((v) => !v)}
@@ -919,7 +921,7 @@ function OntologyNetworkView({
                   )}
                 >
                   <ArrowRight size={12} />
-                  {t('properties')}
+                  {tCommon('objectProperties')}
                 </button>
                 <button
                   onClick={toggleBfoLegend}
@@ -1001,7 +1003,7 @@ function OntologyNetworkView({
         {(selectedGraphNode || selectedGraphEdge) && (
           <div className="w-80 flex-shrink-0 border-l bg-card">
             <div className="flex h-10 items-center justify-between border-b px-4">
-              <span className="text-sm font-medium">{t('inspector')}</span>
+              <span className="text-sm font-medium">{tCommon('inspector')}</span>
               <button
                 onClick={() => {
                   setSelectedGraphNodeId(null);
@@ -1009,8 +1011,8 @@ function OntologyNetworkView({
                   setFocusedNodeId(null);
                 }}
                 className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-                title={t('closeInspector')}
-                aria-label={t('closeInspector')}
+                title={tCommon('closeInspector')}
+                aria-label={tCommon('closeInspector')}
               >
                 <X size={14} />
               </button>
@@ -1023,8 +1025,8 @@ function OntologyNetworkView({
                     <span className="font-medium">{selectedGraphNode.label}</span>
                   </div>
                   <div>
-                    <p className="text-xs uppercase tracking-wide text-muted-foreground">{t('type')}</p>
-                    <p>{isAllOntologiesOverview ? t('ontology') : t('class')}</p>
+                    <p className="text-xs uppercase tracking-wide text-muted-foreground">{tCommon('type')}</p>
+                    <p>{isAllOntologiesOverview ? tCommon('ontology') : tCommon('class')}</p>
                   </div>
                   <div>
                     <p className="text-xs uppercase tracking-wide text-muted-foreground">{t('uriRef')}</p>
@@ -1110,7 +1112,7 @@ function OntologyNetworkView({
                     <span className="font-medium">{selectedGraphEdge.label || selectedGraphEdge.type}</span>
                   </div>
                   <div>
-                    <p className="text-xs uppercase tracking-wide text-muted-foreground">{t('type')}</p>
+                    <p className="text-xs uppercase tracking-wide text-muted-foreground">{tCommon('type')}</p>
                     <p>{isAllOntologiesOverview ? t('dependency') : t('relation')}</p>
                   </div>
                   <div>
@@ -1137,7 +1139,7 @@ function OntologyNetworkView({
                   </div>
                   <div>
                     <p className="text-xs uppercase tracking-wide text-muted-foreground">
-                      {isAllOntologiesOverview ? t('description') : t('definition')}
+                      {isAllOntologiesOverview ? tCommon('description') : t('definition')}
                     </p>
                     <p>{String(selectedGraphEdge.properties?.definition || t('noDefinition'))}</p>
                   </div>

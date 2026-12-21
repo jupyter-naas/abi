@@ -2087,9 +2087,9 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
           <header className="relative z-10 shrink-0 border-b bg-muted/40 px-4 py-2">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <Share2 size={14} className="shrink-0 text-muted-foreground" />
-              <h3 className="text-sm font-semibold">{t('previewTypes.network')}</h3>
+              <h3 className="text-sm font-semibold">{tc('network')}</h3>
               {/* Counts sit beside the title, as PageHeader badges. */}
-              <span className={COUNT_BADGE}>{t('counts.classes', { count: classGraphNodes.length })}</span>
+              <span className={COUNT_BADGE}>{tc('classCount', { count: classGraphNodes.length })}</span>
               <span className={COUNT_BADGE}>{t('counts.individuals', { count: displayInstances.length })}</span>
               <span className={COUNT_BADGE}>{t('counts.relations', { count: uniqueFilteredRelationCount })}</span>
               {/* The graph's quick filter: which nodes it draws. Hidden when there are
@@ -2224,7 +2224,7 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
         <header className="flex items-center justify-between border-b bg-muted/40 px-4 py-2">
           <div className="flex items-center gap-2">
             <LayoutList size={14} className="text-muted-foreground" />
-            <h3 className="text-sm font-semibold">{t('previewTypes.flat')}</h3>
+            <h3 className="text-sm font-semibold">{tc('table')}</h3>
             {allFlatTableRows.length > 0 && (
               <span className="text-xs text-muted-foreground">
                 · {t('counts.rows', { count: allFlatTableRows.length })}
@@ -2297,7 +2297,7 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
                   onSearchChange('');
                   onSubmitSearch('');
                 }}
-                title={t('clearSearch')}
+                title={tc('clearSearch')}
               >
                 <X size={14} className="text-muted-foreground hover:text-foreground" />
               </button>
@@ -2306,7 +2306,7 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
           <div className="flex gap-2">
             <div className="flex-1">
               <CheckboxFilter
-                label={t('graph')}
+                label={tc('graph')}
                 loading={graphsLoading}
                 options={graphs.map((g) => ({ uri: g.uri, label: g.label, hint: g.role_label }))}
                 selected={activeGraph ? [activeGraph.uri] : []}
@@ -2384,7 +2384,7 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
                   <ChevronDown size={14} className="text-muted-foreground" />
                 )}
                 <Database size={14} className="text-muted-foreground" />
-                <h3 className="text-sm font-semibold">{t('individuals')}</h3>
+                <h3 className="text-sm font-semibold">{tc('individuals')}</h3>
                 {displayInstances.length > 0 && (
                   <span className="rounded-full bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground">
                     {selectedInstanceUris.size > 0
@@ -2754,6 +2754,7 @@ function PreviewExportMenu({
   workspaceId: string;
 }) {
   const t = useTranslations('graph.explore.page');
+  const tCommon = useTranslations('common');
   const [open, setOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -2809,7 +2810,7 @@ function PreviewExportMenu({
         title={t('exportTriplesHint')}
       >
         {exporting ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />}
-        {t('export')}
+        {tCommon('export')}
         <ChevronDown size={11} />
       </button>
       {open && (
@@ -2838,6 +2839,7 @@ function PreviewTable({
   relations: ApiDiscoveryRelationRow[];
 }) {
   const t = useTranslations('graph.explore.page');
+  const tCommon = useTranslations('common');
   if (instances.length === 0 && relations.length === 0) {
     return (
       <EmptyState
@@ -2858,8 +2860,8 @@ function PreviewTable({
             <thead className="sticky top-0 z-10 bg-muted">
               <tr>
                 <th className="border-b px-3 py-1.5 text-left font-medium">URI</th>
-                <th className="border-b px-3 py-1.5 text-left font-medium">{t('columns.label')}</th>
-                <th className="border-b px-3 py-1.5 text-left font-medium">{t('columns.class')}</th>
+                <th className="border-b px-3 py-1.5 text-left font-medium">{tCommon('label')}</th>
+                <th className="border-b px-3 py-1.5 text-left font-medium">{tCommon('class')}</th>
                 <th className="border-b px-3 py-1.5 text-left font-medium">{t('columns.bfoBucketTitle')}</th>
               </tr>
             </thead>
@@ -2884,7 +2886,7 @@ function PreviewTable({
           <table className="w-full text-xs">
             <thead className="sticky top-0 z-10 bg-muted">
               <tr>
-                <th className="border-b px-3 py-1.5 text-left font-medium">{t('columns.domain')}</th>
+                <th className="border-b px-3 py-1.5 text-left font-medium">{tCommon('domain')}</th>
                 <th className="border-b px-3 py-1.5 text-left font-medium">{t('columns.relation')}</th>
                 <th className="border-b px-3 py-1.5 text-left font-medium">{t('columns.range')}</th>
               </tr>
@@ -3441,7 +3443,7 @@ function ColumnHeader({
           )}
           <div className="max-h-48 overflow-y-auto py-1">
             {displayedValues.length === 0 ? (
-              <p className="px-2 py-1 text-xs text-muted-foreground">{t('noValues')}</p>
+              <p className="px-2 py-1 text-xs text-muted-foreground">{tc('noValues')}</p>
             ) : (
               displayedValues.map((v) => {
                 const checked = filter.included.has(v);
@@ -3700,6 +3702,7 @@ function ColumnVisibilityMenu({
   onChange: (updater: Set<string> | ((prev: Set<string>) => Set<string>)) => void;
 }) {
   const t = useTranslations('graph.explore.page');
+  const tCommon = useTranslations('common');
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -3717,7 +3720,7 @@ function ColumnVisibilityMenu({
         onClick={() => setOpen((p) => !p)}
         className="flex items-center gap-1 rounded-md border px-2 py-1 text-xs hover:bg-muted"
       >
-        {t('columnsMenu')}
+        {tCommon('columns')}
         <ChevronDown size={11} />
       </button>
       {open && (
@@ -3770,6 +3773,7 @@ function TablePagination({
   onPageSizeChange: (size: number) => void;
 }) {
   const t = useTranslations('graph.explore.page');
+  const tCommon = useTranslations('common');
   const format = useFormatter();
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const start = total === 0 ? 0 : page * pageSize + 1;
@@ -3795,7 +3799,7 @@ function TablePagination({
           onClick={() => onPageChange(page - 1)}
           disabled={page === 0}
           className="rounded p-0.5 hover:bg-muted disabled:opacity-30 disabled:cursor-not-allowed"
-          title={t('previousPage')}
+          title={tCommon('previousPage')}
         >
           <ChevronLeft size={14} />
         </button>
@@ -3806,7 +3810,7 @@ function TablePagination({
           onClick={() => onPageChange(page + 1)}
           disabled={page >= totalPages - 1}
           className="rounded p-0.5 hover:bg-muted disabled:opacity-30 disabled:cursor-not-allowed"
-          title={t('nextPage')}
+          title={tCommon('nextPage')}
         >
           <ChevronRight size={14} />
         </button>

@@ -97,6 +97,7 @@ const iconTone = { success: 'text-primary', error: 'text-destructive', info: 'te
 export function Toaster() {
   const list = useToastList();
   const t = useTranslations('ui.toast');
+  const tc = useTranslations('common');
   const text = useText();
   return (
     <div
@@ -133,7 +134,7 @@ export function Toaster() {
             </div>
             <button
               type="button"
-              aria-label={t('dismiss')}
+              aria-label={tc('dismiss')}
               onClick={() => dismissToast(item.id)}
               className="shrink-0 text-muted-foreground hover:text-foreground"
             >

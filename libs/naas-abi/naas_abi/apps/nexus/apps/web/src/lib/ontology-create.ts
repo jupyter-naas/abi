@@ -6,6 +6,7 @@
  * An ontology's IRI is `<namespace><Name>`: the name is PascalCase (letters and digits,
  * starting with a letter) and `Graph` is reserved (`<namespace>graph/` holds the graphs).
  */
+import { msg, type Message, type Text } from '@/i18n/message';
 import type { AccessLevels } from '@/components/resource-access/access-picker-model';
 import type { OntologyFileMeta } from './ontology-page';
 
@@ -31,13 +32,13 @@ export function suggestOntologyName(label: string): string {
 }
 
 /** What is wrong with `name` as typed, or null. */
-export function ontologyNameError(name: string): string | null {
+export function ontologyNameError(name: string): Message | null {
   const trimmed = name.trim();
-  if (!trimmed) return 'A name is required.';
-  if (!/^[A-Za-z]/.test(trimmed)) return 'The name must start with a letter.';
-  if (!/^[A-Za-z][A-Za-z0-9]*$/.test(trimmed)) return 'Use letters and digits only, in PascalCase (e.g. SalesPipeline).';
+  if (!trimmed) return msg('ontology.create.nameRequired');
+  if (!/^[A-Za-z]/.test(trimmed)) return msg('ontology.create.nameStartsWithLetter');
+  if (!/^[A-Za-z][A-Za-z0-9]*$/.test(trimmed)) return msg('ontology.create.namePascalCase');
   if (RESERVED_ONTOLOGY_NAMES.some((reserved) => reserved.toLowerCase() === trimmed.toLowerCase())) {
-    return `"${trimmed}" is reserved: choose another name.`;
+    return msg('ontology.create.nameReserved', { name: trimmed });
   }
   return null;
 }
@@ -51,15 +52,15 @@ export function createErrorOf(
   status: number,
   detail: unknown,
   withTargets = true,
-): { field: CreateErrorField; message: string } {
+): { field: CreateErrorField; message: Text } {
   const said = typeof detail === 'string' && detail.trim() ? detail : null;
-  if (status === 409) return { field: 'name', message: said || 'An ontology with this name exists already.' };
-  if (status === 400) return { field: 'name', message: said || 'This name cannot be used.' };
+  if (status === 409) return { field: 'name', message: said || msg('ontology.create.nameTaken') };
+  if (status === 400) return { field: 'name', message: said || msg('ontology.create.nameInvalid') };
   // Refused with no target: the caller may not create one here at all.
-  if (status === 403 && !withTargets) return { field: 'form', message: said || 'You may not create ontologies in this workspace.' };
-  if (status === 403) return { field: 'access', message: said || 'You may not give this ontology to one of the targets.' };
-  if (status === 422) return { field: 'access', message: said || 'One of the targets cannot be given this ontology.' };
-  return { field: 'form', message: said || `Failed to create the ontology (${status}).` };
+  if (status === 403 && !withTargets) return { field: 'form', message: said || msg('ontology.create.mayNotCreate') };
+  if (status === 403) return { field: 'access', message: said || msg('ontology.create.targetRefused') };
+  if (status === 422) return { field: 'access', message: said || msg('ontology.create.targetInvalid') };
+  return { field: 'form', message: said || msg('ontology.create.failedStatus', { status }) };
 }
 
 /** The list API's answer for a created ontology, as the inventory keeps it. */
@@ -70,15 +71,15 @@ export function isCreatedOntology(meta: CreatedOntologyMeta | null | undefined):
   return meta?.source === 'workspace';
 }
 
-export type TermMenuState = { enabled: boolean; note: string };
+export type TermMenuState = { enabled: boolean; note: Message | null };
 
 /** The File menu's New Class / New Object Property: enabled on an open ontology created in
  *  this workspace that the caller may change; else disabled, with why. */
 export function termMenuState(openPath: string | null, meta: CreatedOntologyMeta | null | undefined): TermMenuState {
-  if (!openPath) return { enabled: false, note: 'Open an ontology created in this workspace to add classes and properties.' };
-  if (!isCreatedOntology(meta)) return { enabled: false, note: 'Module ontologies are read-only: create an ontology to add classes and properties.' };
-  if (!meta?.editable) return { enabled: false, note: 'This ontology is read-only here: its own workspace changes it.' };
-  return { enabled: true, note: '' };
+  if (!openPath) return { enabled: false, note: msg('ontology.create.menuOpenFirst') };
+  if (!isCreatedOntology(meta)) return { enabled: false, note: msg('ontology.create.menuModuleReadOnly') };
+  if (!meta?.editable) return { enabled: false, note: msg('ontology.create.menuReadOnlyHere') };
+  return { enabled: true, note: null };
 }
 
 /** The local name a new class (PascalCase) or property (camelCase) gets, as the server does. */

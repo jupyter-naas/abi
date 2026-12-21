@@ -220,7 +220,7 @@ export default function OntologyExportPage() {
 
                   <div className="space-y-2">
                     <label htmlFor="export-ontology" className="text-xs font-medium text-muted-foreground">
-                      {t('ontology')}
+                      {tc('ontology')}
                     </label>
                     {files.length > 0 ? (
                       <select
@@ -253,19 +253,19 @@ export default function OntologyExportPage() {
                       ) : stats ? (
                         <>
                           <KpiCard
-                            label={t('classes')}
+                            label={tc('classes')}
                             value={format.number(stats.classes)}
                             hint={t('classesHint')}
                             icon={Box}
                           />
                           <KpiCard
-                            label={t('objectProperties')}
+                            label={tc('objectProperties')}
                             value={format.number(stats.object_properties)}
                             hint={t('objectPropertiesHint')}
                             icon={Link2}
                           />
                           <KpiCard
-                            label={t('dataProperties')}
+                            label={tc('dataProperties')}
                             value={format.number(stats.data_properties)}
                             hint={t('dataPropertiesHint')}
                             icon={Tag}

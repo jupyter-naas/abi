@@ -107,8 +107,8 @@ export async function startView(
 
 export async function stopView(fetcher: typeof authFetch = authFetch): Promise<void> {
   const response = await fetcher(VIEW_AS_API, { method: 'DELETE' });
-  // Its words stay English: the View as banner shows them, on pages that receive no `access`.
-  if (!response.ok) throw await failure(response, 'Could not stop the view.');
+  // The banner shows it on every page, so its message is in `shell`, which every page receives.
+  if (!response.ok) throw await failure(response, msg('shell.viewAs.stopFailed'));
 }
 
 /** Where the web lands in a view: the viewed workspace's Home, a page every workspace has

@@ -81,7 +81,7 @@ export function PlatformOrganizations({
                   <li key={org.id} className="flex items-center justify-between gap-3 py-2" data-organization={org.id}>
                     <span className="min-w-0">
                       <span className="block truncate text-sm text-foreground">{org.name}</span>
-                      <span className="block text-xs text-muted-foreground">{org.org_admin ? t('administers') : t('member')}</span>
+                      <span className="block text-xs text-muted-foreground">{org.org_admin ? t('administers') : tc('member')}</span>
                     </span>
                     <Link
                       href={`${orgSettingsSectionPath(org.id, 'users')}/${encodeURIComponent(loaded.access.user_id)}`}

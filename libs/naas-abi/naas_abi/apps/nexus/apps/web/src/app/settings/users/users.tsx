@@ -21,7 +21,7 @@ import {
 import { authFetch, useAuthStore } from '@/stores/auth';
 import { getApiUrl } from '@/lib/config';
 import { usePlatformSettingsAccess } from '@/hooks/use-platform-settings-access';
-import { ColumnFilterPopover } from '@/components/graph/explore/ColumnFilterPopover';
+import { ColumnFilterPopover } from '@/components/ui/column-filter-popover';
 import { isBlank, type ColumnFilterState } from '@/lib/graph-query/filters';
 import type { FacetBucket } from '@/lib/graph-query/types';
 import { OrgSettingsPageHeader } from '@/app/organizations/[orgId]/settings/components/org-settings-page-header';
@@ -92,8 +92,8 @@ function useUserWords(): UserWords {
       signedIn: t('signedIn'),
       invited: t('invited'),
       deactivated: t('deactivated'),
-      active: t('active'),
-      noRole: t('noRole'),
+      active: tc('active'),
+      noRole: tc('noRole'),
       noOrganization: t('noOrganization'),
       noDate: t('noDate'),
       noIamId: t('noIamId'),
@@ -618,7 +618,7 @@ export function PlatformUsers({
       visible.map((user) => exportRow(user, words)),
       format,
       `users_${date}`,
-      t('title')
+      tc('users')
     );
   };
 
@@ -628,7 +628,7 @@ export function PlatformUsers({
     <div className="org-settings-users-page platform-users-page">
       <div className="org-settings-users-main">
         <OrgSettingsPageHeader
-          title={t('title')}
+          title={tc('users')}
           badge={users ? t('count', { count: users.length }) : undefined}
           subtitle={t('subtitle')}
           actions={
@@ -681,7 +681,7 @@ export function PlatformUsers({
                 setFilters({});
               }}
             >
-              {tTables('clearFilters')}
+              {tc('clearSearchAndFilters')}
             </button>
           </p>
         )}

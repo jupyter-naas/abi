@@ -31,6 +31,7 @@ export const SearchBox = forwardRef<
   ref
 ) {
   const t = useTranslations('ui.searchBox');
+  const tc = useTranslations('common');
   const placeholder = placeholderText ?? t('placeholder');
   return (
     <label
@@ -66,7 +67,7 @@ export const SearchBox = forwardRef<
         <button
           type="button"
           onClick={() => onChange('')}
-          aria-label={t('clearSearch')}
+          aria-label={tc('clearSearch')}
           className="touch-target inline-flex shrink-0 items-center text-muted-foreground hover:text-foreground"
         >
           <X size={size === 'sm' ? 12 : 14} />

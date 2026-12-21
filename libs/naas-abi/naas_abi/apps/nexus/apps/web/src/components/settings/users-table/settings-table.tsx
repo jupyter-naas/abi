@@ -9,7 +9,7 @@
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { useTranslations } from 'next-intl';
 import { ChevronDown, ChevronUp, Filter } from 'lucide-react';
-import { ColumnFilterPopover } from '@/components/graph/explore/ColumnFilterPopover';
+import { ColumnFilterPopover } from '@/components/ui/column-filter-popover';
 import { matchesSearch } from '@/app/settings/lib/search';
 import { countFacets } from '@/app/settings/lib/page-helpers';
 import { isBlank, type ColumnFilterState } from '@/lib/graph-query/filters';
@@ -237,6 +237,7 @@ export function SettingsTableHead<T, C extends string>({
 /** "Clear search and filters", shown while either is on. */
 export function SettingsTableClear<T, C extends string>({ table }: { table: SettingsTable<T, C> }) {
   const t = useTranslations('access.kit.settingsTable');
+  const tCommon = useTranslations('common');
   if (!table.narrowed) return null;
   return (
     <button
@@ -245,7 +246,7 @@ export function SettingsTableClear<T, C extends string>({ table }: { table: Sett
       data-action="clear-filters"
       onClick={table.clear}
     >
-      {t('clear')}
+      {tCommon('clearSearchAndFilters')}
     </button>
   );
 }

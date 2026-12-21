@@ -12,6 +12,7 @@ import type { UsersResponse } from '../types';
 
 export function UsersTab({ scope, filters, onUserPick }: AnalyticsTabProps) {
   const t = useTranslations('analytics.users');
+  const tc = useTranslations('common');
   const format = useFormatter();
   const { data, loading, error } = useAnalytics<UsersResponse>(scope, '/users', filters);
   if (loading && !data) return <LoadingBlock />;
@@ -24,17 +25,17 @@ export function UsersTab({ scope, filters, onUserPick }: AnalyticsTabProps) {
       </Card>
     );
   return (
-    <Card title={t('title')} subtitle={t('subtitle')}>
+    <Card title={tc('users')} subtitle={t('subtitle')}>
       <div className="-mx-5 -my-5 overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-border/60 text-left text-xs uppercase tracking-wide text-muted-foreground">
-              <th className="px-5 py-3 font-medium">{t('columns.user')}</th>
+              <th className="px-5 py-3 font-medium">{tc('user')}</th>
               <th className="px-5 py-3 text-right font-medium">{t('columns.sessions')}</th>
               <th className="px-5 py-3 text-right font-medium">{t('columns.pageViews')}</th>
-              <th className="px-5 py-3 text-right font-medium">{t('columns.workspaces')}</th>
-              <th className="px-5 py-3 text-right font-medium">{t('columns.events')}</th>
-              <th className="px-5 py-3 text-right font-medium">{t('columns.lastSeen')}</th>
+              <th className="px-5 py-3 text-right font-medium">{tc('workspaces')}</th>
+              <th className="px-5 py-3 text-right font-medium">{tc('events')}</th>
+              <th className="px-5 py-3 text-right font-medium">{tc('lastSeen')}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-border/50">
