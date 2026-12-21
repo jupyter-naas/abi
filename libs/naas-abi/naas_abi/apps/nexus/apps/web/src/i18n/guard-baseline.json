@@ -137,8 +137,6 @@
   "src/app/settings/system/traces/traces-page.tsx": 3,
   "src/app/settings/system/traces/traces.tsx": 21,
   "src/app/settings/system/traces/waterfall.tsx": 22,
-  "src/app/settings/theme/theme-model.ts": 24,
-  "src/app/settings/theme/theme.tsx": 151,
   "src/app/workspace/[workspaceId]/apps/components/types.ts": 13,
   "src/app/workspace/[workspaceId]/apps/lib/apps-facets.ts": 2,
   "src/app/workspace/[workspaceId]/apps/p/[slug]/page.tsx": 46,
