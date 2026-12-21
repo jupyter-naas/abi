@@ -119,23 +119,3 @@ export function accessSummaryText(
   if (ids.length === 0) return msg('maps.access.summary.none');
   return ids.length <= 2 ? ids.map(label).join(', ') : msg('maps.access.summary.count', { count: ids.length });
 }
-
-/**
- * One-line summary for the Access column, in English.
- * @deprecated Settings › Maps still reads it (S5 moves to `accessSummaryText`); the English stays
- * until then.
- */
-export function accessSummary(
-  item: Pick<MapsAccessItem, 'owner' | 'all_workspaces' | 'workspace_ids'>,
-  names: ReadonlyMap<string, string>,
-): string {
-  if (item.all_workspaces) return 'All workspaces';
-  const ids = item.workspace_ids.filter((id) => id !== item.owner);
-  const label = (id: string) => names.get(id) ?? id;
-  if (item.owner) {
-    if (ids.length === 0) return 'This workspace only';
-    return ids.length === 1 ? `Shared with ${label(ids[0]!)}` : `Shared with ${ids.length} workspaces`;
-  }
-  if (ids.length === 0) return 'No workspace';
-  return ids.length <= 2 ? ids.map(label).join(', ') : `${ids.length} workspaces`;
-}

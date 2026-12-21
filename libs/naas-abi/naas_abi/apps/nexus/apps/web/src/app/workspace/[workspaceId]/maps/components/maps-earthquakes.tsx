@@ -2,6 +2,7 @@
 
 import { useTranslations } from 'next-intl';
 
+import { msg, translate } from '@/i18n/message';
 import { MAPS_PUBLIC_FEEDS } from '../lib/datasets';
 import type { MapsPinMarker } from '../lib/leaflet-map';
 import { earthquakesFeedLegend } from '../lib/maps-layer-feed-legends';
@@ -32,7 +33,7 @@ export async function fetchPins(signal: AbortSignal): Promise<MapsPinMarker[]> {
       id: String(feature.id ?? `${lat},${lng}`),
       lat,
       lng,
-      label: `M${mag.toFixed(1)} · ${feature.properties?.place ?? 'Earthquake'}`,
+      label: `M${mag.toFixed(1)} · ${feature.properties?.place ?? translate(msg('maps.feeds.earthquakes.pinFallback'))}`,
       color: '#ea580c',
       size: Math.min(18, Math.max(8, 6 + mag * 2)),
     });

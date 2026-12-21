@@ -7,7 +7,7 @@ import type { SettingsColumn } from '@/components/settings/users-table/settings-
 import { msg, type Message, type Text } from '@/i18n/message';
 import type { WorkspaceFeedLayer } from '@/app/workspace/[workspaceId]/maps/lib/layouts';
 import type { FeedSource, FeedVisibilityRow } from '@/app/workspace/[workspaceId]/maps/lib/maps-feed-visibility';
-import { accessSummary, type MapsAccessItem } from '@/app/workspace/[workspaceId]/maps/lib/permissions-api';
+import { accessSummaryText, type MapsAccessItem } from '@/app/workspace/[workspaceId]/maps/lib/permissions-api';
 
 /** Shows a `Text` in the page's language (`useText()`). */
 export type ShowText = (text: Text) => string;
@@ -16,7 +16,7 @@ export type ShowText = (text: Text) => string;
 export function mapsAccessText(item: MapsAccessItem | undefined, names: ReadonlyMap<string, string>): Text {
   if (!item) return '—';
   if (!item.editable && item.owner) return msg('settings.workspace.maps.access.sharedFrom', { name: names.get(item.owner) ?? item.owner });
-  return accessSummary(item, names);
+  return accessSummaryText(item, names);
 }
 
 const FEED_SOURCE_IDS: Record<FeedSource, 'builtin' | 'api' | 'stored' | 'sparql' | 'graph'> = {

@@ -5508,7 +5508,8 @@
       "earthquakes": {
         "title": "Séismes",
         "loading": "Chargement d’USGS…",
-        "ready": "{count, plural, one {# événement} other {# événements}} (M≥2,5, dernier jour) · USGS"
+        "ready": "{count, plural, one {# événement} other {# événements}} (M≥2,5, dernier jour) · USGS",
+        "pinFallback": "Séisme"
       },
       "graph": {
         "loading": "Chargement des lieux du graphe…",
@@ -5524,7 +5525,8 @@
         "readyFirms": "Points chauds VIIRS 24 h (FIRMS) · {count, plural, one {# incident nommé} other {# incidents nommés}} (EONET, 7 j)",
         "readyNoFirms": "{count, plural, one {# incident nommé} other {# incidents nommés}} (EONET, 7 j) · FIRMS WMS désactivé (pas de MAP_KEY)",
         "title": "Feux de forêt",
-        "loading": "Chargement d’EONET…"
+        "loading": "Chargement d’EONET…",
+        "pinFallback": "Feu de forêt"
       }
     },
     "accessMode": {

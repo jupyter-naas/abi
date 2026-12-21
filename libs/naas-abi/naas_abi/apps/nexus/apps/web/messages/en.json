@@ -5508,7 +5508,8 @@
       "earthquakes": {
         "title": "Earthquakes",
         "loading": "Loading USGS…",
-        "ready": "{count, plural, one {# event} other {# events}} (M≥2.5, past day) · USGS"
+        "ready": "{count, plural, one {# event} other {# events}} (M≥2.5, past day) · USGS",
+        "pinFallback": "Earthquake"
       },
       "graph": {
         "loading": "Loading graph locations…",
@@ -5524,7 +5525,8 @@
         "readyFirms": "VIIRS 24h hotspots (FIRMS) · {count, plural, one {# named incident} other {# named incidents}} (EONET, 7d)",
         "readyNoFirms": "{count, plural, one {# named incident} other {# named incidents}} (EONET, 7d) · FIRMS WMS off (no MAP_KEY)",
         "title": "Wildfires",
-        "loading": "Loading EONET…"
+        "loading": "Loading EONET…",
+        "pinFallback": "Wildfire"
       }
     },
     "accessMode": {
