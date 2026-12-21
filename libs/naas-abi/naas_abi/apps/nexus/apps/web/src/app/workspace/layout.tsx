@@ -3,14 +3,17 @@ import { IntlScope } from '@/i18n/scope';
 import { WorkspaceShellLayout } from './workspace-shell-layout';
 
 /**
- * The workspace shell: it renders the Abi pane (the chat) on every workspace page, so the
- * namespaces of what the shell shows come here, above `[workspaceId]`: `chat` for the pane, `search`
- * for the search section's scopes, `files` for the image picker of the term and instance pages, `tasks`
- * and `apps` for their sidebar sections.
+ * The workspace shell renders, on every workspace page, components of the features: the Abi
+ * pane (`chat`), the sidebar sections of Search, Files, Tasks, Apps and the office apps, the
+ * office create overlay and the archive-jobs toasts, the image picker of the term and instance
+ * pages. Their namespaces come here, above `[workspaceId]` (a feature's own layout does not
+ * reach the shell), so those features' pages need no layout of their own.
  */
+const SHELL_FEATURE_NAMESPACES = ['chat', 'search', 'files', 'documents', 'sheets', 'slides', 'tasks', 'apps'] as const;
+
 export default function Layout({ children }: { children: ReactNode }) {
   return (
-    <IntlScope namespaces={['chat', 'search', 'files', 'tasks', 'apps']}>
+    <IntlScope namespaces={SHELL_FEATURE_NAMESPACES}>
       <WorkspaceShellLayout>{children}</WorkspaceShellLayout>
     </IntlScope>
   );
