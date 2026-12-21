@@ -16,7 +16,7 @@
   grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 2fr);
 }
 
-@media (max-width: 720px) {
+@media (max-width: 767px) {
   .org-settings-general-grid,
   .org-settings-general-grid-3 {
     grid-template-columns: minmax(0, 1fr);

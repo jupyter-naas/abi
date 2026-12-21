@@ -196,11 +196,36 @@ export function trackEvent(
     referrer: shortReferrer(),
   };
 
-  // Fire-and-forget POST to the Nexus API (port 9879 in local dev), which
-  // persists through ABI's object storage service. keepalive lets events
-  // sent during unload still ship. Attach the session token when one is
-  // already hydrated; do not use authFetch — a 401 here must not log the
-  // user out.
+  post(event);
+}
+
+/**
+ * Events made before the page load's session read: the API refuses a cookie session's POST
+ * without its CSRF token (403), so they wait for the token, then go. Bounded: a page that never
+ * gets a session (signed out) keeps the first ones only. Not `withAuth`: each early event would
+ * start its own session read (`adoptCookieSession` shares none in flight).
+ */
+const WAITING_MAX = 20;
+let waiting: AnalyticsEvent[] = [];
+let stopWaiting: (() => void) | null = null;
+
+function post(event: AnalyticsEvent): void {
+  if (useAuthStore.getState().csrfToken) return send(event);
+  if (waiting.length < WAITING_MAX) waiting.push(event);
+  stopWaiting ??= useAuthStore.subscribe(({ csrfToken }) => {
+    if (!csrfToken) return;
+    stopWaiting?.();
+    stopWaiting = null;
+    const ready = waiting;
+    waiting = [];
+    ready.forEach(send);
+  });
+}
+
+// Fire-and-forget POST to the Nexus API, which persists through ABI's object storage service.
+// keepalive lets events sent during unload still ship. Not authFetch: a 401 here must not log
+// the user out.
+function send(event: AnalyticsEvent): void {
   try {
     fetch(`${getApiUrl()}/api/analytics/events`, {
       method: 'POST',

@@ -33,6 +33,8 @@ import {
   type SlideMutationResult,
 } from '@/components/slides/slides-outline';
 import { SlidesStatusBar } from '@/components/office/office-status-bar';
+import { OfficeReadFooter, OfficeReadPage } from '@/components/office/office-read';
+import { isMobileViewport, useIsMobile } from '@/hooks/use-is-mobile';
 import { OfficeCreateLoader } from '@/components/office/office-create-loader';
 import {
   clearOfficeCreate,
@@ -201,6 +203,8 @@ export default function SlidesEditorPage() {
   const runtimeDetail = useSlidesStore((s) => s.runtimeDetail);
   const refreshToken = useSlidesStore((s) => s.refreshToken);
   const agentWriting = useSlidesStore((s) => s.agentWriting);
+  // A phone reads the deck; editing, and so the agent pane and the runtime, are a computer's (D1).
+  const isPhone = useIsMobile();
 
   const [title, setTitle] = useState(slug);
   const [html, setHtml] = useState('');
@@ -229,11 +233,13 @@ export default function SlidesEditorPage() {
   const saveRef = useRef<() => Promise<void>>(async () => {});
   const saveQueueRef = useRef<OfficeSaveQueue<{ commit_sha?: string }> | null>(null);
   const refreshRef = useRef<() => Promise<void>>(async () => {});
+  // A phone reads without the runtime; a window widened past a phone's width starts it then.
+  const runtimeSkippedRef = useRef(false);
 
   useEffect(() => {
-    if (!slug) return;
+    if (!slug || isPhone) return;
     openSlidesAgentPane({ slug });
-  }, [slug]);
+  }, [slug, isPhone]);
 
   useEffect(() => {
     setSelectedIndex(0);
@@ -288,7 +294,9 @@ export default function SlidesEditorPage() {
     async (opts?: { quiet?: boolean; ensureRuntime?: boolean }) => {
       if (!workspaceId || !slug) return;
       const quiet = Boolean(opts?.quiet);
-      const ensureRuntime = opts?.ensureRuntime !== false;
+      const wantsRuntime = opts?.ensureRuntime !== false;
+      const ensureRuntime = wantsRuntime && !isMobileViewport();
+      if (wantsRuntime && !ensureRuntime) runtimeSkippedRef.current = true;
       const gen = ++loadGenRef.current;
       if (quiet) {
         setRefreshing(true);
@@ -423,6 +431,12 @@ export default function SlidesEditorPage() {
   useEffect(() => {
     void loadDeck({ quiet: false, ensureRuntime: true });
   }, [loadDeck]);
+
+  useEffect(() => {
+    if (isPhone || !runtimeSkippedRef.current) return;
+    runtimeSkippedRef.current = false;
+    void loadDeck({ quiet: true, ensureRuntime: true });
+  }, [isPhone, loadDeck]);
 
   // Auto-refresh when Abi (or store) bumps refreshToken after a slides write tool.
   useEffect(() => {
@@ -820,6 +834,20 @@ export default function SlidesEditorPage() {
         <OfficeCreateLoader kind="deck" phase="creating" />
         <SlidesStatusBar />
       </div>
+    );
+  }
+
+  if (isPhone) {
+    return (
+      <OfficeReadPage title={title} loading={loading} loader={<OfficeCreateLoader kind="deck" phase="opening" />} error={error}>
+        <SlidesPreviewFrame
+          read
+          html={previewHtml}
+          workspaceId={workspaceId}
+          slug={slug}
+          footer={<OfficeReadFooter noun="deck" />}
+        />
+      </OfficeReadPage>
     );
   }
 

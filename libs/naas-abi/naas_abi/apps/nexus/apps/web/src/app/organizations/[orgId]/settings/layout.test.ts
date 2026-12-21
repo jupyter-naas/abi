@@ -9,6 +9,7 @@ const state = vi.hoisted(() => ({
   readsAnalytics: false,
   primary: '#112233',
   organizationReads: 0,
+  mobile: false,
 }));
 
 vi.mock('next/navigation', () => ({
@@ -23,7 +24,7 @@ vi.mock('next/link', async () => {
       createElement('a', { href, ...rest }, children as never),
   };
 });
-vi.mock('@/hooks/use-is-mobile', () => ({ useIsMobile: () => false }));
+vi.mock('@/hooks/use-is-mobile', () => ({ useIsMobile: () => state.mobile }));
 vi.mock('@/hooks/use-dev-route-warmup', () => ({ useDevRouteWarmup: () => undefined }));
 vi.mock('@/hooks/use-platform-settings-access', () => ({
   usePlatformSettingsAccess: () => ({ status: 'ready', actions: {}, retry: () => undefined }),
@@ -87,6 +88,7 @@ afterEach(async () => {
   mounted = null;
   state.replaced = [];
   state.readsAnalytics = false;
+  state.mobile = false;
   window.sessionStorage.clear();
 });
 
@@ -151,6 +153,17 @@ describe('organization settings by URL (UJ-O1)', () => {
     expect(await render()).toContain('GENERAL PAGE');
     expect(settingsReturnPath('nothing')).toBe('/organizations/acme/settings/general');
     expect(settingsLevelReturnPath('organization')).toBe('/organizations/acme/settings/general');
+  });
+
+  it('show the desktop-only gate on a phone, and remember nothing (#2100)', async () => {
+    state.role = 'admin';
+    state.access = { actions: { 'iam:ListPolicies': true } };
+    state.mobile = true;
+    const text = await render();
+    expect(text).toContain('Open Nexus on a larger screen to use Organization settings');
+    expect(text).not.toContain('GENERAL PAGE');
+    expect(text).not.toContain('Users');
+    expect(settingsReturnPath('nothing')).toBe('nothing');
   });
 
   it('restyle on a branding update without remounting the page (#1607)', async () => {

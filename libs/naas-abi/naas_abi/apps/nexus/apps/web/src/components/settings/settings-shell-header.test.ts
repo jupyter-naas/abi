@@ -12,15 +12,18 @@ vi.mock('next/link', async () => {
       createElement('a', { href, ...rest }, children as never),
   };
 });
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push: (to: string) => session.pushed.push(to) }) }));
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: (to: string) => session.pushed.push(to), prefetch: () => undefined }),
+  usePathname: () => '/settings/general',
+}));
 vi.mock('@/stores/auth', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/stores/auth')>()),
   useAuthStore: (select: (s: unknown) => unknown) => select({ logout: session.logout }),
 }));
 
-import { FEATURE_KEYS, isWorkspacePathAllowed } from '@/lib/feature-access';
+import { FEATURE_KEYS, getWorkspaceHomePath, isWorkspacePathAllowed } from '@/lib/feature-access';
 import { useWorkspaceStore } from '@/stores/workspace';
-import { escapeLeavesSettings, SettingsShellHeader } from './settings-shell-header';
+import { SettingsDesktopOnly, SettingsShellHeader } from './settings-shell-header';
 
 function escapeFrom(target: EventTarget): KeyboardEvent {
   const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
@@ -33,45 +36,6 @@ afterEach(async () => {
   await mounted?.unmount();
   mounted = null;
   document.body.innerHTML = '';
-});
-
-describe('escapeLeavesSettings', () => {
-  it('leaves on a plain Esc', () => {
-    const event = new KeyboardEvent('keydown', { key: 'Escape' });
-    expect(escapeLeavesSettings(event)).toBe(true);
-  });
-
-  it('stays on another key, or an Esc something already handled', () => {
-    expect(escapeLeavesSettings(new KeyboardEvent('keydown', { key: 'Enter' }))).toBe(false);
-    const handled = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true });
-    handled.preventDefault();
-    expect(escapeLeavesSettings(handled)).toBe(false);
-  });
-
-  it('stays while the caller types in a field', () => {
-    for (const tag of ['input', 'textarea', 'select']) {
-      const field = document.createElement(tag);
-      document.body.append(field);
-      let leaves: boolean | null = null;
-      field.addEventListener('keydown', (event) => {
-        leaves = escapeLeavesSettings(event as KeyboardEvent);
-      });
-      escapeFrom(field);
-      expect(leaves, tag).toBe(false);
-    }
-  });
-
-  it('stays while a menu, listbox or popover is open', () => {
-    for (const html of [
-      '<div role="menu"></div>',
-      '<div role="listbox"></div>',
-      '<div data-radix-popper-content-wrapper></div>',
-      '<div role="dialog" data-state="open"></div>',
-    ]) {
-      document.body.innerHTML = html;
-      expect(escapeLeavesSettings(new KeyboardEvent('keydown', { key: 'Escape' })), html).toBe(false);
-    }
-  });
 });
 
 describe('SettingsShellHeader', () => {
@@ -183,5 +147,20 @@ describe('SettingsShellHeader', () => {
     document.body.append(search);
     escapeFrom(search);
     expect(onBack).not.toHaveBeenCalled();
+  });
+});
+
+describe('SettingsDesktopOnly', () => {
+  it('keeps the header to go back to the workspace, with no tabs, and names the level in the gate (#2100)', async () => {
+    useWorkspaceStore.setState({ currentWorkspaceId: 'ws-1' });
+    session.pushed = [];
+    mounted = await mount(SettingsDesktopOnly, { label: 'Platform settings' });
+    expect(mounted.host.querySelector('h1')?.textContent).toBe('Settings');
+    expect(mounted.host.querySelector('nav')).toBeNull();
+    expect(mounted.host.querySelector('[data-desktop-only-gate]')?.textContent).toContain(
+      'Open Nexus on a larger screen to use Platform settings',
+    );
+    await mounted.click(mounted.host.querySelector('button[aria-label="Back to workspace"]'));
+    expect(session.pushed).toEqual([getWorkspaceHomePath('ws-1')]);
   });
 });

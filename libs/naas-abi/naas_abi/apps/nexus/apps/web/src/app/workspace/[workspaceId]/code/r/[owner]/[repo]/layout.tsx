@@ -2,15 +2,17 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useParams, usePathname } from 'next/navigation';
+import { useParams, usePathname, useRouter } from 'next/navigation';
 import { Code, GitBranch, GitPullRequest, Lock, MonitorPlay, Play, Unlock } from 'lucide-react';
 import { readCodeRepos } from '@/lib/code-repos';
+import { ToolbarItems } from '@/components/ui/toolbar';
 import { cn } from '@/lib/utils';
 import { useCodeStore } from '@/stores/code';
 
 export default function RepoLayout({ children }: { children: React.ReactNode }) {
   const params = useParams();
   const pathname = usePathname();
+  const router = useRouter();
   const workspaceId = typeof params?.workspaceId === 'string' ? params.workspaceId : '';
   const owner = typeof params?.owner === 'string' ? params.owner : '';
   const repo = typeof params?.repo === 'string' ? params.repo : '';
@@ -68,27 +70,37 @@ export default function RepoLayout({ children }: { children: React.ReactNode }) 
             </span>
           )}
         </div>
-        <nav className="-mb-px flex items-center gap-1">
-          {tabs.map((t) => {
-            const href = `${repoBase}${t.key}`;
-            const active = t.key === '' ? pathname === repoBase : pathname.startsWith(href);
-            const Icon = t.icon;
-            return (
-              <Link
-                key={t.label}
-                href={href}
-                className={cn(
-                  'flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-medium transition-colors',
-                  active
-                    ? 'border-workspace-accent text-foreground'
-                    : 'border-transparent text-muted-foreground hover:text-foreground',
-                )}
-              >
-                <Icon size={15} />
-                {t.label}
-              </Link>
-            );
-          })}
+        {/* The tabs that do not fit fold into ⋯; the open one always stays. */}
+        <nav className="-mb-px">
+          <ToolbarItems
+            label="More tabs"
+            className="gap-1"
+            items={tabs.map((t) => {
+              const href = `${repoBase}${t.key}`;
+              const active = t.key === '' ? pathname === repoBase : pathname.startsWith(href);
+              const Icon = t.icon;
+              return {
+                id: t.label,
+                node: (
+                  <Link
+                    href={href}
+                    className={cn(
+                      'flex items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2 text-sm font-medium transition-colors',
+                      active
+                        ? 'border-workspace-accent text-foreground'
+                        : 'border-transparent text-muted-foreground hover:text-foreground',
+                    )}
+                  >
+                    <Icon size={15} />
+                    {t.label}
+                  </Link>
+                ),
+                menu: active
+                  ? undefined
+                  : [{ id: t.label, label: t.label, icon: <Icon size={14} />, onSelect: () => router.push(href) }],
+              };
+            })}
+          />
         </nav>
       </header>
       <div className="min-h-0 flex-1">{children}</div>

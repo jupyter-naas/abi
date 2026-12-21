@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, Search } from 'lucide-react';
+import { ChevronDown } from 'lucide-react';
+import { SearchBox } from '@/components/ui/search-box';
 import { cn } from '@/lib/utils';
 import { BFO_BUCKET_BY_TYPE } from '@/lib/bfo-buckets';
 import {
@@ -326,21 +327,17 @@ export function EventGraphToolbar({
       )}
     >
       <div ref={searchRef} className="relative">
-        <label className="flex items-center gap-1.5">
-          <Search size={12} className="text-muted-foreground" />
-          <input
-            type="search"
-            value={searchValue}
-            onChange={(e) => {
-              onSearchChange(e.target.value);
-              setSuggestOpen(true);
-            }}
-            onFocus={() => setSuggestOpen(true)}
-            placeholder="Search processes…"
-            autoComplete="off"
-            className="w-52 rounded border bg-transparent px-2 py-1 text-[11px]"
-          />
-        </label>
+        <SearchBox
+          size="sm"
+          className="w-52"
+          value={searchValue}
+          onChange={(value) => {
+            onSearchChange(value);
+            setSuggestOpen(true);
+          }}
+          onFocus={() => setSuggestOpen(true)}
+          placeholder="Search processes…"
+        />
         {suggestOpen && (
           <ul className="absolute left-0 top-full z-30 mt-1 max-h-72 w-64 overflow-y-auto rounded-lg border bg-background p-1 shadow-lg">
             {suggestions === null && (

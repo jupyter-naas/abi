@@ -1,9 +1,11 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
+import { useDismiss } from '@/hooks/use-dismiss';
 import { cn } from '@/lib/utils';
 import {
   formatCompactTokens,
+  formatUsagePercent,
   type ContextUsageSnapshot,
   type ContextUsageTone,
 } from '@/lib/chat-context-usage';
@@ -30,37 +32,19 @@ const BUCKET_COLOR: Record<string, string> = {
 
 export function ContextUsageMeter({ snapshot }: { snapshot: ContextUsageSnapshot }) {
   const [open, setOpen] = useState(false);
-  const rootRef = useRef<HTMLDivElement>(null);
+  const { ref: rootRef } = useDismiss(open, setOpen);
   const fill = Math.max(0, Math.min(1, snapshot.percent / 100));
   const dashOffset = CIRC * (1 - fill);
   const toneColor = TONE_COLOR[snapshot.tone];
   const usedLabel = `${snapshot.hasMeasuredUsage ? '' : '~'}${formatCompactTokens(snapshot.usedTokens)}`;
   const windowLabel = formatCompactTokens(snapshot.windowTokens);
-  const percentLabel = `${Math.round(snapshot.percent)}%`;
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointer = (event: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
-        setOpen(false);
-      }
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false);
-    };
-    document.addEventListener('mousedown', onPointer);
-    window.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onPointer);
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [open]);
+  const percentLabel = formatUsagePercent(snapshot.percent);
 
   return (
     <div className="relative shrink-0" ref={rootRef}>
       <button
         type="button"
-        className={cn('chat-composer-action', open && 'is-active')}
+        className={cn('chat-composer-action chat-context-usage-trigger', open && 'is-active')}
         aria-label={`Context usage ${percentLabel}, ${usedLabel} of ${windowLabel} tokens`}
         aria-expanded={open}
         aria-haspopup="dialog"
@@ -96,6 +80,10 @@ export function ContextUsageMeter({ snapshot }: { snapshot: ContextUsageSnapshot
             transform={`rotate(-90 ${RING / 2} ${RING / 2})`}
           />
         </svg>
+        {/* No hover tooltip on a touch screen: the percent is written next to the ring. */}
+        <span className="chat-context-usage-label" aria-hidden>
+          {percentLabel}
+        </span>
       </button>
 
       {open && (

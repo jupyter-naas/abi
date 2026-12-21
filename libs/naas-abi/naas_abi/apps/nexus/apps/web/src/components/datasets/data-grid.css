@@ -50,7 +50,7 @@
 
 .data-grid-col-type {
   display: block;
-  font-size: 10px;
+  font-size: var(--font-size-micro);
   font-weight: var(--font-weight-normal);
   color: var(--muted-foreground-hex);
 }

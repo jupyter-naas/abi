@@ -5,27 +5,13 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft, HelpCircle, LogOut, Settings } from 'lucide-react';
 import { getWorkspacePath } from '@/components/shell/sidebar/utils';
+import { DesktopOnlyGate } from '@/components/shell/desktop-only-gate';
 import { useAuthStore } from '@/stores/auth';
 import { useWorkspaceStore } from '@/stores/workspace';
 import type { SettingsTab } from './settings-levels';
-
-// Open layers that take Esc for themselves: dialogs, menus, listboxes, popovers.
-const OPEN_LAYER =
-  '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], dialog[open], ' +
-  '[role="menu"], [role="listbox"], [data-radix-popper-content-wrapper]';
-
-const EDITABLE = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
-
-/**
- * Whether Esc leaves settings: not when something already handled it, when the
- * caller is typing in a field, or when a dialog, menu or popover is open.
- */
-export function escapeLeavesSettings(event: KeyboardEvent, doc: Document = document): boolean {
-  if (event.key !== 'Escape' || event.defaultPrevented) return false;
-  const target = event.target;
-  if (target instanceof Element && target.closest(EDITABLE)) return false;
-  return !doc.querySelector(OPEN_LAYER);
-}
+import { escapeIsFree } from '@/lib/escape-key';
+import { getWorkspaceHomePath } from '@/lib/feature-access';
+import { SettingsLayoutRoot, useWorkspaceReturnPath, type SettingsBrand } from './settings-shell';
 
 export function SettingsShellHeader({
   detailTitle,
@@ -49,7 +35,7 @@ export function SettingsShellHeader({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!escapeLeavesSettings(event)) return;
+      if (!escapeIsFree(event)) return;
       event.preventDefault();
       onBack();
     };
@@ -119,5 +105,24 @@ export function SettingsShellHeader({
         </nav>
       )}
     </>
+  );
+}
+
+/**
+ * A settings level a phone does not open (D3 of #2094: Account alone): the header, to go back
+ * to the workspace, then the desktop-only gate naming the level ("Workspace settings"). A
+ * layout returns it before mounting its own reads.
+ */
+export function SettingsDesktopOnly({ label, brand }: { label: string; brand?: SettingsBrand | null }) {
+  const router = useRouter();
+  const workspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
+  const workspaceHref = useWorkspaceReturnPath(workspaceId ? getWorkspaceHomePath(workspaceId) : '/', workspaceId);
+  return (
+    <SettingsLayoutRoot brand={brand}>
+      <div className="org-settings-layout-left">
+        <SettingsShellHeader onBack={() => router.push(workspaceHref)} backAriaLabel="Back to workspace" />
+        <DesktopOnlyGate feature={{ label, icon: Settings }} />
+      </div>
+    </SettingsLayoutRoot>
   );
 }

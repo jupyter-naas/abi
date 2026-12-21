@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
+import { useDismiss } from '@/hooks/use-dismiss';
 import { Filter, Search } from 'lucide-react';
 
 export type MapsCountryFilter =
@@ -52,7 +53,7 @@ export function MapsCountryFilterControl({
   open,
   onOpenChange,
 }: MapsCountryFilterControlProps) {
-  const rootRef = useRef<HTMLSpanElement>(null);
+  const { ref: rootRef } = useDismiss<HTMLSpanElement>(open, onOpenChange);
   const panelId = useId();
   const [draft, setDraft] = useState('');
 
@@ -65,22 +66,6 @@ export function MapsCountryFilterControl({
   useEffect(() => {
     if (!open) setDraft('');
   }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (event: MouseEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) onOpenChange(false);
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onOpenChange(false);
-    };
-    document.addEventListener('mousedown', onPointerDown);
-    window.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onPointerDown);
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [open, onOpenChange]);
 
   function isChecked(country: string): boolean {
     if (selected.mode === 'all') return true;

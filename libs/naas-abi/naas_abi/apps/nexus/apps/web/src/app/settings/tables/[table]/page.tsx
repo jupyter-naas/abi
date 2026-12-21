@@ -32,7 +32,6 @@ import {
   type CellValue,
 } from '../../lib/table-cells';
 import { PLATFORM_TABLES_PATH, platformRowId, platformRowPath } from '../../lib/tables';
-import { useTablesView } from '../../lib/tables-view';
 import { matchesSearch } from '../../lib/search';
 import { pageWindow, TABLE_PAGE_SIZE } from '../../lib/pagination';
 import { fetchTableSchema, SchemaTable, type SchemaState } from '../../components/schema-table';
@@ -108,7 +107,6 @@ export default function PlatformTablePage() {
         }
         const loaded: PlatformTable = await res.json();
         setTable(loaded);
-        useTablesView.getState().rememberLabels([loaded]);
       } catch {
         if (!cancelled) setLoadError(`Failed to load ${tableName}. Please try again.`);
       } finally {

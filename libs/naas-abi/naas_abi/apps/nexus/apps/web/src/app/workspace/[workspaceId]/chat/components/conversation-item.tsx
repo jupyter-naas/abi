@@ -82,7 +82,7 @@ export const ConversationItem = React.memo(function ConversationItem({
         <MessageSquare size={iconSize} className="chat-list-row-icon" />
         <span className="chat-list-row-title">{title}</span>
         <div
-          className="chat-list-row-menu-trigger"
+          className="chat-list-row-menu-trigger touch-target"
           onClick={(e) => {
             e.stopPropagation();
             setShowMenu(!showMenu);

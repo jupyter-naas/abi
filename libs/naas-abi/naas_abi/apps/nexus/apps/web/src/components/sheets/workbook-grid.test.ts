@@ -7,15 +7,15 @@ import { WorkbookGrid } from './workbook-grid';
 import { readWorkbook } from './workbook-model';
 vi.mock('@/stores/auth', () => ({ authFetch: vi.fn() }));
 let root: Root; let host: HTMLDivElement; let saved = '';
-function Harness() {
+function Harness({ readOnly = false }: { readOnly?: boolean }) {
   const [html, setHtml] = useState('<script type="application/vnd.nexus.sheet+json">{"title":"Test","sheets":[{"name":"Sheet1","rows":[[10,"=A1*2"]]}]}</script>');
   const [index, setIndex] = useState(0);
-  return React.createElement(WorkbookGrid, { html, workspaceId: '', selectedIndex: index, onSelect: setIndex, onChange: (next: string) => { saved = next; setHtml(next); } });
+  return React.createElement(WorkbookGrid, { html, workspaceId: '', selectedIndex: index, onSelect: setIndex, onChange: (next: string) => { saved = next; setHtml(next); }, readOnly });
 }
-function mount() {
+function mount(readOnly = false) {
   (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
-  act(() => root.render(React.createElement(Harness)));
+  act(() => root.render(React.createElement(Harness, { readOnly })));
 }
 function inputValue(input: HTMLInputElement, value: string) {
   act(() => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value); input.dispatchEvent(new Event('input', { bubbles: true })); });
@@ -27,6 +27,22 @@ function pointer(el: Element, type: string, x: number, y: number) {
 function key(el: Element, key: string, extra = {}) { act(() => el.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, ...extra }))); }
 afterEach(() => { act(() => root?.unmount()); host?.remove(); });
 describe('spreadsheet grid interaction', () => {
+  it('reads on a phone: the cells and the sheet tabs, no tools, and nothing a tap or a key can change (#2114)', () => {
+    saved = '';
+    mount(true);
+    expect(host.querySelector('.sheets-grid-editor')?.classList.contains('is-read')).toBe(true);
+    expect(host.querySelector('[role="gridcell"]')?.textContent).toBe('10');
+    expect(host.querySelector('[role="tab"]')?.textContent).toBe('Sheet1');
+    expect(host.querySelector('[role="toolbar"]')).toBeNull();
+    expect(host.querySelector('[aria-label="Cell value or formula"]')).toBeNull();
+    expect(host.querySelector('[aria-label="Add sheet"]')).toBeNull();
+    expect(host.querySelector('[role="separator"]')).toBeNull();
+    const grid = host.querySelector('[role="grid"]')!;
+    key(grid, 'Delete'); key(grid, '7');
+    act(() => host.querySelector('[role="gridcell"]')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+    expect(host.querySelector('[role="gridcell"] input')).toBeNull();
+    expect(saved).toBe('');
+  });
   it('renders headers, empty cells and bottom tabs; creates and undoes a sheet', () => {
     mount();
     expect(host.querySelector('[role="columnheader"]')?.textContent).toBe('A');

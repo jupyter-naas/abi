@@ -4,7 +4,7 @@
  * given; with `serverFilters` (opt-in) only what the server reads, with the server's values.
  */
 import { createElement, useState } from 'react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Table2 } from 'lucide-react';
 import { mount, type Mounted } from '@/lib/testing/mount';
 import { createSchema, type ViewConfig } from './model';
@@ -114,5 +114,23 @@ describe('ViewBar filters', () => {
     const [, nameOperator, typed] = [...document.querySelectorAll('[class*="space-y-1"] select, [class*="space-y-1"] input')];
     expect(options(nameOperator as HTMLSelectElement).map(([v]) => v)).toEqual(['is', 'is_not']);
     expect(typed.tagName).toBe('INPUT');
+  });
+});
+
+describe('ViewBar on a narrow bar', () => {
+  it('folds Sort, Group and Properties into ⋯, keeping the search and Filter (#2098)', async () => {
+    // jsdom lays nothing out: every control 60 px wide, in a 200 px bar.
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ width: 60 } as DOMRect);
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(200);
+    try {
+      mounted = await mount(Bar, {});
+      const folded = [...document.querySelectorAll<HTMLElement>('[data-toolbar-item][data-folded]')].map(
+        (element) => element.dataset.toolbarItem,
+      );
+      expect(folded).toEqual(['sort', 'group', 'properties']);
+      expect(document.querySelector('[aria-label="More view options"]')).not.toBeNull();
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 });

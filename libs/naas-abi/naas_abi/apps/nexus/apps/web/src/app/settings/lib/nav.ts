@@ -408,7 +408,7 @@ export function platformSettingsItemFor(pathname: string): PlatformSettingsNavIt
 
 export interface PlatformSettingsRoute {
   isPlatformSettingsRoute: boolean;
-  /** An item's page is open (as opposed to the index, which lists them on a phone). */
+  /** An item's page is open, not the index. */
   isDetail: boolean;
   item: PlatformSettingsNavItem | null;
   /** The table on `/settings/tables/<name>[/<row id>]`, decoded. */
