@@ -2,6 +2,7 @@
 
 import { useEffect } from 'react';
 import { toast } from '@/components/ui/toast';
+import { msg } from '@/i18n/message';
 import { viewFlagActive } from '@/lib/view-flag';
 import { useArchiveJobsStore } from '@/stores/archive-jobs';
 import {
@@ -21,10 +22,10 @@ export function announceArchiveReady(job: ArchiveJob): void {
     ...text,
     duration: 0,
     action: {
-      label: 'Download',
+      label: msg('common.download'),
       onClick: () => {
         void saveArchiveJob(job).then((failed) => {
-          if (failed) toast.error(`Could not download “${job.filename}”`, failed);
+          if (failed) toast.error(msg('files.archiveJob.downloadFailed', { name: job.filename }), failed);
         });
       },
     },

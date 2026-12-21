@@ -1,7 +1,9 @@
 'use client';
 
 import type { ReactNode } from 'react';
+import { useTranslations } from 'next-intl';
 import { Menu, MenuBar, type MenuEntry } from '@/components/ui/menu';
+import { useNavText } from '@/components/shell/nav-registry';
 import { SLIDE_LAYOUTS, type SlideLayout } from './slides-outline';
 
 export type SlidesEditorMode = 'preview' | 'code';
@@ -24,7 +26,17 @@ export function isSlidesTypingTarget(target: EventTarget | null): boolean {
   return false;
 }
 
+/** The Edit menu's words, translated by the caller. */
+export type SlidesEditMenuLabels = {
+  undo: string;
+  redo: string;
+  duplicate: string;
+  delete: string;
+  manualEdit: string;
+};
+
 export function buildSlidesEditMenu(opts: {
+  labels: SlidesEditMenuLabels;
   canDuplicate: boolean;
   canDelete: boolean;
   mod: string;
@@ -35,18 +47,18 @@ export function buildSlidesEditMenu(opts: {
   onManualEditChange?: (enabled: boolean) => void;
 }): MenuEntry[] {
   return [
-    { id: 'undo', label: 'Undo', shortcut: `${opts.mod}Z`, disabled: true },
-    { id: 'redo', label: 'Redo', shortcut: `${opts.mod}Y`, disabled: true },
+    { id: 'undo', label: opts.labels.undo, shortcut: `${opts.mod}Z`, disabled: true },
+    { id: 'redo', label: opts.labels.redo, shortcut: `${opts.mod}Y`, disabled: true },
     { id: 'sep-history', kind: 'separator' },
     {
       id: 'duplicate',
-      label: 'Duplicate Slide',
+      label: opts.labels.duplicate,
       disabled: !opts.canDuplicate,
       onSelect: opts.onDuplicate,
     },
     {
       id: 'delete',
-      label: 'Delete Slide',
+      label: opts.labels.delete,
       shortcut: 'Del',
       disabled: !opts.canDelete,
       onSelect: opts.onDelete,
@@ -54,7 +66,7 @@ export function buildSlidesEditMenu(opts: {
     { id: 'sep-manual-edit', kind: 'separator' },
     {
       id: 'manual-edit',
-      label: 'Manual edit',
+      label: opts.labels.manualEdit,
       disabled: !opts.canManualEdit,
       checked: Boolean(opts.manualEdit),
       onSelect: () => opts.onManualEditChange?.(!opts.manualEdit),
@@ -62,7 +74,15 @@ export function buildSlidesEditMenu(opts: {
   ];
 }
 
+/** The Insert menu's words, translated by the caller; `layout` names a slide layout. */
+export type SlidesInsertMenuLabels = {
+  newSlide: string;
+  duplicate: string;
+  layout: (layout: SlideLayout) => string;
+};
+
 export function buildSlidesInsertMenu(opts: {
+  labels: SlidesInsertMenuLabels;
   canInsert: boolean;
   canDuplicate: boolean;
   onInsert: (layout: SlideLayout) => void;
@@ -72,19 +92,19 @@ export function buildSlidesInsertMenu(opts: {
     {
       id: 'new-slide',
       kind: 'submenu',
-      label: 'New Slide',
+      label: opts.labels.newSlide,
       disabled: !opts.canInsert,
       panelTestId: 'slides-submenu-new-slide',
       items: SLIDE_LAYOUTS.map((layout) => ({
         id: `layout-${layout.id}`,
-        label: layout.label,
+        label: opts.labels.layout(layout.id),
         disabled: !opts.canInsert,
         onSelect: () => opts.onInsert(layout.id),
       })),
     },
     {
       id: 'duplicate',
-      label: 'Duplicate Slide',
+      label: opts.labels.duplicate,
       disabled: !opts.canDuplicate,
       onSelect: opts.onDuplicate,
     },
@@ -171,11 +191,15 @@ export function SlidesMenuBar({
   trailing,
 }: SlidesMenuBarProps) {
   const mod = modKey();
+  const t = useTranslations('slides.menu');
+  const tm = useTranslations('documents.office.menu');
+  const tc = useTranslations('common');
+  const nav = useNavText();
 
   const fileItems: MenuEntry[] = [
     {
       id: 'new',
-      label: 'New Presentation',
+      label: t('newPresentation'),
       disabled: newDisabled,
       onSelect: onNewPresentation,
     },
@@ -184,7 +208,7 @@ export function SlidesMenuBar({
   if (onCommit) {
     saveItems.push({
       id: 'commit',
-      label: 'Save',
+      label: tm('save'),
       shortcut: `${mod}S`,
       disabled: commitDisabled,
       onSelect: onCommit,
@@ -193,7 +217,7 @@ export function SlidesMenuBar({
   if (onSaveToMyDrive) {
     saveItems.push({
       id: 'save-to-my-drive',
-      label: 'Save to My Files',
+      label: tm('saveToMyFiles'),
       disabled: saveToMyDriveDisabled,
       onSelect: onSaveToMyDrive,
     });
@@ -202,7 +226,7 @@ export function SlidesMenuBar({
   if (onExportPdf) {
     exportItems.push({
       id: 'export-pdf',
-      label: 'Print / Save as PDF',
+      label: tm('printPdf'),
       disabled: exportDisabled,
       onSelect: onExportPdf,
     });
@@ -210,7 +234,7 @@ export function SlidesMenuBar({
   if (onExportPptx) {
     exportItems.push({
       id: 'export-pptx',
-      label: 'Export to PPTX',
+      label: t('exportPptx'),
       disabled: exportDisabled,
       onSelect: onExportPptx,
     });
@@ -218,7 +242,7 @@ export function SlidesMenuBar({
   if (onExportHtml) {
     exportItems.push({
       id: 'export-html',
-      label: 'Export HTML',
+      label: tm('exportHtml'),
       disabled: exportDisabled,
       onSelect: onExportHtml,
     });
@@ -236,6 +260,13 @@ export function SlidesMenuBar({
   // vanishing, so the bar looks identical everywhere in Slides.
   const canToggleManualEdit = Boolean(onManualEditChange) && mode !== 'code';
   const editItems = buildSlidesEditMenu({
+    labels: {
+      undo: tm('undo'),
+      redo: tm('redo'),
+      duplicate: t('duplicateSlide'),
+      delete: t('deleteSlide'),
+      manualEdit: tm('manualEdit'),
+    },
     canDuplicate: Boolean(onDuplicateSlide) && !duplicateSlideDisabled,
     canDelete: Boolean(onDeleteSlide) && !deleteSlideDisabled,
     mod,
@@ -247,6 +278,7 @@ export function SlidesMenuBar({
   });
 
   const insertItems = buildSlidesInsertMenu({
+    labels: { newSlide: t('newSlide'), duplicate: t('duplicateSlide'), layout: (layout) => t(`layouts.${layout}`) },
     canInsert: Boolean(onInsertSlide) && !insertSlideDisabled,
     canDuplicate: Boolean(onDuplicateSlide) && !duplicateSlideDisabled,
     onInsert: (layout) => onInsertSlide?.(layout),
@@ -257,14 +289,14 @@ export function SlidesMenuBar({
   const viewItems: MenuEntry[] = [
     {
       id: 'preview',
-      label: 'Preview',
+      label: tm('preview'),
       disabled: !canChangeMode,
       checked: mode === 'preview',
       onSelect: () => onModeChange?.('preview'),
     },
     {
       id: 'code',
-      label: 'Code',
+      label: tm('code'),
       disabled: !canChangeMode,
       checked: mode === 'code',
       onSelect: () => onModeChange?.('code'),
@@ -272,7 +304,7 @@ export function SlidesMenuBar({
     { id: 'sep-refresh', kind: 'separator' },
     {
       id: 'refresh',
-      label: 'Refresh',
+      label: tc('refresh'),
       shortcut: `${mod}R`,
       disabled: !onRefresh || refreshDisabled,
       onSelect: () => onRefresh?.(),
@@ -280,16 +312,16 @@ export function SlidesMenuBar({
   ];
 
   const menus: [string, string, MenuEntry[]][] = [
-    ['file', 'File', fileItems],
-    ['edit', 'Edit', editItems],
-    ['view', 'View', viewItems],
-    ['insert', 'Insert', insertItems],
+    ['file', tm('file'), fileItems],
+    ['edit', tm('edit'), editItems],
+    ['view', tm('view'), viewItems],
+    ['insert', tm('insert'), insertItems],
   ];
 
   return (
     <MenuBar
-      label="Slides menus"
-      title="Slides"
+      label={t('menus')}
+      title={nav.label('slides')}
       trailing={trailing}
       testId="slides-menu-bar"
       data-new-disabled={newDisabled ? 'true' : undefined}

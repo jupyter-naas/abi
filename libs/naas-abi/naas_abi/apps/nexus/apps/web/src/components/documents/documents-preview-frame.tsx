@@ -11,6 +11,8 @@ import {
   type ReactNode,
 } from 'react';
 import { Loader2 } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { exportFailed, exportNotReady, exportTimedOut } from '@/components/office/office-export';
 import { cn } from '@/lib/utils';
 import { resolveDocumentsPreviewAssets } from '@/components/office/office-assets';
 import {
@@ -79,7 +81,7 @@ export const DocumentsPreviewFrame = forwardRef<
     workspaceId = '',
     slug = '',
     className,
-    title = 'Documents preview',
+    title,
     selectedIndex = 0,
     onSelectedIndexChange,
     manualEdit = false,
@@ -89,6 +91,8 @@ export const DocumentsPreviewFrame = forwardRef<
   },
   ref,
 ) {
+  const t = useTranslations('documents.preview');
+  const frameTitle = title ?? t('title');
   const { width: pageWidth, height: sheetHeight } = documentsPageSize(html);
   // A reading column is as tall as its text: no sheet sets a floor.
   const pageHeight = read ? 0 : sheetHeight;
@@ -202,7 +206,7 @@ export const DocumentsPreviewFrame = forwardRef<
         if (payload.ok) {
           waiters.forEach((w) => w.resolve());
         } else {
-          const err = new Error(payload.error || 'PDF export failed');
+          const err = exportFailed('PDF', payload.error);
           waiters.forEach((w) => w.reject(err));
         }
       }
@@ -246,7 +250,7 @@ export const DocumentsPreviewFrame = forwardRef<
         new Promise<void>((resolve, reject) => {
           const win = iframeRef.current?.contentWindow;
           if (!win) {
-            reject(new Error('Preview is not ready for PDF export.'));
+            reject(exportNotReady('PDF'));
             return;
           }
           const waiter = {
@@ -256,7 +260,7 @@ export const DocumentsPreviewFrame = forwardRef<
               const idx = exportWaiters.current.indexOf(waiter);
               if (idx >= 0) {
                 exportWaiters.current.splice(idx, 1);
-                reject(new Error('PDF export timed out'));
+                reject(exportTimedOut('PDF'));
               }
             }, 15000),
           };
@@ -271,7 +275,7 @@ export const DocumentsPreviewFrame = forwardRef<
         new Promise<void>((resolve, reject) => {
           const win = iframeRef.current?.contentWindow;
           if (!win) {
-            reject(new Error('Preview is not ready for PDF export.'));
+            reject(exportNotReady('PDF'));
             return;
           }
           const waiter = {
@@ -281,7 +285,7 @@ export const DocumentsPreviewFrame = forwardRef<
               const idx = exportWaiters.current.indexOf(waiter);
               if (idx >= 0) {
                 exportWaiters.current.splice(idx, 1);
-                reject(new Error('PDF export timed out'));
+                reject(exportTimedOut('PDF'));
               }
             }, SLIDES_PDF_EXPORT_ACK_MS),
           };
@@ -328,7 +332,7 @@ export const DocumentsPreviewFrame = forwardRef<
         {previewHtml ? (
           <iframe
             ref={iframeRef}
-            title={title}
+            title={frameTitle}
             sandbox="allow-scripts allow-downloads allow-modals"
             srcDoc={previewHtml}
             className={cn(
@@ -349,7 +353,7 @@ export const DocumentsPreviewFrame = forwardRef<
             aria-hidden="true"
           >
             <Loader2 size={16} className="animate-spin" />
-            Loading document…
+            {t('loading')}
           </div>
         )}
       </div>

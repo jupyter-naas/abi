@@ -8,6 +8,7 @@ import {
   useState,
 } from 'react';
 import { Loader2 } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
 import { resolveSheetsPreviewAssets } from '@/components/office/office-assets';
 import {
@@ -53,12 +54,14 @@ export function SheetsPreviewFrame({
   workspaceId = '',
   slug = '',
   className,
-  title = 'Sheets preview',
+  title,
   selectedIndex = 0,
   onSelectedIndexChange,
   manualEdit = false,
   onManualEditCommit,
 }: SheetsPreviewFrameProps) {
+  const t = useTranslations('sheets.preview');
+  const frameTitle = title ?? t('title');
   const hostRef = useRef<HTMLDivElement>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const manualEditRef = useRef(manualEdit);
@@ -214,7 +217,7 @@ export function SheetsPreviewFrame({
         {previewHtml ? (
           <iframe
             ref={iframeRef}
-            title={title}
+            title={frameTitle}
             sandbox="allow-scripts allow-downloads"
             srcDoc={previewHtml}
             className={cn(
@@ -235,7 +238,7 @@ export function SheetsPreviewFrame({
             aria-hidden="true"
           >
             <Loader2 size={16} className="animate-spin" />
-            Loading sheets…
+            {t('loading')}
           </div>
         )}
       </div>

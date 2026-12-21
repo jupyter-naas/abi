@@ -1873,11 +1873,526 @@
       "url": "Image URL",
       "saveUrl": "Save URL",
       "savePath": "Save path"
+    },
+    "views": {
+      "all": "All Views",
+      "my-files": "My Files",
+      "workspace-files": "Workspace Files",
+      "organization-files": "Organization Files",
+      "platform-files": "Platform Files",
+      "system-files": "System Files"
+    },
+    "drives": {
+      "all": "All Drives",
+      "file_system": "File System"
+    },
+    "viewPicker": {
+      "chooseDrive": "Choose drive",
+      "chooseView": "Choose view",
+      "drives": "drives",
+      "views": "views"
+    },
+    "viewsRoot": {
+      "empty": "No view of the files is open to you here."
+    },
+    "toolbar": {
+      "listView": "List view",
+      "gridView": "Grid view",
+      "searchPlaceholder": "Search files...",
+      "search": "Search files"
+    },
+    "addSheet": {
+      "newFile": "New file",
+      "newFolder": "New folder",
+      "uploadFiles": "Upload files"
+    },
+    "menu": {
+      "menus": "Files menus",
+      "file": "File",
+      "view": "View",
+      "newFile": "New File",
+      "newFolder": "New Folder",
+      "upload": "Upload…",
+      "refreshing": "Refreshing…",
+      "myDownloads": "My downloads…",
+      "driveSettings": "Drive settings…",
+      "layout": "Layout",
+      "list": "List",
+      "grid": "Grid",
+      "spacing": "Spacing",
+      "spacingOptions": {
+        "compact": "Compact",
+        "comfortable": "Comfortable",
+        "spacious": "Spacious"
+      },
+      "showSystemFiles": "Show system files",
+      "showSystemFilesHint": "Files and folders whose name starts with \".\" — always read-only"
+    },
+    "preview": {
+      "emptyFile": "Empty file",
+      "column": "Column {number}",
+      "csvTruncated": "Showing first {shown} of {total} rows",
+      "pdfFailed": "Failed to load PDF viewer"
+    },
+    "folderStats": {
+      "files": "{more, select, yes {more than {count, plural, one {# file} other {# files}}} other {{count, plural, one {# file} other {# files}}}}",
+      "size": "{more, select, yes {more than {size}} other {{size}}}",
+      "summary": "{size} · {count, plural, one {# file} other {# files}}",
+      "failed": "The size could not be computed ({status})",
+      "connectionFailed": "The size could not be computed: the connection failed.",
+      "unavailable": "Unavailable",
+      "loadFailed": "The size could not be loaded.",
+      "loadingSize": "Loading size…"
+    },
+    "folderDetails": {
+      "folder": "Folder",
+      "title": "Folder details",
+      "calculate": "Calculate size",
+      "location": "Location",
+      "calculating": "Calculating…",
+      "files": "Files",
+      "counted": "Counted",
+      "countedAt": "at {time}"
+    },
+    "download": {
+      "tooLarge": "{prepared, select, yes {This folder is too large to prepare as an archive} other {This folder is too large to download at once}}: {found, select, counted {{fileCount, plural, one {# file} other {# files}}, {totalBytes}} files {more than {maxFiles, plural, one {# file} other {# files}}} bytes {more than {maxBytes}} other {more than the limits allow}} (limit {maxFiles, plural, one {# file} other {# files}} or {maxBytes}). Download a sub-folder instead.",
+      "busyArchives": "You already have archives being prepared. Wait for one to finish, or cancel it in My downloads, then try again.",
+      "busyArchivesAtMost": "{most, plural, one {You already have archive being prepared (at most #). Wait for one to finish, or cancel it in My downloads, then try again.} other {You already have archives being prepared (at most #). Wait for one to finish, or cancel it in My downloads, then try again.}}",
+      "busyUser": "Another folder download of yours is still being prepared. Wait for it to finish, then try again.",
+      "busyRetryIn": "Too many folder downloads are being prepared right now. Try again in {seconds, plural, one {# second} other {# seconds}}.",
+      "busyRetrySoon": "Too many folder downloads are being prepared right now. Try again in a moment.",
+      "interruptedFolder": "The download was interrupted before it finished. The folder may be too large or the connection too slow. Try a sub-folder.",
+      "interrupted": "The download was interrupted before it finished. Check your connection and try again.",
+      "failed": "The download failed. Try again.",
+      "expired": "This archive has expired. Prepare it again.",
+      "notReady": "This archive is still being prepared. Download it when it is ready.",
+      "sessionExpired": "Your session has expired. Sign in again, then retry the download.",
+      "forbidden": "{kind, select, file {You don't have access to download this file.} archive {You don't have access to download this archive.} other {You don't have access to download this folder.}}",
+      "notFound": "{kind, select, file {This file no longer exists. Refresh the list and try again.} archive {This archive no longer exists. Refresh the list and try again.} other {This folder no longer exists. Refresh the list and try again.}}",
+      "archivesUnavailable": "Archives cannot be prepared right now. Try again later.",
+      "serverFile": "The server could not send the file. Try again later.",
+      "serverArchive": "The server could not prepare the archive. Try again later."
+    },
+    "archiveJob": {
+      "failure": "{code, select, archive_too_large {The folder grew past the limits of an archive while it was prepared. Prepare a sub-folder instead.} folder_not_found {The folder was moved or deleted before its archive was ready.} read_failed {A file of the folder could not be read. Try again later.} interrupted {The server restarted while the archive was prepared. Prepare it again.} storage_failed {The archive could not be stored. Try again later.} other {The archive could not be prepared. Try again later.}}",
+      "preparing": "Preparing archive: {count, plural, one {# file} other {# files}}, {size}",
+      "waitingWorker": "Waiting for a free worker…",
+      "progress": "{done, number} of {count, plural, one {# file} other {# files}} · {doneSize} of {size}",
+      "availableUntil": "Available until {until}.",
+      "availableUntilFor": "Available until {until} ({hours} h).",
+      "until": "until {until}",
+      "ready": "Archive “{name}” is ready ({size})",
+      "failed": "Archive “{name}” could not be prepared",
+      "running": "Preparing · {percent, number, percent}",
+      "status": "{status, select, pending {Waiting} ready {Ready} failed {Failed} cancelled {Cancelled} other {Expired}}",
+      "downloadFailed": "Could not download “{name}”"
+    },
+    "prepareArchive": {
+      "asking": "Preparing archive",
+      "counting": "Counting the files of “{name}”…",
+      "refused": "The archive could not be prepared",
+      "building": "“{name}” is built on the server: you can leave this page, you will be told when it is ready.",
+      "cancelled": "Archive cancelled",
+      "cancelledDetail": "“{name}” was not prepared.",
+      "expired": "Archive expired",
+      "expiredDetail": "“{name}” is no longer kept. Prepare it again.",
+      "removed": "This archive was removed.",
+      "actions": {
+        "cancel": "Cancel",
+        "background": "Continue in the background",
+        "close": "Close",
+        "download": "Download"
+      }
+    },
+    "myDownloads": {
+      "title": "My downloads",
+      "description": "Folder archives prepared for you. Each is kept for a day once ready.",
+      "loadFailed": "Your downloads could not be loaded. Try again later.",
+      "loading": "Loading your downloads…",
+      "emptyTitle": "No archives",
+      "emptyDescription": "Prepare a folder's archive from its menu in Files: it appears here until it expires.",
+      "cancelArchive": "Cancel {name}",
+      "removeArchive": "Remove {name}"
+    },
+    "browse": {
+      "systemReadOnly": "System files (names starting with \".\") are read-only.",
+      "newFile": "New File",
+      "newFileDescription": "Enter a name for the new file",
+      "newFolder": "New Folder",
+      "newFolderDescription": "Enter a name for the new folder",
+      "uploadFiles": "Upload Files",
+      "renameDescription": "Rename \"{name}\" to:",
+      "nameExists": "Name already exists",
+      "nameExistsDescription": "A file or folder named \"{name}\" already exists. Choose a different name.",
+      "deleteTitle": "Delete \"{name}\"?",
+      "deleteFolderDescription": "This folder and all its contents will be permanently deleted.",
+      "deleteFileDescription": "This file will be permanently deleted.",
+      "deleteSelectedTitle": "{count, plural, one {Delete # item?} other {Delete # items?}}",
+      "deleteSelectedDescription": "The selected files and folders will be permanently deleted.",
+      "pdfFailed": "Failed to load PDF preview",
+      "pdfPreviewName": "{name} (PDF preview)",
+      "imageFailed": "Failed to load image preview",
+      "notText": "This file is not a UTF-8 text file.",
+      "previewFailed": "Failed to load preview",
+      "preparingZip": "Preparing “{name}.zip”…",
+      "preparingZipDetail": "The download starts when the archive is ready.",
+      "extractFailed": "Failed to extract archive",
+      "star": "Add to starred",
+      "unstar": "Remove from starred",
+      "downloadZip": "Download as ZIP",
+      "unzip": "Unzip",
+      "moreOptions": "More options",
+      "previewOffice": "{kind, select, document {Preview Document} spreadsheet {Preview Spreadsheet} other {Preview Presentation}}",
+      "viewPdf": "View PDF",
+      "viewImage": "View Image",
+      "viewMarkdown": "View Markdown",
+      "viewSpreadsheet": "View Spreadsheet",
+      "prepareArchive": "Prepare archive…",
+      "systemFile": "System file · read-only",
+      "filePreview": "File preview",
+      "backToFolder": "Back to folder",
+      "previewHtml": "Preview rendered HTML",
+      "viewSource": "View source",
+      "viewHtmlSource": "View HTML source",
+      "downloadOriginal": "Download original",
+      "closePreview": "Close file preview",
+      "currentFolder": "Current folder",
+      "viewCount": "{count, plural, one {# view} other {# views}}",
+      "searchPlaceholder": "Search files…",
+      "search": "Search files",
+      "selected": "{count, plural, one {# selected} other {# selected}}",
+      "loadingPdf": "Loading PDF preview...",
+      "loadingImage": "Loading image preview...",
+      "loadingPreview": "Loading preview...",
+      "htmlPreview": "HTML preview",
+      "dropTitle": "Drop files here to upload",
+      "dropSubtitle": "Files and folders will be uploaded to the current folder",
+      "uploading": "Uploading {current} of {total}",
+      "uploadedWithFailures": "Uploaded {completed} of {total} ({failed} failed)",
+      "uploaded": "{count, plural, one {Uploaded # file} other {Uploaded # files}}",
+      "keepOpen": "Please keep this page open until the upload finishes.",
+      "loadingFiles": "Loading files…",
+      "noMatchTitle": "No files found",
+      "emptyTitle": "No files yet",
+      "noMatchText": "Try a different search term",
+      "emptyText": "Create a file, make a folder, or upload from File in the app menu. You can also drop files here.",
+      "modified": "Modified",
+      "selectItem": "Select {name}",
+      "preparingDownload": "Preparing download…",
+      "list": "Files",
+      "rowsPerPage": "Rows per page",
+      "range": "{start}–{end} of {total}",
+      "page": "Page {page} of {total}"
     }
   },
-  "documents": {},
-  "sheets": {},
-  "slides": {},
+  "documents": {
+    "office": {
+      "kinds": {
+        "documents": {
+          "allRow": "All documents",
+          "empty": "No documents yet",
+          "archivedEmpty": "No archived documents",
+          "start": "Start a new document",
+          "cardBlurb": "Document. Open in Documents to view and export PDF."
+        },
+        "sheets": {
+          "allRow": "All sheets",
+          "empty": "No workbooks yet",
+          "archivedEmpty": "No archived workbooks",
+          "start": "Start a new workbook",
+          "cardBlurb": "Workbook. Open in Sheets to edit tabs and export XLSX."
+        },
+        "slides": {
+          "allRow": "All slides",
+          "empty": "No presentations yet",
+          "archivedEmpty": "No archived presentations",
+          "start": "Start a new presentation",
+          "cardBlurb": "Presentation. Open in Slides to view and export PPTX."
+        }
+      },
+      "noun": "{noun, select, document {document} workbook {workbook} other {deck}}",
+      "read": {
+        "target": "{noun, select, document {this document} workbook {this workbook} other {this deck}}"
+      },
+      "statusBar": {
+        "refresh": "{noun, select, document {Refresh document from workspace (⌘R)} workbook {Refresh workbook from workspace (⌘R)} other {Refresh deck from workspace (⌘R)}}"
+      },
+      "preview": {
+        "loadFailed": "{noun, select, document {Could not load the document ({status}).} workbook {Could not load the workbook ({status}).} other {Could not load the deck ({status}).}}",
+        "empty": "{noun, select, document {The document is empty.} workbook {The workbook is empty.} other {The deck is empty.}}",
+        "loading": "Loading the preview…",
+        "nothing": "Nothing to preview yet.",
+        "templateDescription": "{noun, select, document {A document template} workbook {A workbook template} other {A deck template}}",
+        "itemDescription": "{noun, select, document {Preview of the document} workbook {Preview of the workbook} other {Preview of the deck}}",
+        "parts": "{count, plural, one {# part} other {# parts}}",
+        "template": "Template",
+        "useTemplate": "Use this template",
+        "openEditor": "Open in the editor",
+        "templateMissing": "This template is not available.",
+        "partTitle": "{title}, {index}"
+      },
+      "create": {
+        "creating": "Creating workspace…",
+        "opening": "{kind, select, document {Opening document…} other {Opening presentation…}}",
+        "failed": "{kind, select, document {Could not create the document.} other {Could not create the deck.}}"
+      },
+      "assetReadFailed": "Failed to read asset",
+      "menu": {
+        "restore": "Restore",
+        "archive": "Archive",
+        "file": "File",
+        "edit": "Edit",
+        "view": "View",
+        "insert": "Insert",
+        "undo": "Undo",
+        "redo": "Redo",
+        "manualEdit": "Manual edit",
+        "save": "Save",
+        "saveToMyFiles": "Save to My Files",
+        "printPdf": "Print / Save as PDF",
+        "exportHtml": "Export HTML",
+        "preview": "Preview",
+        "code": "Code"
+      },
+      "gallery": {
+        "newDialogDescription": "Start blank or from a template."
+      },
+      "templates": {
+        "blank": "Blank",
+        "partLabel": "{eyebrow}: {title}",
+        "embeddedAsset": "{name} (embedded)",
+        "asset": "asset",
+        "embeddedUnnamed": "asset (embedded)"
+      },
+      "database": {
+        "properties": {
+          "title": "Title",
+          "template": "Template",
+          "status": "Status",
+          "updated": "Updated"
+        },
+        "status": {
+          "active": "Active",
+          "archived": "Archived"
+        },
+        "views": {
+          "gallery": "Gallery",
+          "table": "Table",
+          "list": "List",
+          "archived": "Archived"
+        },
+        "templatesTab": "Templates",
+        "templateCount": "{count, plural, one {# template} other {# templates}}",
+        "itemCount": "{noun, select, document {{count, plural, one {# document} other {# documents}}} workbook {{count, plural, one {# workbook} other {# workbooks}}} other {{count, plural, one {# deck} other {# decks}}}}",
+        "noMatch": "{noun, select, document {No document matches this view. Change the search or the filters.} workbook {No workbook matches this view. Change the search or the filters.} other {No deck matches this view. Change the search or the filters.}}"
+      },
+      "export": {
+        "notReady": "Preview is not ready for {format} export.",
+        "timedOut": "{format} export timed out",
+        "failed": "{format} export failed",
+        "failedWithDetail": "{format} export failed: {detail}"
+      },
+      "page": {
+        "reconnecting": "Reconnecting to existing runtime…",
+        "branchRaced": "{noun, select, document {Document branch sync raced; retry open or save. Abi can still edit via Forgejo.} workbook {Workbook branch sync raced; retry open or save. Abi can still edit via Forgejo.} other {Deck branch sync raced; retry open or save. Abi can still edit via Forgejo.}}",
+        "ensureFailed": "Runtime ensure failed ({status})",
+        "ensureUnavailable": "Runtime ensure unavailable",
+        "runtimePhase": "Runtime {phase}",
+        "sidecarNotReady": "Runtime up but sidecar not ready; Abi falls back to Forgejo",
+        "coderFallback": "Coder runtime unavailable; Abi can still edit via Forgejo",
+        "loadFailed": "{noun, select, document {Failed to load document} workbook {Failed to load workbook} other {Failed to load deck}}",
+        "refreshed": "{noun, select, workbook {{source, select, workspace {Workbook refreshed (workspace)} forgejo {Workbook refreshed (Forgejo snapshot)} other {Workbook refreshed}}} other {{source, select, workspace {Preview refreshed (workspace)} forgejo {Preview refreshed (Forgejo snapshot)} other {Preview refreshed}}}}",
+        "syncRaced": "{noun, select, document {Document sync raced on Forgejo; refresh to retry.} workbook {Workbook sync raced on Forgejo; refresh to retry.} other {Deck sync raced on Forgejo; refresh to retry.}}",
+        "discardTitle": "Discard your unsaved edits?",
+        "discardDescription": "Refresh loads the live workspace (Coder when ready; Forgejo snapshot otherwise) in place of your unsaved local edits.",
+        "updatedOnServer": "{noun, select, document {Document updated on server (unsaved local edits kept; use View → Refresh)} workbook {Workbook updated on server (unsaved local edits kept; use View → Refresh)} other {Deck updated on server (unsaved local edits kept; use View → Refresh)}}",
+        "saveFailed": "Save failed ({status})",
+        "saved": "{sha, select, none {Saved} other {Saved {sha}}}{newer, select, yes {; newer edits not saved yet} other {}}",
+        "copiedToMyFiles": "Copied to My Files: {path}",
+        "startedFromLive": "{format} started from live HTML (closest fit; fonts and wrap will differ from preview)",
+        "emptyExport": "{noun, select, document {Document is empty; nothing to export.} workbook {Workbook is empty; nothing to export.} other {Deck is empty; nothing to export.}}",
+        "downloadedHtml": "Downloaded self-contained HTML",
+        "replaceCodeTitle": "Replace your unsaved code edits?",
+        "replaceCodeDescription": "{noun, select, document {Unsaved code edits will be replaced by this page change.} other {Unsaved code edits will be replaced by this slide change.}}",
+        "unsaved": "Unsaved",
+        "coderUnavailable": "Coder runtime unavailable: {detail}",
+        "coderUnavailableDefault": "Abi will edit via Forgejo until Coder is back.",
+        "degraded": "{noun, select, document {Documents runtime degraded: {detail}} other {Sheets runtime degraded: {detail}}}",
+        "sidecarNotReadyDefault": "Sidecar not ready; Abi falls back to Forgejo.",
+        "changeFailed": "The change could not be applied ({status})"
+      },
+      "myFiles": {
+        "unavailable": "My Files is unavailable.",
+        "tooLarge": "{noun, select, document {Document is too large for My Files.} workbook {Workbook is too large for My Files.} other {Deck is too large for My Files.}}",
+        "copyFailed": "Could not copy to My Files."
+      }
+    },
+    "templates": {
+      "untitledSection": "Untitled section"
+    },
+    "menu": {
+      "menus": "Documents menus",
+      "newDocument": "New document",
+      "duplicatePage": "Duplicate page",
+      "deletePage": "Delete page",
+      "pageBreak": "Page break",
+      "heading": "Heading",
+      "paragraph": "Paragraph",
+      "paragraphStyle": "Paragraph style"
+    },
+    "paragraphStyles": {
+      "normal": "Normal text",
+      "title": "Title",
+      "subtitle": "Subtitle",
+      "heading1": "Heading 1",
+      "heading2": "Heading 2",
+      "heading3": "Heading 3"
+    },
+    "layouts": {
+      "page-break": "Page break",
+      "content": "Content",
+      "cover": "Cover",
+      "section-divider": "Section"
+    },
+    "outline": {
+      "label": "Document outline",
+      "untitledHeading": "Heading {number}"
+    },
+    "preview": {
+      "title": "Documents preview",
+      "loading": "Loading document…"
+    },
+    "page": {
+      "mutation": "{action, select, moved {Moved page} style {Applied paragraph style} pageBreak {Inserted page break} heading {Inserted heading} paragraph {Inserted paragraph} duplicated {Duplicated page} other {Deleted page}} ({index}/{count})",
+      "newHeading": "Heading",
+      "deleteConfirm": "Delete the selected page?",
+      "newDocument": "New document",
+      "pageSize": "A4 · 210 × 297 mm",
+      "agentWriting": "Abi is updating the document…"
+    },
+    "index": {
+      "badge": "{count, plural, one {# document} other {# documents}}{archived, plural, =0 {} one { · # archived} other { · # archived}}",
+      "description": "The documents of this workspace",
+      "new": "New document",
+      "loading": "Loading documents…"
+    }
+  },
+  "sheets": {
+    "templates": {
+      "untitledTab": "Untitled sheet tab"
+    },
+    "menu": {
+      "menus": "Sheets menus",
+      "newWorkbook": "New Workbook",
+      "exportXlsx": "Export to Excel (XLSX)",
+      "spreadsheet": "Spreadsheet",
+      "duplicateTab": "Duplicate sheet tab",
+      "deleteTab": "Delete sheet tab",
+      "newTab": "New sheet tab"
+    },
+    "tabStrip": {
+      "label": "Sheet tabs",
+      "untitledSheet": "Sheet {number}",
+      "tabLabel": "{label}, tab {number} of {total}",
+      "tab": "Tab {number}"
+    },
+    "preview": {
+      "title": "Sheets preview",
+      "loading": "Loading sheets…"
+    },
+    "grid": {
+      "nameInvalid": "Use 1–31 characters without : \\ / ? * [ ] or an apostrophe at either end.",
+      "nameTaken": "A sheet with that name already exists.",
+      "formulaErrors": "{count, plural, one {# formula error. Select a formula to inspect it.} other {# formula errors. Select a formula to inspect it.}}",
+      "calculationUnavailable": "Calculation unavailable; formulas are preserved.",
+      "invalid": "This workbook has no valid spreadsheet data. Open Code to inspect it or ask SheetsAgent to repair it.",
+      "resizeColumn": "Resize column {column}",
+      "resizeRow": "Resize row {row}",
+      "deleteConfirm": "Delete sheet “{name}”?",
+      "tools": "Spreadsheet tools",
+      "undo": "Undo",
+      "undoHint": "Undo (Ctrl/⌘ Z)",
+      "redo": "Redo",
+      "redoHint": "Redo (Ctrl/⌘ Shift Z)",
+      "sheetName": "Sheet name",
+      "renameSheet": "Rename sheet",
+      "duplicateSheet": "Duplicate sheet",
+      "deleteSheet": "Delete sheet",
+      "showFormulas": "Show formulas",
+      "goToCell": "Go to cell",
+      "badAddress": "Enter a cell address such as A1 or AA25.",
+      "cellValue": "Cell value or formula",
+      "cellPlaceholder": "Enter a value or formula, e.g. =SUM(A1:A10)",
+      "pasteLimit": "Paste up to {count, number} cells at once.",
+      "editCell": "Edit {cell}",
+      "addSheet": "Add sheet",
+      "sheets": "Workbook sheets",
+      "summary": "Sum: {sum} · Count: {count}"
+    },
+    "page": {
+      "mutation": "{action, select, moved {Moved sheet tab} inserted {Inserted sheet tab} duplicated {Duplicated sheet tab} other {Deleted sheet tab}} ({index}/{count})",
+      "deleteConfirm": "Delete the selected sheet tab?",
+      "saveBeforeExport": "Save your changes before exporting.",
+      "downloadedXlsx": "Downloaded Excel workbook with formulas preserved",
+      "saveBeforeChange": "Save your changes before changing sheets.",
+      "createFailed": "Could not create the workbook.",
+      "loading": "Loading workbook…",
+      "subtitle": "{count, plural, one {# sheet} other {# sheets}} · Changes save automatically",
+      "agentWriting": "SheetsAgent is updating the workbook…"
+    },
+    "index": {
+      "badge": "{count, plural, one {# workbook} other {# workbooks}}{archived, plural, =0 {} one { · # archived} other { · # archived}}",
+      "description": "The workbooks of this workspace",
+      "new": "New workbook",
+      "loading": "Loading sheets…",
+      "createFailed": "Could not create the workbook.",
+      "opening": "Opening Minimal Light…"
+    }
+  },
+  "slides": {
+    "templates": {
+      "untitledSlide": "Untitled slide"
+    },
+    "menu": {
+      "menus": "Slides menus",
+      "newPresentation": "New Presentation",
+      "exportPptx": "Export to PPTX",
+      "duplicateSlide": "Duplicate Slide",
+      "deleteSlide": "Delete Slide",
+      "newSlide": "New Slide",
+      "layouts": {
+        "content": "Content",
+        "cover": "Cover",
+        "section-divider": "Section"
+      }
+    },
+    "filmstrip": {
+      "label": "Slide filmstrip",
+      "untitledSlide": "Slide {number}"
+    },
+    "preview": {
+      "title": "Slides preview",
+      "loading": "Loading slides…"
+    },
+    "page": {
+      "mutation": "{action, select, moved {Moved slide} inserted {Inserted slide} duplicated {Duplicated slide} other {Deleted slide}} ({index}/{count})",
+      "deleteConfirm": "Delete the selected slide?",
+      "newPresentation": "New presentation",
+      "subtitle": "HTML source · PPTX is a 1280x720 reconstruction (closest fit)",
+      "agentWriting": "Abi is updating the deck…",
+      "sidecarWarming": "Live edit sidecar warming; Preview uses saved HTML.",
+      "liveEditUnavailable": "Slides live-edit unavailable: {detail}",
+      "liveEditUnavailableDefault": "Preview still uses saved HTML.",
+      "liveEditDegraded": "Slides live-edit degraded: {detail}",
+      "liveEditDegradedDefault": "Sidecar not ready; Preview uses saved HTML."
+    },
+    "index": {
+      "badge": "{count, plural, one {# deck} other {# decks}}{archived, plural, =0 {} one { · # archived} other { · # archived}}",
+      "description": "The presentations of this workspace",
+      "new": "New deck",
+      "loading": "Loading decks…"
+    }
+  },
   "tasks": {
     "scopes": {
       "current": "Current iteration",

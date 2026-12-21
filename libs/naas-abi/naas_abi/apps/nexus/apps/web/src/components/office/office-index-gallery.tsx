@@ -3,6 +3,8 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { Plus } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
 import { Dialog } from '@/components/ui/dialog';
 import { OfficeCoverFallback, OfficeCoverThumb, type OfficeCoverFit } from './office-cover-thumb';
 import { officeItemHref, type OfficeKind } from './office-kinds';
@@ -166,16 +168,20 @@ export function OfficeTemplateCards({
   /** Only the templates whose name holds it. */
   search?: string;
 }) {
+  const text = useText();
   const catalog = OFFICE_TEMPLATE_CATALOGS[kind.id];
   const needle = (search ?? '').trim().toLowerCase();
-  const cards = catalog.homeCards(templates).filter((card) => !needle || card.label.toLowerCase().includes(needle));
+  const cards = catalog
+    .homeCards(templates)
+    .map((card) => ({ ...card, label: text(card.label) }))
+    .filter((card) => !needle || card.label.toLowerCase().includes(needle));
   const prefix = kind.testIdPrefix;
   return (
     <div className={className}>
       {cards.map((card) => {
         const seed = templates.find((row) => row.id === card.id);
         const first = seed?.[kind.templateParts]?.[0];
-        const coverTitle = first ? catalog.partLabel(first) : card.label;
+        const coverTitle = first ? text(catalog.partLabel(first)) : card.label;
         const preview = catalog.previewColors(card.id, templates);
         return (
           <button
@@ -220,9 +226,10 @@ export function OfficeTemplateStrip({
   creating?: boolean;
   onSelect: (templateId: string) => void;
 }) {
+  const tk = useTranslations('documents.office.kinds');
   return (
     <section data-testid={`${kind.testIdPrefix}-template-strip`} className="border-b border-border bg-muted/50 px-6 py-5">
-      <h2 className="mb-4 text-sm font-medium text-foreground">{kind.startLabel}</h2>
+      <h2 className="mb-4 text-sm font-medium text-foreground">{tk(`${kind.id}.start`)}</h2>
       <OfficeTemplateCards
         kind={kind}
         templates={templates}
@@ -250,12 +257,14 @@ export function OfficeNewDialog({
   onClose: () => void;
   onSelect: (templateId: string) => void;
 }) {
+  const tk = useTranslations('documents.office.kinds');
+  const t = useTranslations('documents.office.gallery');
   return (
     <Dialog
       open={open}
       size="xl"
-      title={kind.startLabel}
-      description="Start blank or from a template."
+      title={tk(`${kind.id}.start`)}
+      description={t('newDialogDescription')}
       onClose={onClose}
       dismissible={!creating}
       data-testid={`${kind.testIdPrefix}-new-dialog`}

@@ -1873,11 +1873,526 @@
       "url": "URL de l’image",
       "saveUrl": "Enregistrer l’URL",
       "savePath": "Enregistrer le chemin"
+    },
+    "views": {
+      "all": "Toutes les vues",
+      "my-files": "Mes fichiers",
+      "workspace-files": "Fichiers de l’espace de travail",
+      "organization-files": "Fichiers de l’organisation",
+      "platform-files": "Fichiers de la plateforme",
+      "system-files": "Fichiers système"
+    },
+    "drives": {
+      "all": "Tous les lecteurs",
+      "file_system": "Système de fichiers"
+    },
+    "viewPicker": {
+      "chooseDrive": "Choisir le lecteur",
+      "chooseView": "Choisir la vue",
+      "drives": "lecteurs",
+      "views": "vues"
+    },
+    "viewsRoot": {
+      "empty": "Aucune vue des fichiers ne vous est ouverte ici."
+    },
+    "toolbar": {
+      "listView": "Vue en liste",
+      "gridView": "Vue en grille",
+      "searchPlaceholder": "Rechercher des fichiers…",
+      "search": "Rechercher des fichiers"
+    },
+    "addSheet": {
+      "newFile": "Nouveau fichier",
+      "newFolder": "Nouveau dossier",
+      "uploadFiles": "Importer des fichiers"
+    },
+    "menu": {
+      "menus": "Menus de Fichiers",
+      "file": "Fichier",
+      "view": "Affichage",
+      "newFile": "Nouveau fichier",
+      "newFolder": "Nouveau dossier",
+      "upload": "Importer…",
+      "refreshing": "Actualisation…",
+      "myDownloads": "Mes téléchargements…",
+      "driveSettings": "Paramètres du lecteur…",
+      "layout": "Disposition",
+      "list": "Liste",
+      "grid": "Grille",
+      "spacing": "Espacement",
+      "spacingOptions": {
+        "compact": "Compact",
+        "comfortable": "Confortable",
+        "spacious": "Aéré"
+      },
+      "showSystemFiles": "Afficher les fichiers système",
+      "showSystemFilesHint": "Fichiers et dossiers dont le nom commence par « . » — toujours en lecture seule"
+    },
+    "preview": {
+      "emptyFile": "Fichier vide",
+      "column": "Colonne {number}",
+      "csvTruncated": "Affichage des {shown} premières lignes sur {total}",
+      "pdfFailed": "La visionneuse PDF n’a pas pu être chargée"
+    },
+    "folderStats": {
+      "files": "{more, select, yes {plus de {count, plural, one {# fichier} other {# fichiers}}} other {{count, plural, one {# fichier} other {# fichiers}}}}",
+      "size": "{more, select, yes {plus de {size}} other {{size}}}",
+      "summary": "{size} · {count, plural, one {# fichier} other {# fichiers}}",
+      "failed": "La taille n’a pas pu être calculée ({status})",
+      "connectionFailed": "La taille n’a pas pu être calculée : la connexion a échoué.",
+      "unavailable": "Indisponible",
+      "loadFailed": "La taille n’a pas pu être chargée.",
+      "loadingSize": "Chargement de la taille…"
+    },
+    "folderDetails": {
+      "folder": "Dossier",
+      "title": "Détails du dossier",
+      "calculate": "Calculer la taille",
+      "location": "Emplacement",
+      "calculating": "Calcul en cours…",
+      "files": "Fichiers",
+      "counted": "Compté",
+      "countedAt": "à {time}"
+    },
+    "download": {
+      "tooLarge": "{prepared, select, yes {Ce dossier est trop volumineux pour être préparé en archive} other {Ce dossier est trop volumineux pour être téléchargé d’un coup}} : {found, select, counted {{fileCount, plural, one {# fichier} other {# fichiers}}, {totalBytes}} files {plus de {maxFiles, plural, one {# fichier} other {# fichiers}}} bytes {plus de {maxBytes}} other {plus que les limites ne le permettent}} (limite : {maxFiles, plural, one {# fichier} other {# fichiers}} ou {maxBytes}). Téléchargez plutôt un sous-dossier.",
+      "busyArchives": "Des archives sont déjà en préparation pour vous. Attendez qu’une se termine, ou annulez-la dans Mes téléchargements, puis réessayez.",
+      "busyArchivesAtMost": "{most, plural, one {Une archive est déjà en préparation pour vous (au plus #). Attendez qu’elle se termine, ou annulez-la dans Mes téléchargements, puis réessayez.} other {Des archives sont déjà en préparation pour vous (au plus #). Attendez qu’une se termine, ou annulez-la dans Mes téléchargements, puis réessayez.}}",
+      "busyUser": "Un autre de vos téléchargements de dossier est encore en préparation. Attendez qu’il se termine, puis réessayez.",
+      "busyRetryIn": "Trop de téléchargements de dossiers sont en préparation. Réessayez dans {seconds, plural, one {# seconde} other {# secondes}}.",
+      "busyRetrySoon": "Trop de téléchargements de dossiers sont en préparation. Réessayez dans un instant.",
+      "interruptedFolder": "Le téléchargement a été interrompu avant la fin. Le dossier est peut-être trop volumineux ou la connexion trop lente. Essayez un sous-dossier.",
+      "interrupted": "Le téléchargement a été interrompu avant la fin. Vérifiez votre connexion et réessayez.",
+      "failed": "Le téléchargement a échoué. Réessayez.",
+      "expired": "Cette archive a expiré. Préparez-la de nouveau.",
+      "notReady": "Cette archive est encore en préparation. Téléchargez-la quand elle sera prête.",
+      "sessionExpired": "Votre session a expiré. Reconnectez-vous, puis relancez le téléchargement.",
+      "forbidden": "{kind, select, file {Vous n’avez pas accès au téléchargement de ce fichier.} archive {Vous n’avez pas accès au téléchargement de cette archive.} other {Vous n’avez pas accès au téléchargement de ce dossier.}}",
+      "notFound": "{kind, select, file {Ce fichier n’existe plus. Actualisez la liste et réessayez.} archive {Cette archive n’existe plus. Actualisez la liste et réessayez.} other {Ce dossier n’existe plus. Actualisez la liste et réessayez.}}",
+      "archivesUnavailable": "Les archives ne peuvent pas être préparées pour le moment. Réessayez plus tard.",
+      "serverFile": "Le serveur n’a pas pu envoyer le fichier. Réessayez plus tard.",
+      "serverArchive": "Le serveur n’a pas pu préparer l’archive. Réessayez plus tard."
+    },
+    "archiveJob": {
+      "failure": "{code, select, archive_too_large {Le dossier a dépassé les limites d’une archive pendant sa préparation. Préparez plutôt un sous-dossier.} folder_not_found {Le dossier a été déplacé ou supprimé avant que son archive soit prête.} read_failed {Un fichier du dossier n’a pas pu être lu. Réessayez plus tard.} interrupted {Le serveur a redémarré pendant la préparation de l’archive. Préparez-la de nouveau.} storage_failed {L’archive n’a pas pu être enregistrée. Réessayez plus tard.} other {L’archive n’a pas pu être préparée. Réessayez plus tard.}}",
+      "preparing": "Préparation de l’archive : {count, plural, one {# fichier} other {# fichiers}}, {size}",
+      "waitingWorker": "En attente d’un processus disponible…",
+      "progress": "{done, number} sur {count, plural, one {# fichier} other {# fichiers}} · {doneSize} sur {size}",
+      "availableUntil": "Disponible jusqu’à {until}.",
+      "availableUntilFor": "Disponible jusqu’à {until} ({hours} h).",
+      "until": "jusqu’à {until}",
+      "ready": "L’archive « {name} » est prête ({size})",
+      "failed": "L’archive « {name} » n’a pas pu être préparée",
+      "running": "En préparation · {percent, number, percent}",
+      "status": "{status, select, pending {En attente} ready {Prête} failed {Échec} cancelled {Annulée} other {Expirée}}",
+      "downloadFailed": "« {name} » n’a pas pu être téléchargé"
+    },
+    "prepareArchive": {
+      "asking": "Préparation de l’archive",
+      "counting": "Décompte des fichiers de « {name} »…",
+      "refused": "L’archive n’a pas pu être préparée",
+      "building": "« {name} » est créée sur le serveur : vous pouvez quitter cette page, vous serez prévenu quand elle sera prête.",
+      "cancelled": "Archive annulée",
+      "cancelledDetail": "« {name} » n’a pas été préparée.",
+      "expired": "Archive expirée",
+      "expiredDetail": "« {name} » n’est plus conservée. Préparez-la de nouveau.",
+      "removed": "Cette archive a été supprimée.",
+      "actions": {
+        "cancel": "Annuler",
+        "background": "Continuer en arrière-plan",
+        "close": "Fermer",
+        "download": "Télécharger"
+      }
+    },
+    "myDownloads": {
+      "title": "Mes téléchargements",
+      "description": "Les archives de dossiers préparées pour vous. Chacune est conservée un jour une fois prête.",
+      "loadFailed": "Vos téléchargements n’ont pas pu être chargés. Réessayez plus tard.",
+      "loading": "Chargement de vos téléchargements…",
+      "emptyTitle": "Aucune archive",
+      "emptyDescription": "Préparez l’archive d’un dossier depuis son menu dans Fichiers : elle apparaît ici jusqu’à son expiration.",
+      "cancelArchive": "Annuler {name}",
+      "removeArchive": "Retirer {name}"
+    },
+    "browse": {
+      "systemReadOnly": "Les fichiers système (dont le nom commence par « . ») sont en lecture seule.",
+      "newFile": "Nouveau fichier",
+      "newFileDescription": "Saisissez un nom pour le nouveau fichier",
+      "newFolder": "Nouveau dossier",
+      "newFolderDescription": "Saisissez un nom pour le nouveau dossier",
+      "uploadFiles": "Importer des fichiers",
+      "renameDescription": "Renommer « {name} » en :",
+      "nameExists": "Ce nom existe déjà",
+      "nameExistsDescription": "Un fichier ou dossier nommé « {name} » existe déjà. Choisissez un autre nom.",
+      "deleteTitle": "Supprimer « {name} » ?",
+      "deleteFolderDescription": "Ce dossier et tout son contenu seront définitivement supprimés.",
+      "deleteFileDescription": "Ce fichier sera définitivement supprimé.",
+      "deleteSelectedTitle": "{count, plural, one {Supprimer # élément ?} other {Supprimer # éléments ?}}",
+      "deleteSelectedDescription": "Les fichiers et dossiers sélectionnés seront définitivement supprimés.",
+      "pdfFailed": "L’aperçu PDF n’a pas pu être chargé",
+      "pdfPreviewName": "{name} (aperçu PDF)",
+      "imageFailed": "L’aperçu de l’image n’a pas pu être chargé",
+      "notText": "Ce fichier n’est pas un fichier texte UTF-8.",
+      "previewFailed": "L’aperçu n’a pas pu être chargé",
+      "preparingZip": "Préparation de « {name}.zip »…",
+      "preparingZipDetail": "Le téléchargement commence quand l’archive est prête.",
+      "extractFailed": "L’archive n’a pas pu être extraite",
+      "star": "Ajouter aux favoris",
+      "unstar": "Retirer des favoris",
+      "downloadZip": "Télécharger en ZIP",
+      "unzip": "Décompresser",
+      "moreOptions": "Plus d’options",
+      "previewOffice": "{kind, select, document {Aperçu du document} spreadsheet {Aperçu de la feuille de calcul} other {Aperçu de la présentation}}",
+      "viewPdf": "Afficher le PDF",
+      "viewImage": "Afficher l’image",
+      "viewMarkdown": "Afficher le Markdown",
+      "viewSpreadsheet": "Afficher la feuille de calcul",
+      "prepareArchive": "Préparer une archive…",
+      "systemFile": "Fichier système · lecture seule",
+      "filePreview": "Aperçu du fichier",
+      "backToFolder": "Retour au dossier",
+      "previewHtml": "Aperçu du HTML rendu",
+      "viewSource": "Afficher la source",
+      "viewHtmlSource": "Afficher la source HTML",
+      "downloadOriginal": "Télécharger l’original",
+      "closePreview": "Fermer l’aperçu du fichier",
+      "currentFolder": "Dossier actuel",
+      "viewCount": "{count, plural, one {# vue} other {# vues}}",
+      "searchPlaceholder": "Rechercher des fichiers…",
+      "search": "Rechercher des fichiers",
+      "selected": "{count, plural, one {# sélectionné} other {# sélectionnés}}",
+      "loadingPdf": "Chargement de l’aperçu PDF…",
+      "loadingImage": "Chargement de l’aperçu de l’image…",
+      "loadingPreview": "Chargement de l’aperçu…",
+      "htmlPreview": "Aperçu HTML",
+      "dropTitle": "Déposez des fichiers ici pour les importer",
+      "dropSubtitle": "Les fichiers et dossiers seront importés dans le dossier actuel",
+      "uploading": "Import de {current} sur {total}",
+      "uploadedWithFailures": "{completed} importés sur {total} ({failed} en échec)",
+      "uploaded": "{count, plural, one {# fichier importé} other {# fichiers importés}}",
+      "keepOpen": "Gardez cette page ouverte jusqu’à la fin de l’import.",
+      "loadingFiles": "Chargement des fichiers…",
+      "noMatchTitle": "Aucun fichier trouvé",
+      "emptyTitle": "Aucun fichier pour l’instant",
+      "noMatchText": "Essayez un autre terme de recherche",
+      "emptyText": "Créez un fichier, un dossier ou importez depuis Fichier dans le menu de l’application. Vous pouvez aussi déposer des fichiers ici.",
+      "modified": "Modifié",
+      "selectItem": "Sélectionner {name}",
+      "preparingDownload": "Préparation du téléchargement…",
+      "list": "Fichiers",
+      "rowsPerPage": "Lignes par page",
+      "range": "{start}–{end} sur {total}",
+      "page": "Page {page} sur {total}"
     }
   },
-  "documents": {},
-  "sheets": {},
-  "slides": {},
+  "documents": {
+    "office": {
+      "kinds": {
+        "documents": {
+          "allRow": "Tous les documents",
+          "empty": "Aucun document pour l’instant",
+          "archivedEmpty": "Aucun document archivé",
+          "start": "Commencer un nouveau document",
+          "cardBlurb": "Document. Ouvrez-le dans Documents pour l’afficher et l’exporter en PDF."
+        },
+        "sheets": {
+          "allRow": "Toutes les feuilles de calcul",
+          "empty": "Aucun classeur pour l’instant",
+          "archivedEmpty": "Aucun classeur archivé",
+          "start": "Commencer un nouveau classeur",
+          "cardBlurb": "Classeur. Ouvrez-le dans Feuilles de calcul pour modifier ses onglets et l’exporter en XLSX."
+        },
+        "slides": {
+          "allRow": "Toutes les présentations",
+          "empty": "Aucune présentation pour l’instant",
+          "archivedEmpty": "Aucune présentation archivée",
+          "start": "Commencer une nouvelle présentation",
+          "cardBlurb": "Présentation. Ouvrez-la dans Présentations pour l’afficher et l’exporter en PPTX."
+        }
+      },
+      "noun": "{noun, select, document {document} workbook {classeur} other {présentation}}",
+      "read": {
+        "target": "{noun, select, document {ce document} workbook {ce classeur} other {cette présentation}}"
+      },
+      "statusBar": {
+        "refresh": "{noun, select, document {Actualiser le document depuis l’espace de travail (⌘R)} workbook {Actualiser le classeur depuis l’espace de travail (⌘R)} other {Actualiser la présentation depuis l’espace de travail (⌘R)}}"
+      },
+      "preview": {
+        "loadFailed": "{noun, select, document {Le document n’a pas pu être chargé ({status}).} workbook {Le classeur n’a pas pu être chargé ({status}).} other {La présentation n’a pas pu être chargée ({status}).}}",
+        "empty": "{noun, select, document {Le document est vide.} workbook {Le classeur est vide.} other {La présentation est vide.}}",
+        "loading": "Chargement de l’aperçu…",
+        "nothing": "Rien à prévisualiser pour l’instant.",
+        "templateDescription": "{noun, select, document {Un modèle de document} workbook {Un modèle de classeur} other {Un modèle de présentation}}",
+        "itemDescription": "{noun, select, document {Aperçu du document} workbook {Aperçu du classeur} other {Aperçu de la présentation}}",
+        "parts": "{count, plural, one {# partie} other {# parties}}",
+        "template": "Modèle",
+        "useTemplate": "Utiliser ce modèle",
+        "openEditor": "Ouvrir dans l’éditeur",
+        "templateMissing": "Ce modèle n’est pas disponible.",
+        "partTitle": "{title}, {index}"
+      },
+      "create": {
+        "creating": "Création de l’espace de travail…",
+        "opening": "{kind, select, document {Ouverture du document…} other {Ouverture de la présentation…}}",
+        "failed": "{kind, select, document {Le document n’a pas pu être créé.} other {La présentation n’a pas pu être créée.}}"
+      },
+      "assetReadFailed": "La ressource n’a pas pu être lue",
+      "menu": {
+        "restore": "Restaurer",
+        "archive": "Archiver",
+        "file": "Fichier",
+        "edit": "Édition",
+        "view": "Affichage",
+        "insert": "Insertion",
+        "undo": "Annuler",
+        "redo": "Rétablir",
+        "manualEdit": "Modification manuelle",
+        "save": "Enregistrer",
+        "saveToMyFiles": "Enregistrer dans Mes fichiers",
+        "printPdf": "Imprimer / Enregistrer en PDF",
+        "exportHtml": "Exporter en HTML",
+        "preview": "Aperçu",
+        "code": "Code"
+      },
+      "gallery": {
+        "newDialogDescription": "Partez d’une page vierge ou d’un modèle."
+      },
+      "templates": {
+        "blank": "Vierge",
+        "partLabel": "{eyebrow} : {title}",
+        "embeddedAsset": "{name} (intégré)",
+        "asset": "ressource",
+        "embeddedUnnamed": "ressource (intégrée)"
+      },
+      "database": {
+        "properties": {
+          "title": "Titre",
+          "template": "Modèle",
+          "status": "Statut",
+          "updated": "Modifié"
+        },
+        "status": {
+          "active": "Actif",
+          "archived": "Archivé"
+        },
+        "views": {
+          "gallery": "Galerie",
+          "table": "Tableau",
+          "list": "Liste",
+          "archived": "Archivés"
+        },
+        "templatesTab": "Modèles",
+        "templateCount": "{count, plural, one {# modèle} other {# modèles}}",
+        "itemCount": "{noun, select, document {{count, plural, one {# document} other {# documents}}} workbook {{count, plural, one {# classeur} other {# classeurs}}} other {{count, plural, one {# présentation} other {# présentations}}}}",
+        "noMatch": "{noun, select, document {Aucun document ne correspond à cette vue. Modifiez la recherche ou les filtres.} workbook {Aucun classeur ne correspond à cette vue. Modifiez la recherche ou les filtres.} other {Aucune présentation ne correspond à cette vue. Modifiez la recherche ou les filtres.}}"
+      },
+      "export": {
+        "notReady": "L’aperçu n’est pas prêt pour l’export {format}.",
+        "timedOut": "L’export {format} a expiré",
+        "failed": "L’export {format} a échoué",
+        "failedWithDetail": "L’export {format} a échoué : {detail}"
+      },
+      "page": {
+        "reconnecting": "Reconnexion à l’environnement d’exécution existant…",
+        "branchRaced": "{noun, select, document {Conflit de synchronisation de la branche du document ; rouvrez-le ou enregistrez à nouveau. Abi peut toujours le modifier via Forgejo.} workbook {Conflit de synchronisation de la branche du classeur ; rouvrez-le ou enregistrez à nouveau. Abi peut toujours le modifier via Forgejo.} other {Conflit de synchronisation de la branche de la présentation ; rouvrez-la ou enregistrez à nouveau. Abi peut toujours la modifier via Forgejo.}}",
+        "ensureFailed": "Le démarrage de l’environnement d’exécution a échoué ({status})",
+        "ensureUnavailable": "Démarrage de l’environnement d’exécution indisponible",
+        "runtimePhase": "Environnement d’exécution : {phase}",
+        "sidecarNotReady": "Environnement d’exécution démarré mais sidecar pas prêt ; Abi passe par Forgejo",
+        "coderFallback": "Environnement Coder indisponible ; Abi peut toujours modifier via Forgejo",
+        "loadFailed": "{noun, select, document {Le document n’a pas pu être chargé} workbook {Le classeur n’a pas pu être chargé} other {La présentation n’a pas pu être chargée}}",
+        "refreshed": "{noun, select, workbook {{source, select, workspace {Classeur actualisé (espace de travail)} forgejo {Classeur actualisé (instantané Forgejo)} other {Classeur actualisé}}} other {{source, select, workspace {Aperçu actualisé (espace de travail)} forgejo {Aperçu actualisé (instantané Forgejo)} other {Aperçu actualisé}}}}",
+        "syncRaced": "{noun, select, document {Conflit de synchronisation du document sur Forgejo ; actualisez pour réessayer.} workbook {Conflit de synchronisation du classeur sur Forgejo ; actualisez pour réessayer.} other {Conflit de synchronisation de la présentation sur Forgejo ; actualisez pour réessayer.}}",
+        "discardTitle": "Abandonner vos modifications non enregistrées ?",
+        "discardDescription": "Actualiser charge l’espace de travail en direct (Coder s’il est prêt, sinon l’instantané Forgejo) à la place de vos modifications locales non enregistrées.",
+        "updatedOnServer": "{noun, select, document {Document mis à jour sur le serveur (modifications locales non enregistrées conservées ; utilisez Affichage → Actualiser)} workbook {Classeur mis à jour sur le serveur (modifications locales non enregistrées conservées ; utilisez Affichage → Actualiser)} other {Présentation mise à jour sur le serveur (modifications locales non enregistrées conservées ; utilisez Affichage → Actualiser)}}",
+        "saveFailed": "L’enregistrement a échoué ({status})",
+        "saved": "{sha, select, none {Enregistré} other {Enregistré {sha}}}{newer, select, yes { ; les modifications plus récentes ne sont pas encore enregistrées} other {}}",
+        "copiedToMyFiles": "Copié dans Mes fichiers : {path}",
+        "startedFromLive": "{format} lancé depuis le HTML en direct (rendu au plus proche ; polices et retours à la ligne différeront de l’aperçu)",
+        "emptyExport": "{noun, select, document {Le document est vide ; rien à exporter.} workbook {Le classeur est vide ; rien à exporter.} other {La présentation est vide ; rien à exporter.}}",
+        "downloadedHtml": "HTML autonome téléchargé",
+        "replaceCodeTitle": "Remplacer vos modifications de code non enregistrées ?",
+        "replaceCodeDescription": "{noun, select, document {Les modifications de code non enregistrées seront remplacées par ce changement de page.} other {Les modifications de code non enregistrées seront remplacées par ce changement de diapositive.}}",
+        "unsaved": "Non enregistré",
+        "coderUnavailable": "Environnement Coder indisponible : {detail}",
+        "coderUnavailableDefault": "Abi modifiera via Forgejo jusqu’au retour de Coder.",
+        "degraded": "{noun, select, document {Environnement de Documents dégradé : {detail}} other {Environnement de Feuilles de calcul dégradé : {detail}}}",
+        "sidecarNotReadyDefault": "Sidecar pas prêt ; Abi passe par Forgejo.",
+        "changeFailed": "La modification n’a pas pu être appliquée ({status})"
+      },
+      "myFiles": {
+        "unavailable": "Mes fichiers est indisponible.",
+        "tooLarge": "{noun, select, document {Le document est trop volumineux pour Mes fichiers.} workbook {Le classeur est trop volumineux pour Mes fichiers.} other {La présentation est trop volumineuse pour Mes fichiers.}}",
+        "copyFailed": "La copie dans Mes fichiers a échoué."
+      }
+    },
+    "templates": {
+      "untitledSection": "Section sans titre"
+    },
+    "menu": {
+      "menus": "Menus de Documents",
+      "newDocument": "Nouveau document",
+      "duplicatePage": "Dupliquer la page",
+      "deletePage": "Supprimer la page",
+      "pageBreak": "Saut de page",
+      "heading": "Titre",
+      "paragraph": "Paragraphe",
+      "paragraphStyle": "Style de paragraphe"
+    },
+    "paragraphStyles": {
+      "normal": "Texte normal",
+      "title": "Titre",
+      "subtitle": "Sous-titre",
+      "heading1": "Titre 1",
+      "heading2": "Titre 2",
+      "heading3": "Titre 3"
+    },
+    "layouts": {
+      "page-break": "Saut de page",
+      "content": "Contenu",
+      "cover": "Couverture",
+      "section-divider": "Section"
+    },
+    "outline": {
+      "label": "Plan du document",
+      "untitledHeading": "Titre {number}"
+    },
+    "preview": {
+      "title": "Aperçu du document",
+      "loading": "Chargement du document…"
+    },
+    "page": {
+      "mutation": "{action, select, moved {Page déplacée} style {Style de paragraphe appliqué} pageBreak {Saut de page inséré} heading {Titre inséré} paragraph {Paragraphe inséré} duplicated {Page dupliquée} other {Page supprimée}} ({index}/{count})",
+      "newHeading": "Titre",
+      "deleteConfirm": "Supprimer la page sélectionnée ?",
+      "newDocument": "Nouveau document",
+      "pageSize": "A4 · 210 × 297 mm",
+      "agentWriting": "Abi met à jour le document…"
+    },
+    "index": {
+      "badge": "{count, plural, one {# document} other {# documents}}{archived, plural, =0 {} one { · # archivé} other { · # archivés}}",
+      "description": "Les documents de cet espace de travail",
+      "new": "Nouveau document",
+      "loading": "Chargement des documents…"
+    }
+  },
+  "sheets": {
+    "templates": {
+      "untitledTab": "Onglet sans titre"
+    },
+    "menu": {
+      "menus": "Menus de Feuilles de calcul",
+      "newWorkbook": "Nouveau classeur",
+      "exportXlsx": "Exporter vers Excel (XLSX)",
+      "spreadsheet": "Feuille de calcul",
+      "duplicateTab": "Dupliquer l’onglet",
+      "deleteTab": "Supprimer l’onglet",
+      "newTab": "Nouvel onglet"
+    },
+    "tabStrip": {
+      "label": "Onglets",
+      "untitledSheet": "Feuille {number}",
+      "tabLabel": "{label}, onglet {number} sur {total}",
+      "tab": "Onglet {number}"
+    },
+    "preview": {
+      "title": "Aperçu du classeur",
+      "loading": "Chargement des feuilles…"
+    },
+    "grid": {
+      "nameInvalid": "Utilisez de 1 à 31 caractères, sans : \\ / ? * [ ] ni apostrophe au début ou à la fin.",
+      "nameTaken": "Une feuille porte déjà ce nom.",
+      "formulaErrors": "{count, plural, one {# erreur de formule. Sélectionnez une formule pour l’examiner.} other {# erreurs de formule. Sélectionnez une formule pour l’examiner.}}",
+      "calculationUnavailable": "Calcul indisponible ; les formules sont conservées.",
+      "invalid": "Ce classeur ne contient pas de données de feuille de calcul valides. Ouvrez Code pour l’examiner ou demandez à SheetsAgent de le réparer.",
+      "resizeColumn": "Redimensionner la colonne {column}",
+      "resizeRow": "Redimensionner la ligne {row}",
+      "deleteConfirm": "Supprimer la feuille « {name} » ?",
+      "tools": "Outils de la feuille de calcul",
+      "undo": "Annuler",
+      "undoHint": "Annuler (Ctrl/⌘ Z)",
+      "redo": "Rétablir",
+      "redoHint": "Rétablir (Ctrl/⌘ Maj Z)",
+      "sheetName": "Nom de la feuille",
+      "renameSheet": "Renommer la feuille",
+      "duplicateSheet": "Dupliquer la feuille",
+      "deleteSheet": "Supprimer la feuille",
+      "showFormulas": "Afficher les formules",
+      "goToCell": "Aller à la cellule",
+      "badAddress": "Saisissez une adresse de cellule, comme A1 ou AA25.",
+      "cellValue": "Valeur ou formule de la cellule",
+      "cellPlaceholder": "Saisissez une valeur ou une formule, par ex. =SUM(A1:A10)",
+      "pasteLimit": "Collez au plus {count, number} cellules à la fois.",
+      "editCell": "Modifier {cell}",
+      "addSheet": "Ajouter une feuille",
+      "sheets": "Feuilles du classeur",
+      "summary": "Somme : {sum} · Nombre : {count}"
+    },
+    "page": {
+      "mutation": "{action, select, moved {Onglet déplacé} inserted {Onglet inséré} duplicated {Onglet dupliqué} other {Onglet supprimé}} ({index}/{count})",
+      "deleteConfirm": "Supprimer l’onglet sélectionné ?",
+      "saveBeforeExport": "Enregistrez vos modifications avant d’exporter.",
+      "downloadedXlsx": "Classeur Excel téléchargé, formules conservées",
+      "saveBeforeChange": "Enregistrez vos modifications avant de changer de feuille.",
+      "createFailed": "Le classeur n’a pas pu être créé.",
+      "loading": "Chargement du classeur…",
+      "subtitle": "{count, plural, one {# feuille} other {# feuilles}} · Les modifications sont enregistrées automatiquement",
+      "agentWriting": "SheetsAgent met à jour le classeur…"
+    },
+    "index": {
+      "badge": "{count, plural, one {# classeur} other {# classeurs}}{archived, plural, =0 {} one { · # archivé} other { · # archivés}}",
+      "description": "Les classeurs de cet espace de travail",
+      "new": "Nouveau classeur",
+      "loading": "Chargement des feuilles de calcul…",
+      "createFailed": "Le classeur n’a pas pu être créé.",
+      "opening": "Ouverture de Minimal Light…"
+    }
+  },
+  "slides": {
+    "templates": {
+      "untitledSlide": "Diapositive sans titre"
+    },
+    "menu": {
+      "menus": "Menus de Présentations",
+      "newPresentation": "Nouvelle présentation",
+      "exportPptx": "Exporter en PPTX",
+      "duplicateSlide": "Dupliquer la diapositive",
+      "deleteSlide": "Supprimer la diapositive",
+      "newSlide": "Nouvelle diapositive",
+      "layouts": {
+        "content": "Contenu",
+        "cover": "Couverture",
+        "section-divider": "Section"
+      }
+    },
+    "filmstrip": {
+      "label": "Pellicule des diapositives",
+      "untitledSlide": "Diapositive {number}"
+    },
+    "preview": {
+      "title": "Aperçu de la présentation",
+      "loading": "Chargement des diapositives…"
+    },
+    "page": {
+      "mutation": "{action, select, moved {Diapositive déplacée} inserted {Diapositive insérée} duplicated {Diapositive dupliquée} other {Diapositive supprimée}} ({index}/{count})",
+      "deleteConfirm": "Supprimer la diapositive sélectionnée ?",
+      "newPresentation": "Nouvelle présentation",
+      "subtitle": "Source HTML · le PPTX est une reconstruction en 1280x720 (rendu au plus proche)",
+      "agentWriting": "Abi met à jour la présentation…",
+      "sidecarWarming": "Le sidecar de modification en direct démarre ; l’aperçu utilise le HTML enregistré.",
+      "liveEditUnavailable": "Modification en direct des présentations indisponible : {detail}",
+      "liveEditUnavailableDefault": "L’aperçu utilise toujours le HTML enregistré.",
+      "liveEditDegraded": "Modification en direct des présentations dégradée : {detail}",
+      "liveEditDegradedDefault": "Sidecar pas prêt ; l’aperçu utilise le HTML enregistré."
+    },
+    "index": {
+      "badge": "{count, plural, one {# présentation} other {# présentations}}{archived, plural, =0 {} one { · # archivée} other { · # archivées}}",
+      "description": "Les présentations de cet espace de travail",
+      "new": "Nouvelle présentation",
+      "loading": "Chargement des présentations…"
+    }
+  },
   "tasks": {
     "scopes": {
       "current": "Itération en cours",

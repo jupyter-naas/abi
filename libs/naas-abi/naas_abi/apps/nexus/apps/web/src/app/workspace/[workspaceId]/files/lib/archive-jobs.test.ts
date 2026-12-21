@@ -4,21 +4,49 @@ vi.mock('@/stores/auth', () => ({ authFetch: vi.fn() }));
 
 import {
   archiveProgress,
-  availableUntil,
+  availableUntil as availableUntil0,
   createArchiveWatcher,
-  downloadRow,
-  failedToastText,
+  downloadRow as downloadRow0,
+  failedToastText as failedToastText0,
   fetchArchiveJob,
   listArchiveJobs,
-  preparingTitle,
-  prepareArchive,
-  progressDetail,
-  readyToastText,
+  preparingTitle as preparingTitle0,
+  prepareArchive as prepareArchive0,
+  progressDetail as progressDetail0,
+  readyToastText as readyToastText0,
   removeArchiveJob,
-  statusLabel,
+  statusLabel as statusLabel0,
   type ArchiveJob,
   type ArchiveOutcome,
 } from './archive-jobs';
+import { testTranslator } from '@/i18n/testing';
+import type { Text } from '@/i18n/message';
+
+const t = testTranslator('en');
+/** What a person reads, in English: a message of the catalog translated, the API's words as they are. */
+const en = (text: Text | null | undefined) =>
+  text == null ? text : typeof text === 'string' ? text : t(text.key as never, text.values as never);
+
+const preparingTitle = (...args: Parameters<typeof preparingTitle0>) => en(preparingTitle0(...args));
+const progressDetail = (...args: Parameters<typeof progressDetail0>) => en(progressDetail0(...args));
+const availableUntil = (...args: Parameters<typeof availableUntil0>) => en(availableUntil0(...args));
+const statusLabel = (...args: Parameters<typeof statusLabel0>) => en(statusLabel0(...args));
+const readyToastText = (...args: Parameters<typeof readyToastText0>) => {
+  const said = readyToastText0(...args);
+  return { title: en(said.title), detail: en(said.detail) };
+};
+const failedToastText = (...args: Parameters<typeof failedToastText0>) => {
+  const said = failedToastText0(...args);
+  return { title: en(said.title), detail: en(said.detail) };
+};
+const downloadRow = (...args: Parameters<typeof downloadRow0>) => {
+  const row = downloadRow0(...args);
+  return { ...row, status: en(row.status), note: en(row.note) ?? '' };
+};
+const prepareArchive = async (...args: Parameters<typeof prepareArchive0>) => {
+  const result = await prepareArchive0(...args);
+  return result.ok ? result : { ...result, message: en(result.message) };
+};
 
 const GB = 1024 ** 3;
 
@@ -60,7 +88,7 @@ function json(status: number, body: unknown): Response {
 describe('what is said of a job', () => {
   it('names the folder being prepared by its files and size', () => {
     expect(preparingTitle(job())).toBe('Preparing archive: 12,480 files, 3.2 GB');
-    expect(preparingTitle(job({ file_count: 1, total_bytes: 10 }))).toBe('Preparing archive: 1 file, 10 B');
+    expect(preparingTitle(job({ file_count: 1, total_bytes: 10 }))).toBe('Preparing archive: 1 file, 10 byte');
   });
 
   it('shows progress by bytes once it runs, none while it waits', () => {
@@ -79,7 +107,7 @@ describe('what is said of a job', () => {
     });
     expect(readyToastText(ready, 'Europe/Paris').detail).toBe('Available until 15:30 (24 h).');
     expect(availableUntil({ expires_at: '2026-12-05T02:05:00Z', finished_at: null }, 'UTC')).toBe(
-      'available until 02:05',
+      'Available until 02:05.',
     );
   });
 
@@ -99,9 +127,9 @@ describe('what is said of a job', () => {
       size: '1.2 GB',
       note: 'until 14:30',
       canDownload: true,
-      removeLabel: 'Remove',
+      removeLabel: 'remove',
     });
-    expect(downloadRow(job())).toMatchObject({ status: 'Waiting', size: '3.2 GB', removeLabel: 'Cancel' });
+    expect(downloadRow(job())).toMatchObject({ status: 'Waiting', size: '3.2 GB', removeLabel: 'cancel' });
     expect(downloadRow(job({ status: 'failed', error_code: 'read_failed' })).note).toMatch(/could not be read/);
   });
 });
