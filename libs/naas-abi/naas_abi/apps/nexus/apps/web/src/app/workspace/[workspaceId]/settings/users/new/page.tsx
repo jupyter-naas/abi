@@ -3,6 +3,7 @@
 import { Suspense, useMemo } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
 import { useWorkspaceSettingsText } from '@/components/shell/settings-nav';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { WorkspaceCreateUserForm } from '@/components/people/workspace-create-user';
@@ -19,6 +20,7 @@ import { Loading } from '@/components/ui/spinner';
 function WorkspaceCreateUser() {
   const t = useTranslations('settings.workspace.users');
   const pages = useWorkspaceSettingsText();
+  const text = useText();
   const params = useParams();
   const router = useRouter();
   const search = useSearchParams();
@@ -50,7 +52,7 @@ function WorkspaceCreateUser() {
           return;
         }
         if (created.warning) {
-          router.push(`${membersPath}?notice=${encodeURIComponent(createdMessage(created, workspace.name))}`);
+          router.push(`${membersPath}?notice=${encodeURIComponent(text(createdMessage(created, workspace.name)))}`);
           return;
         }
         router.push(membersAddedHref(membersPath, created));

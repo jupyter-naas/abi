@@ -3050,8 +3050,251 @@
       }
     }
   },
-  "people": {},
-  "invitations": {},
+  "people": {
+    "levels": {
+      "member": "Membre",
+      "viewer": "Lecteur",
+      "external_viewer": "Lecteur externe"
+    },
+    "levelConflict": "Un administrateur d’espace de travail est Membre : choisissez Membre, ou décochez administrateur.",
+    "status": {
+      "invited": "Invité",
+      "invitedTitle": "Créé et doté d’un accès, ne s’est pas encore connecté. Renvoyer lui envoie de nouveau un lien de connexion par e-mail."
+    },
+    "created": "{hasWho, select, yes {{who}} other {Cette personne}} a été ajouté à {where}.{mail, select, off { Aucun e-mail n’a été envoyé, comme demandé : Renvoyer lui envoie l’invitation au moment où cette personne doit se connecter{via, select, yes { avec {provider}} other {}}.} sent { Un lien pour se connecter{via, select, yes { avec {provider}} other {}} lui a été envoyé par e-mail.} other { Aucun e-mail n’a pu être envoyé : demandez-lui de se connecter{via, select, yes { avec {provider}} other {}} avec cette adresse e-mail.}}{hasWarning, select, yes { Avertissement : {warning}.} other {}}",
+    "added": {
+      "off": "{email} a été ajouté à cet espace de travail. Aucun e-mail n’a été envoyé, comme demandé : Renvoyer lui envoie l’invitation au moment où cette personne doit se connecter.",
+      "sent": "{email} a été ajouté à cet espace de travail. Un lien pour se connecter lui a été envoyé par e-mail.",
+      "failed": "{email} a été ajouté à cet espace de travail. Aucun e-mail n’a pu être envoyé : demandez-lui de se connecter avec cette adresse e-mail."
+    },
+    "resent": {
+      "sent": "E-mail de connexion renvoyé à {email}.",
+      "failed": "Aucun e-mail n’a pu être envoyé à {email}."
+    },
+    "api": {
+      "searchFailed": "Impossible de rechercher des personnes",
+      "addFailed": "Impossible d’ajouter le membre",
+      "createFailed": "Impossible de créer l’utilisateur",
+      "resendFailed": "Impossible de renvoyer l’e-mail de connexion",
+      "capabilityGroupsFailed": "Impossible de lister les groupes de capacités",
+      "changeFailed": "Impossible de modifier ce membre",
+      "workspacesFailed": "Impossible de modifier ses espaces de travail"
+    },
+    "addPeople": {
+      "dialogTitle": "Inviter un utilisateur",
+      "dialogDescription": "Saisissez son nom ou son e-mail. Une personne de l’organisation de cet espace de travail y est ajoutée, avec ou sans invitation ; toute autre personne peut être créée.",
+      "label": "Ajouter des personnes",
+      "placeholder": "Rechercher dans l’organisation par nom ou e-mail ({min} caractères minimum)",
+      "listLabel": "Personnes",
+      "searching": "Recherche…",
+      "excluded": "{count, plural, one {# résultat est déjà membre ici.} other {# résultats sont déjà membres ici.}}",
+      "notInOrganization": "« {text} » n’est pas encore dans cette organisation.",
+      "noMatch": "Personne dans cette organisation ne correspond à « {text} ».",
+      "createUser": "Créer l’utilisateur",
+      "createOption": "Créer l’utilisateur « {text} »",
+      "hint": "Propose les personnes de l’organisation de cet espace de travail qui n’en sont pas encore membres. Pour toute autre personne, saisissez son e-mail, puis Créer l’utilisateur.",
+      "addToWorkspace": "Ajouter à l’espace de travail",
+      "invite": "Inviter et envoyer l’invitation",
+      "adding": "Ajout de {name}…"
+    },
+    "createUser": {
+      "title": "Créer l’utilisateur",
+      "creating": "Création...",
+      "chooseAvatar": "Choisir une photo",
+      "newUser": "Nouvel utilisateur",
+      "avatarHint": "Photo de l’organisation (2 Mo max.), importée à la création de l’utilisateur. Son compte l’affiche lorsqu’il n’a pas de photo.",
+      "removeAvatar": "Retirer la photo",
+      "fullName": "Nom complet",
+      "namePlaceholder": "Utilisé pour un nouveau compte ; un compte existant garde son nom",
+      "noOrganization": "Aucune organisation",
+      "level": "Niveau",
+      "adminOf": "Administrateur de {name}",
+      "provider": "Fournisseur d’identité",
+      "profile": {
+        "organization": "Organisation",
+        "job_title": "Intitulé de poste",
+        "service_line": "Ligne de service",
+        "country": "Pays",
+        "interest": "Centre d’intérêt"
+      },
+      "bio": "Bio",
+      "bioPlaceholder": "Bio dans cette organisation",
+      "roleNote": "Membres et les personnes de l’organisation pour commencer. Ajoutez son groupe d’administrateurs, les groupes d’un espace de travail pour l’y placer, ou une stratégie.",
+      "invitation": "Invitation",
+      "notify": "Lui envoyer un e-mail d’invitation maintenant",
+      "notifyNote": "Décoché : Nexus n’envoie aucun e-mail ; la personne est créée et reçoit ses accès, et Renvoyer sur sa ligne envoie l’invitation au moment où elle doit se connecter. Un fournisseur d’identité qui envoie son propre lien de vérification (Keycloak) l’envoie quand même à la création du compte.",
+      "workspaceSubtitle": "Ajoutez quelqu’un à {workspace}. La personne est créée immédiatement et reste invitée jusqu’à sa première connexion ; un e-mail qui a déjà un compte y est lié.",
+      "workspaceRoleIncomplete": "{who} a été ajouté à {workspace}, mais son rôle n’est pas entièrement créé : {reason}. Ouvrez sa page pour le terminer.",
+      "errors": {
+        "invalidEmail": "Saisissez une adresse e-mail valide.",
+        "noWorkspace": "Aucun espace de travail auquel l’ajouter.",
+        "pickOrganization": "Choisissez une organisation.",
+        "loadRoles": "Impossible de charger les rôles",
+        "avatarType": "Choisissez une image PNG, JPG, GIF ou WEBP.",
+        "avatarSize": "La photo doit faire moins de 2 Mo.",
+        "roleIncomplete": "Utilisateur créé, mais son rôle n’est pas entièrement créé : {reason}. Terminez-le depuis sa page.",
+        "avatarFailed": "Utilisateur créé, mais la photo n’a pas pu être importée : {reason}. Importez-la depuis sa page.",
+        "unknown": "erreur inconnue",
+        "createFailed": "Impossible de créer l’utilisateur"
+      },
+      "levelNote": "Un niveau s’applique dans tous les espaces de travail de cette personne."
+    },
+    "memberRoles": {
+      "groupsHelp": {
+        "workspace": "Les groupes dont cette personne fait partie et qui concernent cet espace de travail. Un niveau (Membres, Lecteurs) s’applique dans tous ses espaces de travail.",
+        "organization": "Les groupes de l’organisation dont cette personne fait partie. Un niveau (Membres, Lecteurs) s’applique dans tous ses espaces de travail.",
+        "platform": "Les groupes de la plateforme dont cette personne fait partie. Un niveau s’applique dans tous ses espaces de travail."
+      },
+      "policiesHelp": {
+        "workspace": "Les stratégies qui lui sont attachées ici.",
+        "organization": "Les stratégies qui lui sont attachées dans cette organisation.",
+        "platform": "Les stratégies qui lui sont attachées partout (sans portée)."
+      },
+      "workspacesHelp": "Les espaces de travail de l’organisation où cette personne travaille, et ceux qu’elle administre.",
+      "managed": {
+        "admins": {
+          "label": "Vient avec son groupe d’administrateurs",
+          "title": "Cette personne y accède en tant qu’administrateur"
+        },
+        "organization": {
+          "label": "Géré dans les Utilisateurs de l’organisation",
+          "title": "Modifiez-le dans les paramètres de l’organisation › Utilisateurs"
+        },
+        "platform": {
+          "label": "Géré dans les Utilisateurs de la plateforme",
+          "title": "Modifiez-le dans Paramètres de la plateforme › Utilisateurs"
+        }
+      },
+      "loadFailed": "Impossible de charger ses rôles",
+      "leave": {
+        "title": "Retirer {name} de cet espace de travail ?",
+        "titleNoName": "Retirer cette personne de cet espace de travail ?",
+        "description": "Cette personne le quitte : ses groupes, son niveau et les stratégies qui lui sont attachées ici. Son compte et ses autres espaces de travail restent.",
+        "confirm": "Retirer de l’espace de travail",
+        "failed": "Impossible de retirer cette personne de l’espace de travail."
+      },
+      "detach": {
+        "title": "Détacher {name} ?",
+        "description": "{hasWho, select, yes {{who}} other {Cette personne}} perdra ce que la stratégie {name} lui donne.",
+        "confirm": "Détacher"
+      },
+      "removeGroup": {
+        "title": "Retirer de {name} ?",
+        "description": "{hasWho, select, yes {{who}} other {Cette personne}} quittera le groupe {name} et perdra ce qu’il lui donne."
+      },
+      "removed": "{name} retiré.",
+      "added": "{count, plural, one {{name} ajouté.} other {# ajoutés.}}",
+      "changeFailed": "Impossible de modifier ses rôles",
+      "removeFromWorkspace": "Retirer de l’espace de travail",
+      "ownHint": {
+        "workspace": "Retirer de l’espace de travail, en haut à droite, l’en fait sortir",
+        "other": "Retirez cette personne des Utilisateurs pour l’en faire sortir"
+      },
+      "kept": "Conservé tant que cette personne est ici",
+      "removeAria": "Retirer {name}",
+      "nothingMore": "Plus rien que vous puissiez ajouter",
+      "add": {
+        "workspaces": "Ajouter des espaces de travail",
+        "groups": "Ajouter des groupes",
+        "policies": "Ajouter des stratégies"
+      },
+      "groups": "Groupes",
+      "policies": "Stratégies",
+      "empty": {
+        "workspaces": "Dans aucun de ses espaces de travail.",
+        "groups": "Dans aucun groupe ici.",
+        "policies": "Aucune stratégie ne lui est attachée ici."
+      }
+    },
+    "memberStatus": {
+      "resendTitle": "Renvoyer un lien de connexion à {email}",
+      "resendAria": "Renvoyer l’e-mail de connexion à {email}",
+      "sending": "Envoi…",
+      "resend": "Renvoyer"
+    },
+    "roleChips": {
+      "policy": "{hasScope, select, yes {Stratégie qui lui est attachée à {scope}} other {Stratégie qui lui est attachée}}",
+      "implied": "Cette personne y accède par son groupe d’administrateurs",
+      "group": "Groupe"
+    },
+    "roleEditor": {
+      "noRole": "Aucun rôle",
+      "removeAria": "Retirer {name}",
+      "addAria": "Ajouter un groupe ou une stratégie",
+      "addPlaceholder": "Ajouter un groupe ou une stratégie…",
+      "groups": "Groupes",
+      "policies": "Stratégies",
+      "levelOption": "{name} (niveau, dans tous ses espaces de travail)"
+    },
+    "rolePicker": {
+      "hints": {
+        "administersWorkspace": "Administre cet espace de travail",
+        "worksInWorkspace": "Travaille dans cet espace de travail",
+        "level": "Niveau, dans tous ses espaces de travail",
+        "own": "Son appartenance ici",
+        "admins": "L’administre"
+      },
+      "addFailed": "Impossible de les ajouter",
+      "adding": "Ajout…",
+      "addCount": "Ajouter {count}",
+      "searchPlaceholder": "Rechercher par nom",
+      "nothingMore": "Plus rien à ajouter.",
+      "nothingMatches": "Aucun résultat."
+    }
+  },
+  "invitations": {
+    "api": {
+      "loadFailed": "Impossible de charger les invitations",
+      "resendFailed": "Impossible de renvoyer l’invitation",
+      "revokeFailed": "Impossible de révoquer l’invitation",
+      "groupsLoadFailed": "Impossible de charger les groupes du fournisseur d’identité",
+      "bindFailed": "Impossible de lier le groupe",
+      "unbindFailed": "Impossible de délier le groupe"
+    },
+    "providerHint": {
+      "managed": "Les personnes de {provider} sont gérées dans le fournisseur d’identité. L’invitation donne accès dès qu’elles se connectent avec cet e-mail ; si elles n’y ont pas encore de compte, il doit être créé dans {provider}.",
+      "builtin": "{provider} crée le compte si nécessaire ; la personne se connecte avec un code reçu par e-mail."
+    },
+    "success": {
+      "managed": "{renewed, select, yes {Invitation renouvelée pour} other {Invitation envoyée à}} {email}. L’accès est donné dès que la personne se connecte avec cet e-mail. Les personnes de {provider} sont gérées dans le fournisseur d’identité : son compte doit y exister.{emailed, select, yes { Un e-mail lui a été envoyé.} other {}}{hasWarning, select, yes { Avertissement : {warning}.} other {}}",
+      "direct": "{renewed, select, yes {Invitation renouvelée pour} other {Invitation envoyée à}} {email}.{emailed, select, yes { Un e-mail lui a été envoyé, et la personne se connecte avec {provider} en utilisant cet e-mail.} other { Aucun e-mail n’a pu être envoyé : demandez-lui de se connecter avec {provider} en utilisant cet e-mail.}}{hasWarning, select, yes { Avertissement : {warning}.} other {}}"
+    },
+    "roles": {
+      "organization": "{role, select, owner {Organisation : propriétaire} admin {Organisation : administrateur} member {Organisation : membre} viewer {Organisation : lecteur} other {Organisation : {role}}}",
+      "workspace": "{role, select, owner {Espace de travail : propriétaire} admin {Espace de travail : administrateur} member {Espace de travail : membre} viewer {Espace de travail : lecteur} other {Espace de travail : {role}}}"
+    },
+    "pending": {
+      "title": "Invitations en attente",
+      "description": "Personnes invitées qui ne se sont pas encore connectées. Leurs rôles s’appliquent à leur première connexion avec cet e-mail.",
+      "emailedAgain": "Invitation renvoyée par e-mail à {email}.",
+      "notSent": "Aucun e-mail n’a pu être envoyé à {email}.",
+      "revokeConfirm": "Révoquer l’invitation de {email} ?",
+      "revoke": "Révoquer",
+      "provider": "Fournisseur",
+      "invited": "Invité le",
+      "resendTitle": "Renvoyer l’invitation",
+      "revokeTitle": "Révoquer l’invitation"
+    },
+    "groupBindings": {
+      "title": "Groupes du fournisseur d’identité",
+      "description": "Toute personne d’un groupe de votre fournisseur d’identité reçoit ici le rôle à sa connexion. Les noms de groupe sont ceux que le fournisseur envoie.",
+      "loadFailed": "Impossible de charger les groupes",
+      "changeFailed": "La modification a échoué",
+      "provider": "Fournisseur",
+      "group": "Groupe",
+      "removeTitle": "Supprimer cette liaison",
+      "providerAria": "Fournisseur d’identité",
+      "groupPlaceholder": "Nom du groupe, par ex. data-team",
+      "groupAria": "Nom du groupe",
+      "bind": "Lier le groupe"
+    },
+    "capabilityGroups": {
+      "legend": "Groupes de capacités",
+      "optional": "(facultatif)",
+      "hint": "Chacun ajoute une chose à son niveau, dans ses espaces de travail : exécuter des workflows, tous les modèles, une licence.",
+      "addTo": "Ajouter à {name}"
+    }
+  },
   "activity": {},
   "analytics": {},
   "requests": {}

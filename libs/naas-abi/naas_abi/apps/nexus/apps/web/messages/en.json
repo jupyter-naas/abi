@@ -3050,8 +3050,251 @@
       }
     }
   },
-  "people": {},
-  "invitations": {},
+  "people": {
+    "levels": {
+      "member": "Member",
+      "viewer": "Viewer",
+      "external_viewer": "External viewer"
+    },
+    "levelConflict": "A workspace admin is a Member: pick Member, or untick admin.",
+    "status": {
+      "invited": "Invited",
+      "invitedTitle": "Created and given access, has not signed in yet. Resend emails them a sign-in link again."
+    },
+    "created": "{hasWho, select, yes {{who}} other {They}} was added to {where}.{mail, select, off { No email was sent, as asked: Resend sends them the invitation when they should sign in{via, select, yes { with {provider}} other {}}.} sent { They were emailed a link to sign in{via, select, yes { with {provider}} other {}}.} other { No email could be sent: tell them to sign in{via, select, yes { with {provider}} other {}} using this email.}}{hasWarning, select, yes { Warning: {warning}.} other {}}",
+    "added": {
+      "off": "{email} was added to this workspace. No email was sent, as asked: Resend sends them the invitation when they should sign in.",
+      "sent": "{email} was added to this workspace. They were emailed a link to sign in.",
+      "failed": "{email} was added to this workspace. No email could be sent: tell them to sign in using this email."
+    },
+    "resent": {
+      "sent": "Sign-in email sent again to {email}.",
+      "failed": "No email could be sent to {email}."
+    },
+    "api": {
+      "searchFailed": "Failed to search people",
+      "addFailed": "Failed to add the member",
+      "createFailed": "Failed to create the user",
+      "resendFailed": "Failed to resend the sign-in email",
+      "capabilityGroupsFailed": "Failed to list the capability groups",
+      "changeFailed": "Failed to change this member",
+      "workspacesFailed": "Failed to change their workspaces"
+    },
+    "addPeople": {
+      "dialogTitle": "Invite user",
+      "dialogDescription": "Type their name or email. Someone of this workspace's organization is added to it, with or without an invitation; anyone else can be created.",
+      "label": "Add people",
+      "placeholder": "Search the organization by name or email ({min}+ characters)",
+      "listLabel": "People",
+      "searching": "Searching…",
+      "excluded": "{count, plural, one {# match is already a member here.} other {# matches are already members here.}}",
+      "notInOrganization": "''{text}'' is not in this organization yet.",
+      "noMatch": "No one in this organization matches ''{text}''.",
+      "createUser": "Create user",
+      "createOption": "Create user ''{text}''",
+      "hint": "Suggests people of this workspace's organization who are not members here yet. For someone else, type their email, then Create user.",
+      "addToWorkspace": "Add to workspace",
+      "invite": "Invite & send invitation",
+      "adding": "Adding {name}…"
+    },
+    "createUser": {
+      "title": "Create user",
+      "creating": "Creating...",
+      "chooseAvatar": "Choose a picture",
+      "newUser": "New user",
+      "avatarHint": "Organization picture (max 2MB), uploaded when the user is created. Their account shows it when it has no picture.",
+      "removeAvatar": "Remove picture",
+      "fullName": "Full name",
+      "namePlaceholder": "Used for a new account; an existing account keeps its name",
+      "noOrganization": "No organization",
+      "level": "Level",
+      "adminOf": "Admin of {name}",
+      "provider": "Identity provider",
+      "profile": {
+        "organization": "Organization",
+        "job_title": "Job title",
+        "service_line": "Service line",
+        "country": "Country",
+        "interest": "Interest"
+      },
+      "bio": "Bio",
+      "bioPlaceholder": "Bio in this organization",
+      "roleNote": "Members and the organization's people to start with. Add its admins group, a workspace's groups to place them there, or a policy.",
+      "invitation": "Invitation",
+      "notify": "Send them an invitation email now",
+      "notifyNote": "Unchecked: Nexus sends no email; they are created and given access, and Resend on their row sends the invitation when they should sign in. An identity provider that mails its own verification link (Keycloak) still sends it when it creates the account.",
+      "workspaceSubtitle": "Add someone to {workspace}. They are created at once and invited until they first sign in; an email that already has an account is linked to it.",
+      "workspaceRoleIncomplete": "{who} was added to {workspace}, but their Role is not all made: {reason}. Open their page to finish it.",
+      "errors": {
+        "invalidEmail": "Enter a valid email address.",
+        "noWorkspace": "No workspace to add them to.",
+        "pickOrganization": "Pick an organization.",
+        "loadRoles": "Could not load the roles",
+        "avatarType": "Please choose a PNG, JPG, GIF or WEBP image.",
+        "avatarSize": "The picture must be less than 2MB.",
+        "roleIncomplete": "User created, but their Role is not all made: {reason}. Finish it from their page.",
+        "avatarFailed": "User created, but the picture could not be uploaded: {reason}. Upload it from their page.",
+        "unknown": "unknown error",
+        "createFailed": "Failed to create the user"
+      },
+      "levelNote": "A level applies in all of this person's workspaces."
+    },
+    "memberRoles": {
+      "groupsHelp": {
+        "workspace": "The groups they are in that bear on this workspace. A level (Members, Viewers) applies in all their workspaces.",
+        "organization": "The organization's groups they are in. A level (Members, Viewers) applies in all their workspaces.",
+        "platform": "The platform's groups they are in. A level applies in all their workspaces."
+      },
+      "policiesHelp": {
+        "workspace": "The policies attached to them here.",
+        "organization": "The policies attached to them in this organization.",
+        "platform": "The policies attached to them everywhere (without a scope)."
+      },
+      "workspacesHelp": "The organization's workspaces they work in, and those they administer.",
+      "managed": {
+        "admins": {
+          "label": "Comes with their admins group",
+          "title": "They reach it as an admin"
+        },
+        "organization": {
+          "label": "Managed in the organization's Users",
+          "title": "Change it in the organization's settings › Users"
+        },
+        "platform": {
+          "label": "Managed in the platform's Users",
+          "title": "Change it in Platform settings › Users"
+        }
+      },
+      "loadFailed": "Could not load their roles",
+      "leave": {
+        "title": "Remove {name} from this workspace?",
+        "titleNoName": "Remove them from this workspace?",
+        "description": "They leave it: its groups, their level and the policies attached to them here. Their account and their other workspaces stay.",
+        "confirm": "Remove from workspace",
+        "failed": "Could not remove them from the workspace."
+      },
+      "detach": {
+        "title": "Detach {name}?",
+        "description": "{hasWho, select, yes {{who}} other {They}} will lose what the policy {name} gives them.",
+        "confirm": "Detach"
+      },
+      "removeGroup": {
+        "title": "Remove from {name}?",
+        "description": "{hasWho, select, yes {{who}} other {They}} will leave the group {name} and lose what it gives them."
+      },
+      "removed": "{name} removed.",
+      "added": "{count, plural, one {{name} added.} other {# added.}}",
+      "changeFailed": "Could not change their roles",
+      "removeFromWorkspace": "Remove from workspace",
+      "ownHint": {
+        "workspace": "Remove from workspace, at the top right, takes them out",
+        "other": "Remove them from Users to take them out"
+      },
+      "kept": "Kept while they are here",
+      "removeAria": "Remove {name}",
+      "nothingMore": "Nothing more you may add",
+      "add": {
+        "workspaces": "Add workspaces",
+        "groups": "Add groups",
+        "policies": "Add policies"
+      },
+      "groups": "Groups",
+      "policies": "Policies",
+      "empty": {
+        "workspaces": "In none of its workspaces.",
+        "groups": "In no group here.",
+        "policies": "No policy attached to them here."
+      }
+    },
+    "memberStatus": {
+      "resendTitle": "Email {email} a sign-in link again",
+      "resendAria": "Resend the sign-in email to {email}",
+      "sending": "Sending…",
+      "resend": "Resend"
+    },
+    "roleChips": {
+      "policy": "{hasScope, select, yes {Policy attached to them at {scope}} other {Policy attached to them}}",
+      "implied": "They reach it through their admins group",
+      "group": "Group"
+    },
+    "roleEditor": {
+      "noRole": "No role",
+      "removeAria": "Remove {name}",
+      "addAria": "Add a group or policy",
+      "addPlaceholder": "Add a group or policy…",
+      "groups": "Groups",
+      "policies": "Policies",
+      "levelOption": "{name} (level, in all their workspaces)"
+    },
+    "rolePicker": {
+      "hints": {
+        "administersWorkspace": "Administers this workspace",
+        "worksInWorkspace": "Works in this workspace",
+        "level": "Level, in all their workspaces",
+        "own": "Their membership here",
+        "admins": "Administers it"
+      },
+      "addFailed": "Could not add them",
+      "adding": "Adding…",
+      "addCount": "Add {count}",
+      "searchPlaceholder": "Search by name",
+      "nothingMore": "Nothing more to add.",
+      "nothingMatches": "Nothing matches."
+    }
+  },
+  "invitations": {
+    "api": {
+      "loadFailed": "Failed to load invitations",
+      "resendFailed": "Failed to resend the invitation",
+      "revokeFailed": "Failed to revoke the invitation",
+      "groupsLoadFailed": "Failed to load identity provider groups",
+      "bindFailed": "Failed to bind the group",
+      "unbindFailed": "Failed to unbind the group"
+    },
+    "providerHint": {
+      "managed": "People of {provider} are managed in the identity provider. The invitation grants access once they sign in with this email; if they have no account there yet, it must be created in {provider}.",
+      "builtin": "{provider} creates the account if needed; they sign in with an emailed code."
+    },
+    "success": {
+      "managed": "{renewed, select, yes {Invitation renewed for} other {Invitation sent to}} {email}. Access is granted once they sign in with this email. People of {provider} are managed in the identity provider: their account must exist there.{emailed, select, yes { They were emailed.} other {}}{hasWarning, select, yes { Warning: {warning}.} other {}}",
+      "direct": "{renewed, select, yes {Invitation renewed for} other {Invitation sent to}} {email}.{emailed, select, yes { They were emailed, and sign in with {provider} using this email.} other { No email could be sent: tell them to sign in with {provider} using this email.}}{hasWarning, select, yes { Warning: {warning}.} other {}}"
+    },
+    "roles": {
+      "organization": "{role, select, owner {Organization owner} admin {Organization admin} member {Organization member} viewer {Organization viewer} other {Organization {role}}}",
+      "workspace": "{role, select, owner {Workspace owner} admin {Workspace admin} member {Workspace member} viewer {Workspace viewer} other {Workspace {role}}}"
+    },
+    "pending": {
+      "title": "Pending invitations",
+      "description": "Invited people who have not signed in yet. Their roles apply the first time they sign in with this email.",
+      "emailedAgain": "Invitation emailed again to {email}.",
+      "notSent": "No email could be sent to {email}.",
+      "revokeConfirm": "Revoke the invitation of {email}?",
+      "revoke": "Revoke",
+      "provider": "Provider",
+      "invited": "Invited",
+      "resendTitle": "Resend the invitation",
+      "revokeTitle": "Revoke the invitation"
+    },
+    "groupBindings": {
+      "title": "Identity provider groups",
+      "description": "Everyone in a group of your identity provider gets the role here when they sign in. Group names are the ones the provider sends.",
+      "loadFailed": "Failed to load groups",
+      "changeFailed": "The change failed",
+      "provider": "Provider",
+      "group": "Group",
+      "removeTitle": "Remove this binding",
+      "providerAria": "Identity provider",
+      "groupPlaceholder": "Group name, e.g. data-team",
+      "groupAria": "Group name",
+      "bind": "Bind group"
+    },
+    "capabilityGroups": {
+      "legend": "Capability groups",
+      "optional": "(optional)",
+      "hint": "Each adds one thing to their level, in their workspaces: running workflows, every model, a seat.",
+      "addTo": "Add to {name}"
+    }
+  },
   "activity": {},
   "analytics": {},
   "requests": {}

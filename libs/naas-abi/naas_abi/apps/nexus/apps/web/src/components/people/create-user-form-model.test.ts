@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { msg } from '@/i18n/message';
 import {
   createUserRequest,
   initialOrganizationId,
@@ -70,7 +71,7 @@ describe('the one request the form sends', () => {
   it('refuses an email that is not one', () => {
     expect(createUserRequest(draft({ email: 'bob' }), orgConfig)).toEqual({
       ok: false,
-      error: 'Enter a valid email address.',
+      error: msg('people.createUser.errors.invalidEmail'),
     });
   });
 
@@ -138,7 +139,7 @@ describe('the one request the form sends', () => {
 
   it('refuses a Viewer who administers a workspace: a workspace admin is a Member', () => {
     const built = createUserRequest(draft({ level: 'viewer', workspaces: [{ id: 'ws-1', admin: true }] }), orgConfig);
-    expect(built).toEqual({ ok: false, error: 'A workspace admin is a Member: pick Member, or untick admin.' });
+    expect(built).toEqual({ ok: false, error: msg('people.levelConflict') });
     const attached = createUserRequest(draft({ level: 'viewer', attachedAdmin: true }), {
       ...orgConfig,
       attachedWorkspace: RESEARCH,
@@ -156,6 +157,6 @@ describe('the one request the form sends', () => {
     expect(built.ok && built.request).toMatchObject({ route: 'organization', organizationId: 'org-globex' });
     expect(
       createUserRequest(draft(), { organization: { choices: [ACME] }, organizationId: null, organizationRoute: true })
-    ).toEqual({ ok: false, error: 'Pick an organization.' });
+    ).toEqual({ ok: false, error: msg('people.createUser.errors.pickOrganization') });
   });
 });

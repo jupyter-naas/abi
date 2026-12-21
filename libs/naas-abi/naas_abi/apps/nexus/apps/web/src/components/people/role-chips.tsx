@@ -1,5 +1,7 @@
 'use client';
 
+import { useTranslations } from 'next-intl';
+
 /** One of a person's roles in a Users list: a group, or a policy attached to them. */
 export type RoleChip = { kind: 'group' | 'policy'; id: string; name: string; scope?: string | null; implied?: boolean };
 
@@ -27,6 +29,7 @@ export function readRoleChips(value: unknown): RoleChip[] {
  * policies attached to them (dashed), in the order the API gives; "—" for none.
  */
 export function RoleChips({ roles }: { roles: readonly RoleChip[] }) {
+  const t = useTranslations('people.roleChips');
   if (roles.length === 0) return <span className="text-muted-foreground">—</span>;
   return (
     <span className="flex flex-wrap gap-1" data-field="role">
@@ -36,10 +39,10 @@ export function RoleChips({ roles }: { roles: readonly RoleChip[] }) {
           data-role={role.kind}
           title={
             role.kind === 'policy'
-              ? `Policy attached to them${role.scope ? ` at ${role.scope}` : ''}`
+              ? t('policy', { hasScope: role.scope ? 'yes' : 'no', scope: role.scope ?? '' })
               : role.implied
-                ? 'They reach it through their admins group'
-                : 'Group'
+                ? t('implied')
+                : t('group')
           }
           className={
             role.kind === 'group'

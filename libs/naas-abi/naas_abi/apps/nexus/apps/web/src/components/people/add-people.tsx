@@ -2,6 +2,9 @@
 
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { AlertCircle, Mail, Search, UserPlus } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { msg, useText, type Text } from '@/i18n/message';
+import { failureText } from '@/lib/invitations';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { getApiUrl } from '@/lib/config';
@@ -80,6 +83,9 @@ export function AddPeople({
   /** Focus the box on mount (the Add people dialog). */
   autoFocus?: boolean;
 }) {
+  const t = useTranslations('people.addPeople');
+  const tc = useTranslations('common');
+  const say = useText();
   const client = useMemo(() => api ?? createPeopleApi(), [api]);
   const id = useId();
   const listId = `${id}-listbox`;
@@ -89,12 +95,12 @@ export function AddPeople({
 
   const [text, setText] = useState('');
   const [found, setFound] = useState<FoundPeople>({ text: '', items: [] });
-  const [searchError, setSearchError] = useState('');
+  const [searchError, setSearchError] = useState<Text>('');
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
   const [picked, setPicked] = useState<MemberCandidate | null>(null);
   const [adding, setAdding] = useState<MemberCandidate | null>(null);
-  const [addError, setAddError] = useState('');
+  const [addError, setAddError] = useState<Text>('');
 
   const query = candidateQuery(text);
   useEffect(() => {
@@ -115,7 +121,7 @@ export function AddPeople({
         .catch((error: unknown) => {
           if (controller.signal.aborted) return;
           setFound({ text: query, items: [] });
-          setSearchError(error instanceof Error ? error.message : 'Failed to search people');
+          setSearchError(failureText(error, msg('people.api.searchFailed')));
         });
     }, searchDelayMs);
     return () => {
@@ -168,7 +174,7 @@ export function AddPeople({
       setText('');
       setFound({ text: '', items: [] });
     } catch (error) {
-      setAddError(error instanceof Error ? error.message : 'Failed to add the member');
+      setAddError(failureText(error, msg('people.api.addFailed')));
     } finally {
       refocus.current = true;
       setAdding(null);
@@ -205,7 +211,7 @@ export function AddPeople({
     <div className="space-y-3" data-add-people>
       <div className="relative">
         <label htmlFor={`${id}-input`} className="sr-only">
-          Add people
+          {t('label')}
         </label>
         <Search
           size={14}
@@ -233,19 +239,19 @@ export function AddPeople({
           onFocus={() => setOpen(true)}
           onBlur={() => setOpen(false)}
           onKeyDown={onKeyDown}
-          placeholder={`Search the organization by name or email (${CANDIDATE_MIN_CHARS}+ characters)`}
+          placeholder={t('placeholder', { min: CANDIDATE_MIN_CHARS })}
           className="pl-9"
         />
         {expanded && (
           <ul
             id={listId}
             role="listbox"
-            aria-label="People"
+            aria-label={t('listLabel')}
             className="absolute left-0 right-0 top-full z-20 mt-1 max-h-80 overflow-auto border border-border bg-popover text-popover-foreground shadow-md"
           >
             {!listing.ready ? (
               <li role="presentation" className="px-3 py-2 text-xs text-muted-foreground">
-                Searching…
+                {t('searching')}
               </li>
             ) : (
               options.map((option, index) => (
@@ -283,7 +289,7 @@ export function AddPeople({
                       >
                         <UserPlus size={14} />
                       </span>
-                      <span className="min-w-0 flex-1 truncate">{optionText(option)}</span>
+                      <span className="min-w-0 flex-1 truncate">{say(optionText(option))}</span>
                     </>
                   )}
                 </li>
@@ -291,9 +297,7 @@ export function AddPeople({
             )}
             {listing.ready && listing.excluded > 0 && (
               <li role="presentation" className="border-t border-border px-3 py-2 text-xs text-muted-foreground" data-excluded>
-                {listing.excluded === 1
-                  ? '1 match is already a member here.'
-                  : `${listing.excluded} matches are already members here.`}
+                {t('excluded', { count: listing.excluded })}
               </li>
             )}
           </ul>
@@ -301,7 +305,7 @@ export function AddPeople({
       </div>
       {searchError && (
         <Notice tone="error" icon={<AlertCircle size={14} />}>
-          {searchError}
+          {say(searchError)}
         </Notice>
       )}
       {createOption?.kind === 'create' && (
@@ -311,8 +315,8 @@ export function AddPeople({
         >
           <span className="min-w-0 truncate text-muted-foreground">
             {matched
-              ? `'${createOption.text}' is not in this organization yet.`
-              : `No one in this organization matches '${createOption.text}'.`}
+              ? t('notInOrganization', { text: createOption.text })
+              : t('noMatch', { text: createOption.text })}
           </span>
           <Button
             size="sm"
@@ -320,13 +324,12 @@ export function AddPeople({
             data-action="create"
           >
             <UserPlus size={14} />
-            Create user
+            {t('createUser')}
           </Button>
         </div>
       )}
       <p className="text-xs text-muted-foreground">
-        Suggests people of this workspace&apos;s organization who are not members here yet. For
-        someone else, type their email, then Create user.
+        {t('hint')}
       </p>
 
       {picked && (
@@ -343,11 +346,11 @@ export function AddPeople({
           </div>
           <div className="flex flex-wrap gap-2">
             <Button size="sm" variant="secondary" onClick={() => void add(picked, false)} disabled={!!adding} data-action="add">
-              Add to workspace
+              {t('addToWorkspace')}
             </Button>
             <Button size="sm" onClick={() => void add(picked, true)} disabled={!!adding} data-action="invite">
               <Mail size={14} />
-              Invite &amp; send invitation
+              {t('invite')}
             </Button>
             <Button
               size="sm"
@@ -359,19 +362,19 @@ export function AddPeople({
               disabled={!!adding}
               data-action="cancel-pick"
             >
-              Cancel
+              {tc('cancel')}
             </Button>
           </div>
         </div>
       )}
       {adding && (
         <p className="text-xs text-muted-foreground" role="status" data-adding>
-          Adding {candidateLabel(adding)}…
+          {t('adding', { name: candidateLabel(adding) })}
         </p>
       )}
       {addError && (
         <Notice tone="error" icon={<AlertCircle size={14} />}>
-          {addError}
+          {say(addError)}
         </Notice>
       )}
     </div>

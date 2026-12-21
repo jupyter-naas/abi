@@ -1,6 +1,7 @@
 'use client';
 
 import { X } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { Select } from '@/components/ui/input';
 import {
   addable,
@@ -35,6 +36,7 @@ export function RoleEditor({
   /** Another role gives them the workspace (an organization's admin): no level needed. */
   reachesOtherwise?: boolean;
 }) {
+  const t = useTranslations('people.roleEditor');
   const known = new Map([...options.groups, ...options.policies].map((o) => [`${o.kind === 'policy' ? 'p' : 'g'}:${o.id}`, o]));
   const chosen = [
     ...value.groups.map((id) => known.get(`g:${id}`)),
@@ -47,7 +49,7 @@ export function RoleEditor({
   return (
     <div className="space-y-2" data-role-editor>
       <div className="flex flex-wrap gap-1.5" data-role-tags>
-        {chosen.length === 0 && <span className="text-xs text-muted-foreground">No role</span>}
+        {chosen.length === 0 && <span className="text-xs text-muted-foreground">{t('noRole')}</span>}
         {chosen.map((option) => (
           <span
             key={`${option.kind}:${option.id}`}
@@ -62,7 +64,7 @@ export function RoleEditor({
             {option.kind !== 'own' && !disabled && (
               <button
                 type="button"
-                aria-label={`Remove ${option.name}`}
+                aria-label={t('removeAria', { name: option.name })}
                 className="text-muted-foreground hover:text-foreground"
                 onClick={() => onChange(withoutRole(value, option))}
                 data-action="remove-role"
@@ -76,7 +78,7 @@ export function RoleEditor({
       {!disabled && more.length > 0 && (
         <Select
           value=""
-          aria-label="Add a group or policy"
+          aria-label={t('addAria')}
           className="h-8 max-w-sm"
           data-field="add-role"
           onChange={(event) => {
@@ -84,20 +86,20 @@ export function RoleEditor({
             if (option) onChange(withRole(options, value, option));
           }}
         >
-          <option value="">Add a group or policy…</option>
+          <option value="">{t('addPlaceholder')}</option>
           {more.some((o) => o.kind !== 'policy') && (
-            <optgroup label="Groups">
+            <optgroup label={t('groups')}>
               {more
                 .filter((o) => o.kind !== 'policy')
                 .map((o) => (
                   <option key={o.id} value={`${o.kind}:${o.id}`}>
-                    {o.kind === 'level' ? `${o.name} (level, in all their workspaces)` : o.name}
+                    {o.kind === 'level' ? t('levelOption', { name: o.name }) : o.name}
                   </option>
                 ))}
             </optgroup>
           )}
           {more.some((o) => o.kind === 'policy') && (
-            <optgroup label="Policies">
+            <optgroup label={t('policies')}>
               {more
                 .filter((o) => o.kind === 'policy')
                 .map((o) => (

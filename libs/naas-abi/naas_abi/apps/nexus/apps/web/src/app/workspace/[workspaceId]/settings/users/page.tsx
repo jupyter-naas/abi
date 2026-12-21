@@ -95,7 +95,7 @@ function Members() {
   const [loading, setLoading] = useState(true);
   // Back from the create page: who was added (worded here, never taken from the URL as is).
   const [inviteNotice, setInviteNotice] = useState(
-    () => addedNotice(search) ?? search.get('notice')?.slice(0, 500) ?? ''
+    () => text(addedNotice(search)) || (search.get('notice')?.slice(0, 500) ?? '')
   );
   const [actionError, setActionError] = useState('');
   const [addOpen, setAddOpen] = useState(false);
