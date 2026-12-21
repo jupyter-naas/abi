@@ -3,6 +3,8 @@
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import { AlertCircle, Mail, UserPlus } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { msg, useText, type Text } from '@/i18n/message';
 import { OrgSettingsPageHeader } from '@/app/organizations/[orgId]/settings/components/org-settings-page-header';
 import { OrgSettingsSectionCard } from '@/app/organizations/[orgId]/settings/components/org-settings-section-card';
 import { Notice } from '@/components/ui/notice';
@@ -47,8 +49,11 @@ export function NewUser({
   const [providers, setProviders] = useState<InvitationProvider[]>([]);
   const [provider, setProvider] = useState('');
   const [creating, setCreating] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [said, setSaid] = useState<string[]>([]);
+  const t = useTranslations('settings.platform.users.new');
+  const tc = useTranslations('common');
+  const text = useText();
+  const [error, setError] = useState<Text | null>(null);
+  const [said, setSaid] = useState<Text[]>([]);
 
   useEffect(() => {
     let live = true;
@@ -108,7 +113,11 @@ export function NewUser({
       try {
         await roles.set(PLATFORM, answer.data.user.id, role);
       } catch (e) {
-        lines.push(`Their Role is not all made: ${e instanceof Error ? e.message : 'unknown error'}. Open their page to finish it.`);
+        lines.push(
+          e instanceof Error && e.message
+            ? msg('settings.platform.users.new.roleIncomplete', { reason: e.message })
+            : msg('settings.platform.users.new.roleIncompleteUnknown')
+        );
       }
     }
     setCreating(false);
@@ -130,16 +139,16 @@ export function NewUser({
       }}
     >
       <OrgSettingsPageHeader
-        title="Create user"
-        subtitle="Add someone to the platform: their account is made at the identity provider if it does not exist yet"
+        title={t('title')}
+        subtitle={t('subtitle')}
         actions={
           <span className="platform-users-new-actions">
             <Link href={PLATFORM_USERS_PATH} className="org-settings-users-secondary-button" data-action="cancel">
-              {said.length > 0 ? 'Back to users' : 'Cancel'}
+              {said.length > 0 ? t('backToUsers') : tc('cancel')}
             </Link>
             <button type="submit" className="org-settings-primary-button" data-action="create" disabled={!ready}>
               <UserPlus size={16} />
-              {creating ? 'Creating…' : 'Create user'}
+              {creating ? tc('creating') : t('title')}
             </button>
           </span>
         }
@@ -147,7 +156,7 @@ export function NewUser({
 
       {error && (
         <Notice tone="error" icon={<AlertCircle size={14} />}>
-          <span role="alert">{error}</span>
+          <span role="alert">{text(error)}</span>
         </Notice>
       )}
 
@@ -155,7 +164,7 @@ export function NewUser({
         <div className="org-settings-users-alert" role="status">
           <Mail size={16} />
           <ul className="platform-users-outcome" data-field="invite-outcome">
-            {said.map((line) => (
+            {said.map((line) => text(line)).map((line) => (
               <li key={line}>{line}</li>
             ))}
           </ul>
@@ -168,7 +177,7 @@ export function NewUser({
           <div className="org-settings-general-grid">
             <div className="org-settings-field">
               <label className="org-settings-field-label" htmlFor="new-user-email">
-                Email *
+                {t('email')}
               </label>
               <input
                 id="new-user-email"
@@ -182,12 +191,12 @@ export function NewUser({
                 className="org-settings-input"
               />
               {address && !EMAIL.test(address) ? (
-                <p className="org-settings-field-hint">Enter an email address.</p>
+                <p className="org-settings-field-hint">{t('emailInvalid')}</p>
               ) : null}
             </div>
             <div className="org-settings-field">
               <label className="org-settings-field-label" htmlFor="new-user-name">
-                Full name
+                {t('fullName')}
               </label>
               <input
                 id="new-user-name"
@@ -198,20 +207,20 @@ export function NewUser({
                 autoComplete="off"
                 className="org-settings-input"
               />
-              <p className="org-settings-field-hint">Used for a new account; an existing account keeps its name</p>
+              <p className="org-settings-field-hint">{t('fullNameHint')}</p>
             </div>
           </div>
           <div className="org-settings-field" data-field="role">
-            <span className="org-settings-field-label">Role</span>
+            <span className="org-settings-field-label">{tc('role')}</span>
             <RoleEditor options={options} value={role} onChange={setRole} disabled={creating} reachesOtherwise />
             <p className="org-settings-field-hint">
-              Platform admins manage the whole platform: every organization, workspace and user.
+              {t('roleHint')}
             </p>
           </div>
           {providers.length > 1 && (
             <div className="org-settings-field">
               <label className="org-settings-field-label" htmlFor="new-user-provider">
-                Identity provider
+                {t('provider')}
               </label>
               <select
                 id="new-user-provider"
@@ -228,7 +237,7 @@ export function NewUser({
               </select>
               {managed ? (
                 <p className="org-settings-field-hint">
-                  This provider manages its people: the person signs in with the account they have there.
+                  {t('providerManaged')}
                 </p>
               ) : null}
             </div>
@@ -237,7 +246,7 @@ export function NewUser({
       </OrgSettingsSectionCard>
 
       <p className="org-settings-footnote">
-        Their organizations, workspaces and level are given on each organization&apos;s Users page.
+        {t('footnote')}
       </p>
     </form>
   );
