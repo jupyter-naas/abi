@@ -2,6 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
+import { msg, useText, type Text } from '@/i18n/message';
+import { officeApiError, officeErrorText } from '@/components/office/office-page';
+import { officeExportError } from '@/components/office/office-export';
+import { useNavText } from '@/components/shell/nav-registry';
 import { Loader2 } from 'lucide-react';
 import { MonacoEditor } from '@/components/monaco/monaco-editor';
 import { Header } from '@/components/shell/header';
@@ -61,6 +66,9 @@ import {
 } from '@/stores/documents';
 import { cn } from '@/lib/utils';
 
+/** What a page change did, for the status line (`documents.page.mutation`). */
+type MutationAction = 'moved' | 'style' | 'pageBreak' | 'heading' | 'paragraph' | 'duplicated' | 'deleted';
+
 function isGitWriteRaceDetail(detail: string): boolean {
   const lowered = detail.toLowerCase();
   return (
@@ -73,18 +81,18 @@ function isGitWriteRaceDetail(detail: string): boolean {
   );
 }
 
-function friendlyRuntimeDetail(detail: string | null | undefined): string | null {
+function friendlyRuntimeDetail(detail: string | null | undefined): Text | null {
   if (!detail) return null;
   const trimmed = detail.trim();
   if (!trimmed) return null;
   if (isGitWriteRaceDetail(trimmed)) {
-    return 'Document branch sync raced; retry open or save. Abi can still edit via Forgejo.';
+    return msg('documents.office.page.branchRaced', { noun: 'document' });
   }
   if (trimmed.startsWith('{') || trimmed.includes('"validations"')) {
-    return 'Reconnecting to existing runtime…';
+    return msg('documents.office.page.reconnecting');
   }
   if (trimmed.toLowerCase().includes('already exists')) {
-    return 'Reconnecting to existing runtime…';
+    return msg('documents.office.page.reconnecting');
   }
   return trimmed;
 }
@@ -96,18 +104,18 @@ async function ensureDocumentsRuntime(
 ): Promise<{
   ensured: boolean;
   sidecar_ready?: boolean;
-  detail?: string | null;
+  detail?: Text | null;
   phase?: string | null;
   coder_workspace?: string | null;
   branch?: string | null;
   coder_ui_url?: string | null;
   environment_id?: string | null;
 }> {
-  let lastDetail: string | null = null;
+  let lastDetail: Text | null = null;
   let lastEnsured: {
     ensured: boolean;
     sidecar_ready?: boolean;
-    detail?: string | null;
+    detail?: Text | null;
     phase?: string | null;
     coder_workspace?: string | null;
     branch?: string | null;
@@ -166,9 +174,9 @@ async function ensureDocumentsRuntime(
         return result;
       }
       lastDetail =
-        friendlyRuntimeDetail(body.detail) || `Runtime ensure failed (${res.status})`;
+        friendlyRuntimeDetail(body.detail) || msg('documents.office.page.ensureFailed', { status: res.status });
     } catch (err) {
-      lastDetail = friendlyRuntimeDetail((err as Error)?.message) || 'Runtime ensure unavailable';
+      lastDetail = friendlyRuntimeDetail((err as Error)?.message) || msg('documents.office.page.ensureUnavailable');
     }
     if (i < attempts - 1) {
       await new Promise((r) => setTimeout(r, 1200 * (i + 1)));
@@ -189,6 +197,11 @@ async function ensureDocumentsRuntime(
 
 export default function SectionsEditorPage() {
   const { confirm, dialog: confirmDialog } = useConfirm();
+  const t = useTranslations('documents.office.page');
+  const tk = useTranslations('documents.page');
+  const tc = useTranslations('common');
+  const text = useText();
+  const nav = useNavText();
   const params = useParams();
   const router = useRouter();
   const workspaceId = typeof params?.workspaceId === 'string' ? params.workspaceId : '';
@@ -220,8 +233,8 @@ export default function SectionsEditorPage() {
   const [saving, setSaving] = useState(false);
   const [savingToDrive, setSavingToDrive] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [status, setStatus] = useState<string | null>(null);
+  const [error, setError] = useState<Text | null>(null);
+  const [status, setStatus] = useState<Text | null>(null);
   const [mode, setMode] = useState<DocumentsEditorMode>('preview');
   const [manualEdit, setManualEdit] = useState(false);
   const [holdPreview, setHoldPreview] = useState(false);
@@ -280,20 +293,20 @@ export default function SectionsEditorPage() {
         coderUiUrl: runtime.coder_ui_url ?? null,
       });
       if (runtime.ensured && runtime.sidecar_ready) {
-        setRuntimeStatus('ready', runtime.phase ? `Runtime ${runtime.phase}` : null);
+        setRuntimeStatus('ready', runtime.phase ? text(msg('documents.office.page.runtimePhase', { phase: runtime.phase })) : null);
       } else if (runtime.ensured) {
         setRuntimeStatus(
           'degraded',
-          runtime.detail || 'Runtime up but sidecar not ready; Abi falls back to Forgejo',
+          text(runtime.detail || msg('documents.office.page.sidecarNotReady')),
         );
       } else {
         setRuntimeStatus(
           'error',
-          runtime.detail || 'Coder runtime unavailable; Abi can still edit via Forgejo',
+          text(runtime.detail || msg('documents.office.page.coderFallback')),
         );
       }
     },
-    [setRuntimeMeta, setRuntimeStatus, slug],
+    [setRuntimeMeta, setRuntimeStatus, slug, text],
   );
 
   const loadDocument = useCallback(
@@ -327,7 +340,7 @@ export default function SectionsEditorPage() {
           const body = (await (projRes.ok ? documentRes : projRes)
             .json()
             .catch(() => ({}))) as { detail?: unknown };
-          throw new Error(documentsApiErrorMessage(body.detail, 'Failed to load document'));
+          throw officeApiError(documentsApiErrorMessage(body.detail, ''), msg('documents.office.page.loadFailed', { noun: 'document' }));
         }
         const proj = (await projRes.json()) as {
           title: string;
@@ -361,9 +374,9 @@ export default function SectionsEditorPage() {
             document.source === 'sidecar'
               ? 'workspace'
               : document.source === 'forgejo'
-                ? 'Forgejo snapshot'
+                ? 'forgejo'
                 : null;
-          setStatus(src ? `Preview refreshed (${src})` : 'Preview refreshed');
+          setStatus(msg('documents.office.page.refreshed', { noun: 'document', source: src ?? 'none' }));
         }
         setLoading(false);
         setRefreshing(false);
@@ -386,16 +399,18 @@ export default function SectionsEditorPage() {
         // A quiet refresh of the page File → New left must not end that create.
         if (!quiet) clearOfficeCreate();
         const message = (e as Error).message;
+        const shown = officeErrorText(e);
         // Document load Forgejo races are not a Coder outage; keep banners separate.
         setError(
           isGitWriteRaceDetail(message)
-            ? 'Document sync raced on Forgejo; refresh to retry.'
-            : message,
+            ? msg('documents.office.page.syncRaced', { noun: 'document' })
+            : shown,
         );
         if (!quiet && !isGitWriteRaceDetail(message)) {
-          setRuntimeStatus('error', message);
+          setRuntimeStatus('error', text(shown));
         } else if (!quiet) {
-          setRuntimeStatus('degraded', friendlyRuntimeDetail(message));
+          const friendly = friendlyRuntimeDetail(message);
+          setRuntimeStatus('degraded', friendly ? text(friendly) : null);
         }
       } finally {
         if (gen === loadGenRef.current) {
@@ -414,20 +429,21 @@ export default function SectionsEditorPage() {
       setDocumentSource,
       setSelectedIndex,
       applyRuntime,
+      text,
     ],
   );
 
   const refresh = useCallback(async () => {
     if (dirtyRef.current) {
       const ok = await confirm({
-        title: 'Discard your unsaved edits?',
-        description: 'Refresh loads the live workspace (Coder when ready; Forgejo snapshot otherwise) in place of your unsaved local edits.',
-        confirmLabel: 'Refresh',
+        title: t('discardTitle'),
+        description: t('discardDescription'),
+        confirmLabel: tc('refresh'),
       });
       if (!ok) return;
     }
     await loadDocument({ quiet: true, ensureRuntime: true });
-  }, [loadDocument, confirm]);
+  }, [loadDocument, confirm, t, tc]);
 
   useEffect(() => {
     void loadDocument({ quiet: false, ensureRuntime: true });
@@ -447,7 +463,7 @@ export default function SectionsEditorPage() {
     }
     if (!refreshToken) return;
     if (dirtyRef.current) {
-      setStatus('Document updated on server (unsaved local edits kept; use View → Refresh)');
+      setStatus(msg('documents.office.page.updatedOnServer', { noun: 'document' }));
       return;
     }
     void loadDocument({ quiet: true, ensureRuntime: false });
@@ -491,7 +507,7 @@ export default function SectionsEditorPage() {
       });
       if (!res.ok) {
         const body = (await res.json().catch(() => ({}))) as { detail?: unknown };
-        throw new Error(documentsApiErrorMessage(body.detail, `Save failed (${res.status})`));
+        throw officeApiError(documentsApiErrorMessage(body.detail, ''), msg('documents.office.page.saveFailed', { status: res.status }));
       }
       return (await res.json()) as { commit_sha?: string };
     });
@@ -515,10 +531,14 @@ export default function SectionsEditorPage() {
     setDirty(queue.isDirty());
     if (outcome.status === 'saved') {
       const sha = outcome.result.commit_sha;
-      const saved = sha ? `Saved ${sha.slice(0, 7)}` : 'Saved';
-      setStatus(outcome.dirty ? `${saved}; newer edits not saved yet` : saved);
+      setStatus(
+        msg('documents.office.page.saved', {
+          sha: sha ? sha.slice(0, 7) : 'none',
+          newer: outcome.dirty ? 'yes' : 'no',
+        }),
+      );
     } else if (outcome.status === 'failed') {
-      setError((outcome.error as Error).message);
+      setError(officeErrorText(outcome.error));
     }
   }, []);
 
@@ -534,9 +554,9 @@ export default function SectionsEditorPage() {
         title,
         workspaceId,
       });
-      setStatus(`Copied to My Files: ${relativePath}`);
+      setStatus(msg('documents.office.page.copiedToMyFiles', { path: relativePath }));
     } catch (e) {
-      setError((e as Error).message);
+      setError(officeErrorText(e));
     } finally {
       setSavingToDrive(false);
     }
@@ -571,7 +591,7 @@ export default function SectionsEditorPage() {
         event.preventDefault();
         event.stopPropagation();
         void previewRef.current?.exportPdf().catch((error: Error) => {
-          setError(`PDF export failed: ${error.message}`);
+          setError(officeExportError(error, 'PDF'));
         });
         return;
       }
@@ -595,7 +615,7 @@ export default function SectionsEditorPage() {
     // Preview iframe stays mounted (hidden in Code mode) so export stays available.
     // Export goes through postMessage; sandbox omits allow-same-origin.
     if (!previewRef.current) {
-      setError('Preview is not ready for PDF export.');
+      setError(msg('documents.office.export.notReady', { format: 'PDF' }));
       return;
     }
     setExporting(true);
@@ -603,11 +623,9 @@ export default function SectionsEditorPage() {
     setStatus(null);
     try {
       await previewRef.current.exportPptx();
-      setStatus(
-        'PDF started from live HTML (closest fit; fonts and wrap will differ from preview)',
-      );
+      setStatus(msg('documents.office.page.startedFromLive', { format: 'PDF' }));
     } catch (e) {
-      setError(`PDF export failed: ${(e as Error).message}`);
+      setError(officeExportError(e, 'PDF'));
     } finally {
       setExporting(false);
     }
@@ -615,7 +633,7 @@ export default function SectionsEditorPage() {
 
   const exportPdf = async () => {
     if (!previewRef.current) {
-      setError('Preview is not ready for PDF export.');
+      setError(msg('documents.office.export.notReady', { format: 'PDF' }));
       return;
     }
     setExporting(true);
@@ -624,7 +642,7 @@ export default function SectionsEditorPage() {
     try {
       await previewRef.current.exportPdf();
     } catch (e) {
-      setError(`PDF export failed: ${(e as Error).message}`);
+      setError(officeExportError(e, 'PDF'));
     } finally {
       setExporting(false);
     }
@@ -641,13 +659,13 @@ export default function SectionsEditorPage() {
   }, [sections.length, setSectionCount]);
 
   const applyMutation = useCallback(
-    async (run: () => Promise<SectionMutationResult>, label: string) => {
+    async (run: () => Promise<SectionMutationResult>, action: MutationAction) => {
       if (!workspaceId || !slug) return;
       if (dirtyRef.current) {
         const ok = await confirm({
-          title: 'Replace your unsaved code edits?',
-          description: 'Unsaved code edits will be replaced by this page change.',
-          confirmLabel: 'Continue',
+          title: t('replaceCodeTitle'),
+          description: t('replaceCodeDescription', { noun: 'document' }),
+          confirmLabel: tc('continue'),
         });
         if (!ok) return;
       }
@@ -664,14 +682,14 @@ export default function SectionsEditorPage() {
         setSelectedIndex(result.section_index);
         saveQueueRef.current?.load(result.html || htmlRef.current);
         setDirty(false);
-        setStatus(`${label} (${result.section_index + 1}/${result.section_count})`);
+        setStatus(msg('documents.page.mutation', { action, index: result.section_index + 1, count: result.section_count }));
       } catch (e) {
-        setError((e as Error).message);
+        setError(officeErrorText(e));
       } finally {
         setMutating(false);
       }
     },
-    [workspaceId, slug, setSelectedIndex, confirm],
+    [workspaceId, slug, setSelectedIndex, confirm, t, tc],
   );
 
   useEffect(() => {
@@ -699,7 +717,7 @@ export default function SectionsEditorPage() {
       }
       void applyMutation(
         () => reorderSections(workspaceId, slug, fromIndex, toIndex),
-        'Moved page',
+        'moved',
       );
     });
   }, [workspaceId, slug, applyMutation, setReorderOpenDocument]);
@@ -715,7 +733,7 @@ export default function SectionsEditorPage() {
   const exportHtml = async () => {
     const live = previewHtml || html;
     if (!live) {
-      setError('Document is empty; nothing to export.');
+      setError(msg('documents.office.page.emptyExport', { noun: 'document' }));
       return;
     }
     setExporting(true);
@@ -724,9 +742,9 @@ export default function SectionsEditorPage() {
     try {
       const inlined = await resolveDocumentsPreviewAssets(live, workspaceId, slug);
       downloadDocumentsHtml(`${slug || 'document'}.html`, prepareSectionsPreviewHtml(inlined));
-      setStatus('Downloaded self-contained HTML');
+      setStatus(msg('documents.office.page.downloadedHtml'));
     } catch (e) {
-      setError(`HTML export failed: ${(e as Error).message}`);
+      setError(officeExportError(e, 'HTML'));
     } finally {
       setExporting(false);
     }
@@ -781,7 +799,7 @@ export default function SectionsEditorPage() {
             style,
           },
         ]),
-      'Applied paragraph style',
+      'style',
     );
   };
 
@@ -791,15 +809,10 @@ export default function SectionsEditorPage() {
       kind === 'page-break'
         ? { type: 'insert_page_break' as const, after_heading: after }
         : kind === 'heading'
-          ? { type: 'insert_heading' as const, after_heading: after, title: 'Heading', level: 2 }
+          ? { type: 'insert_heading' as const, after_heading: after, title: tk('newHeading'), level: 2 }
           : { type: 'insert_paragraph' as const, after_heading: after, text: '' };
-    const label =
-      kind === 'page-break'
-        ? 'Inserted page break'
-        : kind === 'heading'
-          ? 'Inserted heading'
-          : 'Inserted paragraph';
-    void applyMutation(() => applyDocumentCommands(workspaceId, slug, [request]), label);
+    const action: MutationAction = kind === 'page-break' ? 'pageBreak' : kind;
+    void applyMutation(() => applyDocumentCommands(workspaceId, slug, [request]), action);
   };
 
   const duplicateSelectedSection = () => {
@@ -809,18 +822,18 @@ export default function SectionsEditorPage() {
     );
     void applyMutation(
       () => duplicateSection(workspaceId, slug, sectionIndex),
-      'Duplicated page',
+      'duplicated',
     );
   };
 
   const deleteSelectedSection = async () => {
     const sectionCount = parseDocumentsSectionOutline(htmlRef.current).length;
     if (sectionCount <= 1) return;
-    if (!(await confirm({ title: 'Delete the selected page?' }))) return;
+    if (!(await confirm({ title: tk('deleteConfirm') }))) return;
     const sectionIndex = clampSectionIndex(currentIndex, sectionCount);
     void applyMutation(
       () => deleteSection(workspaceId, slug, sectionIndex),
-      'Deleted page',
+      'deleted',
     );
   };
   deleteSelectedSectionRef.current = deleteSelectedSection;
@@ -866,11 +879,11 @@ export default function SectionsEditorPage() {
         status || dirty || saving || savingToDrive || refreshing ? (
           <div className="ml-2 flex items-center gap-2 border-l border-border pl-2">
             {status && (
-              <span className="max-w-[28rem] truncate text-xs text-muted-foreground" title={status}>
-                {status}
+              <span className="max-w-[28rem] truncate text-xs text-muted-foreground" title={text(status)}>
+                {text(status)}
               </span>
             )}
-            {dirty && <span className="text-xs text-amber-600">Unsaved</span>}
+            {dirty && <span className="text-xs text-amber-600">{t('unsaved')}</span>}
             {(saving || savingToDrive || refreshing) && (
               <Loader2 size={14} className="animate-spin text-muted-foreground" />
             )}
@@ -883,7 +896,7 @@ export default function SectionsEditorPage() {
   if (creating) {
     return (
       <div className="flex h-full flex-col">
-        <Header title="New document" nav={menuBar} />
+        <Header title={tk('newDocument')} nav={menuBar} />
         {confirmDialog}
         <OfficeCreateLoader kind="document" phase="creating" />
         <DocumentsStatusBar />
@@ -909,7 +922,7 @@ export default function SectionsEditorPage() {
     return (
       <div className="flex h-full flex-col">
         <Header
-          title={title || 'Documents'}
+          title={title || nav.label('documents')}
           subtitle={slug ? `documents/${slug}/document.html` : undefined}
           nav={menuBar}
         />
@@ -924,26 +937,26 @@ export default function SectionsEditorPage() {
     <div className="flex h-full flex-col">
       <Header
         title={title}
-        subtitle="A4 · 210 × 297 mm"
+        subtitle={tk('pageSize')}
         nav={menuBar}
       />
       {confirmDialog}
 
       {error && (
         <div className="border-b border-red-500/20 bg-red-500/10 px-4 py-2 text-xs text-red-600">
-          {error}
+          {text(error)}
         </div>
       )}
 
       {agentWriting && (
         <div className="border-b border-workspace-accent/20 bg-workspace-accent-10 px-4 py-2 text-xs text-foreground">
-          Abi is updating the document…
+          {tk('agentWriting')}
         </div>
       )}
 
       {runtimeStatus === 'ensuring' && (
         <div className="border-b border-border/60 bg-muted/40 px-4 py-2 text-xs text-muted-foreground">
-          Reconnecting to existing runtime…
+          {t('reconnecting')}
         </div>
       )}
 
@@ -959,8 +972,8 @@ export default function SectionsEditorPage() {
           {runtimeStatus === 'error'
             ? runtimeDetail && isGitWriteRaceDetail(runtimeDetail)
               ? runtimeDetail
-              : `Coder runtime unavailable: ${runtimeDetail || 'Abi will edit via Forgejo until Coder is back.'}`
-            : `Documents runtime degraded: ${runtimeDetail || 'Sidecar not ready; Abi falls back to Forgejo.'}`}
+              : t('coderUnavailable', { detail: runtimeDetail || t('coderUnavailableDefault') })
+            : t('degraded', { noun: 'document', detail: runtimeDetail || t('sidecarNotReadyDefault') })}
         </div>
       )}
 

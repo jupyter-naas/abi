@@ -1303,19 +1303,1656 @@
       }
     }
   },
-  "chat": {},
-  "home": {},
-  "search": {},
-  "files": {},
-  "documents": {},
-  "sheets": {},
-  "slides": {},
-  "tasks": {},
-  "apps": {},
-  "marketplace": {},
-  "orchestrations": {},
-  "verticals": {},
-  "help": {},
+  "chat": {
+    "interface": {
+      "documentTitle": "Chat | {app}",
+      "slash": {
+        "skills": {
+          "name": "Lister les compétences",
+          "description": "Afficher toutes les compétences disponibles dans cet espace de travail"
+        },
+        "createSkill": {
+          "name": "Créer une compétence",
+          "description": "Confier la tâche à l’agent Skills, qui la rédige et l’enregistre"
+        }
+      },
+      "skillListing": {
+        "empty": "Aucune compétence pour l’instant. Tapez `/create-skill '<ce que doit faire la compétence>'` et l’agent Skills en rédigera et enregistrera une.",
+        "title": "**Compétences disponibles ({count})**",
+        "footer": "Lancez-en une avec `/'<slug>' [instructions supplémentaires]`, ou `/create-skill '<description>'` pour que l’agent Skills en ajoute une."
+      },
+      "unknownCommand": "Commande inconnue `/{command}`. Tapez `/skills` pour voir les compétences disponibles ou `/create-skill '<description>'` pour que l’agent Skills en ajoute une.",
+      "openInNewTab": "Ouvrir dans un nouvel onglet",
+      "pdf": {
+        "defaultName": "Document.pdf",
+        "loadFailed": "Impossible de charger le PDF",
+        "preview": "Aperçu du PDF"
+      },
+      "ingestion": {
+        "defaultFileName": "fichier",
+        "indexFailed": "Impossible d’indexer `{name}` : {error}",
+        "indexFailedUnknown": "Impossible d’indexer `{name}` : erreur inconnue",
+        "failed": "Échec de l’ingestion de {name}",
+        "timeout": "Délai dépassé pour l’ingestion de {name}",
+        "ingestFailed": "Impossible d’ingérer {name}",
+        "jobFailed": "Échec : {name}",
+        "jobFailedWithError": "Échec : {name} — {error}",
+        "jobUploaded": "{name} — importé",
+        "jobStatus": "{name} — {status, select, queued {en attente} processing {en cours de traitement} running {en cours} pending {en attente} other {{status}}}",
+        "jobProgress": "{name} — {status, select, queued {en attente} processing {en cours de traitement} running {en cours} pending {en attente} other {{status}}} ({progress} %)",
+        "retry": "Relancer l’ingestion"
+      },
+      "upload": {
+        "failed": "Impossible d’importer {name}",
+        "unsupported": "Fichier non pris en charge : {name}. Formats acceptés : images, PDF, DOCX, PPTX, TXT, MD, JSON, CSV.",
+        "tooLarge": "Fichier trop volumineux : {name}. Taille maximale : {size}."
+      },
+      "voice": {
+        "unsupported": "Le micro n’est pas pris en charge par ce navigateur.",
+        "denied": "L’accès au micro a été refusé. Autorisez-le dans les paramètres de votre navigateur.",
+        "noMicrophone": "Aucun micro n’a été trouvé sur cet appareil.",
+        "unavailable": "Impossible d’accéder au micro",
+        "noAudio": "Aucun son n’a été enregistré. Veuillez réessayer.",
+        "noSpeech": "Aucune parole n’a été détectée. Veuillez réessayer.",
+        "transcriptionFailed": "Échec de la transcription",
+        "transcriptionFailedStatus": "Échec de la transcription ({status})",
+        "transcribing": "Transcription…",
+        "cancel": "Annuler l’enregistrement",
+        "cancelHint": "Annuler l’enregistrement (Échap)",
+        "confirm": "Valider l’enregistrement",
+        "confirmHint": "Valider (Ctrl + M)"
+      },
+      "paneRefused": {
+        "title": "Non envoyé : le volet de chat était sur un autre espace de travail",
+        "description": "Il est maintenant sur cet espace de travail. Vérifiez l’agent, puis renvoyez le message."
+      },
+      "imageQuestion": "Que contient cette image ?",
+      "processing": "Traitement…",
+      "streamError": "Erreur : {error}",
+      "activity": {
+        "question": "Question : {question}"
+      },
+      "steps": {
+        "thinking": "Réflexion",
+        "toolResponse": "Lecture de la réponse de l’outil",
+        "routingTo": "Transmis à {name}",
+        "handoffTo": "Confié à {name}",
+        "count": "{count, plural, one {# étape} other {# étapes}}",
+        "processingFor": "Traitement {duration}",
+        "processedIn": "Traité en {duration} · {steps}",
+        "copy": "Copier l’étape dans le presse-papiers",
+        "copied": "Copié dans le presse-papiers",
+        "copyHint": "Copier cette étape (nom, entrée, sortie)",
+        "input": "Entrée",
+        "output": "Sortie",
+        "inputHeading": "Entrée :",
+        "outputHeading": "Sortie :"
+      },
+      "composer": {
+        "attachedImage": "Pièce jointe {index}",
+        "removeImage": "Retirer l’image",
+        "removeAttachment": "Retirer la pièce jointe",
+        "dropToAttach": "Déposez le fichier pour le joindre",
+        "placeholder": {
+          "image": "Posez une question sur l’image…",
+          "file": "Posez une question sur le fichier…",
+          "slides": "Décrivez la présentation : sujet, public, nombre de diapositives…",
+          "documents": "Décrivez le document : sujet, public…",
+          "default": "Écrivez un message…"
+        },
+        "attach": "Joindre une image ou un document",
+        "myFilesPick": "Choisir un fichier dans Mes fichiers",
+        "myFiles": "Mes fichiers",
+        "myFilesEmpty": "Aucun fichier dans Mes fichiers",
+        "record": "Enregistrer un message vocal (Ctrl+M)",
+        "sendToBoth": "Envoyer aux deux chats",
+        "stop": "Arrêter la génération",
+        "send": "Envoyer le message"
+      },
+      "you": "Vous",
+      "assistant": "Assistant",
+      "copyCode": "Copier le code",
+      "imageAlt": "Image {index}",
+      "reasoning": "Raisonnement",
+      "sources": "Sources",
+      "sourcesCount": "Sources ({count})",
+      "copyMessage": "Copier le message",
+      "readAloud": {
+        "state": "{state, select, playing {Arrêter la lecture} loading {Génération de l’audio…} error {Échec de la lecture à voix haute} other {Lire à voix haute}}"
+      },
+      "feedback": {
+        "title": "Donner un avis négatif",
+        "typeLabel": "Quel type de problème souhaitez-vous signaler ? (facultatif)",
+        "typePlaceholder": "Choisir…",
+        "types": {
+          "inaccurate": "Réponse inexacte",
+          "off_topic": "Hors sujet",
+          "hallucination": "Hallucination / information inventée",
+          "incomplete": "Réponse incomplète",
+          "unjustified_refusal": "Refus injustifié",
+          "tone": "Style ou ton inapproprié",
+          "harmful": "Contenu nuisible ou problématique",
+          "other": "Autre"
+        },
+        "detailLabel": "Précisez : (facultatif)",
+        "detailPlaceholder": "Décrivez le problème rencontré…",
+        "severityLabel": "À quel point cette réponse est-elle insatisfaisante ? (facultatif)",
+        "severityHint": "1 = un peu insatisfaisante · 5 = totalement insatisfaisante",
+        "severity": "Gravité {value}",
+        "notice": "En envoyant ce signalement, vous transmettez toute la conversation en cours à notre équipe pour nous aider à améliorer nos modèles.",
+        "like": "J’aime",
+        "removeLike": "Retirer le « J’aime »",
+        "dislike": "Je n’aime pas",
+        "removeDislike": "Retirer le « Je n’aime pas »"
+      },
+      "regenerate": "Relancer cette demande"
+    },
+    "emptyState": {
+      "greeting": "Bonjour.",
+      "greetingNamed": "Bonjour {name}.",
+      "whoAmI": "Je suis {agent}.",
+      "help": "Bonjour. Ici {agent}, comment puis-je vous aider ?",
+      "helpNamed": "Bonjour {name}. Ici {agent}, comment puis-je vous aider ?",
+      "slides": {
+        "about": "Cette présentation suit le modèle {template}.",
+        "ask": "Indiquez-moi le sujet et je rédigerai les diapositives."
+      },
+      "documents": {
+        "about": "Ce document suit le modèle {template}.",
+        "ask": "Indiquez-moi le sujet et je rédigerai les documents."
+      }
+    },
+    "contextUsage": {
+      "title": "Utilisation du contexte",
+      "tooltip": "Utilisation du contexte {percent}",
+      "tooltipHeavy": "Utilisation du contexte {percent}. La conversation contient un deck.html complet avec des images intégrées.",
+      "ariaLabel": "Utilisation du contexte {percent}, {used} sur {window} jetons",
+      "total": "{used} / {window} jetons",
+      "reserve": "+~{tokens} réservés à la réponse",
+      "buckets": {
+        "last_request": "Dernière requête",
+        "system": "Prompt système",
+        "conversation": "Conversation",
+        "draft": "Brouillon",
+        "attachments": "Pièces jointes",
+        "output_reserve": "Réserve de réponse"
+      }
+    },
+    "composerDisclaimer": {
+      "text": "L’IA ne remplace pas votre jugement. Vous êtes responsable de son usage.",
+      "about": "À propos des réponses de l’IA"
+    },
+    "exportMenu": {
+      "moreActions": "Autres actions du chat",
+      "actions": "Actions du chat",
+      "transcript": "Exporter la transcription",
+      "text": "Exporter en texte"
+    },
+    "transcript": {
+      "untitled": "Conversation sans titre",
+      "user": "Utilisateur",
+      "assistant": "Assistant",
+      "assistantNamed": "Assistant ({agent})",
+      "md": {
+        "conversationId": "**ID de la conversation :** `{id}`",
+        "exported": "**Exportée le :** {date}",
+        "workspace": "**Espace de travail :** `{id}`",
+        "messages": "**Messages :** {count}"
+      },
+      "txt": {
+        "conversation": "Conversation : {title}",
+        "id": "ID : {id}",
+        "exported": "Exportée le : {date}",
+        "workspace": "Espace de travail : {id}",
+        "messages": "Messages : {count}",
+        "timestamp": "Horodatage : {date}",
+        "user": "[UTILISATEUR]",
+        "assistant": "[ASSISTANT]",
+        "assistantNamed": "[ASSISTANT ({agent})]"
+      }
+    },
+    "providerError": {
+      "contextWindow": "Cette requête dépasse la fenêtre de contexte du modèle. Ne chargez pas des fichiers entiers avec des images intégrées, puis réessayez.",
+      "rateLimited": "Ce modèle est limité en débit. Choisissez un autre modèle dans le menu des agents et réessayez.",
+      "failed": "Le fournisseur du modèle a échoué. Choisissez un autre modèle et réessayez.",
+      "status": "Erreur de l’API : {status}",
+      "failure": "❌ Erreur : {message}\n\nVeuillez réessayer ou vérifier les paramètres de votre fournisseur."
+    },
+    "typing": {
+      "someone": "Quelqu’un",
+      "typing": "{count, plural, one {{names} est en train d’écrire…} other {{names} sont en train d’écrire…}}"
+    },
+    "versionInfo": {
+      "validated": "Version validée",
+      "notValidated": "Version non validée",
+      "history": "Historique des versions"
+    },
+    "composerBlocks": {
+      "files": "{count, plural, one {# fichier} other {# fichiers}}",
+      "changedDocumentFiles": "Fichiers du document modifiés",
+      "changedDeckFiles": "Fichiers de la présentation modifiés",
+      "suggestions": "{count, plural, one {# suggestion} other {# suggestions}}",
+      "suggestedQuestions": "Questions suggérées"
+    },
+    "section": {
+      "description": "Échangez avec les agents propulsés par ABI",
+      "newChat": "Nouveau chat",
+      "newChatHint": "Nouveau chat (Ctrl+I)",
+      "agents": "Agents",
+      "noAgents": "Aucun agent disponible pour l’instant",
+      "default": "Par défaut",
+      "defaultAgent": "Agent par défaut",
+      "setDefault": "Définir par défaut",
+      "editAgent": "Modifier l’agent",
+      "showMore": "{count} de plus",
+      "skills": "Compétences",
+      "noSkills": "Tapez /create-skill dans le chat et l’agent Skills en ajoute une",
+      "editSkill": "Modifier la compétence",
+      "deleteSkill": "Supprimer la compétence « /{slug} » ?",
+      "deleteSkillFailed": "Impossible de supprimer la compétence",
+      "deleteConversation": "Supprimer « {name} » ?",
+      "pinned": "Épinglées",
+      "recent": "Récentes",
+      "history": "L’historique des chats",
+      "noConversations": "Aucune conversation pour l’instant"
+    },
+    "list": {
+      "untitled": "Nouvelle conversation",
+      "pin": "Épingler",
+      "unpin": "Désépingler",
+      "archive": "Archiver"
+    },
+    "menu": {
+      "label": "Menus du chat",
+      "file": "Fichier",
+      "newChat": "Nouveau chat"
+    },
+    "agentSelector": {
+      "search": "Rechercher des agents…",
+      "auto": "Auto",
+      "autoHint": "Auto : agent par défaut de l’espace de travail",
+      "agent": "Agent",
+      "agents": "Agents",
+      "custom": "Personnalisés",
+      "noMatches": "Aucun résultat pour « {query} »",
+      "picker": "Choix de l’agent"
+    },
+    "agents": {
+      "loadFailed": "Impossible de charger les agents (HTTP {status})",
+      "setDefaultFailed": "Impossible de définir l’agent par défaut"
+    },
+    "secrets": {
+      "fetchFailed": "Impossible de charger les secrets",
+      "createFailed": "Impossible de créer le secret",
+      "updateFailed": "Impossible de modifier le secret",
+      "deleteFailed": "Impossible de supprimer le secret",
+      "importFailed": "Impossible d’importer les secrets"
+    }
+  },
+  "home": {
+    "menu": {
+      "label": "Menus de l’accueil",
+      "file": "Fichier",
+      "noItems": "Aucun élément",
+      "wallpaper": "Fond d’écran du bureau…",
+      "wallpaperAdminsOnly": "Seuls les administrateurs de l’espace de travail peuvent changer le fond d’écran",
+      "widgets": "Modifier les widgets…",
+      "widgetsAdminsOnly": "Seuls les administrateurs de l’espace de travail peuvent modifier les widgets"
+    },
+    "widgets": {
+      "label": "Widgets",
+      "kinds": {
+        "clock": {
+          "label": "Horloge",
+          "description": "L’heure et la date."
+        },
+        "note": {
+          "label": "Note",
+          "description": "Un message pour tous : un mot d’accueil, une annonce."
+        },
+        "links": {
+          "label": "Liens",
+          "description": "Les favoris que l’équipe utilise chaque jour."
+        },
+        "conversations": {
+          "label": "Conversations récentes",
+          "description": "Vos derniers chats dans cet espace de travail."
+        },
+        "starred": {
+          "label": "Favoris",
+          "description": "Vos fichiers et dossiers favoris."
+        },
+        "apps": {
+          "label": "Applications",
+          "description": "Les applications de cet espace de travail."
+        }
+      },
+      "sizes": {
+        "small": "Petit",
+        "medium": "Moyen",
+        "large": "Grand"
+      },
+      "notSaved": "Widget non enregistré",
+      "allNotSaved": "Widgets non enregistrés",
+      "loadFailed": "Impossible de charger les widgets",
+      "saveFailed": "Impossible d’enregistrer les widgets",
+      "removeTitle": "Retirer le widget « {kind} » ?",
+      "removeWhenDone": "Il quitte le bureau quand vous cliquez sur Terminé.",
+      "removeForEveryone": "Il disparaît de l’accueil de tous les membres de cet espace de travail.",
+      "editKind": "Modifier : {kind}",
+      "removeKind": "Retirer : {kind}",
+      "gallery": "Galerie de widgets",
+      "addOne": "Ajouter un widget",
+      "add": "Ajouter des widgets",
+      "dragHint": "{kind} : faites-le glisser, ou utilisez Alt et les flèches",
+      "editTitle": "Modifier le widget « {kind} »",
+      "title": "Titre",
+      "text": "Texte",
+      "linkLabel": "Libellé {index}",
+      "linkLabelPlaceholder": "Libellé",
+      "removeLink": "Retirer le lien",
+      "badLink": "Chaque lien doit avoir une adresse http(s).",
+      "addLink": "Ajouter un lien",
+      "emptyNote": "Note vide",
+      "noLinks": "Aucun lien pour l’instant",
+      "noConversations": "Aucune conversation pour l’instant",
+      "noStarred": "Ajoutez un fichier ou un dossier aux favoris dans Fichiers pour le voir ici",
+      "noApps": "Aucune application pour l’instant"
+    },
+    "background": {
+      "dialogTitle": "Modifier l’image de fond",
+      "formats": "PNG, JPEG, GIF, WEBP ou AVIF, jusqu’à {size} Mo.",
+      "tooLarge": "Image trop volumineuse ({size} Mo maximum)",
+      "loadFailed": "Impossible de charger l’image",
+      "previewFailed": "Impossible de prévisualiser l’image",
+      "currentFailed": "Impossible de charger l’image de fond actuelle",
+      "saveFailed": "Impossible d’enregistrer l’image de fond",
+      "removeFailed": "Impossible de retirer l’image de fond",
+      "source": "Source de l’image",
+      "fromComputer": "Depuis l’ordinateur",
+      "fromUrl": "Depuis une URL",
+      "choose": "Choisissez une image ou déposez-la ici",
+      "url": "URL de l’image",
+      "load": "Charger",
+      "preview": "Aperçu de l’image de fond",
+      "previewHint": "Aperçu de l’image de fond. Faites glisser ou utilisez les flèches pour la déplacer, Ctrl + molette ou + et − pour zoomer.",
+      "loadingPreview": "Chargement de l’aperçu",
+      "frameHint": "Faites glisser pour déplacer · Ctrl + molette pour zoomer",
+      "zoom": "Zoom",
+      "zoomIn": "Zoom avant",
+      "zoomOut": "Zoom arrière",
+      "resetFraming": "Réinitialiser la position et le zoom",
+      "remove": "Retirer le fond d’écran",
+      "validate": "Valider"
+    }
+  },
+  "search": {
+    "scopes": {
+      "chat": {
+        "label": "Chats",
+        "description": "Titres des conversations"
+      },
+      "apps": {
+        "label": "Applications",
+        "description": "Applications du catalogue de l’espace de travail"
+      },
+      "slides": {
+        "label": "Présentations",
+        "description": "Titres des présentations"
+      },
+      "documents": {
+        "label": "Documents",
+        "description": "Titres des documents"
+      },
+      "sheets": {
+        "label": "Feuilles de calcul",
+        "description": "Titres des classeurs"
+      },
+      "files": {
+        "label": "Fichiers",
+        "description": "Noms des fichiers de l’espace de travail"
+      },
+      "datasets": {
+        "label": "Jeux de données",
+        "description": "Noms et colonnes des jeux de données"
+      },
+      "vectors": {
+        "label": "Vecteurs",
+        "description": "Noms des collections de vecteurs"
+      },
+      "ontology": {
+        "label": "Ontologie",
+        "description": "Classes, propriétés et individus des ontologies de l’espace de travail"
+      },
+      "graph": {
+        "label": "Graphe de connaissances",
+        "description": "Libellés et définitions des graphes que cet espace de travail peut lire"
+      },
+      "maps": {
+        "label": "Cartes",
+        "description": "Couches de carte"
+      },
+      "agents": {
+        "label": "Agents",
+        "description": "Agents disponibles dans l’espace de travail"
+      },
+      "web": {
+        "label": "Web",
+        "description": "Moteurs web et sources privées — la requête quitte Nexus"
+      }
+    },
+    "menu": {
+      "label": "Menus de la recherche",
+      "file": "Fichier",
+      "newTopic": "Nouveau sujet",
+      "editorsOnly": "Seuls les éditeurs de l’espace de travail peuvent créer des sujets"
+    },
+    "sparql": {
+      "query": "Requête SPARQL",
+      "hide": "Masquer : {label}",
+      "copy": "Copier le SPARQL"
+    },
+    "page": {
+      "placeholderScope": "Rechercher dans {scope}…",
+      "placeholderAll": "Rechercher dans {count, plural, one {# périmètre} other {# périmètres}}…",
+      "subtitle": "Personnes, organisations, applications, fichiers, chats, ontologie et plus",
+      "refreshHint": "Actualiser : interroger à nouveau les graphes au lieu des résultats gardés une journée",
+      "refresh": "Actualiser les résultats",
+      "clear": "Effacer la recherche",
+      "scopes": "Périmètres de recherche",
+      "topics": "Sujets",
+      "landing": "Recherchez des personnes, des organisations, des applications, des fichiers, des chats, l’ontologie et plus."
+    },
+    "topic": {
+      "searching": "Recherche…",
+      "count": "{count} {noun}",
+      "countMatching": "{count} {noun} correspondant à « {query} »",
+      "none": "Aucun résultat ({noun}) dans les graphes que cet espace de travail peut lire.",
+      "noneMatching": "Aucun résultat ({noun}) pour « {query} ».",
+      "results": "Résultats",
+      "ontology": "Ontologie",
+      "openHint": "Ouvrez un élément ({noun}) dans les résultats pour voir ici sa fiche ({detail}).",
+      "detailFailed": "Impossible de charger les détails",
+      "source": "Source",
+      "back": "Retour aux résultats",
+      "sectionFailed": "Impossible de charger cette section : {error}",
+      "client": "Client :",
+      "skills": "Compétences et langues"
+    },
+    "period": {
+      "range": "{start} – {end}",
+      "since": "{start} – aujourd’hui",
+      "until": "jusqu’à {end}"
+    },
+    "topicOntology": {
+      "searchedBy": "Classe recherchée par <strong>{topic}</strong>",
+      "open": "Ouvrir dans l’ontologie",
+      "noClass": "Ce sujet ne nomme aucune classe. Définissez-en une dans les paramètres de la recherche pour afficher sa définition ici.",
+      "loading": "Chargement de la définition de la classe…",
+      "notDefined": "Cette classe n’est définie dans aucune des ontologies que charge cet espace de travail."
+    },
+    "scopeViews": {
+      "allOff": "Tous les périmètres sont désactivés. Activez-en dans la barre latérale.",
+      "seeAll": "Tout voir",
+      "nothingMatches": "Aucun résultat pour « {query} » dans les périmètres activés.",
+      "noMatchIn": "Aucun résultat dans : {scopes}.",
+      "searching": "Recherche dans {scope}…",
+      "results": "{shown} {count, plural, one {résultat} other {résultats}}",
+      "resultsFor": "{shown} {count, plural, one {résultat} other {résultats}} pour « {query} »",
+      "noneMatching": "Aucun résultat dans {scope} pour « {query} ».",
+      "noneFound": "Aucun résultat dans {scope}.",
+      "showingFirst": "Affichage des {count} premiers. Affinez la recherche pour la restreindre.",
+      "failed": "La recherche a échoué"
+    },
+    "web": {
+      "engines": "Moteurs web",
+      "searching": "Recherche…",
+      "found": "<strong>{count}</strong> résultats pour « {query} »",
+      "searchingEngines": "Recherche dans {engines}",
+      "noEngine": "Aucun moteur web n’est activé",
+      "enginesCount": "Moteurs ({count})",
+      "noResults": "Aucun résultat pour « {query} ». Essayez d’autres mots-clés ou activez d’autres sources.",
+      "hint": "Tapez dans la zone de recherche pour interroger Wikipédia et DuckDuckGo.",
+      "failed": "La recherche a échoué",
+      "engineFailed": "Échec de la recherche web : {status}",
+      "privateFailed": "Échec de la recherche privée : {status}",
+      "customFailed": "Échec de la recherche personnalisée : {status}"
+    },
+    "sources": {
+      "wikipedia": "Rechercher dans les articles de Wikipédia (API gratuite)",
+      "duckduckgo": "Réponses instantanées de DuckDuckGo (API gratuite)",
+      "google": "Rechercher sur le web avec Google (clé d’API requise)",
+      "brave": "Recherche web respectueuse de la vie privée (clé d’API requise)",
+      "conversations": "Rechercher dans votre historique de chat",
+      "files": "Rechercher dans les fichiers du Lab",
+      "knowledge-graph": "Rechercher des entités et des relations",
+      "ontology": "Rechercher dans les définitions de l’ontologie",
+      "contacts": "Rechercher dans vos contacts"
+    },
+    "api": {
+      "requestFailed": "La requête a échoué ({status})"
+    }
+  },
+  "files": {
+    "imageSquare": {
+      "object": "l’objet",
+      "iconsFailed": "Impossible de charger ces icônes.",
+      "libraryFailed": "Impossible de charger la bibliothèque d’icônes. Réessayez.",
+      "saveFailed": "Impossible d’enregistrer l’image.",
+      "badUrl": "Collez l’URL http(s) d’une image.",
+      "badPath": "Saisissez le chemin d’un fichier, tel que Fichiers l’affiche.",
+      "badType": "Importez une image PNG, JPG, GIF, WEBP, SVG ou AVIF.",
+      "tooLarge": "L’image doit faire {size} Mo au plus.",
+      "uploadFailed": "Impossible d’importer l’image.",
+      "changeFor": "Changer l’image de {label}",
+      "roleCannot": "Votre rôle dans l’espace de travail ne permet pas de changer cette image",
+      "changeHint": "Changer l’icône ou l’image",
+      "change": "Changer",
+      "title": "Changer l’image",
+      "description": "Icône, import ou URL. Partagée avec cet espace de travail.",
+      "close": "Fermer le choix d’image",
+      "source": "Source de l’image",
+      "tabs": {
+        "icon": "Icône",
+        "upload": "Importer",
+        "url": "URL",
+        "path": "Chemin de stockage"
+      },
+      "searchPlaceholder": "Rechercher des icônes…",
+      "search": "Rechercher des icônes",
+      "iconCount": "{count, plural, one {# icône} other {# icônes}}",
+      "suggested": "Icônes suggérées",
+      "choices": "Choix d’icônes",
+      "noMatch": "Aucune icône ne correspond à « {query} ».",
+      "loadingLibrary": "Chargement de la bibliothèque…",
+      "browse": "Parcourir toute la bibliothèque",
+      "loadMore": "Charger plus ({shown} sur {total})",
+      "uploadHint": "Importez une image carrée. PNG, JPG, GIF, WEBP, SVG ou AVIF. {size} Mo maximum.",
+      "uploading": "Import…",
+      "choose": "Choisir une image",
+      "url": "URL de l’image",
+      "saveUrl": "Enregistrer l’URL",
+      "savePath": "Enregistrer le chemin"
+    },
+    "views": {
+      "all": "Toutes les vues",
+      "my-files": "Mes fichiers",
+      "workspace-files": "Fichiers de l’espace de travail",
+      "organization-files": "Fichiers de l’organisation",
+      "platform-files": "Fichiers de la plateforme",
+      "system-files": "Fichiers système"
+    },
+    "drives": {
+      "all": "Tous les lecteurs",
+      "file_system": "Système de fichiers"
+    },
+    "viewPicker": {
+      "chooseDrive": "Choisir le lecteur",
+      "chooseView": "Choisir la vue",
+      "drives": "lecteurs",
+      "views": "vues"
+    },
+    "viewsRoot": {
+      "empty": "Aucune vue des fichiers ne vous est ouverte ici."
+    },
+    "toolbar": {
+      "listView": "Vue en liste",
+      "gridView": "Vue en grille",
+      "searchPlaceholder": "Rechercher des fichiers…",
+      "search": "Rechercher des fichiers"
+    },
+    "addSheet": {
+      "newFile": "Nouveau fichier",
+      "newFolder": "Nouveau dossier",
+      "uploadFiles": "Importer des fichiers"
+    },
+    "menu": {
+      "menus": "Menus de Fichiers",
+      "file": "Fichier",
+      "view": "Affichage",
+      "newFile": "Nouveau fichier",
+      "newFolder": "Nouveau dossier",
+      "upload": "Importer…",
+      "refreshing": "Actualisation…",
+      "myDownloads": "Mes téléchargements…",
+      "driveSettings": "Paramètres du lecteur…",
+      "layout": "Disposition",
+      "list": "Liste",
+      "grid": "Grille",
+      "spacing": "Espacement",
+      "spacingOptions": {
+        "compact": "Compact",
+        "comfortable": "Confortable",
+        "spacious": "Aéré"
+      },
+      "showSystemFiles": "Afficher les fichiers système",
+      "showSystemFilesHint": "Fichiers et dossiers dont le nom commence par « . » — toujours en lecture seule"
+    },
+    "preview": {
+      "emptyFile": "Fichier vide",
+      "column": "Colonne {number}",
+      "csvTruncated": "Affichage des {shown} premières lignes sur {total}",
+      "pdfFailed": "La visionneuse PDF n’a pas pu être chargée"
+    },
+    "folderStats": {
+      "files": "{more, select, yes {plus de {count, plural, one {# fichier} other {# fichiers}}} other {{count, plural, one {# fichier} other {# fichiers}}}}",
+      "size": "{more, select, yes {plus de {size}} other {{size}}}",
+      "summary": "{size} · {count, plural, one {# fichier} other {# fichiers}}",
+      "failed": "La taille n’a pas pu être calculée ({status})",
+      "connectionFailed": "La taille n’a pas pu être calculée : la connexion a échoué.",
+      "unavailable": "Indisponible",
+      "loadFailed": "La taille n’a pas pu être chargée.",
+      "loadingSize": "Chargement de la taille…"
+    },
+    "folderDetails": {
+      "folder": "Dossier",
+      "title": "Détails du dossier",
+      "calculate": "Calculer la taille",
+      "location": "Emplacement",
+      "calculating": "Calcul en cours…",
+      "files": "Fichiers",
+      "counted": "Compté",
+      "countedAt": "à {time}"
+    },
+    "download": {
+      "tooLarge": "{prepared, select, yes {Ce dossier est trop volumineux pour être préparé en archive} other {Ce dossier est trop volumineux pour être téléchargé d’un coup}} : {found, select, counted {{fileCount, plural, one {# fichier} other {# fichiers}}, {totalBytes}} files {plus de {maxFiles, plural, one {# fichier} other {# fichiers}}} bytes {plus de {maxBytes}} other {plus que les limites ne le permettent}} (limite : {maxFiles, plural, one {# fichier} other {# fichiers}} ou {maxBytes}). Téléchargez plutôt un sous-dossier.",
+      "busyArchives": "Des archives sont déjà en préparation pour vous. Attendez qu’une se termine, ou annulez-la dans Mes téléchargements, puis réessayez.",
+      "busyArchivesAtMost": "{most, plural, one {Une archive est déjà en préparation pour vous (au plus #). Attendez qu’elle se termine, ou annulez-la dans Mes téléchargements, puis réessayez.} other {Des archives sont déjà en préparation pour vous (au plus #). Attendez qu’une se termine, ou annulez-la dans Mes téléchargements, puis réessayez.}}",
+      "busyUser": "Un autre de vos téléchargements de dossier est encore en préparation. Attendez qu’il se termine, puis réessayez.",
+      "busyRetryIn": "Trop de téléchargements de dossiers sont en préparation. Réessayez dans {seconds, plural, one {# seconde} other {# secondes}}.",
+      "busyRetrySoon": "Trop de téléchargements de dossiers sont en préparation. Réessayez dans un instant.",
+      "interruptedFolder": "Le téléchargement a été interrompu avant la fin. Le dossier est peut-être trop volumineux ou la connexion trop lente. Essayez un sous-dossier.",
+      "interrupted": "Le téléchargement a été interrompu avant la fin. Vérifiez votre connexion et réessayez.",
+      "failed": "Le téléchargement a échoué. Réessayez.",
+      "expired": "Cette archive a expiré. Préparez-la de nouveau.",
+      "notReady": "Cette archive est encore en préparation. Téléchargez-la quand elle sera prête.",
+      "sessionExpired": "Votre session a expiré. Reconnectez-vous, puis relancez le téléchargement.",
+      "forbidden": "{kind, select, file {Vous n’avez pas accès au téléchargement de ce fichier.} archive {Vous n’avez pas accès au téléchargement de cette archive.} other {Vous n’avez pas accès au téléchargement de ce dossier.}}",
+      "notFound": "{kind, select, file {Ce fichier n’existe plus. Actualisez la liste et réessayez.} archive {Cette archive n’existe plus. Actualisez la liste et réessayez.} other {Ce dossier n’existe plus. Actualisez la liste et réessayez.}}",
+      "archivesUnavailable": "Les archives ne peuvent pas être préparées pour le moment. Réessayez plus tard.",
+      "serverFile": "Le serveur n’a pas pu envoyer le fichier. Réessayez plus tard.",
+      "serverArchive": "Le serveur n’a pas pu préparer l’archive. Réessayez plus tard."
+    },
+    "archiveJob": {
+      "failure": "{code, select, archive_too_large {Le dossier a dépassé les limites d’une archive pendant sa préparation. Préparez plutôt un sous-dossier.} folder_not_found {Le dossier a été déplacé ou supprimé avant que son archive soit prête.} read_failed {Un fichier du dossier n’a pas pu être lu. Réessayez plus tard.} interrupted {Le serveur a redémarré pendant la préparation de l’archive. Préparez-la de nouveau.} storage_failed {L’archive n’a pas pu être enregistrée. Réessayez plus tard.} other {L’archive n’a pas pu être préparée. Réessayez plus tard.}}",
+      "preparing": "Préparation de l’archive : {count, plural, one {# fichier} other {# fichiers}}, {size}",
+      "waitingWorker": "En attente d’un processus disponible…",
+      "progress": "{done, number} sur {count, plural, one {# fichier} other {# fichiers}} · {doneSize} sur {size}",
+      "availableUntil": "Disponible jusqu’à {until}.",
+      "availableUntilFor": "Disponible jusqu’à {until} ({hours} h).",
+      "until": "jusqu’à {until}",
+      "ready": "L’archive « {name} » est prête ({size})",
+      "failed": "L’archive « {name} » n’a pas pu être préparée",
+      "running": "En préparation · {percent, number, percent}",
+      "status": "{status, select, pending {En attente} ready {Prête} failed {Échec} cancelled {Annulée} other {Expirée}}",
+      "downloadFailed": "« {name} » n’a pas pu être téléchargé"
+    },
+    "prepareArchive": {
+      "asking": "Préparation de l’archive",
+      "counting": "Décompte des fichiers de « {name} »…",
+      "refused": "L’archive n’a pas pu être préparée",
+      "building": "« {name} » est créée sur le serveur : vous pouvez quitter cette page, vous serez prévenu quand elle sera prête.",
+      "cancelled": "Archive annulée",
+      "cancelledDetail": "« {name} » n’a pas été préparée.",
+      "expired": "Archive expirée",
+      "expiredDetail": "« {name} » n’est plus conservée. Préparez-la de nouveau.",
+      "removed": "Cette archive a été supprimée.",
+      "actions": {
+        "cancel": "Annuler",
+        "background": "Continuer en arrière-plan",
+        "close": "Fermer",
+        "download": "Télécharger"
+      }
+    },
+    "myDownloads": {
+      "title": "Mes téléchargements",
+      "description": "Les archives de dossiers préparées pour vous. Chacune est conservée un jour une fois prête.",
+      "loadFailed": "Vos téléchargements n’ont pas pu être chargés. Réessayez plus tard.",
+      "loading": "Chargement de vos téléchargements…",
+      "emptyTitle": "Aucune archive",
+      "emptyDescription": "Préparez l’archive d’un dossier depuis son menu dans Fichiers : elle apparaît ici jusqu’à son expiration.",
+      "cancelArchive": "Annuler {name}",
+      "removeArchive": "Retirer {name}"
+    },
+    "browse": {
+      "systemReadOnly": "Les fichiers système (dont le nom commence par « . ») sont en lecture seule.",
+      "newFile": "Nouveau fichier",
+      "newFileDescription": "Saisissez un nom pour le nouveau fichier",
+      "newFolder": "Nouveau dossier",
+      "newFolderDescription": "Saisissez un nom pour le nouveau dossier",
+      "uploadFiles": "Importer des fichiers",
+      "renameDescription": "Renommer « {name} » en :",
+      "nameExists": "Ce nom existe déjà",
+      "nameExistsDescription": "Un fichier ou dossier nommé « {name} » existe déjà. Choisissez un autre nom.",
+      "deleteTitle": "Supprimer « {name} » ?",
+      "deleteFolderDescription": "Ce dossier et tout son contenu seront définitivement supprimés.",
+      "deleteFileDescription": "Ce fichier sera définitivement supprimé.",
+      "deleteSelectedTitle": "{count, plural, one {Supprimer # élément ?} other {Supprimer # éléments ?}}",
+      "deleteSelectedDescription": "Les fichiers et dossiers sélectionnés seront définitivement supprimés.",
+      "pdfFailed": "L’aperçu PDF n’a pas pu être chargé",
+      "pdfPreviewName": "{name} (aperçu PDF)",
+      "imageFailed": "L’aperçu de l’image n’a pas pu être chargé",
+      "notText": "Ce fichier n’est pas un fichier texte UTF-8.",
+      "previewFailed": "L’aperçu n’a pas pu être chargé",
+      "preparingZip": "Préparation de « {name}.zip »…",
+      "preparingZipDetail": "Le téléchargement commence quand l’archive est prête.",
+      "extractFailed": "L’archive n’a pas pu être extraite",
+      "star": "Ajouter aux favoris",
+      "unstar": "Retirer des favoris",
+      "downloadZip": "Télécharger en ZIP",
+      "unzip": "Décompresser",
+      "moreOptions": "Plus d’options",
+      "previewOffice": "{kind, select, document {Aperçu du document} spreadsheet {Aperçu de la feuille de calcul} other {Aperçu de la présentation}}",
+      "viewPdf": "Afficher le PDF",
+      "viewImage": "Afficher l’image",
+      "viewMarkdown": "Afficher le Markdown",
+      "viewSpreadsheet": "Afficher la feuille de calcul",
+      "prepareArchive": "Préparer une archive…",
+      "systemFile": "Fichier système · lecture seule",
+      "filePreview": "Aperçu du fichier",
+      "backToFolder": "Retour au dossier",
+      "previewHtml": "Aperçu du HTML rendu",
+      "viewSource": "Afficher la source",
+      "viewHtmlSource": "Afficher la source HTML",
+      "downloadOriginal": "Télécharger l’original",
+      "closePreview": "Fermer l’aperçu du fichier",
+      "currentFolder": "Dossier actuel",
+      "viewCount": "{count, plural, one {# vue} other {# vues}}",
+      "searchPlaceholder": "Rechercher des fichiers…",
+      "search": "Rechercher des fichiers",
+      "selected": "{count, plural, one {# sélectionné} other {# sélectionnés}}",
+      "loadingPdf": "Chargement de l’aperçu PDF…",
+      "loadingImage": "Chargement de l’aperçu de l’image…",
+      "loadingPreview": "Chargement de l’aperçu…",
+      "htmlPreview": "Aperçu HTML",
+      "dropTitle": "Déposez des fichiers ici pour les importer",
+      "dropSubtitle": "Les fichiers et dossiers seront importés dans le dossier actuel",
+      "uploading": "Import de {current} sur {total}",
+      "uploadedWithFailures": "{completed} importés sur {total} ({failed} en échec)",
+      "uploaded": "{count, plural, one {# fichier importé} other {# fichiers importés}}",
+      "keepOpen": "Gardez cette page ouverte jusqu’à la fin de l’import.",
+      "loadingFiles": "Chargement des fichiers…",
+      "noMatchTitle": "Aucun fichier trouvé",
+      "emptyTitle": "Aucun fichier pour l’instant",
+      "noMatchText": "Essayez un autre terme de recherche",
+      "emptyText": "Créez un fichier, un dossier ou importez depuis Fichier dans le menu de l’application. Vous pouvez aussi déposer des fichiers ici.",
+      "modified": "Modifié",
+      "selectItem": "Sélectionner {name}",
+      "preparingDownload": "Préparation du téléchargement…",
+      "list": "Fichiers",
+      "rowsPerPage": "Lignes par page",
+      "range": "{start}–{end} sur {total}",
+      "page": "Page {page} sur {total}"
+    }
+  },
+  "documents": {
+    "office": {
+      "kinds": {
+        "documents": {
+          "allRow": "Tous les documents",
+          "empty": "Aucun document pour l’instant",
+          "archivedEmpty": "Aucun document archivé",
+          "start": "Commencer un nouveau document",
+          "cardBlurb": "Document. Ouvrez-le dans Documents pour l’afficher et l’exporter en PDF."
+        },
+        "sheets": {
+          "allRow": "Toutes les feuilles de calcul",
+          "empty": "Aucun classeur pour l’instant",
+          "archivedEmpty": "Aucun classeur archivé",
+          "start": "Commencer un nouveau classeur",
+          "cardBlurb": "Classeur. Ouvrez-le dans Feuilles de calcul pour modifier ses onglets et l’exporter en XLSX."
+        },
+        "slides": {
+          "allRow": "Toutes les présentations",
+          "empty": "Aucune présentation pour l’instant",
+          "archivedEmpty": "Aucune présentation archivée",
+          "start": "Commencer une nouvelle présentation",
+          "cardBlurb": "Présentation. Ouvrez-la dans Présentations pour l’afficher et l’exporter en PPTX."
+        }
+      },
+      "noun": "{noun, select, document {document} workbook {classeur} other {présentation}}",
+      "read": {
+        "target": "{noun, select, document {ce document} workbook {ce classeur} other {cette présentation}}"
+      },
+      "statusBar": {
+        "refresh": "{noun, select, document {Actualiser le document depuis l’espace de travail (⌘R)} workbook {Actualiser le classeur depuis l’espace de travail (⌘R)} other {Actualiser la présentation depuis l’espace de travail (⌘R)}}"
+      },
+      "preview": {
+        "loadFailed": "{noun, select, document {Le document n’a pas pu être chargé ({status}).} workbook {Le classeur n’a pas pu être chargé ({status}).} other {La présentation n’a pas pu être chargée ({status}).}}",
+        "empty": "{noun, select, document {Le document est vide.} workbook {Le classeur est vide.} other {La présentation est vide.}}",
+        "loading": "Chargement de l’aperçu…",
+        "nothing": "Rien à prévisualiser pour l’instant.",
+        "templateDescription": "{noun, select, document {Un modèle de document} workbook {Un modèle de classeur} other {Un modèle de présentation}}",
+        "itemDescription": "{noun, select, document {Aperçu du document} workbook {Aperçu du classeur} other {Aperçu de la présentation}}",
+        "parts": "{count, plural, one {# partie} other {# parties}}",
+        "template": "Modèle",
+        "useTemplate": "Utiliser ce modèle",
+        "openEditor": "Ouvrir dans l’éditeur",
+        "templateMissing": "Ce modèle n’est pas disponible.",
+        "partTitle": "{title}, {index}"
+      },
+      "create": {
+        "creating": "Création de l’espace de travail…",
+        "opening": "{kind, select, document {Ouverture du document…} other {Ouverture de la présentation…}}",
+        "failed": "{kind, select, document {Le document n’a pas pu être créé.} other {La présentation n’a pas pu être créée.}}"
+      },
+      "assetReadFailed": "La ressource n’a pas pu être lue",
+      "menu": {
+        "restore": "Restaurer",
+        "archive": "Archiver",
+        "file": "Fichier",
+        "edit": "Édition",
+        "view": "Affichage",
+        "insert": "Insertion",
+        "undo": "Annuler",
+        "redo": "Rétablir",
+        "manualEdit": "Modification manuelle",
+        "save": "Enregistrer",
+        "saveToMyFiles": "Enregistrer dans Mes fichiers",
+        "printPdf": "Imprimer / Enregistrer en PDF",
+        "exportHtml": "Exporter en HTML",
+        "preview": "Aperçu",
+        "code": "Code"
+      },
+      "gallery": {
+        "newDialogDescription": "Partez d’une page vierge ou d’un modèle."
+      },
+      "templates": {
+        "blank": "Vierge",
+        "partLabel": "{eyebrow} : {title}",
+        "embeddedAsset": "{name} (intégré)",
+        "asset": "ressource",
+        "embeddedUnnamed": "ressource (intégrée)"
+      },
+      "database": {
+        "properties": {
+          "title": "Titre",
+          "template": "Modèle",
+          "status": "Statut",
+          "updated": "Modifié"
+        },
+        "status": {
+          "active": "Actif",
+          "archived": "Archivé"
+        },
+        "views": {
+          "gallery": "Galerie",
+          "table": "Tableau",
+          "list": "Liste",
+          "archived": "Archivés"
+        },
+        "templatesTab": "Modèles",
+        "templateCount": "{count, plural, one {# modèle} other {# modèles}}",
+        "itemCount": "{noun, select, document {{count, plural, one {# document} other {# documents}}} workbook {{count, plural, one {# classeur} other {# classeurs}}} other {{count, plural, one {# présentation} other {# présentations}}}}",
+        "noMatch": "{noun, select, document {Aucun document ne correspond à cette vue. Modifiez la recherche ou les filtres.} workbook {Aucun classeur ne correspond à cette vue. Modifiez la recherche ou les filtres.} other {Aucune présentation ne correspond à cette vue. Modifiez la recherche ou les filtres.}}"
+      },
+      "export": {
+        "notReady": "L’aperçu n’est pas prêt pour l’export {format}.",
+        "timedOut": "L’export {format} a expiré",
+        "failed": "L’export {format} a échoué",
+        "failedWithDetail": "L’export {format} a échoué : {detail}"
+      },
+      "page": {
+        "reconnecting": "Reconnexion à l’environnement d’exécution existant…",
+        "branchRaced": "{noun, select, document {Conflit de synchronisation de la branche du document ; rouvrez-le ou enregistrez à nouveau. Abi peut toujours le modifier via Forgejo.} workbook {Conflit de synchronisation de la branche du classeur ; rouvrez-le ou enregistrez à nouveau. Abi peut toujours le modifier via Forgejo.} other {Conflit de synchronisation de la branche de la présentation ; rouvrez-la ou enregistrez à nouveau. Abi peut toujours la modifier via Forgejo.}}",
+        "ensureFailed": "Le démarrage de l’environnement d’exécution a échoué ({status})",
+        "ensureUnavailable": "Démarrage de l’environnement d’exécution indisponible",
+        "runtimePhase": "Environnement d’exécution : {phase}",
+        "sidecarNotReady": "Environnement d’exécution démarré mais sidecar pas prêt ; Abi passe par Forgejo",
+        "coderFallback": "Environnement Coder indisponible ; Abi peut toujours modifier via Forgejo",
+        "loadFailed": "{noun, select, document {Le document n’a pas pu être chargé} workbook {Le classeur n’a pas pu être chargé} other {La présentation n’a pas pu être chargée}}",
+        "refreshed": "{noun, select, workbook {{source, select, workspace {Classeur actualisé (espace de travail)} forgejo {Classeur actualisé (instantané Forgejo)} other {Classeur actualisé}}} other {{source, select, workspace {Aperçu actualisé (espace de travail)} forgejo {Aperçu actualisé (instantané Forgejo)} other {Aperçu actualisé}}}}",
+        "syncRaced": "{noun, select, document {Conflit de synchronisation du document sur Forgejo ; actualisez pour réessayer.} workbook {Conflit de synchronisation du classeur sur Forgejo ; actualisez pour réessayer.} other {Conflit de synchronisation de la présentation sur Forgejo ; actualisez pour réessayer.}}",
+        "discardTitle": "Abandonner vos modifications non enregistrées ?",
+        "discardDescription": "Actualiser charge l’espace de travail en direct (Coder s’il est prêt, sinon l’instantané Forgejo) à la place de vos modifications locales non enregistrées.",
+        "updatedOnServer": "{noun, select, document {Document mis à jour sur le serveur (modifications locales non enregistrées conservées ; utilisez Affichage → Actualiser)} workbook {Classeur mis à jour sur le serveur (modifications locales non enregistrées conservées ; utilisez Affichage → Actualiser)} other {Présentation mise à jour sur le serveur (modifications locales non enregistrées conservées ; utilisez Affichage → Actualiser)}}",
+        "saveFailed": "L’enregistrement a échoué ({status})",
+        "saved": "{sha, select, none {Enregistré} other {Enregistré {sha}}}{newer, select, yes { ; les modifications plus récentes ne sont pas encore enregistrées} other {}}",
+        "copiedToMyFiles": "Copié dans Mes fichiers : {path}",
+        "startedFromLive": "{format} lancé depuis le HTML en direct (rendu au plus proche ; polices et retours à la ligne différeront de l’aperçu)",
+        "emptyExport": "{noun, select, document {Le document est vide ; rien à exporter.} workbook {Le classeur est vide ; rien à exporter.} other {La présentation est vide ; rien à exporter.}}",
+        "downloadedHtml": "HTML autonome téléchargé",
+        "replaceCodeTitle": "Remplacer vos modifications de code non enregistrées ?",
+        "replaceCodeDescription": "{noun, select, document {Les modifications de code non enregistrées seront remplacées par ce changement de page.} other {Les modifications de code non enregistrées seront remplacées par ce changement de diapositive.}}",
+        "unsaved": "Non enregistré",
+        "coderUnavailable": "Environnement Coder indisponible : {detail}",
+        "coderUnavailableDefault": "Abi modifiera via Forgejo jusqu’au retour de Coder.",
+        "degraded": "{noun, select, document {Environnement de Documents dégradé : {detail}} other {Environnement de Feuilles de calcul dégradé : {detail}}}",
+        "sidecarNotReadyDefault": "Sidecar pas prêt ; Abi passe par Forgejo.",
+        "changeFailed": "La modification n’a pas pu être appliquée ({status})"
+      },
+      "myFiles": {
+        "unavailable": "Mes fichiers est indisponible.",
+        "tooLarge": "{noun, select, document {Le document est trop volumineux pour Mes fichiers.} workbook {Le classeur est trop volumineux pour Mes fichiers.} other {La présentation est trop volumineuse pour Mes fichiers.}}",
+        "copyFailed": "La copie dans Mes fichiers a échoué."
+      }
+    },
+    "templates": {
+      "untitledSection": "Section sans titre"
+    },
+    "menu": {
+      "menus": "Menus de Documents",
+      "newDocument": "Nouveau document",
+      "duplicatePage": "Dupliquer la page",
+      "deletePage": "Supprimer la page",
+      "pageBreak": "Saut de page",
+      "heading": "Titre",
+      "paragraph": "Paragraphe",
+      "paragraphStyle": "Style de paragraphe"
+    },
+    "paragraphStyles": {
+      "normal": "Texte normal",
+      "title": "Titre",
+      "subtitle": "Sous-titre",
+      "heading1": "Titre 1",
+      "heading2": "Titre 2",
+      "heading3": "Titre 3"
+    },
+    "layouts": {
+      "page-break": "Saut de page",
+      "content": "Contenu",
+      "cover": "Couverture",
+      "section-divider": "Section"
+    },
+    "outline": {
+      "label": "Plan du document",
+      "untitledHeading": "Titre {number}"
+    },
+    "preview": {
+      "title": "Aperçu du document",
+      "loading": "Chargement du document…"
+    },
+    "page": {
+      "mutation": "{action, select, moved {Page déplacée} style {Style de paragraphe appliqué} pageBreak {Saut de page inséré} heading {Titre inséré} paragraph {Paragraphe inséré} duplicated {Page dupliquée} other {Page supprimée}} ({index}/{count})",
+      "newHeading": "Titre",
+      "deleteConfirm": "Supprimer la page sélectionnée ?",
+      "newDocument": "Nouveau document",
+      "pageSize": "A4 · 210 × 297 mm",
+      "agentWriting": "Abi met à jour le document…"
+    },
+    "index": {
+      "badge": "{count, plural, one {# document} other {# documents}}{archived, plural, =0 {} one { · # archivé} other { · # archivés}}",
+      "description": "Les documents de cet espace de travail",
+      "new": "Nouveau document",
+      "loading": "Chargement des documents…"
+    }
+  },
+  "sheets": {
+    "templates": {
+      "untitledTab": "Onglet sans titre"
+    },
+    "menu": {
+      "menus": "Menus de Feuilles de calcul",
+      "newWorkbook": "Nouveau classeur",
+      "exportXlsx": "Exporter vers Excel (XLSX)",
+      "spreadsheet": "Feuille de calcul",
+      "duplicateTab": "Dupliquer l’onglet",
+      "deleteTab": "Supprimer l’onglet",
+      "newTab": "Nouvel onglet"
+    },
+    "tabStrip": {
+      "label": "Onglets",
+      "untitledSheet": "Feuille {number}",
+      "tabLabel": "{label}, onglet {number} sur {total}",
+      "tab": "Onglet {number}"
+    },
+    "preview": {
+      "title": "Aperçu du classeur",
+      "loading": "Chargement des feuilles…"
+    },
+    "grid": {
+      "nameInvalid": "Utilisez de 1 à 31 caractères, sans : \\ / ? * [ ] ni apostrophe au début ou à la fin.",
+      "nameTaken": "Une feuille porte déjà ce nom.",
+      "formulaErrors": "{count, plural, one {# erreur de formule. Sélectionnez une formule pour l’examiner.} other {# erreurs de formule. Sélectionnez une formule pour l’examiner.}}",
+      "calculationUnavailable": "Calcul indisponible ; les formules sont conservées.",
+      "invalid": "Ce classeur ne contient pas de données de feuille de calcul valides. Ouvrez Code pour l’examiner ou demandez à SheetsAgent de le réparer.",
+      "resizeColumn": "Redimensionner la colonne {column}",
+      "resizeRow": "Redimensionner la ligne {row}",
+      "deleteConfirm": "Supprimer la feuille « {name} » ?",
+      "tools": "Outils de la feuille de calcul",
+      "undo": "Annuler",
+      "undoHint": "Annuler (Ctrl/⌘ Z)",
+      "redo": "Rétablir",
+      "redoHint": "Rétablir (Ctrl/⌘ Maj Z)",
+      "sheetName": "Nom de la feuille",
+      "renameSheet": "Renommer la feuille",
+      "duplicateSheet": "Dupliquer la feuille",
+      "deleteSheet": "Supprimer la feuille",
+      "showFormulas": "Afficher les formules",
+      "goToCell": "Aller à la cellule",
+      "badAddress": "Saisissez une adresse de cellule, comme A1 ou AA25.",
+      "cellValue": "Valeur ou formule de la cellule",
+      "cellPlaceholder": "Saisissez une valeur ou une formule, par ex. =SUM(A1:A10)",
+      "pasteLimit": "Collez au plus {count, number} cellules à la fois.",
+      "editCell": "Modifier {cell}",
+      "addSheet": "Ajouter une feuille",
+      "sheets": "Feuilles du classeur",
+      "summary": "Somme : {sum} · Nombre : {count}"
+    },
+    "page": {
+      "mutation": "{action, select, moved {Onglet déplacé} inserted {Onglet inséré} duplicated {Onglet dupliqué} other {Onglet supprimé}} ({index}/{count})",
+      "deleteConfirm": "Supprimer l’onglet sélectionné ?",
+      "saveBeforeExport": "Enregistrez vos modifications avant d’exporter.",
+      "downloadedXlsx": "Classeur Excel téléchargé, formules conservées",
+      "saveBeforeChange": "Enregistrez vos modifications avant de changer de feuille.",
+      "createFailed": "Le classeur n’a pas pu être créé.",
+      "loading": "Chargement du classeur…",
+      "subtitle": "{count, plural, one {# feuille} other {# feuilles}} · Les modifications sont enregistrées automatiquement",
+      "agentWriting": "SheetsAgent met à jour le classeur…"
+    },
+    "index": {
+      "badge": "{count, plural, one {# classeur} other {# classeurs}}{archived, plural, =0 {} one { · # archivé} other { · # archivés}}",
+      "description": "Les classeurs de cet espace de travail",
+      "new": "Nouveau classeur",
+      "loading": "Chargement des feuilles de calcul…",
+      "createFailed": "Le classeur n’a pas pu être créé.",
+      "opening": "Ouverture de Minimal Light…"
+    }
+  },
+  "slides": {
+    "templates": {
+      "untitledSlide": "Diapositive sans titre"
+    },
+    "menu": {
+      "menus": "Menus de Présentations",
+      "newPresentation": "Nouvelle présentation",
+      "exportPptx": "Exporter en PPTX",
+      "duplicateSlide": "Dupliquer la diapositive",
+      "deleteSlide": "Supprimer la diapositive",
+      "newSlide": "Nouvelle diapositive",
+      "layouts": {
+        "content": "Contenu",
+        "cover": "Couverture",
+        "section-divider": "Section"
+      }
+    },
+    "filmstrip": {
+      "label": "Pellicule des diapositives",
+      "untitledSlide": "Diapositive {number}"
+    },
+    "preview": {
+      "title": "Aperçu de la présentation",
+      "loading": "Chargement des diapositives…"
+    },
+    "page": {
+      "mutation": "{action, select, moved {Diapositive déplacée} inserted {Diapositive insérée} duplicated {Diapositive dupliquée} other {Diapositive supprimée}} ({index}/{count})",
+      "deleteConfirm": "Supprimer la diapositive sélectionnée ?",
+      "newPresentation": "Nouvelle présentation",
+      "subtitle": "Source HTML · le PPTX est une reconstruction en 1280x720 (rendu au plus proche)",
+      "agentWriting": "Abi met à jour la présentation…",
+      "sidecarWarming": "Le sidecar de modification en direct démarre ; l’aperçu utilise le HTML enregistré.",
+      "liveEditUnavailable": "Modification en direct des présentations indisponible : {detail}",
+      "liveEditUnavailableDefault": "L’aperçu utilise toujours le HTML enregistré.",
+      "liveEditDegraded": "Modification en direct des présentations dégradée : {detail}",
+      "liveEditDegradedDefault": "Sidecar pas prêt ; l’aperçu utilise le HTML enregistré."
+    },
+    "index": {
+      "badge": "{count, plural, one {# présentation} other {# présentations}}{archived, plural, =0 {} one { · # archivée} other { · # archivées}}",
+      "description": "Les présentations de cet espace de travail",
+      "new": "Nouvelle présentation",
+      "loading": "Chargement des présentations…"
+    }
+  },
+  "tasks": {
+    "scopes": {
+      "current": "Itération en cours",
+      "last": "Itération précédente",
+      "next": "Itération suivante",
+      "inbox": "Boîte de réception",
+      "backlog": "Backlog"
+    },
+    "errors": {
+      "requestFailed": "La requête a échoué ({status})",
+      "generic": "Un problème est survenu dans Tâches. Réessayez.",
+      "noWorkspace": "Aucun espace de travail sélectionné"
+    },
+    "viewTypes": {
+      "board": "Tableau",
+      "table": "Table",
+      "gallery": "Galerie",
+      "calendar": "Calendrier"
+    },
+    "properties": {
+      "title": "Titre",
+      "stage": "Étape",
+      "assignees": "Assignés",
+      "priority": "Priorité",
+      "workspace": "Espace de travail",
+      "labels": "Étiquettes",
+      "github_issue": "Ticket GitHub",
+      "due_date": "Échéance",
+      "iteration": "Itération",
+      "content": "Contenu",
+      "created_by": "Créée par",
+      "created_at": "Créée le",
+      "updated_by": "Dernière modification par",
+      "updated_at": "Dernière modification"
+    },
+    "page": {
+      "iterationWithScope": "{range} ({scope, select, last {précédente} next {suivante} other {en cours}})",
+      "movedToScope": "« {title} » déplacée vers {scope, select, current {Itération en cours} last {Itération précédente} next {Itération suivante} inbox {Boîte de réception} other {Backlog}}.",
+      "nothingToCarryOver": "Toutes les tâches sont terminées : rien à déplacer.",
+      "carriedOver": "{count, plural, one {# tâche non terminée déplacée} other {# tâches non terminées déplacées}} vers {scope, select, current {l’itération en cours} other {l’itération suivante}}.",
+      "openScope": "Ouvrir {scope, select, current {l’itération en cours} last {l’itération précédente} next {l’itération suivante} inbox {la boîte de réception} other {le backlog}}",
+      "deleteTitle": "Supprimer la tâche ?",
+      "deleteDescription": "« {title} », ses commentaires et son historique sont supprimés pour tout le monde. Archivez-la plutôt pour pouvoir la récupérer.",
+      "removeCommentTitle": "Supprimer le commentaire ?",
+      "removeCommentDescription": "« {comment} » et ses réponses sont supprimés pour tout le monde.",
+      "filterChip": {
+        "title": "Défini depuis le tableau de bord de la barre latérale : {names}",
+        "clear": {
+          "assignees": "Afficher tous les assignés",
+          "priorities": "Afficher toutes les priorités",
+          "labels": "Afficher toutes les étiquettes"
+        }
+      },
+      "empty": {
+        "noMatchTitle": "Aucune tâche ne correspond",
+        "noTasksTitle": "Aucune tâche pour l’instant",
+        "noMatch": "Modifiez la recherche ou les filtres pour voir plus de tâches.",
+        "noTasks": "{scope, select, inbox {Les nouvelles demandes arrivent ici jusqu’à ce que quelqu’un les trie.} backlog {Faites glisser une tâche sur l’onglet Backlog pour la garder pour plus tard.} other {Créez une tâche ou faites-en glisser une sur cet onglet.}}"
+      },
+      "calendar": {
+        "createdDate": "Date de création",
+        "dueDate": "Échéance"
+      }
+    },
+    "drawer": {
+      "ariaLabel": "Tâche {title}",
+      "removeChip": "Retirer {value}",
+      "reply": "Répondre",
+      "restore": "Restaurer",
+      "archive": "Archiver",
+      "unassign": "Retirer {name}",
+      "assign": "Assigner",
+      "noMembers": "Aucun membre trouvé dans l’espace de travail.",
+      "addLabel": "Ajouter une étiquette",
+      "contentPlaceholder": "Contexte, critères d’acceptation, liens… Markdown pris en charge.",
+      "createdBy": "Créée par {name}",
+      "updatedBy": "Dernière modification par {name}",
+      "archivedOn": "Archivée le {date}",
+      "commentsTab": "Commentaires ({count})",
+      "activityTab": "Activité",
+      "noComments": "Aucun commentaire pour l’instant.",
+      "replyPlaceholder": "Écrire une réponse…",
+      "commentPlaceholder": "Écrire un commentaire…",
+      "comment": "Commenter"
+    },
+    "create": {
+      "titlePlaceholder": "Titre de la tâche",
+      "submit": "Créer la tâche"
+    },
+    "iterationBar": {
+      "range": "{range} · {week}",
+      "notPlanned": "Pas encore planifiée : {when, select, ended {terminée} other {commence}} vers le {day}",
+      "descriptions": {
+        "inbox": "Nouvelles demandes en attente de tri. Faites-en glisser une sur une itération ou sur le backlog.",
+        "backlog": "Tâches triées, pas encore planifiées dans une itération."
+      },
+      "carryOverTitle": "Déplacer chaque tâche non terminée vers l’itération suivante",
+      "carryOver": "Reporter les tâches non terminées",
+      "hideArchived": "Masquer les archivées",
+      "showArchived": "Afficher les archivées"
+    },
+    "menu": {
+      "label": "Menus de Tâches",
+      "file": "Fichier",
+      "settings": "Paramètres…"
+    },
+    "tabs": {
+      "dragToReorder": "Faites glisser pour réorganiser les onglets",
+      "layout": "Disposition",
+      "changeLayout": "Changer de disposition"
+    },
+    "githubIssue": {
+      "open": "Ouvrir {ref} sur GitHub",
+      "invalid": "Collez le lien d’un ticket : {example}"
+    },
+    "markdown": {
+      "placeholder": "Écrivez quelque chose, ou utilisez Markdown…",
+      "syntaxHint": "Markdown : # Titre · **gras** · *italique* · - liste · - [ ] à faire · `code` · [lien](url)"
+    },
+    "settings": {
+      "title": "Paramètres des tâches",
+      "subtitle": "Itérations, étapes, priorités, étiquettes et fil d’activité des tâches de cet espace de travail",
+      "readOnly": "Seuls les propriétaires et les administrateurs de l’espace de travail peuvent modifier ces paramètres.",
+      "back": "Retour aux tâches",
+      "system": "Système",
+      "moveUp": "Monter",
+      "moveDown": "Descendre",
+      "required": "{name} est obligatoire",
+      "colors": {
+        "label": "Couleur",
+        "current": "Couleur : {color}",
+        "names": {
+          "slate": "ardoise",
+          "blue": "bleu",
+          "amber": "ambre",
+          "purple": "violet",
+          "cyan": "cyan",
+          "green": "vert",
+          "red": "rouge",
+          "orange": "orange",
+          "yellow": "jaune",
+          "pink": "rose"
+        }
+      },
+      "iterations": {
+        "title": "Itérations",
+        "description": "Une modification s’applique à partir de la fin de l’itération en cours ; les itérations existantes gardent leurs dates.",
+        "length": "Durée",
+        "weeks": "{count, plural, one {# semaine} other {# semaines}}",
+        "startsOn": "Commence le"
+      },
+      "stages": {
+        "title": "Étapes",
+        "description": "Les étapes dans l’ordre, affichées en colonnes dans la disposition Tableau. Boîte de réception (tri) et Terminé sont obligatoires ; ajoutez vos propres étapes entre les deux. Une étape encore utilisée par des tâches ne peut pas être supprimée.",
+        "newName": "Nouvelle étape",
+        "nameLabel": "nom de l’étape",
+        "remove": "Supprimer l’étape",
+        "add": "Ajouter une étape"
+      },
+      "newTasks": {
+        "title": "Nouvelles tâches",
+        "description": "Étape d’une tâche créée dans une itération, ou sortie de la boîte de réception. Enregistrez les nouvelles étapes avant de les choisir.",
+        "startsIn": "Commence dans"
+      },
+      "priorities": {
+        "title": "Priorités",
+        "description": "La plus urgente d’abord : le tri et le regroupement par priorité suivent cet ordre. Une priorité encore utilisée par des tâches ne peut pas être supprimée.",
+        "newName": "Nouvelle priorité",
+        "nameLabel": "nom de la priorité",
+        "remove": "Supprimer la priorité",
+        "add": "Ajouter une priorité"
+      },
+      "labels": {
+        "title": "Étiquettes suggérées",
+        "description": "Proposées lors de l’étiquetage d’une tâche ; toute autre étiquette peut quand même être saisie.",
+        "remove": "Retirer {label}",
+        "placeholder": "Ajoutez une étiquette, puis Entrée"
+      },
+      "feed": {
+        "title": "Fil d’activité",
+        "description": "Les derniers événements des tâches de l’espace de travail, du plus récent au plus ancien, dans la barre latérale Tâches. Désactivé, la barre latérale liste les tâches à la place.",
+        "show": "Afficher dans la barre latérale",
+        "on": "Activé",
+        "off": "Désactivé",
+        "limit": "Événements affichés",
+        "groups": {
+          "tasks": "Tâches",
+          "changes": "Modifications",
+          "comments": "Commentaires"
+        },
+        "kinds": {
+          "created": "Tâche créée",
+          "title": "Renommée",
+          "content": "Description modifiée",
+          "stage": "Étape modifiée",
+          "assignees": "Assignés modifiés",
+          "priority": "Priorité modifiée",
+          "due_date": "Échéance modifiée",
+          "labels": "Étiquettes modifiées",
+          "github_issue": "Ticket GitHub lié ou délié",
+          "iteration": "Déplacée vers une autre itération",
+          "archived": "Archivée ou restaurée",
+          "deleted": "Tâche supprimée",
+          "comment_added": "Commentaire ajouté",
+          "comment_replied": "Réponse à un commentaire",
+          "comment_removed": "Commentaire supprimé"
+        }
+      },
+      "saved": "Enregistré.",
+      "discard": "Annuler les modifications",
+      "save": "Enregistrer les paramètres"
+    },
+    "events": {
+      "summary": {
+        "created": "{mode, select, feed {a créé {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {a créé la tâche}}",
+        "renamed": "a renommé « {from} » en « {to} »",
+        "content": "{mode, select, feed {a modifié la description de {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {a modifié la description}}",
+        "stage": "{mode, select, feed {a déplacé {titled, select, no {« Tâche sans titre »} other {« {task} »}} de {from} à {to}} other {a déplacé la tâche de {from} à {to}}}",
+        "assigned": "{mode, select, feed {a assigné {added} à {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {a assigné {added} à la tâche}}",
+        "unassigned": "{mode, select, feed {a retiré {removed} de {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {a retiré {removed} de la tâche}}",
+        "reassigned": "{mode, select, feed {a assigné {added} à {titled, select, no {« Tâche sans titre »} other {« {task} »}} et retiré {removed} de {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {a assigné {added} à la tâche et retiré {removed} de la tâche}}",
+        "assigneesChanged": "a modifié les assignés{mode, select, feed { de {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {}}",
+        "prioritySet": "{mode, select, feed {a défini la priorité de {titled, select, no {« Tâche sans titre »} other {« {task} »}} sur {priority}} other {a défini la priorité sur {priority}}}",
+        "priorityRemoved": "a retiré la priorité{mode, select, feed { de {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {}}",
+        "dueDateSet": "{mode, select, feed {a fixé l’échéance de {titled, select, no {« Tâche sans titre »} other {« {task} »}} au {date}} other {a fixé l’échéance au {date}}}",
+        "dueDateCleared": "a supprimé l’échéance{mode, select, feed { de {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {}}",
+        "labelsAdded": "a ajouté {count, plural, one {l’étiquette} other {les étiquettes}} {added}{mode, select, feed { à {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {}}",
+        "labelsRemoved": "a retiré {count, plural, one {l’étiquette} other {les étiquettes}} {removed}{mode, select, feed { de {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {}}",
+        "labelsAddedRemoved": "a ajouté {addedCount, plural, one {l’étiquette} other {les étiquettes}} {added} et retiré {removedCount, plural, one {l’étiquette} other {les étiquettes}} {removed}{mode, select, feed { sur {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {}}",
+        "labelsChanged": "a modifié les étiquettes{mode, select, feed { de {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {}}",
+        "githubLinked": "{mode, select, feed {a lié {titled, select, no {« Tâche sans titre »} other {« {task} »}} au ticket GitHub {issue}} other {a lié la tâche au ticket GitHub {issue}}}",
+        "githubUnlinked": "{mode, select, feed {a délié le ticket GitHub {issue} de {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {a délié le ticket GitHub {issue}}}",
+        "iteration": "{mode, select, feed {a déplacé {titled, select, no {« Tâche sans titre »} other {« {task} »}} vers {iteration}} other {a déplacé la tâche vers {iteration}}}",
+        "backlog": "{mode, select, feed {a déplacé {titled, select, no {« Tâche sans titre »} other {« {task} »}} dans le backlog} other {a déplacé la tâche dans le backlog}}",
+        "archived": "{mode, select, feed {a archivé {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {a archivé la tâche}}",
+        "restored": "{mode, select, feed {a restauré {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {a restauré la tâche}}",
+        "deleted": "{mode, select, feed {a supprimé {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {a supprimé la tâche}}",
+        "commented": "a commenté{mode, select, feed { sur {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {}}{quoted, select, yes { : « {comment} »} other {}}",
+        "replied": "a répondu{replyTo, select, yes { à {member}} other {}}{mode, select, feed { sur {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {}}{quoted, select, yes { : « {comment} »} other {}}",
+        "commentRemoved": "a supprimé {whose, select, own {son commentaire} member {le commentaire de {member}} other {un commentaire}}{mode, select, feed { sur {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {}}",
+        "changed": "a modifié {field}{mode, select, feed { sur {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {}}"
+      }
+    }
+  },
+  "apps": {
+    "count": "{count, plural, one {# application} other {# applications}}",
+    "properties": {
+      "name": "Nom",
+      "description": "Description",
+      "category": "Catégorie",
+      "module": "Module",
+      "source": "Source",
+      "tier": "Niveau",
+      "maintainer": "Mainteneur",
+      "author": "Auteur",
+      "version": "Version",
+      "license": "Licence",
+      "keywords": "Mots-clés",
+      "url": "URL"
+    },
+    "sources": {
+      "module": "Application de module",
+      "external": "Externe"
+    },
+    "viewTypes": {
+      "gallery": "Galerie",
+      "table": "Table",
+      "list": "Liste",
+      "board": "Tableau"
+    },
+    "facets": {
+      "appCount": "{count, plural, one {# application} other {# applications}}",
+      "external": "Externes"
+    },
+    "errors": {
+      "requestFailed": "La requête a échoué ({status})",
+      "generic": "Un problème est survenu dans Applications. Réessayez."
+    },
+    "page": {
+      "subtitle": "Vos applications installées et configurées",
+      "loading": "Chargement des applications...",
+      "loadFailed": "Échec du chargement : {error}"
+    },
+    "menu": {
+      "label": "Menus d’Applications",
+      "newApp": "Nouvelle application",
+      "file": "Fichier",
+      "edit": "Édition"
+    },
+    "newApp": {
+      "title": "Nouvelle application",
+      "description": "Une application statique (HTML, CSS, JavaScript) que vous construisez avec l’agent Applications.",
+      "placeholder": "Nom de votre application"
+    },
+    "embed": {
+      "remoteGrantHttp": "remote-grant HTTP {status}",
+      "accessTokenHttp": "access-token HTTP {status}",
+      "openFailed": "Impossible d’ouvrir l’application",
+      "tokenFailed": "Impossible d’obtenir le jeton de l’application",
+      "editMenu": {
+        "apps": "Applications",
+        "editCopy": "Modifier une copie de {name} dans l’éditeur d’applications",
+        "external": "{name} est une application externe : il n’y a pas de source à modifier",
+        "projects": "Projets d’application",
+        "openProject": "Ouvrir {name} dans l’éditeur d’applications"
+      },
+      "editUnavailable": "La modification d’une application est momentanément indisponible",
+      "hideDetails": "Masquer les détails",
+      "showDetails": "Afficher les détails",
+      "errorTitle": "Impossible d’ouvrir l’application",
+      "blockedTitle": "Intégration bloquée",
+      "blocked": "Ce site a désactivé l’intégration via <code>{header}</code>. Ouvrez-le plutôt dans un nouvel onglet.",
+      "open": "Ouvrir {name}",
+      "preparing": "Préparation d’une session sécurisée…"
+    },
+    "empty": {
+      "noMatch": "Aucune application ne correspond à cette vue. Modifiez la recherche ou les filtres.",
+      "noAppsTitle": "Aucune application installée pour l’instant",
+      "noApps": "Installez des modules depuis la Marketplace pour voir leurs applications ici."
+    },
+    "projects": {
+      "title": "Projets d’application",
+      "submitted": "Soumis · {branch}",
+      "copyOf": "Copie de {app}",
+      "builtInNexus": "Créée dans Nexus",
+      "unsaved": "Modifications non enregistrées"
+    },
+    "editor": {
+      "app": "Application",
+      "appProject": "Projet d’application",
+      "backToApps": "Retour aux applications",
+      "loading": "Chargement de l’application…",
+      "unsaved": "Non enregistré",
+      "agentWriting": "L’agent Applications modifie cette application…",
+      "externalSite": "Cette application est publiée comme un site à part entière. L’aperçu montre ses fichiers statiques ; les fonctions serveur et la connexion ne s’exécutent pas ici.",
+      "externalSiteAt": "Cette application est publiée comme un site à part entière ({url}). L’aperçu montre ses fichiers statiques ; les fonctions serveur et la connexion ne s’exécutent pas ici.",
+      "submitted": "Soumise pour relecture sous <link>{branch}</link>.",
+      "submittedTo": "Soumise pour relecture sous <link>{branch}</link> → {target}.",
+      "noFileOpen": "Aucun fichier ouvert",
+      "noProblems": "Aucun problème trouvé.",
+      "pickFile": "Choisissez un fichier à gauche.",
+      "opening": "Ouverture de {path}…",
+      "binary": "Fichier binaire ({size}) : non modifiable ici.",
+      "previewErrorsHint": "L’agent Applications voit ces erreurs : demandez-lui de les corriger.",
+      "previewUnavailable": "Aperçu indisponible : {reason}",
+      "deleteFile": "Supprimer {path} ?",
+      "actions": {
+        "saveTitle": "Enregistrer (⌘S) : un seul commit avec toutes les modifications",
+        "check": "Vérifier",
+        "history": "Historique"
+      },
+      "status": {
+        "agentUpdated": "Mise à jour par l’agent Applications",
+        "saved": "{sha} enregistré",
+        "nothingToSave": "Rien à enregistrer",
+        "discarded": "Modifications abandonnées",
+        "submitted": "Soumise sous {branch}"
+      },
+      "newFile": {
+        "title": "Nouveau fichier",
+        "description": "Chemin dans l’application, par exemple js/chart.js ou pages/about.html"
+      },
+      "discard": {
+        "title": "Abandonner les modifications non enregistrées ?",
+        "description": "L’application revient à sa dernière version enregistrée, pour tous les membres de l’espace de travail.",
+        "confirm": "Abandonner"
+      },
+      "submit": {
+        "newTitle": "Soumettre au dépôt source",
+        "newDescription": "Module qui contiendra cette nouvelle application ({modules}).",
+        "title": "Soumettre {title} pour relecture ?",
+        "description": "Enregistre, puis crée une branche dans {repo} avec les modifications de {path}. Rien n’est mis en ligne tant que l’équipe technique ne l’a pas fusionnée.",
+        "notConfigured": "La soumission au dépôt source n’est pas configurée sur cette plateforme",
+        "branchFor": "Ouvrir une branche de relecture dans {repo} pour {path}",
+        "branch": "Ouvrir une branche de relecture dans {repo}"
+      },
+      "files": {
+        "title": "Fichiers",
+        "newFile": "Nouveau fichier",
+        "delete": "Supprimer {path}",
+        "unsaved": "non enregistré"
+      },
+      "preview": {
+        "title": "Aperçu",
+        "devices": {
+          "desktop": "Largeur ordinateur",
+          "tablet": "Largeur tablette",
+          "phone": "Largeur téléphone"
+        },
+        "reload": "Recharger l’aperçu",
+        "openInNewTab": "Ouvrir l’aperçu dans un nouvel onglet",
+        "preparing": "Préparation de l’aperçu…",
+        "frameTitle": "Aperçu de {title}"
+      }
+    }
+  },
+  "marketplace": {
+    "page": {
+      "subtitle": "Agents, applications, outils, ontologies, workflows et pipelines",
+      "searchPlaceholder": "Rechercher dans la marketplace…",
+      "loading": "Chargement de la marketplace…",
+      "loadFailed": "Échec du chargement : {error}",
+      "noMatch": "Rien ne correspond à votre recherche."
+    },
+    "types": {
+      "all": "Tout",
+      "agents": "Agents",
+      "applications": "Applications",
+      "tools": "Outils",
+      "ontologies": "Ontologies",
+      "workflows": "Workflows",
+      "pipelines": "Pipelines"
+    },
+    "status": {
+      "all": "Tous les statuts",
+      "installed": "Installés",
+      "available": "Disponibles",
+      "coming-soon": "Bientôt"
+    },
+    "categories": {
+      "core": "Cœur",
+      "ai": "IA",
+      "application": "Application",
+      "domain": "Domaine"
+    },
+    "pricing": {
+      "perMonth": "{amount}/mois",
+      "aboutPerMonth": "~{amount}/mois",
+      "underPerMonth": "<{amount}/mois",
+      "tags": {
+        "installed": "Installé",
+        "community": "Communauté",
+        "comingSoon": "Bientôt",
+        "free": "Gratuit"
+      },
+      "cta": {
+        "installed": "Installé",
+        "subscribe": "S’abonner",
+        "earlyAccess": "Accès anticipé",
+        "install": "Installer",
+        "open": "Ouvrir",
+        "comingSoon": "Bientôt"
+      }
+    },
+    "tco": {
+      "title": "Détail des coûts",
+      "enterprise": "Entreprise",
+      "maintenance": "Frais de maintenance",
+      "maintenanceHint": "Fixes. Payés à Naas. Couvrent l’entretien de l’agent, quel que soit votre usage.",
+      "llmCost": "Coût des jetons LLM",
+      "variesWithUsage": "varie selon l’usage",
+      "paidToModelProvider": "Payé directement à votre fournisseur {model}. Non compris dans les frais de maintenance.",
+      "paidToProvider": "Payé directement à votre fournisseur de modèle. Non compris dans les frais de maintenance.",
+      "columns": {
+        "tier": "Niveau",
+        "queries": "Requêtes/mois",
+        "llmCost": "Coût LLM",
+        "tco": "CTP"
+      },
+      "notAvailable": "N/D",
+      "formula": "CTP = {maintenance} de maintenance + jetons LLM facturés par votre fournisseur de modèle.",
+      "formulaEarlyAccess": "CTP = {maintenance} de maintenance (tarif d’accès anticipé, le tarif standard est de {standard}) + jetons LLM facturés par votre fournisseur de modèle.",
+      "coversTitle": "Ce que couvre votre forfait d’expertise",
+      "covers": {
+        "engineer": "Un ingénieur IA dédié qui affine en continu les connaissances métier et les prompts système",
+        "migration": "La migration de modèle quand le LLM sous-jacent est retiré, mis à jour ou change de prix",
+        "regulatory": "Une veille réglementaire et normative : les prompts sont mis à jour quand les règles changent",
+        "integrations": "Les intégrations d’outils et d’API corrigées au fil de l’évolution des services tiers",
+        "ontology": "Les connexions à l’ontologie et au graphe de connaissances tenues à jour",
+        "regression": "Des tests de non-régression après chaque changement de modèle ou de plateforme"
+      },
+      "retainerNote": "Pas une licence. Pas un abonnement SaaS. Un forfait pour l’expert qui garde cet agent prêt pour la production. L’agent lui-même est sous licence MIT et vous pouvez le forker.",
+      "communityNote": "Niveau communauté. Sous licence MIT, auto-hébergé, auto-maintenu. Les coûts LLM sont votre seule dépense."
+    },
+    "artifacts": {
+      "docs": {
+        "name": "Docs",
+        "description": "Éditeur de texte enrichi pour la documentation, les notes et les runbooks, avec l’aide d’un agent."
+      },
+      "slides": {
+        "name": "Présentations",
+        "description": "Construisez et commentez des présentations nourries par votre graphe de connaissances."
+      },
+      "sheets": {
+        "name": "Feuilles de calcul",
+        "description": "Classeurs HTML dans git, avec export XLSX en un clic et versionnage au niveau de Présentations."
+      },
+      "board": {
+        "name": "Tableau",
+        "description": "Tableaux Kanban et tableaux blancs pour gérer les tâches et les workflows visuels."
+      },
+      "calendar": {
+        "name": "Calendrier",
+        "description": "Gestion des plannings et des chronologies, synchronisée avec vos agents."
+      },
+      "ontologies-community": {
+        "name": "Ontologies de la communauté",
+        "description": "Parcourez et installez les modules d’ontologie partagés par la communauté ABI."
+      },
+      "workflows-templates": {
+        "name": "Modèles de workflows",
+        "description": "Des workflows d’agents en plusieurs étapes, réutilisables pour les processus métier et data courants."
+      },
+      "pipelines-blueprints": {
+        "name": "Plans de pipelines",
+        "description": "Des pipelines d’ingestion et de transformation de données prêts à configurer."
+      }
+    },
+    "idCard": {
+      "title": "Carte d’identité de l’agent",
+      "installed": "Installé",
+      "notFunctional": "Pas encore fonctionnel",
+      "systemPrompt": "Prompt système",
+      "module": "Module",
+      "openInApps": "Ouvrir dans Applications"
+    }
+  },
+  "orchestrations": {
+    "loading": "Chargement des orchestrations…",
+    "description": "Les jobs et workflows des modules de cet espace de travail : leurs planifications, leurs exécutions et leurs échecs"
+  },
+  "verticals": {
+    "subtitle": "Applications verrouillées composées sur le code, les agents et la revue",
+    "items": {
+      "data-pipeline": {
+        "title": "Création de pipelines de données",
+        "description": "Rédigez et relisez les pipelines de données d’un module sans ouvrir tout l’IDE — un éditeur intégré et restreint, avec un agent qui connaît les pipelines."
+      },
+      "ontology-editor": {
+        "title": "Éditeur d’ontologie",
+        "description": "Modifiez l’ontologie d’un module avec un assistant qui comprend le graphe de connaissances, puis proposez la modification en revue."
+      }
+    },
+    "select": "Choisissez une verticale.",
+    "module": "Module : <code>{module}</code>",
+    "openEditor": "Ouvrir l’éditeur",
+    "review": "Relire les modifications",
+    "about": "Cette vue est volontairement minimale : une verticale compose les mêmes briques que l’IDE complet, limitées à un module, pour qu’un utilisateur non technique ne voie que ce dont il a besoin. Le panneau de l’agent, à droite, parle à l’agent de cette verticale par la passerelle compatible OpenAI.",
+    "agent": {
+      "title": "Agent · {agent}",
+      "empty": "Posez une question à l’agent pour commencer.",
+      "placeholder": "Écrire à l’agent",
+      "send": "Envoyer",
+      "noResponse": "(aucune réponse)",
+      "error": "Erreur : {error}"
+    }
+  },
+  "help": {
+    "subtitle": "Obtenir de l’aide et la documentation",
+    "title": "Besoin d’aide ?",
+    "lead": "Choisissez une option ci-dessous pour obtenir de l’aide",
+    "support": "Contacter le support",
+    "docs": "Lire la documentation",
+    "notAvailable": {
+      "title": "Fonctionnalité indisponible",
+      "reason": "Votre rôle dans l’espace de travail ne donne pas encore accès à {section}.",
+      "reasonUnknown": "Votre rôle dans l’espace de travail ne donne pas encore accès à cette section.",
+      "back": "Aller à une section disponible"
+    }
+  },
   "graph": {
     "explore": {
       "composer": {
@@ -8072,7 +9709,7 @@
           "models": "Les modèles de chat utilisés ici, et celui par défaut",
           "ontologies": "Les ontologies disponibles dans cet espace de travail",
           "search": "Ce que la recherche parcourt : ses sources et ses sujets",
-          "skills": "Des prompts réutilisables, lancés dans le chat avec /<identifiant>",
+          "skills": "Des prompts réutilisables, lancés dans le chat avec /{slug}",
           "vectors": "Les collections de vecteurs que cet espace de travail utilise",
           "workflows": "Les workflows et pipelines de module de cet espace de travail",
           "orchestrations": "Les tâches, workflows et pipelines des modules que cet espace de travail propose"

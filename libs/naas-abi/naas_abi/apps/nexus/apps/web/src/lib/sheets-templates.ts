@@ -1,3 +1,4 @@
+import { msg, type Text } from '@/i18n/message';
 export type SheetsTemplateSlide = {
   index: number;
   id?: string | null;
@@ -79,7 +80,8 @@ export const SHEETS_HOME_BLANK_TEMPLATE_ID = 'abi/grid-light-v1';
 
 export type SheetsHomeTemplateCard = {
   id: string;
-  label: string;
+  /** A template's own name, or Blank's (a message of the catalog). */
+  label: Text;
   blank?: boolean;
 };
 
@@ -97,7 +99,7 @@ export function sheetsHomeTemplateCards(
     templateStem(SHEETS_HOME_BLANK_TEMPLATE_ID),
   ]);
   const cards: SheetsHomeTemplateCard[] = [
-    { id: SHEETS_HOME_BLANK_TEMPLATE_ID, label: 'Blank', blank: true },
+    { id: SHEETS_HOME_BLANK_TEMPLATE_ID, label: msg('documents.office.templates.blank'), blank: true },
   ];
 
   for (const template of templates) {
@@ -161,21 +163,26 @@ export function sheetsTemplateMenuRows(
 }
 
 /** Sidebar line: eyebrow plus tab title from the seed outline. */
-export function templateTabLabel(tab: Pick<SheetsTemplateSlide, 'eyebrow' | 'title'>): string {
+export function templateTabLabel(tab: Pick<SheetsTemplateSlide, 'eyebrow' | 'title'>): Text {
   const eyebrow = (tab.eyebrow || '').trim();
   const title = (tab.title || '').trim();
   if (eyebrow && title && eyebrow.toLowerCase() !== title.toLowerCase()) {
-    return `${eyebrow}: ${title}`;
+    return msg('documents.office.templates.partLabel', { eyebrow, title });
   }
-  return title || eyebrow || 'Untitled sheet tab';
+  return title || eyebrow || msg('sheets.templates.untitledTab');
 }
 
 /** @deprecated Use templateTabLabel */
 export const templateSlideLabel = templateTabLabel;
 
-export function templateAssetLabel(asset: Pick<SheetsTemplateAsset, 'name' | 'kind'>): string {
-  const name = (asset.name || '').trim() || 'asset';
-  return asset.kind === 'embedded' ? `${name} (embedded)` : name;
+export function templateAssetLabel(asset: Pick<SheetsTemplateAsset, 'name' | 'kind'>): Text {
+  const name = (asset.name || '').trim();
+  if (asset.kind === 'embedded') {
+    return name
+      ? msg('documents.office.templates.embeddedAsset', { name })
+      : msg('documents.office.templates.embeddedUnnamed');
+  }
+  return name || msg('documents.office.templates.asset');
 }
 
 export type SheetsTemplatePreview = Pick<

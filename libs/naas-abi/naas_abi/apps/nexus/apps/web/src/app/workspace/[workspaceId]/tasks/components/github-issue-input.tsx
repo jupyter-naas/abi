@@ -1,7 +1,11 @@
 'use client';
 
+import { useTranslations } from 'next-intl';
 import { ExternalLink } from 'lucide-react';
 import { githubIssueRef } from '@/lib/tasks';
+
+/** The shape of a GitHub issue link, shown as the field's example (a URL, the same in every language). */
+const GITHUB_ISSUE_EXAMPLE = 'https://github.com/owner/repo/issues/42';
 
 /** True for an empty value (no issue) or a GitHub issue URL the API accepts. */
 export const isGithubIssueUrl = (value: string | null | undefined) =>
@@ -20,6 +24,7 @@ export function GithubIssueInput({
   /** Leaving the field (or Enter): save there, once the value is valid. */
   onCommit?: () => void;
 }) {
+  const t = useTranslations('tasks.githubIssue');
   const valid = isGithubIssueUrl(value);
   const ref = githubIssueRef(value);
   return (
@@ -32,7 +37,7 @@ export function GithubIssueInput({
           className="tasks-drawer-input"
           value={value}
           maxLength={500}
-          placeholder="https://github.com/owner/repo/issues/42"
+          placeholder={GITHUB_ISSUE_EXAMPLE}
           aria-invalid={!valid}
           aria-describedby={valid ? undefined : `${id}-error`}
           onChange={(e) => onChange(e.target.value)}
@@ -50,8 +55,8 @@ export function GithubIssueInput({
             target="_blank"
             rel="noreferrer"
             className="tasks-icon-button tasks-github-open"
-            title={`Open ${ref} on GitHub`}
-            aria-label={`Open ${ref} on GitHub`}
+            title={t('open', { ref })}
+            aria-label={t('open', { ref })}
           >
             <ExternalLink size={13} />
           </a>
@@ -59,7 +64,7 @@ export function GithubIssueInput({
       </div>
       {!valid && (
         <p id={`${id}-error`} className="tasks-github-error">
-          Paste an issue link: https://github.com/owner/repo/issues/42
+          {t('invalid', { example: GITHUB_ISSUE_EXAMPLE })}
         </p>
       )}
     </div>

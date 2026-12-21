@@ -252,5 +252,235 @@
     "text": "ops@example.com, cto@example.com",
     "file": "src/app/settings/system/data/services/email.tsx",
     "reason": "Sample email addresses shown as the To field's placeholder: the same in every language."
+  },
+  {
+    "text": "N-Triples (.nt)",
+    "file": "src/app/workspace/[workspaceId]/graph/explore/page.tsx",
+    "reason": "The name and extension of an RDF serialization format (export menu), the same in every language."
+  },
+  {
+    "text": "Turtle (.ttl)",
+    "file": "src/app/workspace/[workspaceId]/graph/explore/page.tsx",
+    "reason": "The name and extension of an RDF serialization format (export menu), the same in every language."
+  },
+  {
+    "text": "OWL (.owl)",
+    "file": "src/app/workspace/[workspaceId]/graph/explore/page.tsx",
+    "reason": "The name and extension of an RDF serialization format (export menu), the same in every language."
+  },
+  {
+    "text": "Control",
+    "file": "src/components/graph/explorer/graph-flow-canvas.tsx",
+    "reason": "A keyboard key code (React Flow's zoomActivationKeyCode), not words."
+  },
+  {
+    "text": "RDFS:label",
+    "file": "src/lib/ontology-page.ts",
+    "reason": "The predicate rdfs:label as the metadata coverage card names it, beside SKOS:definition and SKOS:example: an identifier, the same in every language."
+  },
+  {
+    "text": "Auto-created agent for",
+    "file": "src/stores/agents.ts",
+    "reason": "Record data of an agent made by syncAgentsFromProviders, which nothing calls; an agent's description is the person's data (D6)."
+  },
+  {
+    "text": "useWebSocket must be used within WebSocketProvider",
+    "file": "src/contexts/websocket-context.tsx",
+    "reason": "A programming error for developers (a hook used outside its provider), never shown to a person."
+  },
+  {
+    "text": "New topic",
+    "file": "src/lib/search-topics.ts",
+    "reason": "The starting name of a new search topic: record data the person renames in Settings › Search (S5's editor) and the API stores, not a label."
+  },
+  {
+    "text": "scale( )",
+    "file": "src/app/workspace/[workspaceId]/home/components/desk-wallpaper.tsx",
+    "reason": "A CSS transform value built from the wallpaper's zoom, not words."
+  },
+  {
+    "text": "opacity-0 focus-within:opacity-100 group-hover/widget:opacity-100 [@media(hover:none)]:opacity-100",
+    "file": "src/app/workspace/[workspaceId]/home/components/home-widgets.tsx",
+    "reason": "Tailwind classes chosen by a condition, not words."
+  },
+  {
+    "text": "absolute bottom-6 left-1/2 z-30 w-[min(56rem,calc(100%-4rem))] -translate-x-1/2",
+    "file": "src/app/workspace/[workspaceId]/home/components/home-widgets.tsx",
+    "reason": "Tailwind classes chosen by a condition, not words."
+  },
+  {
+    "text": "Inbox",
+    "file": "src/lib/tasks.ts",
+    "reason": "The default stage and priority names of a workspace's Tasks settings, mirroring the API's defaults until the settings load: workspace data people rename (D6), shown as stored, not interface text."
+  },
+  {
+    "text": "Ready",
+    "file": "src/lib/tasks.ts",
+    "reason": "The default stage and priority names of a workspace's Tasks settings, mirroring the API's defaults until the settings load: workspace data people rename (D6), shown as stored, not interface text."
+  },
+  {
+    "text": "In progress",
+    "file": "src/lib/tasks.ts",
+    "reason": "The default stage and priority names of a workspace's Tasks settings, mirroring the API's defaults until the settings load: workspace data people rename (D6), shown as stored, not interface text."
+  },
+  {
+    "text": "On hold",
+    "file": "src/lib/tasks.ts",
+    "reason": "The default stage and priority names of a workspace's Tasks settings, mirroring the API's defaults until the settings load: workspace data people rename (D6), shown as stored, not interface text."
+  },
+  {
+    "text": "Review",
+    "file": "src/lib/tasks.ts",
+    "reason": "The default stage and priority names of a workspace's Tasks settings, mirroring the API's defaults until the settings load: workspace data people rename (D6), shown as stored, not interface text."
+  },
+  {
+    "text": "Done",
+    "file": "src/lib/tasks.ts",
+    "reason": "The default stage and priority names of a workspace's Tasks settings, mirroring the API's defaults until the settings load: workspace data people rename (D6), shown as stored, not interface text."
+  },
+  {
+    "text": "Urgent",
+    "file": "src/lib/tasks.ts",
+    "reason": "The default stage and priority names of a workspace's Tasks settings, mirroring the API's defaults until the settings load: workspace data people rename (D6), shown as stored, not interface text."
+  },
+  {
+    "text": "High",
+    "file": "src/lib/tasks.ts",
+    "reason": "The default stage and priority names of a workspace's Tasks settings, mirroring the API's defaults until the settings load: workspace data people rename (D6), shown as stored, not interface text."
+  },
+  {
+    "text": "Medium",
+    "file": "src/lib/tasks.ts",
+    "reason": "The default stage and priority names of a workspace's Tasks settings, mirroring the API's defaults until the settings load: workspace data people rename (D6), shown as stored, not interface text."
+  },
+  {
+    "text": "Low",
+    "file": "src/lib/tasks.ts",
+    "reason": "The default stage and priority names of a workspace's Tasks settings, mirroring the API's defaults until the settings load: workspace data people rename (D6), shown as stored, not interface text."
+  },
+  {
+    "text": "Starter",
+    "file": "src/app/workspace/[workspaceId]/marketplace/page.tsx",
+    "reason": "A usage tier of the marketplace configuration's default, mirroring the API's (/api/marketplace config, usage_tiers) until it loads: configuration data shown as received (D6), not interface text."
+  },
+  {
+    "text": "~2 queries/day",
+    "file": "src/app/workspace/[workspaceId]/marketplace/page.tsx",
+    "reason": "A usage tier of the marketplace configuration's default, mirroring the API's (/api/marketplace config, usage_tiers) until it loads: configuration data shown as received (D6), not interface text."
+  },
+  {
+    "text": "Professional",
+    "file": "src/app/workspace/[workspaceId]/marketplace/page.tsx",
+    "reason": "A usage tier of the marketplace configuration's default, mirroring the API's (/api/marketplace config, usage_tiers) until it loads: configuration data shown as received (D6), not interface text."
+  },
+  {
+    "text": "~10 queries/day",
+    "file": "src/app/workspace/[workspaceId]/marketplace/page.tsx",
+    "reason": "A usage tier of the marketplace configuration's default, mirroring the API's (/api/marketplace config, usage_tiers) until it loads: configuration data shown as received (D6), not interface text."
+  },
+  {
+    "text": "Scale",
+    "file": "src/app/workspace/[workspaceId]/marketplace/page.tsx",
+    "reason": "A usage tier of the marketplace configuration's default, mirroring the API's (/api/marketplace config, usage_tiers) until it loads: configuration data shown as received (D6), not interface text."
+  },
+  {
+    "text": "~65 queries/day, team use",
+    "file": "src/app/workspace/[workspaceId]/marketplace/page.tsx",
+    "reason": "A usage tier of the marketplace configuration's default, mirroring the API's (/api/marketplace config, usage_tiers) until it loads: configuration data shown as received (D6), not interface text."
+  },
+  {
+    "text": "GPT-4o",
+    "file": "src/app/workspace/[workspaceId]/marketplace/page.tsx",
+    "reason": "A model's product name in the marketplace configuration's default pricing table: a brand name, the same in every language."
+  },
+  {
+    "text": "GPT-4o mini",
+    "file": "src/app/workspace/[workspaceId]/marketplace/page.tsx",
+    "reason": "A model's product name in the marketplace configuration's default pricing table: a brand name, the same in every language."
+  },
+  {
+    "text": "GPT-4",
+    "file": "src/app/workspace/[workspaceId]/marketplace/page.tsx",
+    "reason": "A model's product name in the marketplace configuration's default pricing table: a brand name, the same in every language."
+  },
+  {
+    "text": "GPT-3.5 Turbo",
+    "file": "src/app/workspace/[workspaceId]/marketplace/page.tsx",
+    "reason": "A model's product name in the marketplace configuration's default pricing table: a brand name, the same in every language."
+  },
+  {
+    "text": "Claude Opus",
+    "file": "src/app/workspace/[workspaceId]/marketplace/page.tsx",
+    "reason": "A model's product name in the marketplace configuration's default pricing table: a brand name, the same in every language."
+  },
+  {
+    "text": "Claude Sonnet",
+    "file": "src/app/workspace/[workspaceId]/marketplace/page.tsx",
+    "reason": "A model's product name in the marketplace configuration's default pricing table: a brand name, the same in every language."
+  },
+  {
+    "text": "Claude Haiku",
+    "file": "src/app/workspace/[workspaceId]/marketplace/page.tsx",
+    "reason": "A model's product name in the marketplace configuration's default pricing table: a brand name, the same in every language."
+  },
+  {
+    "text": "Gemini 1.5 Pro",
+    "file": "src/app/workspace/[workspaceId]/marketplace/page.tsx",
+    "reason": "A model's product name in the marketplace configuration's default pricing table: a brand name, the same in every language."
+  },
+  {
+    "text": "Gemini Flash",
+    "file": "src/app/workspace/[workspaceId]/marketplace/page.tsx",
+    "reason": "A model's product name in the marketplace configuration's default pricing table: a brand name, the same in every language."
+  },
+  {
+    "text": "aspect-[8.5/11] max-h-[min(72vh,36rem)] max-w-[min(100%,22rem)]",
+    "file": "src/components/office/office-create-loader.tsx",
+    "reason": "Tailwind classes of the letter-page placeholder, chosen by the kind; not words."
+  },
+  {
+    "text": "ArrowRight",
+    "file": "src/components/sheets/workbook-grid.tsx",
+    "reason": "A KeyboardEvent.key value the resize handle compares, not words."
+  },
+  {
+    "text": "ArrowDown",
+    "file": "src/components/sheets/workbook-grid.tsx",
+    "reason": "A KeyboardEvent.key value the resize handle compares, not words."
+  },
+  {
+    "text": "ArrowLeft",
+    "file": "src/components/sheets/workbook-grid.tsx",
+    "reason": "A KeyboardEvent.key value the resize handle compares, not words."
+  },
+  {
+    "text": "ArrowUp",
+    "file": "src/components/sheets/workbook-grid.tsx",
+    "reason": "A KeyboardEvent.key value the resize handle compares, not words."
+  },
+  {
+    "text": "A4 landscape",
+    "file": "src/components/documents/documents-preview-fit.ts",
+    "reason": "A CSS @page size value written into the print stylesheet, not words."
+  },
+  {
+    "text": "A4 portrait",
+    "file": "src/components/documents/documents-preview-fit.ts",
+    "reason": "A CSS @page size value written into the print stylesheet, not words."
+  },
+  {
+    "text": "documents/ /document.html",
+    "file": "src/app/workspace/[workspaceId]/documents/[slug]/page.tsx",
+    "reason": "The document's file path in its git project, shown as the header's subtitle while it loads; a path, not words."
+  },
+  {
+    "text": "sheets/ /workbook.html",
+    "file": "src/app/workspace/[workspaceId]/sheets/[slug]/page.tsx",
+    "reason": "The workbook's file path in its git project, shown as the header's subtitle while it loads; a path, not words."
+  },
+  {
+    "text": "slides/ /deck.html",
+    "file": "src/app/workspace/[workspaceId]/slides/[slug]/page.tsx",
+    "reason": "The deck's file path in its git project, shown as the header's subtitle while it loads; a path, not words."
   }
 ]

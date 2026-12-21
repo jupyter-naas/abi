@@ -27,7 +27,7 @@ export const WORKSPACE_PAGE_DESCRIPTIONS: Record<string, Message> = {
   '/settings/models': dm('workspace.models'),
   '/settings/ontologies': dm('workspace.ontologies'),
   '/settings/search': dm('workspace.search'),
-  '/settings/skills': dm('workspace.skills'),
+  '/settings/skills': msg('access.kit.pageDescriptions.workspace.skills', { slug: '<slug>' }),
   '/settings/vectors': dm('workspace.vectors'),
   '/settings/workflows': dm('workspace.workflows'),
   '/settings/orchestrations': dm('workspace.orchestrations'),

@@ -134,7 +134,7 @@ function SearchSettings({ selectedId }: { selectedId: string | null }) {
   const [tableError, setTableError] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
   const failure = (e: unknown, fallback: string) =>
-    e instanceof TopicApiError && e.errors.length ? e.errors.join('\n') : e instanceof Error ? e.message : fallback;
+    e instanceof TopicApiError ? (e.errors.length ? e.errors.join('\n') : text(e.text)) : e instanceof Error ? e.message : fallback;
   /** One row switched: a feature or web engine (one switch each for the whole workspace), or a topic. */
   const switchEntry = async (entry: SearchEntry, enabled: boolean) => {
     if (entry.kind === 'topic') replace(await topicsApi.save(workspaceId, { ...entry.topic, enabled }));
@@ -563,7 +563,7 @@ function TopicEditor({ workspaceId, topic, topics, graphs, contract, canEdit, is
       onSaved(result); setSaved(true);
       setTimeout(() => setSaved(false), 2000);
     } catch (error) {
-      setErrors(error instanceof TopicApiError && error.errors.length ? error.errors : [error instanceof Error ? error.message : t('saveFailed')]);
+      setErrors(error instanceof TopicApiError ? (error.errors.length ? error.errors : [text(error.text)]) : [error instanceof Error ? error.message : t('saveFailed')]);
     } finally { setSaving(false); }
   };
 
@@ -794,6 +794,7 @@ function QueryEditor({ role, label, hint, placeholder, contract, value, onChange
   graphs: string[];
 }) {
   const t = useTranslations('settings.workspace.search.query');
+  const text = useText();
   const [testQ, setTestQ] = useState('');
   const [running, setRunning] = useState(false);
   const [preview, setPreview] = useState<PreviewResult | null>(null);
@@ -806,7 +807,7 @@ function QueryEditor({ role, label, hint, placeholder, contract, value, onChange
       setPreview(await topicsApi.preview(workspaceId, role, value, params, graphs));
     } catch (e) {
       setPreview(null);
-      setError(e instanceof TopicApiError && e.errors.length ? e.errors.join('\n') : e instanceof Error ? e.message : t('failed'));
+      setError(e instanceof TopicApiError ? (e.errors.length ? e.errors.join('\n') : text(e.text)) : e instanceof Error ? e.message : t('failed'));
     } finally { setRunning(false); }
   };
 

@@ -1,6 +1,7 @@
 'use client';
 
 import { create } from 'zustand';
+import { msg, UserError, type Text } from '@/i18n/message';
 import { persist } from 'zustand/middleware';
 import type { ScopeResult, SearchScope } from '@/lib/search-scopes';
 import { runScope } from '@/lib/search-providers';
@@ -8,7 +9,8 @@ import { runScope } from '@/lib/search-providers';
 export interface ScopeRun {
   status: 'loading' | 'done' | 'error';
   result?: ScopeResult;
-  error?: string;
+  /** The failure: a provider's message (`UserError`) or the browser's, else the catalog's. */
+  error?: Text;
 }
 
 export const scopeRunKey = (workspaceId: string, scopeId: string, q: string, limit: number) => `${workspaceId}|${scopeId}|${limit}|${q.trim()}`;
@@ -57,7 +59,7 @@ export const useSearchScopesStore = create<SearchScopesState>()(
           const result = await runScope(scope, q.trim(), { workspaceId, limit });
           set(state => ({ runs: { ...state.runs, [key]: { status: 'done', result } } }));
         } catch (error) {
-          set(state => ({ runs: { ...state.runs, [key]: { status: 'error', error: error instanceof Error ? error.message : 'Search failed' } } }));
+          set(state => ({ runs: { ...state.runs, [key]: { status: 'error', error: error instanceof UserError ? error.text : error instanceof Error ? error.message : msg('search.scopeViews.failed') } } }));
         }
       },
     }),

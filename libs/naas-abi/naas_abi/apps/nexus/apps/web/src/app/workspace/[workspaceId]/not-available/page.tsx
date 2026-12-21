@@ -1,7 +1,9 @@
 'use client';
 
-import { getWorkspaceHomePath } from '@/lib/feature-access';
-import { blockedSectionLabel } from '@/lib/feature-labels';
+import { useTranslations } from 'next-intl';
+import { getFeatureForWorkspacePath, getWorkspaceHomePath } from '@/lib/feature-access';
+import { navFeature, useNavText } from '@/components/shell/nav-registry';
+import type { SidebarSection } from '@/stores/workspace';
 import Link from 'next/link';
 import { useParams, useSearchParams } from 'next/navigation';
 import { useTenant } from '@/contexts/tenant-context';
@@ -17,6 +19,8 @@ function isLightColor(hex: string): boolean {
 }
 
 export default function WorkspaceFeatureNotAvailablePage() {
+  const t = useTranslations('help.notAvailable');
+  const nav = useNavText();
   const params = useParams();
   const searchParams = useSearchParams();
   const tenant = useTenant();
@@ -24,7 +28,9 @@ export default function WorkspaceFeatureNotAvailablePage() {
   const from = searchParams.get('from');
   // Home: every workspace has it, whatever features it offers.
   const fallbackPath = getWorkspaceHomePath(workspaceId);
-  const section = blockedSectionLabel(from);
+  // The blocked feature's name, as the rail says it; a feature with no rail entry stays "this section".
+  const feature = from ? navFeature(getFeatureForWorkspacePath(from) as SidebarSection | null) : undefined;
+  const section = feature ? nav.label(feature.id) : null;
 
   // Inside the workspace: its colors win over the platform's (Platform Settings › General).
   const workspaceTheme = useWorkspaceStore(
@@ -49,9 +55,9 @@ export default function WorkspaceFeatureNotAvailablePage() {
           color: textColor,
         }}
       >
-        <h1 className="text-2xl font-bold leading-tight">Feature not available</h1>
+        <h1 className="text-2xl font-bold leading-tight">{t('title')}</h1>
         <p className="mt-3 text-sm" style={{ color: mutedTextColor }}>
-          Your workspace role does not grant access to {section ?? 'this section'} yet.
+          {section ? t('reason', { section }) : t('reasonUnknown')}
         </p>
         <Link
           href={fallbackPath}
@@ -64,7 +70,7 @@ export default function WorkspaceFeatureNotAvailablePage() {
             e.currentTarget.style.backgroundColor = primaryColor;
           }}
         >
-          Go to an available section
+          {t('back')}
         </Link>
       </div>
     </div>

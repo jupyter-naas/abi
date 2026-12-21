@@ -18,9 +18,16 @@ describe('an item read on a phone', () => {
   it('ends by saying where to edit it, with one action', async () => {
     mounted = await mount(OfficeReadFooter, { noun: 'deck' });
     const t = testTranslator();
-    expect(officeReadHint('deck')).toEqual(msg('shell.desktopOnly.edit', { target: 'this deck' }));
+    expect(officeReadHint('this deck')).toEqual(msg('shell.desktopOnly.edit', { target: 'this deck' }));
     expect(mounted.host.textContent).toBe(`${t('shell.desktopOnly.edit', { target: 'this deck' })}Copy link`);
     expect(mounted.host.querySelectorAll('button')).toHaveLength(1);
+  });
+
+  it('says it in French', async () => {
+    mounted = await mount(OfficeReadFooter, { noun: 'deck' }, { locale: 'fr' });
+    expect(mounted.host.textContent).toBe(
+      `${testTranslator('fr')('shell.desktopOnly.edit', { target: 'cette présentation' })}Copier le lien`,
+    );
   });
 
   it("copies the page's link, to open it on a computer", async () => {

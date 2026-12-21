@@ -2,6 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
+import { msg, useText, type Text } from '@/i18n/message';
+import { officeApiError, officeErrorText } from '@/components/office/office-page';
+import { officeExportError } from '@/components/office/office-export';
+import { useNavText } from '@/components/shell/nav-registry';
 import { Loader2 } from 'lucide-react';
 import { MonacoEditor } from '@/components/monaco/monaco-editor';
 import { Header } from '@/components/shell/header';
@@ -53,6 +58,9 @@ import {
 } from '@/stores/slides';
 import { cn } from '@/lib/utils';
 
+/** What a slide change did, for the status line (`slides.page.mutation`). */
+type MutationAction = 'moved' | 'inserted' | 'duplicated' | 'deleted';
+
 function isGitWriteRaceDetail(detail: string): boolean {
   const lowered = detail.toLowerCase();
   return (
@@ -65,18 +73,18 @@ function isGitWriteRaceDetail(detail: string): boolean {
   );
 }
 
-function friendlyRuntimeDetail(detail: string | null | undefined): string | null {
+function friendlyRuntimeDetail(detail: string | null | undefined): Text | null {
   if (!detail) return null;
   const trimmed = detail.trim();
   if (!trimmed) return null;
   if (isGitWriteRaceDetail(trimmed)) {
-    return 'Deck branch sync raced; retry open or save. Abi can still edit via Forgejo.';
+    return msg('documents.office.page.branchRaced', { noun: 'deck' });
   }
   if (trimmed.startsWith('{') || trimmed.includes('"validations"')) {
-    return 'Reconnecting to existing runtime…';
+    return msg('documents.office.page.reconnecting');
   }
   if (trimmed.toLowerCase().includes('already exists')) {
-    return 'Reconnecting to existing runtime…';
+    return msg('documents.office.page.reconnecting');
   }
   return trimmed;
 }
@@ -88,18 +96,18 @@ async function ensureSlidesRuntime(
 ): Promise<{
   ensured: boolean;
   sidecar_ready?: boolean;
-  detail?: string | null;
+  detail?: Text | null;
   phase?: string | null;
   coder_workspace?: string | null;
   branch?: string | null;
   coder_ui_url?: string | null;
   environment_id?: string | null;
 }> {
-  let lastDetail: string | null = null;
+  let lastDetail: Text | null = null;
   let lastEnsured: {
     ensured: boolean;
     sidecar_ready?: boolean;
-    detail?: string | null;
+    detail?: Text | null;
     phase?: string | null;
     coder_workspace?: string | null;
     branch?: string | null;
@@ -158,11 +166,11 @@ async function ensureSlidesRuntime(
         return result;
       }
       lastDetail =
-        friendlyRuntimeDetail(body.detail) || `Runtime ensure failed (${res.status})`;
+        friendlyRuntimeDetail(body.detail) || msg('documents.office.page.ensureFailed', { status: res.status });
     } catch (err) {
       // Network / connection-reset during optional Coder ensure must not trip
       // the workspace Async Error overlay; Preview already loaded from Forgejo.
-      lastDetail = friendlyRuntimeDetail((err as Error)?.message) || 'Runtime ensure unavailable';
+      lastDetail = friendlyRuntimeDetail((err as Error)?.message) || msg('documents.office.page.ensureUnavailable');
     }
     if (i < attempts - 1) {
       await new Promise((r) => setTimeout(r, 1200 * (i + 1)));
@@ -183,6 +191,11 @@ async function ensureSlidesRuntime(
 
 export default function SlidesEditorPage() {
   const { confirm, dialog: confirmDialog } = useConfirm();
+  const t = useTranslations('documents.office.page');
+  const tk = useTranslations('slides.page');
+  const tc = useTranslations('common');
+  const text = useText();
+  const nav = useNavText();
   const params = useParams();
   const router = useRouter();
   const workspaceId = typeof params?.workspaceId === 'string' ? params.workspaceId : '';
@@ -214,8 +227,8 @@ export default function SlidesEditorPage() {
   const [saving, setSaving] = useState(false);
   const [savingToDrive, setSavingToDrive] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [status, setStatus] = useState<string | null>(null);
+  const [error, setError] = useState<Text | null>(null);
+  const [status, setStatus] = useState<Text | null>(null);
   const [mode, setMode] = useState<SlidesEditorMode>('preview');
   const [manualEdit, setManualEdit] = useState(false);
   const [holdPreview, setHoldPreview] = useState(false);
@@ -274,12 +287,12 @@ export default function SlidesEditorPage() {
         coderUiUrl: runtime.coder_ui_url ?? null,
       });
       if (runtime.ensured && runtime.sidecar_ready) {
-        setRuntimeStatus('ready', runtime.phase ? `Runtime ${runtime.phase}` : null);
+        setRuntimeStatus('ready', runtime.phase ? text(msg('documents.office.page.runtimePhase', { phase: runtime.phase })) : null);
       } else if (runtime.ensured) {
         // Sidecar still warming; Forgejo HTML already drives Preview.
         setRuntimeStatus(
           'degraded',
-          runtime.detail || 'Live edit sidecar warming; Preview uses saved HTML.',
+          text(runtime.detail || msg('slides.page.sidecarWarming')),
         );
       } else {
         // Local / no coding sidecar: Preview is Forgejo HTML. Do not surface a
@@ -287,7 +300,7 @@ export default function SlidesEditorPage() {
         setRuntimeStatus('idle', null);
       }
     },
-    [setRuntimeMeta, setRuntimeStatus, slug],
+    [setRuntimeMeta, setRuntimeStatus, slug, text],
   );
 
   const loadDeck = useCallback(
@@ -321,7 +334,7 @@ export default function SlidesEditorPage() {
           const body = (await (projRes.ok ? deckRes : projRes)
             .json()
             .catch(() => ({}))) as { detail?: unknown };
-          throw new Error(slidesApiErrorMessage(body.detail, 'Failed to load deck'));
+          throw officeApiError(slidesApiErrorMessage(body.detail, ''), msg('documents.office.page.loadFailed', { noun: 'deck' }));
         }
         const proj = (await projRes.json()) as {
           title: string;
@@ -355,9 +368,9 @@ export default function SlidesEditorPage() {
             deck.source === 'sidecar'
               ? 'workspace'
               : deck.source === 'forgejo'
-                ? 'Forgejo snapshot'
+                ? 'forgejo'
                 : null;
-          setStatus(src ? `Preview refreshed (${src})` : 'Preview refreshed');
+          setStatus(msg('documents.office.page.refreshed', { noun: 'deck', source: src ?? 'none' }));
         }
         setLoading(false);
         setRefreshing(false);
@@ -384,17 +397,19 @@ export default function SlidesEditorPage() {
         // A quiet refresh of the page File → New left must not end that create.
         if (!quiet) clearOfficeCreate();
         const message = (e as Error).message;
+        const shown = officeErrorText(e);
         // Deck load Forgejo races are not a Coder outage; keep banners separate.
         setError(
           isGitWriteRaceDetail(message)
-            ? 'Deck sync raced on Forgejo; refresh to retry.'
-            : message,
+            ? msg('documents.office.page.syncRaced', { noun: 'deck' })
+            : shown,
         );
         if (!quiet && !isGitWriteRaceDetail(message)) {
           // Missing slug / auth / forgejo — show as page error, not Coder.
           setRuntimeStatus('idle', null);
         } else if (!quiet) {
-          setRuntimeStatus('degraded', friendlyRuntimeDetail(message));
+          const friendly = friendlyRuntimeDetail(message);
+          setRuntimeStatus('degraded', friendly ? text(friendly) : null);
         }
       } finally {
         if (gen === loadGenRef.current) {
@@ -413,20 +428,21 @@ export default function SlidesEditorPage() {
       setDeckSource,
       setSelectedIndex,
       applyRuntime,
+      text,
     ],
   );
 
   const refresh = useCallback(async () => {
     if (dirtyRef.current) {
       const ok = await confirm({
-        title: 'Discard your unsaved edits?',
-        description: 'Refresh loads the live workspace (Coder when ready; Forgejo snapshot otherwise) in place of your unsaved local edits.',
-        confirmLabel: 'Refresh',
+        title: t('discardTitle'),
+        description: t('discardDescription'),
+        confirmLabel: tc('refresh'),
       });
       if (!ok) return;
     }
     await loadDeck({ quiet: true, ensureRuntime: true });
-  }, [loadDeck, confirm]);
+  }, [loadDeck, confirm, t, tc]);
 
   useEffect(() => {
     void loadDeck({ quiet: false, ensureRuntime: true });
@@ -446,7 +462,7 @@ export default function SlidesEditorPage() {
     }
     if (!refreshToken) return;
     if (dirtyRef.current) {
-      setStatus('Deck updated on server (unsaved local edits kept; use View → Refresh)');
+      setStatus(msg('documents.office.page.updatedOnServer', { noun: 'deck' }));
       return;
     }
     void loadDeck({ quiet: true, ensureRuntime: false });
@@ -490,7 +506,7 @@ export default function SlidesEditorPage() {
       });
       if (!res.ok) {
         const body = (await res.json().catch(() => ({}))) as { detail?: unknown };
-        throw new Error(slidesApiErrorMessage(body.detail, `Save failed (${res.status})`));
+        throw officeApiError(slidesApiErrorMessage(body.detail, ''), msg('documents.office.page.saveFailed', { status: res.status }));
       }
       return (await res.json()) as { commit_sha?: string };
     });
@@ -514,10 +530,14 @@ export default function SlidesEditorPage() {
     setDirty(queue.isDirty());
     if (outcome.status === 'saved') {
       const sha = outcome.result.commit_sha;
-      const saved = sha ? `Saved ${sha.slice(0, 7)}` : 'Saved';
-      setStatus(outcome.dirty ? `${saved}; newer edits not saved yet` : saved);
+      setStatus(
+        msg('documents.office.page.saved', {
+          sha: sha ? sha.slice(0, 7) : 'none',
+          newer: outcome.dirty ? 'yes' : 'no',
+        }),
+      );
     } else if (outcome.status === 'failed') {
-      setError((outcome.error as Error).message);
+      setError(officeErrorText(outcome.error));
     }
   }, []);
 
@@ -533,9 +553,9 @@ export default function SlidesEditorPage() {
         title,
         workspaceId,
       });
-      setStatus(`Copied to My Files: ${relativePath}`);
+      setStatus(msg('documents.office.page.copiedToMyFiles', { path: relativePath }));
     } catch (e) {
-      setError((e as Error).message);
+      setError(officeErrorText(e));
     } finally {
       setSavingToDrive(false);
     }
@@ -586,7 +606,7 @@ export default function SlidesEditorPage() {
     // Preview iframe stays mounted (hidden in Code mode) so export stays available.
     // Export goes through postMessage; sandbox omits allow-same-origin.
     if (!previewRef.current) {
-      setError('Preview is not ready for PPTX export.');
+      setError(msg('documents.office.export.notReady', { format: 'PPTX' }));
       return;
     }
     setExporting(true);
@@ -594,11 +614,9 @@ export default function SlidesEditorPage() {
     setStatus(null);
     try {
       await previewRef.current.exportPptx();
-      setStatus(
-        'PPTX started from live HTML (closest fit; fonts and wrap will differ from preview)',
-      );
+      setStatus(msg('documents.office.page.startedFromLive', { format: 'PPTX' }));
     } catch (e) {
-      setError(`PPTX export failed: ${(e as Error).message}`);
+      setError(officeExportError(e, 'PPTX'));
     } finally {
       setExporting(false);
     }
@@ -606,7 +624,7 @@ export default function SlidesEditorPage() {
 
   const exportPdf = async () => {
     if (!previewRef.current) {
-      setError('Preview is not ready for PDF export.');
+      setError(msg('documents.office.export.notReady', { format: 'PDF' }));
       return;
     }
     setExporting(true);
@@ -615,7 +633,7 @@ export default function SlidesEditorPage() {
     try {
       await previewRef.current.exportPdf();
     } catch (e) {
-      setError(`PDF export failed: ${(e as Error).message}`);
+      setError(officeExportError(e, 'PDF'));
     } finally {
       setExporting(false);
     }
@@ -630,13 +648,13 @@ export default function SlidesEditorPage() {
   }, [slides.length, setSlideCount]);
 
   const applyMutation = useCallback(
-    async (run: () => Promise<SlideMutationResult>, label: string) => {
+    async (run: () => Promise<SlideMutationResult>, action: MutationAction) => {
       if (!workspaceId || !slug) return;
       if (dirtyRef.current) {
         const ok = await confirm({
-          title: 'Replace your unsaved code edits?',
-          description: 'Unsaved code edits will be replaced by this slide change.',
-          confirmLabel: 'Continue',
+          title: t('replaceCodeTitle'),
+          description: t('replaceCodeDescription', { noun: 'deck' }),
+          confirmLabel: tc('continue'),
         });
         if (!ok) return;
       }
@@ -653,14 +671,14 @@ export default function SlidesEditorPage() {
         setSelectedIndex(result.section_index);
         saveQueueRef.current?.load(result.html || htmlRef.current);
         setDirty(false);
-        setStatus(`${label} (${result.section_index + 1}/${result.section_count})`);
+        setStatus(msg('slides.page.mutation', { action, index: result.section_index + 1, count: result.section_count }));
       } catch (e) {
-        setError((e as Error).message);
+        setError(officeErrorText(e));
       } finally {
         setMutating(false);
       }
     },
-    [workspaceId, slug, setSelectedIndex, confirm],
+    [workspaceId, slug, setSelectedIndex, confirm, t, tc],
   );
 
   useEffect(() => {
@@ -681,7 +699,7 @@ export default function SlidesEditorPage() {
       if (fromIndex === toIndex) return;
       void applyMutation(
         () => reorderSlides(workspaceId, slug, fromIndex, toIndex),
-        'Moved slide',
+        'moved',
       );
     });
   }, [workspaceId, slug, applyMutation, setReorderOpenDeck]);
@@ -697,7 +715,7 @@ export default function SlidesEditorPage() {
   const exportHtml = async () => {
     const live = previewHtml || html;
     if (!live) {
-      setError('Deck is empty; nothing to export.');
+      setError(msg('documents.office.page.emptyExport', { noun: 'deck' }));
       return;
     }
     setExporting(true);
@@ -706,9 +724,9 @@ export default function SlidesEditorPage() {
     try {
       const inlined = await resolveSlidesPreviewAssets(live, workspaceId, slug);
       downloadSlidesHtml(`${slug || 'deck'}.html`, inlined);
-      setStatus('Downloaded self-contained HTML');
+      setStatus(msg('documents.office.page.downloadedHtml'));
     } catch (e) {
-      setError(`HTML export failed: ${(e as Error).message}`);
+      setError(officeExportError(e, 'HTML'));
     } finally {
       setExporting(false);
     }
@@ -757,23 +775,23 @@ export default function SlidesEditorPage() {
     const after = slides.length ? currentIndex : -1;
     void applyMutation(
       () => insertSlide(workspaceId, slug, after, layout),
-      'Inserted slide',
+      'inserted',
     );
   };
 
   const duplicateSelectedSlide = () => {
     void applyMutation(
       () => duplicateSlide(workspaceId, slug, currentIndex),
-      'Duplicated slide',
+      'duplicated',
     );
   };
 
   const deleteSelectedSlide = async () => {
     if (slides.length <= 1) return;
-    if (!(await confirm({ title: 'Delete the selected slide?' }))) return;
+    if (!(await confirm({ title: tk('deleteConfirm') }))) return;
     void applyMutation(
       () => deleteSlide(workspaceId, slug, currentIndex),
-      'Deleted slide',
+      'deleted',
     );
   };
   deleteSelectedSlideRef.current = deleteSelectedSlide;
@@ -812,11 +830,11 @@ export default function SlidesEditorPage() {
         status || dirty || saving || savingToDrive || refreshing ? (
           <div className="ml-2 flex items-center gap-2 border-l border-border pl-2">
             {status && (
-              <span className="max-w-[28rem] truncate text-xs text-muted-foreground" title={status}>
-                {status}
+              <span className="max-w-[28rem] truncate text-xs text-muted-foreground" title={text(status)}>
+                {text(status)}
               </span>
             )}
-            {dirty && <span className="text-xs text-amber-600">Unsaved</span>}
+            {dirty && <span className="text-xs text-amber-600">{t('unsaved')}</span>}
             {(saving || savingToDrive || refreshing) && (
               <Loader2 size={14} className="animate-spin text-muted-foreground" />
             )}
@@ -829,7 +847,7 @@ export default function SlidesEditorPage() {
   if (creating) {
     return (
       <div className="flex h-full flex-col">
-        <Header title="New presentation" nav={menuBar} />
+        <Header title={tk('newPresentation')} nav={menuBar} />
         {confirmDialog}
         <OfficeCreateLoader kind="deck" phase="creating" />
         <SlidesStatusBar />
@@ -855,7 +873,7 @@ export default function SlidesEditorPage() {
     return (
       <div className="flex h-full flex-col">
         <Header
-          title={title || 'Slides'}
+          title={title || nav.label('slides')}
           subtitle={slug ? `slides/${slug}/deck.html` : undefined}
           nav={menuBar}
         />
@@ -870,26 +888,26 @@ export default function SlidesEditorPage() {
     <div className="flex h-full flex-col">
       <Header
         title={title}
-        subtitle={`HTML source · PPTX is a 1280x720 reconstruction (closest fit)`}
+        subtitle={tk('subtitle')}
         nav={menuBar}
       />
       {confirmDialog}
 
       {error && (
         <div className="border-b border-red-500/20 bg-red-500/10 px-4 py-2 text-xs text-red-600">
-          {error}
+          {text(error)}
         </div>
       )}
 
       {agentWriting && (
         <div className="border-b border-workspace-accent/20 bg-workspace-accent-10 px-4 py-2 text-xs text-foreground">
-          Abi is updating the deck…
+          {tk('agentWriting')}
         </div>
       )}
 
       {runtimeStatus === 'ensuring' && (
         <div className="border-b border-border/60 bg-muted/40 px-4 py-2 text-xs text-muted-foreground">
-          Reconnecting to existing runtime…
+          {t('reconnecting')}
         </div>
       )}
 
@@ -905,8 +923,8 @@ export default function SlidesEditorPage() {
           {runtimeStatus === 'error'
             ? runtimeDetail && isGitWriteRaceDetail(runtimeDetail)
               ? runtimeDetail
-              : `Slides live-edit unavailable: ${runtimeDetail || 'Preview still uses saved HTML.'}`
-            : `Slides live-edit degraded: ${runtimeDetail || 'Sidecar not ready; Preview uses saved HTML.'}`}
+              : tk('liveEditUnavailable', { detail: runtimeDetail || tk('liveEditUnavailableDefault') })
+            : tk('liveEditDegraded', { detail: runtimeDetail || tk('liveEditDegradedDefault') })}
         </div>
       )}
 

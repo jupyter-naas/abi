@@ -38,7 +38,7 @@ vi.mock('@/stores/auth', () => {
   };
 });
 
-import { WorkspaceShellLayout } from './workspace-root-layout';
+import { WorkspaceShellLayout } from './workspace-shell-layout';
 import { useWorkspaceStore } from '@/stores/workspace';
 
 function Page() {

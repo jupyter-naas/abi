@@ -12,6 +12,8 @@
  * tasks past Inbox), Inbox (every task waiting for triage, scheduled or not)
  * and Backlog (triaged tasks without an iteration).
  */
+import type { Formatter } from '@/i18n/format';
+import { msg, UserError, type Text } from '@/i18n/message';
 import { authFetch } from '@/stores/auth';
 
 /** A stage key from the settings; ``inbox`` and ``done`` always exist. */
@@ -31,7 +33,14 @@ export type TaskColor = (typeof TASK_PALETTE)[number];
 /** A stage or a priority. ``key`` is empty for one not saved yet. */
 export type TaskChoice = { key: string; label: string; color: TaskColor };
 
-export const WEEKDAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+/** The settings' start days, 0 = Monday … 6 = Sunday. */
+export const WEEKDAYS = [0, 1, 2, 3, 4, 5, 6] as const;
+
+/** "Monday", "lundi": a start day of the settings (0 = Monday) in the page's language. */
+export function weekdayName(format: Formatter, day: number): string {
+  // 2024-01-01 was a Monday.
+  return format.dateTime(new Date(Date.UTC(2024, 0, 1 + day)), { weekday: 'long', timeZone: 'UTC' });
+}
 
 /** What a task event records, in the order the settings list them (matches the API). */
 export const TASK_ACTIVITY_FIELDS = [
@@ -245,14 +254,25 @@ export function addWeeks(value: string, weeks: number): string {
   return addDays(value, weeks * 7);
 }
 
-/** "Oct 19 – Oct 25, 2026" (year once when both ends share it). */
-export function formatWeekRange(start: string, end: string, locale?: string): string {
-  const a = parseIsoDate(start);
-  const b = parseIsoDate(end);
-  const day = (d: Date) => d.toLocaleDateString(locale, { month: 'short', day: 'numeric' });
-  if (a.getFullYear() === b.getFullYear()) return `${day(a)} – ${day(b)}, ${b.getFullYear()}`;
-  const full = (d: Date) => d.toLocaleDateString(locale, { month: 'short', day: 'numeric', year: 'numeric' });
-  return `${full(a)} – ${full(b)}`;
+/** A calendar day (YYYY-MM-DD) as a UTC instant, to format with ``timeZone: 'UTC'`` (no day shift). */
+export function calendarDay(value: string): Date {
+  const [y, m, d] = value.split('-').map(Number);
+  return new Date(Date.UTC(y, (m || 1) - 1, d || 1));
+}
+
+/** "Oct 19 – 25, 2026", "19–25 oct. 2026": an iteration's days in the page's language. */
+export function formatWeekRange(format: Formatter, start: string, end: string): string {
+  return format.dateTimeRange(calendarDay(start), calendarDay(end), {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+}
+
+/** "Oct 24, 2026", "24 oct. 2026": a calendar day (YYYY-MM-DD) in the page's language. */
+export function formatDay(format: Formatter, value: string): string {
+  return format.dateTime(calendarDay(value), { dateStyle: 'medium', timeZone: 'UTC' });
 }
 
 // -- Scopes ---------------------------------------------------------------------
@@ -262,13 +282,10 @@ export type TasksScope = 'current' | 'last' | 'next' | 'inbox' | 'backlog';
 /** Tab order: triage first, then the iterations oldest to newest. Current stays the default tab. */
 export const TASK_SCOPES: TasksScope[] = ['inbox', 'backlog', 'last', 'current', 'next'];
 
-export const SCOPE_LABELS: Record<TasksScope, string> = {
-  current: 'Current iteration',
-  last: 'Last iteration',
-  next: 'Next iteration',
-  inbox: 'Inbox',
-  backlog: 'Backlog',
-};
+/** A scope's name in the catalog (`tasks.scopes.<scope>`), for a `msg()` outside components. */
+export function scopeLabelKey<S extends TasksScope>(scope: S) {
+  return `tasks.scopes.${scope}` as const;
+}
 
 export function parseScope(value: string | null | undefined): TasksScope {
   return TASK_SCOPES.find((scope) => scope === value) ?? 'current';
@@ -418,15 +435,21 @@ async function call<T>(url: string, init?: RequestInit): Promise<T> {
   return tasksAnswer<T>(await tasksRequest(url, init));
 }
 
-/** The body of a tasks API answer, or its `detail` thrown. */
+/** The body of a tasks API answer, or its `detail` thrown (as received: the API's words). */
 export async function tasksAnswer<T>(res: Response): Promise<T> {
   if (!res.ok) {
     const body = (await res.json().catch(() => ({}))) as { detail?: unknown };
-    const detail = typeof body.detail === 'string' ? body.detail : `Request failed (${res.status})`;
-    throw new Error(detail);
+    if (typeof body.detail === 'string') throw new Error(body.detail);
+    throw new UserError(msg('tasks.errors.requestFailed', { status: res.status }));
   }
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
+}
+
+/** What to show of a failed tasks call: our message, or the API's `detail` as received. */
+export function tasksErrorText(error: unknown): Text {
+  if (error instanceof UserError) return error.text;
+  return error instanceof Error && error.message ? error.message : msg('tasks.errors.generic');
 }
 
 const q = (params: Record<string, string | boolean | undefined>) => {

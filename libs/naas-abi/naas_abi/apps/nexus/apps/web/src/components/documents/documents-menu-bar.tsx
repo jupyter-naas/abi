@@ -2,12 +2,15 @@
 
 import type { ReactNode } from 'react';
 import { ChevronDown } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { useNavText } from '@/components/shell/nav-registry';
 import { cn } from '@/lib/utils';
 import { Menu, MenuBar, menuClasses, type MenuEntry } from '@/components/ui/menu';
 import {
   DOCUMENT_PARAGRAPH_STYLES,
   type DocumentParagraphStyleId,
   type DocumentsInsertKind,
+  useParagraphStyleLabel,
 } from './documents-outline';
 
 export type DocumentsEditorMode = 'preview' | 'code';
@@ -30,7 +33,17 @@ export function isDocumentsTypingTarget(target: EventTarget | null): boolean {
   return false;
 }
 
+/** The Edit menu's words, translated by the caller. */
+export type SectionsEditMenuLabels = {
+  undo: string;
+  redo: string;
+  duplicate: string;
+  delete: string;
+  manualEdit: string;
+};
+
 export function buildSectionsEditMenu(opts: {
+  labels: SectionsEditMenuLabels;
   canDuplicate: boolean;
   canDelete: boolean;
   mod: string;
@@ -41,18 +54,18 @@ export function buildSectionsEditMenu(opts: {
   onManualEditChange?: (enabled: boolean) => void;
 }): MenuEntry[] {
   return [
-    { id: 'undo', label: 'Undo', shortcut: `${opts.mod}Z`, disabled: true },
-    { id: 'redo', label: 'Redo', shortcut: `${opts.mod}Y`, disabled: true },
+    { id: 'undo', label: opts.labels.undo, shortcut: `${opts.mod}Z`, disabled: true },
+    { id: 'redo', label: opts.labels.redo, shortcut: `${opts.mod}Y`, disabled: true },
     { id: 'sep-history', kind: 'separator' },
     {
       id: 'duplicate',
-      label: 'Duplicate page',
+      label: opts.labels.duplicate,
       disabled: !opts.canDuplicate,
       onSelect: opts.onDuplicate,
     },
     {
       id: 'delete',
-      label: 'Delete page',
+      label: opts.labels.delete,
       shortcut: 'Del',
       disabled: !opts.canDelete,
       onSelect: opts.onDelete,
@@ -60,7 +73,7 @@ export function buildSectionsEditMenu(opts: {
     { id: 'sep-manual-edit', kind: 'separator' },
     {
       id: 'manual-edit',
-      label: 'Manual edit',
+      label: opts.labels.manualEdit,
       disabled: !opts.canManualEdit,
       checked: Boolean(opts.manualEdit),
       onSelect: () => opts.onManualEditChange?.(!opts.manualEdit),
@@ -68,7 +81,16 @@ export function buildSectionsEditMenu(opts: {
   ];
 }
 
+/** The Insert menu's words, translated by the caller. */
+export type SectionsInsertMenuLabels = {
+  pageBreak: string;
+  heading: string;
+  paragraph: string;
+  duplicate: string;
+};
+
 export function buildSectionsInsertMenu(opts: {
+  labels: SectionsInsertMenuLabels;
   canInsert: boolean;
   canDuplicate: boolean;
   onInsert: (kind: DocumentsInsertKind) => void;
@@ -77,26 +99,26 @@ export function buildSectionsInsertMenu(opts: {
   return [
     {
       id: 'page-break',
-      label: 'Page break',
+      label: opts.labels.pageBreak,
       disabled: !opts.canInsert,
       onSelect: () => opts.onInsert('page-break'),
     },
     {
       id: 'heading',
-      label: 'Heading',
+      label: opts.labels.heading,
       disabled: !opts.canInsert,
       onSelect: () => opts.onInsert('heading'),
     },
     {
       id: 'paragraph',
-      label: 'Paragraph',
+      label: opts.labels.paragraph,
       disabled: !opts.canInsert,
       onSelect: () => opts.onInsert('paragraph'),
     },
     { id: 'sep-dup', kind: 'separator' },
     {
       id: 'duplicate',
-      label: 'Duplicate page',
+      label: opts.labels.duplicate,
       disabled: !opts.canDuplicate,
       onSelect: opts.onDuplicate,
     },
@@ -194,11 +216,16 @@ export function DocumentsMenuBar({
   paragraphStyleDisabled,
 }: DocumentsMenuBarProps) {
   const mod = modKey();
+  const t = useTranslations('documents.menu');
+  const tm = useTranslations('documents.office.menu');
+  const tc = useTranslations('common');
+  const nav = useNavText();
+  const styleLabel = useParagraphStyleLabel();
 
   const fileItems: MenuEntry[] = [
     {
       id: 'new',
-      label: 'New document',
+      label: t('newDocument'),
       disabled: newDisabled,
       onSelect: onNewPresentation,
     },
@@ -207,7 +234,7 @@ export function DocumentsMenuBar({
   if (onCommit) {
     saveItems.push({
       id: 'commit',
-      label: 'Save',
+      label: tm('save'),
       shortcut: `${mod}S`,
       disabled: commitDisabled,
       onSelect: onCommit,
@@ -216,7 +243,7 @@ export function DocumentsMenuBar({
   if (onSaveToMyDrive) {
     saveItems.push({
       id: 'save-to-my-drive',
-      label: 'Save to My Files',
+      label: tm('saveToMyFiles'),
       disabled: saveToMyDriveDisabled,
       onSelect: onSaveToMyDrive,
     });
@@ -225,7 +252,7 @@ export function DocumentsMenuBar({
   if (onExportPdf) {
     exportItems.push({
       id: 'export-pdf',
-      label: 'Print / Save as PDF',
+      label: tm('printPdf'),
       disabled: exportDisabled,
       onSelect: onExportPdf,
     });
@@ -233,7 +260,7 @@ export function DocumentsMenuBar({
   if (!onExportPdf && onExportPptx) {
     exportItems.push({
       id: 'export-pdf',
-      label: 'Print / Save as PDF',
+      label: tm('printPdf'),
       disabled: exportDisabled,
       onSelect: onExportPptx,
     });
@@ -241,7 +268,7 @@ export function DocumentsMenuBar({
   if (onExportHtml) {
     exportItems.push({
       id: 'export-html',
-      label: 'Export HTML',
+      label: tm('exportHtml'),
       disabled: exportDisabled,
       onSelect: onExportHtml,
     });
@@ -259,6 +286,13 @@ export function DocumentsMenuBar({
   // vanishing, so the bar looks identical everywhere in Documents.
   const canToggleManualEdit = Boolean(onManualEditChange) && mode !== 'code';
   const editItems = buildSectionsEditMenu({
+    labels: {
+      undo: tm('undo'),
+      redo: tm('redo'),
+      duplicate: t('duplicatePage'),
+      delete: t('deletePage'),
+      manualEdit: tm('manualEdit'),
+    },
     canDuplicate: Boolean(onDuplicateSection) && !duplicateSectionDisabled,
     canDelete: Boolean(onDeleteSection) && !deleteSectionDisabled,
     mod,
@@ -271,6 +305,7 @@ export function DocumentsMenuBar({
 
   const insertHandler = onInsert || onInsertSection;
   const insertItems = buildSectionsInsertMenu({
+    labels: { pageBreak: t('pageBreak'), heading: t('heading'), paragraph: t('paragraph'), duplicate: t('duplicatePage') },
     canInsert: Boolean(insertHandler) && !insertSectionDisabled,
     canDuplicate: Boolean(onDuplicateSection) && !duplicateSectionDisabled,
     onInsert: (kind) => insertHandler?.(kind),
@@ -281,14 +316,14 @@ export function DocumentsMenuBar({
   const viewItems: MenuEntry[] = [
     {
       id: 'preview',
-      label: 'Preview',
+      label: tm('preview'),
       disabled: !canChangeMode,
       checked: mode === 'preview',
       onSelect: () => onModeChange?.('preview'),
     },
     {
       id: 'code',
-      label: 'Code',
+      label: tm('code'),
       disabled: !canChangeMode,
       checked: mode === 'code',
       onSelect: () => onModeChange?.('code'),
@@ -296,7 +331,7 @@ export function DocumentsMenuBar({
     { id: 'sep-refresh', kind: 'separator' },
     {
       id: 'refresh',
-      label: 'Refresh',
+      label: tc('refresh'),
       shortcut: `${mod}R`,
       disabled: !onRefresh || refreshDisabled,
       onSelect: () => onRefresh?.(),
@@ -304,16 +339,16 @@ export function DocumentsMenuBar({
   ];
 
   const menus: [string, string, MenuEntry[]][] = [
-    ['file', 'File', fileItems],
-    ['edit', 'Edit', editItems],
-    ['view', 'View', viewItems],
-    ['insert', 'Insert', insertItems],
+    ['file', tm('file'), fileItems],
+    ['edit', tm('edit'), editItems],
+    ['view', tm('view'), viewItems],
+    ['insert', tm('insert'), insertItems],
   ];
 
   return (
     <MenuBar
-      label="Documents menus"
-      title="Documents"
+      label={t('menus')}
+      title={nav.label('documents')}
       trailing={trailing}
       testId="documents-menu-bar"
       data-new-disabled={newDisabled ? 'true' : undefined}
@@ -325,14 +360,14 @@ export function DocumentsMenuBar({
         testId="documents-style-picker"
         disabled={paragraphStyleDisabled || !onParagraphStyleChange}
         trigger={
-          <button type="button" aria-label="Paragraph style" className={cn(menuClasses.trigger, 'min-w-[7.5rem] justify-between')}>
-            <span className="truncate">{DOCUMENT_PARAGRAPH_STYLES.find((item) => item.id === paragraphStyle)?.label || 'Normal text'}</span>
+          <button type="button" aria-label={t('paragraphStyle')} className={cn(menuClasses.trigger, 'min-w-[7.5rem] justify-between')}>
+            <span className="truncate">{styleLabel(DOCUMENT_PARAGRAPH_STYLES.find((item) => item.id === paragraphStyle)?.id ?? 'normal')}</span>
             <ChevronDown size={11} className="opacity-60" />
           </button>
         }
         items={DOCUMENT_PARAGRAPH_STYLES.map((item) => ({
           id: item.id,
-          label: item.label,
+          label: styleLabel(item.id),
           checked: item.id === paragraphStyle,
           testId: `documents-style-${item.id}`,
           onSelect: () => onParagraphStyleChange?.(item.id),

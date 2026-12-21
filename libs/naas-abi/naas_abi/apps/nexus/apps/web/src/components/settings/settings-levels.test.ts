@@ -68,9 +68,11 @@ describe('the levels of Settings', () => {
       level.groups.flatMap((group) => group.links.map((link) => ({ level: level.id, ...link })))
     );
     expect(links.filter((link) => !link.description).map((link) => `${link.level} › ${link.label}`)).toEqual([]);
+    const en = testTranslator('en');
     for (const link of links) {
-      expect(link.description!.length, `${link.level} › ${link.label}`).toBeLessThanOrEqual(80);
-      expect(link.description!.endsWith('.'), `${link.level} › ${link.label}`).toBe(false);
+      const description = en(link.description!.key as never, link.description!.values as never);
+      expect(description.length, `${link.level} › ${link.label}`).toBeLessThanOrEqual(80);
+      expect(description.endsWith('.'), `${link.level} › ${link.label}`).toBe(false);
     }
   });
 

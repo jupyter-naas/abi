@@ -7,7 +7,7 @@ import { WorkspaceSettingsLayoutRoot } from './workspace-settings-layout';
  */
 export default function Layout({ children }: { children: React.ReactNode }) {
   return (
-    <IntlScope namespaces={['settings', 'access', 'people', 'invitations']}>
+    <IntlScope namespaces={['settings', 'access', 'people', 'invitations', 'home']}>
       <WorkspaceSettingsLayoutRoot>{children}</WorkspaceSettingsLayoutRoot>
     </IntlScope>
   );

@@ -31,6 +31,7 @@ function Harness({ onApply }: { onApply: (level: string, keys: string[]) => void
     createElement(BulkAccessBar, {
       selection,
       noun: 'feature',
+      plural: 'features',
       levels: ['none', 'read', 'write', 'admin'],
       onApply: (level: string) => {
         onApply(level, [...selection.selected]);
@@ -80,10 +81,10 @@ describe('batch changes of access', () => {
   it('says which rows a level does not fit', () => {
     const en = testTranslator('en');
     const say = (message: ReturnType<typeof bulkSkipped>) => message && en(message.key as never, message.values as never);
-    expect(say(bulkSkipped(3, 1, 'feature', 'this level'))).toBe('1 of the 3 features cannot take this level and stays as it is.');
-    expect(bulkSkipped(3, 0, 'feature', 'this level')).toBeNull();
-    expect(say(bulkSkipped(2, 1, 'skill', 'this change'))).toBe('1 of the 2 skills cannot take this change and stays as it is.');
-    expect(say(bulkSkipped(3, 2, 'skill', 'this change'))).toBe('2 of the 3 skills cannot take this change and stay as they are.');
+    expect(say(bulkSkipped(3, 1, 'feature', 'this level', 'features'))).toBe('1 of the 3 features cannot take this level and stays as it is.');
+    expect(bulkSkipped(3, 0, 'feature', 'this level', 'features')).toBeNull();
+    expect(say(bulkSkipped(2, 1, 'skill', 'this change', 'skills'))).toBe('1 of the 2 skills cannot take this change and stays as it is.');
+    expect(say(bulkSkipped(3, 2, 'skill', 'this change', 'skills'))).toBe('2 of the 3 skills cannot take this change and stay as they are.');
   });
 
   it('switches the selected rows of an on/off column on or off, asked first, in the words of the page', async () => {
@@ -107,6 +108,7 @@ describe('batch changes of access', () => {
         createElement(BulkBar, {
           selection,
           noun: 'skill',
+          plural: 'skills',
           actions,
           onApply: (id: string) => {
             applied.push(id);

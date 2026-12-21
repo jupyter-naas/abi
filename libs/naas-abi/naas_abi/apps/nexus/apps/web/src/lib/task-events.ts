@@ -2,9 +2,14 @@
  * One-line summaries of task events, shared by the sidebar feed and the task
  * drawer's Activity tab. The feed names the task ("moved “Spec” from Ready to
  * Review"); the drawer, already on the task, leaves it out ("moved it from …").
+ *
+ * A summary is a message of the catalog (`tasks.events.*`), to show with `useText()`
+ * after the actor's name; the names it holds (members, stages, labels) are data.
  */
 
-import { githubIssueRef, parseIsoDate, type TaskActivity, type TaskActivityField } from '@/lib/tasks';
+import { formatter as pageFormatter, type Formatter } from '@/i18n/format';
+import { msg, type Message, type MessageValues } from '@/i18n/message';
+import { formatDay, githubIssueRef, type TaskActivity, type TaskActivityField } from '@/lib/tasks';
 
 export interface TaskEventNames {
   member: (userId: string) => string;
@@ -14,124 +19,151 @@ export interface TaskEventNames {
   priority: (key: string) => string;
 }
 
-/** What each event kind is called in the feed settings. */
-export const TASK_EVENT_LABELS: Record<TaskActivityField, string> = {
-  created: 'Task created',
-  title: 'Renamed',
-  content: 'Description edited',
-  stage: 'Stage changed',
-  assignees: 'Assignees changed',
-  priority: 'Priority changed',
-  due_date: 'Due date changed',
-  labels: 'Labels changed',
-  github_issue: 'GitHub issue linked or unlinked',
-  iteration: 'Moved to another iteration',
-  archived: 'Archived or restored',
-  deleted: 'Task deleted',
-  comment_added: 'Comment added',
-  comment_replied: 'Reply to a comment',
-  comment_removed: 'Comment removed',
-};
+/** The groups the feed settings show event kinds in (`tasks.events.groups.<id>`). */
+export type TaskEventGroupId = 'tasks' | 'changes' | 'comments';
 
-/** Event kinds grouped as the settings show them. */
-export const TASK_EVENT_GROUPS: { label: string; fields: TaskActivityField[] }[] = [
-  { label: 'Tasks', fields: ['created', 'archived', 'deleted'] },
+/** Event kinds grouped as the settings show them; each kind's name is `tasks.events.kinds.<field>`. */
+export const TASK_EVENT_GROUPS: { id: TaskEventGroupId; fields: TaskActivityField[] }[] = [
+  { id: 'tasks', fields: ['created', 'archived', 'deleted'] },
   {
-    label: 'Changes',
+    id: 'changes',
     fields: ['title', 'content', 'stage', 'assignees', 'priority', 'due_date', 'labels', 'github_issue', 'iteration'],
   },
-  { label: 'Comments', fields: ['comment_added', 'comment_replied', 'comment_removed'] },
+  { id: 'comments', fields: ['comment_added', 'comment_replied', 'comment_removed'] },
 ];
+
+/** The summaries of `tasks.events.summary`. */
+type SummaryKey =
+  | 'created'
+  | 'renamed'
+  | 'content'
+  | 'stage'
+  | 'assigned'
+  | 'unassigned'
+  | 'reassigned'
+  | 'assigneesChanged'
+  | 'prioritySet'
+  | 'priorityRemoved'
+  | 'dueDateSet'
+  | 'dueDateCleared'
+  | 'labelsAdded'
+  | 'labelsRemoved'
+  | 'labelsAddedRemoved'
+  | 'labelsChanged'
+  | 'githubLinked'
+  | 'githubUnlinked'
+  | 'iteration'
+  | 'backlog'
+  | 'archived'
+  | 'restored'
+  | 'deleted'
+  | 'commented'
+  | 'replied'
+  | 'commentRemoved'
+  | 'changed';
 
 const asList = (value: unknown): string[] => (Array.isArray(value) ? value.map(String) : []);
 const asText = (value: unknown): string => (value === null || value === undefined ? '' : String(value));
 
-const joinNames = (names: string[]) =>
-  names.length <= 2 ? names.join(' and ') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
-
-const day = (value: unknown) =>
-  parseIsoDate(String(value)).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
-
 /**
  * What happened, after the actor's name: "moved “Spec” from Ready to Review".
  * ``withTask`` names the task (the feed); without it the task is "it".
+ * ``format`` joins names and writes dates in the page's language (the page's formatter by default).
  */
 export function describeTaskEvent(
   entry: TaskActivity,
   names: TaskEventNames,
-  { withTask = false }: { withTask?: boolean } = {},
-): string {
-  const task = withTask ? `“${entry.task_title || 'Untitled task'}”` : 'it';
-  const on = withTask ? ` on ${task}` : '';
-  const quote = (value: unknown) => (asText(value) ? `: “${asText(value)}”` : '');
+  { withTask = false, format = pageFormatter() }: { withTask?: boolean; format?: Formatter } = {},
+): Message {
+  const join = (items: string[]) => format.list(items, { type: 'conjunction' });
+  // Every summary knows whether it names the task, and which.
+  const base: MessageValues = {
+    mode: withTask ? 'feed' : 'task',
+    titled: entry.task_title ? 'yes' : 'no',
+    task: entry.task_title || '',
+  };
+  const event = (key: SummaryKey, values: MessageValues = {}) =>
+    msg(`tasks.events.summary.${key}`, { ...base, ...values });
+  /** A comment's text, quoted after the summary when there is one. */
+  const quote = (value: unknown): MessageValues => ({ quoted: asText(value) ? 'yes' : 'no', comment: asText(value) });
 
   switch (entry.field) {
     case 'created':
-      return withTask ? `created ${task}` : 'created the task';
+      return event('created');
     case 'title':
-      return `renamed “${asText(entry.old_value)}” to “${asText(entry.new_value)}”`;
+      return event('renamed', { from: asText(entry.old_value), to: asText(entry.new_value) });
     case 'content':
-      return withTask ? `edited the description of ${task}` : 'edited the description';
+      return event('content');
     case 'stage':
-      return `moved ${task} from ${names.stage(asText(entry.old_value))} to ${names.stage(asText(entry.new_value))}`;
+      return event('stage', {
+        from: names.stage(asText(entry.old_value)),
+        to: names.stage(asText(entry.new_value)),
+      });
     case 'assignees': {
       const before = asList(entry.old_value);
       const after = asList(entry.new_value);
       const added = after.filter((id) => !before.includes(id)).map(names.member);
       const removed = before.filter((id) => !after.includes(id)).map(names.member);
-      const target = withTask ? task : 'the task';
-      const parts = [
-        added.length ? `assigned ${joinNames(added)} to ${target}` : '',
-        removed.length ? `unassigned ${joinNames(removed)} from ${target}` : '',
-      ].filter(Boolean);
-      return parts.join(' and ') || `changed the assignees${on}`;
+      if (added.length && removed.length) return event('reassigned', { added: join(added), removed: join(removed) });
+      if (added.length) return event('assigned', { added: join(added) });
+      if (removed.length) return event('unassigned', { removed: join(removed) });
+      return event('assigneesChanged');
     }
     case 'priority':
       return entry.new_value
-        ? `set the priority${on} to ${names.priority(asText(entry.new_value))}`
-        : `removed the priority${on}`;
+        ? event('prioritySet', { priority: names.priority(asText(entry.new_value)) })
+        : event('priorityRemoved');
     case 'due_date':
-      return entry.new_value ? `set the due date${on} to ${day(entry.new_value)}` : `cleared the due date${on}`;
+      return entry.new_value
+        ? event('dueDateSet', { date: formatDay(format, asText(entry.new_value)) })
+        : event('dueDateCleared');
     case 'labels': {
       const before = asList(entry.old_value);
       const after = asList(entry.new_value);
       const added = after.filter((l) => !before.includes(l));
       const removed = before.filter((l) => !after.includes(l));
-      const parts = [
-        added.length ? `added ${added.length === 1 ? 'label' : 'labels'} ${joinNames(added)}` : '',
-        removed.length ? `removed ${removed.length === 1 ? 'label' : 'labels'} ${joinNames(removed)}` : '',
-      ].filter(Boolean);
-      return `${parts.join(' and ') || 'changed the labels'}${on}`;
+      if (added.length && removed.length) {
+        return event('labelsAddedRemoved', {
+          addedCount: added.length,
+          added: join(added),
+          removedCount: removed.length,
+          removed: join(removed),
+        });
+      }
+      if (added.length) return event('labelsAdded', { count: added.length, added: join(added) });
+      if (removed.length) return event('labelsRemoved', { count: removed.length, removed: join(removed) });
+      return event('labelsChanged');
     }
     case 'github_issue': {
       const issue = (value: unknown) => githubIssueRef(asText(value)) ?? asText(value);
       return entry.new_value
-        ? `linked ${withTask ? task : 'it'} to GitHub issue ${issue(entry.new_value)}`
-        : `unlinked GitHub issue ${issue(entry.old_value)}${withTask ? ` from ${task}` : ''}`;
+        ? event('githubLinked', { issue: issue(entry.new_value) })
+        : event('githubUnlinked', { issue: issue(entry.old_value) });
     }
-    case 'iteration': {
-      const target = entry.new_value ? names.iteration(asText(entry.new_value)) : 'the backlog';
-      return `moved ${task} to ${target}`;
-    }
+    case 'iteration':
+      return entry.new_value
+        ? event('iteration', { iteration: names.iteration(asText(entry.new_value)) })
+        : event('backlog');
     case 'archived':
-      return entry.new_value ? `archived ${withTask ? task : 'the task'}` : `restored ${withTask ? task : 'the task'}`;
+      return event(entry.new_value ? 'archived' : 'restored');
     case 'deleted':
-      return withTask ? `deleted ${task}` : 'deleted the task';
+      return event('deleted');
     case 'comment_added':
-      return `commented${on}${quote(entry.new_value)}`;
-    case 'comment_replied': {
-      const to = entry.old_value ? ` to ${names.member(asText(entry.old_value))}` : '';
-      return `replied${to}${on}${quote(entry.new_value)}`;
-    }
+      return event('commented', quote(entry.new_value));
+    case 'comment_replied':
+      return event('replied', {
+        replyTo: entry.old_value ? 'yes' : 'no',
+        member: entry.old_value ? names.member(asText(entry.old_value)) : '',
+        ...quote(entry.new_value),
+      });
     case 'comment_removed': {
-      const whose = entry.new_value && entry.new_value === entry.actor_id
-        ? 'their comment'
-        : entry.new_value
-          ? `${names.member(asText(entry.new_value))}’s comment`
-          : 'a comment';
-      return `removed ${whose}${on}`;
+      const whose = entry.new_value && entry.new_value === entry.actor_id ? 'own' : entry.new_value ? 'member' : 'other';
+      return event('commentRemoved', {
+        whose,
+        member: entry.new_value ? names.member(asText(entry.new_value)) : '',
+      });
     }
     default:
-      return `changed ${entry.field}${on}`;
+      return event('changed', { field: entry.field });
   }
 }

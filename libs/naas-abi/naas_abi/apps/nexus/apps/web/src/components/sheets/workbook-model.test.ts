@@ -32,7 +32,7 @@ describe('workbook editing', () => {
   it('renames references without rewriting quoted strings', () => {
     const next = renameSheet(model, 0, 'My Inputs');
     expect(next.sheets[1].rows[0]).toEqual(["='My Inputs'!B2", '=IF(1,"Inputs!B2",0)']);
-    expect(() => renameSheet(model, 0, 'summary')).toThrow('already exists');
+    expect(() => renameSheet(model, 0, 'summary')).toThrow('sheets.grid.nameTaken');
     expect(() => renameSheet(model, 0, 'a/b')).toThrow();
   });
 });

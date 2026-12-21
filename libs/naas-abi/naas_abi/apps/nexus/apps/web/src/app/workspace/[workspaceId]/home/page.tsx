@@ -6,6 +6,7 @@ import { File, Folder, MessageSquare } from 'lucide-react';
 import { appsPath } from '@/app/workspace/[workspaceId]/apps/lib/apps-route';
 import { filesBrowsePath, filesNavigationQuery } from '@/app/workspace/[workspaceId]/files/lib/files-route';
 import { Header } from '@/components/shell/header';
+import { useNavText } from '@/components/shell/nav-registry';
 import { getWorkspacePath } from '@/components/shell/sidebar/utils';
 import { useFeature } from '@/hooks/use-feature';
 import { useFeatureEntryPath } from '@/hooks/use-feature-entry-path';
@@ -27,6 +28,7 @@ import { deskSurfaceIcons, resolveDeskImageUrl, type DeskSurfaceId } from './hom
 import type { StarredItem } from '@/stores/files';
 
 export default function HomePage() {
+  const nav = useNavText();
   const router = useRouter();
   const isMobile = useIsMobile();
   const currentWorkspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
@@ -170,6 +172,7 @@ export default function HomePage() {
       workspaceId: currentWorkspaceId,
       isMobile,
       surfaces: surfaceIcons,
+      surfaceLabel: (section) => nav.label(section),
       apps,
       starredItems: desktopFiles,
       onOpenSurface: openSurface,
@@ -177,6 +180,7 @@ export default function HomePage() {
       onOpenStarred: openStarred,
     });
   }, [
+    nav,
     currentWorkspaceId,
     isMobile,
     surfaceIcons,
@@ -195,13 +199,13 @@ export default function HomePage() {
           type="button"
           className="flex w-[88px] flex-col items-center gap-3 text-white"
           onClick={() => openSurface(section)}
-          title={section === 'chat' ? 'Chat' : 'Files'}
+          title={nav.label(section)}
         >
           <span className="flex h-14 w-14 items-center justify-center bg-black/35 shadow-lg">
             {section === 'chat' ? <MessageSquare size={28} /> : <Folder size={28} />}
           </span>
           <span className="w-full break-words text-center text-[11px] font-medium leading-tight [text-shadow:0_1px_2px_rgba(0,0,0,0.8)]">
-            {section === 'chat' ? 'Chat' : 'Files'}
+            {nav.label(section)}
           </span>
         </button>
       ),
@@ -274,7 +278,7 @@ export default function HomePage() {
   return (
     <div className="flex h-full flex-col">
       <Header
-        title={workspace?.name || 'Home'}
+        title={workspace?.name || nav.label('home')}
         nav={
           <HomeMenuBar
             fileMenuRows={fileMenuRows}

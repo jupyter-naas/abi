@@ -1,3 +1,4 @@
+import type { Text } from '@/i18n/message';
 import type { OfficeKindId, OfficeTemplatePreview } from './office-kinds';
 import {
   resolveDocumentsTemplateId,
@@ -27,14 +28,14 @@ type Template = { id: string; name: string; source?: string; is_default?: boolea
 /** The seed catalog of one kind: its own template library, behind one shape. */
 export type OfficeTemplateCatalog = {
   /** Gallery strip: catalog order, Blank where the kind pins it. */
-  homeCards: (templates: Template[]) => Array<{ id: string; label: string; blank?: boolean }>;
+  homeCards: (templates: Template[]) => Array<{ id: string; label: Text; blank?: boolean }>;
   /** Sidebar New caret. */
   menuRows: (
     templates: Template[],
   ) => Array<{ kind: 'heading'; id: string; label: string } | { kind: 'template'; id: string; label: string; swatch?: string }>;
   previewColors: (templateId: string | null | undefined, templates: Template[]) => OfficeTemplatePreview;
   /** How a template's first part reads as a cover title. */
-  partLabel: (part: { eyebrow: string; title: string }) => string;
+  partLabel: (part: { eyebrow: string; title: string }) => Text;
   /** Seed a plain New click sends, or undefined to let the server decide. */
   defaultTemplateId: (templates: Template[]) => string | undefined;
 };

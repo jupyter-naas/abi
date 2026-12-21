@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
+import { useFormatter, useTranslations } from 'next-intl';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -21,9 +22,12 @@ import { AppFileTree } from '@/components/apps-builder/app-file-tree';
 import { AppPreviewFrame } from '@/components/apps-builder/app-preview-frame';
 import { AppsMenuBar } from '@/components/apps-builder/apps-menu-bar';
 import { useConfirm, usePrompt } from '@/components/ui/dialogs';
+import { fileSize } from '@/i18n/format';
+import { msg, useText, type Text } from '@/i18n/message';
 import {
   appEditorPath,
   appProjectsApi,
+  appProjectsErrorText,
   languageForPath,
   previewUrl,
   type AppProject,
@@ -55,11 +59,16 @@ export default function AppEditorPage() {
   const { prompt, dialog: promptDialog } = usePrompt();
   const { confirm, dialog: confirmDialog } = useConfirm();
   const agentWriting = useAppProjectsStore((s) => s.agentWriting);
+  const t = useTranslations('apps.editor');
+  const tApps = useTranslations('apps');
+  const tc = useTranslations('common');
+  const text = useText();
+  const format = useFormatter();
 
   const [project, setProject] = useState<AppProject | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [status, setStatus] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<Text | null>(null);
+  const [error, setError] = useState<Text | null>(null);
+  const [status, setStatus] = useState<Text | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [openPath, setOpenPath] = useState<string | null>(null);
   const [buffers, setBuffers] = useState<Record<string, Buffer>>({});
@@ -110,7 +119,7 @@ export default function AppEditorPage() {
           [path]: { content: file.content ?? '', binary: file.binary, size: file.size },
         }));
       } catch (e) {
-        setError((e as Error).message);
+        setError(appProjectsErrorText(e));
       }
     },
     [workspaceId, slug],
@@ -128,7 +137,8 @@ export default function AppEditorPage() {
       setPreviewPath(token.path);
       return token.expires_in;
     } catch (e) {
-      setError(`Preview unavailable: ${(e as Error).message}`);
+      const reason = appProjectsErrorText(e);
+      setError(typeof reason === 'string' ? msg('apps.editor.previewUnavailable', { reason }) : reason);
       return null;
     }
   }, [workspaceId, slug]);
@@ -151,7 +161,7 @@ export default function AppEditorPage() {
           void loadFile(first, { force: true });
         }
       } catch (e) {
-        if (!cancelled) setLoadError((e as Error).message);
+        if (!cancelled) setLoadError(appProjectsErrorText(e));
       }
     })();
     appProjectsApi.submitConfig(workspaceId).then(setSubmitConfig).catch(() => setSubmitConfig(null));
@@ -197,7 +207,7 @@ export default function AppEditorPage() {
         setProject((prev) => (prev ? { ...prev, dirty: true } : prev));
         setPreviewVersion((v) => v + 1);
       } catch (e) {
-        setError((e as Error).message);
+        setError(appProjectsErrorText(e));
       }
     },
     [workspaceId, slug],
@@ -243,9 +253,9 @@ export default function AppEditorPage() {
             setOpenPath(next.entry ?? next.files[0]?.path ?? null);
           }
           setPreviewVersion((v) => v + 1);
-          setStatus('Updated by the Apps agent');
+          setStatus(msg('apps.editor.status.agentUpdated'));
         } catch (e) {
-          setError((e as Error).message);
+          setError(appProjectsErrorText(e));
         }
       })();
     };
@@ -265,11 +275,15 @@ export default function AppEditorPage() {
     try {
       await flushAll();
       const result = await appProjectsApi.save(workspaceId, slug);
-      setStatus(result.saved && result.commit ? `Saved ${result.commit.sha.slice(0, 7)}` : 'Nothing to save');
+      setStatus(
+        result.saved && result.commit
+          ? msg('apps.editor.status.saved', { sha: result.commit.sha.slice(0, 7) })
+          : msg('apps.editor.status.nothingToSave'),
+      );
       await refreshProject();
       if (history) setHistory(await appProjectsApi.history(workspaceId, slug));
     } catch (e) {
-      setError((e as Error).message);
+      setError(appProjectsErrorText(e));
     } finally {
       setBusy(null);
     }
@@ -296,10 +310,10 @@ export default function AppEditorPage() {
 
   const createFile = async () => {
     const path = await prompt({
-      title: 'New file',
-      description: 'Path inside the app, e.g. js/chart.js or pages/about.html',
+      title: t('newFile.title'),
+      description: t('newFile.description'),
       placeholder: 'js/chart.js',
-      confirmLabel: 'Create',
+      confirmLabel: tc('create'),
     });
     if (!path) return;
     try {
@@ -308,12 +322,12 @@ export default function AppEditorPage() {
       setOpenPath(written.path);
       setBuffers((prev) => ({ ...prev, [written.path]: { content: '', binary: false, size: 0 } }));
     } catch (e) {
-      setError((e as Error).message);
+      setError(appProjectsErrorText(e));
     }
   };
 
   const deleteFile = async (path: string) => {
-    if (!(await confirm({ title: `Delete ${path}?`, confirmLabel: 'Delete', destructive: true }))) return;
+    if (!(await confirm({ title: t('deleteFile', { path }), confirmLabel: tc('delete'), destructive: true }))) return;
     try {
       await appProjectsApi.deleteFile(workspaceId, slug, path);
       setBuffers((prev) => {
@@ -325,15 +339,15 @@ export default function AppEditorPage() {
       if (openPath === path) setOpenPath(next.entry ?? next.files[0]?.path ?? null);
       setPreviewVersion((v) => v + 1);
     } catch (e) {
-      setError((e as Error).message);
+      setError(appProjectsErrorText(e));
     }
   };
 
   const discard = async () => {
     const ok = await confirm({
-      title: 'Discard unsaved changes?',
-      description: 'The app goes back to its last saved version, for everyone in the workspace.',
-      confirmLabel: 'Discard',
+      title: t('discard.title'),
+      description: t('discard.description'),
+      confirmLabel: t('discard.confirm'),
       destructive: true,
     });
     if (!ok) return;
@@ -348,9 +362,9 @@ export default function AppEditorPage() {
       setOpenPath(path);
       if (path) void loadFile(path, { force: true });
       setPreviewVersion((v) => v + 1);
-      setStatus('Changes discarded');
+      setStatus(msg('apps.editor.status.discarded'));
     } catch (e) {
-      setError((e as Error).message);
+      setError(appProjectsErrorText(e));
     }
   };
 
@@ -360,7 +374,7 @@ export default function AppEditorPage() {
       await flushAll();
       setIssues(await appProjectsApi.check(workspaceId, slug));
     } catch (e) {
-      setError((e as Error).message);
+      setError(appProjectsErrorText(e));
     } finally {
       setBusy(null);
     }
@@ -374,7 +388,7 @@ export default function AppEditorPage() {
     try {
       setHistory(await appProjectsApi.history(workspaceId, slug));
     } catch (e) {
-      setError((e as Error).message);
+      setError(appProjectsErrorText(e));
     }
   };
 
@@ -383,18 +397,18 @@ export default function AppEditorPage() {
     let targetModule: string | undefined;
     if (!project.origin?.repo_path) {
       const choice = await prompt({
-        title: 'Submit to the source repository',
-        description: `Module that will hold this new app (${submitConfig.modules.join(', ')}).`,
+        title: t('submit.newTitle'),
+        description: t('submit.newDescription', { modules: submitConfig.modules.join(', ') }),
         defaultValue: submitConfig.default_module ?? submitConfig.modules[0] ?? '',
-        confirmLabel: 'Submit',
+        confirmLabel: tc('submit'),
       });
       if (!choice) return;
       targetModule = choice.trim();
     } else {
       const ok = await confirm({
-        title: `Submit ${project.title} for review?`,
-        description: `Saves, then creates a branch in ${submitConfig.repo} with the changes to ${project.origin.repo_path}. Nothing goes live until the tech team merges it.`,
-        confirmLabel: 'Submit',
+        title: t('submit.title', { title: project.title }),
+        description: t('submit.description', { repo: submitConfig.repo ?? '', path: project.origin.repo_path }),
+        confirmLabel: tc('submit'),
         destructive: false,
       });
       if (!ok) return;
@@ -405,9 +419,9 @@ export default function AppEditorPage() {
       await flushAll();
       const submission = await appProjectsApi.submit(workspaceId, slug, targetModule);
       await refreshProject();
-      setStatus(`Submitted as ${submission.branch}`);
+      setStatus(msg('apps.editor.status.submitted', { branch: submission.branch }));
     } catch (e) {
-      setError((e as Error).message);
+      setError(appProjectsErrorText(e));
     } finally {
       setBusy(null);
     }
@@ -439,23 +453,23 @@ export default function AppEditorPage() {
   );
   const unsaved = Boolean(project?.dirty) || pending.size > 0;
   const submitTitle = !submitConfig?.configured
-    ? 'Submitting to the source repository is not configured on this platform'
+    ? t('submit.notConfigured')
     : project?.origin?.repo_path
-      ? `Open a review branch in ${submitConfig.repo} for ${project.origin.repo_path}`
-      : `Open a review branch in ${submitConfig.repo}`;
+      ? t('submit.branchFor', { repo: submitConfig.repo ?? '', path: project.origin.repo_path })
+      : t('submit.branch', { repo: submitConfig.repo ?? '' });
 
   if (loadError) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center">
-        <Header title="App" />
+        <Header title={t('app')} />
         <AlertTriangle size={32} className="text-amber-500" />
-        <p className="text-sm text-muted-foreground">{loadError}</p>
+        <p className="text-sm text-muted-foreground">{text(loadError)}</p>
         <button
           type="button"
           onClick={() => router.push(appsHome(workspaceId))}
           className="text-sm font-medium text-workspace-accent hover:underline"
         >
-          Back to apps
+          {t('backToApps')}
         </button>
       </div>
     );
@@ -480,13 +494,17 @@ export default function AppEditorPage() {
   );
 
   const newApp = async () => {
-    const title = await prompt({ title: 'New app', placeholder: 'Your App Name', confirmLabel: 'Create' });
+    const title = await prompt({
+      title: tApps('newApp.title'),
+      placeholder: tApps('newApp.placeholder'),
+      confirmLabel: tc('create'),
+    });
     if (!title) return;
     try {
       const created = await appProjectsApi.create(workspaceId, title.trim());
       router.push(appEditorPath(workspaceId, created.slug));
     } catch (e) {
-      setError((e as Error).message);
+      setError(appProjectsErrorText(e));
     }
   };
 
@@ -500,7 +518,7 @@ export default function AppEditorPage() {
         <button
           type="button"
           onClick={() => router.push(appsHome(workspaceId))}
-          title="Back to apps"
+          title={t('backToApps')}
           className="flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
         >
           <ArrowLeft size={14} />
@@ -508,15 +526,15 @@ export default function AppEditorPage() {
       }
       trailing={
         <>
-          {menuBtn('Save', () => void save(), busy === 'save' ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />, {
+          {menuBtn(tc('save'), () => void save(), busy === 'save' ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />, {
             disabled: !project || busy !== null,
-            title: 'Save (⌘S): one commit with every change',
+            title: t('actions.saveTitle'),
             primary: unsaved,
           })}
-          {menuBtn('Discard', () => void discard(), <RotateCcw size={13} />, { disabled: !project?.dirty || busy !== null })}
-          {menuBtn('Check', () => void runCheck(), busy === 'check' ? <Loader2 size={13} className="animate-spin" /> : <Stethoscope size={13} />, { disabled: !project })}
-          {menuBtn('History', () => void toggleHistory(), <History size={13} />, { disabled: !project })}
-          {menuBtn('Submit', () => void submit(), busy === 'submit' ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />, {
+          {menuBtn(t('discard.confirm'), () => void discard(), <RotateCcw size={13} />, { disabled: !project?.dirty || busy !== null })}
+          {menuBtn(t('actions.check'), () => void runCheck(), busy === 'check' ? <Loader2 size={13} className="animate-spin" /> : <Stethoscope size={13} />, { disabled: !project })}
+          {menuBtn(t('actions.history'), () => void toggleHistory(), <History size={13} />, { disabled: !project })}
+          {menuBtn(tc('submit'), () => void submit(), busy === 'submit' ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />, {
             disabled: !project || !submitConfig?.configured || busy !== null,
             title: submitTitle,
           })}
@@ -526,8 +544,12 @@ export default function AppEditorPage() {
                 <GitBranch size={12} /> {project.branch}
               </span>
             )}
-            {unsaved && <span className="text-amber-600">Unsaved</span>}
-            {status && <span className="max-w-[20rem] truncate text-muted-foreground" title={status}>{status}</span>}
+            {unsaved && <span className="text-amber-600">{t('unsaved')}</span>}
+            {status && (
+              <span className="max-w-[20rem] truncate text-muted-foreground" title={text(status)}>
+                {text(status)}
+              </span>
+            )}
           </div>
         </>
       }
@@ -537,8 +559,8 @@ export default function AppEditorPage() {
   return (
     <div className="flex h-full flex-col">
       <Header
-        title={project ? `${project.icon_emoji ? `${project.icon_emoji} ` : ''}${project.title}` : 'App'}
-        subtitle={project?.origin ? `Copy of ${project.origin.app_id}` : 'App project'}
+        title={project ? `${project.icon_emoji ? `${project.icon_emoji} ` : ''}${project.title}` : t('app')}
+        subtitle={project?.origin ? tApps('projects.copyOf', { app: project.origin.app_id }) : t('appProject')}
         nav={menuBar}
       />
       {promptDialog}
@@ -546,41 +568,46 @@ export default function AppEditorPage() {
 
       {error && (
         <div className="flex items-start gap-2 border-b border-red-500/20 bg-red-500/10 px-4 py-2 text-xs text-red-600">
-          <span className="flex-1">{error}</span>
-          <button type="button" onClick={() => setError(null)} title="Dismiss">
+          <span className="flex-1">{text(error)}</span>
+          <button type="button" onClick={() => setError(null)} title={tc('dismiss')}>
             <X size={12} />
           </button>
         </div>
       )}
       {agentWriting && (
         <div className="border-b border-workspace-accent/20 bg-workspace-accent-10 px-4 py-2 text-xs text-foreground">
-          The Apps agent is editing this app…
+          {t('agentWriting')}
         </div>
       )}
       {project?.origin?.kind === 'external' && (
         <div className="border-b border-border/60 bg-muted/40 px-4 py-2 text-xs text-muted-foreground">
-          This app is published as its own site{project.origin.url ? ` (${project.origin.url})` : ''}. The preview
-          shows its static files; server functions and sign-in do not run here.
+          {project.origin.url
+            ? t('externalSiteAt', { url: project.origin.url })
+            : t('externalSite')}
         </div>
       )}
       {project?.submission && (
         <div className="border-b border-border/60 bg-muted/40 px-4 py-2 text-xs text-muted-foreground">
-          Submitted for review as{' '}
-          <a
-            href={project.submission.pull_request_url ?? project.submission.url ?? '#'}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="font-medium text-workspace-accent hover:underline"
-          >
-            {project.submission.branch}
-          </a>
-          {project.submission.target_path ? ` → ${project.submission.target_path}` : ''}.
+          {t.rich(project.submission.target_path ? 'submittedTo' : 'submitted', {
+            branch: project.submission.branch,
+            target: project.submission.target_path ?? '',
+            link: (chunks) => (
+              <a
+                href={project.submission?.pull_request_url ?? project.submission?.url ?? '#'}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-medium text-workspace-accent hover:underline"
+              >
+                {chunks}
+              </a>
+            ),
+          })}
         </div>
       )}
 
       {!project ? (
         <div className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground">
-          <Loader2 size={16} className="animate-spin" /> Loading app…
+          <Loader2 size={16} className="animate-spin" /> {t('loading')}
         </div>
       ) : (
         <div ref={splitRef} className="flex min-h-0 flex-1">
@@ -599,7 +626,7 @@ export default function AppEditorPage() {
             </div>
             <div className="relative flex min-w-0 flex-1 flex-col">
               <div className="flex items-center gap-2 border-b border-border px-3 py-1.5 text-xs">
-                <span className="truncate font-medium text-foreground">{openPath ?? 'No file open'}</span>
+                <span className="truncate font-medium text-foreground">{openPath ?? t('noFileOpen')}</span>
                 {openPath && pending.has(openPath) && <Loader2 size={11} className="animate-spin text-muted-foreground" />}
               </div>
               {history && (
@@ -616,14 +643,14 @@ export default function AppEditorPage() {
               {issues && (
                 <div className="max-h-48 overflow-auto border-b border-border bg-muted/30 px-3 py-2 text-xs">
                   <div className="mb-1 flex items-center justify-between">
-                    <span className="font-semibold">Check</span>
-                    <button type="button" onClick={() => setIssues(null)} title="Close">
+                    <span className="font-semibold">{t('actions.check')}</span>
+                    <button type="button" onClick={() => setIssues(null)} title={tc('close')}>
                       <X size={12} />
                     </button>
                   </div>
                   {issues.length === 0 && previewErrors.length === 0 ? (
                     <p className="flex items-center gap-1 text-emerald-600">
-                      <CheckCircle2 size={12} /> No problems found.
+                      <CheckCircle2 size={12} /> {t('noProblems')}
                     </p>
                   ) : (
                     issues.map((issue, i) => (
@@ -645,15 +672,15 @@ export default function AppEditorPage() {
               <div className="min-h-0 flex-1">
                 {!openPath ? (
                   <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
-                    Pick a file on the left.
+                    {t('pickFile')}
                   </div>
                 ) : !openBuffer ? (
                   <div className="flex h-full items-center justify-center gap-2 text-xs text-muted-foreground">
-                    <Loader2 size={14} className="animate-spin" /> Opening {openPath}…
+                    <Loader2 size={14} className="animate-spin" /> {t('opening', { path: openPath })}
                   </div>
                 ) : openBuffer.binary ? (
                   <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
-                    Binary file ({openBuffer.size} bytes): not editable here.
+                    {t('binary', { size: fileSize(format, openBuffer.size) })}
                   </div>
                 ) : (
                   <MonacoEditor
@@ -699,7 +726,7 @@ export default function AppEditorPage() {
                     {message}
                   </p>
                 ))}
-                <p className="mt-1 text-muted-foreground">The Apps agent sees these errors: ask it to fix them.</p>
+                <p className="mt-1 text-muted-foreground">{t('previewErrorsHint')}</p>
               </div>
             )}
           </div>

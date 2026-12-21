@@ -1,7 +1,9 @@
 'use client';
 
 import type { ReactNode } from 'react';
+import { useTranslations } from 'next-intl';
 import { Menu, MenuBar, type MenuEntry } from '@/components/ui/menu';
+import { useNavText } from '@/components/shell/nav-registry';
 
 export type SheetsEditorMode = 'preview' | 'code';
 
@@ -23,7 +25,17 @@ export function isSheetsTypingTarget(target: EventTarget | null): boolean {
   return false;
 }
 
+/** The Edit menu's words, translated by the caller. */
+export type SheetsEditMenuLabels = {
+  undo: string;
+  redo: string;
+  duplicate: string;
+  delete: string;
+  manualEdit: string;
+};
+
 export function buildSheetsEditMenu(opts: {
+  labels: SheetsEditMenuLabels;
   canDuplicate: boolean;
   canDelete: boolean;
   mod: string;
@@ -34,18 +46,18 @@ export function buildSheetsEditMenu(opts: {
   onManualEditChange?: (enabled: boolean) => void;
 }): MenuEntry[] {
   return [
-    { id: 'undo', label: 'Undo', shortcut: `${opts.mod}Z`, disabled: true },
-    { id: 'redo', label: 'Redo', shortcut: `${opts.mod}Y`, disabled: true },
+    { id: 'undo', label: opts.labels.undo, shortcut: `${opts.mod}Z`, disabled: true },
+    { id: 'redo', label: opts.labels.redo, shortcut: `${opts.mod}Y`, disabled: true },
     { id: 'sep-history', kind: 'separator' },
     {
       id: 'duplicate',
-      label: 'Duplicate sheet tab',
+      label: opts.labels.duplicate,
       disabled: !opts.canDuplicate,
       onSelect: opts.onDuplicate,
     },
     {
       id: 'delete',
-      label: 'Delete sheet tab',
+      label: opts.labels.delete,
       shortcut: 'Del',
       disabled: !opts.canDelete,
       onSelect: opts.onDelete,
@@ -53,7 +65,7 @@ export function buildSheetsEditMenu(opts: {
     { id: 'sep-manual-edit', kind: 'separator' },
     {
       id: 'manual-edit',
-      label: 'Manual edit',
+      label: opts.labels.manualEdit,
       disabled: !opts.canManualEdit,
       checked: Boolean(opts.manualEdit),
       onSelect: () => opts.onManualEditChange?.(!opts.manualEdit),
@@ -61,7 +73,11 @@ export function buildSheetsEditMenu(opts: {
   ];
 }
 
+/** The Insert menu's words, translated by the caller. */
+export type SheetsInsertMenuLabels = { newTab: string; duplicate: string };
+
 export function buildSheetsInsertMenu(opts: {
+  labels: SheetsInsertMenuLabels;
   canInsert: boolean;
   canDuplicate: boolean;
   onInsertTab: () => void;
@@ -70,13 +86,13 @@ export function buildSheetsInsertMenu(opts: {
   return [
     {
       id: 'new-tab',
-      label: 'New sheet tab',
+      label: opts.labels.newTab,
       disabled: !opts.canInsert,
       onSelect: opts.onInsertTab,
     },
     {
       id: 'duplicate',
-      label: 'Duplicate sheet tab',
+      label: opts.labels.duplicate,
       disabled: !opts.canDuplicate,
       onSelect: opts.onDuplicate,
     },
@@ -156,11 +172,15 @@ export function SheetsMenuBar({
   trailing,
 }: SheetsMenuBarProps) {
   const mod = modKey();
+  const t = useTranslations('sheets.menu');
+  const tm = useTranslations('documents.office.menu');
+  const tc = useTranslations('common');
+  const nav = useNavText();
 
   const fileItems: MenuEntry[] = [
     {
       id: 'new',
-      label: 'New Workbook',
+      label: t('newWorkbook'),
       onSelect: onNewWorkbook,
     },
   ];
@@ -168,7 +188,7 @@ export function SheetsMenuBar({
   if (onCommit) {
     saveItems.push({
       id: 'commit',
-      label: 'Save',
+      label: tm('save'),
       shortcut: `${mod}S`,
       disabled: commitDisabled,
       onSelect: onCommit,
@@ -177,7 +197,7 @@ export function SheetsMenuBar({
   if (onSaveToMyDrive) {
     saveItems.push({
       id: 'save-to-my-drive',
-      label: 'Save to My Files',
+      label: tm('saveToMyFiles'),
       disabled: saveToMyDriveDisabled,
       onSelect: onSaveToMyDrive,
     });
@@ -186,7 +206,7 @@ export function SheetsMenuBar({
   if (onExportXlsx) {
     exportItems.push({
       id: 'export-xlsx',
-      label: 'Export to Excel (XLSX)',
+      label: t('exportXlsx'),
       disabled: exportDisabled,
       onSelect: onExportXlsx,
     });
@@ -194,7 +214,7 @@ export function SheetsMenuBar({
   if (onExportHtml) {
     exportItems.push({
       id: 'export-html',
-      label: 'Export HTML',
+      label: tm('exportHtml'),
       disabled: exportDisabled,
       onSelect: onExportHtml,
     });
@@ -212,6 +232,13 @@ export function SheetsMenuBar({
   // vanishing, so the bar looks identical everywhere in Sheets.
   const canToggleManualEdit = Boolean(onManualEditChange) && mode !== 'code';
   const editItems = buildSheetsEditMenu({
+    labels: {
+      undo: tm('undo'),
+      redo: tm('redo'),
+      duplicate: t('duplicateTab'),
+      delete: t('deleteTab'),
+      manualEdit: tm('manualEdit'),
+    },
     canDuplicate: Boolean(onDuplicateTab) && !duplicateTabDisabled,
     canDelete: Boolean(onDeleteTab) && !deleteTabDisabled,
     mod,
@@ -223,6 +250,7 @@ export function SheetsMenuBar({
   }).filter(item => Boolean(onManualEditChange) || !['manual-edit', 'sep-manual-edit'].includes(item.id));
 
   const insertItems = buildSheetsInsertMenu({
+    labels: { newTab: t('newTab'), duplicate: t('duplicateTab') },
     canInsert: Boolean(onInsertTab) && !insertTabDisabled,
     canDuplicate: Boolean(onDuplicateTab) && !duplicateTabDisabled,
     onInsertTab: () => onInsertTab?.(),
@@ -233,14 +261,14 @@ export function SheetsMenuBar({
   const viewItems: MenuEntry[] = [
     {
       id: 'preview',
-      label: 'Spreadsheet',
+      label: t('spreadsheet'),
       disabled: !canChangeMode,
       checked: mode === 'preview',
       onSelect: () => onModeChange?.('preview'),
     },
     {
       id: 'code',
-      label: 'Code',
+      label: tm('code'),
       disabled: !canChangeMode,
       checked: mode === 'code',
       onSelect: () => onModeChange?.('code'),
@@ -248,7 +276,7 @@ export function SheetsMenuBar({
     { id: 'sep-refresh', kind: 'separator' },
     {
       id: 'refresh',
-      label: 'Refresh',
+      label: tc('refresh'),
       shortcut: `${mod}R`,
       disabled: !onRefresh || refreshDisabled,
       onSelect: () => onRefresh?.(),
@@ -256,16 +284,16 @@ export function SheetsMenuBar({
   ];
 
   const menus: [string, string, MenuEntry[]][] = [
-    ['file', 'File', fileItems],
-    ['edit', 'Edit', editItems],
-    ['view', 'View', viewItems],
-    ['insert', 'Insert', insertItems],
+    ['file', tm('file'), fileItems],
+    ['edit', tm('edit'), editItems],
+    ['view', tm('view'), viewItems],
+    ['insert', tm('insert'), insertItems],
   ];
 
   return (
     <MenuBar
-      label="Sheets menus"
-      title="Sheets"
+      label={t('menus')}
+      title={nav.label('sheets')}
       trailing={trailing}
       testId="sheets-menu-bar"
     >

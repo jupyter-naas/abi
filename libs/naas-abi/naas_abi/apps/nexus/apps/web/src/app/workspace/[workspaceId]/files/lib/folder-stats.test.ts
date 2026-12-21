@@ -5,15 +5,30 @@ import {
   createFolderStatsBatcher,
   createFolderStatsCache,
   fetchFolderStatsBatch,
-  folderDetailsView,
-  formatFileCount,
-  formatFolderSize,
-  formatFolderStats,
+  folderDetailsView as folderDetailsView0,
+  formatFileCount as formatFileCount0,
+  formatFolderSize as formatFolderSize0,
+  formatFolderStats as formatFolderStats0,
   statsUrl,
   type FolderStats,
   type FolderStatsResult,
   type StatsContext,
 } from './folder-stats';
+import { testTranslator } from '@/i18n/testing';
+import type { Text } from '@/i18n/message';
+
+const t = testTranslator('en');
+/** What a person reads, in English: a message of the catalog translated, the API's words as they are. */
+const en = (text: Text | null | undefined) =>
+  text == null ? text : typeof text === 'string' ? text : t(text.key as never, text.values as never);
+
+const formatFileCount = (...args: Parameters<typeof formatFileCount0>) => en(formatFileCount0(...args));
+const formatFolderSize = (...args: Parameters<typeof formatFolderSize0>) => en(formatFolderSize0(...args));
+const formatFolderStats = (...args: Parameters<typeof formatFolderStats0>) => en(formatFolderStats0(...args));
+const folderDetailsView = (...args: Parameters<typeof folderDetailsView0>) => {
+  const view = folderDetailsView0(...args);
+  return { ...view, size: en(view.size), files: en(view.files), ...(view.error ? { error: en(view.error) } : {}) };
+};
 
 const WS: StatsContext = { scope: 'workspace', workspaceId: 'ws-1' };
 const ROOT = 'naas_abi/workspace-drive/ws-1';
@@ -41,8 +56,8 @@ async function settle() {
 describe('formatting a folder size', () => {
   it('says the size and the count', () => {
     expect(formatFolderStats(stats(3_410, 1.2 * 1024 ** 3))).toBe('1.2 GB · 3,410 files');
-    expect(formatFolderStats(stats(1, 512))).toBe('512 B · 1 file');
-    expect(formatFolderStats(stats(0, 0))).toBe('0 B · 0 files');
+    expect(formatFolderStats(stats(1, 512))).toBe('512 byte · 1 file');
+    expect(formatFolderStats(stats(0, 0))).toBe('0 byte · 0 files');
   });
 
   it('says "more than" when the count stopped at its limit', () => {
@@ -261,15 +276,15 @@ describe('the details of a folder', () => {
     expect(folderDetailsView(undefined)).toEqual({
       size: '—',
       files: '—',
-      action: 'Calculate size',
+      action: 'calculate',
       refresh: false,
     });
     const known = folderDetailsView({ stats: stats(3_410, 1.2 * 1024 ** 3), error: null, at: 0 });
     expect(known).toMatchObject({ size: '1.2 GB', files: '3,410 files', action: null });
     const partial = folderDetailsView({ stats: stats(10_000, 1024, true), error: null, at: 0 });
-    expect(partial).toMatchObject({ files: 'more than 10,000 files', action: 'Calculate size', refresh: true });
+    expect(partial).toMatchObject({ files: 'more than 10,000 files', action: 'calculate', refresh: true });
     const failed = folderDetailsView({ stats: null, error: 'Forbidden', at: 0 });
-    expect(failed).toMatchObject({ size: '—', action: 'Calculate size', error: 'Forbidden' });
+    expect(failed).toMatchObject({ size: '—', action: 'calculate', error: 'Forbidden' });
   });
 
   it('"Calculate size" asks the folder and keeps the answer', async () => {
