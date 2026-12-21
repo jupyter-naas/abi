@@ -256,7 +256,7 @@ export function TasksSection({ collapsed, detailOnly }: { collapsed: boolean; de
             </p>
           ) : (
             <>
-              <p className="flex items-center gap-1 px-2 pb-1 text-[11px] text-muted-foreground">
+              <p className="flex items-center gap-1 px-2 pb-1 text-caption text-muted-foreground">
                 <History size={11} aria-hidden="true" /> Latest activity
               </p>
               {events.map((entry) => (
@@ -293,7 +293,7 @@ export function TasksSection({ collapsed, detailOnly }: { collapsed: boolean; de
             </p>
           ) : (
             <>
-              <p className="px-2 pb-1 text-[11px] text-muted-foreground">
+              <p className="px-2 pb-1 text-caption text-muted-foreground">
                 {shown.length} {shown.length === 1 ? 'task' : 'tasks'}, newest first
               </p>
               {shown.map((task) => {
@@ -351,7 +351,7 @@ function FeedItem({
       <span className="line-clamp-2 break-words">
         <span className="font-medium text-foreground">{actor}</span> {summary}
       </span>
-      <span className="block text-[10px] text-muted-foreground" title={entry.created_at ?? undefined}>
+      <span className="block text-micro text-muted-foreground" title={entry.created_at ?? undefined}>
         {when}
       </span>
     </span>

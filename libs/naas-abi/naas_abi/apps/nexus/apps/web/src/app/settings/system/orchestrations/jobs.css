@@ -86,7 +86,7 @@ button.jobs-strip-cell:hover {
   margin-left: 6px;
   padding: 0 5px;
   border-radius: 9999px;
-  font-size: 10px;
+  font-size: var(--font-size-micro);
   color: var(--muted-foreground-hex);
   background-color: var(--muted-bg-hex);
 }
@@ -268,7 +268,7 @@ button.jobs-strip-cell:hover {
   z-index: 1;
   height: 34px;
   border-bottom: 1px solid var(--border-hex);
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   font-weight: var(--font-weight-medium);
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -347,7 +347,7 @@ button.jobs-strip-cell:hover {
 
 .job-card-title {
   margin: 0;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   font-weight: var(--font-weight-semibold);
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -409,7 +409,7 @@ button.jobs-strip-cell:hover {
   flex: none;
   flex-direction: column;
   align-items: flex-end;
-  font-size: 10px;
+  font-size: var(--font-size-micro);
 }
 
 .job-health {
@@ -438,7 +438,7 @@ button.jobs-strip-cell:hover {
 }
 
 .job-stats dt {
-  font-size: 10px;
+  font-size: var(--font-size-micro);
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--muted-foreground-hex);
@@ -1108,7 +1108,7 @@ button.jobs-strip-cell:hover {
 
 .orch-gantt-paused {
   padding: 0 4px;
-  font-size: 10px;
+  font-size: var(--font-size-micro);
   color: var(--muted-foreground-hex);
   border: 1px solid var(--border-hex);
 }
@@ -1125,7 +1125,7 @@ button.jobs-strip-cell:hover {
 .orch-gantt-mark {
   position: absolute;
   top: 4px;
-  font-size: 10px;
+  font-size: var(--font-size-micro);
   color: var(--muted-foreground-hex);
   white-space: nowrap;
   transform: translateX(-50%);
@@ -1299,7 +1299,7 @@ button.jobs-strip-cell:hover {
 .orch-gantt-col-title {
   align-self: start;
   padding-top: 4px;
-  font-size: 10px;
+  font-size: var(--font-size-micro);
   font-weight: var(--font-weight-semibold);
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -1323,7 +1323,7 @@ button.jobs-strip-cell:hover {
   bottom: 0;
   overflow: hidden;
   padding: 4px 6px 0;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   font-weight: var(--font-weight-semibold);
   color: var(--foreground-hex, inherit);
   white-space: nowrap;
@@ -1398,7 +1398,7 @@ button.jobs-strip-cell:hover {
   gap: var(--space-4, 16px);
 }
 
-@media (max-width: 900px) {
+@media (max-width: 1023px) {
   .orch-overview-columns {
     /* One column no wider than the page: a long name is cut, the status stays on screen. */
     grid-template-columns: minmax(0, 1fr);
@@ -1455,7 +1455,7 @@ button.jobs-strip-cell:hover {
 }
 
 /* A phone: the Runs and Orchestrations tables keep readable columns and scroll sideways (their
-   scroller fades the hidden side, `useTableScrollFade`); the name stays put while the rest
+   scroller fades the hidden side, the kit's `scroll-fade`); the name stays put while the rest
    scrolls under it. */
 @media (max-width: 767px) {
   .runs-table {
@@ -1490,8 +1490,9 @@ button.jobs-strip-cell:hover {
     background-color: var(--data-selected);
   }
 
-  /* The frame bar on two lines: which runs, then the window and its arrows. The switches share
-     their line, so nothing drops onto a line of its own. */
+  /* The frame bar on two lines: which runs, then the window and its arrows. The switches fill
+     their line, so nothing drops onto a line of its own; their tabs keep narrow sides so five
+     windows fit beside the arrows. CSS, not the kit's `fill`: a phone gets it on the first paint. */
   .orch-frame-bar > [role='tablist'],
   .orch-frame-controls {
     width: 100%;
@@ -1509,7 +1510,7 @@ button.jobs-strip-cell:hover {
     flex: 1 1 0;
     justify-content: center;
     min-width: 0;
-    padding-inline: 4px;
+    padding-inline: var(--space-1);
   }
 
   /* A run is a phone's detail (`?run=`, lib/orchestrations-route.ts): the whole screen, any tab,

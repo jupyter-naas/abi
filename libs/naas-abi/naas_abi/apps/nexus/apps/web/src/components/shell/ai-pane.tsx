@@ -344,7 +344,7 @@ export function AIPane() {
 
             {showHistory && (
               <div className="absolute right-1 top-full z-40 mt-1 w-72 max-h-80 overflow-auto rounded-md border border-border bg-popover py-1 shadow-lg">
-                <div className="px-3 py-1.5 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                <div className="px-3 py-1.5 text-caption font-medium uppercase tracking-wide text-muted-foreground">
                   Recent
                 </div>
                 {recentConversations.length === 0 ? (

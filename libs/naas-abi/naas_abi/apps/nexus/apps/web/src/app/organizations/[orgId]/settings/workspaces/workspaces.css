@@ -76,7 +76,7 @@
 
 .org-workspaces-feature {
   padding: 1px 6px;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   line-height: 16px;
   white-space: nowrap;
   color: var(--foreground-hex, inherit);

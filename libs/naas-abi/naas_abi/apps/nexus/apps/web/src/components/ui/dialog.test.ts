@@ -6,7 +6,7 @@ import { mount, type Mounted } from '@/lib/testing/mount';
 vi.mock('@/lib/config', () => ({ getApiUrl: () => 'https://api.example.test', getOllamaUrl: () => 'http://ollama.invalid' }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: () => undefined }), usePathname: () => '/settings/theme' }));
 
-import { escapeLeavesSettings } from '@/components/settings/settings-shell-header';
+import { escapeIsFree } from '@/lib/escape-key';
 import { Dialog } from './dialog';
 import { ConfirmDialog, PromptDialog } from './dialogs';
 
@@ -29,7 +29,7 @@ function SettingsPage({ onBack, onClose }: { onBack: () => void; onClose: () => 
   const [ready, setReady] = useState(false);
   useEffect(() => {
     const leave = (event: KeyboardEvent) => {
-      if (!escapeLeavesSettings(event)) return;
+      if (!escapeIsFree(event)) return;
       event.preventDefault();
       onBack();
     };
@@ -82,14 +82,14 @@ describe('Dialog', () => {
     const panel = document.querySelector('[role="dialog"]') as HTMLElement;
     expect(panel.parentElement?.className).toContain('max-md:items-end');
     expect(panel.className).toContain('max-md:max-w-none');
-    expect(panel.className).toContain('max-md:max-h-[90dvh]');
+    expect(panel.className).toContain('max-md:max-h-[min(90dvh,100%)]');
     expect(panel.className).toContain('max-w-md');
     await mounted.unmount();
 
     mounted = await mount(() => createElement(Dialog, { title: 'Editor', size: 'full', onClose: () => undefined }), {});
     const full = document.querySelector('[role="dialog"]') as HTMLElement;
     expect(full.className).toContain('phone:h-[100dvh]');
-    expect(full.className).not.toContain('max-md:max-h-[90dvh]');
+    expect(full.className).not.toContain('max-md:max-h-[min(90dvh,100%)]');
     expect(full.className).not.toContain('100vh');
   });
 
@@ -126,6 +126,36 @@ describe('Dialog', () => {
     expect(document.activeElement).toBe(button);
     await act(async () => void press('Escape'));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('flush: the body has no padding and lets its content scroll itself', async () => {
+    mounted = await mount(
+      () => createElement(Dialog, { title: 'Agents', flush: true, onClose: () => undefined }, createElement('ul', null)),
+      {}
+    );
+    const body = document.querySelector('[data-dialog-body]') as HTMLElement;
+    expect(body.className).toContain('flex-col');
+    expect(body.className).not.toContain('px-5');
+    expect(body.className).not.toContain('overflow-auto');
+    expect(document.querySelector('header h2')?.textContent).toBe('Agents');
+  });
+
+  it('stays above the on-screen keyboard: the overlay ends where the visible viewport does', async () => {
+    const viewport = Object.assign(new EventTarget(), { height: 500, offsetTop: 0 });
+    vi.stubGlobal('visualViewport', viewport);
+    vi.stubGlobal('innerHeight', 800);
+    try {
+      mounted = await mount(() => createElement(Dialog, { title: 'Rename', onClose: () => undefined }), {});
+      const overlay = (document.querySelector('[role="dialog"]') as HTMLElement).parentElement as HTMLElement;
+      expect(overlay.style.bottom).toBe('300px');
+      await act(async () => {
+        viewport.height = 800;
+        viewport.dispatchEvent(new Event('resize'));
+      });
+      expect(overlay.style.bottom).toBe('0px');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('brings focus back inside when something outside took it', async () => {

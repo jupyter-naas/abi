@@ -372,7 +372,7 @@ export function QuickOpen() {
               ) : (
                 groups.map((entry) => (
                   <div key={entry.group}>
-                    <div className="px-3 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                    <div className="px-3 pb-1 pt-2 text-micro font-semibold uppercase tracking-wide text-muted-foreground">
                       {QUICK_OPEN_GROUP_LABEL[entry.group]}
                     </div>
                     {entry.items.map((item) => {
@@ -395,7 +395,7 @@ export function QuickOpen() {
                         >
                           <span className="min-w-0 flex-1 truncate">{item.label}</span>
                           {item.hint ? (
-                            <span className="shrink-0 text-[11px] text-muted-foreground">{item.hint}</span>
+                            <span className="shrink-0 text-caption text-muted-foreground">{item.hint}</span>
                           ) : null}
                         </button>
                       );

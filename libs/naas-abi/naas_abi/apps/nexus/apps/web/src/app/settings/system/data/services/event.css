@@ -7,7 +7,7 @@
   min-width: 0;
   overflow: hidden;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
 }
 
 .data-event-facet {
@@ -47,7 +47,7 @@
 .data-event-time-exact {
   overflow: hidden;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 10px;
+  font-size: var(--font-size-micro);
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--muted-foreground-hex);
@@ -56,7 +56,7 @@
 .data-event-actor {
   overflow: hidden;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -133,7 +133,7 @@
   border: 1px solid var(--border-hex);
   border-radius: var(--org-border-radius, 0px);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   background-color: var(--muted-bg-hex);
 }
 

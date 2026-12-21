@@ -19,7 +19,7 @@
 .data-document-ns-context {
   overflow: hidden;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--muted-foreground-hex);
@@ -41,7 +41,7 @@
   max-width: 240px;
   min-width: 0;
   overflow: hidden;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   white-space: nowrap;
 }
 
@@ -63,7 +63,7 @@
 
 .data-document-chip-more {
   flex: none;
-  font-size: 10px;
+  font-size: var(--font-size-micro);
   color: var(--muted-foreground-hex);
 }
 
@@ -90,7 +90,7 @@
   gap: 6px;
   min-width: 0;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   color: var(--muted-foreground-hex);
 }
 
@@ -119,7 +119,7 @@
 }
 
 .data-document-meta dt {
-  font-size: 10px;
+  font-size: var(--font-size-micro);
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--muted-foreground-hex);

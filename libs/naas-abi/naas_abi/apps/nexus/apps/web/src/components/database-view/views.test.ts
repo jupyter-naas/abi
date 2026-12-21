@@ -54,7 +54,7 @@ describe('the Table view on a narrow screen (#2099)', () => {
     await render();
     const scroller = document.querySelector('table')?.parentElement;
     expect(scroller?.classList.contains('database-view-table')).toBe(true);
-    expect(scroller?.classList.contains('table-scroll-fade')).toBe(true);
+    expect(scroller?.classList.contains('scroll-fade')).toBe(true);
   });
 
   it('marks the cells a card reads: the title, each value, a missing one, the trailing hint', async () => {
