@@ -46,6 +46,7 @@ class AuthSecondaryAdapterPostgres(AuthPersistencePort):
             bio=model.bio,
             linkedin_url=model.linkedin_url,
             github_handle=model.github_handle,
+            language=model.language,
             is_superadmin=bool(model.is_superadmin),
             created_at=model.created_at,
         )
@@ -78,6 +79,7 @@ class AuthSecondaryAdapterPostgres(AuthPersistencePort):
         bio: str | None,
         linkedin_url: str | None = None,
         github_handle: str | None = None,
+        language: str | None = None,
     ) -> AuthUserRecord | None:
         result = await self.db.execute(select(UserModel).where(UserModel.id == user_id))
         user = result.scalar_one_or_none()
@@ -96,6 +98,8 @@ class AuthSecondaryAdapterPostgres(AuthPersistencePort):
             user.linkedin_url = linkedin_url or None
         if github_handle is not None:
             user.github_handle = github_handle or None
+        if language is not None:
+            user.language = language or None
 
         await self.db.flush()
         await self.db.refresh(user)

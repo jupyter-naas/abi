@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from naas_abi.apps.nexus.apps.api.app.core.languages import language_error, valid_language
 from naas_abi.apps.nexus.apps.api.app.services.auth.profile_links import (
     normalize_github_handle,
     normalize_linkedin_profile_url,
@@ -20,6 +21,8 @@ class User(BaseModel):
     bio: str | None = None
     linkedin_url: str | None = None
     github_handle: str | None = None
+    # The web app's language the person chose (Account > Appearance); null: none.
+    language: str | None = None
     is_superadmin: bool = False
 
 
@@ -33,6 +36,8 @@ class UserUpdate(BaseModel):
     # An empty string clears the field.
     linkedin_url: str | None = Field(None, max_length=500)
     github_handle: str | None = Field(None, max_length=100)
+    # The web app's language (``core/languages.py``); an empty string clears the choice.
+    language: str | None = Field(None, max_length=16)
 
     @field_validator("linkedin_url")
     @classmethod
@@ -56,3 +61,11 @@ class UserUpdate(BaseModel):
             raise ValueError("Enter a GitHub username, like octocat")
         return normalized
 
+    @field_validator("language")
+    @classmethod
+    def _language(cls, value: str | None) -> str | None:
+        if value is None or value == "":
+            return value
+        if not valid_language(value):
+            raise ValueError(language_error())
+        return value
