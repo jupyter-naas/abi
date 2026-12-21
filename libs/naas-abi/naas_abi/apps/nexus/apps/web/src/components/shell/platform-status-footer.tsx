@@ -218,7 +218,7 @@ export function PlatformStatusFooter() {
     <footer
       className={cn(
         'glass-nav-footer relative z-[200] flex shrink-0 items-center justify-between gap-3',
-        'px-3 text-[11px] text-muted-foreground',
+        'px-3 text-caption text-muted-foreground',
       )}
       style={{ height: FOOTER_HEIGHT }}
       data-platform-status-footer="true"

@@ -273,7 +273,7 @@
   color: var(--muted-foreground-hex);
 }
 
-@media (max-width: 640px) {
+@media (max-width: 767px) {
   .system-body {
     padding: var(--space-3);
   }
@@ -287,10 +287,6 @@
 }
 
 @media (max-width: 767px) {
-  .org-settings-layout-body-mobile-detail .org-settings-layout-main.platform-settings-main-framed {
-    padding: 0;
-  }
-
   .system-page-header {
     padding: var(--space-4) var(--space-4) var(--space-3);
   }

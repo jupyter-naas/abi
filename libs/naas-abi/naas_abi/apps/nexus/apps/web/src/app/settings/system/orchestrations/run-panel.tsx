@@ -239,7 +239,7 @@ export function RunPanel({
             </div>
           </div>
           <Hint label="Close" shortcut="Esc">
-            <Button variant="ghost" size="icon" aria-label="Close" onClick={onClose}>
+            <Button variant="ghost" size="icon" aria-label="Close" className="run-panel-close" onClick={onClose}>
               <X size={16} aria-hidden="true" />
             </Button>
           </Hint>

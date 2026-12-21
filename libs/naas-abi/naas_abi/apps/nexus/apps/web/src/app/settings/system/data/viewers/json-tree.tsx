@@ -76,7 +76,7 @@ function Node({ name, value, depth }: { name: ReactNode; value: unknown; depth: 
         <span className="json-caret-space" />
         {name}
         <Scalar value={value} />
-        <span className="json-row-copy">
+        <span className="json-row-copy hover-reveal">
           <CopyButton value={typeof value === 'string' ? value : JSON.stringify(value)} label="Copy value" />
         </span>
       </div>
@@ -109,7 +109,7 @@ function Node({ name, value, depth }: { name: ReactNode; value: unknown; depth: 
             <Summary value={value} />
           </button>
         )}
-        <span className="json-row-copy">
+        <span className="json-row-copy hover-reveal">
           <CopyButton value={JSON.stringify(value, null, 2)} label="Copy as JSON" />
         </span>
       </div>

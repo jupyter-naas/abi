@@ -78,7 +78,7 @@ type Seen = {
 };
 
 function Probe() {
-  const { tabs, level } = useSettingsTabs({ mobile: false });
+  const { tabs, level } = useSettingsTabs();
   const settings = useSettingsHref();
   const seen: Seen = {
     settings,

@@ -14,12 +14,11 @@ import { readOrganization } from '@/lib/organization-resource';
 import { useAnalyticsAccess } from '@/hooks/use-analytics-access';
 import { SettingsLevelsNav } from '@/components/settings/settings-levels-nav';
 import { SettingsLayoutRoot, useWorkspaceReturnPath } from '@/components/settings/settings-shell';
-import { SettingsShellHeader } from '@/components/settings/settings-shell-header';
+import { SettingsDesktopOnly, SettingsShellHeader } from '@/components/settings/settings-shell-header';
 import { SettingsNoAccess } from '@/components/settings/settings-no-access';
 import {
   orgSectionRedirect,
   orgSettingsAccess,
-  orgSettingsIndexPath,
   orgSettingsNavForRole,
   orgSettingsSectionPath,
 } from './lib/nav';
@@ -28,11 +27,14 @@ import './org-settings-layout.css';
 
 const MEMBER_PAGE = /^\/organizations\/[^/]+\/settings\/users\/(?!new(?:[/?#]|$))[^/?#]+/;
 
-export default function OrganizationSettingsLayout({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
+export default function OrganizationSettingsLayout({ children }: { children: React.ReactNode }) {
+  // A phone opens Account alone (#2100, D3): none of the settings' reads start.
+  const isMobile = useIsMobile();
+  if (isMobile) return <SettingsDesktopOnly label="Organization settings" />;
+  return <OrganizationSettingsShell>{children}</OrganizationSettingsShell>;
+}
+
+function OrganizationSettingsShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const params = useParams();
@@ -47,7 +49,6 @@ export default function OrganizationSettingsLayout({
   const fetched = !!orgId && viewer?.orgId === orgId;
   const roleKnown = fetched || (orgsStatus !== 'checking' && !!listed);
   const viewerRole = fetched ? viewer.role : (listed?.role ?? null);
-  const isMobile = useIsMobile();
   // The organization list is the permission read for these tabs. An owner or admin sees
   // Analytics and Access at once; a read that says no takes the entry off, and the page
   // loads on its own.
@@ -76,12 +77,10 @@ export default function OrganizationSettingsLayout({
     [viewerRole, access, readsAnalytics, listReady, orgId, accessLoading, analyticsScope, analyticsEntry.status]
   );
   const navOrganization = useMemo(() => ({ id: orgId, items: visibleNav }), [orgId, visibleNav]);
-  const { tabs, level, pagesReady } = useSettingsTabs({ organization: navOrganization, mobile: isMobile });
-  const { isDetail, section, sectionLabel } = parseOrgSettingsRoute(pathname);
+  const { tabs, level, pagesReady } = useSettingsTabs({ organization: navOrganization });
+  const { section, sectionLabel } = parseOrgSettingsRoute(pathname);
   // A member's page (`users/<id>`): whoever opens Access here sees what they hold there.
   const memberPage = section === 'users' && MEMBER_PAGE.test(pathname ?? '');
-  const showMobileList = isMobile && !isDetail;
-  const showMobileDetail = isMobile && isDetail;
   const currentWorkspaceId = useWorkspaceStore((state) => state.currentWorkspaceId);
 
   const [borderRadius, setBorderRadius] = useState('0');
@@ -154,52 +153,25 @@ export default function OrganizationSettingsLayout({
     currentWorkspaceId
   );
 
-  const handleBack = () => {
-    if (showMobileDetail) {
-      router.push(orgSettingsIndexPath(orgId));
-      return;
-    }
-    router.push(workspaceHref);
-  };
-
-  const showNav = !showMobileDetail;
-  // On a phone the section list is the index; with no section, the refusal is shown instead.
-  const showMain = !showMobileList || settingsAccess === 'none';
+  const handleBack = () => router.push(workspaceHref);
 
   return (
     <SettingsLayoutRoot brand={orgColors} borderRadius={borderRadius}>
       <div className="org-settings-layout-left">
-      <SettingsShellHeader
-        detailTitle={showMobileDetail ? sectionLabel : null}
-        tabs={showMobileDetail ? undefined : tabs}
-        tabsPending={!showMobileDetail && !pagesReady}
-        onBack={handleBack}
-        backAriaLabel={showMobileDetail ? 'Back to settings' : 'Back to workspace'}
-      />
+      <SettingsShellHeader tabs={tabs} tabsPending={!pagesReady} onBack={handleBack} backAriaLabel="Back to workspace" />
 
-      <div
-        data-org-settings-body=""
-        className={
-          showMobileList
-            ? 'org-settings-layout-body org-settings-layout-body-mobile-list'
-            : showMobileDetail
-              ? 'org-settings-layout-body org-settings-layout-body-mobile-detail'
-              : 'org-settings-layout-body'
-        }
-      >
-        {showNav && <SettingsLevelsNav level={level} mobileList={showMobileList} />}
+      <div data-org-settings-body="" className="org-settings-layout-body">
+        <SettingsLevelsNav level={level} />
 
-        {showMain && (
-          <div className="org-settings-layout-main">
-            <div className="org-settings-layout-content">
-              {settingsAccess === 'none' ? (
-                <SettingsNoAccess of="organization" />
-              ) : settingsAccess === 'unknown' ? null : (
-                children
-              )}
-            </div>
+        <div className="org-settings-layout-main">
+          <div className="org-settings-layout-content">
+            {settingsAccess === 'none' ? (
+              <SettingsNoAccess of="organization" />
+            ) : settingsAccess === 'unknown' ? null : (
+              children
+            )}
           </div>
-        )}
+        </div>
       </div>
       </div>
     </SettingsLayoutRoot>

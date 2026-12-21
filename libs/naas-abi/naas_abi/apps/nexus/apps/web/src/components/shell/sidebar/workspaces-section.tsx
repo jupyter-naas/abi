@@ -150,12 +150,12 @@ function OrganizationBlock({
               <WorkspaceMark
                 name={section.name}
                 logoUrl={logoUrl}
-                letterClassName="text-[11px] text-white"
+                letterClassName="text-caption text-white"
               />
             </WorkspaceMarkFrame>
           ) : null}
           <span className="min-w-0 flex-1 truncate">{section.name}</span>
-          <span className="tabular-nums text-[11px] font-normal text-muted-foreground">{count}</span>
+          <span className="tabular-nums text-caption font-normal text-muted-foreground">{count}</span>
           <ChevronRight
             size={14}
             aria-hidden
@@ -230,7 +230,7 @@ function GroupBlock({
 }) {
   return (
     <section aria-label={group.group} className="flex flex-col gap-1">
-      <h3 className="px-2 pt-2 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+      <h3 className="px-2 pt-2 text-caption font-medium uppercase tracking-wide text-muted-foreground">
         {group.group}
         <span className="ml-1.5 tabular-nums opacity-70">{group.workspaces.length}</span>
       </h3>

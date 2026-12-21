@@ -1,12 +1,9 @@
 'use client';
 
 import { useEffect, useState, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
-import {
-  ArrowLeft, X,
-} from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
 import { useRouter, usePathname } from 'next/navigation';
-import { cn } from '@/lib/utils';
+import { Dialog } from '@/components/ui/dialog';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { isMobileChatThreadOpen, parseChatRoute } from '@/app/workspace/[workspaceId]/chat/lib/chat-route';
 import { getWorkspacePath } from '../sidebar/utils';
@@ -16,7 +13,7 @@ import { useShellTitle } from '../shell-title';
 import { resolveMobileTopBarTitle } from './mobile-top-bar-title';
 import { AccountMenu } from '../account-menu';
 import { toggleWorkspacesPanel } from '../toggle-workspaces-panel';
-import { PHONE_SHEET_INSETS, PHONE_TOP_INSET } from './safe-area';
+import { PHONE_TOP_INSET } from './safe-area';
 
 type MobileTopBarProps = {
   /** Top-level tab chrome, or an immersive detail view (chat thread, file browser). */
@@ -54,15 +51,6 @@ export function MobileTopBar({
   const { title: pageTitle } = useShellTitle();
 
   useEffect(() => setMounted(true), []);
-
-  useEffect(() => {
-    if (!workspacesOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') closeWorkspacesPanel();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [workspacesOpen, closeWorkspacesPanel]);
 
   const currentWorkspace = mounted
     ? workspaces.find((w) => w.id === currentWorkspaceId) || null
@@ -145,44 +133,13 @@ export function MobileTopBar({
         {variant === 'top' && <AccountMenu placement="phone" />}
       </header>
 
-      {workspacesOpen && mounted && createPortal(
-        <div
-          className="fixed inset-0 z-[300]"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Workspaces"
-          data-org-branded="true"
-        >
-          <button
-            type="button"
-            className="absolute inset-0 bg-black/40"
-            aria-label="Close"
-            onClick={() => closeWorkspacesPanel()}
-          />
-          <div
-            className={cn(
-              'absolute inset-x-0 bottom-0 flex max-h-[85vh] flex-col border border-border/60 bg-background shadow-xl',
-              'animate-in slide-in-from-bottom duration-200',
-            )}
-            style={PHONE_SHEET_INSETS}
-          >
-            <div className="flex items-center justify-between px-4 pt-3 pb-2">
-              <span className="text-sm font-semibold">Workspaces</span>
-              <button
-                type="button"
-                onClick={() => closeWorkspacesPanel()}
-                className="p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-                aria-label="Close workspaces"
-              >
-                <X size={18} />
-              </button>
-            </div>
-            <div className="min-h-0 flex-1 overflow-hidden p-2">
-              <WorkspacesSection onPicked={() => closeWorkspacesPanel()} />
-            </div>
+      {workspacesOpen && (
+        // data-org-branded: the dialog is a portal, outside the shell, where the radius token lives.
+        <Dialog title="Workspaces" flush onClose={closeWorkspacesPanel} data-org-branded="true">
+          <div className="min-h-0 flex-1 overflow-hidden p-2">
+            <WorkspacesSection onPicked={closeWorkspacesPanel} />
           </div>
-        </div>,
-        document.body
+        </Dialog>
       )}
     </>
   );

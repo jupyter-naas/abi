@@ -3,9 +3,19 @@
 import { useEffect, useState } from 'react';
 import { Check, Copy } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 
 /** An icon button that copies ``value``; a check confirms it for a moment. */
-export function CopyButton({ value, label = 'Copy' }: { value: string; label?: string }) {
+export function CopyButton({
+  value,
+  label = 'Copy',
+  className,
+}: {
+  value: string;
+  label?: string;
+  /** `hover-reveal` when the row shows it only on hover. */
+  className?: string;
+}) {
   const [done, setDone] = useState(false);
   useEffect(() => {
     if (!done) return;
@@ -16,7 +26,7 @@ export function CopyButton({ value, label = 'Copy' }: { value: string; label?: s
     <Button
       variant="ghost"
       size="icon"
-      className="copy-button h-7 w-7"
+      className={cn('copy-button h-7 w-7', className)}
       aria-label={done ? 'Copied' : label}
       title={done ? 'Copied' : label}
       onClick={(event) => {

@@ -26,4 +26,17 @@ describe('slides editor page', () => {
     expect(src).toContain('setDirty(queue.isDirty())');
     expect(src.match(/saveQueueRef\.current\?\.edit\(/g)?.length).toBe(2);
   });
+
+  it('reads the deck on a phone: its title and the deck, no editor, agent pane or runtime (#2114)', () => {
+    const phone = src.slice(src.indexOf('if (isPhone) {'), src.indexOf('\n  if (loading) {', src.indexOf('if (isPhone) {')));
+    expect(phone).toContain('<OfficeReadPage title={title} loading={loading}');
+    expect(phone).toContain('<SlidesPreviewFrame\n          read\n');
+    expect(phone).toContain('<OfficeReadFooter noun="deck" />');
+    expect(phone).not.toContain('menuBar');
+    expect(src).toContain('if (!slug || isPhone) return;\n    openSlidesAgentPane(');
+    expect(src).toContain('const ensureRuntime = wantsRuntime && !isMobileViewport();');
+    // A window widened past a phone's width starts the runtime the phone skipped.
+    expect(src).toContain('if (isPhone || !runtimeSkippedRef.current) return;');
+    expect(src).toContain("void loadDeck({ quiet: true, ensureRuntime: true });\n  }, [isPhone, loadDeck]);");
+  });
 });

@@ -123,10 +123,8 @@ export function modelOptionHints(modelId: string, label: string) {
 
 /**
  * The composer's agent label: "Auto" (the workspace default) on a new chat
- * only; in an open conversation, the agent that answers. Whether the
- * conversation's agent is restored as an explicit pick still depends on load
- * order (conversation list vs roster), so the label must not read that flag
- * alone there.
+ * only; in an open conversation, the agent that answers (restored as a pick
+ * whichever list loads first, see `stores/agents-conversation-agent.test.ts`).
  */
 export function agentTriggerLabel({
   isPane,

@@ -21,6 +21,8 @@ import {
   getPaneSurfaceForPath,
 } from '@/lib/feature-office-agents';
 import { ColumnResizeHandle } from '@/components/ui/split-pane';
+import { CONTENT_MIN_WIDTH } from '@/lib/shell-columns';
+import { useInShellDrawer } from './shell-panes';
 import dynamic from 'next/dynamic';
 
 const ChatInterface = dynamic(
@@ -34,6 +36,8 @@ const ChatInterface = dynamic(
  * keeping this pane open next to the main thread (⌘K / Sparkles).
  */
 export function AIPane() {
+  // In a tablet drawer (#2101): capped by the drawer, no resize handle.
+  const drawer = useInShellDrawer();
   const [mounted, setMounted] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
@@ -194,10 +198,13 @@ export function AIPane() {
   return (
     <>
       {isDragging && <div className="fixed inset-0 z-50 cursor-col-resize" />}
-      <ColumnResizeHandle onMouseDown={handleDragStart} label="Drag to resize chat pane" isActive={isDragging} />
+      {!drawer && (
+        <ColumnResizeHandle onMouseDown={handleDragStart} label="Drag to resize chat pane" isActive={isDragging} />
+      )}
       <aside
         className="flex h-full shrink-0 flex-col border-l border-border/50 bg-background"
-        style={{ width: aiPaneWidth }}
+        // Beside the content, it leaves the content its narrowest width.
+        style={{ width: aiPaneWidth, maxWidth: drawer ? '100%' : `calc(100% - ${CONTENT_MIN_WIDTH}px)` }}
         data-ai-pane="true"
       >
         <div className="flex h-10 shrink-0 items-stretch border-b border-border/50">
@@ -337,7 +344,7 @@ export function AIPane() {
 
             {showHistory && (
               <div className="absolute right-1 top-full z-40 mt-1 w-72 max-h-80 overflow-auto rounded-md border border-border bg-popover py-1 shadow-lg">
-                <div className="px-3 py-1.5 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                <div className="px-3 py-1.5 text-caption font-medium uppercase tracking-wide text-muted-foreground">
                   Recent
                 </div>
                 {recentConversations.length === 0 ? (

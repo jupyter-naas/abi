@@ -411,7 +411,7 @@
   align-items: center;
   padding: 0 6px;
   background-color: color-mix(in srgb, var(--color-primary) 10%, transparent);
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   font-weight: var(--font-weight-medium, 500);
   color: var(--color-primary);
 }
@@ -422,7 +422,7 @@
   padding: 1px 6px;
   border: 1px solid var(--border-hex);
   background-color: var(--background-hex);
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   font-weight: var(--font-weight-medium, 500);
   color: var(--muted-foreground-hex);
   white-space: nowrap;

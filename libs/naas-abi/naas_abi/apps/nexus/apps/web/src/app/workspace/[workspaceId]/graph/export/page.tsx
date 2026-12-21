@@ -331,7 +331,8 @@ export default function ExportPage() {
 
                   <div className="space-y-2">
                     <span className="text-xs font-medium text-muted-foreground">Format</span>
-                    <div className="grid grid-cols-3 gap-4">
+                    {/* One card a row on a phone: three side by side leave each a word wide. */}
+                    <div className="grid grid-cols-3 gap-4 max-md:grid-cols-1">
                       {(Object.entries(FORMAT_META) as [ExportFormat, typeof FORMAT_META[ExportFormat]][]).map(
                         ([fmt, meta]) => (
                           <button

@@ -24,8 +24,10 @@ import {
   SLIDES_PREVIEW_PRINT_CSS,
   SLIDES_PRINT_PAGE_HEIGHT_IN,
   SLIDES_PRINT_PAGE_WIDTH_IN,
+  SLIDES_READ_GAP,
   SLIDES_STAGE_HEIGHT,
   SLIDES_STAGE_WIDTH,
+  slidesPreviewStep,
 } from './slides-preview-fit';
 import { SLIDES_PPTX_FROM_DOM_SCRIPT_ID } from './slides-pptx-from-dom';
 
@@ -102,6 +104,23 @@ describe('prepareSlidesPreviewHtml', () => {
     expect(SLIDES_PDF_EXPORT_ACK_MS).toBeGreaterThan(0);
     const twice = prepareSlidesPreviewHtml(once);
     expect(twice).toBe(once);
+  });
+
+  it('spaces the slides a phone reads one under the other (#2114)', () => {
+    const src = '<html><head></head><body><main class="deck"><section class="slide"></section><section class="slide"></section></main></body></html>';
+    const read = prepareSlidesPreviewHtml(src, { read: true });
+    expect(read).toContain(`.slide + .slide { margin-top: ${SLIDES_READ_GAP}px !important; }`);
+    expect(read).toContain('text-size-adjust: 100%');
+    expect(read).toContain(`var GAP = ${SLIDES_READ_GAP};`);
+    expect(prepareSlidesPreviewHtml(read, { read: true })).toBe(read);
+    expect(slidesPreviewStep(true)).toBe(SLIDES_STAGE_HEIGHT + SLIDES_READ_GAP);
+    // A slide's scroll position steps over the gaps before it.
+    expect(slidesPreviewScrollTop(2, 0.5, slidesPreviewStep(true))).toBe(2 * (SLIDES_STAGE_HEIGHT + SLIDES_READ_GAP) * 0.5);
+    // A computer's deck is unchanged: slides edge to edge.
+    const page = prepareSlidesPreviewHtml(src);
+    expect(page).toContain('var GAP = 0;');
+    expect(page).not.toContain('.slide + .slide');
+    expect(slidesPreviewStep()).toBe(SLIDES_STAGE_HEIGHT);
   });
 
   it('strips the seed viewport-fit scaler and inlines a small hero', () => {

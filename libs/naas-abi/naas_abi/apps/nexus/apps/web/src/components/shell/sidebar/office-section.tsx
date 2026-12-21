@@ -88,12 +88,16 @@ export function OfficeSection<V extends string>({
   config,
   collapsed,
   detailOnly,
+  phoneList = false,
   hasOpenSession,
   renderDetail,
 }: {
   config: OfficeSectionConfig<V>;
   collapsed: boolean;
   detailOnly?: boolean;
+  /** A phone's list screen: the search and the items, each opening its page (no gallery row,
+   *  no views, no files to unfold). */
+  phoneList?: boolean;
   /** An item is open in the pane (its outline or filmstrip may still be loading). */
   hasOpenSession: boolean;
   /** The detail view's content, or null while there is nothing to show. */
@@ -198,11 +202,12 @@ export function OfficeSection<V extends string>({
         if (selectedSlug === slug || openSlug === slug) setSelectedTitle(title);
       }
       void fetchProjects();
-      if (slug) void fetchTree(slug);
+      // A phone's list shows no files.
+      if (slug && !phoneList) void fetchTree(slug);
     };
     window.addEventListener(config.updatedEvent, onUpdated);
     return () => window.removeEventListener(config.updatedEvent, onUpdated);
-  }, [config.updatedEvent, fetchProjects, fetchTree, openSlug, selectedSlug, setSelectedTitle, recoverList]);
+  }, [config.updatedEvent, fetchProjects, fetchTree, openSlug, selectedSlug, setSelectedTitle, recoverList, phoneList]);
 
   useEffect(() => {
     if (routeSlug) setSelectedSlug(routeSlug);
@@ -210,11 +215,11 @@ export function OfficeSection<V extends string>({
 
   // The item being edited starts open, the way an editor reveals the file it has loaded.
   useEffect(() => {
-    if (!openSlug) return;
+    if (!openSlug || phoneList) return;
     setExpandedItems((current) =>
       current.includes(openSlug) ? current : [...current, ...initialExpandedItems(openSlug)],
     );
-  }, [openSlug]);
+  }, [openSlug, phoneList]);
 
   useEffect(() => {
     for (const slug of expandedItems) {
@@ -297,7 +302,9 @@ export function OfficeSection<V extends string>({
 
   const SectionIcon = kind.icon;
   const prefix = kind.testIdPrefix;
-  const detail = sidebarView === views.detail.id ? renderDetail() : null;
+  // A phone lists the items: an item's parts are its page's.
+  const showsDetail = !phoneList && sidebarView === views.detail.id;
+  const detail = showsDetail ? renderDetail() : null;
 
   return (
     <CollapsibleSection
@@ -311,7 +318,7 @@ export function OfficeSection<V extends string>({
     >
       {/* "All slides" first, in either view (New is the page's: it opens the template chooser). */}
       {actionError ? <p className="px-2 pb-1 text-xs text-red-600">{actionError}</p> : null}
-      <OfficeAllRow kind={kind} rootHref={base} currentPath={pathname} />
+      {phoneList ? null : <OfficeAllRow kind={kind} rootHref={base} currentPath={pathname} />}
       {/* Under "All slides", as under the other panels' Dashboard: the search and the view
           buttons 8px apart, 4px above, 8px below. */}
       <div className="shell-sidebar-home-gutter space-y-2 pb-2 pt-1">
@@ -326,6 +333,7 @@ export function OfficeSection<V extends string>({
           className="w-full rounded-md border bg-background py-2 pl-7 pr-2 text-xs"
         />
       </label>
+      {phoneList ? null : (
       <div data-testid={`${prefix}-sidebar-views`}>
         <SidebarToolbar className="px-0 pb-0">
           {[
@@ -344,9 +352,10 @@ export function OfficeSection<V extends string>({
           ))}
         </SidebarToolbar>
       </div>
+      )}
       </div>
 
-      {sidebarView === views.detail.id ? (
+      {showsDetail ? (
         detail ?? (
           <p className="px-3 py-4 text-xs text-muted-foreground" data-testid={`${kind.id}-${views.detail.id}-empty`}>
             {officeDetailEmptyCopy(views.detail, hasOpenSession)}
@@ -360,6 +369,7 @@ export function OfficeSection<V extends string>({
             rootExpanded={rootExpanded || search.trim() !== ''}
             onToggleRoot={() => setRootExpanded((open) => !open)}
             hideAllRow
+            flat={phoneList}
             onArchive={(slug) => void patchProject(slug, { archived: true })}
           />
 
@@ -384,6 +394,7 @@ export function OfficeSection<V extends string>({
                   rootExpanded
                   onToggleRoot={() => {}}
                   hideRoot
+                  flat={phoneList}
                   emptyLabel={kind.archivedEmptyLabel}
                   onArchive={(slug) => void patchProject(slug, { archived: false })}
                 />

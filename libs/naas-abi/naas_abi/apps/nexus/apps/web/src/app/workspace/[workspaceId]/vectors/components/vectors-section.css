@@ -27,7 +27,7 @@
   margin: 0;
   padding: var(--space-1) var(--space-2);
   overflow: hidden;
-  font-size: 10px;
+  font-size: var(--font-size-micro);
   font-weight: var(--font-weight-semibold);
   line-height: 14px;
   letter-spacing: 0.05em;
@@ -87,6 +87,6 @@
 }
 
 .vectors-section-row__count {
-  font-size: 10px;
+  font-size: var(--font-size-micro);
   color: var(--muted-foreground-hex);
 }

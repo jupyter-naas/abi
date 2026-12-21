@@ -139,7 +139,7 @@ export function MapsLocateControl({ mapRef, leafletRef, mapReady = true, onLocat
       className={`maps-locate-control-host${locationBlocked ? ' maps-locate-control-host--blocked' : ''}`}
     >
       {blockedHint ? (
-        <span id="maps-locate-hint" className="maps-locate-control__hint" role="tooltip">
+        <span id="maps-locate-hint" className="maps-locate-control__hint hover-reveal" role="tooltip">
           {blockedHint}
         </span>
       ) : null}
