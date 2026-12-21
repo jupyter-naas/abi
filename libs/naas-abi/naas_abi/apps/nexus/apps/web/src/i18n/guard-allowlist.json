@@ -402,5 +402,15 @@
     "text": "GCP · abi-naas-app · us-central1-a",
     "file": "src/app/workspace/[workspaceId]/maps/lib/datasets.ts",
     "reason": "The deployment server's technical identifier (cloud, project, zone) shown on its presence pin, not language."
+  },
+  {
+    "text": "Shared with",
+    "file": "src/app/workspace/[workspaceId]/maps/lib/permissions-api.ts",
+    "reason": "English kept on purpose for Settings > Maps (S5), which still reads accessSummary; it moves to accessSummaryText there, then this function goes."
+  },
+  {
+    "text": "Shared with workspaces",
+    "file": "src/app/workspace/[workspaceId]/maps/lib/permissions-api.ts",
+    "reason": "English kept on purpose for Settings > Maps (S5), which still reads accessSummary; it moves to accessSummaryText there, then this function goes."
   }
 ]

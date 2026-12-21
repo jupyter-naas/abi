@@ -51,9 +51,9 @@ describe('datasets view', () => {
 
   it('checks CSV headers before saving', () => {
     expect(csvProblem('# rows: 2\nid,name\n1,a\n')).toBeNull();
-    expect(csvProblem('')).toMatch(/header row/);
-    expect(csvProblem('id,,name')).toMatch(/empty column/);
-    expect(csvProblem('id,name,id')).toMatch(/"id" appears twice/);
+    expect(en(csvProblem(''))).toMatch(/header row/);
+    expect(en(csvProblem('id,,name'))).toMatch(/empty column/);
+    expect(en(csvProblem('id,name,id'))).toMatch(/"id" appears twice/);
   });
 
   it('previews stats, the schema with key and partition, the rows and a query', async () => {

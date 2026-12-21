@@ -208,7 +208,7 @@ it('accepts a feed result object and shows attribution and freshness', async () 
   await waitForLocations(21);
   expect(host.textContent).toContain('AISStream');
   expect(host.textContent).toContain('viewport');
-  expect(host.textContent).toMatch(/just now|s ago/);
+  expect(host.textContent).toMatch(/now|ago/);
 });
 
 

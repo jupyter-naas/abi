@@ -6343,7 +6343,7 @@
       "commented": "a commenté {when}",
       "reviewed": "{state, select, approved {a approuvé ces modifications} changes_requested {a demandé des modifications} comment {a commenté} other {a relu}} {when}",
       "mergeBox": {
-        "checks": "{count, plural, one {# vérification} other {# vérifications}}{state, select, failing { · {failing, number} en échec} pending { · {pending, number} en attente} other { réussie(s)}}",
+        "checks": "{state, select, failing {{count, plural, one {# vérification} other {# vérifications}} · {failing, number} en échec} pending {{count, plural, one {# vérification} other {# vérifications}} · {pending, number} en attente} other {{count, plural, one {# vérification réussie} other {# vérifications réussies}}}}",
         "noConflicts": "Cette branche n’a aucun conflit",
         "checksFailing": "Les vérifications ne passent pas",
         "conflicts": "Fusion automatique impossible",

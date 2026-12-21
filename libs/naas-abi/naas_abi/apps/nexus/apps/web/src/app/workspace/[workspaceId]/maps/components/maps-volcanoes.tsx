@@ -8,7 +8,7 @@ import { MapsFeedCanvas } from './maps-feed-canvas';
 
 export async function fetchPins(signal: AbortSignal) {
   const res = await fetch(MAPS_PUBLIC_FEEDS.volcanoes, { signal });
-  if (!res.ok) throw new Error(`EONET volcanoes ${res.status}`);
+  if (!res.ok) throw new Error(`EONET ${res.status}`);
   return eonetEventsToPins(await res.json(), '#7c3aed');
 }
 
