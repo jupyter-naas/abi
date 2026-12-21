@@ -1424,21 +1424,166 @@
         "pickGraphAndClass": "Choisissez un graphe et une classe pour commencer l’exploration.",
         "addColumnHint": "Ajoutez une colonne pour voir les résultats.",
         "buildingQuery": "Construction de la requête…"
+      },
+      "page": {
+        "title": "Explorer le graphe",
+        "loadingGraph": "Chargement du graphe...",
+        "previewTypes": {
+          "network": "Réseau",
+          "sparql": "Requête SPARQL",
+          "table": "Triplets",
+          "flat": "Tableau"
+        },
+        "loadGraphsFailedStatus": "Échec du chargement des graphes ({status})",
+        "loadGraphsFailed": "Échec du chargement des graphes",
+        "searchFailedStatus": "La recherche a échoué ({status})",
+        "searchFailed": "La recherche a échoué",
+        "relationsFailedStatus": "Échec du chargement des relations ({status})",
+        "relationsFailed": "Échec du chargement des relations",
+        "steps": {
+          "search": "Recherche : « {query} »",
+          "classes": "Classes : {names}",
+          "classesMore": "{names} +{count, number}",
+          "properties": "Propriétés : {count, number} sélectionnée(s)",
+          "excludeIndividuals": "Exclure {count, plural, one {# individu} other {# individus}}",
+          "selectIndividuals": "Sélectionner {count, plural, one {# individu} other {# individus}}",
+          "excludeRelationRows": "Exclure {count, plural, one {# ligne de relation} other {# lignes de relation}}",
+          "relations": "Relations : {rows, plural, one {# ligne} other {# lignes}} · {types, plural, one {# type} other {# types}}",
+          "defaultProperties": "Propriétés par défaut (rdf:type, rdfs:label)",
+          "projection": "{name} → {count, plural, one {# propriété} other {# propriétés}}",
+          "relationIndividuals": "Propriétés de données de {count, plural, one {# individu trouvé} other {# individus trouvés}} via les relations"
+        },
+        "noGraphsInWorkspace": "Aucun graphe disponible dans cet espace de travail.",
+        "columns": {
+          "bfoBucket": "Catégorie BFO",
+          "label": "Libellé",
+          "class": "Classe",
+          "bfoBucketTitle": "Catégorie BFO",
+          "domain": "Domaine",
+          "relation": "Relation",
+          "range": "Portée",
+          "subject": "s (sujet)",
+          "predicate": "p (prédicat)",
+          "object": "o (objet)"
+        },
+        "counts": {
+          "classes": "{count, plural, one {# classe} other {# classes}}",
+          "individuals": "{count, plural, one {# individu} other {# individus}}",
+          "relations": "{count, plural, one {# relation} other {# relations}}",
+          "triples": "{count, plural, one {# triplet} other {# triplets}}",
+          "rows": "{count, plural, one {# ligne} other {# lignes}}",
+          "selected": "({count, plural, one {# sélectionnée} other {# sélectionnées}})"
+        },
+        "draw": "Afficher",
+        "drawModes": {
+          "classes": "Classes",
+          "individuals": "Individus"
+        },
+        "networkIndividualsHint": "Les individus trouvés par la recherche et les relations entre eux ; les lignes cochées sont mises en évidence.",
+        "networkClassesHint": "Les classes des individus trouvés par la recherche, reliées par les relations entre leurs individus.",
+        "networkEmpty": "Lancez une recherche dans le tableau des individus pour remplir le réseau. Cochez des lignes pour les mettre en évidence.",
+        "cappedAt": "limité à {count, number}",
+        "exportCsv": "Exporter en CSV",
+        "searchPlaceholder": "Rechercher des instances — appuyez sur Entrée",
+        "clearSearch": "Effacer la recherche",
+        "graph": "Graphe",
+        "noGraphs": "Aucun graphe disponible.",
+        "properties": "Propriétés",
+        "selectProperty": "Sélectionnez au moins une propriété pour que la recherche fonctionne.",
+        "noProperties": "Aucune propriété trouvée.",
+        "clearAllHint": "Effacer tous les filtres, sélections et aperçus",
+        "clearFilters": "Effacer les filtres",
+        "individuals": "Individus",
+        "searchHint": "Saisissez une recherche et appuyez sur Entrée, ou cochez une classe pour charger des individus.",
+        "searching": "Recherche...",
+        "noIndividuals": "Aucun individu correspondant. Sélectionnez moins de classes ou effacez la recherche.",
+        "truncated": "Affichage {count, plural, one {du premier individu} other {des # premiers individus}} — il peut en exister d’autres. Affinez les filtres ou la recherche pour réduire l’ensemble.",
+        "relations": "Relations",
+        "relationsHint": "Lancez une recherche dans le tableau des individus pour voir les relations.",
+        "noRelations": "Aucune relation pour la sélection actuelle.",
+        "restorePreview": "Restaurer l’aperçu",
+        "restoreSplit": "Revenir à la vue partagée",
+        "expandFull": "Agrandir sur toute la largeur",
+        "collapsePreview": "Réduire l’aperçu",
+        "maxPreviews": "Deux aperçus au maximum à la fois",
+        "hidePreview": "Masquer {name}",
+        "showPreview": "Afficher {name}",
+        "splitSideBySide": "Partager côte à côte",
+        "splitStacked": "Partager en hauteur",
+        "noPreview": "Sélectionnez Réseau, Requête SPARQL, Triplets ou Tableau ci-dessus pour afficher un aperçu.",
+        "exportTriplesHint": "Exporter tous les triplets (rdflib, regroupés par URI de sujet)",
+        "export": "Exporter",
+        "previewEmpty": "Cochez des individus ou des relations pour remplir l’aperçu.",
+        "previewIndividuals": "Individus · {count, number}",
+        "previewRelations": "Relations · {count, number}",
+        "loadingTriples": "Chargement des triplets...",
+        "noTriples": "Aucun triplet disponible. Sélectionnez un graphe contenant des individus à explorer.",
+        "flatEmpty": "Sélectionnez des individus ou des relations pour remplir ce tableau.",
+        "noRowsMatch": "Aucune ligne ne correspond aux filtres actuels.",
+        "deselectAllRows": "Désélectionner toutes les lignes",
+        "selectAllRows": "Sélectionner toutes les lignes",
+        "unselectVisibleRows": "Désélectionner toutes les lignes visibles",
+        "selectVisibleRows": "Sélectionner toutes les lignes visibles",
+        "filterPlaceholder": "Filtrer...",
+        "checkedCount": "{checked, number} / {total, number}",
+        "noValues": "Aucune valeur",
+        "emptyValue": "vide",
+        "relationColumns": {
+          "domain_uri": "URI du domaine",
+          "domain": "domaine",
+          "relation": "relation",
+          "range_uri": "URI de la portée",
+          "range": "portée"
+        },
+        "columnsMenu": "Colonnes",
+        "rowsPerPage": "Lignes par page :",
+        "range": "{start, number}–{end, number} sur {total, number}",
+        "previousPage": "Page précédente",
+        "pageOf": "Page {page, number} sur {pages, number}",
+        "nextPage": "Page suivante",
+        "importPane": {
+          "analysisFailedStatus": "L’analyse a échoué : {status}",
+          "analysisFailed": "L’analyse a échoué",
+          "importFailedStatus": "L’import a échoué : {status}",
+          "importFailed": "L’import a échoué",
+          "title": "Importer un graphe",
+          "target": "Cible : <strong>{name}</strong>",
+          "noGraph": "Aucun graphe sélectionné",
+          "selectFile": "Sélectionner un fichier",
+          "analysing": "Analyse…",
+          "chooseFile": "Choisir un fichier…",
+          "supported": "Formats pris en charge : {formats}",
+          "analysisComplete": "Analyse terminée",
+          "subjects": "Sujets",
+          "triples": "Triplets",
+          "total": "Total",
+          "rows": {
+            "namedIndividuals": "Individus nommés OWL",
+            "classes": "Classes OWL",
+            "objectProperties": "Propriétés d’objet",
+            "datatypeProperties": "Propriétés de type de données",
+            "restrictions": "Restrictions",
+            "unknown": "Inconnu"
+          },
+          "noIndividuals": "Aucun individu nommé OWL trouvé.",
+          "ready": "Prêt à importer {count, plural, one {# individu} other {# individus}}.",
+          "importing": "Import…"
+        }
       }
     },
     "exploration": {
       "modes": {
         "explore": {
           "label": "Explorer",
-          "description": "Construisez pas à pas un sous-graphe d’instances réelles, à partir d’une classe, d’une instance ou d’une page du graphe : ouvrez une instance pour ajouter ses voisins, gardez ou masquez des catégories et des types de relation dans les filtres."
+          "description": "Construisez pas à pas un sous-graphe d’instances réelles, à partir d’une classe, d’une instance ou d’une page du graphe : ouvrez une instance pour ajouter ses voisins, gardez ou masquez des catégories et des types de relation dans les filtres."
         },
         "clusters": {
           "label": "Groupes",
-          "description": "Voyez la structure du graphe sans ses instances : ses classes regroupées par catégorie BFO (ou un groupe par classe), dimensionnées selon leurs instances et reliées par les relations comptées entre elles."
+          "description": "Voyez la structure du graphe sans ses instances : ses classes regroupées par catégorie BFO (ou un groupe par classe), dimensionnées selon leurs instances et reliées par les relations comptées entre elles."
         },
         "paths": {
           "label": "Chemins",
-          "description": "Découvrez comment deux instances sont reliées : les chaînes de relations qui mènent de l’une à l’autre."
+          "description": "Découvrez comment deux instances sont reliées : les chaînes de relations qui mènent de l’une à l’autre."
         },
         "timeline": {
           "label": "Chronologie",
@@ -1448,7 +1593,7 @@
       "layouts": {
         "force": {
           "label": "Force",
-          "title": "Les positions suivent les liens : les instances liées se rapprochent"
+          "title": "Les positions suivent les liens : les instances liées se rapprochent"
         },
         "radial": {
           "label": "Radial",
@@ -1459,7 +1604,7 @@
           "title": "Chaque instance dans la zone de sa catégorie BFO"
         }
       },
-      "notice": "{left, number} instances de plus ont été laissées de côté : le canevas en contient {budget, number}. Masquez ou réinitialisez pour explorer plus loin."
+      "notice": "{left, number} instances de plus ont été laissées de côté : le canevas en contient {budget, number}. Masquez ou réinitialisez pour explorer plus loin."
     },
     "explorerPage": {
       "tabs": {
@@ -1512,7 +1657,7 @@
       "scopesLater": "Les portées Connaissances connectées et Espace de travail arrivent avec #2029",
       "connectedKnowledge": "Connaissances connectées",
       "bfoCategories": "Catégories BFO",
-      "absentBucket": "{total, number} dans le graphe : cochez pour en afficher",
+      "absentBucket": "{total, number} dans le graphe : cochez pour en afficher",
       "noneDrawn": "Aucune affichée pour l’instant.",
       "classes": "Classes",
       "noClass": "Aucune classe",
@@ -1530,7 +1675,7 @@
       "showHidden": "Afficher les {count, number} masquées",
       "layout": "Disposition",
       "explore": "Explorer",
-      "relationsTruncated": "Certaines relations du point de départ ont été laissées de côté (200 au plus) : développez une instance pour parcourir les siennes page par page.",
+      "relationsTruncated": "Certaines relations du point de départ ont été laissées de côté (200 au plus) : développez une instance pour parcourir les siennes page par page.",
       "legend": "Légende",
       "legendNote": "Double-cliquez sur une instance pour charger ses voisins.",
       "selectedInstance": "Instance sélectionnée",
@@ -1540,7 +1685,7 @@
       "neighbours": "Voisins",
       "pin": "Épingler",
       "centre": "Centrer",
-      "manyNeighbours": "{total, number} voisins : chargez-les groupe par groupe, {page, number} à la fois.",
+      "manyNeighbours": "{total, number} voisins : chargez-les groupe par groupe, {page, number} à la fois.",
       "load": "Charger",
       "findInstance": "Trouver une instance",
       "instancesFound": "Instances trouvées",
@@ -1820,6 +1965,241 @@
       "noInstances": "Aucune instance trouvée.",
       "selectHint": "Sélectionnez une instance dans le panneau de gauche pour voir ses propriétés de données et d’objet, ou créez une instance.",
       "newInstance": "Nouvelle instance"
+    },
+    "clustersMode": {
+      "groupings": {
+        "class": "Classes",
+        "instances": "Instances",
+        "bucket": "BFO 7B"
+      },
+      "instancesFailed": "Impossible de charger les instances.",
+      "allBuckets": "Toutes les catégories",
+      "groupBy": "Regrouper par",
+      "instanceCount": "{instances, plural, one {# instance} other {# instances}} · {relations, plural, one {# relation} other {# relations}}",
+      "clusterCount": "{clusters, plural, one {# groupe} other {# groupes}} · {links, plural, one {# lien} other {# liens}}",
+      "searchInstances": "Rechercher dans les instances",
+      "searchClusters": "Rechercher dans les groupes",
+      "filters": "Filtres",
+      "filtersPanel": "Filtres des groupes",
+      "closeFilters": "Fermer les filtres",
+      "bfoCategories": "Catégories BFO",
+      "classes": "Classes",
+      "showFewer": "Afficher moins",
+      "showAll": "Tout afficher ({count, number})",
+      "showEveryCategory": "Afficher toutes les catégories et classes",
+      "instances": "Instances",
+      "instancesHint": "Les {count, number} premières instances du graphe avec leurs voisins et leurs relations (200 au plus), colorées par catégorie BFO. Sélectionnez-en une pour voir ses liens ; ouvrez-la dans Explorer pour les suivre plus loin.",
+      "relationsBetween": "Relations entre groupes",
+      "relationsHint": "Une ligne relie deux groupes quand leurs instances sont liées ; son nombre indique combien de relations. À 1, toutes les lignes s’affichent ; augmentez-le pour masquer les lignes ayant moins de relations.",
+      "minWeightTitle": "Masquer les lignes entre groupes ayant moins de relations que ce nombre",
+      "atLeast": "Au moins",
+      "layout": "Disposition",
+      "relationsTruncated": "Certaines relations ont été laissées de côté (200 au plus) : ouvrez une instance dans Explorer pour parcourir les siennes page par page.",
+      "instancesCanvas": "Canevas des instances",
+      "loadingInstances": "Chargement des instances…",
+      "instancesLegend": "Double-cliquez sur une instance pour l’explorer.",
+      "selectedInstance": "Instance sélectionnée",
+      "openPageOf": "Ouvrir la page de {name}",
+      "openPage": "Ouvrir sa page",
+      "relationsShown": "Relations affichées",
+      "openInExplore": "Ouvrir dans Explorer",
+      "loadingCounts": "Chargement des décomptes du graphe…",
+      "noCountedClass": "Aucune classe décomptée dans ce graphe pour l’instant : ses décomptes sont encore en cours de calcul.",
+      "clusters": "Groupes",
+      "linksPending": "Les relations entre groupes seront calculées lors de la prochaine actualisation des décomptes de ce graphe. Les groupes et leurs tailles sont déjà réels.",
+      "clusterInstances": "{count, plural, one {# instance} other {# instances}}",
+      "clustersCanvas": "Canevas des groupes",
+      "clustersLegend": "Les positions viennent d’une disposition par forces selon les liens entre groupes : la proximité indique qu’ils sont liés, pas qu’ils ont le même sens. Double-cliquez sur une catégorie pour ouvrir ses classes, sur une classe pour explorer ses instances.",
+      "selectedCluster": "Groupe sélectionné",
+      "internalRelations": "Relations internes",
+      "externalRelations": "Relations externes",
+      "drillDown": "Détailler",
+      "mostLinked": "Le plus lié à",
+      "composition": "Composition",
+      "classCount": "{count, plural, one {# classe} other {# classes}}",
+      "explore": "Explorer",
+      "moreClasses": "Et {count, plural, one {# autre classe} other {# autres classes}}.",
+      "pending": {
+        "planned": "<strong>{title} est prévu pour {planned}</strong> (#{issue}) ; rien n’est simulé ici.",
+        "shows": "Ce qu’il affichera",
+        "needs": "Ce qu’il attend"
+      }
+    },
+    "individualPage": {
+      "saveFailed": "La modification n’a pas pu être enregistrée. Veuillez réessayer.",
+      "exploreTitle": "Explorer",
+      "exploreDescription": "Cette instance au centre de son graphe : ouvrez les liens d’un voisin, filtrez, changez la disposition.",
+      "notSpecified": "Non renseigné",
+      "notTyped": "Sans type",
+      "filterClasses": "Filtrer les classes",
+      "noClassMatches": "Aucune classe ne correspond à « {query} ».",
+      "valuesCount": "{count, plural, one {# valeur} other {# valeurs}}",
+      "hideDefinition": "Masquer sa définition",
+      "showDefinition": "Afficher sa définition",
+      "example": "Exemple",
+      "searchInstancePlaceholder": "Rechercher une instance de ce graphe par son nom…",
+      "searchInstance": "Rechercher une instance",
+      "instances": "Instances",
+      "searching": "Recherche…",
+      "noInstanceNamed": "Aucune instance de ce graphe ne porte ce nom.",
+      "typeToFind": "Saisissez un nom pour trouver l’instance à lier.",
+      "relinkLabel": "Lier une autre instance à la place de {name}",
+      "relinkTitle": "Lier une autre instance à la place",
+      "unlinkLabel": "Supprimer le lien vers {name}",
+      "unlinkTitle": "Supprimer ce lien",
+      "allLinksRemoved": "Tous les liens ont été retirés : l’enregistrement les supprime.",
+      "flowProperty": "propriété",
+      "flowInstance": "instance",
+      "relationsLabel": "{direction, select, outgoing {Relations sortantes} other {Relations entrantes}}",
+      "directionTitle": "{direction, select, outgoing {Sortantes} other {Entrantes}}",
+      "directionCounts": "{properties, plural, one {# propriété} other {# propriétés}}, {links, plural, one {# lien} other {# liens}}",
+      "noOutgoing": "Cette instance n’est liée à aucune autre instance.",
+      "noIncoming": "Aucune autre instance n’est liée à celle-ci.",
+      "valueLabel": "{name} {index}",
+      "empty": "Vide",
+      "doneEditingValue": "Terminer la modification de {name} {index}",
+      "editValue": "Modifier {name} {index}",
+      "removeValue": "Supprimer {name} {index}",
+      "allValuesRemoved": "Toutes les valeurs ont été retirées : l’enregistrement les supprime.",
+      "noImageAtPath": "Aucune image à ce chemin dans le stockage (un nouveau chemin s’affiche une fois enregistré).",
+      "imageDead": "Cette image ne se charge pas (le lien est mort ou refuse ce site).",
+      "imageBroken": "L’image ne se charge pas",
+      "readTriplesFailed": "Impossible de lire ses triplets.",
+      "removeFailed": "Impossible de supprimer l’instance.",
+      "removeTitle": "Supprimer {name}",
+      "removeDescription": "Supprime chaque triplet de ce graphe où figure l’instance : les siens, et ceux qui la mentionnent comme objet.",
+      "removing": "Suppression…",
+      "removeTriples": "{count, plural, one {Supprimer # triplet} other {Supprimer # triplets}}",
+      "readingTriples": "Lecture de ses triplets…",
+      "subject": "Sujet",
+      "predicate": "Prédicat",
+      "object": "Objet",
+      "typeCount": "Saisissez <strong>{count}</strong>, le nombre de triplets, pour les supprimer",
+      "triplesCount": "Nombre de triplets",
+      "loadingInstance": "Chargement de l’instance…",
+      "unreadable": "Cette instance n’a pas pu être lue.",
+      "instanceSection": "Instance {name}",
+      "instanceBadge": "Instance",
+      "readOnlyTitle": "Cet espace de travail lit ce graphe mais n’y écrit pas : ses paramètres de graphes listent les graphes où il écrit.",
+      "readOnly": "Lecture seule",
+      "logoAlt": "Logo de {name}",
+      "logoDescription": "Enregistré dans le logo de cette instance (une URL) ou logo_path (un chemin de fichier), avec Enregistrer les modifications.",
+      "logoDisabled": "Votre rôle dans ce graphe ne permet pas de modifier cette instance",
+      "removeInstance": "Supprimer l’instance",
+      "savedBang": "Enregistré !",
+      "saveChanges": "Enregistrer les modifications",
+      "unsaved": "Modifications non enregistrées.",
+      "discard": "Annuler les modifications",
+      "graph": "Graphe",
+      "dataProperties": "Propriétés de données",
+      "dataPropertiesDescription": "{count, plural, one {# propriété} other {# propriétés}} de cette instance, par nom.",
+      "noDataProperty": "Aucune autre propriété de données enregistrée pour cette instance.",
+      "relationships": "Relations",
+      "relationshipsDescription": "Ses liens vers d’autres instances de ce graphe : celles vers lesquelles elle pointe, puis celles qui pointent vers elle.",
+      "noRelationships": "Aucune relation enregistrée pour cette instance."
+    },
+    "knowledgeGraphPage": {
+      "title": "Graphe de connaissances",
+      "descriptionWorkspace": "Les graphes nommés que lit cet espace de travail : ouvrez-en un pour explorer ses instances",
+      "descriptionPlatform": "Chaque graphe nommé du triple store, par rôle",
+      "tabs": {
+        "knowledge": "Connaissances",
+        "instances": "Instances"
+      },
+      "loadingGraphs": "Chargement des graphes…",
+      "noGraphs": "Aucun graphe pour l’instant",
+      "noGraphsWorkspace": "Créez un graphe, ou demandez à un administrateur d’en partager un avec cet espace de travail.",
+      "noGraphsPlatform": "Le triple store ne contient encore aucun graphe nommé.",
+      "newGraph": "Nouveau graphe",
+      "filtered": "Filtré :",
+      "figuresLabel": "Chiffres des graphes",
+      "figures": {
+        "graphs": {
+          "label": "Graphes",
+          "title": "Nombre de graphes nommés listés dans cette vue, après les filtres de la barre latérale.",
+          "hint": "Graphes nommés dans cette vue"
+        },
+        "classes": {
+          "label": "Classes",
+          "title": "Objets distincts de rdf:type autres que owl:NamedIndividual (et les types de schéma OWL/RDFS). Une classe utilisée dans plusieurs graphes compte une fois.",
+          "hint": "rdf:type uniques autres que owl:NamedIndividual"
+        },
+        "instances": {
+          "label": "Instances",
+          "title": "Sujets distincts avec rdf:type owl:NamedIndividual (déclarations de schéma exclues). Un sujet présent dans plusieurs graphes compte une fois.",
+          "hint": "Sujets uniques typés owl:NamedIndividual"
+        },
+        "triples": {
+          "label": "Triplets",
+          "title": "Les déclarations (sujet, prédicat, objet) stockées dans les graphes listés, additionnées graphe par graphe : une déclaration stockée dans deux graphes compte deux fois.",
+          "hint": "Déclarations sujet, prédicat, objet"
+        }
+      },
+      "kpis": {
+        "counting": "Décompte en cours…",
+        "unreadable": "Lecture impossible",
+        "instances": {
+          "label": "Instances",
+          "note": "Uniques dans ce graphe",
+          "title": "IRI typées distinctes dans ce graphe. Les déclarations de schéma et les nœuds vides sont exclus."
+        },
+        "triples": {
+          "label": "Triplets",
+          "note": "Stockés dans ce graphe",
+          "title": "Triplets stockés de ce graphe nommé."
+        },
+        "coverage": {
+          "label": "Couverture des libellés",
+          "note": "{labeled} avec libellé · {missing} sans",
+          "title": "Instances ayant un libellé RDFS non vide dans ce graphe."
+        },
+        "breakdown": {
+          "classes": {
+            "label": "Classes",
+            "title": "Classes distinctes utilisées par les instances."
+          },
+          "named_individuals": {
+            "label": "Instances nommées",
+            "title": "Instances déclarées explicitement owl:NamedIndividual."
+          },
+          "predicates": {
+            "label": "Prédicats",
+            "title": "Prédicats distincts utilisés dans ce graphe."
+          },
+          "relations": {
+            "label": "Relations",
+            "title": "Triplets dont l’objet est une IRI, hors rdf:type."
+          },
+          "literal_values": {
+            "label": "Valeurs littérales",
+            "title": "Triplets dont l’objet est un littéral."
+          }
+        }
+      },
+      "overview": "Vue d’ensemble",
+      "breakdown": "Détail",
+      "acrossGraphs": "Les instances des graphes sélectionnés",
+      "instances": {
+        "classInstances": "Instances de la classe",
+        "classCount": "{count, plural, one {# classe} other {# classes}}",
+        "allInstances": "Toutes les instances",
+        "selectedGraph": "Graphe sélectionné",
+        "graphCount": "{count, plural, one {# graphe} other {# graphes}}",
+        "allGraphs": "Tous les graphes",
+        "loading": "Chargement des instances…",
+        "noMatchTitle": "Aucune instance ne correspond à cette recherche.",
+        "noMatchDescription": "Rien dans {graph} ne correspond à « {search} ».",
+        "none": "Aucune instance dans cette sélection.",
+        "rowNote": "une ligne par instance et par graphe",
+        "section": "Instances",
+        "inSelectedGraphs": "{count, plural, one {# instance} other {# instances}} dans les graphes sélectionnés",
+        "selectToInspect": "sélectionnez une instance pour l’inspecter",
+        "readOnly": "lecture seule",
+        "openInOntology": "Ouvrir dans Ontologie",
+        "search": "Rechercher des instances",
+        "searchPlaceholder": "Rechercher des instances, appuyez sur Entrée…",
+        "instance": "Instance"
+      }
     }
   },
   "ontology": {
