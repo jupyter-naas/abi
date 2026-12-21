@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
 import { type SheetTabItem } from './sheets-outline';
 import { OfficePartThumb } from '@/components/office/office-cover-thumb';
@@ -24,19 +25,20 @@ export function SheetsTabStrip({
   onSelect: (index: number) => void;
   onReorder: (fromIndex: number, toIndex: number) => void;
 }) {
+  const t = useTranslations('sheets.tabStrip');
   const [dragging, setDragging] = useState<number | null>(null);
   const thumbHtml = html;
 
   return (
     <nav
       className="flex flex-col gap-2 overflow-y-auto px-2 py-3"
-      aria-label="Sheet tabs"
+      aria-label={t('label')}
       data-testid="sheets-tab-strip"
     >
       <ul className="flex flex-col gap-2">
         {tabs.map((tab) => {
           const active = tab.index === selectedIndex;
-          const label = tab.title || `Sheet ${tab.index + 1}`;
+          const label = tab.title || t('untitledSheet', { number: tab.index + 1 });
           return (
             <li key={`${tab.index}-${tab.id || 'tab'}`} className="w-full max-w-[12rem]">
               <button
@@ -44,7 +46,7 @@ export function SheetsTabStrip({
                 draggable={!disabled}
                 disabled={disabled}
                 aria-current={active ? 'true' : undefined}
-                aria-label={`${label}, tab ${tab.index + 1} of ${tabs.length}`}
+                aria-label={t('tabLabel', { label, number: tab.index + 1, total: tabs.length })}
                 onClick={() => onSelect(tab.index)}
                 onDragStart={() => setDragging(tab.index)}
                 onDragOver={(event) => event.preventDefault()}
@@ -62,7 +64,7 @@ export function SheetsTabStrip({
               >
                 <OfficePartThumb fit={SHEETS_COVER_FIT} testId={SHEETS_KIND.partThumbTestId} html={thumbHtml} index={tab.index} title={label} />
                 <span className="truncate px-1 text-xs font-medium text-foreground">{label}</span>
-                <span className="px-1 text-[10px] text-muted-foreground">Tab {tab.index + 1}</span>
+                <span className="px-1 text-[10px] text-muted-foreground">{t('tab', { number: tab.index + 1 })}</span>
               </button>
             </li>
           );

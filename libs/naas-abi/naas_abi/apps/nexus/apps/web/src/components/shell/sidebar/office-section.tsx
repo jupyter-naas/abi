@@ -112,6 +112,7 @@ export function OfficeSection<V extends string>({
 }) {
   const { kind, useStore, views, recoverList = false } = config;
   const t = useTranslations('shell.sidebar.office');
+  const tKinds = useTranslations('documents.office.kinds');
   const text = useText();
   const router = useRouter();
   const pathname = usePathname();
@@ -404,7 +405,7 @@ export function OfficeSection<V extends string>({
                   onToggleRoot={() => {}}
                   hideRoot
                   flat={phoneList}
-                  emptyLabel={kind.archivedEmptyLabel}
+                  emptyLabel={tKinds(`${kind.id}.archivedEmpty`)}
                   onArchive={(slug) => void patchProject(slug, { archived: false })}
                 />
               ) : null}

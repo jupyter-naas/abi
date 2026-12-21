@@ -3,10 +3,8 @@
 import { ExternalLink } from 'lucide-react';
 import { DatabaseBody as SharedDatabaseBody } from '@/components/database-view/views';
 import { AppIcon, PropertyValue } from './primitives';
-import {
-  APPS_SCHEMA, PROPERTY_BY_KEY,
-  type AppRecord, type PropertyKey, type RecordGroup, type ViewConfig,
-} from './types';
+import { useAppsSchema } from './use-apps-schema';
+import type { AppRecord, PropertyKey, RecordGroup, ViewConfig } from './types';
 
 interface ViewProps {
   view: ViewConfig;
@@ -27,6 +25,7 @@ function AppCard({
   visible: PropertyKey[];
   onOpen: () => void;
 }) {
+  const schema = useAppsSchema();
   const showsDescription = visible.includes('description');
   const rest = visible.filter((key) => key !== 'description');
 
@@ -55,7 +54,7 @@ function AppCard({
           {rest.map((key) => (
             <div key={key} className="flex items-baseline gap-2">
               <span className="w-20 flex-shrink-0 truncate text-[11px] uppercase tracking-wide text-muted-foreground">
-                {PROPERTY_BY_KEY[key].label}
+                {schema.propertyByKey[key].label}
               </span>
               <PropertyValue record={record} propertyKey={key} className="min-w-0 flex-1 truncate" />
             </div>
@@ -71,9 +70,10 @@ function AppCard({
 // ---------------------------------------------------------------------------
 
 export function DatabaseBody({ view, groups, onOpen }: ViewProps) {
+  const schema = useAppsSchema();
   return (
     <SharedDatabaseBody
-      schema={APPS_SCHEMA}
+      schema={schema}
       view={view}
       groups={groups}
       getId={(record) => record.id}

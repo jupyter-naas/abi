@@ -1,4 +1,5 @@
 import { authFetch } from '@/stores/auth';
+import { msg, UserError, type Message } from '@/i18n/message';
 import type { FeatureKey } from '@/lib/feature-access';
 
 /**
@@ -34,8 +35,6 @@ export interface HomeWidget {
 
 export interface HomeWidgetKind {
   type: HomeWidgetType;
-  label: string;
-  description: string;
   /** The feature the widget needs; none: always offered. */
   feature?: FeatureKey;
   defaultSize: HomeWidgetSize;
@@ -48,37 +47,14 @@ export const MAX_HOME_WIDGETS = 24;
 export const MAX_NOTE_LENGTH = 2000;
 export const MAX_LINKS = 8;
 
+/** The kinds of widget; each one's name and description are `home.widgets.<type>`. */
 export const HOME_WIDGET_CATALOG: HomeWidgetKind[] = [
-  { type: 'clock', label: 'Clock', description: 'The time and the date.', defaultSize: 'small' },
-  {
-    type: 'note',
-    label: 'Note',
-    description: 'A message for everyone: a welcome, an announcement.',
-    defaultSize: 'medium',
-    configurable: true,
-  },
-  {
-    type: 'links',
-    label: 'Links',
-    description: 'Bookmarks the team uses every day.',
-    defaultSize: 'medium',
-    configurable: true,
-  },
-  {
-    type: 'conversations',
-    label: 'Recent conversations',
-    description: 'Your latest chats in this workspace.',
-    feature: 'chat',
-    defaultSize: 'medium',
-  },
-  {
-    type: 'starred',
-    label: 'Starred',
-    description: 'Your starred files and folders.',
-    feature: 'files',
-    defaultSize: 'medium',
-  },
-  { type: 'apps', label: 'Apps', description: 'The apps of this workspace.', feature: 'apps', defaultSize: 'medium' },
+  { type: 'clock', defaultSize: 'small' },
+  { type: 'note', defaultSize: 'medium', configurable: true },
+  { type: 'links', defaultSize: 'medium', configurable: true },
+  { type: 'conversations', feature: 'chat', defaultSize: 'medium' },
+  { type: 'starred', feature: 'files', defaultSize: 'medium' },
+  { type: 'apps', feature: 'apps', defaultSize: 'medium' },
 ];
 
 export function widgetKind(type: HomeWidgetType): HomeWidgetKind | undefined {
@@ -331,19 +307,20 @@ export function isHttpUrl(value: string): boolean {
 
 const base = (workspaceId: string) => `/api/workspaces/${encodeURIComponent(workspaceId)}/home-widgets`;
 
-async function errorDetail(response: Response, fallback: string): Promise<string> {
+/** A refused request: the API's `detail` as it said it, else the catalog's message. */
+async function refused(response: Response, fallback: Message): Promise<Error> {
   try {
     const data = (await response.json()) as { detail?: unknown };
-    if (typeof data.detail === 'string') return data.detail;
+    if (typeof data.detail === 'string') return new Error(data.detail);
   } catch {
     // not JSON
   }
-  return fallback;
+  return new UserError(fallback);
 }
 
 export async function fetchHomeWidgets(workspaceId: string): Promise<HomeWidget[]> {
   const response = await authFetch(base(workspaceId));
-  if (!response.ok) throw new Error(await errorDetail(response, 'Could not load the widgets'));
+  if (!response.ok) throw await refused(response, msg('home.widgets.loadFailed'));
   const data = (await response.json()) as { widgets?: HomeWidget[] };
   return data.widgets ?? [];
 }
@@ -354,7 +331,7 @@ export async function saveHomeWidgets(workspaceId: string, widgets: HomeWidget[]
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ widgets }),
   });
-  if (!response.ok) throw new Error(await errorDetail(response, 'Could not save the widgets'));
+  if (!response.ok) throw await refused(response, msg('home.widgets.saveFailed'));
   const data = (await response.json()) as { widgets?: HomeWidget[] };
   return data.widgets ?? [];
 }

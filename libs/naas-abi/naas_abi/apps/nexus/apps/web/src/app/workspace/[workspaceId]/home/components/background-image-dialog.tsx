@@ -1,5 +1,6 @@
 'use client';
 
+import { useTranslations } from 'next-intl';
 import { Dialog } from '@/components/ui/dialog';
 import { MAX_BACKGROUND_IMAGE_BYTES } from '@/lib/home-background';
 import { BackgroundImageEditor } from './background-image-editor';
@@ -23,12 +24,13 @@ export function BackgroundImageDialog({
   /** The wallpaper was removed (moved to the drive's archives). */
   onRemoved: () => void;
 }) {
+  const t = useTranslations('home.background');
   return (
     <Dialog
       open={open}
       size="lg"
-      title="Edit background image"
-      description={`PNG, JPEG, GIF, WEBP or AVIF, up to ${MAX_BACKGROUND_IMAGE_BYTES / (1024 * 1024)} MB.`}
+      title={t('dialogTitle')}
+      description={t('formats', { size: MAX_BACKGROUND_IMAGE_BYTES / (1024 * 1024) })}
       onClose={onClose}
       data-testid="background-image-dialog"
     >

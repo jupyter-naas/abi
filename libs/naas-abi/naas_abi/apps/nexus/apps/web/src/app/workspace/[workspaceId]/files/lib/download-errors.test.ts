@@ -2,11 +2,25 @@ import { describe, expect, it } from 'vitest';
 
 import {
   canPrepareInBackground,
-  describeArchiveJobFailure,
-  describeDownloadError,
-  downloadBlob,
+  describeArchiveJobFailure as failureOf,
+  describeDownloadError as describe0,
+  downloadBlob as download0,
   formatDownloadBytes,
 } from './download-errors';
+import { testTranslator } from '@/i18n/testing';
+import type { Text } from '@/i18n/message';
+
+const t = testTranslator('en');
+/** What a person reads, in English: a message of the catalog translated, the API's words as they are. */
+const en = (text: Text | null | undefined) =>
+  text == null ? text : typeof text === 'string' ? text : t(text.key as never, text.values as never);
+
+const describeDownloadError = (...args: Parameters<typeof describe0>) => en(describe0(...args));
+const describeArchiveJobFailure = (code: string | null | undefined) => en(failureOf(code));
+const downloadBlob = async (...args: Parameters<typeof download0>) => {
+  const result = await download0(...args);
+  return result.ok ? result : { ...result, message: en(result.message) };
+};
 
 const MB = 1024 * 1024;
 
@@ -103,8 +117,8 @@ describe('formatDownloadBytes', () => {
   it('reads as the Files page sizes do', () => {
     expect(formatDownloadBytes(500 * MB)).toBe('500 MB');
     expect(formatDownloadBytes(3.2 * 1024 * MB)).toBe('3.2 GB');
-    expect(formatDownloadBytes(1536)).toBe('1.5 KB');
-    expect(formatDownloadBytes(12)).toBe('12 B');
+    expect(formatDownloadBytes(1536)).toBe('1.5 kB');
+    expect(formatDownloadBytes(12)).toBe('12 byte');
   });
 });
 

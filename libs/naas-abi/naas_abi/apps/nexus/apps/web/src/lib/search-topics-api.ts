@@ -1,5 +1,6 @@
 /** HTTP client for `/api/search/topics` (see `search-topics.ts` for the types). */
 import { getApiUrl } from '@/lib/config';
+import { msg, type Text } from '@/i18n/message';
 import { authFetch } from '@/stores/auth';
 import { SEARCH_SOURCE_IDS } from '@/lib/search-scopes';
 import type { PreviewResult, QueryRole, RoleContract, SearchTopic, TopicDetail, TopicResults } from '@/lib/search-topics';
@@ -7,10 +8,25 @@ import type { PreviewResult, QueryRole, RoleContract, SearchTopic, TopicDetail, 
 /** The most source changes one write of the offer takes (the API's `SearchSourcesBody`). */
 export const SCOPE_CHANGES_MAX = 50;
 
+/**
+ * A refused request: `message` is the API's `detail` when it gave one, else the status (`HTTP 500`);
+ * `text` is what to show a person (the detail as said, else a message of the catalog).
+ */
 export class TopicApiError extends Error {
-  constructor(message: string, readonly status: number, readonly errors: string[] = []) {
+  constructor(message: string, readonly status: number, readonly errors: string[] = [], readonly detail = true) {
     super(message);
   }
+
+  get text(): Text {
+    return this.detail ? this.message : msg('search.api.requestFailed', { status: this.status });
+  }
+}
+
+/** The error of a refused request, from its body's `detail`. */
+function refused(detail: unknown, status: number): TopicApiError {
+  return typeof detail === 'string' && detail
+    ? new TopicApiError(detail, status)
+    : new TopicApiError(`HTTP ${status}`, status, [], false);
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -25,7 +41,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       const errors = (detail as { errors: string[] }).errors;
       throw new TopicApiError(errors.join('\n'), response.status, errors);
     }
-    throw new TopicApiError(typeof detail === 'string' ? detail : `Request failed (${response.status})`, response.status);
+    throw refused(detail, response.status);
   }
   return response.json() as Promise<T>;
 }
@@ -60,8 +76,7 @@ export const topicsApi = {
     );
     if (!response.ok) {
       const body = (await response.json().catch(() => null)) as { detail?: unknown } | null;
-      const detail = typeof body?.detail === 'string' ? body.detail : `Request failed (${response.status})`;
-      throw new TopicApiError(detail, response.status);
+      throw refused(body?.detail, response.status);
     }
     const state = (await response.json()) as { offered?: { search_sources?: string[] } };
     const offered = new Set(state.offered?.search_sources ?? []);

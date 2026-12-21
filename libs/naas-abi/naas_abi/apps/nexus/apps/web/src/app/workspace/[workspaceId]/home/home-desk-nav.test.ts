@@ -12,6 +12,7 @@ describe('buildHomeFileMenuRows', () => {
       workspaceId: 'ws-1',
       isMobile: false,
       surfaces: ['chat', 'files'],
+      surfaceLabel: (section) => (section === 'chat' ? 'Chat' : 'Files'),
       apps: [
         {
           app_id: 'maps',

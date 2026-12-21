@@ -3,8 +3,10 @@
 import { useEffect } from 'react';
 import Link from 'next/link';
 import { ArrowRight, Loader2, RotateCw } from 'lucide-react';
+import { useFormatter, useTranslations } from 'next-intl';
 import { formatHitCount, type SearchScope } from '@/lib/search-scopes';
 import { searchHref } from '@/lib/search-topics';
+import { useText, type Text } from '@/i18n/message';
 import { scopeRunKey, useSearchScopesStore } from '@/stores/search-scopes';
 import { ScopeHits } from './scope-hits';
 import { TopicIcon } from './topic-icon';
@@ -21,6 +23,9 @@ export function AllScopesView({ workspaceId, scopes, q, onScopes, highlight = q 
   /** The words to mark in the results; empty when the search box was cleared. */
   highlight?: string;
 }) {
+  const t = useTranslations('search.scopeViews');
+  const tc = useTranslations('common');
+  const format = useFormatter();
   const run = useSearchScopesStore(s => s.run);
   const runs = useSearchScopesStore(s => s.runs);
   const nonce = useSearchScopesStore(s => s.nonce);
@@ -30,7 +35,7 @@ export function AllScopesView({ workspaceId, scopes, q, onScopes, highlight = q 
   }, [workspaceId, scopes, q, run, nonce]);
 
   if (!onScopes) {
-    return <Empty>Every scope is switched off. Switch some on in the sidebar.</Empty>;
+    return <Empty>{t('allOff')}</Empty>;
   }
   const states = scopes.map(scope => ({ scope, state: runs[scopeRunKey(workspaceId, scope.id, q, ALL_VIEW_LIMIT)] }));
   const shown = states.filter(({ state }) => !state || state.status !== 'done' || (state.result?.hits.length ?? 0) > 0);
@@ -51,7 +56,7 @@ export function AllScopesView({ workspaceId, scopes, q, onScopes, highlight = q 
             </h3>
             {state?.status === 'done' && (
               <Link href={searchHref(workspaceId, { scope: scope.id, q })} className="inline-flex items-center gap-1 text-xs text-workspace-accent hover:underline">
-                {state.result?.hasMore ? 'See all' : 'Open'} <ArrowRight size={12} />
+                {state.result?.hasMore ? t('seeAll') : tc('open')} <ArrowRight size={12} />
               </Link>
             )}
           </div>
@@ -62,44 +67,53 @@ export function AllScopesView({ workspaceId, scopes, q, onScopes, highlight = q 
           ) : null}
         </section>
       ))}
-      {!pending && shown.length === 0 && <Empty>Nothing matches &ldquo;{q}&rdquo; in the scopes switched on.</Empty>}
-      {empty.length > 0 && <p className="text-xs text-muted-foreground">No match in {empty.join(', ')}.</p>}
+      {!pending && shown.length === 0 && <Empty>{t('nothingMatches', { query: q })}</Empty>}
+      {empty.length > 0 && <p className="text-xs text-muted-foreground">{t('noMatchIn', { scopes: format.list(empty) })}</p>}
     </div>
   );
 }
 
 /** One feature or web scope on its own: its full list. */
 export function FeatureScopeView({ workspaceId, scope, q, highlight = q }: { workspaceId: string; scope: SearchScope; q: string; highlight?: string }) {
+  const t = useTranslations('search.scopeViews');
+  const tc = useTranslations('common');
   const run = useSearchScopesStore(s => s.run);
   const nonce = useSearchScopesStore(s => s.nonce);
   const state = useSearchScopesStore(s => s.runs[scopeRunKey(workspaceId, scope.id, q, SCOPE_VIEW_LIMIT)]);
   useEffect(() => { void run(workspaceId, scope, q, SCOPE_VIEW_LIMIT); }, [workspaceId, scope, q, run, nonce]);
 
   if (!state || (state.status === 'loading' && !state.result)) {
-    return <p className="flex items-center gap-2 text-sm text-muted-foreground" role="status"><Loader2 size={14} className="animate-spin" /> Searching {scope.label.toLowerCase()}…</p>;
+    return <p className="flex items-center gap-2 text-sm text-muted-foreground" role="status"><Loader2 size={14} className="animate-spin" /> {t('searching', { scope: scope.label.toLowerCase() })}</p>;
   }
   if (state.status === 'error') return <ScopeError message={state.error} onRetry={() => void run(workspaceId, scope, q, SCOPE_VIEW_LIMIT, true)} />;
   const result = state.result!;
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between text-xs text-muted-foreground">
-        <span aria-live="polite">{formatHitCount(result)} {(result.total ?? result.hits.length) === 1 ? 'result' : 'results'}{q ? ` for “${q}”` : ''}</span>
+        <span aria-live="polite">
+          {q
+            ? t('resultsFor', { count: result.total ?? result.hits.length, shown: formatHitCount(result), query: q })
+            : t('results', { count: result.total ?? result.hits.length, shown: formatHitCount(result) })}
+        </span>
         <button type="button" onClick={() => void run(workspaceId, scope, q, SCOPE_VIEW_LIMIT, true)} className="inline-flex items-center gap-1 hover:text-foreground">
-          <RotateCw size={12} /> Refresh
+          <RotateCw size={12} /> {tc('refresh')}
         </button>
       </div>
       {result.note && <p className="text-xs text-muted-foreground">{result.note}</p>}
-      {result.hits.length ? <ScopeHits workspaceId={workspaceId} hits={result.hits} query={highlight} /> : <Empty>No {scope.label.toLowerCase()} {q ? <>match &ldquo;{q}&rdquo;</> : 'found'}.</Empty>}
-      {result.hasMore && <p className="text-xs text-muted-foreground">Showing the first {result.hits.length}. Refine the search to narrow it down.</p>}
+      {result.hits.length ? <ScopeHits workspaceId={workspaceId} hits={result.hits} query={highlight} /> : <Empty>{q ? t('noneMatching', { scope: scope.label.toLowerCase(), query: q }) : t('noneFound', { scope: scope.label.toLowerCase() })}</Empty>}
+      {result.hasMore && <p className="text-xs text-muted-foreground">{t('showingFirst', { count: result.hits.length })}</p>}
     </div>
   );
 }
 
-function ScopeError({ message, onRetry }: { message?: string; onRetry: () => void }) {
+function ScopeError({ message, onRetry }: { message?: Text; onRetry: () => void }) {
+  const t = useTranslations('search.scopeViews');
+  const text = useText();
+  const tc = useTranslations('common');
   return (
     <div role="alert" className="flex items-center justify-between gap-2 rounded-lg border border-red-500/20 bg-red-500/10 p-2 text-xs text-red-500">
-      <span>{message || 'Search failed'}</span>
-      <button type="button" onClick={onRetry} className="underline">Retry</button>
+      <span>{text(message) || t('failed')}</span>
+      <button type="button" onClick={onRetry} className="underline">{tc('retry')}</button>
     </div>
   );
 }

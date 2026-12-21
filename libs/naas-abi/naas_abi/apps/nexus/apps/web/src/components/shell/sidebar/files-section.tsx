@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useText } from '@/i18n/message';
 import { ChevronRight, File, Files, Folder, Search, Star, X } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
@@ -50,6 +51,7 @@ const EXPLORER_ROW_TYPO = 'files-explorer-list-row';
 const DEFAULT_EXPANDED_VIEWS: readonly FileViewSource[] = ['workspace-files', 'my-files'];
 
 export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; detailOnly?: boolean }) {
+  const text = useText();
   const t = useTranslations('shell.sidebar.files');
   const tc = useTranslations('common');
   const tTree = useTranslations('shell.sidebar.tree');
@@ -808,7 +810,7 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
           </p>
         ) : (
           <div className="space-y-0.5">
-            {viewFolderList.map((folder) => renderViewRow(folder.source, folder.label))}
+            {viewFolderList.map((folder) => renderViewRow(folder.source, text(folder.label)))}
           </div>
         )}
       </nav>

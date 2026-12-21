@@ -4,7 +4,8 @@ import { useState } from 'react';
 import { Bot } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { PropertyTags } from '@/components/database-view/primitives';
-import { PROPERTY_BY_KEY, propertyValues, type AppRecord, type PropertyKey } from './types';
+import { useAppsSchema } from './use-apps-schema';
+import type { AppRecord, PropertyKey } from './types';
 
 // ---------------------------------------------------------------------------
 // App icon
@@ -85,10 +86,11 @@ export function PropertyValue({
   propertyKey: PropertyKey;
   className?: string;
 }) {
+  const schema = useAppsSchema();
   return (
     <PropertyTags
-      values={propertyValues(record, propertyKey)}
-      type={PROPERTY_BY_KEY[propertyKey].type}
+      values={schema.propertyValues(record, propertyKey)}
+      type={schema.propertyByKey[propertyKey].type}
       tagClass={(value) => tagClass(propertyKey, value)}
       className={className}
     />

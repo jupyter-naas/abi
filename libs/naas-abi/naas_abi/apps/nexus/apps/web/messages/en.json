@@ -1303,19 +1303,1656 @@
       }
     }
   },
-  "chat": {},
-  "home": {},
-  "search": {},
-  "files": {},
-  "documents": {},
-  "sheets": {},
-  "slides": {},
-  "tasks": {},
-  "apps": {},
-  "marketplace": {},
-  "orchestrations": {},
-  "verticals": {},
-  "help": {},
+  "chat": {
+    "interface": {
+      "documentTitle": "Chat | {app}",
+      "slash": {
+        "skills": {
+          "name": "List skills",
+          "description": "Show all skills available in this workspace"
+        },
+        "createSkill": {
+          "name": "Create a skill",
+          "description": "Hand the task to the Skills agent, which writes and saves it"
+        }
+      },
+      "skillListing": {
+        "empty": "No skills yet. Type `/create-skill '<what the skill should do>'` and the Skills agent will write and save one.",
+        "title": "**Available skills ({count})**",
+        "footer": "Run one with `/'<slug>' [extra instructions]`, or `/create-skill '<description>'` to have the Skills agent add one."
+      },
+      "unknownCommand": "Unknown command `/{command}`. Type `/skills` to see available skills or `/create-skill '<description>'` to have the Skills agent add one.",
+      "openInNewTab": "Open in new tab",
+      "pdf": {
+        "defaultName": "Document.pdf",
+        "loadFailed": "Failed to load PDF",
+        "preview": "PDF preview"
+      },
+      "ingestion": {
+        "defaultFileName": "file",
+        "indexFailed": "Failed to index `{name}`: {error}",
+        "indexFailedUnknown": "Failed to index `{name}`: Unknown error",
+        "failed": "Ingestion failed for {name}",
+        "timeout": "Ingestion timeout for {name}",
+        "ingestFailed": "Failed to ingest {name}",
+        "jobFailed": "Failed: {name}",
+        "jobFailedWithError": "Failed: {name} — {error}",
+        "jobUploaded": "{name} — uploaded",
+        "jobStatus": "{name} — {status, select, queued {queued} processing {processing} running {running} pending {pending} other {{status}}}",
+        "jobProgress": "{name} — {status, select, queued {queued} processing {processing} running {running} pending {pending} other {{status}}} ({progress}%)",
+        "retry": "Retry ingestion"
+      },
+      "upload": {
+        "failed": "Failed to upload {name}",
+        "unsupported": "Unsupported file: {name}. Supported: images, PDF, DOCX, PPTX, TXT, MD, JSON, CSV.",
+        "tooLarge": "File too large: {name}. Max size is {size}."
+      },
+      "voice": {
+        "unsupported": "Microphone is not supported in this browser.",
+        "denied": "Microphone access was denied. Please allow it in your browser settings.",
+        "noMicrophone": "No microphone was found on this device.",
+        "unavailable": "Unable to access microphone",
+        "noAudio": "No audio was captured. Please try again.",
+        "noSpeech": "No speech was detected. Please try again.",
+        "transcriptionFailed": "Transcription failed",
+        "transcriptionFailedStatus": "Transcription failed ({status})",
+        "transcribing": "Transcribing…",
+        "cancel": "Cancel recording",
+        "cancelHint": "Cancel recording (Esc)",
+        "confirm": "Validate recording",
+        "confirmHint": "Validate (Ctrl + M)"
+      },
+      "paneRefused": {
+        "title": "Not sent: the chat pane was on another workspace",
+        "description": "It is now on this workspace. Check the agent, then send again."
+      },
+      "imageQuestion": "What is in this image?",
+      "processing": "Processing...",
+      "streamError": "Error: {error}",
+      "activity": {
+        "question": "Question: {question}"
+      },
+      "steps": {
+        "thinking": "Thinking",
+        "toolResponse": "Processing Tool Response",
+        "routingTo": "Routing to {name}",
+        "handoffTo": "Handoff to {name}",
+        "count": "{count, plural, one {# step} other {# steps}}",
+        "processingFor": "Processing {duration}",
+        "processedIn": "Processed in {duration} · {steps}",
+        "copy": "Copy tool step to clipboard",
+        "copied": "Copied to clipboard",
+        "copyHint": "Copy this step (name, input, output)",
+        "input": "Input",
+        "output": "Output",
+        "inputHeading": "Input:",
+        "outputHeading": "Output:"
+      },
+      "composer": {
+        "attachedImage": "Attached {index}",
+        "removeImage": "Remove image",
+        "removeAttachment": "Remove attachment",
+        "dropToAttach": "Drop file to attach",
+        "placeholder": {
+          "image": "Ask about the image...",
+          "file": "Ask about the file...",
+          "slides": "Describe the deck: topic, audience, how many slides...",
+          "documents": "Describe the document: topic, audience...",
+          "default": "Send a message..."
+        },
+        "attach": "Attach image or document",
+        "myFilesPick": "Select file from My Files",
+        "myFiles": "My Files",
+        "myFilesEmpty": "No files in My Files",
+        "record": "Record voice message (Ctrl+M)",
+        "sendToBoth": "Send to both chats",
+        "stop": "Stop generation",
+        "send": "Send message"
+      },
+      "you": "You",
+      "assistant": "Assistant",
+      "copyCode": "Copy code",
+      "imageAlt": "Image {index}",
+      "reasoning": "Reasoning",
+      "sources": "Sources",
+      "sourcesCount": "Sources ({count})",
+      "copyMessage": "Copy message",
+      "readAloud": {
+        "state": "{state, select, playing {Stop reading} loading {Generating audio...} error {Read aloud failed} other {Read aloud}}"
+      },
+      "feedback": {
+        "title": "Provide negative feedback",
+        "typeLabel": "What type of issue would you like to report? (optional)",
+        "typePlaceholder": "Select...",
+        "types": {
+          "inaccurate": "Inaccurate response",
+          "off_topic": "Off topic",
+          "hallucination": "Hallucination / made-up information",
+          "incomplete": "Incomplete response",
+          "unjustified_refusal": "Unjustified refusal",
+          "tone": "Inappropriate style or tone",
+          "harmful": "Harmful or problematic content",
+          "other": "Other"
+        },
+        "detailLabel": "Please provide details: (optional)",
+        "detailPlaceholder": "Describe the issue you encountered...",
+        "severityLabel": "How unsatisfactory was this response? (optional)",
+        "severityHint": "1 = slightly unsatisfactory · 5 = completely unsatisfactory",
+        "severity": "Severity {value}",
+        "notice": "By submitting this report, you send the entire current conversation to our team to help us improve our models.",
+        "like": "Like",
+        "removeLike": "Remove like",
+        "dislike": "Dislike",
+        "removeDislike": "Remove dislike"
+      },
+      "regenerate": "Run this request again"
+    },
+    "emptyState": {
+      "greeting": "Hello.",
+      "greetingNamed": "Hello, {name}.",
+      "whoAmI": "I am {agent}.",
+      "help": "Hello. {agent} here, how can I help?",
+      "helpNamed": "Hello, {name}. {agent} here, how can I help?",
+      "slides": {
+        "about": "This is a {template} deck.",
+        "ask": "Tell me the topic and I will write the slides."
+      },
+      "documents": {
+        "about": "This is a {template} document.",
+        "ask": "Tell me the topic and I will write the documents."
+      }
+    },
+    "contextUsage": {
+      "title": "Context Usage",
+      "tooltip": "Context usage {percent}",
+      "tooltipHeavy": "Context usage {percent}. Conversation includes a full deck.html with embedded images.",
+      "ariaLabel": "Context usage {percent}, {used} of {window} tokens",
+      "total": "{used} / {window} tokens",
+      "reserve": "+~{tokens} output reserve",
+      "buckets": {
+        "last_request": "Last request",
+        "system": "System prompt",
+        "conversation": "Conversation",
+        "draft": "Draft",
+        "attachments": "Attachments",
+        "output_reserve": "Output reserve"
+      }
+    },
+    "composerDisclaimer": {
+      "text": "AI doesn’t replace your judgment. You’re accountable for its use.",
+      "about": "About AI answers"
+    },
+    "exportMenu": {
+      "moreActions": "More chat actions",
+      "actions": "Chat actions",
+      "transcript": "Export transcript",
+      "text": "Export as text"
+    },
+    "transcript": {
+      "untitled": "Untitled conversation",
+      "user": "User",
+      "assistant": "Assistant",
+      "assistantNamed": "Assistant ({agent})",
+      "md": {
+        "conversationId": "**Conversation ID:** `{id}`",
+        "exported": "**Exported:** {date}",
+        "workspace": "**Workspace:** `{id}`",
+        "messages": "**Messages:** {count}"
+      },
+      "txt": {
+        "conversation": "Conversation: {title}",
+        "id": "ID: {id}",
+        "exported": "Exported: {date}",
+        "workspace": "Workspace: {id}",
+        "messages": "Messages: {count}",
+        "timestamp": "Timestamp: {date}",
+        "user": "[USER]",
+        "assistant": "[ASSISTANT]",
+        "assistantNamed": "[ASSISTANT ({agent})]"
+      }
+    },
+    "providerError": {
+      "contextWindow": "This request exceeded the model's context window. Do not load whole files with embedded images, then try again.",
+      "rateLimited": "This model is rate limited. Pick another model in the agent menu and try again.",
+      "failed": "The model provider failed. Pick another model and try again.",
+      "status": "API error: {status}",
+      "failure": "❌ Error: {message}\n\nPlease try again or check your provider settings."
+    },
+    "typing": {
+      "someone": "Someone",
+      "typing": "{count, plural, one {{names} is typing...} other {{names} are typing...}}"
+    },
+    "versionInfo": {
+      "validated": "Version validated",
+      "notValidated": "Version not validated",
+      "history": "Version history"
+    },
+    "composerBlocks": {
+      "files": "{count, plural, one {# File} other {# Files}}",
+      "changedDocumentFiles": "Changed document files",
+      "changedDeckFiles": "Changed deck files",
+      "suggestions": "{count, plural, one {# Suggestion} other {# Suggestions}}",
+      "suggestedQuestions": "Suggested questions"
+    },
+    "section": {
+      "description": "Interact with ABI-powered agents",
+      "newChat": "New Chat",
+      "newChatHint": "New chat (Ctrl+I)",
+      "agents": "Agents",
+      "noAgents": "No agents available yet",
+      "default": "Default",
+      "defaultAgent": "Default agent",
+      "setDefault": "Set as default",
+      "editAgent": "Edit agent",
+      "showMore": "Show {count} more",
+      "skills": "Skills",
+      "noSkills": "Type /create-skill in the chat and the Skills agent adds one",
+      "editSkill": "Edit skill",
+      "deleteSkill": "Delete skill \"/{slug}\"?",
+      "deleteSkillFailed": "Failed to delete skill",
+      "deleteConversation": "Delete \"{name}\"?",
+      "pinned": "Pinned",
+      "recent": "Recent",
+      "history": "Chat history",
+      "noConversations": "No conversations yet"
+    },
+    "list": {
+      "untitled": "New Conversation",
+      "pin": "Pin",
+      "unpin": "Unpin",
+      "archive": "Archive"
+    },
+    "menu": {
+      "label": "Chat menus",
+      "file": "File",
+      "newChat": "New Chat"
+    },
+    "agentSelector": {
+      "search": "Search agents...",
+      "auto": "Auto",
+      "autoHint": "Auto: workspace default agent",
+      "agent": "Agent",
+      "agents": "Agents",
+      "custom": "Custom",
+      "noMatches": "No matches for “{query}”",
+      "picker": "Agent picker"
+    },
+    "agents": {
+      "loadFailed": "Failed to load agents (HTTP {status})",
+      "setDefaultFailed": "Failed to set default agent"
+    },
+    "secrets": {
+      "fetchFailed": "Failed to fetch secrets",
+      "createFailed": "Failed to create secret",
+      "updateFailed": "Failed to update secret",
+      "deleteFailed": "Failed to delete secret",
+      "importFailed": "Failed to import secrets"
+    }
+  },
+  "home": {
+    "menu": {
+      "label": "Home menus",
+      "file": "File",
+      "noItems": "No items",
+      "wallpaper": "Desktop wallpaper…",
+      "wallpaperAdminsOnly": "Only workspace admins can change the desktop wallpaper",
+      "widgets": "Edit widgets…",
+      "widgetsAdminsOnly": "Only workspace admins can edit the widgets"
+    },
+    "widgets": {
+      "label": "Widgets",
+      "kinds": {
+        "clock": {
+          "label": "Clock",
+          "description": "The time and the date."
+        },
+        "note": {
+          "label": "Note",
+          "description": "A message for everyone: a welcome, an announcement."
+        },
+        "links": {
+          "label": "Links",
+          "description": "Bookmarks the team uses every day."
+        },
+        "conversations": {
+          "label": "Recent conversations",
+          "description": "Your latest chats in this workspace."
+        },
+        "starred": {
+          "label": "Starred",
+          "description": "Your starred files and folders."
+        },
+        "apps": {
+          "label": "Apps",
+          "description": "The apps of this workspace."
+        }
+      },
+      "sizes": {
+        "small": "Small",
+        "medium": "Medium",
+        "large": "Large"
+      },
+      "notSaved": "Widget not saved",
+      "allNotSaved": "Widgets not saved",
+      "loadFailed": "Could not load the widgets",
+      "saveFailed": "Could not save the widgets",
+      "removeTitle": "Remove the {kind} widget?",
+      "removeWhenDone": "It leaves the desk when you click Done.",
+      "removeForEveryone": "It leaves the Home of everyone in this workspace.",
+      "editKind": "Edit {kind}",
+      "removeKind": "Remove {kind}",
+      "gallery": "Widget gallery",
+      "addOne": "Add a widget",
+      "add": "Add widgets",
+      "dragHint": "{kind}: drag it, or Alt and the arrow keys",
+      "editTitle": "Edit {kind}",
+      "title": "Title",
+      "text": "Text",
+      "linkLabel": "Label {index}",
+      "linkLabelPlaceholder": "Label",
+      "removeLink": "Remove link",
+      "badLink": "Each link needs an http(s) address.",
+      "addLink": "Add a link",
+      "emptyNote": "Empty note",
+      "noLinks": "No links yet",
+      "noConversations": "No conversations yet",
+      "noStarred": "Star a file or a folder in Files to see it here",
+      "noApps": "No apps yet"
+    },
+    "background": {
+      "dialogTitle": "Edit background image",
+      "formats": "PNG, JPEG, GIF, WEBP or AVIF, up to {size} MB.",
+      "tooLarge": "Image is too large (max {size} MB)",
+      "loadFailed": "Could not load the image",
+      "previewFailed": "Could not preview the image",
+      "currentFailed": "Could not load the current background image",
+      "saveFailed": "Could not save the background image",
+      "removeFailed": "Could not remove the background image",
+      "source": "Image source",
+      "fromComputer": "From computer",
+      "fromUrl": "From URL",
+      "choose": "Choose an image or drop it here",
+      "url": "Image URL",
+      "load": "Load",
+      "preview": "Background image preview",
+      "previewHint": "Background image preview. Drag or use arrow keys to move, Ctrl + scroll or + and − to zoom.",
+      "loadingPreview": "Loading preview",
+      "frameHint": "Drag to move · Ctrl + scroll to zoom",
+      "zoom": "Zoom",
+      "zoomIn": "Zoom in",
+      "zoomOut": "Zoom out",
+      "resetFraming": "Reset position and zoom",
+      "remove": "Remove wallpaper",
+      "validate": "Validate"
+    }
+  },
+  "search": {
+    "scopes": {
+      "chat": {
+        "label": "Chats",
+        "description": "Conversation titles"
+      },
+      "apps": {
+        "label": "Apps",
+        "description": "Apps in the workspace catalog"
+      },
+      "slides": {
+        "label": "Slides",
+        "description": "Presentation titles"
+      },
+      "documents": {
+        "label": "Documents",
+        "description": "Document titles"
+      },
+      "sheets": {
+        "label": "Sheets",
+        "description": "Workbook titles"
+      },
+      "files": {
+        "label": "Files",
+        "description": "File names in Workspace Files"
+      },
+      "datasets": {
+        "label": "Datasets",
+        "description": "Dataset names and columns"
+      },
+      "vectors": {
+        "label": "Vectors",
+        "description": "Vector collection names"
+      },
+      "ontology": {
+        "label": "Ontology",
+        "description": "Classes, properties and individuals of the workspace ontologies"
+      },
+      "graph": {
+        "label": "Knowledge graph",
+        "description": "Labels and definitions in the graphs this workspace can read"
+      },
+      "maps": {
+        "label": "Maps",
+        "description": "Map layers"
+      },
+      "agents": {
+        "label": "Agents",
+        "description": "Agents available in the workspace"
+      },
+      "web": {
+        "label": "Web",
+        "description": "Web engines and private sources — the query leaves Nexus"
+      }
+    },
+    "menu": {
+      "label": "Search menus",
+      "file": "File",
+      "newTopic": "New topic",
+      "editorsOnly": "Only workspace editors can create topics"
+    },
+    "sparql": {
+      "query": "SPARQL Query",
+      "hide": "Hide {label}",
+      "copy": "Copy SPARQL"
+    },
+    "page": {
+      "placeholderScope": "Search {scope}…",
+      "placeholderAll": "Search {count, plural, one {# scope} other {# scopes}}…",
+      "subtitle": "People, organizations, apps, files, chats, ontology and more",
+      "refreshHint": "Refresh: search the graphs again instead of the results kept for a day",
+      "refresh": "Refresh search results",
+      "clear": "Clear search",
+      "scopes": "Search scopes",
+      "topics": "Topics",
+      "landing": "Search people, organizations, apps, files, chats, the ontology and more."
+    },
+    "topic": {
+      "searching": "Searching…",
+      "count": "{count} {noun}",
+      "countMatching": "{count} {noun} matching “{query}”",
+      "none": "No {noun} in the graphs this workspace can read.",
+      "noneMatching": "No {noun} match “{query}”.",
+      "results": "Results",
+      "ontology": "Ontology",
+      "openHint": "Open a {noun} from the results to see its {detail} here.",
+      "detailFailed": "Could not load details",
+      "source": "Source",
+      "back": "Back to results",
+      "sectionFailed": "This section could not be loaded: {error}",
+      "client": "Client:",
+      "skills": "Skills and languages"
+    },
+    "period": {
+      "range": "{start} – {end}",
+      "since": "{start} – present",
+      "until": "until {end}"
+    },
+    "topicOntology": {
+      "searchedBy": "Class searched by <strong>{topic}</strong>",
+      "open": "Open in Ontology",
+      "noClass": "This topic names no class. Set one in the search settings to show its definition here.",
+      "loading": "Loading class definition…",
+      "notDefined": "The class is not defined in the ontologies this workspace loads."
+    },
+    "scopeViews": {
+      "allOff": "Every scope is switched off. Switch some on in the sidebar.",
+      "seeAll": "See all",
+      "nothingMatches": "Nothing matches “{query}” in the scopes switched on.",
+      "noMatchIn": "No match in {scopes}.",
+      "searching": "Searching {scope}…",
+      "results": "{shown} {count, plural, one {result} other {results}}",
+      "resultsFor": "{shown} {count, plural, one {result} other {results}} for “{query}”",
+      "noneMatching": "No {scope} match “{query}”.",
+      "noneFound": "No {scope} found.",
+      "showingFirst": "Showing the first {count}. Refine the search to narrow it down.",
+      "failed": "Search failed"
+    },
+    "web": {
+      "engines": "Web engines",
+      "searching": "Searching…",
+      "found": "Found <strong>{count}</strong> results for “{query}”",
+      "searchingEngines": "Searching {engines}",
+      "noEngine": "No web engine is switched on",
+      "enginesCount": "Engines ({count})",
+      "noResults": "No results found for “{query}”. Try different keywords or enable more sources.",
+      "hint": "Type in the search box to search Wikipedia and DuckDuckGo.",
+      "failed": "Search failed",
+      "engineFailed": "Web search failed: {status}",
+      "privateFailed": "Private search failed: {status}",
+      "customFailed": "Custom search failed: {status}"
+    },
+    "sources": {
+      "wikipedia": "Search Wikipedia articles (free API)",
+      "duckduckgo": "DuckDuckGo instant answers (free API)",
+      "google": "Search the web with Google (requires API key)",
+      "brave": "Privacy-focused web search (requires API key)",
+      "conversations": "Search your chat history",
+      "files": "Search files in Lab",
+      "knowledge-graph": "Search entities and relationships",
+      "ontology": "Search ontology definitions",
+      "contacts": "Search your contacts"
+    },
+    "api": {
+      "requestFailed": "Request failed ({status})"
+    }
+  },
+  "files": {
+    "imageSquare": {
+      "object": "object",
+      "iconsFailed": "Could not load these icons.",
+      "libraryFailed": "Could not load the icon library. Try again.",
+      "saveFailed": "Could not save the image.",
+      "badUrl": "Paste an http(s) image URL.",
+      "badPath": "Enter a file path, as Files shows it.",
+      "badType": "Upload a PNG, JPG, GIF, WEBP, SVG, or AVIF image.",
+      "tooLarge": "Image must be {size}MB or smaller.",
+      "uploadFailed": "Could not upload the image.",
+      "changeFor": "Change image for {label}",
+      "roleCannot": "Your workspace role cannot change this image",
+      "changeHint": "Change icon or image",
+      "change": "Change",
+      "title": "Change image",
+      "description": "Icon, upload, or URL. Shared with this workspace.",
+      "close": "Close image picker",
+      "source": "Image source",
+      "tabs": {
+        "icon": "Icon",
+        "upload": "Upload",
+        "url": "URL",
+        "path": "Storage path"
+      },
+      "searchPlaceholder": "Search icons…",
+      "search": "Search icons",
+      "iconCount": "{count, plural, one {# icon} other {# icons}}",
+      "suggested": "Suggested icons",
+      "choices": "Icon choices",
+      "noMatch": "No icons match “{query}”.",
+      "loadingLibrary": "Loading library…",
+      "browse": "Browse full library",
+      "loadMore": "Load more ({shown} of {total})",
+      "uploadHint": "Upload a square image. PNG, JPG, GIF, WEBP, SVG, or AVIF. {size}MB max.",
+      "uploading": "Uploading…",
+      "choose": "Choose image",
+      "url": "Image URL",
+      "saveUrl": "Save URL",
+      "savePath": "Save path"
+    },
+    "views": {
+      "all": "All Views",
+      "my-files": "My Files",
+      "workspace-files": "Workspace Files",
+      "organization-files": "Organization Files",
+      "platform-files": "Platform Files",
+      "system-files": "System Files"
+    },
+    "drives": {
+      "all": "All Drives",
+      "file_system": "File System"
+    },
+    "viewPicker": {
+      "chooseDrive": "Choose drive",
+      "chooseView": "Choose view",
+      "drives": "drives",
+      "views": "views"
+    },
+    "viewsRoot": {
+      "empty": "No view of the files is open to you here."
+    },
+    "toolbar": {
+      "listView": "List view",
+      "gridView": "Grid view",
+      "searchPlaceholder": "Search files...",
+      "search": "Search files"
+    },
+    "addSheet": {
+      "newFile": "New file",
+      "newFolder": "New folder",
+      "uploadFiles": "Upload files"
+    },
+    "menu": {
+      "menus": "Files menus",
+      "file": "File",
+      "view": "View",
+      "newFile": "New File",
+      "newFolder": "New Folder",
+      "upload": "Upload…",
+      "refreshing": "Refreshing…",
+      "myDownloads": "My downloads…",
+      "driveSettings": "Drive settings…",
+      "layout": "Layout",
+      "list": "List",
+      "grid": "Grid",
+      "spacing": "Spacing",
+      "spacingOptions": {
+        "compact": "Compact",
+        "comfortable": "Comfortable",
+        "spacious": "Spacious"
+      },
+      "showSystemFiles": "Show system files",
+      "showSystemFilesHint": "Files and folders whose name starts with \".\" — always read-only"
+    },
+    "preview": {
+      "emptyFile": "Empty file",
+      "column": "Column {number}",
+      "csvTruncated": "Showing first {shown} of {total} rows",
+      "pdfFailed": "Failed to load PDF viewer"
+    },
+    "folderStats": {
+      "files": "{more, select, yes {more than {count, plural, one {# file} other {# files}}} other {{count, plural, one {# file} other {# files}}}}",
+      "size": "{more, select, yes {more than {size}} other {{size}}}",
+      "summary": "{size} · {count, plural, one {# file} other {# files}}",
+      "failed": "The size could not be computed ({status})",
+      "connectionFailed": "The size could not be computed: the connection failed.",
+      "unavailable": "Unavailable",
+      "loadFailed": "The size could not be loaded.",
+      "loadingSize": "Loading size…"
+    },
+    "folderDetails": {
+      "folder": "Folder",
+      "title": "Folder details",
+      "calculate": "Calculate size",
+      "location": "Location",
+      "calculating": "Calculating…",
+      "files": "Files",
+      "counted": "Counted",
+      "countedAt": "at {time}"
+    },
+    "download": {
+      "tooLarge": "{prepared, select, yes {This folder is too large to prepare as an archive} other {This folder is too large to download at once}}: {found, select, counted {{fileCount, plural, one {# file} other {# files}}, {totalBytes}} files {more than {maxFiles, plural, one {# file} other {# files}}} bytes {more than {maxBytes}} other {more than the limits allow}} (limit {maxFiles, plural, one {# file} other {# files}} or {maxBytes}). Download a sub-folder instead.",
+      "busyArchives": "You already have archives being prepared. Wait for one to finish, or cancel it in My downloads, then try again.",
+      "busyArchivesAtMost": "{most, plural, one {You already have archive being prepared (at most #). Wait for one to finish, or cancel it in My downloads, then try again.} other {You already have archives being prepared (at most #). Wait for one to finish, or cancel it in My downloads, then try again.}}",
+      "busyUser": "Another folder download of yours is still being prepared. Wait for it to finish, then try again.",
+      "busyRetryIn": "Too many folder downloads are being prepared right now. Try again in {seconds, plural, one {# second} other {# seconds}}.",
+      "busyRetrySoon": "Too many folder downloads are being prepared right now. Try again in a moment.",
+      "interruptedFolder": "The download was interrupted before it finished. The folder may be too large or the connection too slow. Try a sub-folder.",
+      "interrupted": "The download was interrupted before it finished. Check your connection and try again.",
+      "failed": "The download failed. Try again.",
+      "expired": "This archive has expired. Prepare it again.",
+      "notReady": "This archive is still being prepared. Download it when it is ready.",
+      "sessionExpired": "Your session has expired. Sign in again, then retry the download.",
+      "forbidden": "{kind, select, file {You don't have access to download this file.} archive {You don't have access to download this archive.} other {You don't have access to download this folder.}}",
+      "notFound": "{kind, select, file {This file no longer exists. Refresh the list and try again.} archive {This archive no longer exists. Refresh the list and try again.} other {This folder no longer exists. Refresh the list and try again.}}",
+      "archivesUnavailable": "Archives cannot be prepared right now. Try again later.",
+      "serverFile": "The server could not send the file. Try again later.",
+      "serverArchive": "The server could not prepare the archive. Try again later."
+    },
+    "archiveJob": {
+      "failure": "{code, select, archive_too_large {The folder grew past the limits of an archive while it was prepared. Prepare a sub-folder instead.} folder_not_found {The folder was moved or deleted before its archive was ready.} read_failed {A file of the folder could not be read. Try again later.} interrupted {The server restarted while the archive was prepared. Prepare it again.} storage_failed {The archive could not be stored. Try again later.} other {The archive could not be prepared. Try again later.}}",
+      "preparing": "Preparing archive: {count, plural, one {# file} other {# files}}, {size}",
+      "waitingWorker": "Waiting for a free worker…",
+      "progress": "{done, number} of {count, plural, one {# file} other {# files}} · {doneSize} of {size}",
+      "availableUntil": "Available until {until}.",
+      "availableUntilFor": "Available until {until} ({hours} h).",
+      "until": "until {until}",
+      "ready": "Archive “{name}” is ready ({size})",
+      "failed": "Archive “{name}” could not be prepared",
+      "running": "Preparing · {percent, number, percent}",
+      "status": "{status, select, pending {Waiting} ready {Ready} failed {Failed} cancelled {Cancelled} other {Expired}}",
+      "downloadFailed": "Could not download “{name}”"
+    },
+    "prepareArchive": {
+      "asking": "Preparing archive",
+      "counting": "Counting the files of “{name}”…",
+      "refused": "The archive could not be prepared",
+      "building": "“{name}” is built on the server: you can leave this page, you will be told when it is ready.",
+      "cancelled": "Archive cancelled",
+      "cancelledDetail": "“{name}” was not prepared.",
+      "expired": "Archive expired",
+      "expiredDetail": "“{name}” is no longer kept. Prepare it again.",
+      "removed": "This archive was removed.",
+      "actions": {
+        "cancel": "Cancel",
+        "background": "Continue in the background",
+        "close": "Close",
+        "download": "Download"
+      }
+    },
+    "myDownloads": {
+      "title": "My downloads",
+      "description": "Folder archives prepared for you. Each is kept for a day once ready.",
+      "loadFailed": "Your downloads could not be loaded. Try again later.",
+      "loading": "Loading your downloads…",
+      "emptyTitle": "No archives",
+      "emptyDescription": "Prepare a folder's archive from its menu in Files: it appears here until it expires.",
+      "cancelArchive": "Cancel {name}",
+      "removeArchive": "Remove {name}"
+    },
+    "browse": {
+      "systemReadOnly": "System files (names starting with \".\") are read-only.",
+      "newFile": "New File",
+      "newFileDescription": "Enter a name for the new file",
+      "newFolder": "New Folder",
+      "newFolderDescription": "Enter a name for the new folder",
+      "uploadFiles": "Upload Files",
+      "renameDescription": "Rename \"{name}\" to:",
+      "nameExists": "Name already exists",
+      "nameExistsDescription": "A file or folder named \"{name}\" already exists. Choose a different name.",
+      "deleteTitle": "Delete \"{name}\"?",
+      "deleteFolderDescription": "This folder and all its contents will be permanently deleted.",
+      "deleteFileDescription": "This file will be permanently deleted.",
+      "deleteSelectedTitle": "{count, plural, one {Delete # item?} other {Delete # items?}}",
+      "deleteSelectedDescription": "The selected files and folders will be permanently deleted.",
+      "pdfFailed": "Failed to load PDF preview",
+      "pdfPreviewName": "{name} (PDF preview)",
+      "imageFailed": "Failed to load image preview",
+      "notText": "This file is not a UTF-8 text file.",
+      "previewFailed": "Failed to load preview",
+      "preparingZip": "Preparing “{name}.zip”…",
+      "preparingZipDetail": "The download starts when the archive is ready.",
+      "extractFailed": "Failed to extract archive",
+      "star": "Add to starred",
+      "unstar": "Remove from starred",
+      "downloadZip": "Download as ZIP",
+      "unzip": "Unzip",
+      "moreOptions": "More options",
+      "previewOffice": "{kind, select, document {Preview Document} spreadsheet {Preview Spreadsheet} other {Preview Presentation}}",
+      "viewPdf": "View PDF",
+      "viewImage": "View Image",
+      "viewMarkdown": "View Markdown",
+      "viewSpreadsheet": "View Spreadsheet",
+      "prepareArchive": "Prepare archive…",
+      "systemFile": "System file · read-only",
+      "filePreview": "File preview",
+      "backToFolder": "Back to folder",
+      "previewHtml": "Preview rendered HTML",
+      "viewSource": "View source",
+      "viewHtmlSource": "View HTML source",
+      "downloadOriginal": "Download original",
+      "closePreview": "Close file preview",
+      "currentFolder": "Current folder",
+      "viewCount": "{count, plural, one {# view} other {# views}}",
+      "searchPlaceholder": "Search files…",
+      "search": "Search files",
+      "selected": "{count, plural, one {# selected} other {# selected}}",
+      "loadingPdf": "Loading PDF preview...",
+      "loadingImage": "Loading image preview...",
+      "loadingPreview": "Loading preview...",
+      "htmlPreview": "HTML preview",
+      "dropTitle": "Drop files here to upload",
+      "dropSubtitle": "Files and folders will be uploaded to the current folder",
+      "uploading": "Uploading {current} of {total}",
+      "uploadedWithFailures": "Uploaded {completed} of {total} ({failed} failed)",
+      "uploaded": "{count, plural, one {Uploaded # file} other {Uploaded # files}}",
+      "keepOpen": "Please keep this page open until the upload finishes.",
+      "loadingFiles": "Loading files…",
+      "noMatchTitle": "No files found",
+      "emptyTitle": "No files yet",
+      "noMatchText": "Try a different search term",
+      "emptyText": "Create a file, make a folder, or upload from File in the app menu. You can also drop files here.",
+      "modified": "Modified",
+      "selectItem": "Select {name}",
+      "preparingDownload": "Preparing download…",
+      "list": "Files",
+      "rowsPerPage": "Rows per page",
+      "range": "{start}–{end} of {total}",
+      "page": "Page {page} of {total}"
+    }
+  },
+  "documents": {
+    "office": {
+      "kinds": {
+        "documents": {
+          "allRow": "All documents",
+          "empty": "No documents yet",
+          "archivedEmpty": "No archived documents",
+          "start": "Start a new document",
+          "cardBlurb": "Document. Open in Documents to view and export PDF."
+        },
+        "sheets": {
+          "allRow": "All sheets",
+          "empty": "No workbooks yet",
+          "archivedEmpty": "No archived workbooks",
+          "start": "Start a new workbook",
+          "cardBlurb": "Workbook. Open in Sheets to edit tabs and export XLSX."
+        },
+        "slides": {
+          "allRow": "All slides",
+          "empty": "No presentations yet",
+          "archivedEmpty": "No archived presentations",
+          "start": "Start a new presentation",
+          "cardBlurb": "Presentation. Open in Slides to view and export PPTX."
+        }
+      },
+      "noun": "{noun, select, document {document} workbook {workbook} other {deck}}",
+      "read": {
+        "target": "{noun, select, document {this document} workbook {this workbook} other {this deck}}"
+      },
+      "statusBar": {
+        "refresh": "{noun, select, document {Refresh document from workspace (⌘R)} workbook {Refresh workbook from workspace (⌘R)} other {Refresh deck from workspace (⌘R)}}"
+      },
+      "preview": {
+        "loadFailed": "{noun, select, document {Could not load the document ({status}).} workbook {Could not load the workbook ({status}).} other {Could not load the deck ({status}).}}",
+        "empty": "{noun, select, document {The document is empty.} workbook {The workbook is empty.} other {The deck is empty.}}",
+        "loading": "Loading the preview…",
+        "nothing": "Nothing to preview yet.",
+        "templateDescription": "{noun, select, document {A document template} workbook {A workbook template} other {A deck template}}",
+        "itemDescription": "{noun, select, document {Preview of the document} workbook {Preview of the workbook} other {Preview of the deck}}",
+        "parts": "{count, plural, one {# part} other {# parts}}",
+        "template": "Template",
+        "useTemplate": "Use this template",
+        "openEditor": "Open in the editor",
+        "templateMissing": "This template is not available.",
+        "partTitle": "{title}, {index}"
+      },
+      "create": {
+        "creating": "Creating workspace…",
+        "opening": "{kind, select, document {Opening document…} other {Opening presentation…}}",
+        "failed": "{kind, select, document {Could not create the document.} other {Could not create the deck.}}"
+      },
+      "assetReadFailed": "Failed to read asset",
+      "menu": {
+        "restore": "Restore",
+        "archive": "Archive",
+        "file": "File",
+        "edit": "Edit",
+        "view": "View",
+        "insert": "Insert",
+        "undo": "Undo",
+        "redo": "Redo",
+        "manualEdit": "Manual edit",
+        "save": "Save",
+        "saveToMyFiles": "Save to My Files",
+        "printPdf": "Print / Save as PDF",
+        "exportHtml": "Export HTML",
+        "preview": "Preview",
+        "code": "Code"
+      },
+      "gallery": {
+        "newDialogDescription": "Start blank or from a template."
+      },
+      "templates": {
+        "blank": "Blank",
+        "partLabel": "{eyebrow}: {title}",
+        "embeddedAsset": "{name} (embedded)",
+        "asset": "asset",
+        "embeddedUnnamed": "asset (embedded)"
+      },
+      "database": {
+        "properties": {
+          "title": "Title",
+          "template": "Template",
+          "status": "Status",
+          "updated": "Updated"
+        },
+        "status": {
+          "active": "Active",
+          "archived": "Archived"
+        },
+        "views": {
+          "gallery": "Gallery",
+          "table": "Table",
+          "list": "List",
+          "archived": "Archived"
+        },
+        "templatesTab": "Templates",
+        "templateCount": "{count, plural, one {# template} other {# templates}}",
+        "itemCount": "{noun, select, document {{count, plural, one {# document} other {# documents}}} workbook {{count, plural, one {# workbook} other {# workbooks}}} other {{count, plural, one {# deck} other {# decks}}}}",
+        "noMatch": "{noun, select, document {No document matches this view. Change the search or the filters.} workbook {No workbook matches this view. Change the search or the filters.} other {No deck matches this view. Change the search or the filters.}}"
+      },
+      "export": {
+        "notReady": "Preview is not ready for {format} export.",
+        "timedOut": "{format} export timed out",
+        "failed": "{format} export failed",
+        "failedWithDetail": "{format} export failed: {detail}"
+      },
+      "page": {
+        "reconnecting": "Reconnecting to existing runtime…",
+        "branchRaced": "{noun, select, document {Document branch sync raced; retry open or save. Abi can still edit via Forgejo.} workbook {Workbook branch sync raced; retry open or save. Abi can still edit via Forgejo.} other {Deck branch sync raced; retry open or save. Abi can still edit via Forgejo.}}",
+        "ensureFailed": "Runtime ensure failed ({status})",
+        "ensureUnavailable": "Runtime ensure unavailable",
+        "runtimePhase": "Runtime {phase}",
+        "sidecarNotReady": "Runtime up but sidecar not ready; Abi falls back to Forgejo",
+        "coderFallback": "Coder runtime unavailable; Abi can still edit via Forgejo",
+        "loadFailed": "{noun, select, document {Failed to load document} workbook {Failed to load workbook} other {Failed to load deck}}",
+        "refreshed": "{noun, select, workbook {{source, select, workspace {Workbook refreshed (workspace)} forgejo {Workbook refreshed (Forgejo snapshot)} other {Workbook refreshed}}} other {{source, select, workspace {Preview refreshed (workspace)} forgejo {Preview refreshed (Forgejo snapshot)} other {Preview refreshed}}}}",
+        "syncRaced": "{noun, select, document {Document sync raced on Forgejo; refresh to retry.} workbook {Workbook sync raced on Forgejo; refresh to retry.} other {Deck sync raced on Forgejo; refresh to retry.}}",
+        "discardTitle": "Discard your unsaved edits?",
+        "discardDescription": "Refresh loads the live workspace (Coder when ready; Forgejo snapshot otherwise) in place of your unsaved local edits.",
+        "updatedOnServer": "{noun, select, document {Document updated on server (unsaved local edits kept; use View → Refresh)} workbook {Workbook updated on server (unsaved local edits kept; use View → Refresh)} other {Deck updated on server (unsaved local edits kept; use View → Refresh)}}",
+        "saveFailed": "Save failed ({status})",
+        "saved": "{sha, select, none {Saved} other {Saved {sha}}}{newer, select, yes {; newer edits not saved yet} other {}}",
+        "copiedToMyFiles": "Copied to My Files: {path}",
+        "startedFromLive": "{format} started from live HTML (closest fit; fonts and wrap will differ from preview)",
+        "emptyExport": "{noun, select, document {Document is empty; nothing to export.} workbook {Workbook is empty; nothing to export.} other {Deck is empty; nothing to export.}}",
+        "downloadedHtml": "Downloaded self-contained HTML",
+        "replaceCodeTitle": "Replace your unsaved code edits?",
+        "replaceCodeDescription": "{noun, select, document {Unsaved code edits will be replaced by this page change.} other {Unsaved code edits will be replaced by this slide change.}}",
+        "unsaved": "Unsaved",
+        "coderUnavailable": "Coder runtime unavailable: {detail}",
+        "coderUnavailableDefault": "Abi will edit via Forgejo until Coder is back.",
+        "degraded": "{noun, select, document {Documents runtime degraded: {detail}} other {Sheets runtime degraded: {detail}}}",
+        "sidecarNotReadyDefault": "Sidecar not ready; Abi falls back to Forgejo.",
+        "changeFailed": "The change could not be applied ({status})"
+      },
+      "myFiles": {
+        "unavailable": "My Files is unavailable.",
+        "tooLarge": "{noun, select, document {Document is too large for My Files.} workbook {Workbook is too large for My Files.} other {Deck is too large for My Files.}}",
+        "copyFailed": "Could not copy to My Files."
+      }
+    },
+    "templates": {
+      "untitledSection": "Untitled section"
+    },
+    "menu": {
+      "menus": "Documents menus",
+      "newDocument": "New document",
+      "duplicatePage": "Duplicate page",
+      "deletePage": "Delete page",
+      "pageBreak": "Page break",
+      "heading": "Heading",
+      "paragraph": "Paragraph",
+      "paragraphStyle": "Paragraph style"
+    },
+    "paragraphStyles": {
+      "normal": "Normal text",
+      "title": "Title",
+      "subtitle": "Subtitle",
+      "heading1": "Heading 1",
+      "heading2": "Heading 2",
+      "heading3": "Heading 3"
+    },
+    "layouts": {
+      "page-break": "Page break",
+      "content": "Content",
+      "cover": "Cover",
+      "section-divider": "Section"
+    },
+    "outline": {
+      "label": "Document outline",
+      "untitledHeading": "Heading {number}"
+    },
+    "preview": {
+      "title": "Documents preview",
+      "loading": "Loading document…"
+    },
+    "page": {
+      "mutation": "{action, select, moved {Moved page} style {Applied paragraph style} pageBreak {Inserted page break} heading {Inserted heading} paragraph {Inserted paragraph} duplicated {Duplicated page} other {Deleted page}} ({index}/{count})",
+      "newHeading": "Heading",
+      "deleteConfirm": "Delete the selected page?",
+      "newDocument": "New document",
+      "pageSize": "A4 · 210 × 297 mm",
+      "agentWriting": "Abi is updating the document…"
+    },
+    "index": {
+      "badge": "{count, plural, one {# document} other {# documents}}{archived, plural, =0 {} one { · # archived} other { · # archived}}",
+      "description": "The documents of this workspace",
+      "new": "New document",
+      "loading": "Loading documents…"
+    }
+  },
+  "sheets": {
+    "templates": {
+      "untitledTab": "Untitled sheet tab"
+    },
+    "menu": {
+      "menus": "Sheets menus",
+      "newWorkbook": "New Workbook",
+      "exportXlsx": "Export to Excel (XLSX)",
+      "spreadsheet": "Spreadsheet",
+      "duplicateTab": "Duplicate sheet tab",
+      "deleteTab": "Delete sheet tab",
+      "newTab": "New sheet tab"
+    },
+    "tabStrip": {
+      "label": "Sheet tabs",
+      "untitledSheet": "Sheet {number}",
+      "tabLabel": "{label}, tab {number} of {total}",
+      "tab": "Tab {number}"
+    },
+    "preview": {
+      "title": "Sheets preview",
+      "loading": "Loading sheets…"
+    },
+    "grid": {
+      "nameInvalid": "Use 1–31 characters without : \\ / ? * [ ] or an apostrophe at either end.",
+      "nameTaken": "A sheet with that name already exists.",
+      "formulaErrors": "{count, plural, one {# formula error. Select a formula to inspect it.} other {# formula errors. Select a formula to inspect it.}}",
+      "calculationUnavailable": "Calculation unavailable; formulas are preserved.",
+      "invalid": "This workbook has no valid spreadsheet data. Open Code to inspect it or ask SheetsAgent to repair it.",
+      "resizeColumn": "Resize column {column}",
+      "resizeRow": "Resize row {row}",
+      "deleteConfirm": "Delete sheet “{name}”?",
+      "tools": "Spreadsheet tools",
+      "undo": "Undo",
+      "undoHint": "Undo (Ctrl/⌘ Z)",
+      "redo": "Redo",
+      "redoHint": "Redo (Ctrl/⌘ Shift Z)",
+      "sheetName": "Sheet name",
+      "renameSheet": "Rename sheet",
+      "duplicateSheet": "Duplicate sheet",
+      "deleteSheet": "Delete sheet",
+      "showFormulas": "Show formulas",
+      "goToCell": "Go to cell",
+      "badAddress": "Enter a cell address such as A1 or AA25.",
+      "cellValue": "Cell value or formula",
+      "cellPlaceholder": "Enter a value or formula, e.g. =SUM(A1:A10)",
+      "pasteLimit": "Paste up to {count, number} cells at once.",
+      "editCell": "Edit {cell}",
+      "addSheet": "Add sheet",
+      "sheets": "Workbook sheets",
+      "summary": "Sum: {sum} · Count: {count}"
+    },
+    "page": {
+      "mutation": "{action, select, moved {Moved sheet tab} inserted {Inserted sheet tab} duplicated {Duplicated sheet tab} other {Deleted sheet tab}} ({index}/{count})",
+      "deleteConfirm": "Delete the selected sheet tab?",
+      "saveBeforeExport": "Save your changes before exporting.",
+      "downloadedXlsx": "Downloaded Excel workbook with formulas preserved",
+      "saveBeforeChange": "Save your changes before changing sheets.",
+      "createFailed": "Could not create the workbook.",
+      "loading": "Loading workbook…",
+      "subtitle": "{count, plural, one {# sheet} other {# sheets}} · Changes save automatically",
+      "agentWriting": "SheetsAgent is updating the workbook…"
+    },
+    "index": {
+      "badge": "{count, plural, one {# workbook} other {# workbooks}}{archived, plural, =0 {} one { · # archived} other { · # archived}}",
+      "description": "The workbooks of this workspace",
+      "new": "New workbook",
+      "loading": "Loading sheets…",
+      "createFailed": "Could not create the workbook.",
+      "opening": "Opening Minimal Light…"
+    }
+  },
+  "slides": {
+    "templates": {
+      "untitledSlide": "Untitled slide"
+    },
+    "menu": {
+      "menus": "Slides menus",
+      "newPresentation": "New Presentation",
+      "exportPptx": "Export to PPTX",
+      "duplicateSlide": "Duplicate Slide",
+      "deleteSlide": "Delete Slide",
+      "newSlide": "New Slide",
+      "layouts": {
+        "content": "Content",
+        "cover": "Cover",
+        "section-divider": "Section"
+      }
+    },
+    "filmstrip": {
+      "label": "Slide filmstrip",
+      "untitledSlide": "Slide {number}"
+    },
+    "preview": {
+      "title": "Slides preview",
+      "loading": "Loading slides…"
+    },
+    "page": {
+      "mutation": "{action, select, moved {Moved slide} inserted {Inserted slide} duplicated {Duplicated slide} other {Deleted slide}} ({index}/{count})",
+      "deleteConfirm": "Delete the selected slide?",
+      "newPresentation": "New presentation",
+      "subtitle": "HTML source · PPTX is a 1280x720 reconstruction (closest fit)",
+      "agentWriting": "Abi is updating the deck…",
+      "sidecarWarming": "Live edit sidecar warming; Preview uses saved HTML.",
+      "liveEditUnavailable": "Slides live-edit unavailable: {detail}",
+      "liveEditUnavailableDefault": "Preview still uses saved HTML.",
+      "liveEditDegraded": "Slides live-edit degraded: {detail}",
+      "liveEditDegradedDefault": "Sidecar not ready; Preview uses saved HTML."
+    },
+    "index": {
+      "badge": "{count, plural, one {# deck} other {# decks}}{archived, plural, =0 {} one { · # archived} other { · # archived}}",
+      "description": "The presentations of this workspace",
+      "new": "New deck",
+      "loading": "Loading decks…"
+    }
+  },
+  "tasks": {
+    "scopes": {
+      "current": "Current iteration",
+      "last": "Last iteration",
+      "next": "Next iteration",
+      "inbox": "Inbox",
+      "backlog": "Backlog"
+    },
+    "errors": {
+      "requestFailed": "Request failed ({status})",
+      "generic": "Something went wrong with Tasks. Try again.",
+      "noWorkspace": "No workspace selected"
+    },
+    "viewTypes": {
+      "board": "Board",
+      "table": "Table",
+      "gallery": "Gallery",
+      "calendar": "Calendar"
+    },
+    "properties": {
+      "title": "Title",
+      "stage": "Stage",
+      "assignees": "Assignees",
+      "priority": "Priority",
+      "workspace": "Workspace",
+      "labels": "Labels",
+      "github_issue": "GitHub issue",
+      "due_date": "Due date",
+      "iteration": "Iteration",
+      "content": "Content",
+      "created_by": "Created by",
+      "created_at": "Created",
+      "updated_by": "Last updated by",
+      "updated_at": "Last updated"
+    },
+    "page": {
+      "iterationWithScope": "{range} ({scope, select, last {last} next {next} other {current}})",
+      "movedToScope": "Moved \"{title}\" to {scope, select, current {Current iteration} last {Last iteration} next {Next iteration} inbox {Inbox} other {Backlog}}.",
+      "nothingToCarryOver": "Every task is Done: nothing to move.",
+      "carriedOver": "Moved {count, plural, one {# unfinished task} other {# unfinished tasks}} to {scope, select, current {current iteration} other {next iteration}}.",
+      "openScope": "Open {scope, select, current {current iteration} last {last iteration} next {next iteration} inbox {inbox} other {backlog}}",
+      "deleteTitle": "Delete task?",
+      "deleteDescription": "\"{title}\" and its comments and history are deleted for everyone. Archive it instead to keep it recoverable.",
+      "removeCommentTitle": "Remove comment?",
+      "removeCommentDescription": "\"{comment}\" and its replies are removed for everyone.",
+      "filterChip": {
+        "title": "Set from the Board dashboard in the sidebar: {names}",
+        "clear": {
+          "assignees": "Show every assignee",
+          "priorities": "Show every priority",
+          "labels": "Show every label"
+        }
+      },
+      "empty": {
+        "noMatchTitle": "No task matches",
+        "noTasksTitle": "No tasks yet",
+        "noMatch": "Change the search or the filters to see more tasks.",
+        "noTasks": "{scope, select, inbox {New requests land here until someone triages them.} backlog {Drag a task onto the Backlog tab to keep it for later.} other {Create a task or drag one onto this tab.}}"
+      },
+      "calendar": {
+        "createdDate": "Created date",
+        "dueDate": "Due date"
+      }
+    },
+    "drawer": {
+      "ariaLabel": "Task {title}",
+      "removeChip": "Remove {value}",
+      "reply": "Reply",
+      "restore": "Restore",
+      "archive": "Archive",
+      "unassign": "Unassign {name}",
+      "assign": "Assign",
+      "noMembers": "No workspace members found.",
+      "addLabel": "Add a label",
+      "contentPlaceholder": "Context, acceptance criteria, links… Markdown supported.",
+      "createdBy": "Created by {name}",
+      "updatedBy": "Last updated by {name}",
+      "archivedOn": "Archived {date}",
+      "commentsTab": "Comments ({count})",
+      "activityTab": "Activity",
+      "noComments": "No comments yet.",
+      "replyPlaceholder": "Write a reply…",
+      "commentPlaceholder": "Write a comment…",
+      "comment": "Comment"
+    },
+    "create": {
+      "titlePlaceholder": "Task title",
+      "submit": "Create task"
+    },
+    "iterationBar": {
+      "range": "{range} · {week}",
+      "notPlanned": "Not planned yet: {when, select, ended {ended} other {starts}} around {day}",
+      "descriptions": {
+        "inbox": "New requests waiting for triage. Drag one onto an iteration or the backlog.",
+        "backlog": "Triaged tasks not scheduled in an iteration yet."
+      },
+      "carryOverTitle": "Move every task that is not Done to the following iteration",
+      "carryOver": "Move unfinished to next",
+      "hideArchived": "Hide archived",
+      "showArchived": "Show archived"
+    },
+    "menu": {
+      "label": "Tasks menus",
+      "file": "File",
+      "settings": "Settings…"
+    },
+    "tabs": {
+      "dragToReorder": "Drag to reorder the tabs",
+      "layout": "Layout",
+      "changeLayout": "Change layout"
+    },
+    "githubIssue": {
+      "open": "Open {ref} on GitHub",
+      "invalid": "Paste an issue link: {example}"
+    },
+    "markdown": {
+      "placeholder": "Write something, or use Markdown…",
+      "syntaxHint": "Markdown: # Heading · **bold** · *italic* · - list · - [ ] to-do · `code` · [link](url)"
+    },
+    "settings": {
+      "title": "Tasks settings",
+      "subtitle": "Iterations, stages, priorities, labels and activity feed of this workspace's tasks",
+      "readOnly": "Only workspace owners and admins can change these settings.",
+      "back": "Back to tasks",
+      "system": "System",
+      "moveUp": "Move up",
+      "moveDown": "Move down",
+      "required": "{name} is required",
+      "colors": {
+        "label": "Color",
+        "current": "Color: {color}",
+        "names": {
+          "slate": "slate",
+          "blue": "blue",
+          "amber": "amber",
+          "purple": "purple",
+          "cyan": "cyan",
+          "green": "green",
+          "red": "red",
+          "orange": "orange",
+          "yellow": "yellow",
+          "pink": "pink"
+        }
+      },
+      "iterations": {
+        "title": "Iterations",
+        "description": "A change applies from the end of the current iteration; existing iterations keep their dates.",
+        "length": "Length",
+        "weeks": "{count, plural, one {# week} other {# weeks}}",
+        "startsOn": "Starts on"
+      },
+      "stages": {
+        "title": "Stages",
+        "description": "Stages in order, shown as columns in the Board layout. Inbox (triage) and Done are required; add your own stages between them. A stage still used by tasks cannot be removed.",
+        "newName": "New stage",
+        "nameLabel": "stage name",
+        "remove": "Remove stage",
+        "add": "Add stage"
+      },
+      "newTasks": {
+        "title": "New tasks",
+        "description": "Stage of a task created in an iteration, or moved out of Inbox. Save new stages before picking them.",
+        "startsIn": "Starts in"
+      },
+      "priorities": {
+        "title": "Priorities",
+        "description": "Most urgent first: sorting and grouping by priority follow this order. A priority still used by tasks cannot be removed.",
+        "newName": "New priority",
+        "nameLabel": "priority name",
+        "remove": "Remove priority",
+        "add": "Add priority"
+      },
+      "labels": {
+        "title": "Suggested labels",
+        "description": "Offered when labelling a task; any other label can still be typed.",
+        "remove": "Remove {label}",
+        "placeholder": "Add a label, then Enter"
+      },
+      "feed": {
+        "title": "Activity feed",
+        "description": "The latest task events of the workspace, newest first, in the Tasks sidebar. Turned off, the sidebar lists the tasks instead.",
+        "show": "Show in sidebar",
+        "on": "On",
+        "off": "Off",
+        "limit": "Events shown",
+        "groups": {
+          "tasks": "Tasks",
+          "changes": "Changes",
+          "comments": "Comments"
+        },
+        "kinds": {
+          "created": "Task created",
+          "title": "Renamed",
+          "content": "Description edited",
+          "stage": "Stage changed",
+          "assignees": "Assignees changed",
+          "priority": "Priority changed",
+          "due_date": "Due date changed",
+          "labels": "Labels changed",
+          "github_issue": "GitHub issue linked or unlinked",
+          "iteration": "Moved to another iteration",
+          "archived": "Archived or restored",
+          "deleted": "Task deleted",
+          "comment_added": "Comment added",
+          "comment_replied": "Reply to a comment",
+          "comment_removed": "Comment removed"
+        }
+      },
+      "saved": "Saved.",
+      "discard": "Discard changes",
+      "save": "Save settings"
+    },
+    "events": {
+      "summary": {
+        "created": "{mode, select, feed {created {titled, select, no {“Untitled task”} other {“{task}”}}} other {created the task}}",
+        "renamed": "renamed “{from}” to “{to}”",
+        "content": "{mode, select, feed {edited the description of {titled, select, no {“Untitled task”} other {“{task}”}}} other {edited the description}}",
+        "stage": "{mode, select, feed {moved {titled, select, no {“Untitled task”} other {“{task}”}} from {from} to {to}} other {moved it from {from} to {to}}}",
+        "assigned": "{mode, select, feed {assigned {added} to {titled, select, no {“Untitled task”} other {“{task}”}}} other {assigned {added} to the task}}",
+        "unassigned": "{mode, select, feed {unassigned {removed} from {titled, select, no {“Untitled task”} other {“{task}”}}} other {unassigned {removed} from the task}}",
+        "reassigned": "{mode, select, feed {assigned {added} to {titled, select, no {“Untitled task”} other {“{task}”}} and unassigned {removed} from {titled, select, no {“Untitled task”} other {“{task}”}}} other {assigned {added} to the task and unassigned {removed} from the task}}",
+        "assigneesChanged": "changed the assignees{mode, select, feed { on {titled, select, no {“Untitled task”} other {“{task}”}}} other {}}",
+        "prioritySet": "{mode, select, feed {set the priority on {titled, select, no {“Untitled task”} other {“{task}”}} to {priority}} other {set the priority to {priority}}}",
+        "priorityRemoved": "removed the priority{mode, select, feed { on {titled, select, no {“Untitled task”} other {“{task}”}}} other {}}",
+        "dueDateSet": "{mode, select, feed {set the due date on {titled, select, no {“Untitled task”} other {“{task}”}} to {date}} other {set the due date to {date}}}",
+        "dueDateCleared": "cleared the due date{mode, select, feed { on {titled, select, no {“Untitled task”} other {“{task}”}}} other {}}",
+        "labelsAdded": "added {count, plural, one {label} other {labels}} {added}{mode, select, feed { on {titled, select, no {“Untitled task”} other {“{task}”}}} other {}}",
+        "labelsRemoved": "removed {count, plural, one {label} other {labels}} {removed}{mode, select, feed { on {titled, select, no {“Untitled task”} other {“{task}”}}} other {}}",
+        "labelsAddedRemoved": "added {addedCount, plural, one {label} other {labels}} {added} and removed {removedCount, plural, one {label} other {labels}} {removed}{mode, select, feed { on {titled, select, no {“Untitled task”} other {“{task}”}}} other {}}",
+        "labelsChanged": "changed the labels{mode, select, feed { on {titled, select, no {“Untitled task”} other {“{task}”}}} other {}}",
+        "githubLinked": "{mode, select, feed {linked {titled, select, no {“Untitled task”} other {“{task}”}} to GitHub issue {issue}} other {linked it to GitHub issue {issue}}}",
+        "githubUnlinked": "{mode, select, feed {unlinked GitHub issue {issue} from {titled, select, no {“Untitled task”} other {“{task}”}}} other {unlinked GitHub issue {issue}}}",
+        "iteration": "{mode, select, feed {moved {titled, select, no {“Untitled task”} other {“{task}”}} to {iteration}} other {moved it to {iteration}}}",
+        "backlog": "{mode, select, feed {moved {titled, select, no {“Untitled task”} other {“{task}”}} to the backlog} other {moved it to the backlog}}",
+        "archived": "{mode, select, feed {archived {titled, select, no {“Untitled task”} other {“{task}”}}} other {archived the task}}",
+        "restored": "{mode, select, feed {restored {titled, select, no {“Untitled task”} other {“{task}”}}} other {restored the task}}",
+        "deleted": "{mode, select, feed {deleted {titled, select, no {“Untitled task”} other {“{task}”}}} other {deleted the task}}",
+        "commented": "commented{mode, select, feed { on {titled, select, no {“Untitled task”} other {“{task}”}}} other {}}{quoted, select, yes {: “{comment}”} other {}}",
+        "replied": "replied{replyTo, select, yes { to {member}} other {}}{mode, select, feed { on {titled, select, no {“Untitled task”} other {“{task}”}}} other {}}{quoted, select, yes {: “{comment}”} other {}}",
+        "commentRemoved": "removed {whose, select, own {their comment} member {{member}’s comment} other {a comment}}{mode, select, feed { on {titled, select, no {“Untitled task”} other {“{task}”}}} other {}}",
+        "changed": "changed {field}{mode, select, feed { on {titled, select, no {“Untitled task”} other {“{task}”}}} other {}}"
+      }
+    }
+  },
+  "apps": {
+    "count": "{count, plural, one {# app} other {# apps}}",
+    "properties": {
+      "name": "Name",
+      "description": "Description",
+      "category": "Category",
+      "module": "Module",
+      "source": "Source",
+      "tier": "Tier",
+      "maintainer": "Maintainer",
+      "author": "Author",
+      "version": "Version",
+      "license": "License",
+      "keywords": "Keywords",
+      "url": "URL"
+    },
+    "sources": {
+      "module": "Module app",
+      "external": "External"
+    },
+    "viewTypes": {
+      "gallery": "Gallery",
+      "table": "Table",
+      "list": "List",
+      "board": "Board"
+    },
+    "facets": {
+      "appCount": "{count, plural, one {# app} other {# apps}}",
+      "external": "External"
+    },
+    "errors": {
+      "requestFailed": "Request failed ({status})",
+      "generic": "Something went wrong with Apps. Try again."
+    },
+    "page": {
+      "subtitle": "Your installed and configured apps",
+      "loading": "Loading apps...",
+      "loadFailed": "Failed to load: {error}"
+    },
+    "menu": {
+      "label": "Apps menus",
+      "newApp": "New App",
+      "file": "File",
+      "edit": "Edit"
+    },
+    "newApp": {
+      "title": "New app",
+      "description": "A static app (HTML, CSS, JavaScript) you build with the Apps agent.",
+      "placeholder": "Your App Name"
+    },
+    "embed": {
+      "remoteGrantHttp": "remote-grant HTTP {status}",
+      "accessTokenHttp": "access-token HTTP {status}",
+      "openFailed": "Failed to open the app",
+      "tokenFailed": "Failed to mint app token",
+      "editMenu": {
+        "apps": "Apps",
+        "editCopy": "Edit a copy of {name} in the Apps editor",
+        "external": "{name} is an external app — there is no source to edit",
+        "projects": "App projects",
+        "openProject": "Open {name} in the Apps editor"
+      },
+      "editUnavailable": "Editing an app is temporarily unavailable",
+      "hideDetails": "Hide details",
+      "showDetails": "Show details",
+      "errorTitle": "Could not open app",
+      "blockedTitle": "Embedding blocked",
+      "blocked": "This site has disabled embedding via <code>{header}</code>. Open it in a new tab instead.",
+      "open": "Open {name}",
+      "preparing": "Preparing secure app session…"
+    },
+    "empty": {
+      "noMatch": "No apps match this view. Adjust the search or the filters.",
+      "noAppsTitle": "No apps installed yet",
+      "noApps": "Install modules from the Marketplace to see their apps here."
+    },
+    "projects": {
+      "title": "App projects",
+      "submitted": "Submitted · {branch}",
+      "copyOf": "Copy of {app}",
+      "builtInNexus": "Built in Nexus",
+      "unsaved": "Unsaved changes"
+    },
+    "editor": {
+      "app": "App",
+      "appProject": "App project",
+      "backToApps": "Back to apps",
+      "loading": "Loading app…",
+      "unsaved": "Unsaved",
+      "agentWriting": "The Apps agent is editing this app…",
+      "externalSite": "This app is published as its own site. The preview shows its static files; server functions and sign-in do not run here.",
+      "externalSiteAt": "This app is published as its own site ({url}). The preview shows its static files; server functions and sign-in do not run here.",
+      "submitted": "Submitted for review as <link>{branch}</link>.",
+      "submittedTo": "Submitted for review as <link>{branch}</link> → {target}.",
+      "noFileOpen": "No file open",
+      "noProblems": "No problems found.",
+      "pickFile": "Pick a file on the left.",
+      "opening": "Opening {path}…",
+      "binary": "Binary file ({size}): not editable here.",
+      "previewErrorsHint": "The Apps agent sees these errors: ask it to fix them.",
+      "previewUnavailable": "Preview unavailable: {reason}",
+      "deleteFile": "Delete {path}?",
+      "actions": {
+        "saveTitle": "Save (⌘S): one commit with every change",
+        "check": "Check",
+        "history": "History"
+      },
+      "status": {
+        "agentUpdated": "Updated by the Apps agent",
+        "saved": "Saved {sha}",
+        "nothingToSave": "Nothing to save",
+        "discarded": "Changes discarded",
+        "submitted": "Submitted as {branch}"
+      },
+      "newFile": {
+        "title": "New file",
+        "description": "Path inside the app, e.g. js/chart.js or pages/about.html"
+      },
+      "discard": {
+        "title": "Discard unsaved changes?",
+        "description": "The app goes back to its last saved version, for everyone in the workspace.",
+        "confirm": "Discard"
+      },
+      "submit": {
+        "newTitle": "Submit to the source repository",
+        "newDescription": "Module that will hold this new app ({modules}).",
+        "title": "Submit {title} for review?",
+        "description": "Saves, then creates a branch in {repo} with the changes to {path}. Nothing goes live until the tech team merges it.",
+        "notConfigured": "Submitting to the source repository is not configured on this platform",
+        "branchFor": "Open a review branch in {repo} for {path}",
+        "branch": "Open a review branch in {repo}"
+      },
+      "files": {
+        "title": "Files",
+        "newFile": "New file",
+        "delete": "Delete {path}",
+        "unsaved": "unsaved"
+      },
+      "preview": {
+        "title": "Preview",
+        "devices": {
+          "desktop": "Desktop width",
+          "tablet": "Tablet width",
+          "phone": "Phone width"
+        },
+        "reload": "Reload preview",
+        "openInNewTab": "Open preview in a new tab",
+        "preparing": "Preparing preview…",
+        "frameTitle": "{title} preview"
+      }
+    }
+  },
+  "marketplace": {
+    "page": {
+      "subtitle": "Agents, applications, tools, ontologies, workflows and pipelines",
+      "searchPlaceholder": "Search the marketplace…",
+      "loading": "Loading marketplace…",
+      "loadFailed": "Failed to load: {error}",
+      "noMatch": "Nothing matches your search."
+    },
+    "types": {
+      "all": "All",
+      "agents": "Agents",
+      "applications": "Applications",
+      "tools": "Tools",
+      "ontologies": "Ontologies",
+      "workflows": "Workflows",
+      "pipelines": "Pipelines"
+    },
+    "status": {
+      "all": "All status",
+      "installed": "Installed",
+      "available": "Available",
+      "coming-soon": "Coming soon"
+    },
+    "categories": {
+      "core": "Core",
+      "ai": "AI",
+      "application": "Application",
+      "domain": "Domain"
+    },
+    "pricing": {
+      "perMonth": "{amount}/mo",
+      "aboutPerMonth": "~{amount}/mo",
+      "underPerMonth": "<{amount}/mo",
+      "tags": {
+        "installed": "Installed",
+        "community": "Community",
+        "comingSoon": "Coming soon",
+        "free": "Free"
+      },
+      "cta": {
+        "installed": "Installed",
+        "subscribe": "Subscribe",
+        "earlyAccess": "Early access",
+        "install": "Install",
+        "open": "Open",
+        "comingSoon": "Coming soon"
+      }
+    },
+    "tco": {
+      "title": "Cost breakdown",
+      "enterprise": "Enterprise",
+      "maintenance": "Maintenance fee",
+      "maintenanceHint": "Fixed. Paid to Naas. Covers agent upkeep regardless of your usage.",
+      "llmCost": "LLM token cost",
+      "variesWithUsage": "varies with usage",
+      "paidToModelProvider": "Paid directly to your {model} provider. Not included in the maintenance fee.",
+      "paidToProvider": "Paid directly to your model provider. Not included in the maintenance fee.",
+      "columns": {
+        "tier": "Tier",
+        "queries": "Queries/mo",
+        "llmCost": "LLM cost",
+        "tco": "TCO"
+      },
+      "notAvailable": "N/A",
+      "formula": "TCO = {maintenance} maintenance + LLM tokens billed by your model provider.",
+      "formulaEarlyAccess": "TCO = {maintenance} maintenance (early access rate, standard is {standard}) + LLM tokens billed by your model provider.",
+      "coversTitle": "What your expert retainer covers",
+      "covers": {
+        "engineer": "Dedicated AI engineer continuously refining domain knowledge and system prompts",
+        "migration": "Model migration when the underlying LLM is deprecated, updated, or repriced",
+        "regulatory": "Regulatory and standards monitoring — prompts updated when rules change",
+        "integrations": "Tool and API integrations patched as third-party services evolve",
+        "ontology": "Ontology and knowledge graph connections kept current",
+        "regression": "Regression testing after every model or platform change"
+      },
+      "retainerNote": "Not a license. Not a SaaS subscription. A retainer for the expert who keeps this agent production-ready. The agent itself is MIT licensed and yours to fork.",
+      "communityNote": "Community tier. MIT licensed, self-hosted, self-maintained. LLM costs are your only expense."
+    },
+    "artifacts": {
+      "docs": {
+        "name": "Docs",
+        "description": "Rich text editor for documentation, notes, and runbooks with agent assistance."
+      },
+      "slides": {
+        "name": "Slides",
+        "description": "Build and narrate presentations driven by your knowledge graph."
+      },
+      "sheets": {
+        "name": "Sheets",
+        "description": "HTML workbooks in git with one-click XLSX export and Slides-parity versioning."
+      },
+      "board": {
+        "name": "Board",
+        "description": "Kanban boards and whiteboards to manage tasks and visual workflows."
+      },
+      "calendar": {
+        "name": "Calendar",
+        "description": "Schedule and timeline management synced with your agents."
+      },
+      "ontologies-community": {
+        "name": "Community Ontologies",
+        "description": "Browse and install shared ontology modules contributed by the ABI community."
+      },
+      "workflows-templates": {
+        "name": "Workflow Templates",
+        "description": "Reusable multi-step agent workflows for common business and data processes."
+      },
+      "pipelines-blueprints": {
+        "name": "Pipeline Blueprints",
+        "description": "Pre-built data ingestion and transformation pipelines ready to configure."
+      }
+    },
+    "idCard": {
+      "title": "Agent ID Card",
+      "installed": "Installed",
+      "notFunctional": "Not functional yet",
+      "systemPrompt": "System prompt",
+      "module": "Module",
+      "openInApps": "Open in Apps"
+    }
+  },
+  "orchestrations": {
+    "loading": "Loading orchestrations…",
+    "description": "The jobs and workflows of this workspace's modules: their schedules, runs and failures"
+  },
+  "verticals": {
+    "subtitle": "Locked-down apps composed over coding + agents + review",
+    "items": {
+      "data-pipeline": {
+        "title": "Data pipeline builder",
+        "description": "Author and review data pipelines for a module without touching the full IDE — an embedded, scoped editor plus a pipeline-savvy agent."
+      },
+      "ontology-editor": {
+        "title": "Ontology editor",
+        "description": "Edit a module ontology with an assistant that understands the knowledge graph, then propose the change for review."
+      }
+    },
+    "select": "Select a vertical.",
+    "module": "Module: <code>{module}</code>",
+    "openEditor": "Open editor",
+    "review": "Review changes",
+    "about": "This view is intentionally minimal: a vertical composes the same primitives the full IDE uses, scoped to one module, so a non-technical user only sees what they need. The agent panel on the right talks to this vertical's agent through the OpenAI-compatible shim.",
+    "agent": {
+      "title": "Agent · {agent}",
+      "empty": "Ask the agent to get started.",
+      "placeholder": "Message the agent",
+      "send": "Send",
+      "noResponse": "(no response)",
+      "error": "Error: {error}"
+    }
+  },
+  "help": {
+    "subtitle": "Get support and documentation",
+    "title": "Need Help?",
+    "lead": "Choose an option below to get support",
+    "support": "Call Support",
+    "docs": "Read the Docs",
+    "notAvailable": {
+      "title": "Feature not available",
+      "reason": "Your workspace role does not grant access to {section} yet.",
+      "reasonUnknown": "Your workspace role does not grant access to this section yet.",
+      "back": "Go to an available section"
+    }
+  },
   "graph": {
     "explore": {
       "composer": {

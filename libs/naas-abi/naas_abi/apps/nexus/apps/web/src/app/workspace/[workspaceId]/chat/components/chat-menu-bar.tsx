@@ -1,6 +1,8 @@
 'use client';
 
+import { useTranslations } from 'next-intl';
 import { Menu, MenuBar } from '@/components/ui/menu';
+import { useNavText } from '@/components/shell/nav-registry';
 import { useStartNewChat } from '../lib/use-start-new-chat';
 
 /**
@@ -9,14 +11,16 @@ import { useStartNewChat } from '../lib/use-start-new-chat';
  * (and Ctrl+I) does.
  */
 export function ChatMenuBar() {
+  const t = useTranslations('chat.menu');
+  const nav = useNavText();
   const startNewChat = useStartNewChat();
   return (
-    <MenuBar label="Chat menus" title="Chat" testId="chat-menu-bar">
+    <MenuBar label={t('label')} title={nav.label('chat')} testId="chat-menu-bar">
       <Menu
-        label="File"
+        label={t('file')}
         testId="chat-menu-file"
         itemTestIdPrefix="chat-menuitem-"
-        items={[{ id: 'new-chat', label: 'New Chat', shortcut: 'Ctrl+I', onSelect: startNewChat }]}
+        items={[{ id: 'new-chat', label: t('newChat'), shortcut: 'Ctrl+I', onSelect: startNewChat }]}
       />
     </MenuBar>
   );

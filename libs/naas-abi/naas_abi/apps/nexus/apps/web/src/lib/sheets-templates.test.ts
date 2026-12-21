@@ -1,4 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { msg, type Text } from '@/i18n/message';
+import { testTranslator } from '@/i18n/testing';
+
+const t = testTranslator('en');
+/** A label in English: a message of the catalog translated, a name as it is. */
+const en = (text: Text) => (typeof text === 'string' ? text : t(text.key as never, text.values as never));
 
 import {
   SHEETS_HOME_BLANK_TEMPLATE_ID,
@@ -14,7 +20,7 @@ describe('sheetsHomeTemplateCards', () => {
       { id: 'abi/budget-vs-actuals-v1', name: 'Budget vs Actuals' },
       { id: 'abi/cash-runway-v1', name: 'Cash Runway' },
     ]);
-    expect(cards.map((card) => card.label)).toEqual([
+    expect(cards.map((card) => en(card.label))).toEqual([
       'Blank',
       'Monthly P&L',
       'Budget vs Actuals',
@@ -22,7 +28,7 @@ describe('sheetsHomeTemplateCards', () => {
     ]);
     expect(cards[0]).toEqual({
       id: SHEETS_HOME_BLANK_TEMPLATE_ID,
-      label: 'Blank',
+      label: msg('documents.office.templates.blank'),
       blank: true,
     });
   });

@@ -163,6 +163,7 @@ function AppDetailView({ mod, onBack }: { mod: OpenAppModule; onBack: () => void
 
 export function AppsSection({ collapsed, detailOnly }: { collapsed: boolean; detailOnly?: boolean }) {
   const t = useTranslations('shell.sidebar.apps');
+  const tApps = useTranslations('apps.facets');
   const currentWorkspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
   const openAppModule = useWorkspaceStore((s) => s.openAppModule);
   const setOpenAppModule = useWorkspaceStore((s) => s.setOpenAppModule);
@@ -248,7 +249,10 @@ export function AppsSection({ collapsed, detailOnly }: { collapsed: boolean; det
     [apps, tenant.apps],
   );
 
-  const facetOptions = useMemo(() => appsFacetOptions(records, facets), [records, facets]);
+  const facetOptions = useMemo(
+    () => appsFacetOptions(records, facets, (count) => tApps('appCount', { count })),
+    [records, facets, tApps],
+  );
   const shown = useMemo(
     () => filterByFacets(records, facets).filter((record) => matchesAppsSearch(record, query)),
     [records, facets, query],
@@ -314,7 +318,7 @@ export function AppsSection({ collapsed, detailOnly }: { collapsed: boolean; det
     );
   };
   const appLinks = (detailOnly ? shown : records).map(renderLink);
-  const moduleGroups = detailOnly && layout === 'modules' ? groupAppsByModule(shown) : [];
+  const moduleGroups = detailOnly && layout === 'modules' ? groupAppsByModule(shown, tApps('external')) : [];
 
   // In detailOnly mode (SectionPanel), show the full dual-mode panel
   if (detailOnly) {

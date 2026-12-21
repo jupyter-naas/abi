@@ -1,6 +1,7 @@
 'use client';
 
 import { Loader2 } from 'lucide-react';
+import { useText, type Text } from '@/i18n/message';
 import { cn } from '@/lib/utils';
 import {
   officeCreateStatus,
@@ -15,9 +16,10 @@ export function OfficeCreateLoader({
 }: {
   kind: OfficeCreateKind;
   phase: OfficeCreatePhase;
-  error?: string | null;
+  error?: Text | null;
 }) {
-  const status = officeCreateStatus(kind, phase);
+  const text = useText();
+  const status = text(officeCreateStatus(kind, phase));
   const pulse = error ? '' : 'animate-pulse';
 
   return (
@@ -48,7 +50,7 @@ export function OfficeCreateLoader({
       </div>
       <div className="mt-6 flex items-center gap-2 text-sm text-muted-foreground">
         {!error && <Loader2 size={16} className="animate-spin" />}
-        <span>{error || status}</span>
+        <span>{error ? text(error) : status}</span>
       </div>
     </div>
   );

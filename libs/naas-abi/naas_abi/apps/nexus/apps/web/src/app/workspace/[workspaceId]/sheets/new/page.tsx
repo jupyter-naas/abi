@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { Loader2 } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { Header } from '@/components/shell/header';
 import { SheetsMenuBar } from '@/components/sheets/sheets-menu-bar';
 import { SheetsStatusBar } from '@/components/office/office-status-bar';
@@ -15,19 +16,21 @@ export default function NewSheetsProjectPage() {
   const base = `/workspace/${workspaceId}/sheets`;
   const [error, setError] = useState<string | null>(null);
   const started = useRef(false);
+  const t = useTranslations('sheets.index');
+  const tm = useTranslations('sheets.menu');
 
   useEffect(() => {
     if (!workspaceId || started.current) return;
     started.current = true;
     void startNewWorkbook(workspaceId, (href) => router.replace(href)).catch((e) => {
-      setError(sheetsApiErrorMessage((e as Error).message, 'Could not create the workbook.'));
+      setError(sheetsApiErrorMessage((e as Error).message, '') || t('createFailed'));
     });
-  }, [workspaceId, router]);
+  }, [workspaceId, router, t]);
 
   return (
     <div className="flex h-full flex-col">
       <Header
-        title="New Workbook"
+        title={tm('newWorkbook')}
         nav={<SheetsMenuBar onNewWorkbook={() => router.push(`${base}/new`)} />}
       />
       {error && (
@@ -37,7 +40,7 @@ export default function NewSheetsProjectPage() {
       )}
       <div className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground">
         {!error && <Loader2 size={16} className="animate-spin" />}
-        {error || 'Opening Minimal Light…'}
+        {error || t('opening')}
       </div>
       <SheetsStatusBar />
     </div>
