@@ -41,12 +41,16 @@ export function isMessage(value: unknown): value is Message {
   return typeof value === 'object' && value !== null && typeof (value as Message).key === 'string';
 }
 
-/** An error the person reads, raised by code outside components: its text is a message of the catalog. */
+/**
+ * An error the person reads, raised by code outside components: its text is a message of the catalog.
+ * Show `text` with `useText`; `message` is that text already in the page's language (in the browser,
+ * the key on the server), so code that shows `error.message` never shows a key.
+ */
 export class UserError extends Error {
   readonly text: Message;
 
   constructor(text: Message, options?: { cause?: unknown }) {
-    super(text.key, options);
+    super(typeof window === 'undefined' ? text.key : translate(text), options);
     this.name = 'UserError';
     this.text = text;
   }

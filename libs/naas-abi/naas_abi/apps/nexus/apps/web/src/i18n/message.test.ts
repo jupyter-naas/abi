@@ -34,4 +34,11 @@ describe('messages built outside components (#2138)', () => {
     expect(errorText(new UserError(msg('common.copied')), fallback)).toEqual(msg('common.copied'));
     expect(errorText(new Error('ECONNRESET'), fallback)).toBe(fallback);
   });
+
+  it('give an error whose message is the page’s text, never its key', () => {
+    registerMessages('fr', { common: { save: 'Enregistrer' } });
+    const error = new UserError(msg('common.save'));
+    expect(error.message).toBe('Enregistrer');
+    expect(error.text).toEqual(msg('common.save'));
+  });
 });
