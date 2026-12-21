@@ -8,7 +8,15 @@ import {
   isHttpUrl,
   linkLabel,
   canDropWidget,
+  cellsUnder,
+  clampToDesk,
   deskCells,
+  deskPitch,
+  deskRows,
+  DESK_CELL,
+  DESK_PITCH,
+  MAX_DESK_CELL,
+  nearestCell,
   dropWidget,
   placeIcons,
   placeWidgets,
@@ -123,5 +131,124 @@ describe('links', () => {
   it('shows the label, else the host', () => {
     expect(linkLabel({ label: ' Site ', url: 'https://a.example/x' })).toBe('Site');
     expect(linkLabel({ label: '', url: 'https://a.example/x' })).toBe('a.example');
+  });
+});
+
+describe('clampToDesk', () => {
+  const P = DESK_PITCH;
+
+  it('leaves a card inside the desk where the pointer puts it', () => {
+    expect(clampToDesk(1.4 * P, 2.6 * P, 'small', 10, 8)).toEqual({ left: 1.4 * P, top: 2.6 * P });
+  });
+
+  it('stops a card at the top and left edges', () => {
+    expect(clampToDesk(-300, -50, 'medium', 10, 8)).toEqual({ left: 0, top: 0 });
+  });
+
+  it('stops a card at the right and bottom edges, by its size', () => {
+    expect(clampToDesk(99 * P, 99 * P, 'small', 10, 8)).toEqual({ left: 8 * P, top: 6 * P });
+    expect(clampToDesk(99 * P, 99 * P, 'large', 10, 8)).toEqual({ left: 6 * P, top: 4 * P });
+  });
+
+  it('keeps a card in the first row and column of a desk smaller than it', () => {
+    expect(clampToDesk(3 * P, 3 * P, 'large', 2, 1)).toEqual({ left: 0, top: 0 });
+  });
+
+  it('never goes below the last row a widget may start on', () => {
+    expect(clampToDesk(0, 999 * P, 'small', 10, 500).top).toBe(MAX_DESK_CELL * P);
+  });
+
+  it('lands on the nearest cell, which is always a valid drop on an empty desk', () => {
+    const { left, top } = clampToDesk(42 * P, -3 * P, 'medium', 10, 8);
+    const cell = nearestCell(left, top);
+    expect(cell).toEqual({ x: 6, y: 0 });
+    const widget: HomeWidget = { id: 'a', type: 'note', size: 'medium', config: {} };
+    expect(canDropWidget([widget], 'a', cell.x, cell.y, 10)).toBe(true);
+  });
+});
+
+describe('nearestCell', () => {
+  it('rounds to the closest cell', () => {
+    expect(nearestCell(1.49 * DESK_PITCH, 1.51 * DESK_PITCH)).toEqual({ x: 1, y: 2 });
+  });
+});
+
+describe('deskRows', () => {
+  it('counts the rows that fit, at least one', () => {
+    expect(deskRows(0)).toBe(1);
+    expect(deskRows(5 * DESK_PITCH - 16)).toBe(5);
+  });
+});
+
+describe('cellsUnder', () => {
+  const P = DESK_PITCH;
+
+  it('covers every cell a rectangle touches, even partly', () => {
+    // Add widgets and chat in the corner: from the middle of column 9 to past column 10.
+    expect(cellsUnder(9 * P + 40, 6 * P + 40, 150, 44)).toEqual({ x: 9, y: 6, w: 2, h: 1 });
+  });
+
+  it('ignores the gap between cells', () => {
+    expect(cellsUnder(DESK_CELL + 2, 0, 10, 10)).toBeNull();
+  });
+
+  it('starts at the first cell for a rectangle above or left of the grid', () => {
+    expect(cellsUnder(-50, -50, 60, 60)).toEqual({ x: 0, y: 0, w: 1, h: 1 });
+    expect(cellsUnder(-50, -50, 20, 20)).toBeNull();
+  });
+});
+
+describe('dropWidget with blocked cells', () => {
+  const clock: HomeWidget = { id: 'a', type: 'clock', size: 'small', config: {}, x: 0, y: 0 };
+  const corner = { x: 9, y: 6, w: 2, h: 1 };
+
+  it('refuses a drop over a cell under a floating button', () => {
+    expect(canDropWidget([clock], 'a', 8, 5, 11, [corner])).toBe(false);
+    expect(dropWidget([clock], 'a', 9, 5, 11, [corner])).toEqual([clock]);
+  });
+
+  it('allows a drop next to it', () => {
+    expect(canDropWidget([clock], 'a', 7, 5, 11, [corner])).toBe(true);
+    expect(canDropWidget([clock], 'a', 9, 4, 11, [corner])).toBe(true);
+  });
+});
+
+describe('deskPitch', () => {
+  it('stretches the columns that fit so the last one reaches the right edge', () => {
+    // 1440 px window: 1317 px of desk, 11 columns of 112 px leave 101 px on the right.
+    const pitch = deskPitch(1317);
+    expect(deskCells(1317)).toBe(11);
+    expect(11 * pitch - 16).toBeLessThanOrEqual(1317);
+    expect(11 * pitch - 16).toBeGreaterThan(1315);
+  });
+
+  it('never shrinks the cells below their size', () => {
+    expect(deskPitch(100)).toBe(DESK_PITCH);
+    expect(deskPitch(4 * DESK_PITCH - 16 + 1)).toBe(DESK_PITCH);
+  });
+
+  it('fills every desktop width, from narrow to wide', () => {
+    for (let px = 600; px <= 2600; px += 37) {
+      const columns = deskCells(px);
+      const used = columns * deskPitch(px) - 16;
+      expect(used).toBeLessThanOrEqual(px);
+      expect(px - used).toBeLessThanOrEqual(1);
+    }
+  });
+});
+
+describe('a stretched grid', () => {
+  const P = deskPitch(1317);
+
+  it('stops a card on the last column and lands it there', () => {
+    const { left, top } = clampToDesk(99 * P, 0, 'small', 11, 7, P);
+    expect(left).toBe(9 * P);
+    expect(nearestCell(left, top, P)).toEqual({ x: 9, y: 0 });
+  });
+
+  it('counts the rows and the cells under a rectangle with the same pitch', () => {
+    expect(deskRows(7 * P - 16, P)).toBe(7);
+    expect(cellsUnder(10 * P + 4, 6 * P + 4, 20, 20, P)).toEqual({ x: 10, y: 6, w: 1, h: 1 });
+    expect(cellsUnder(P - 10, 0, 5, 5, P)).toBeNull();
   });
 });
