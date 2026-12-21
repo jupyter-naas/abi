@@ -288,7 +288,7 @@ Decision:
 - **The panes are drawers there.** The feature column (or the Workspaces list) opens from the left, Activity and the Abi pane from the right, over the content, which keeps its full width (`ShellDrawer`, `components/shell/shell-drawer.tsx`; a pane inside reads `useInShellDrawer()` to drop its resize handle). They sit in the shell's row, below the top bar and right of the dock, so the dock and the bar's toggles stay in reach. One drawer at a time: the newest. A tap on the dimmed content closes it without acting on the page; Escape closes it, unless a field, a menu or a dialog takes the key (`escapeIsFree`, `lib/escape-key.ts`, which the settings shell uses too).
 - **A navigation closes them.** The column's drawer closes on every navigation the dock did not start (its own items, a link, back): `Sidebar`'s route reconciler knows the dock's clicks. A dock click opens its feature with the drawer. The Abi and Activity drawers close on every navigation (`useShellPanes`), including a pane a page opens on arrival (Documents, Apps, Tasks): it would cover the page just opened. A first load opens no drawer.
 - **The dock is compact**: icons only, 56 px, no resize handle, and at most `TABLET_DOCK_ITEMS` (9) icons, the rest in its More (`layoutDockNav`'s `maxVisible`), still fitted to the height.
-- **From 1024 px**, the panes stay beside the content, with one rule added: the content keeps `CONTENT_MIN_WIDTH` (480 px, `lib/shell-columns.ts`). When a pane would leave it narrower, the panes opened before it close, newest kept (`panesToClose`); the Abi pane's width is capped to leave 480 px. At 1440 px nothing changes but three panes at once (the oldest closes). Closing for room never gives back the column the Abi pane closed.
+- **From 1024 px**, the panes stay beside the content, with one rule added: the content keeps `CONTENT_MIN_WIDTH` (480 px, `lib/shell-columns.ts`). When a pane would leave it narrower, the panes opened before it close, newest kept (`panesToClose`); the Abi pane's width is capped to leave 480 px. At 1440 px, with the panes at their default widths, nothing changes but three panes at once (the oldest closes); a widened dock or Abi pane makes a second pane close the first sooner. Closing for room never gives back the column the Abi pane closed.
 
 Consequences:
 
@@ -527,7 +527,7 @@ Organization settings open for the caller (their tab, `/organizations`) exactly 
 
 ### Responsive layout
 
-A phone opens Account alone (D3 of #2094): every page of Organization settings shows the desktop-only gate under the settings header (see "Settings", Phone). A computer keeps the sidebar nav + content. Index redirects to `/settings/general`. Safe-area insets and `var(--org-border-radius, 0px)` apply on the shell; mobile nav labels use `--font-size-xs` (12px).
+A phone opens Account alone (D3 of #2094): every page of Organization settings shows the desktop-only gate under the settings header (see "Settings", Phone). A computer keeps the sidebar nav + content. Index redirects to `/settings/general`. Safe-area insets and `var(--org-border-radius, 0px)` apply on the shell.
 
 ### Route convention
 
@@ -1038,7 +1038,7 @@ Several NEXUS surfaces use the same mobile UX: a **list screen first**, then a *
 
 ### Phone navigation (#2094)
 
-One registry, `components/shell/nav-registry.ts` (`NAV_FEATURES`), builds the desktop dock (its list and Settings pinned under it), the phone's bottom bar and its More sheet. Each entry names its feature flag, its level on a phone (`mobile`: `full`, `read` or `desktop-only`, decision D1) and where a phone offers it (`phone`: `tab` or `more`). `mobileLevelOf(id)` is the level the desktop-only gate reads.
+One registry, `components/shell/nav-registry.ts` (`NAV_FEATURES`), builds the desktop dock (its list and Settings pinned under it), the phone's bottom bar and its More sheet. Each entry names its feature flag, its level on a phone (`mobile`: `full`, `read` or `desktop-only`, decision D1) and where a phone offers it (`phone`: `tab` or `more`). `mobileLevelOf(id)` reads an entry's level; the desktop-only gate asks `desktopOnlyFeatureAt` (below).
 
 - **Bottom bar:** Chat, Apps, Files, then More (D2). A workspace that turns its Apps feature off has no Apps tab (Chat, Files, More): the entry's `phoneFlag` is read from the workspace's own flags (`usePhoneNavEntries`), so a member whose role lacks `apps` keeps the tab. The desktop dock is unchanged: it shows Apps in every case, as the Apps page lists the apps the API lets each caller open (#2115).
 - **More sheet:** every other feature that is not desktop-only, Settings last. Code, Ontology, Knowledge Graph, Datasets and Vectors stay off the phone.
@@ -1066,7 +1066,7 @@ One registry, `components/shell/nav-registry.ts` (`NAV_FEATURES`), builds the de
 - `src/lib/office-route.ts` → `parseOfficeRoute` (Documents, Slides, Sheets)
 - `src/lib/orchestrations-route.ts` → `parseOrchestrationsRoute`
 
-**Shell ownership:** On mobile, `workspace-layout.tsx` (workspace sections) or `account/layout.tsx` (account) decides list vs detail from the URL + `useIsMobile()`. List screens render the sidebar section component with `detailOnly` (workspace) or the module nav (account / org settings); detail screens render `{children}` and use back to the list URL.
+**Shell ownership:** On mobile, `workspace-layout.tsx` (workspace sections) or `account/layout.tsx` (account) decides list vs detail from the URL + `useIsMobile()`. List screens render the sidebar section component with `detailOnly` (workspace) or the settings nav (account; the other settings levels show the desktop-only gate on a phone); detail screens render `{children}` and use back to the list URL.
 
 **Immersive detail:** Bottom nav hides on detail views (chat thread, files browse, a document, a run). List screens, and the desktop-only gate, show `MobileBottomNav`.
 
