@@ -2200,6 +2200,80 @@
         "searchPlaceholder": "Rechercher des instances, appuyez sur Entrée…",
         "instance": "Instance"
       }
+    },
+    "networkBar": {
+      "modes": "Modes du réseau",
+      "plannedFor": "Prévu pour {when}"
+    },
+    "networkWorkspace": {
+      "paths": {
+        "title": "Chemins",
+        "shows": {
+          "chains": "Les chaînes de relations affirmées entre une instance source et une instance cible, en graphe et en liste",
+          "details": "Leurs instances intermédiaires, prédicats, sauts et le graphe d’où vient chaque triplet",
+          "options": "Profondeur (3 par défaut), sens, prédicats autorisés ou exclus, nœuds génériques écartés"
+        },
+        "needs": {
+          "search": "Une recherche de chemins bornée sur le serveur (profondeur, plafond de voisins par étape, délai, 10 chemins au plus), limitée aux graphes que vous pouvez lire",
+          "today": "Aujourd’hui, le serveur lit les voisins d’une instance à la fois (Explorer) : une recherche de chemins construite dessus dans le navigateur serait illimitée"
+        }
+      },
+      "timeline": {
+        "title": "Chronologie",
+        "shows": {
+          "process": "Une chronologie des processus : rôles, mandats, projets, processus et événements en lignes et en intervalles",
+          "network": "Un réseau temporel : les relations actives à une date ou sur une période",
+          "undated": "Les relations sans date connue dans un groupe à part, jamais lues comme actives ou inactives"
+        },
+        "needs": {
+          "inventory": "Un inventaire des propriétés temporelles que portent les ontologies et ce graphe (dates d’événements, début et fin de processus, validité des relations)",
+          "dates": "Distinguer les dates d’événements des dates d’import et d’assertion, que le graphe n’enregistre pas encore"
+        }
+      }
+    },
+    "graphIndividualsDatabase": {
+      "columns": {
+        "name": "Instance",
+        "class": "Classe",
+        "bucket": "BFO 7 buckets",
+        "iri": "IRI",
+        "outgoing": "Sortantes",
+        "incoming": "Entrantes",
+        "properties": "Propriétés"
+      },
+      "views": {
+        "gallery": "Galerie",
+        "table": "Tableau"
+      },
+      "factTitle": "{label} : {value}",
+      "instance": "Instance",
+      "instances": "Instances",
+      "loadFailed": "Impossible de charger les instances.",
+      "exportSheet": "Instances",
+      "count": "{count, plural, one {# instance} other {# instances}}",
+      "searchedServer": "Les instances de tout le graphe dont le nom ou l’IRI contient la recherche.",
+      "searchedServerFirst": "Les instances de tout le graphe dont le nom ou l’IRI contient la recherche (les {count, number} premières).",
+      "truncated": "Les {count, number} premières instances de ce graphe : la recherche les lit toutes.",
+      "loading": "Chargement des instances…",
+      "noMatch": "Aucune instance ne correspond à cette vue. Modifiez la recherche ou les filtres.",
+      "empty": "Ce graphe ne contient aucune instance.",
+      "showMore": "Afficher plus d’instances ({shown, number} sur {count, number})"
+    },
+    "graphIndividualsNetwork": {
+      "loading": "Chargement du réseau…",
+      "network": "Réseau",
+      "bucketsView": "BFO 7 Buckets",
+      "instances": "{count, plural, one {# instance} other {# instances}}",
+      "relations": "{count, plural, one {# relation} other {# relations}}",
+      "firstOfGraph": "les {count, number} premières du graphe",
+      "relationsLeftOut": "certaines relations écartées",
+      "noMatch": "Aucune instance ne correspond à la recherche.",
+      "empty": "Ce graphe ne contient aucune instance à dessiner.",
+      "graph": "Graphe",
+      "zone": "Zone",
+      "relationsToggle": "Relations",
+      "graphNetwork": "Réseau du graphe",
+      "instance": "Instance"
     }
   },
   "ontology": {

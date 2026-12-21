@@ -2200,6 +2200,80 @@
         "searchPlaceholder": "Search instances, press Enter…",
         "instance": "Instance"
       }
+    },
+    "networkBar": {
+      "modes": "Network modes",
+      "plannedFor": "Planned for {when}"
+    },
+    "networkWorkspace": {
+      "paths": {
+        "title": "Paths",
+        "shows": {
+          "chains": "The chains of asserted relations between a source and a target instance, as a graph and as a list",
+          "details": "Their intermediate instances, predicates, hops and the graph each triple comes from",
+          "options": "Depth (3 by default), direction, predicates allowed or excluded, generic hubs left out"
+        },
+        "needs": {
+          "search": "A bounded path search on the server (depth, neighbour cap per step, timeout, at most 10 paths), limited to the graphs you may read",
+          "today": "Today the server reads one instance's neighbours at a time (Explore): a path search built on it in the browser would be unbounded"
+        }
+      },
+      "timeline": {
+        "title": "Timeline",
+        "shows": {
+          "process": "A process timeline: roles, mandates, projects, processes and events as rows and intervals",
+          "network": "A temporal network: the relations active at a date or over a period",
+          "undated": "Relations with no known date in a group of their own, never read as active or inactive"
+        },
+        "needs": {
+          "inventory": "An inventory of the temporal properties the ontologies and this graph carry (event dates, process start and end, validity of relations)",
+          "dates": "Keeping event dates apart from import and assertion dates, which the graph does not record yet"
+        }
+      }
+    },
+    "graphIndividualsDatabase": {
+      "columns": {
+        "name": "Instance",
+        "class": "Class",
+        "bucket": "BFO 7 buckets",
+        "iri": "IRI",
+        "outgoing": "Outgoing",
+        "incoming": "Incoming",
+        "properties": "Properties"
+      },
+      "views": {
+        "gallery": "Gallery",
+        "table": "Table"
+      },
+      "factTitle": "{label}: {value}",
+      "instance": "Instance",
+      "instances": "Instances",
+      "loadFailed": "Could not load the instances.",
+      "exportSheet": "Instances",
+      "count": "{count, plural, one {# instance} other {# instances}}",
+      "searchedServer": "The instances of the whole graph whose name or IRI holds the search.",
+      "searchedServerFirst": "The instances of the whole graph whose name or IRI holds the search (the first {count, number}).",
+      "truncated": "The first {count, number} instances of this graph: the search reads all of them.",
+      "loading": "Loading instances…",
+      "noMatch": "No instance matches this view. Change the search or the filters.",
+      "empty": "This graph holds no instances.",
+      "showMore": "Show more instances ({shown, number} of {count, number})"
+    },
+    "graphIndividualsNetwork": {
+      "loading": "Loading network…",
+      "network": "Network",
+      "bucketsView": "BFO 7 Buckets",
+      "instances": "{count, plural, one {# instance} other {# instances}}",
+      "relations": "{count, plural, one {# relation} other {# relations}}",
+      "firstOfGraph": "the first {count, number} of the graph",
+      "relationsLeftOut": "some relations left out",
+      "noMatch": "No instance matches the search.",
+      "empty": "This graph holds no instances to draw.",
+      "graph": "Graph",
+      "zone": "Zone",
+      "relationsToggle": "Relations",
+      "graphNetwork": "Graph network",
+      "instance": "Instance"
     }
   },
   "ontology": {
