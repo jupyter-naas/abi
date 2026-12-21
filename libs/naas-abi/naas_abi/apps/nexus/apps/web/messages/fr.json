@@ -1084,7 +1084,7 @@
           },
           "orchestrations": {
             "title": "Orchestrations",
-            "description": "Les tâches planifiées et workflows des modules : leurs planifications, exécutions et échecs"
+            "description": "Les tâches planifiées et workflows des modules : leurs planifications, exécutions et échecs"
           },
           "nats": {
             "title": "NATS",
@@ -1096,11 +1096,11 @@
           },
           "events": {
             "title": "Activité",
-            "description": "Ce qui s’est passé sur la plateforme : le journal des événements, ses chiffres et ses types"
+            "description": "Ce qui s’est passé sur la plateforme : le journal des événements, ses chiffres et ses types"
           },
           "requests": {
             "title": "Requêtes",
-            "description": "Qui a appelé l’API : chaque requête, son statut et sa durée, par acteur"
+            "description": "Qui a appelé l’API : chaque requête, son statut et sa durée, par acteur"
           }
         },
         "tracesModes": {
@@ -1192,7 +1192,7 @@
           "evictTitle": "Supprimer cet enregistrement (instances plantées ou bloquées)",
           "evict": "Évincer",
           "evictNoun": "instance",
-          "evictWarning": "Son enregistrement est retiré de la découverte. Un processus actif s’enregistre de nouveau sous le même identifiant d’instance à son prochain battement de cœur : l’éviction sert donc aux enregistrements plantés ou bloqués ; les exécutions qu’il possède ne sont pas arrêtées."
+          "evictWarning": "Son enregistrement est retiré de la découverte. Un processus actif s’enregistre de nouveau sous le même identifiant d’instance à son prochain battement de cœur : l’éviction sert donc aux enregistrements plantés ou bloqués ; les exécutions qu’il possède ne sont pas arrêtées."
         },
         "nats": {
           "version": "Version",
@@ -1235,7 +1235,7 @@
           "serverDescription": "Depuis le point de supervision du broker (/varz).",
           "connectionsDescription": "Chaque client connecté au broker (/connz).",
           "jetstreamTitle": "JetStream",
-          "jetstreamDescription": "Les flux et leurs consommateurs (/jsz) : KV de découverte, tâches planifiées, bus."
+          "jetstreamDescription": "Les flux et leurs consommateurs (/jsz) : KV de découverte, tâches planifiées, bus."
         },
         "traffic": {
           "toolbar": "Trafic en direct",
@@ -1271,14 +1271,14 @@
           "paused": "{label} (en pause)",
           "connecting": "Connexion…",
           "stopped": "Arrêté",
-          "ended": "Terminé : {reason}",
+          "ended": "Terminé : {reason}",
           "streamEnded": "flux terminé",
           "dropped": "{count} ignorés (affichage trop lent)",
-          "footnote": "Métadonnées uniquement : les charges utiles et les jetons ne sont jamais lus. Depuis les traces, chaque appel est son span (l’appelant est le processus qui l’a fait ; un transfert de fichier est une ligne avec sa taille totale). Depuis le bus NATS (solution de repli), l’API reçoit chaque réponse tant que ceci tourne ; arrêtez-le quand vous avez terminé.",
+          "footnote": "Métadonnées uniquement : les charges utiles et les jetons ne sont jamais lus. Depuis les traces, chaque appel est son span (l’appelant est le processus qui l’a fait ; un transfert de fichier est une ligne avec sa taille totale). Depuis le bus NATS (solution de repli), l’API reçoit chaque réponse tant que ceci tourne ; arrêtez-le quand vous avez terminé.",
           "adminRequired": "Rôle d’administrateur de la plateforme requis",
           "live": "Direct",
           "liveFrom": "En direct depuis {source, select, traces {les traces} nats {le bus NATS} other {{source}}}",
-          "liveFromSkipped": "En direct depuis {source, select, traces {les traces} nats {le bus NATS} other {{source}}} (traçage indisponible : {why})"
+          "liveFromSkipped": "En direct depuis {source, select, traces {les traces} nats {le bus NATS} other {{source}}} (traçage indisponible : {why})"
         },
         "tracesPage": {
           "modesLabel": "Modes des traces"
@@ -1325,11 +1325,11 @@
           "noEventsDescription": "Les exécutions en flux enregistrent chaque événement au moment où l’agent l’émet.",
           "openTrace": "Ouvrir la trace",
           "cancelHint": "Demander à l’hôte propriétaire de l’arrêter",
-          "cancelTitle": "Annuler {agent} ?",
+          "cancelTitle": "Annuler {agent} ?",
           "cancelling": "Annulation…",
           "cancelRun": "Annuler l’exécution",
           "keepRunning": "Laisser tourner",
-          "cancelBody": "<code>{invocation}</code> : l’hôte qui possède cette exécution (<code>{owner}</code>) l’arrête à sa prochaine étape et l’enregistre comme annulée. Ce que l’agent a déjà fait (appels d’outils, écritures) n’est pas défait. Enregistré dans le journal d’audit.",
+          "cancelBody": "<code>{invocation}</code> : l’hôte qui possède cette exécution (<code>{owner}</code>) l’arrête à sa prochaine étape et l’enregistre comme annulée. Ce que l’agent a déjà fait (appels d’outils, écritures) n’est pas défait. Enregistré dans le journal d’audit.",
           "cancelSent": "Annulation envoyée à {agent}",
           "auditRecorded": "Enregistré dans le journal d’audit",
           "summary": "{count, plural, one {# exécution affichée} other {# exécutions affichées}} · {running} en cours",
@@ -1368,7 +1368,7 @@
           "files": "{count, plural, one {# fichier} other {# fichiers}}",
           "filesFunctions": "{files, plural, one {# fichier} other {# fichiers}} · {functions, plural, one {# fonction} other {# fonctions}}",
           "noMatching": "Aucun composant ne correspond.",
-          "noMatch": "Aucun composant ne correspond à « {search} ».",
+          "noMatch": "Aucun composant ne correspond à « {search} ».",
           "eyebrowComponent": "COMPOSANT",
           "eyebrowLayer": "VUE D’ENSEMBLE DE LA COUCHE",
           "eyebrowSystem": "VUE D’ENSEMBLE DU SYSTÈME",
@@ -1411,7 +1411,7 @@
           "params": {
             "processCount": {
               "label": "Processus",
-              "hint": "Combien des processus correspondants les plus récents dessiner. Chacun se déploie dans ses propres compartiments BFO ; les participants, sites et outils partagés ne sont dessinés qu’une fois."
+              "hint": "Combien des processus correspondants les plus récents dessiner. Chacun se déploie dans ses propres compartiments BFO ; les participants, sites et outils partagés ne sont dessinés qu’une fois."
             },
             "toolbarLayout": {
               "label": "Disposition de la barre d’outils",
@@ -1465,7 +1465,7 @@
           },
           "paramsButton": "Paramètres du graphe",
           "viewTabs": "Vue du graphe",
-          "view3dHelp": "Chaque groupe a sa propre profondeur, projetée en perspective. Faites glisser l’arrière-plan pour pivoter ; les nœuds ne peuvent pas être déplacés pendant la rotation.",
+          "view3dHelp": "Chaque groupe a sa propre profondeur, projetée en perspective. Faites glisser l’arrière-plan pour pivoter ; les nœuds ne peuvent pas être déplacés pendant la rotation.",
           "view2dHelp": "La vue à plat. Faites glisser l’arrière-plan pour vous déplacer, faites glisser un nœud pour le déplacer.",
           "resetDefaults": "Rétablir les valeurs par défaut",
           "nothingToFilter": "Rien à filtrer",
@@ -1489,7 +1489,7 @@
           "resetView": "Réinitialiser la vue",
           "inspect": "Inspecter",
           "sharedBy": "· partagé par {count} processus",
-          "noPayload": "Aucun champ de la charge utile ne correspond à ce compartiment. L’événement est stocké comme un enregistrement <code>LogProcess</code> à plat : ce manque vient de l’ontologie, pas du rendu.",
+          "noPayload": "Aucun champ de la charge utile ne correspond à ce compartiment. L’événement est stocké comme un enregistrement <code>LogProcess</code> à plat : ce manque vient de l’ontologie, pas du rendu.",
           "focusProcess": "Cibler ce processus"
         },
         "traces": {
@@ -1587,7 +1587,7 @@
         "orchestrations": {
           "paused": "En pause",
           "pausedAutomatically": "Mis en pause automatiquement",
-          "pauseReason": "{failures, plural, one {# exécution en échec} other {# exécutions en échec}}{since, select, none {} other { depuis le {since}}}{reason, select, none {} other { : {reason}}}",
+          "pauseReason": "{failures, plural, one {# exécution en échec} other {# exécutions en échec}}{since, select, none {} other { depuis le {since}}}{reason, select, none {} other { : {reason}}}",
           "trigger": {
             "schedule": "Planification",
             "manual": "Manuel",
@@ -1614,16 +1614,16 @@
           "inDuration": "dans {duration}",
           "inMinutesSeconds": "dans {minutes} min {seconds} s",
           "lastRuns": "{count} dernières exécutions",
-          "runLabel": "Exécution {id} : {status}",
+          "runLabel": "Exécution {id} : {status}",
           "views": {
             "overview": "Vue d’ensemble",
             "runs": "Exécutions",
             "jobs": "Tâches planifiées"
           },
           "viewDescriptions": {
-            "overview": "En un coup d’œil : les chiffres, la chronologie, ce qui s’exécute ensuite et les dernières exécutions",
-            "jobs": "Les tâches planifiées et workflows des modules : leurs planifications, exécutions et échecs",
-            "runs": "Chaque exécution des 7 derniers jours (durée de conservation), les plus récentes d’abord : ouvrez-en une pour sa chronologie, ses journaux et son résultat"
+            "overview": "En un coup d’œil : les chiffres, la chronologie, ce qui s’exécute ensuite et les dernières exécutions",
+            "jobs": "Les tâches planifiées et workflows des modules : leurs planifications, exécutions et échecs",
+            "runs": "Chaque exécution des 7 derniers jours (durée de conservation), les plus récentes d’abord : ouvrez-en une pour sa chronologie, ses journaux et son résultat"
           },
           "failures": {
             "named": "{names}{more, plural, =0 {} other { et # autres}}",
@@ -1656,7 +1656,7 @@
           "toolbar": "Barre d’outils des orchestrations",
           "search": "Rechercher des orchestrations…",
           "runsToolbar": "Barre d’outils des exécutions",
-          "onlyStatuses": "Uniquement les exécutions : {statuses}.",
+          "onlyStatuses": "Uniquement les exécutions : {statuses}.",
           "showEveryRun": "Afficher toutes les exécutions",
           "table": {
             "columns": {
@@ -1691,13 +1691,13 @@
             "exportTitle": "Orchestrations",
             "pauseSchedule": "Mettre en pause la planification de {name}",
             "resumeSchedule": "Reprendre la planification de {name}",
-            "activeAdmin": "Active : un administrateur de la plateforme la met en pause",
-            "pausedAdmin": "En pause : un administrateur de la plateforme la reprend",
+            "activeAdmin": "Active : un administrateur de la plateforme la met en pause",
+            "pausedAdmin": "En pause : un administrateur de la plateforme la reprend",
             "autoPaused": "{reason}. Une exécution de test toutes les quelques heures la reprend dès qu’elle réussit. {hint}",
             "active": "Active",
             "paused": "En pause",
             "empty": "Aucune orchestration pour l’instant",
-            "emptyDescription": "Les modules déclarent des tâches avec JobDescriptor ou le décorateur @job, et des workflows avec @workflow ; ils apparaissent ici avec leurs planifications et leurs exécutions.",
+            "emptyDescription": "Les modules déclarent des tâches avec JobDescriptor ou le décorateur @job, et des workflows avec @workflow ; ils apparaissent ici avec leurs planifications et leurs exécutions.",
             "label": "Orchestrations",
             "schedule": "Planification",
             "run": "Exécuter",
@@ -1721,14 +1721,14 @@
               "run": "Exécution"
             },
             "empty": "Aucune exécution pour l’instant",
-            "emptyDescription": "Les exécutions apparaissent ici dès qu’un hôte prend en charge un déclenchement : une planification, un événement ou Exécuter maintenant.",
+            "emptyDescription": "Les exécutions apparaissent ici dès qu’un hôte prend en charge un déclenchement : une planification, un événement ou Exécuter maintenant.",
             "search": "Rechercher des exécutions…",
             "label": "Exécutions",
             "noun": "exécutions",
             "waited": "{started} · attente {delay}"
           },
           "detail": {
-            "lastRun": "Dernière exécution : {status}",
+            "lastRun": "Dernière exécution : {status}",
             "openRun": "Ouvrir l’exécution",
             "autoPaused": "Mise en pause automatiquement après {reason}. Une exécution de test toutes les quelques heures la reprend dès qu’elle réussit.",
             "lastSkipped": "Dernière exécution sans rien à faire",
@@ -1736,7 +1736,7 @@
             "tickInput": "Chaque déclenchement lance l’exécution avec cette entrée",
             "input": "entrée",
             "next": "prochaine",
-            "noTrigger": "Aucun déclencheur : s’exécute seulement quand on la démarre (Exécuter maintenant, le SDK ou une autre tâche).",
+            "noTrigger": "Aucun déclencheur : s’exécute seulement quand on la démarre (Exécuter maintenant, le SDK ou une autre tâche).",
             "health": "Santé",
             "successOver": "de réussite sur les {count} dernières terminées",
             "noFinished": "aucune exécution terminée pour l’instant",
@@ -1755,7 +1755,7 @@
             "remote": "distant · {count, plural, one {# instance} other {# instances}}",
             "engine": "moteur",
             "inputSchema": "Schéma d’entrée",
-            "inputNone": "N’en déclare aucun : l’entrée est n’importe quel objet JSON.",
+            "inputNone": "N’en déclare aucun : l’entrée est n’importe quel objet JSON.",
             "outputSchema": "Schéma de sortie",
             "outputNone": "N’en déclare aucun.",
             "runs": "Exécutions"
@@ -1808,11 +1808,11 @@
             "noLogsDescription": "Les lignes qu’une tâche écrit avec <code>ctx.log(...)</code> apparaissent ici (jusqu’à 200 par exécution).",
             "lines": "{count, plural, one {# ligne} other {# lignes}}",
             "copyLogs": "Copier les journaux",
-            "tooLarge": "Le résultat est trop volumineux pour être conservé : les premiers {shown} sont affichés. Un workflow doit stocker les données volumineuses dans le stockage d’objets et en renvoyer une référence.",
-            "resultSize": "Le résultat fait {size} : les premiers {shown} sont affichés. Un workflow doit stocker les données volumineuses dans le stockage d’objets et en renvoyer une référence.",
+            "tooLarge": "Le résultat est trop volumineux pour être conservé : les premiers {shown} sont affichés. Un workflow doit stocker les données volumineuses dans le stockage d’objets et en renvoyer une référence.",
+            "resultSize": "Le résultat fait {size} : les premiers {shown} sont affichés. Un workflow doit stocker les données volumineuses dans le stockage d’objets et en renvoyer une référence.",
             "selected": "Exécution sélectionnée",
             "queued": "En file d’attente",
-            "queuedDescription": "Le déclenchement est sur le bus ; l’exécution apparaît dès qu’un hôte la prend en charge.",
+            "queuedDescription": "Le déclenchement est sur le bus ; l’exécution apparaît dès qu’un hôte la prend en charge.",
             "notFound": "Exécution introuvable",
             "openFailed": "Impossible d’ouvrir l’exécution",
             "tabs": {
@@ -1829,13 +1829,13 @@
             "attempt": "Tentative",
             "retried": "relancée",
             "nothingToDo": "Rien à faire",
-            "nothingToDoReason": "Rien à faire : {reason}",
+            "nothingToDoReason": "Rien à faire : {reason}",
             "restricted": "Son entrée, son résultat et ses journaux sont visibles par la personne qui l’a démarrée et par celles qui peuvent lire toutes ses exécutions.",
             "views": "Vues de l’exécution",
             "emptyInput": "Entrée vide",
             "emptyPayload": "Charge utile vide",
             "noInput": "Cette exécution a été démarrée sans entrée.",
-            "noPayload": "Les planifications n’en envoient pas ; Exécuter maintenant et les événements peuvent en envoyer.",
+            "noPayload": "Les planifications n’en envoient pas ; Exécuter maintenant et les événements peuvent en envoyer.",
             "noResult": "Aucun résultat renvoyé",
             "noOutput": "Aucune sortie",
             "noResultDescription": "Le gestionnaire n’a rien renvoyé (ou None).",
@@ -1844,7 +1844,7 @@
             "noTraceDescription": "Le traçage était désactivé au démarrage de cette exécution, ou son hôte est antérieur à l’enregistrement des traces.",
             "rerunHint": "Relancer la tâche avec la même charge utile",
             "rerun": "Relancer",
-            "cancelHint": "Demander à l’hôte de l’arrêter ; la tâche voit ctx.cancelled",
+            "cancelHint": "Demander à l’hôte de l’arrêter ; la tâche voit ctx.cancelled",
             "kilobytes": "{size} Ko",
             "bytes": "{count, plural, one {# octet} other {# octets}}"
           },
@@ -1855,7 +1855,7 @@
             "mustBeOne": "Doit être {type, select, integer {un nombre entier} other {de type {type}}}.",
             "mustBeTwo": "Doit être {first, select, integer {un nombre entier} other {de type {first}}} ou {second, select, integer {un nombre entier} other {de type {second}}}.",
             "mustBeMany": "Doit être de l’un des types {types}.",
-            "oneOf": "Doit être l’une des valeurs : {options}.",
+            "oneOf": "Doit être l’une des valeurs : {options}.",
             "const": "Doit valoir {value}.",
             "minLength": "Au moins {count, plural, one {# caractère} other {# caractères}}.",
             "maxLength": "Au plus {count, plural, one {# caractère} other {# caractères}}.",
@@ -1887,17 +1887,17 @@
             "audit": "Enregistré dans le journal d’audit ·",
             "starting": "Démarrage…",
             "run": "Exécuter",
-            "workflowIntro": "Démarre une exécution durable de ce workflow. L’entrée est d’abord vérifiée selon son schéma d’entrée ; si un hôte s’arrête en cours d’exécution, la nouvelle tentative reprend après les étapes terminées.",
-            "jobIntro": "Publie un déclenchement pour cette tâche. Un hôte le prend en charge comme un déclenchement planifié ; il compte dans la concurrence et les nouvelles tentatives de la tâche comme toute exécution. La charge utile parvient au gestionnaire sous la forme <code>ctx.payload</code>.",
+            "workflowIntro": "Démarre une exécution durable de ce workflow. L’entrée est d’abord vérifiée selon son schéma d’entrée ; si un hôte s’arrête en cours d’exécution, la nouvelle tentative reprend après les étapes terminées.",
+            "jobIntro": "Publie un déclenchement pour cette tâche. Un hôte le prend en charge comme un déclenchement planifié ; il compte dans la concurrence et les nouvelles tentatives de la tâche comme toute exécution. La charge utile parvient au gestionnaire sous la forme <code>ctx.payload</code>.",
             "editor": "Éditeur d’entrée",
             "form": "Formulaire",
             "json": "JSON",
-            "noForm": "Ce schéma d’entrée n’a pas de formulaire généré (il utilise des formes qu’un formulaire ne peut pas afficher). Modifiez le JSON : il est vérifié selon le schéma avant l’envoi.",
-            "cancelTitle": "Annuler {job} ?",
+            "noForm": "Ce schéma d’entrée n’a pas de formulaire généré (il utilise des formes qu’un formulaire ne peut pas afficher). Modifiez le JSON : il est vérifié selon le schéma avant l’envoi.",
+            "cancelTitle": "Annuler {job} ?",
             "cancelling": "Annulation…",
             "cancelRun": "Annuler l’exécution",
             "keepRunning": "Laisser tourner",
-            "cancelBody": "<code>{run}</code> : l’annulation est coopérative. L’hôte définit <code>ctx.cancelled</code> et la tâche s’arrête à sa prochaine vérification. Les tâches synchrones sont interrompues après le délai de grâce ; le travail déjà fait n’est pas annulé. Enregistré dans le journal d’audit."
+            "cancelBody": "<code>{run}</code> : l’annulation est coopérative. L’hôte définit <code>ctx.cancelled</code> et la tâche s’arrête à sa prochaine vérification. Les tâches synchrones sont interrompues après le délai de grâce ; le travail déjà fait n’est pas annulé. Enregistré dans le journal d’audit."
           },
           "steps": {
             "none": "Aucune étape pour l’instant",
@@ -1921,7 +1921,7 @@
             "status": "Statut",
             "loading": "Chargement des exécutions…",
             "noMatch": "Aucune exécution ne correspond",
-            "description": "Les exécutions apparaissent ici dès qu’un hôte prend en charge un déclenchement : une planification, un événement ou Exécuter maintenant.",
+            "description": "Les exécutions apparaissent ici dès qu’un hôte prend en charge un déclenchement : une planification, un événement ou Exécuter maintenant.",
             "label": "Exécutions",
             "job": "Tâche",
             "run": "Exécution",
