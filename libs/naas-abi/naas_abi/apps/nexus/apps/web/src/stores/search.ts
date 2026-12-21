@@ -3,7 +3,7 @@
 import { useWorkspaceStore } from '@/stores/workspace';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import { authFetch } from './auth';
+import { authFetch, useAuthStore } from './auth';
 import { getApiUrl } from '@/lib/config';
 import { WEB_ENGINE_IDS } from '@/lib/search-scopes';
 
@@ -285,6 +285,8 @@ export const useSearchStore = create<SearchState>()(
         searchAbort = abort;
         const gen = ++searchGen;
         const workspaceId = useWorkspaceStore.getState().currentWorkspaceId;
+        const analyticsSession = typeof window === 'undefined' ? null : useAuthStore.getState();
+        const analyticsPath = typeof window === 'undefined' ? '' : window.location.pathname;
         const isCurrent = () =>
           gen === searchGen && useWorkspaceStore.getState().currentWorkspaceId === workspaceId;
 
@@ -322,6 +324,16 @@ export const useSearchStore = create<SearchState>()(
           loading: false,
           error: allFailed ? (reason instanceof Error ? reason.message : 'Search failed') : null,
         });
+        if (settled.length && analyticsSession?.csrfToken && analyticsSession.user) {
+          void import('@/lib/analytics-tracking').then(({ trackEvent }) => {
+            const current = useAuthStore.getState();
+            if (current.csrfToken !== analyticsSession.csrfToken || current.user?.id !== analyticsSession.user?.id) return;
+            trackEvent(allFailed ? 'error_seen' : 'search_performed', {
+              workspace_id: workspaceId ?? undefined,
+              page_path: analyticsPath,
+            });
+          }).catch(() => undefined);
+        }
       },
 
       clearResults: () => {

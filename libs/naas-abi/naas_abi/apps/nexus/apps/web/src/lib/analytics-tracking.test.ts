@@ -10,6 +10,7 @@ import { pageScope, trackEvent, trackPageView } from './analytics-tracking';
 vi.mock('@/lib/config', () => ({ getApiUrl: () => 'https://api.example.test' }));
 
 beforeEach(() => {
+  sessionStorage.clear();
   vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 202 })));
 });
 afterEach(() => {
@@ -20,8 +21,17 @@ afterEach(() => {
 describe('trackEvent', () => {
   it('posts the event outside a view', () => {
     trackPageView({ workspace_id: 'ws-alpha' });
-    expect(fetch).toHaveBeenCalledOnce();
+    expect(fetch).toHaveBeenCalledTimes(2);
     expect(vi.mocked(fetch).mock.calls[0][0]).toBe('https://api.example.test/api/analytics/events');
+  });
+
+  it('records a session start once and keeps all event types in the same session', () => {
+    trackEvent('workspace_opened', { workspace_id: 'ws-alpha' });
+    trackPageView({ workspace_id: 'ws-alpha' });
+    trackEvent('file_uploaded', { workspace_id: 'ws-alpha' });
+    const payloads = vi.mocked(fetch).mock.calls.map(([, options]) => JSON.parse(String(options?.body)));
+    expect(payloads.map((event) => event.event_name)).toEqual(['session_started', 'workspace_opened', 'page_viewed', 'file_uploaded']);
+    expect(new Set(payloads.map((event) => event.session_id)).size).toBe(1);
   });
 
   it('sends nothing in a view', () => {

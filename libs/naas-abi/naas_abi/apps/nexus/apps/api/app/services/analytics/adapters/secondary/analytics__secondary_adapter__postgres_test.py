@@ -162,6 +162,12 @@ async def test_account_usage_is_personal_across_scopes_and_periods(db) -> None:
     assert (month.total_events, year.total_events, year.page_views) == (4, 5, 4)
     assert week.days == month.days == year.days
     assert week.events == month.events == year.events
+    for usage in (week, month, year):
+        assert usage.total_events == sum(
+            day.events for day in usage.days if day.date >= usage.period_start
+        )
+    assert week.period_start == "2026-11-16"
+    assert {e.event_name for e in week.events} == {"page_viewed", "button_clicked"}
     empty = await service.usage("eve", "this_year", "Asia/Kolkata")
     assert empty.total_events == empty.page_views == 0
     assert empty.top_page is None and empty.events == []

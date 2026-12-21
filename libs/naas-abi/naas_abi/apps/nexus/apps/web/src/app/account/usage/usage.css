@@ -30,6 +30,14 @@
   border-radius: 2px;
 }
 
+.usage-calendar-cell[data-in-period='false'] {
+  opacity: 0.45;
+}
+
+.usage-calendar-cell[data-in-period='true'] {
+  border-color: hsl(var(--foreground) / 0.35);
+}
+
 .usage-calendar-legend {
   display: flex;
   justify-content: flex-end;

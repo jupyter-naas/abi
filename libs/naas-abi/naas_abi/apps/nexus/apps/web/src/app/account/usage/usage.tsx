@@ -27,6 +27,7 @@ type UsagePeriod = (typeof PERIODS)[number]['id'];
 
 interface UsageResponse {
   timezone: string;
+  period_start: string;
   total_events: number;
   page_views: number;
   top_page: { path: string; title: string; views: number } | null;
@@ -98,8 +99,11 @@ export default function UsagePage() {
               valueClassName="break-all text-lg"
             />
           </div>
-          <Card title="Overview" subtitle="Events each day over the last year">
-            <ActivityCalendar days={data.days} />
+          <Card
+            title="Overview"
+            subtitle={`${data.total_events.toLocaleString()} ${data.total_events === 1 ? 'event' : 'events'} in highlighted days · Last year of activity`}
+          >
+            <ActivityCalendar days={data.days} periodStart={data.period_start} />
             {data.days.every((day) => day.events === 0) && <EmptyBlock>No activity yet</EmptyBlock>}
           </Card>
           <Card title="Feed" subtitle="Your latest events">

@@ -158,6 +158,7 @@ async def callback(
         response.delete_cookie(BINDING_COOKIE, path=_BINDING_PATH)
         return response
     # Recorded by the identity service's code exchange (identity:SignIn), not here.
+    sign_in_log.record_usage(signed_in.user_id, "login")
     response = RedirectResponse(
         _frontend("/auth/callback", next=signed_in.next_path), status_code=302
     )
@@ -271,6 +272,7 @@ async def logout(request: Request, db: AsyncSession = Depends(get_db)) -> JSONRe
                 session.provider, getattr(session, "principal_id", None) or session.user_id
             )
         )
+        sign_in_log.record_usage(session.user_id, "logout")
     response = JSONResponse({"status": "logged out", "end_session_url": end_session_url})
     response.delete_cookie(settings.oidc_session_cookie, path="/", **_cookie_options())
     return response

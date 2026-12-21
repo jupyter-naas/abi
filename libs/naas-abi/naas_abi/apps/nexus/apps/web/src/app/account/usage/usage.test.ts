@@ -28,16 +28,23 @@ describe('Account Usage', () => {
       const { searchParams } = new URL(url);
       return Response.json({
         timezone: searchParams.get('timezone'),
+        period_start: searchParams.get('period') === 'this_year' ? '2026-01-01' : '2026-12-21',
         total_events: searchParams.get('period') === 'this_year' ? 42 : 0,
         page_views: 0,
         top_page: null,
-        days: [{ date: '2026-12-20', events: 0 }],
-        events: [],
+        days: [{ date: '2026-12-20', events: 42 }, { date: '2026-12-21', events: 0 }],
+        events: [
+          { event_id: 'login', event_name: 'login', page_path: '/auth/login', workspace_name: null, timestamp: '2026-12-20T13:00:00Z' },
+          { event_id: 'upload', event_name: 'file_uploaded', page_path: '/workspace/ws-1/files', workspace_name: 'Example', timestamp: '2026-12-20T14:00:00Z' },
+        ],
       });
     });
     mounted = await mount(UsagePage, {});
     await mounted.flush();
-    expect(mounted.host.textContent).toContain('No activity yet');
+    expect(mounted.host.textContent).toContain('File Uploaded');
+    expect(mounted.host.textContent).toContain('Login');
+    expect(mounted.host.querySelectorAll('[data-in-period="true"]')).toHaveLength(1);
+    expect(mounted.host.querySelectorAll('[data-in-period="false"]')).toHaveLength(1);
     expect(requests).toHaveBeenCalledWith(
       expect.stringContaining('/api/auth/usage?period=this_week&timezone='),
       expect.objectContaining({ cache: 'no-store' }),
@@ -48,6 +55,7 @@ describe('Account Usage', () => {
     await mounted.click(year);
     await mounted.flush();
     expect(mounted.host.textContent).toContain('42');
+    expect(mounted.host.querySelectorAll('[data-in-period="true"]')).toHaveLength(2);
     expect(requests).toHaveBeenLastCalledWith(
       expect.stringContaining('/api/auth/usage?period=this_year&timezone='),
       expect.objectContaining({ cache: 'no-store' }),

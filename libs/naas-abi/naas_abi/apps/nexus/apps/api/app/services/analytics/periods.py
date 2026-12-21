@@ -109,7 +109,7 @@ def resolve_period(period: str, timezone: str | None, now: datetime | None = Non
 def resolve_usage_windows(
     period: UsagePeriod, timezone: str, now: datetime
 ) -> tuple[PeriodWindow, PeriodWindow]:
-    """The account's selected calendar period and its rolling 365-day calendar."""
+    """The account's selected calendar period and its rolling one-year calendar."""
     tz = zone(timezone)
     current = now.astimezone(tz)
     today = _local_midnight(current, tz)
@@ -133,4 +133,11 @@ def resolve_usage_windows(
             slots=tuple(_daily(beginning, current + timedelta(microseconds=1), tz)),
         )
 
-    return window(period, start), window("last_year", today - timedelta(days=364))
+    # Start on the day after last year's anniversary, including a leap day when
+    # there is one. On February 29 the previous year's anniversary is February 28.
+    anniversary = (
+        today.replace(year=today.year - 1, day=28)
+        if (today.month, today.day) == (2, 29)
+        else today.replace(year=today.year - 1)
+    )
+    return window(period, start), window("last_year", anniversary + timedelta(days=1))

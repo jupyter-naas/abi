@@ -456,30 +456,32 @@ class AccountUsageSecondaryAdapterPostgres(AccountUsageQueryPort):
     def __init__(self, db: AsyncSession) -> None:
         self.db = db
 
-    async def usage_counts(
+    async def usage_page_views(
         self, user_id: str, window: PeriodWindow, raw_since: datetime
-    ) -> list[tuple[str, str, int]]:
+    ) -> list[tuple[str, int]]:
         h = AnalyticsHourlyModel
         e = AnalyticsEventModel
         old = await self.db.execute(
-            select(h.event_name, h.page_path, func.sum(h.count))
+            select(h.page_path, func.sum(h.count))
             .where(
                 h.user_id == user_id,
+                h.event_name == PAGE_VIEWED,
                 h.bucket_hour >= window.start,
                 h.bucket_hour < min(window.end, raw_since),
             )
-            .group_by(h.event_name, h.page_path)
+            .group_by(h.page_path)
         )
         recent = await self.db.execute(
-            select(e.event_name, e.page_path, func.count())
+            select(e.page_path, func.count())
             .where(
                 e.user_id == user_id,
+                e.event_name == PAGE_VIEWED,
                 e.timestamp >= max(window.start, raw_since),
                 e.timestamp < window.end,
             )
-            .group_by(e.event_name, e.page_path)
+            .group_by(e.page_path)
         )
-        return [(name, path, int(count)) for name, path, count in [*old.all(), *recent.all()]]
+        return [(path, int(count)) for path, count in [*old.all(), *recent.all()]]
 
     async def usage_days(
         self, user_id: str, window: PeriodWindow, raw_since: datetime

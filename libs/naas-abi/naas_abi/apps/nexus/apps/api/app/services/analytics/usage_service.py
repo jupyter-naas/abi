@@ -31,25 +31,25 @@ class AccountUsageService:
         # Old hourly buckets are indivisible. Recent events retain exact timestamps.
         cutoff = now.replace(tzinfo=None) - timedelta(days=RETENTION_DAYS)
         raw_since = cutoff.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
-        counts = await self.queries.usage_counts(user_id, selected, raw_since)
+        views = await self.queries.usage_page_views(user_id, selected, raw_since)
         daily = await self.queries.usage_days(user_id, calendar, raw_since)
         events = await self.queries.usage_feed(user_id, selected.end, limit=200)
-        page_views = 0
+        period_start = selected.local_start.date().isoformat()
+        days = [
+            UsageDay(date=slot.label, events=count)
+            for slot, count in zip(calendar.slots, daily, strict=True)
+        ]
         pages: Counter[str] = Counter()
-        for event_name, path, count in counts:
-            if event_name == "page_viewed":
-                page_views += count
-                if path:
-                    pages[path] += count
+        for path, count in views:
+            if path:
+                pages[path] += count
         top = min(pages, key=lambda path: (-pages[path], path), default=None)
         return UsageResponse(
             timezone=calendar.timezone,
-            total_events=sum(count for _, _, count in counts),
-            page_views=page_views,
+            period_start=period_start,
+            total_events=sum(day.events for day in days if day.date >= period_start),
+            page_views=sum(count for _, count in views),
             top_page=MostVisitedPage(path=top, title=top, views=pages[top]) if top else None,
-            days=[
-                UsageDay(date=slot.label, events=count)
-                for slot, count in zip(calendar.slots, daily, strict=True)
-            ],
+            days=days,
             events=events,
         )

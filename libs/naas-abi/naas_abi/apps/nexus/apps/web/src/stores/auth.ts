@@ -72,6 +72,7 @@ const CSRF_HEADER = 'X-CSRF-Token';
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 import { getApiUrl } from '@/lib/config';
+import { analyticsAction } from '@/lib/analytics-actions';
 import {
   SETTINGS_CACHE_HEADER,
   fetchWithSettingsCacheFallback,
@@ -472,6 +473,10 @@ async function liveAuthFetch(
   // Settings reads go through the backend's 24h settings cache (see lib/settings-cache):
   // as the resource declares, else as the open page says.
   const method = (options.method || 'GET').toUpperCase();
+  const { csrfToken: analyticsSession, user: analyticsUser, view } = useAuthStore.getState();
+  const analyticsPath = typeof window !== 'undefined' && analyticsSession && analyticsUser && !view
+    ? window.location.pathname : null;
+  const action = analyticsPath ? analyticsAction(method, apiPath(fullUrl, apiBase)) : null;
   const wantSettingsCache =
     typeof window !== 'undefined' &&
     fullUrl.startsWith(apiBase) &&
@@ -507,6 +512,15 @@ async function liveAuthFetch(
   try {
     const response = await sessionFetch(method, makeRequest);
     current();
+    if (response.ok && action && analyticsPath) {
+      void import('@/lib/analytics-tracking').then(({ pageScope, trackEvent }) => {
+        const session = useAuthStore.getState();
+        if (session.view || session.csrfToken !== analyticsSession || session.user?.id !== analyticsUser?.id) return;
+        const scope = action.workspaceId ? { workspace_id: action.workspaceId }
+          : action.organizationId ? { organization_id: action.organizationId } : pageScope(analyticsPath);
+        trackEvent(action.event, { ...scope, page_path: analyticsPath });
+      }).catch(() => undefined);
+    }
     if (useAuthStore.getState().view) {
       const refusal = await viewRefusalMessage(response);
       if (refusal) announceViewRefusal(refusal);

@@ -242,7 +242,14 @@ class NexusSignInContract(NexusHarness):
             principal,
             "code",
         )
-        signed_out, refused = recorded.nexus()
+        usage_events = [
+            e for e in recorded.nexus() if getattr(e, "event_name", None) in ("login", "logout")
+        ]
+        assert [(e.event_name, e.user_id) for e in usage_events] == [
+            ("login", principal),
+            ("logout", principal),
+        ]
+        signed_out, refused = [e for e in recorded.nexus() if isinstance(e, (SignIn, SignOut))]
         assert isinstance(signed_out, SignOut)
         assert (signed_out.provider, signed_out.user_id, signed_out.method) == (
             harness.provider_name,

@@ -232,6 +232,7 @@ class UsageDay(BaseModel):
 
 class UsageResponse(BaseModel):
     timezone: str
+    period_start: str
     total_events: int
     page_views: int
     top_page: MostVisitedPage | None
@@ -641,10 +642,10 @@ class AccountUsageQueryPort(ABC):
     """Personal analytics across all scopes, always filtered by one account id."""
 
     @abstractmethod
-    async def usage_counts(
+    async def usage_page_views(
         self, user_id: str, window: PeriodWindow, raw_since: datetime
-    ) -> list[tuple[str, str, int]]:
-        """Counts by event name and page path."""
+    ) -> list[tuple[str, int]]:
+        """Page views by path, including views with no path."""
         raise NotImplementedError
 
     @abstractmethod

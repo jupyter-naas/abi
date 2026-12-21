@@ -3,7 +3,7 @@ import './usage.css';
 
 const LEVELS = ['bg-muted', 'bg-primary/25', 'bg-primary/50', 'bg-primary/75', 'bg-primary'];
 
-export function ActivityCalendar({ days }: { days: UsageDay[] }) {
+export function ActivityCalendar({ days, periodStart }: { days: UsageDay[]; periodStart: string }) {
   const { columns, cells, months } = calendarLayout(days);
   const maximum = Math.max(0, ...days.map((day) => day.events));
   return (
@@ -15,7 +15,7 @@ export function ActivityCalendar({ days }: { days: UsageDay[] }) {
               {label}
             </span>
           ))}
-          {[[1, 'Mon'], [3, 'Wed'], [5, 'Fri']].map(([row, label]) => (
+          {[[0, 'Mon'], [2, 'Wed'], [4, 'Fri'], [6, 'Sun']].map(([row, label]) => (
             <span className="usage-calendar-day" key={label} style={{ gridColumn: 1, gridRow: Number(row) + 2 }}>
               {label}
             </span>
@@ -26,6 +26,7 @@ export function ActivityCalendar({ days }: { days: UsageDay[] }) {
               <span
                 key={day.date}
                 className={`usage-calendar-cell ${LEVELS[activityLevel(day.events, maximum)]}`}
+                data-in-period={day.date >= periodStart}
                 style={{ gridColumn: day.column + 2, gridRow: day.row + 2 }}
                 role="img"
                 aria-label={tooltip}

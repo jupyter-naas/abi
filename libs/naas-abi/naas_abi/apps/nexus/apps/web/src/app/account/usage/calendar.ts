@@ -5,6 +5,8 @@ export interface UsageDay {
 
 const DAY_MS = 86400000;
 
+const mondayRow = (date: Date) => (date.getUTCDay() + 6) % 7;
+
 /** Date labels are already local calendar dates. UTC arithmetic keeps them as written. */
 function dateOf(label: string): Date {
   return new Date(`${label}T00:00:00Z`);
@@ -17,13 +19,13 @@ export function activityLevel(events: number, maximum: number): number {
 export function calendarLayout(days: UsageDay[]) {
   if (!days.length) return { columns: 0, cells: [], months: [] };
   const first = dateOf(days[0].date);
-  const sunday = first.getTime() - first.getUTCDay() * DAY_MS;
+  const monday = first.getTime() - mondayRow(first) * DAY_MS;
   const cells = days.map((day) => {
     const date = dateOf(day.date);
     return {
       ...day,
-      column: Math.floor((date.getTime() - sunday) / (7 * DAY_MS)),
-      row: date.getUTCDay(),
+      column: Math.floor((date.getTime() - monday) / (7 * DAY_MS)),
+      row: mondayRow(date),
     };
   });
   const months: { column: number; label: string }[] = [];

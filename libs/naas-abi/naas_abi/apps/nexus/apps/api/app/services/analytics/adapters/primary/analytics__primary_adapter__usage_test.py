@@ -19,7 +19,13 @@ def test_usage_uses_only_the_authenticated_account(monkeypatch) -> None:
         async def usage(self, user_id, period, timezone):
             calls.append((user_id, period, timezone))
             return UsageResponse(
-                timezone=timezone, total_events=0, page_views=0, top_page=None, days=[], events=[]
+                timezone=timezone,
+                period_start="2026-01-01",
+                total_events=0,
+                page_views=0,
+                top_page=None,
+                days=[],
+                events=[],
             )
 
     app = FastAPI()
