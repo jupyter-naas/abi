@@ -1,3 +1,5 @@
+import { msg } from '@/i18n/message';
+import { officeApiError } from '@/components/office/office-page';
 import { authFetch } from '@/stores/auth';
 import { slidesApiErrorMessage } from '@/lib/create-slides-project';
 
@@ -103,7 +105,7 @@ async function postSlideMutation(
     detail?: unknown;
   };
   if (!res.ok) {
-    throw new Error(slidesApiErrorMessage(payload.detail, `Slide ${action} failed (${res.status})`));
+    throw officeApiError(slidesApiErrorMessage(payload.detail, ''), msg('documents.office.page.changeFailed', { status: res.status }));
   }
   return payload;
 }

@@ -1,3 +1,5 @@
+import { msg } from '@/i18n/message';
+import { officeApiError } from '@/components/office/office-page';
 import { useCallback } from 'react';
 import { useTranslations } from 'next-intl';
 import { authFetch } from '@/stores/auth';
@@ -330,9 +332,7 @@ export async function applyDocumentCommands(
     detail?: unknown;
   };
   if (!res.ok) {
-    throw new Error(
-      documentsApiErrorMessage(payload.detail, `Document command failed (${res.status})`),
-    );
+    throw officeApiError(documentsApiErrorMessage(payload.detail, ''), msg('documents.office.page.changeFailed', { status: res.status }));
   }
   return {
     ok: Boolean(payload.ok),
@@ -361,7 +361,7 @@ async function postSectionMutation(
     detail?: unknown;
   };
   if (!res.ok) {
-    throw new Error(documentsApiErrorMessage(payload.detail, `Section ${action} failed (${res.status})`));
+    throw officeApiError(documentsApiErrorMessage(payload.detail, ''), msg('documents.office.page.changeFailed', { status: res.status }));
   }
   return payload;
 }

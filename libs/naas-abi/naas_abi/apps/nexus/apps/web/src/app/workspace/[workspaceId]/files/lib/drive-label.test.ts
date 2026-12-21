@@ -1,3 +1,4 @@
+import { testTranslator } from '@/i18n/testing';
 import { describe, expect, it } from 'vitest';
 
 import type { FileView } from '@/lib/file-views';
@@ -50,12 +51,14 @@ describe('the views of the file system', () => {
   });
 
   it('are labelled by view, never as a drive, and Organization Files not by the organization', () => {
-    expect(viewLabel(ALL_VIEWS)).toBe('All Views');
-    expect(viewLabel('my-files')).toBe('My Files');
-    expect(viewLabel('workspace-files')).toBe('Workspace Files');
-    expect(viewLabel('organization-files')).toBe('Organization Files');
-    expect(viewLabel('platform-files')).toBe('Platform Files');
-    expect(viewLabel('system-files')).toBe('System Files');
+    const t = testTranslator();
+    const name = (source: string) => t(viewLabel(source).key as never);
+    expect(name(ALL_VIEWS)).toBe('All Views');
+    expect(name('my-files')).toBe('My Files');
+    expect(name('workspace-files')).toBe('Workspace Files');
+    expect(name('organization-files')).toBe('Organization Files');
+    expect(name('platform-files')).toBe('Platform Files');
+    expect(name('system-files')).toBe('System Files');
   });
 
   it('are rooted where the storage keeps them', () => {
@@ -112,7 +115,7 @@ describe('old sources (deep links, starred items) open the right view', () => {
 
 describe('the Drive and View dropdowns', () => {
   it('offer All Drives, then File System', () => {
-    expect(FILES_DRIVES.map((d) => d.label)).toEqual(['All Drives', 'File System']);
+    expect(FILES_DRIVES.map((d) => testTranslator()(d.label.key as never))).toEqual(['All Drives', 'File System']);
   });
 
   it('list the same views under All Drives and File System (one drive today)', () => {
@@ -122,7 +125,8 @@ describe('the Drive and View dropdowns', () => {
   });
 
   it('offer All Views first, then only the views the caller may open, in order', () => {
-    expect(viewChoices(VIEWS, 'all')).toEqual([
+    const t = testTranslator();
+    expect(viewChoices(VIEWS, 'all').map((c) => ({ value: c.value, label: t(c.label.key as never) }))).toEqual([
       { value: 'all', label: 'All Views' },
       { value: 'my-files', label: 'My Files' },
       { value: 'workspace-files', label: 'Workspace Files' },

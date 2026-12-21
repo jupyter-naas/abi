@@ -2,6 +2,8 @@
 
 import { useState } from 'react';
 import { Archive, Download, Inbox, Trash2, X } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { msg, useText, type Text } from '@/i18n/message';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -27,7 +29,10 @@ export const MY_DOWNLOADS_POLL_MS = 2_000;
  */
 export function MyDownloadsDialog({ onClose }: { onClose: () => void }) {
   const [jobs, setJobs] = useState<ArchiveJob[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const t = useTranslations('files.myDownloads');
+  const tc = useTranslations('common');
+  const text = useText();
+  const [error, setError] = useState<Text | null>(null);
   const [working, setWorking] = useState<string | null>(null);
   const anyInFlight = jobs === null || jobs.some(isInFlight);
 
@@ -38,7 +43,7 @@ export function MyDownloadsDialog({ onClose }: { onClose: () => void }) {
         if (!signal.aborted) setJobs(listed);
       } catch {
         if (!signal.aborted) {
-          setError('Your downloads could not be loaded. Try again later.');
+          setError(msg('files.myDownloads.loadFailed'));
           setJobs((previous) => previous ?? []);
         }
       }
@@ -77,30 +82,30 @@ export function MyDownloadsDialog({ onClose }: { onClose: () => void }) {
 
   return (
     <Dialog
-      title="My downloads"
-      description="Folder archives prepared for you. Each is kept for a day once ready."
+      title={t('title')}
+      description={t('description')}
       icon={<Archive size={18} />}
       size="lg"
       onClose={onClose}
       data-testid="my-downloads-dialog"
       footer={
         <Button variant="secondary" onClick={onClose}>
-          Close
+          {tc('close')}
         </Button>
       }
     >
       {error ? (
         <Notice tone="error" className="mb-3">
-          {error}
+          {text(error)}
         </Notice>
       ) : null}
       {jobs === null ? (
-        <Loading label="Loading your downloads…" />
+        <Loading label={t('loading')} />
       ) : jobs.length === 0 ? (
         <EmptyState
           icon={<Inbox size={22} />}
-          title="No archives"
-          description="Prepare a folder's archive from its menu in Files: it appears here until it expires."
+          title={t('emptyTitle')}
+          description={t('emptyDescription')}
         />
       ) : (
         <ul className="divide-y divide-border border border-border" data-testid="my-downloads-list">
@@ -114,13 +119,13 @@ export function MyDownloadsDialog({ onClose }: { onClose: () => void }) {
                     {row.name}
                   </p>
                   <p className="truncate text-xs text-muted-foreground">
-                    {[row.status, row.size, row.note].filter(Boolean).join(' · ')}
+                    {[text(row.status), row.size, text(row.note)].filter(Boolean).join(' · ')}
                   </p>
                 </div>
                 {row.canDownload ? (
                   <Button size="sm" variant="secondary" disabled={busy} onClick={() => void download(job)}>
                     {busy ? <Spinner size={14} /> : <Download size={14} />}
-                    Download
+                    {tc('download')}
                   </Button>
                 ) : null}
                 <Button
@@ -128,10 +133,10 @@ export function MyDownloadsDialog({ onClose }: { onClose: () => void }) {
                   variant="destructive-ghost"
                   disabled={busy}
                   onClick={() => void remove(job)}
-                  aria-label={`${row.removeLabel} ${row.name}`}
+                  aria-label={t(row.removeLabel === 'cancel' ? 'cancelArchive' : 'removeArchive', { name: row.name })}
                 >
-                  {row.removeLabel === 'Cancel' ? <X size={14} /> : <Trash2 size={14} />}
-                  {row.removeLabel}
+                  {row.removeLabel === 'cancel' ? <X size={14} /> : <Trash2 size={14} />}
+                  {tc(row.removeLabel)}
                 </Button>
               </li>
             );
