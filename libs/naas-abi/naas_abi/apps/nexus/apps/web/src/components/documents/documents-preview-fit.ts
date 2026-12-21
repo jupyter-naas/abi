@@ -761,9 +761,6 @@ export const SLIDES_PREVIEW_PRINT_CSS = `
 const VIEWPORT_FIT_SCRIPT_RE =
   /<script>\s*\/\*\s*nexus-documents-viewport-fit\s*\*\/[\s\S]*?<\/script>/gi;
 
-/** The reading column's margins on a phone. */
-export const DOCUMENTS_READ_PADDING_TOP = 24;
-export const DOCUMENTS_READ_PADDING_X = 20;
 /** A line a phone held sideways can still read in one sweep. */
 export const DOCUMENTS_READ_MAX_WIDTH = 720;
 
@@ -783,9 +780,7 @@ function documentsReadCss(hero: string): string {
     margin: 0 !important;
     overflow-x: hidden !important;
     background: #fff !important;
-    min-height: 0 !important;
   }
-  body.document-has-menubar .document,
   .document {
     display: block !important;
     box-sizing: border-box !important;
@@ -793,8 +788,7 @@ function documentsReadCss(hero: string): string {
     max-width: ${DOCUMENTS_READ_MAX_WIDTH}px !important;
     min-height: 0 !important;
     margin: 0 auto !important;
-    padding: ${DOCUMENTS_READ_PADDING_TOP}px ${DOCUMENTS_READ_PADDING_X}px 8px !important;
-    background: #fff !important;
+    padding: 24px 20px 8px !important;
     box-shadow: none !important;
     transform: none !important;
     overflow-wrap: break-word !important;
@@ -834,14 +828,9 @@ export function prepareSectionsPreviewHtml(
   ).replace('var READ = false;', `var READ = ${read};`);
   let next = html.replace(VIEWPORT_FIT_SCRIPT_RE, '');
 
-  if (read && !next.includes(`id="${SLIDES_PREVIEW_FIT_STYLE_ID}"`)) {
-    const inject = documentsReadCss(coverHeroCss(html));
-    next = next.includes('</head>') ? next.replace('</head>', `${inject}</head>`) : `${inject}${next}`;
-  }
-
   if (!next.includes(`id="${SLIDES_PREVIEW_FIT_STYLE_ID}"`)) {
     const hero = coverHeroCss(html);
-    const inject = `<style id="${SLIDES_PREVIEW_FIT_STYLE_ID}">
+    const inject = read ? documentsReadCss(hero) : `<style id="${SLIDES_PREVIEW_FIT_STYLE_ID}">
   ${hero}
   .document-menubar { display: none !important; }
   html, body {

@@ -33,7 +33,7 @@ import {
   type SlideMutationResult,
 } from '@/components/slides/slides-outline';
 import { SlidesStatusBar } from '@/components/office/office-status-bar';
-import { OfficeReadFooter } from '@/components/office/office-read-footer';
+import { OfficeReadFooter, OfficeReadPage } from '@/components/office/office-read';
 import { isMobileViewport, useIsMobile } from '@/hooks/use-is-mobile';
 import { OfficeCreateLoader } from '@/components/office/office-create-loader';
 import {
@@ -294,8 +294,9 @@ export default function SlidesEditorPage() {
     async (opts?: { quiet?: boolean; ensureRuntime?: boolean }) => {
       if (!workspaceId || !slug) return;
       const quiet = Boolean(opts?.quiet);
-      const ensureRuntime = opts?.ensureRuntime !== false && !isMobileViewport();
-      if (opts?.ensureRuntime !== false && !ensureRuntime) runtimeSkippedRef.current = true;
+      const wantsRuntime = opts?.ensureRuntime !== false;
+      const ensureRuntime = wantsRuntime && !isMobileViewport();
+      if (wantsRuntime && !ensureRuntime) runtimeSkippedRef.current = true;
       const gen = ++loadGenRef.current;
       if (quiet) {
         setRefreshing(true);
@@ -838,29 +839,15 @@ export default function SlidesEditorPage() {
 
   if (isPhone) {
     return (
-      <div className="flex h-full flex-col">
-        <Header title={title} />
-        {loading ? (
-          <OfficeCreateLoader kind="deck" phase="opening" />
-        ) : (
-          <>
-            {error && (
-              <div className="border-b border-red-500/20 bg-red-500/10 px-4 py-2 text-xs text-red-600">
-                {error}
-              </div>
-            )}
-            <div className="relative min-h-0 flex-1">
-              <SlidesPreviewFrame
-                read
-                html={previewHtml}
-                workspaceId={workspaceId}
-                slug={slug}
-                footer={<OfficeReadFooter noun="deck" />}
-              />
-            </div>
-          </>
-        )}
-      </div>
+      <OfficeReadPage title={title} loading={loading} loader={<OfficeCreateLoader kind="deck" phase="opening" />} error={error}>
+        <SlidesPreviewFrame
+          read
+          html={previewHtml}
+          workspaceId={workspaceId}
+          slug={slug}
+          footer={<OfficeReadFooter noun="deck" />}
+        />
+      </OfficeReadPage>
     );
   }
 

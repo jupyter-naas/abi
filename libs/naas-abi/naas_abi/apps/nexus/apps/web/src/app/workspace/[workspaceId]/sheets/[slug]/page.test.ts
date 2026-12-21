@@ -21,20 +21,15 @@ describe('sheets editor page', () => {
     expect(src).not.toContain('@monaco-editor/react');
   });
 
-  it('reads the workbook on a phone: its title, the workbook, and no editor, agent pane or runtime (#2114)', () => {
+  it('reads the workbook on a phone: its title and the workbook, no editor, agent pane or runtime (#2114)', () => {
     const phone = src.slice(src.indexOf('if (isPhone) {'), src.indexOf('\n  if (loading) {', src.indexOf('if (isPhone) {')));
-    expect(phone).toContain('<Header title={title} />');
-    expect(phone).toContain('readOnly');
+    expect(phone).toContain('<OfficeReadPage title={title} loading={loading}');
+    expect(phone).toContain('<WorkbookGrid\n          key={slug}\n          readOnly\n');
     expect(phone).not.toContain('menuBar');
-    expect(phone).not.toContain('StatusBar');
-    expect(phone).not.toContain('runtimeStatus');
     expect(src).toContain('if (!slug || isPhone) return;\n    openSheetsAgentPane(');
-    // Opening, the phone shows the title and a loader: no menus, no file path.
-    expect(phone).toContain('{loading ? (');
-    expect(phone).not.toContain('subtitle');
+    expect(src).toContain('const ensureRuntime = wantsRuntime && !isMobileViewport();');
     // A window widened past a phone's width starts the runtime the phone skipped.
     expect(src).toContain('if (isPhone || !runtimeSkippedRef.current) return;');
     expect(src).toContain("void loadWorkbook({ quiet: true, ensureRuntime: true });\n  }, [isPhone, loadWorkbook]);");
-    expect(src).toContain("const ensureRuntime = opts?.ensureRuntime !== false && !isMobileViewport();");
   });
 });

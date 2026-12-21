@@ -29,7 +29,7 @@
 .sheets-grid-summary { margin-left: auto; align-self: center; padding: 0 16px; white-space: nowrap; color: var(--muted-foreground-hex); }
 .sheets-grid-message, .sheets-grid-empty { padding: 8px 12px; color: var(--muted-foreground-hex); }
 /* A phone reads the workbook: type at a phone's reading size in the same 28 px rows. */
-.sheets-grid-editor.is-read { font-size: 14px; }
+.sheets-grid-editor.is-read { font-size: var(--font-size-sm); }
 @media (max-width: 767px) { .sheets-grid-summary { display: none; } .sheets-grid-toolbar { gap: 2px; padding: 4px; } .sheets-grid-tabs button { padding: 8px 12px; } }
 
 .sheets-column-resize { position: absolute; right: -3px; top: 0; width: 7px; height: 100%; cursor: col-resize; z-index: 5; touch-action: none; }

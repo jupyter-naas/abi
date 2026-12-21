@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { cn } from '@/lib/utils';
 import { Plus, Undo2, Redo2, Copy, Trash2 } from 'lucide-react';
 import { useConfirm, usePrompt } from '@/components/ui/dialogs';
 import { authFetch } from '@/stores/auth';
@@ -178,10 +179,10 @@ export function WorkbookGrid({ html, workspaceId, selectedIndex, onSelect, onCha
     publish(next);
   };
   const resizeHandle = (axis: 'column_widths' | 'row_heights', i: number) => {
+    if (readOnly) return null;
     const column = axis === 'column_widths';
     const current = column ? horizontal.size(i) : vertical.size(i);
     const clamp = (value: number) => Math.round(Math.max(column ? 40 : 20, Math.min(column ? 1000 : 400, value)));
-    if (readOnly) return null;
     return <span role="separator" aria-label={`Resize ${column ? `column ${columnLabel(i)}` : `row ${i + 1}`}`} aria-orientation={column ? 'vertical' : 'horizontal'} aria-valuenow={current} aria-valuemin={column ? 40 : 20} aria-valuemax={column ? 1000 : 400} tabIndex={disabled ? -1 : 0}
       className={column ? 'sheets-column-resize' : 'sheets-row-resize'}
       onPointerDown={e => { if (disabled) return; e.preventDefault(); e.stopPropagation(); e.currentTarget.setPointerCapture?.(e.pointerId); const next = { axis, index: i, start: column ? e.clientX : e.clientY, original: current, value: current }; resizeRef.current = next; setResize(next); }}
@@ -220,7 +221,7 @@ export function WorkbookGrid({ html, workspaceId, selectedIndex, onSelect, onCha
       const value = displayModel.sheets[index]?.rows[r]?.[c]; if (typeof value === 'number') stats.push(value);
     }
   }
-  return <div className={`sheets-grid-editor ${readOnly ? 'is-read' : ''}`} onKeyDown={event => {
+  return <div className={cn('sheets-grid-editor', readOnly && 'is-read')} onKeyDown={event => {
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z' && !editing && event.target === viewport.current) { event.preventDefault(); undo(event.shiftKey); }
   }}>
     {!readOnly && <>

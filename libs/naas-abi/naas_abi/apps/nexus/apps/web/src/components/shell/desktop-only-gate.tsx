@@ -7,9 +7,9 @@ import { toast } from '@/components/ui/toast';
 import { useRegisterShellTitle } from './shell-title';
 import type { DesktopOnlyFeature } from './nav-registry';
 
-/** The sentence the gate says (decision D1 of #2094). */
-export function desktopOnlyMessage(label: string): string {
-  return `Open Nexus on a larger screen to use ${label}`;
+/** The sentence the gate says (decision D1 of #2094); a page a phone only reads says `edit`. */
+export function desktopOnlyMessage(label: string, verb: 'use' | 'edit' = 'use'): string {
+  return `Open Nexus on a larger screen to ${verb} ${label}`;
 }
 
 /** Copies the page's link, to open it on a computer; a toast says whether it worked. */

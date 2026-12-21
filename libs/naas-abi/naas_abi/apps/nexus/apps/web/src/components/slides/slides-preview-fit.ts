@@ -588,9 +588,7 @@ ${SLIDES_PREVIEW_PRINT_CSS}
   }
 
   if (!next.includes(`id="${SLIDES_PREVIEW_BRIDGE_SCRIPT_ID}"`)) {
-    const bridge = read
-      ? PREVIEW_BRIDGE_SCRIPT.replace('var GAP = 0;', `var GAP = ${SLIDES_READ_GAP};`)
-      : PREVIEW_BRIDGE_SCRIPT;
+    const bridge = PREVIEW_BRIDGE_SCRIPT.replace('var GAP = 0;', `var GAP = ${read ? SLIDES_READ_GAP : 0};`);
     if (next.includes('</body>')) {
       next = next.replace('</body>', `${bridge}</body>`);
     } else {

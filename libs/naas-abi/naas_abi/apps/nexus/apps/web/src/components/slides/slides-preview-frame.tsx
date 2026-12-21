@@ -30,9 +30,10 @@ import {
   type SlidesTextEdit,
 } from './slides-preview-fit';
 
-/** The stacked deck's height: `count` slides, a step apart. */
+/** The stacked deck's height: `count` slides, a step apart, no gap after the last. */
 function deckHeight(count: number, step: number): number {
-  return Math.max(1, count) * step - (step - SLIDES_STAGE_HEIGHT);
+  const gap = step - SLIDES_STAGE_HEIGHT;
+  return Math.max(1, count) * step - gap;
 }
 
 export interface SlidesPreviewFrameHandle {
@@ -331,8 +332,8 @@ export const SlidesPreviewFrame = forwardRef<
           marginTop: topPad,
         }}
       >
-        {slideTops.map((top) => (
-          <div key={top} aria-hidden="true" className="absolute left-0 w-px snap-start" style={{ top, height: SLIDES_STAGE_HEIGHT * scale }} />
+        {slideTops.map((top, i) => (
+          <div key={i} aria-hidden="true" className="absolute left-0 w-px snap-start" style={{ top, height: SLIDES_STAGE_HEIGHT * scale }} />
         ))}
         {previewHtml ? (
           <iframe
