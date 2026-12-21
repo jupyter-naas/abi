@@ -46,6 +46,28 @@ function read(): Kept {
   }
 }
 
+/** The colors kept for `pathname`, or null when none are. */
+export function keptBrandColors(pathname: string): Record<string, string> | null {
+  if (typeof window === 'undefined') return null;
+  const scope = brandScopeOf(pathname);
+  if (!scope) return null;
+  const kept = read()[scope];
+  if (!kept || typeof kept !== 'object') return null;
+  const safe = Object.fromEntries(
+    Object.entries(kept).filter(([name, value]) => VARIABLE.test(name) && typeof value === 'string' && VALUE.test(value))
+  );
+  return Object.keys(safe).length > 0 ? safe : null;
+}
+
+/** Primary and accent hex kept for `pathname`, or null when none are. */
+export function brandFromKept(pathname: string): { primary: string; accent: string } | null {
+  const vars = keptBrandColors(pathname);
+  if (!vars) return null;
+  const primary = vars['--color-primary'] ?? vars['--workspace-primary'] ?? null;
+  if (!primary) return null;
+  return { primary, accent: vars['--workspace-accent'] ?? primary };
+}
+
 /**
  * The colors the page at `pathname` applies, kept for its next hard refresh (added to what another
  * shell of the same page applies); none (the platform's) forgets the page. Drops the boot sheet:

@@ -44,8 +44,8 @@ describe('the openable organizations store', () => {
     );
     await store.getState().load('u1');
     expect(store.getState().orgs).toEqual([
-      { id: 'acme', name: 'Acme', role: 'admin' },
-      { id: 'beta', name: 'Beta', role: 'member' },
+      { id: 'acme', name: 'Acme', role: 'admin', primaryColor: null, accentColor: null },
+      { id: 'beta', name: 'Beta', role: 'member', primaryColor: null, accentColor: null },
     ]);
   });
 

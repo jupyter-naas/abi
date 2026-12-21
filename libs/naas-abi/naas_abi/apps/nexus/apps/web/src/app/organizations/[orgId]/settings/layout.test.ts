@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
   primary: '#112233',
   organizationReads: 0,
   mobile: false,
+  holdOrgRead: null as Promise<void> | null,
 }));
 
 vi.mock('next/navigation', () => ({
@@ -70,6 +71,7 @@ vi.mock('@/stores/auth', () => ({
       return new Response(JSON.stringify([{ id: 'acme' }, { id: 'beta' }]), { status: 200 });
     }
     state.organizationReads += 1;
+    if (state.holdOrgRead) await state.holdOrgRead;
     return new Response(
       JSON.stringify({ name: 'Acme', current_user_role: state.role, primary_color: state.primary }),
       { status: 200 }
@@ -89,7 +91,10 @@ afterEach(async () => {
   state.replaced = [];
   state.readsAnalytics = false;
   state.mobile = false;
+  state.primary = '#112233';
+  state.holdOrgRead = null;
   window.sessionStorage.clear();
+  window.localStorage.clear();
 });
 
 async function render(): Promise<string> {
@@ -196,5 +201,24 @@ describe('organization settings by URL (UJ-O1)', () => {
     expect(mounted.host.querySelector<HTMLInputElement>('[data-page]')!.value).toBe('unsaved');
     const root = mounted.host.querySelector<HTMLElement>('[data-org-settings-root]')!;
     expect(root.getAttribute('style')).not.toBe(styleBefore);
+  });
+
+  it('keeps the colours last shown while the organization is read, never Nexus green (#2171)', async () => {
+    state.role = 'admin';
+    state.access = { actions: { 'iam:ListPolicies': true } };
+    const { rememberBrandColors } = await import('@/lib/brand-color-cache');
+    rememberBrandColors('/organizations/acme/settings/general', { '--color-primary': '#0057B8' });
+    let release: () => void = () => undefined;
+    state.holdOrgRead = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    mounted = await mount(OrganizationSettingsLayout, { children: createElement('p', null, 'GENERAL PAGE') });
+    const pending = mounted.host.querySelector<HTMLElement>('[data-org-settings-root]')!;
+    expect(pending.style.getPropertyValue('--color-primary')).toBe('#0057B8');
+    expect(pending.className).not.toContain('settings-layout-root-platform-colors');
+    release();
+    for (let i = 0; i < 4; i += 1) await mounted.flush();
+    const painted = mounted.host.querySelector<HTMLElement>('[data-org-settings-root]')!;
+    expect(painted.style.getPropertyValue('--color-primary')).toBe('#112233');
   });
 });
