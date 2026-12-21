@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest';
-import { modulesView } from './system-fixtures';
+import { modulesView } from './system-fixtures.testkit';
 import { mount, type Mounted } from './system-render';
 import { SystemModules } from './system-modules';
 

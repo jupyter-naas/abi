@@ -5,7 +5,9 @@
  * pages of 20; newest first, the status last. A row opens its run. The table holds the runs read
  * so far (Load older runs reads more from the server).
  */
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
+import { useTranslations } from 'next-intl';
+import { useText, type Text } from '@/i18n/message';
 import { ListChecks } from 'lucide-react';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Loading } from '@/components/ui/spinner';
@@ -32,17 +34,18 @@ export type RunColumn = 'job' | 'module' | 'run' | 'trigger' | 'started' | 'dura
 
 // Starting widths (the table's layout is fixed: a column is widened by dragging its header).
 // No Module nor Run (id) column: the search still finds both, a run opens on a click.
-const ALL_COLUMNS: SettingsColumn<RunColumn>[] = [
-  { id: 'job', label: 'Orchestration', className: 'w-[36%]' },
-  { id: 'trigger', label: 'Type', className: 'w-[12%]' },
-  { id: 'started', label: 'Started', className: 'w-[16%]' },
-  { id: 'duration', label: 'Duration', className: 'w-[12%]' },
-  { id: 'attempt', label: 'Attempt', className: 'w-[10%]' },
-  { id: 'status', label: 'Status', className: 'w-[14%]' },
+// Each is named by `settings.platform.system.orchestrations.runsTable.columns.<id>`.
+const ALL_COLUMNS: Omit<SettingsColumn<RunColumn>, 'label'>[] = [
+  { id: 'job', className: 'w-[36%]' },
+  { id: 'trigger', className: 'w-[12%]' },
+  { id: 'started', className: 'w-[16%]' },
+  { id: 'duration', className: 'w-[12%]' },
+  { id: 'attempt', className: 'w-[10%]' },
+  { id: 'status', className: 'w-[14%]' },
 ];
 
 /** The columns: the orchestration's only where runs of several are listed. */
-export function runColumns(showJob: boolean): SettingsColumn<RunColumn>[] {
+export function runColumns(showJob: boolean): Omit<SettingsColumn<RunColumn>, 'label'>[] {
   return showJob ? ALL_COLUMNS : ALL_COLUMNS.filter((c) => c.id !== 'job');
 }
 
@@ -54,7 +57,7 @@ function startedText(run: RunSummary, tz?: string): string {
   return when ? shortTime(when, tz) : '—';
 }
 
-export function runCellValues(run: RunSummary, column: RunColumn, tz?: string): string[] {
+export function runCellValues(run: RunSummary, column: RunColumn, text: (value: Text) => string, tz?: string): string[] {
   switch (column) {
     case 'job':
       return [run.job];
@@ -63,7 +66,7 @@ export function runCellValues(run: RunSummary, column: RunColumn, tz?: string): 
     case 'run':
       return [run.run_id];
     case 'trigger':
-      return [triggerLabel(run.trigger.kind)];
+      return [text(triggerLabel(run.trigger.kind))];
     case 'started':
       return [absoluteTime(run.started_at ?? run.fired_at, tz)];
     case 'duration':
@@ -71,18 +74,16 @@ export function runCellValues(run: RunSummary, column: RunColumn, tz?: string): 
     case 'attempt':
       return [`${run.attempt}/${run.max_attempts}`];
     case 'status':
-      return [statusLabel(run.status)];
+      return [text(statusLabel(run.status))];
   }
 }
 
-function runSortValue(run: RunSummary, column: RunColumn): string | number {
+function runSortValue(run: RunSummary, column: RunColumn, text: (value: Text) => string): string | number {
   if (column === 'started') return at(run);
   if (column === 'duration') return runDuration(run) ?? -1;
   if (column === 'attempt') return run.attempt;
-  return runCellValues(run, column).join(', ');
+  return runCellValues(run, column, text).join(', ');
 }
-
-const runSearchTexts = (run: RunSummary) => [run.job, run.module_id, run.run_id, statusLabel(run.status), run.error];
 
 /** The table state over the runs read: the newest first. */
 export function useRunsTable(
@@ -90,14 +91,22 @@ export function useRunsTable(
   showJob: boolean,
   tz?: string,
 ): SettingsTable<RunSummary, RunColumn> {
+  const t = useTranslations('settings.platform.system.orchestrations.runsTable');
+  const text = useText();
   // Facets in the page's timezone (the Started column's dates).
-  const cellValues = useCallback((run: RunSummary, column: RunColumn) => runCellValues(run, column, tz), [tz]);
+  const cellValues = useCallback((run: RunSummary, column: RunColumn) => runCellValues(run, column, text, tz), [text, tz]);
+  const sortValue = useCallback((run: RunSummary, column: RunColumn) => runSortValue(run, column, text), [text]);
+  const searchTexts = useCallback(
+    (run: RunSummary) => [run.job, run.module_id, run.run_id, text(statusLabel(run.status)), run.error],
+    [text],
+  );
+  const columns = useMemo(() => runColumns(showJob).map((c) => ({ ...c, label: t(`columns.${c.id}`) })), [showJob, t]);
   return useSettingsTable({
     rows: runs ?? [],
-    columns: runColumns(showJob),
+    columns,
     cellValues,
-    searchTexts: runSearchTexts,
-    sortValue: runSortValue,
+    searchTexts,
+    sortValue,
     initialSort: 'started',
     initialSortDir: 'desc',
   });
@@ -120,6 +129,8 @@ export function RunsTable({
   /** Told the rows the table shows (search and filters applied) and how many runs there are. */
   onCount?: (shown: number, total: number) => void;
 }) {
+  const t = useTranslations('settings.platform.system.orchestrations.runsTable');
+  const text = useText();
   const tz = useTimeZone();
   const table = useRunsTable(runs, showJob, tz);
   // The page's count: the rows the search and the column filters keep, of all the runs.
@@ -137,8 +148,8 @@ export function RunsTable({
       <EmptyState
         framed
         icon={<ListChecks size={22} strokeWidth={1.5} />}
-        title="No runs yet"
-        description="Runs appear here as soon as a host picks up a trigger: a schedule tick, an event, or Run now."
+        title={t('empty')}
+        description={t('emptyDescription')}
       />
     );
   }
@@ -148,14 +159,14 @@ export function RunsTable({
       <SettingsTableToolbar
         search={table.search}
         onSearchChange={table.setSearch}
-        searchPlaceholder="Search runs..."
+        searchPlaceholder={t('search')}
         meta={<SettingsTableClear table={table} />}
       />
       <div ref={scroll.ref} className={`org-settings-users-table-wrap scroll-fade${showJob ? ' scroll-fade-end' : ''}`} {...scroll.fadeProps}>
-        <table className={`org-settings-users-table jobs-table runs-table${showJob ? ' runs-table-by-job' : ''}`} aria-label="Runs">
+        <table className={`org-settings-users-table jobs-table runs-table${showJob ? ' runs-table-by-job' : ''}`} aria-label={t('label')}>
           <SettingsTableHead table={table} />
           <tbody>
-            {table.shown.length === 0 && <SettingsTableNoMatch colSpan={columns.length} noun="runs" />}
+            {table.shown.length === 0 && <SettingsTableNoMatch colSpan={columns.length} noun={t('noun')} />}
             {table.paged.pageRows.map((run) => {
               const delay = startDelay(run);
               const isSelected = selected === run.key;
@@ -189,10 +200,14 @@ export function RunsTable({
                       </span>
                     </td>
                   )}
-                  <td>{triggerLabel(run.trigger.kind)}</td>
+                  <td>{text(triggerLabel(run.trigger.kind))}</td>
                   <td
                     className="runs-when"
-                    title={`${absoluteTime(run.started_at ?? run.fired_at, tz)}${delay !== null && delay >= 1000 ? ` · waited ${formatMs(delay)}` : ''}`}
+                    title={
+                      delay !== null && delay >= 1000
+                        ? t('waited', { started: absoluteTime(run.started_at ?? run.fired_at, tz), delay: formatMs(delay) })
+                        : absoluteTime(run.started_at ?? run.fired_at, tz)
+                    }
                   >
                     {startedText(run, tz)}
                   </td>

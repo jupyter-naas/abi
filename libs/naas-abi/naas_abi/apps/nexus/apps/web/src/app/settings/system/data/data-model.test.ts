@@ -18,6 +18,7 @@ import {
   relativeTime,
   tail,
 } from './data-model';
+import { en } from './data-text.testkit';
 import type { ResourceEntry } from './data-types';
 
 const entry = (id: string, summary = ''): ResourceEntry => ({
@@ -61,15 +62,17 @@ describe('data model', () => {
   });
 
   it('formats sizes, durations and times', () => {
-    expect(formatBytes(512)).toBe('512 B');
-    expect(formatBytes(1536)).toBe('1.5 KB');
+    // In the page's language (English here), binary steps.
+    expect(formatBytes(512)).toBe('512 byte');
+    expect(formatBytes(1536)).toBe('1.5 kB');
     expect(formatBytes(80 * 1024 * 1024)).toBe('80 MB');
-    expect(formatDuration(3900)).toBe('1 h 5 min');
+    expect(formatDuration(3900)).toBe('1 hr 5 min');
     const now = Date.parse('2026-10-02T12:00:00Z');
-    expect(relativeTime('2026-10-02T11:59:50Z', now)).toBe('just now');
-    expect(relativeTime('2026-10-02T11:30:00Z', now)).toBe('30 min ago');
-    expect(relativeTime('2026-10-02T15:00:00Z', now)).toBe('in 3 h');
-    expect(relativeTime('2026-10-01T10:00:00Z', now)).toBe('yesterday');
+    expect(relativeTime('2026-10-02T11:59:50Z', now)).toBe('10 seconds ago');
+    expect(relativeTime('2026-10-02T11:30:00Z', now)).toBe('30 minutes ago');
+    expect(relativeTime('2026-10-02T15:00:00Z', now)).toBe('in 3 hours');
+    expect(relativeTime('2026-10-01T10:00:00Z', now)).toBe('1 day ago');
+    expect(relativeTime('2026-09-01T10:00:00Z', now)).toBe('Sep 1');
   });
 
   it('detects languages, JSON and IRIs', () => {
@@ -87,10 +90,10 @@ describe('data model', () => {
 
   it('labels days for log separators', () => {
     const now = new Date(2026, 9, 2, 15, 0, 0).getTime();
-    expect(dayLabel(new Date(2026, 9, 2, 9, 0).toISOString(), now)).toBe('Today');
-    expect(dayLabel(new Date(2026, 9, 1, 23, 0).toISOString(), now)).toBe('Yesterday');
-    expect(dayLabel(new Date(2026, 8, 28, 12, 0).toISOString(), now)).toBe('Mon, Sep 28');
-    expect(dayLabel(null, now)).toBe('Unknown time');
+    expect(en(dayLabel(new Date(2026, 9, 2, 9, 0).toISOString(), now))).toBe('Today');
+    expect(en(dayLabel(new Date(2026, 9, 1, 23, 0).toISOString(), now))).toBe('Yesterday');
+    expect(en(dayLabel(new Date(2026, 8, 28, 12, 0).toISOString(), now))).toBe('Mon, Sep 28');
+    expect(en(dayLabel(null, now))).toBe('Unknown time');
   });
 });
 

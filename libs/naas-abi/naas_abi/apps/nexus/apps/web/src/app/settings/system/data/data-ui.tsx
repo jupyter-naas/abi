@@ -8,17 +8,19 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import * as Tooltip from '@radix-ui/react-tooltip';
 import { Badge } from '@/components/ui/badge';
+import { useText, type Text } from '@/i18n/message';
 import { absoluteTime, initials, relativeTime } from './data-model';
 
 /** The kit's badge variants (``ui/badge``), used for every status tone of the explorer. */
 export type Tone = 'neutral' | 'primary' | 'success' | 'warning' | 'destructive' | 'info';
 
 /** A kit badge led by a status dot (pulsing while something runs). */
-export function StatusPill({ tone, label, pulse = false }: { tone: Tone; label: string; pulse?: boolean }) {
+export function StatusPill({ tone, label, pulse = false }: { tone: Tone; label: Text; pulse?: boolean }) {
+  const text = useText();
   return (
     <Badge variant={tone} className="data-pill">
       <span className={`data-pill-dot${pulse ? ' data-pill-dot-pulse' : ''}`} aria-hidden="true" />
-      {label}
+      {text(label)}
     </Badge>
   );
 }
@@ -33,17 +35,18 @@ export function Hint({
   children,
   side = 'top',
 }: {
-  label: string;
+  label: Text;
   shortcut?: string;
   children: ReactNode;
   side?: 'top' | 'bottom' | 'left' | 'right';
 }) {
+  const text = useText();
   return (
     <Tooltip.Root delayDuration={350}>
       <Tooltip.Trigger asChild>{children}</Tooltip.Trigger>
       <Tooltip.Portal>
         <Tooltip.Content className="data-tooltip" side={side} sideOffset={6}>
-          {label}
+          {text(label)}
           {shortcut && <Kbd>{shortcut}</Kbd>}
         </Tooltip.Content>
       </Tooltip.Portal>
@@ -97,10 +100,11 @@ export function HistoryItem({ actor, line, meta }: { actor: string; line: ReactN
 }
 
 /** One label / value row of a property list (``<dl>``). Not a form field: see ``ui/field``. */
-export function Property({ label, children }: { label: string; children: ReactNode }) {
+export function Property({ label, children }: { label: Text; children: ReactNode }) {
+  const text = useText();
   return (
     <div className="data-field">
-      <dt className="data-field-label">{label}</dt>
+      <dt className="data-field-label">{text(label)}</dt>
       <dd className="data-field-value">{children}</dd>
     </div>
   );

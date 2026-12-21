@@ -11,19 +11,23 @@ import { RelativeTime, type Tone } from '../data-ui';
 import { BinaryView } from '../viewers/binary-view';
 import { Preview, type PreviewContext } from '../viewers/preview';
 import { PrefixBadge, ValueLine } from './keyvalue-parts';
+import { useTranslations } from 'next-intl';
+import type { Text } from '@/i18n/message';
+import { dm, navLabel, noun } from '../data-text';
 import type { ServiceView } from './types';
 
-const TYPES: Record<string, { label: string; tone: Tone; icon: LucideIcon }> = {
-  json: { label: 'JSON', tone: 'info', icon: Braces },
-  text: { label: 'Text', tone: 'neutral', icon: Type },
-  binary: { label: 'Binary', tone: 'warning', icon: Binary },
-  pickle: { label: 'Pickle', tone: 'destructive', icon: Package },
+const TYPES: Record<string, { tone: Tone; icon: LucideIcon }> = {
+  json: { tone: 'info', icon: Braces },
+  text: { tone: 'neutral', icon: Type },
+  binary: { tone: 'warning', icon: Binary },
+  pickle: { tone: 'destructive', icon: Package },
 };
 
 export function TypeBadge({ type }: { type?: string }) {
+  const t = useTranslations('settings.platform.system.data.services.cache');
   if (!type) return null;
-  const known = TYPES[type];
-  return <Badge variant={known?.tone ?? 'neutral'}>{known?.label ?? type}</Badge>;
+  const known = Object.hasOwn(TYPES, type) ? TYPES[type] : null;
+  return <Badge variant={known?.tone ?? 'neutral'}>{known ? t('type', { type }) : type}</Badge>;
 }
 
 function tierTone(tier: string): Tone {
@@ -50,13 +54,14 @@ export function TierBadges({ entry }: { entry: ResourceEntry }) {
   );
 }
 
-function opaqueLabel(type: string | undefined): string | undefined {
-  if (type === 'pickle') return 'Pickled Python object';
-  if (type === 'binary') return 'Binary value';
+function opaqueLabel(type: string | undefined): Text | undefined {
+  if (type === 'pickle') return dm('services.cache.pickled');
+  if (type === 'binary') return dm('services.keyvalue.binaryValue');
   return undefined;
 }
 
 export function CachePreview({ detail, ctx }: { detail: ResourceDetail; ctx: PreviewContext }) {
+  const t = useTranslations('settings.platform.system.data.services.cache');
   const entry = detail.entry;
   const type = entry.attributes.data_type;
   const tiers = entry.attributes.tiers ?? entry.attributes.tier;
@@ -64,13 +69,11 @@ export function CachePreview({ detail, ctx }: { detail: ResourceDetail; ctx: Pre
     <div className="data-cache-preview">
       <p className="data-cache-origin">
         <Zap size={13} aria-hidden="true" />
-        <span>
-          Cached <RelativeTime iso={entry.attributes.created_at} />
-        </span>
+        <span>{t.rich('cachedAt', { time: () => <RelativeTime iso={entry.attributes.created_at} /> })}</span>
         {tiers && (
           <>
             <span aria-hidden="true">·</span>
-            <span>{tiers.includes(',') ? 'held by' : 'in'}</span>
+            <span>{t('tiersLead', { many: tiers.includes(',') ? 'true' : 'false' })}</span>
             <TierBadges entry={entry} />
           </>
         )}
@@ -78,8 +81,7 @@ export function CachePreview({ detail, ctx }: { detail: ResourceDetail; ctx: Pre
       {type === 'pickle' ? (
         <>
           <Notice tone="warning" icon={<ShieldAlert size={14} aria-hidden="true" />}>
-            A pickled Python object. The System app never loads pickles: unpickling runs code chosen by whoever wrote
-            the bytes. Download it, or inspect the raw bytes below.
+            {t('pickleNotice')}
           </Notice>
           <BinaryView name={entry.name} size={entry.size} load={ctx.download} />
         </>
@@ -92,41 +94,40 @@ export function CachePreview({ detail, ctx }: { detail: ResourceDetail; ctx: Pre
 
 export const cacheView: ServiceView = {
   name: 'cache',
-  label: 'Cache',
-  description: 'Results modules cached, across the hot and cold tiers.',
+  label: navLabel('cache'),
+  description: dm('services.cache.description'),
   icon: Zap,
-  noun: { one: 'entry', many: 'entries' },
+  noun: noun('entry'),
   entryIcon: (entry) => TYPES[entry.attributes.data_type ?? '']?.icon ?? Zap,
   badges: (entry) => <PrefixBadge id={entry.id} />,
   summary: (entry) => <ValueLine entry={entry} opaque={opaqueLabel(entry.attributes.data_type)} />,
   level: () => ({
     columns: [
-      { id: 'type', label: 'Type', width: '72px', render: (e) => <TypeBadge type={e.attributes.data_type} /> },
-      { id: 'tier', label: 'Tier', width: '96px', render: (e) => <TierBadges entry={e} /> },
+      { id: 'type', label: dm('columns.type'), width: '72px', render: (e) => <TypeBadge type={e.attributes.data_type} /> },
+      { id: 'tier', label: dm('services.cache.tier'), width: '96px', render: (e) => <TierBadges entry={e} /> },
       {
         id: 'size',
-        label: 'Size',
+        label: dm('columns.size'),
         width: '76px',
         align: 'end',
         render: (e) => <span className="data-num">{formatBytes(e.size)}</span>,
       },
-      { id: 'age', label: 'Cached', width: '104px', render: (e) => <RelativeTime iso={e.attributes.created_at} /> },
+      { id: 'age', label: dm('services.cache.cached'), width: '104px', render: (e) => <RelativeTime iso={e.attributes.created_at} /> },
     ],
-    emptyTitle: 'The cache is empty',
-    emptyText: 'Entries appear as modules cache results: model calls, lookups, rendered pages.',
+    emptyTitle: dm('services.cache.emptyTitle'),
+    emptyText: dm('services.cache.emptyText'),
   }),
   facts: (detail) => [
-    { label: 'Type', value: <TypeBadge type={detail.entry.attributes.data_type} /> },
-    { label: 'Tiers', value: <TierBadges entry={detail.entry} /> },
-    { label: 'Size', value: formatBytes(detail.entry.size) },
-    { label: 'Cached', value: <RelativeTime iso={detail.entry.attributes.created_at} /> },
+    { label: dm('columns.type'), value: <TypeBadge type={detail.entry.attributes.data_type} /> },
+    { label: dm('services.cache.tiers'), value: <TierBadges entry={detail.entry} /> },
+    { label: dm('columns.size'), value: formatBytes(detail.entry.size) },
+    { label: dm('services.cache.cached'), value: <RelativeTime iso={detail.entry.attributes.created_at} /> },
   ],
   preview: (detail, ctx) => <CachePreview detail={detail} ctx={ctx} />,
-  createLabel: 'New entry',
+  createLabel: dm('services.cache.create'),
   editor: {
     language: (_id, entry) => (entry?.attributes.data_type === 'json' ? 'json' : 'plaintext'),
     namePlaceholder: 'lookup:company:acme',
   },
-  deleteWarning: () =>
-    'Removed from every tier. The next read misses, and whatever produced the value computes it again, or fails if nothing can.',
+  deleteWarning: () => dm('services.cache.deleteWarning'),
 };

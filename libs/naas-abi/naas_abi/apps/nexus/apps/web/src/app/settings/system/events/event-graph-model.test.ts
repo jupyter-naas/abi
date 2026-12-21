@@ -1,4 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { testTranslator } from '@/i18n/testing';
+import type { Message } from '@/i18n/message';
+
+const t = testTranslator('en');
+const en = (m: Message) => t(m.key, m.values as never);
 import type { PlatformEvent } from './bfo-event-projection';
 import {
   buildEventGraphModel,
@@ -194,19 +199,19 @@ describe('filterSummary', () => {
   ];
 
   it('reads All when nothing is hidden', () => {
-    expect(filterSummary(instances, new Set(), new Set())).toBe('All 2');
+    expect(en(filterSummary(instances, new Set(), new Set()))).toBe('All 2');
   });
 
   it('counts what survives a hidden instance', () => {
-    expect(filterSummary(instances, new Set(), new Set(['a']))).toBe('1 of 2');
+    expect(en(filterSummary(instances, new Set(), new Set(['a'])))).toBe('1 of 2');
   });
 
   it('counts a hidden type against every instance under it', () => {
-    expect(filterSummary(instances, new Set(['T']), new Set())).toBe('0 of 2');
+    expect(en(filterSummary(instances, new Set(['T']), new Set()))).toBe('0 of 2');
   });
 
   it('says None when there is nothing to filter', () => {
-    expect(filterSummary([], new Set(), new Set())).toBe('None');
+    expect(en(filterSummary([], new Set(), new Set()))).toBe('None');
   });
 });
 

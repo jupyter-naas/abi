@@ -6,6 +6,8 @@
  * Site → ICE → Quality → Realizable → Temporal region).
  */
 
+import { msg, translate } from '@/i18n/message';
+
 export const UNKNOWN = 'Unknown';
 
 export const BFO_COLUMNS = [
@@ -106,7 +108,9 @@ export function eventIdentity(event: PlatformEvent): EventIdentity | null {
 const EMAIL_ACTOR_PREFIX = 'email-sha256:';
 
 function actorLabel(id: string): string {
-  return id.startsWith(EMAIL_ACTOR_PREFIX) ? `git author ${id.slice(EMAIL_ACTOR_PREFIX.length, EMAIL_ACTOR_PREFIX.length + 8)}` : id;
+  if (!id.startsWith(EMAIL_ACTOR_PREFIX)) return id;
+  const hash = id.slice(EMAIL_ACTOR_PREFIX.length, EMAIL_ACTOR_PREFIX.length + 8);
+  return translate(msg('settings.platform.system.events.gitAuthor', { hash }));
 }
 
 /** Keys naming the user an event happened for, most specific first. */

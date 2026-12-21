@@ -1,5 +1,6 @@
 /** Pure helpers for the trace viewer: tree, colors, ruler, filters. */
 import type { Span, Trace } from './traces-types';
+import { formatter, type Formatter } from '@/i18n/format';
 
 export interface Row {
   span: Span;
@@ -212,11 +213,13 @@ export function serviceColor(service: string): string {
 }
 
 /** "820 µs", "4.21 ms", "1.3 s". */
-export function formatSpanMs(ms: number): string {
-  if (ms < 1) return `${Math.round(ms * 1000)} µs`;
-  if (ms < 10) return `${ms.toFixed(2)} ms`;
-  if (ms < 1000) return `${ms.toFixed(ms < 100 ? 1 : 0)} ms`;
-  return `${(ms / 1000).toFixed(ms < 10_000 ? 2 : 1)} s`;
+export function formatSpanMs(ms: number, format: Formatter = formatter()): string {
+  const fixed = (value: number, digits: number) =>
+    format.number(value, { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  if (ms < 1) return `${fixed(Math.round(ms * 1000), 0)} µs`;
+  if (ms < 10) return `${fixed(ms, 2)} ms`;
+  if (ms < 1000) return `${fixed(ms, ms < 100 ? 1 : 0)} ms`;
+  return `${fixed(ms / 1000, ms < 10_000 ? 2 : 1)} s`;
 }
 
 /** A module id's last segment ("operations.projects.nats_probe.probe" → "probe"); other names as is. */
@@ -253,38 +256,36 @@ export function placement(startMs: number, durationMs: number, window: [number, 
   return { left: ((a - from) / total) * 100, width: ((b - a) / total) * 100 };
 }
 
-export const ATTRIBUTE_GROUPS: { prefix: string; label: string }[] = [
-  { prefix: 'abi.', label: 'ABI' },
-  { prefix: 'messaging.', label: 'Messaging' },
-  { prefix: 'rpc.', label: 'RPC' },
-  { prefix: 'http.', label: 'HTTP' },
-  { prefix: 'url.', label: 'HTTP' },
-  { prefix: 'server.', label: 'HTTP' },
-  { prefix: 'db.', label: 'Database' },
-  { prefix: 'otel.', label: 'OpenTelemetry' },
+/** An attribute namespace's group, named by `settings.platform.system.traces.attributeGroups.<id>`. */
+export type AttributeGroupId = 'abi' | 'messaging' | 'rpc' | 'http' | 'db' | 'otel' | 'other';
+
+export const ATTRIBUTE_GROUPS: { prefix: string; id: AttributeGroupId }[] = [
+  { prefix: 'abi.', id: 'abi' },
+  { prefix: 'messaging.', id: 'messaging' },
+  { prefix: 'rpc.', id: 'rpc' },
+  { prefix: 'http.', id: 'http' },
+  { prefix: 'url.', id: 'http' },
+  { prefix: 'server.', id: 'http' },
+  { prefix: 'db.', id: 'db' },
+  { prefix: 'otel.', id: 'otel' },
 ];
 
 /** Attributes grouped by namespace, groups in a stable order, keys sorted. */
-export function groupAttributes(attributes: Record<string, unknown>): { label: string; entries: [string, unknown][] }[] {
-  const groups = new Map<string, [string, unknown][]>();
+export function groupAttributes(attributes: Record<string, unknown>): { id: AttributeGroupId; entries: [string, unknown][] }[] {
+  const groups = new Map<AttributeGroupId, [string, unknown][]>();
   for (const [key, value] of Object.entries(attributes)) {
-    const label = ATTRIBUTE_GROUPS.find((g) => key.startsWith(g.prefix))?.label ?? 'Other';
-    const list = groups.get(label) ?? [];
+    const id = ATTRIBUTE_GROUPS.find((g) => key.startsWith(g.prefix))?.id ?? 'other';
+    const list = groups.get(id) ?? [];
     list.push([key, value]);
-    groups.set(label, list);
+    groups.set(id, list);
   }
-  const order = [...new Set([...ATTRIBUTE_GROUPS.map((g) => g.label), 'Other'])];
+  const order = [...new Set<AttributeGroupId>([...ATTRIBUTE_GROUPS.map((g) => g.id), 'other'])];
   return order
-    .filter((label) => groups.has(label))
-    .map((label) => ({ label, entries: (groups.get(label) ?? []).sort(([a], [b]) => a.localeCompare(b)) }));
+    .filter((id) => groups.has(id))
+    .map((id) => ({ id, entries: (groups.get(id) ?? []).sort(([a], [b]) => a.localeCompare(b)) }));
 }
 
-export const LOOKBACKS = [
-  { id: '15m', label: 'Last 15 min' },
-  { id: '1h', label: 'Last hour' },
-  { id: '6h', label: 'Last 6 hours' },
-  { id: '24h', label: 'Last 24 hours' },
-  { id: '7d', label: 'Last 7 days' },
-];
+/** The search's time windows, named by `settings.platform.system.traces.lookbacks.<id>`. */
+export const LOOKBACKS = [{ id: '15m' }, { id: '1h' }, { id: '6h' }, { id: '24h' }, { id: '7d' }] as const;
 
 export const isTraceId = (value: string) => /^[0-9a-f]{32}$/i.test(value.trim());

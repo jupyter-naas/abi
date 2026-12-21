@@ -80,6 +80,6 @@ describe('cache view', () => {
     mounted = await mount(Host, {
       node: createElement(Fragment, null, cacheView.summary?.(entry('p', { data_type: 'pickle' }, 2048))),
     });
-    expect(mounted.host.textContent).toBe('Pickled Python object · 2.0 KB');
+    expect(mounted.host.textContent).toBe('Pickled Python object · 2 kB');
   });
 });

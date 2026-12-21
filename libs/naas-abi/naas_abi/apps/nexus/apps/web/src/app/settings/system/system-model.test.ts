@@ -43,7 +43,7 @@ describe('system model', () => {
         nats_monitor: { available: false, reason: 'nats.monitoring_url is not configured' },
       }),
     ).toEqual([
-      { source: 'nats_monitor', label: 'NATS monitoring', reason: 'nats.monitoring_url is not configured' },
+      { source: 'nats_monitor', label: { key: 'settings.platform.system.sources.nats_monitor' }, reason: 'nats.monitoring_url is not configured' },
     ]);
   });
 

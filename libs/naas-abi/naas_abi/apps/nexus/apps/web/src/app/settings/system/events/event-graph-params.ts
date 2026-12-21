@@ -11,72 +11,58 @@ export type GraphView = '2d' | '3d';
 
 export const GRAPH_VIEWS: GraphView[] = ['2d', '3d'];
 
-export const GRAPH_VIEW_LABELS: Record<GraphView, string> = {
-  '2d': '2D view',
-  '3d': '3D view',
-};
-
+/** A parameter; its label, hint and option names are `settings.platform.system.events.params.<key>`. */
 export type ParamDef =
-  | { label: string; type: 'toggle'; default: boolean; hint: string }
+  | { type: 'toggle'; default: boolean }
   | {
-      label: string;
       type: 'select';
       default: string;
-      options: { value: string; label: string }[];
-      hint: string;
+      options: { value: string }[];
     }
   | {
-      label: string;
       type?: 'range';
       min: number;
       max: number;
       step: number;
       default: number;
       unit: string;
-      hint: string;
     };
 
 /** How many processes the graph pulls in. The cockpit's "distance" slider. */
 export const PROCESS_COUNT_DEF = {
-  label: 'Processes',
   min: 1,
   max: 24,
   step: 1,
   default: 8,
   unit: '',
-  hint: 'How many of the most recent matching processes to draw. Each one fans out into its own BFO buckets; shared participants, sites and tools are drawn once.',
 } as const;
 
 export const GRAPH_PARAM_DEFS: Record<string, ParamDef> = {
   toolbarLayout: {
-    label: 'Toolbar layout',
     type: 'select',
     default: 'row',
     options: [
-      { value: 'row', label: 'Horizontal' },
-      { value: 'column', label: 'Vertical' },
+      { value: 'row' },
+      { value: 'column' },
     ],
-    hint: 'Arrange search and filters in a row or a column.',
   },
-  physics: { label: 'Physics', type: 'toggle', default: true, hint: 'Run the force simulation.' },
+  physics: { type: 'toggle', default: true },
   clusterBy: {
-    label: 'Cluster by',
     type: 'select',
     default: 'process',
     options: [
-      { value: 'none', label: 'Nothing' },
-      { value: 'process', label: 'Process' },
-      { value: 'bucket', label: 'BFO bucket' },
+      { value: 'none' },
+      { value: 'process' },
+      { value: 'bucket' },
     ],
-    hint: 'Pull related nodes into groups.',
   },
-  clusterPull: { label: 'Cluster pull', min: 0, max: 100, step: 5, default: 50, unit: '%', hint: 'How tightly each group is drawn together.' },
-  linkDistance: { label: 'Link length', min: 80, max: 520, step: 10, default: 260, unit: 'px', hint: 'Target distance between connected nodes.' },
-  repulsion: { label: 'Repulsion', min: 200, max: 9000, step: 100, default: 3200, unit: '', hint: 'How strongly nodes push away from one another.' },
-  nodeMinGap: { label: 'Node spacing', min: 0, max: 180, step: 5, default: 60, unit: 'px', hint: 'Minimum gap between nodes.' },
-  settleMs: { label: 'Settle time', min: 500, max: 12000, step: 500, default: 3000, unit: 'ms', hint: 'How long nodes move before the layout freezes.' },
-  legend: { label: 'BFO legend', type: 'toggle', default: false, hint: 'Show the BFO colour key.' },
-  zoom: { label: 'Default zoom', min: 0.25, max: 2.5, step: 0.05, default: 1, unit: '×', hint: 'Initial and reset canvas scale.' },
+  clusterPull: { min: 0, max: 100, step: 5, default: 50, unit: '%' },
+  linkDistance: { min: 80, max: 520, step: 10, default: 260, unit: 'px' },
+  repulsion: { min: 200, max: 9000, step: 100, default: 3200, unit: '' },
+  nodeMinGap: { min: 0, max: 180, step: 5, default: 60, unit: 'px' },
+  settleMs: { min: 500, max: 12000, step: 500, default: 3000, unit: 'ms' },
+  legend: { type: 'toggle', default: false },
+  zoom: { min: 0.25, max: 2.5, step: 0.05, default: 1, unit: '×' },
 };
 
 /** Overrides applied when the view is switched, mirroring `view_defaults`. */

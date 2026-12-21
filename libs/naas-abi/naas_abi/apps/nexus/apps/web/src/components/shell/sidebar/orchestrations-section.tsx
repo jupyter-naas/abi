@@ -14,7 +14,13 @@ import { CalendarClock, ChevronRight, LayoutDashboard, ListTree, Network, Search
 import { cn } from '@/lib/utils';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { useOrchestrationsOverview } from '@/components/orchestrations/workspace-orchestrations';
-import { FAILED, isActive, isWorkflow, statusLabel, triggerClass } from '@/app/settings/system/orchestrations/jobs-model';
+import {
+  FAILED,
+  isActive,
+  isWorkflow,
+  triggerClass,
+  useRunStatusText,
+} from '@/app/settings/system/orchestrations/jobs-model';
 import type { JobView } from '@/app/settings/system/orchestrations/jobs-types';
 import {
   ORCHESTRATIONS_LAYOUTS,
@@ -63,6 +69,7 @@ function JobMark({ job }: { job: JobView }) {
 
 export function OrchestrationsSection({ collapsed, detailOnly }: { collapsed: boolean; detailOnly?: boolean }) {
   const t = useTranslations('shell.sidebar.orchestrations');
+  const statusLabel = useRunStatusText();
   const text = useText();
   const workspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
   const basePath = getWorkspacePath(workspaceId, '/orchestrations');

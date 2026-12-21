@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { settleCameraPose } from './camera-pose';
 import { LinkTooltip, type LinkHover } from './link-tooltip';
 import { segmentDistance } from './graph-model';
@@ -15,6 +16,10 @@ type Props = {
 };
 
 export default function ArchitectureScene(props: Props) {
+  const t = useTranslations('settings.platform.system.infrastructure');
+  // The scene is built once; it reads the page's words through this.
+  const words = useRef(t);
+  words.current = t;
   const host = useRef<HTMLDivElement>(null);
   const latest = useRef(props);
   latest.current = props;
@@ -49,7 +54,7 @@ export default function ArchitectureScene(props: Props) {
     }
     renderer.setClearColor(palette.background);
     container.appendChild(renderer.domElement);
-    renderer.domElement.setAttribute('aria-label', 'Interactive ABI architecture. Use the layer and component buttons for keyboard navigation.');
+    renderer.domElement.setAttribute('aria-label', words.current('sceneLabel'));
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 250);
     const controls = new OrbitControls(camera, renderer.domElement);
@@ -124,7 +129,7 @@ export default function ArchitectureScene(props: Props) {
         tile.position.set(p.x, 0.18, p.z); tile.userData = { index: i, count: components.length };
         const box = new THREE.Mesh(boxGeo, new THREE.MeshBasicMaterial({ color: palette.card }));
         box.userData = { layer: layer.id, component: component.id };
-        const face = label(component.label, `${component.files} files · ${component.functions} functions`, layer.color);
+        const face = label(component.label, words.current('filesFunctions', { files: component.files, functions: component.functions }), layer.color);
         face.userData = box.userData;
         const outline = new THREE.LineSegments(edgeGeo, new THREE.LineBasicMaterial({ color: layer.color, transparent: true, opacity: 0.48 }));
         tile.add(box, face, outline); group.add(tile); tiles.set(component.id, tile); clickable.push(box, face);
@@ -289,5 +294,5 @@ export default function ArchitectureScene(props: Props) {
   }, []);
 
   useEffect(() => { update.current(); }, [props.layer, props.component, props.expanded, props.dependencies, props.command]);
-  return <div className="infrastructure-scene" ref={host}><LinkTooltip hover={hover} />{error && <div className="infrastructure-scene-error" role="status">3D rendering is unavailable. You can still explore every layer, component and dependency in the panels.</div>}</div>;
+  return <div className="infrastructure-scene" ref={host}><LinkTooltip hover={hover} />{error && <div className="infrastructure-scene-error" role="status">{t('sceneUnavailable')}</div>}</div>;
 }
