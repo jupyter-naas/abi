@@ -335,7 +335,65 @@
           "restrictionsDescription": "owl:Restriction statements on this class or its parents.",
           "thisClass": "This class",
           "noRestrictions": "No restrictions on this class or its parents.",
-          "definedIn": "Defined in {count, plural, one {# source file} other {# source files}}"
+          "definedIn": "Defined in {count, plural, one {# source file} other {# source files}}",
+          "backTo": "{view, select, classes {Classes} relations {Object Properties} attributes {Data Properties} annotations {Annotations} individuals {Individuals} other {Dictionary}}"
+        },
+        "kinds": {
+          "entity": "Class",
+          "relationship": "Object Property",
+          "attribute": "Data Property",
+          "annotation": "Annotation",
+          "individual": "Individual",
+          "ontology": "Ontology"
+        },
+        "bfo": {
+          "bucketName": "{name} ({question})",
+          "bucketTag": "{question} · {name}",
+          "material": {
+            "name": "Material Entity",
+            "question": "Who",
+            "description": "Objects, people, organizations"
+          },
+          "process": {
+            "name": "Process",
+            "question": "What",
+            "description": "Events, activities, changes"
+          },
+          "temporal": {
+            "name": "Temporal Region",
+            "question": "When",
+            "description": "Time periods, instants"
+          },
+          "site": {
+            "name": "Site",
+            "question": "Where",
+            "description": "Locations, places"
+          },
+          "quality": {
+            "name": "Quality",
+            "question": "How it is",
+            "description": "Properties, attributes"
+          },
+          "realizable": {
+            "name": "Realizable",
+            "question": "Why",
+            "description": "Roles & dispositions"
+          },
+          "information": {
+            "name": "Information",
+            "question": "How we know",
+            "description": "Documents, data, plans"
+          },
+          "entity": {
+            "name": "Entity",
+            "question": "Entity",
+            "description": "Entity"
+          },
+          "unknown": {
+            "name": "Unknown",
+            "question": "Unknown",
+            "description": "Unclassified or unresolved bucket"
+          }
         }
       },
       "tree": {

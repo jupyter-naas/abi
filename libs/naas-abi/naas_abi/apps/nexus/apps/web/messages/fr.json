@@ -335,7 +335,65 @@
           "restrictionsDescription": "Déclarations owl:Restriction sur cette classe ou ses parents.",
           "thisClass": "Cette classe",
           "noRestrictions": "Aucune restriction sur cette classe ou ses parents.",
-          "definedIn": "Défini dans {count, plural, one {# fichier source} other {# fichiers sources}}"
+          "definedIn": "Défini dans {count, plural, one {# fichier source} other {# fichiers sources}}",
+          "backTo": "{view, select, classes {Classes} relations {Propriétés d’objet} attributes {Propriétés de données} annotations {Annotations} individuals {Individus} other {Dictionnaire}}"
+        },
+        "kinds": {
+          "entity": "Classe",
+          "relationship": "Propriété d’objet",
+          "attribute": "Propriété de données",
+          "annotation": "Annotation",
+          "individual": "Individu",
+          "ontology": "Ontologie"
+        },
+        "bfo": {
+          "bucketName": "{name} ({question})",
+          "bucketTag": "{question} · {name}",
+          "material": {
+            "name": "Entité matérielle",
+            "question": "Qui",
+            "description": "Objets, personnes, organisations"
+          },
+          "process": {
+            "name": "Processus",
+            "question": "Quoi",
+            "description": "Événements, activités, changements"
+          },
+          "temporal": {
+            "name": "Région temporelle",
+            "question": "Quand",
+            "description": "Périodes, instants"
+          },
+          "site": {
+            "name": "Site",
+            "question": "Où",
+            "description": "Emplacements, lieux"
+          },
+          "quality": {
+            "name": "Qualité",
+            "question": "Comment c’est",
+            "description": "Propriétés, attributs"
+          },
+          "realizable": {
+            "name": "Réalisable",
+            "question": "Pourquoi",
+            "description": "Rôles et dispositions"
+          },
+          "information": {
+            "name": "Information",
+            "question": "Comment on le sait",
+            "description": "Documents, données, plans"
+          },
+          "entity": {
+            "name": "Entité",
+            "question": "Entité",
+            "description": "Entité"
+          },
+          "unknown": {
+            "name": "Inconnu",
+            "question": "Inconnu",
+            "description": "Catégorie non classée ou non résolue"
+          }
         }
       },
       "tree": {
