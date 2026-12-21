@@ -23,18 +23,15 @@ export type FilesRow = {
   setBy?: string;
 };
 
-/** What each section of files is, under its name. */
-export const FILES_DESCRIPTIONS: Record<string, string> = {
-  org_files: "The organization's shared files",
-  platform_files: 'Files shared across the platform',
-  system_files: "The deployment's own files, read only",
-};
+/** The sections of files with a description of their own, under their name
+ *  (`settings.workspace.files.descriptions.<key>`). */
+export const DESCRIBED_FILES = ['org_files', 'platform_files', 'system_files'] as const;
+export type DescribedFiles = (typeof DESCRIBED_FILES)[number];
+export const isDescribedFiles = (key: string): key is DescribedFiles => (DESCRIBED_FILES as readonly string[]).includes(key);
 
 export type FilesColumnId = 'files' | 'access';
-export const FILES_COLUMNS: { id: FilesColumnId; label: string }[] = [
-  { id: 'files', label: 'Files' },
-  { id: 'access', label: 'Access' },
-];
+/** The table's columns, headed in the page's words (`columns.<id>`). */
+export const FILES_COLUMN_IDS: readonly FilesColumnId[] = ['files', 'access'];
 
 /** The access a row gives, in words. */
 export function accessLabel(row: FilesRow): string {
@@ -55,7 +52,8 @@ export function filesSearchTexts(row: FilesRow): string[] {
   return [row.label, row.description, accessLabel(row)];
 }
 
-export const FILES_EXPORT_HEADERS = ['Files', 'Access', 'Description'];
+/** The export's columns, headed in the page's words. */
+export const FILES_EXPORT_COLUMNS = ['files', 'access', 'description'] as const;
 export function filesExportRow(row: FilesRow): string[] {
   return [row.label, row.choices.length ? accessLabel(row) : '', row.description];
 }

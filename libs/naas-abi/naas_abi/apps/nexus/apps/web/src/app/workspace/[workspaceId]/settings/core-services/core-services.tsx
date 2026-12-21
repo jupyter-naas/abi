@@ -4,6 +4,8 @@ import { StatusLine } from '@/components/ui/status-line';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AlertCircle } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { msg, useText, type Message, type Text } from '@/i18n/message';
 import { ownerHref } from '@/components/access/policies/policy-owners';
 import { ActionEmitsChips, EmitsNote, useActionEmits } from '@/components/activity/action-emits-ui';
 import type { ActionEmitsApi } from '@/components/activity/action-emits';
@@ -27,8 +29,8 @@ import { TablePager } from '@/components/settings/users-table/table-pager';
 import { UsersExportMenu } from '@/components/settings/users-table/users-table-actions';
 import { downloadTableExport, type UsersExportFormat } from '@/components/settings/users-table/users-table-export';
 import {
-  LEVEL_LABELS,
   createAccessLevelsApi,
+  useLevelLabel,
   type AccessLevel,
   type AccessLevelsApi,
   type LevelRow,
@@ -36,8 +38,8 @@ import {
   withinCeiling,
 } from '@/lib/access-model/access-levels';
 import {
-  SERVICE_COLUMNS,
-  SERVICE_EXPORT_HEADERS,
+  SERVICE_COLUMN_IDS,
+  SERVICE_EXPORT_COLUMNS,
   serviceCellValues,
   serviceExportRow,
   serviceSearchTexts,
@@ -45,7 +47,7 @@ import {
 
 const DEFAULT_API = createAccessLevelsApi();
 
-const message = (e: unknown, fallback: string) => (e instanceof Error && e.message ? e.message : fallback);
+const message = (e: unknown, fallback: Message): Text => (e instanceof Error && e.message ? e.message : fallback);
 
 /**
  * Settings › Access › Services: how far people go with each core service of the engine (the
@@ -76,10 +78,14 @@ export function CoreServices({
   /** Before the Policy dropdown, in its row: Platform settings' Organization picker. */
   pickerPrefix?: ReactNode;
 }) {
+  const t = useTranslations('settings.workspace.coreServices');
+  const tc = useTranslations('common');
+  const text = useText();
+  const levelLabel = useLevelLabel();
   const [policyId, setPolicyId] = useState<string | null>(initialPolicy);
   const [state, setState] = useState<LevelsState | null>(null);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const [error, setError] = useState<Text>('');
+  const [notice, setNotice] = useState<Text>('');
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
@@ -87,7 +93,7 @@ export function CoreServices({
       setState(await api.read(workspaceId, 'service', policyId));
       setError('');
     } catch (e) {
-      setError(message(e, 'Could not read the core services.'));
+      setError(message(e, msg('settings.workspace.coreServices.errors.read')));
     }
   }, [api, workspaceId, policyId]);
 
@@ -105,11 +111,15 @@ export function CoreServices({
   );
   // One read for the page: the services' actions and what they emit.
   const emits = useActionEmits(useMemo(() => rows.map((row) => row.name), [rows]), emitsApi);
+  const columns = useMemo(
+    () => SERVICE_COLUMN_IDS.map((id) => ({ id, label: t(`columns.${id}`) })),
+    [t]
+  );
   const table = useSettingsTable({
     rows,
-    columns: SERVICE_COLUMNS,
-    cellValues: serviceCellValues,
-    searchTexts: serviceSearchTexts,
+    columns,
+    cellValues: (row, column) => serviceCellValues(row, column, levelLabel),
+    searchTexts: (row) => serviceSearchTexts(row, levelLabel),
     initialSort: 'service',
   });
 
@@ -130,9 +140,9 @@ export function CoreServices({
       setState(next);
       setError('');
       const n = Object.keys(changes).length;
-      setNotice(`${n} service${n === 1 ? '' : 's'}: ${LEVEL_LABELS[level]}.`);
+      setNotice(t('bulkSaved', { count: n, level: levelLabel(level) }));
     } catch (e) {
-      setError(message(e, 'Could not save.'));
+      setError(message(e, msg('settings.workspace.coreServices.errors.save')));
     } finally {
       setSaving(false);
     }
@@ -146,9 +156,9 @@ export function CoreServices({
       const next = await api.save(workspaceId, 'service', { [row.key]: level }, policyId);
       setState(next);
       setError('');
-      setNotice(`${row.label}: ${LEVEL_LABELS[level]}.`);
+      setNotice(t('saved', { label: row.label, level: levelLabel(level) }));
     } catch (e) {
-      setError(message(e, 'Could not save.'));
+      setError(message(e, msg('settings.workspace.coreServices.errors.save')));
     } finally {
       setSaving(false);
     }
@@ -156,7 +166,16 @@ export function CoreServices({
 
   const exportShown = (format: UsersExportFormat) => {
     const date = new Date().toISOString().slice(0, 10);
-    downloadTableExport(SERVICE_EXPORT_HEADERS, table.shown.map(serviceExportRow), format, `services_${date}`, 'Services');
+    const headers = SERVICE_EXPORT_COLUMNS.map((id) =>
+      id === 'name' ? tc('name') : id === 'service' || id === 'access' ? t(`columns.${id}`) : levelLabel(id)
+    );
+    downloadTableExport(
+      headers,
+      table.shown.map((row) => serviceExportRow(row, levelLabel)),
+      format,
+      `services_${date}`,
+      t('exportSheet')
+    );
   };
 
   const access = state?.access_policy ?? null;
@@ -174,17 +193,21 @@ export function CoreServices({
   return (
     <div className="space-y-6">
       <SettingsPageHeader
-        title="Core Services"
-        badge={state ? `${rows.length} service${rows.length === 1 ? '' : 's'}` : undefined}
+        title={t('title')}
+        badge={state ? t('count', { count: rows.length }) : undefined}
         description={
           cap && isOrgTarget(workspaceId) ? (
-            'How far people go with each engine service in every workspace of this organization, admins included'
+            t('descriptionOrganization')
           ) : cap ? (
-            'How far everyone here goes with each engine service, admins included; each person’s level applies below'
+            t('descriptionWorkspace')
           ) : (
             <>
-              What {editedHref && edited ? <Link href={editedHref}>{edited.name}</Link> : edited?.name} grants whoever holds it
-              of each core service, up to a level, within the workspace&apos;s offer{access ? ` (${access.name})` : ''}.
+              {t.rich('descriptionGrant', {
+                name: edited?.name ?? '',
+                access: access ? 'yes' : 'no',
+                accessName: access?.name ?? '',
+                link: (chunks) => (editedHref && edited ? <Link href={editedHref}>{chunks}</Link> : chunks),
+              })}
             </>
           )
         }
@@ -203,10 +226,10 @@ export function CoreServices({
 
       {error && (
         <Notice tone="error" icon={<AlertCircle size={14} />}>
-          {error}
+          {text(error)}
         </Notice>
       )}
-      <StatusLine marker="services-notice">{notice}</StatusLine>
+      <StatusLine marker="services-notice">{text(notice)}</StatusLine>
       {state && !allowList ? (
         <UnnarrowedNotice policy={edited?.name} />
       ) : (
@@ -214,21 +237,21 @@ export function CoreServices({
       )}
 
       {!state ? (
-        !error && <Loading label="Loading services…" />
+        !error && <Loading label={t('loading')} />
       ) : rows.length === 0 ? (
-        <EmptyState framed title="No core service has levels here." />
+        <EmptyState framed title={t('empty')} />
       ) : (
         <div className="space-y-4">
           <SettingsTableToolbar
             search={table.search}
             onSearchChange={table.setSearch}
-            searchPlaceholder="Search service, level, action…"
+            searchPlaceholder={t('search')}
             meta={<SettingsTableClear table={table} />}
           />
           {allowList ? (
             <BulkAccessBar
               selection={selection}
-              noun="service"
+              noun={t('noun')}
               levels={['none', 'read', 'write', 'admin']}
               onApply={applyBulk}
               skippedFor={(level) => selection.selected.size - bulkRows(level).length}
@@ -243,13 +266,13 @@ export function CoreServices({
                   <SelectAllCell
                     selection={selection}
                     keys={table.shown.map((row) => row.key)}
-                    noun="service"
+                    noun={t('noun')}
                     disabled={saving || !editable}
                   />
                 }
               />
               <tbody>
-                {table.shown.length === 0 && <SettingsTableNoMatch colSpan={SERVICE_COLUMNS.length + 1} noun="services" />}
+                {table.shown.length === 0 && <SettingsTableNoMatch colSpan={SERVICE_COLUMN_IDS.length + 1} noun={t('plural')} />}
                 {table.paged.pageRows.map((row) => (
                   <tr key={row.key} data-service={row.name} className="align-top">
                     <SelectRowCell selection={selection} rowKey={row.key} label={row.label} disabled={saving || !editable} />

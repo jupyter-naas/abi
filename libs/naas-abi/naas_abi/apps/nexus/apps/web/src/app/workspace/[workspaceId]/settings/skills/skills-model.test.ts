@@ -1,6 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import type { Skill } from '@/stores/skills';
-import { skillCellValues, skillExportRow, skillSearchTexts, skillSortValue } from './skills-model';
+import { formatter } from '@/i18n/format';
+import { testTranslator } from '@/i18n/testing';
+import { skillCellValues, skillExportRow, skillSearchTexts, skillSortValue, type SkillText } from './skills-model';
+
+const t = testTranslator('en');
+/** The page's words, in English. */
+const text: SkillText = {
+  scope: (scope) => t(`settings.workspace.skills.scopes.${scope}`),
+  status: (on) => (on ? t('common.enabled') : t('common.disabled')),
+  yesNo: (on) => (on ? t('common.yes') : t('common.no')),
+  never: t('settings.workspace.skills.never'),
+  format: formatter('en'),
+};
 
 function skill(over: Partial<Skill> & Pick<Skill, 'id' | 'name' | 'slug'>): Skill {
   return {
@@ -30,35 +42,35 @@ describe('the skills table (as Settings › Users)', () => {
   const draft = skill({ id: 's2', name: 'Draft', slug: 'draft', enabled: false });
 
   it('filters Visibility and Enabled on what a row shows, Never for a skill never used', () => {
-    expect(skillCellValues(report, 'skill')).toEqual(['Weekly report']);
-    expect(skillCellValues(report, 'command')).toEqual(['/weekly-report']);
-    expect(skillCellValues(report, 'visibility')).toEqual(['Private']);
-    expect(skillCellValues(draft, 'visibility')).toEqual(['Workspace']);
-    expect(skillCellValues(report, 'enabled')).toEqual(['Enabled']);
-    expect(skillCellValues(draft, 'enabled')).toEqual(['Disabled']);
-    expect(skillCellValues(report, 'lastUsed')).toEqual([new Date('2026-11-20T10:00:00Z').toLocaleDateString()]);
-    expect(skillCellValues(draft, 'lastUsed')).toEqual(['Never']);
+    expect(skillCellValues(report, 'skill', text)).toEqual(['Weekly report']);
+    expect(skillCellValues(report, 'command', text)).toEqual(['/weekly-report']);
+    expect(skillCellValues(report, 'visibility', text)).toEqual(['Private']);
+    expect(skillCellValues(draft, 'visibility', text)).toEqual(['Workspace']);
+    expect(skillCellValues(report, 'enabled', text)).toEqual(['Enabled']);
+    expect(skillCellValues(draft, 'enabled', text)).toEqual(['Disabled']);
+    expect(skillCellValues(report, 'lastUsed', text)).toEqual(['11/20/2026']);
+    expect(skillCellValues(draft, 'lastUsed', text)).toEqual(['Never']);
   });
 
   it('sorts Last used by time, never used first', () => {
-    expect(skillSortValue(draft, 'lastUsed')).toBe(0);
-    expect(skillSortValue(report, 'lastUsed')).toBe(Date.parse('2026-11-20T10:00:00Z'));
-    expect(skillSortValue(report, 'skill')).toBe('Weekly report');
+    expect(skillSortValue(draft, 'lastUsed', text)).toBe(0);
+    expect(skillSortValue(report, 'lastUsed', text)).toBe(Date.parse('2026-11-20T10:00:00Z'));
+    expect(skillSortValue(report, 'skill', text)).toBe('Weekly report');
   });
 
   it('searches the name, slug, description, visibility and status', () => {
-    expect(skillSearchTexts(report)).toEqual([
+    expect(skillSearchTexts(report, text)).toEqual([
       'Weekly report',
       'weekly-report',
       'Writes the weekly report',
       'Private',
       'Enabled',
     ]);
-    expect(skillSearchTexts(draft)).toContain('Disabled');
+    expect(skillSearchTexts(draft, text)).toContain('Disabled');
   });
 
   it('exports a row as the table shows it', () => {
-    expect(skillExportRow(draft)).toEqual(['Draft', '/draft', '', 'Workspace', '', 'No']);
-    expect(skillExportRow(report)[5]).toBe('Yes');
+    expect(skillExportRow(draft, text)).toEqual(['Draft', '/draft', '', 'Workspace', '', 'No']);
+    expect(skillExportRow(report, text)[5]).toBe('Yes');
   });
 });

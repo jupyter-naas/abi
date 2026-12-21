@@ -4047,6 +4047,486 @@
             "description": "Niveaux de cache chaud et froid"
           }
         }
+      },
+      "agents": {
+        "count": "{count, plural, one {# agent} other {# agents}}",
+        "noun": "agent",
+        "plural": "agents",
+        "create": "Créer un agent",
+        "loading": "Chargement des agents…",
+        "loadError": "Impossible de charger les agents.",
+        "empty": {
+          "title": "Aucun agent configuré",
+          "description": "Utilisez Créer un agent, en haut à droite, pour créer votre premier agent."
+        },
+        "search": "Rechercher des agents…",
+        "deleteConfirm": {
+          "title": "Supprimer l’agent ?",
+          "description": "Voulez-vous vraiment supprimer cet agent ?"
+        },
+        "columns": {
+          "agent": "Agent",
+          "models": "Modèles",
+          "module": "Module"
+        },
+        "noModel": {
+          "notExposed": "Non exposé",
+          "notAssigned": "Non attribué"
+        },
+        "detail": {
+          "loadServiceFailed": "Impossible de charger l’agent depuis le service",
+          "notFoundInService": "Agent introuvable dans le service",
+          "loadFailed": "Impossible de charger l’agent",
+          "saveFailed": "Impossible d’enregistrer l’agent",
+          "loading": "Chargement de l’agent…",
+          "notFound": "Agent introuvable.",
+          "fromModule": "Du module <module></module>",
+          "builtHere": "Créé dans cet espace de travail",
+          "fields": {
+            "systemPrompt": "Prompt système",
+            "provider": "Fournisseur",
+            "modelId": "ID du modèle",
+            "logoUrl": "URL du logo"
+          },
+          "cards": {
+            "general": "Général",
+            "logoPreview": "Aperçu du logo",
+            "suggestions": "Suggestions",
+            "intents": "Intentions",
+            "tools": "Outils",
+            "subagents": "Sous-agents",
+            "metadata": "Métadonnées du service"
+          },
+          "noLogo": "Aucun logo défini",
+          "noSuggestions": "Aucune suggestion",
+          "noIntents": "Aucune intention",
+          "noTools": "Aucun outil configuré",
+          "noSubagents": "Aucun sous-agent configuré",
+          "intent": {
+            "value": "Valeur :",
+            "type": "Type :",
+            "target": "Cible :",
+            "scope": "Portée :"
+          },
+          "metadata": {
+            "id": "ID",
+            "class": "Classe",
+            "model": "Modèle"
+          }
+        },
+        "new": {
+          "createFailed": "Impossible de créer l’agent.",
+          "untitled": "Nouvel agent",
+          "meta": "Un agent que cet espace de travail crée : un modèle et un prompt.",
+          "create": "Créer un agent",
+          "nameRequired": "Nom *",
+          "namePlaceholder": "Nom de l’agent",
+          "icon": "Icône",
+          "descriptionPlaceholder": "Brève description",
+          "promptPlaceholder": "Vous êtes un assistant IA serviable…"
+        }
+      },
+      "skills": {
+        "count": "{count, plural, one {# compétence} other {# compétences}}",
+        "noun": "compétence",
+        "plural": "compétences",
+        "description": "Des prompts réutilisables, lancés dans le chat avec /'<slug>' ; /create-skill en écrit un pour vous",
+        "create": "Créer une compétence",
+        "search": "Rechercher des compétences…",
+        "empty": "Aucune compétence pour l’instant. Tapez /create-skill dans le chat, ou créez-en une ici.",
+        "enable": "Activer",
+        "disable": "Désactiver",
+        "thisChange": "ce changement",
+        "never": "Jamais",
+        "toggled": "/{slug} {on, select, true {activée} other {désactivée}}.",
+        "bulkDone": "{count, plural, one {# compétence {on, select, true {activée} other {désactivée}}} other {# compétences {on, select, true {activées} other {désactivées}}}}.",
+        "bulkFailed": "{reason} ({done} sur {total} modifiées)",
+        "updateFailed": "Impossible de mettre à jour la compétence",
+        "deleteFailed": "Impossible de supprimer la compétence",
+        "deleteConfirm": "Supprimer la compétence « /{slug} » ?",
+        "scopes": {
+          "user": "Privée",
+          "workspace": "Espace de travail",
+          "organization": "Organisation"
+        },
+        "scopeOptions": {
+          "user": "Privée (moi seulement)"
+        },
+        "columns": {
+          "skill": "Compétence",
+          "command": "Commande",
+          "visibility": "Visibilité",
+          "lastUsed": "Dernière utilisation"
+        },
+        "fields": {
+          "slug": "Slug",
+          "prompt": "Prompt",
+          "visibility": "Visibilité"
+        },
+        "detail": {
+          "saveFailed": "Impossible d’enregistrer la compétence",
+          "loading": "Chargement de la compétence…",
+          "creatorOnly": "Seul son créateur peut modifier cette compétence privée."
+        },
+        "new": {
+          "createFailed": "Impossible de créer la compétence.",
+          "untitled": "Nouvelle compétence",
+          "meta": "Un prompt réutilisable, lancé dans le chat avec /'<slug>'.",
+          "nameRequired": "Nom *",
+          "namePlaceholder": "Rapport hebdomadaire",
+          "slugPlaceholder": "rapport-hebdo (déduit du nom par défaut)",
+          "descriptionPlaceholder": "Une phrase qui décrit ce que fait cette compétence",
+          "promptRequired": "Prompt *",
+          "promptPlaceholder": "Le prompt réutilisable que l’agent appliquera quand cette compétence est invoquée"
+        }
+      },
+      "models": {
+        "everyModel": "Tous les modèles",
+        "count": "{count, plural, one {# modèle} other {# modèles}}",
+        "loading": "Chargement des modèles…",
+        "catalog": "Catalogue des modèles",
+        "catalogHint": "Tous les modèles qu’apportent les modules d’IA de la plateforme, chacun avec sa page",
+        "offerDescription": "{target, select, newOrganizations {Les modèles de chat qu’une nouvelle organisation commence par offrir à ses espaces de travail (une copie, faite une fois)} other {Les modèles de chat que les espaces de travail de cette organisation peuvent utiliser, dans l’ensemble de modèles de chaque personne}}",
+        "offeredTo": "{target, select, newOrganizations {Offerts à une nouvelle organisation} other {Offerts à ses espaces de travail}}",
+        "detail": {
+          "notFound": "Le modèle « {id} » est introuvable.",
+          "loadFailed": "Impossible de charger le modèle ({status}).",
+          "saveFailed": "Impossible d’enregistrer les modifications ({status}).",
+          "back": "Retour au catalogue",
+          "loading": "Chargement du modèle…",
+          "configured": "Configuré",
+          "notConfigured": "Non configuré",
+          "displayProperties": "Propriétés d’affichage",
+          "namePlaceholder": "Nom d’affichage du modèle",
+          "descriptionPlaceholder": "Courte description affichée dans la liste des modèles",
+          "imageUrl": "URL de l’image",
+          "imagePlaceholder": "https://… ou un chemin de ressource relatif",
+          "contextWindow": "Fenêtre de contexte",
+          "contextWindowPlaceholder": "p. ex. 200000",
+          "contextWindowInvalid": "La fenêtre de contexte doit être un nombre.",
+          "sourceIdentity": "Identité source (lecture seule)",
+          "modelId": "ID du modèle",
+          "provider": "Fournisseur",
+          "providerId": "ID du fournisseur",
+          "modulePath": "Chemin du module",
+          "saveChanges": "Enregistrer les modifications",
+          "saved": "Enregistré."
+        }
+      },
+      "modules": {
+        "count": "{count, plural, one {# module} other {# modules}}",
+        "noun": "module",
+        "plural": "modules",
+        "loading": "Chargement des modules…",
+        "empty": "Aucun module que vous pouvez offrir ici.",
+        "search": "Rechercher un module, des agents, des applications, des workflows, offert…",
+        "readOnly": "Lecture seule : l’IAM ne vous permet pas de modifier {name}.",
+        "descriptionGrant": "Ce que <link>{name}</link> accorde à qui la détient de chaque module, en entier ou élément par élément, dans les limites de l’offre de l’espace de travail{access, select, yes { ({accessName})} other {}}.",
+        "descriptionOffer": "{target, select, newOrganizations {Ce qu’une nouvelle organisation commence par offrir de chaque module (une copie, faite une fois), en entier ou élément par élément} organization {Ce que les espaces de travail de cette organisation peuvent offrir de chaque module, en entier ou élément par élément} other {Ce que cet espace de travail offre de chaque module, en entier ou élément par élément}}",
+        "columns": {
+          "module": "Module",
+          "kind": "Contenu",
+          "offer": "Offert",
+          "items": "Éléments"
+        },
+        "offer": {
+          "whole": "Module entier",
+          "items": "Élément par élément",
+          "none": "Non offert"
+        },
+        "group": {
+          "whole": "Module entier",
+          "partial": "En partie",
+          "none": "Non offert"
+        },
+        "itemsSummary": "{count, plural, one {# élément} other {# éléments}} : {names}",
+        "kindPart": "{kind} : {whole, select, true {en entier} other {{count, plural, one {# élément} other {# éléments}}}}",
+        "bulk": {
+          "offer": "Offrir",
+          "offerQuestion": "Offrir {count} {noun} en entier ?",
+          "offerDetail": "{count, plural, one {Chaque type de contenu en est offert, ce qu’il ajoutera aussi, en un seul enregistrement.} other {Chaque type de contenu de chacun est offert, ce qu’ils ajouteront aussi, en un seul enregistrement.}}",
+          "takeBack": "Retirer",
+          "takeBackQuestion": "Retirer {count} {noun} ?",
+          "takeBackDetail": "Chaque type de contenu et chaque élément offert un par un est retiré, en un seul enregistrement."
+        },
+        "errors": {
+          "read": "Impossible de lire ce que cet espace de travail offre.",
+          "list": "Impossible de les lister.",
+          "save": "Impossible d’enregistrer l’offre."
+        },
+        "saved": "{label} {on, select, true {ajouté à} other {retiré de}} {target, select, offer {l’offre} named {{policy}} other {la stratégie}}.",
+        "foldKind": "{open, select, true {Replier} other {Déplier}} {kind, select, agents {les agents} apps {les applications} workflows {les workflows} pipelines {les pipelines} other {les tâches planifiées}} de {module}",
+        "foldContents": "{open, select, true {Replier} other {Déplier}} le contenu de {module}",
+        "offerEvery": "Offrir {kind, select, agents {chaque agent} apps {chaque application} workflows {chaque workflow} pipelines {chaque pipeline} other {chaque tâche planifiée}} de {module}",
+        "every": "{kind, select, agents {Chaque agent} apps {Chaque application} workflows {Chaque workflow} pipelines {Chaque pipeline} other {Chaque tâche planifiée}} de {module}",
+        "offerItem": "Offrir {name}",
+        "offerAll": "Offrir tout {module}",
+        "notListed": "Ses éléments ne sont pas listés : offrez-les tous."
+      },
+      "apps": {
+        "count": "{count, plural, one {# application} other {# applications}}",
+        "noun": "application",
+        "plural": "applications",
+        "loading": "Chargement des applications…",
+        "empty": {
+          "title": "Aucune application dans cet espace de travail",
+          "description": "Aucun module de cet espace de travail n’a d’application que vous pouvez ouvrir. Les stratégies, dans Accès › Stratégies, décident qui ouvre quelle application."
+        },
+        "search": "Rechercher des applications…",
+        "openInNewTab": "Ouvrir dans un nouvel onglet",
+        "columns": {
+          "app": "Application",
+          "category": "Catégorie",
+          "source": "Source",
+          "url": "URL"
+        }
+      },
+      "coreServices": {
+        "title": "Services principaux",
+        "count": "{count, plural, one {# service} other {# services}}",
+        "noun": "service",
+        "plural": "services",
+        "exportSheet": "Services",
+        "loading": "Chargement des services…",
+        "empty": "Aucun service principal n’a de niveaux ici.",
+        "search": "Rechercher un service, un niveau, une action…",
+        "descriptionOrganization": "Jusqu’où chacun va avec chaque service du moteur dans tous les espaces de travail de cette organisation, administrateurs compris",
+        "descriptionWorkspace": "Jusqu’où chacun va ici avec chaque service du moteur, administrateurs compris ; le niveau de chaque personne s’applique en dessous",
+        "descriptionGrant": "Ce que <link>{name}</link> accorde à qui la détient de chaque service principal, jusqu’à un niveau, dans les limites de l’offre de l’espace de travail{access, select, yes { ({accessName})} other {}}.",
+        "columns": {
+          "service": "Service",
+          "access": "Accès"
+        },
+        "saved": "{label} : {level}.",
+        "bulkSaved": "{count, plural, one {# service} other {# services}} : {level}.",
+        "errors": {
+          "read": "Impossible de lire les services principaux.",
+          "save": "Enregistrement impossible."
+        }
+      },
+      "orchestrations": {
+        "count": "{count, plural, one {# orchestration} other {# orchestrations}}",
+        "noun": "orchestration",
+        "plural": "orchestrations",
+        "loading": "Chargement des orchestrations…",
+        "empty": {
+          "title": "Aucune orchestration dans cet espace de travail",
+          "description": "Les modules que cet espace de travail offre n’exécutent aucune tâche planifiée, aucun workflow ni pipeline."
+        },
+        "search": "Rechercher des orchestrations…",
+        "hidden": "Seuls les modules que cet espace de travail offre sont listés : {count} {count, plural, one {autre orchestration appartient} other {autres orchestrations appartiennent}} à d’autres.",
+        "offerModule": "Offrir un module dans Modules",
+        "columns": {
+          "module": "Module",
+          "key": "Clé"
+        },
+        "errors": {
+          "load": "Impossible de charger les orchestrations (HTTP {status}).",
+          "loadWorkflows": "Impossible de charger les workflows."
+        }
+      },
+      "datasets": {
+        "count": "{count, plural, one {# espace de noms} other {# espaces de noms}}",
+        "loading": "Chargement des jeux de données…",
+        "empty": "Aucun espace de noms de jeux de données.",
+        "search": {
+          "offered": "offert",
+          "notOffered": "non offert",
+          "closedAbove": "fermé par l’organisation",
+          "gone": "disparu"
+        },
+        "description": "Les jeux de données {target, select, newOrganizations {qu’une nouvelle organisation commence par offrir à ses espaces de travail (une copie, faite une fois)} organization {que les espaces de travail de cette organisation peuvent utiliser} other {que cet espace de travail utilise}}, par espace de noms{access, select, yes { (<link>{name}</link>)} other {}}.",
+        "columns": {
+          "namespace": "Espace de noms",
+          "tables": "Jeux de données",
+          "source": "Source",
+          "offered": "Offert",
+          "closedAbove": "Fermé par l’organisation"
+        },
+        "sources": {
+          "own": "Le sien",
+          "shared": "Partagé",
+          "given": "Donné",
+          "person": "Celui d’une personne",
+          "workspace": "Celui d’un autre espace de travail",
+          "notGiven": "Non donné"
+        },
+        "notes": {
+          "goneGiven": "N’est plus dans le déploiement : donné ici seulement.",
+          "goneClosed": "N’est plus dans le déploiement : fermé ici seulement.",
+          "holderGives": "Seul qui le détient le donne (l’administrateur de la plateforme)."
+        },
+        "offered": "Offert",
+        "notOffered": "Non offert",
+        "wholeNamespace": "Espace de noms entier",
+        "someOf": "{offered} sur {count, plural, one {# jeu de données} other {# jeux de données}}",
+        "bulk": {
+          "offer": "Offrir",
+          "takeBack": "Retirer",
+          "onDetail": "Leurs jeux de données reviennent, en un seul enregistrement.",
+          "offDetail": "Leurs jeux de données sont masqués, agents compris, en un seul enregistrement."
+        },
+        "errors": {
+          "read": "Impossible de lire les jeux de données.",
+          "save": "Enregistrement impossible."
+        },
+        "saved": "{name} : {state, select, givenWhole {donné en entier} offeredWhole {offert en entier} takenBack {retiré} offered {offert} other {non offert}}.",
+        "bulkSaved": "{count, plural, one {# espace de noms {on, select, true {offert} other {retiré}}} other {# espaces de noms {on, select, true {offerts} other {retirés}}}}.",
+        "nouns": {
+          "namespace": "espace de noms",
+          "dataset": "jeu de données",
+          "item": "élément"
+        },
+        "plurals": {
+          "namespace": "espaces de noms",
+          "dataset": "jeux de données",
+          "item": "éléments"
+        },
+        "thisChange": "ce changement",
+        "fold": "{open, select, true {Replier} other {Déplier}} les jeux de données de {name}",
+        "offerAll": "Offrir tout {name}",
+        "offerItem": "Offrir {name}",
+        "searchPlaceholder": "Rechercher un espace de noms, offert, non offert…"
+      },
+      "vectors": {
+        "count": "{count, plural, one {# collection} other {# collections}}",
+        "noun": "collection",
+        "plural": "collections",
+        "loading": "Chargement des collections…",
+        "empty": {
+          "title": "Aucune collection de vecteurs de la plateforme.",
+          "description": "Les collections placées dans un espace de travail lui appartiennent : aucune offre ne les ferme."
+        },
+        "searchPlaceholder": "Rechercher une collection, offerte, non offerte…",
+        "description": "Les collections de vecteurs de la plateforme {target, select, newOrganizations {qu’une nouvelle organisation commence par offrir à ses espaces de travail (une copie, faite une fois)} organization {que les espaces de travail de cette organisation peuvent utiliser} other {que cet espace de travail utilise}}{access, select, yes { (<link>{name}</link>)} other {}}. {target, select, workspace {Cet espace de travail} other {Un espace de travail}} utilise toujours les siennes.",
+        "columns": {
+          "collection": "Collection",
+          "offered": "Offerte",
+          "closedAbove": "Fermée par l’organisation"
+        },
+        "notes": {
+          "goneGiven": "N’est plus dans la base vectorielle : donnée ici seulement.",
+          "goneClosed": "N’est plus dans la base vectorielle : fermée ici seulement.",
+          "holderGives": "Seul qui la détient la donne (l’administrateur de la plateforme)."
+        },
+        "offered": "Offerte",
+        "notOffered": "Non offerte",
+        "search": {
+          "offered": "offerte",
+          "notOffered": "non offerte",
+          "closedAbove": "fermée par l’organisation",
+          "gone": "disparue"
+        },
+        "bulk": {
+          "offer": "Offrir",
+          "takeBack": "Retirer",
+          "onDetail": "Elles réapparaissent dans Vecteurs, en un seul enregistrement.",
+          "offDetail": "Elles sont masquées de Vecteurs, agents compris, en un seul enregistrement."
+        },
+        "errors": {
+          "read": "Impossible de lire les collections.",
+          "save": "Enregistrement impossible."
+        },
+        "saved": "{name} : {state, select, given {donnée} offered {offerte} takenBack {retirée} other {non offerte}}.",
+        "bulkSaved": "{count, plural, one {# collection {on, select, true {offerte} other {retirée}}} other {# collections {on, select, true {offertes} other {retirées}}}}.",
+        "thisChange": "ce changement",
+        "offerItem": "Offrir {name}"
+      },
+      "ontologies": {
+        "noun": "ontologie",
+        "plural": "ontologies",
+        "badgeEvery": "Tous les fichiers · {count}",
+        "badgeSome": "{offered} sur {count, plural, one {# fichier} other {# fichiers}}",
+        "loading": "Chargement des ontologies…",
+        "empty": "Aucun fichier d’ontologie n’est listé sur ce déploiement.",
+        "searchPlaceholder": "Rechercher des ontologies, des modules…",
+        "description": "Les fichiers d’ontologie {target, select, newOrganizations {qu’une nouvelle organisation commence par offrir à ses espaces de travail (une copie, faite une fois)} other {que les espaces de travail de cette organisation peuvent offrir}}{access, select, yes { (<link>{name}</link>)} other {}}. {every, select, yes {Tous les fichiers, y compris ceux ajoutés plus tard : en retirer un nomme les autres.} other {Chaque espace de travail choisit parmi eux.}}",
+        "readOnly": "Lecture seule : l’IAM ne vous permet pas de modifier {name}.",
+        "noAccessPolicy": "Pas encore de stratégie d’accès.",
+        "columns": {
+          "name": "Ontologie",
+          "id": "Id",
+          "module": "Module",
+          "offered": "Offerte",
+          "closedAbove": "Fermée au-dessus"
+        },
+        "notes": {
+          "unavailable": "Indisponible dans le catalogue actuel : offerte ici seulement."
+        },
+        "offered": "Offerte",
+        "notOffered": "Non offerte",
+        "search": {
+          "closedAbove": "fermée au-dessus"
+        },
+        "bulk": {
+          "offer": "Offrir",
+          "takeBack": "Retirer",
+          "onDetail": "Leurs espaces de travail peuvent les offrir, en un seul enregistrement.",
+          "offDetail": "Plus aucun espace de travail ne les lit, en un seul enregistrement."
+        },
+        "errors": {
+          "read": "Impossible de lire les fichiers d’ontologie.",
+          "save": "Enregistrement impossible."
+        },
+        "saved": "{name} : {on, select, true {offerte} other {non offerte}}.",
+        "bulkSaved": "{count, plural, one {# ontologie {on, select, true {offerte} other {retirée}}} other {# ontologies {on, select, true {offertes} other {retirées}}}}.",
+        "thisChange": "ce changement",
+        "offerItem": "Offrir {name}"
+      },
+      "files": {
+        "count": "{count, plural, one {# type de fichiers} other {# types de fichiers}}",
+        "plural": "fichiers",
+        "loading": "Chargement des fichiers…",
+        "searchPlaceholder": "Rechercher des fichiers, un accès…",
+        "saveButton": "{state, select, saved {Enregistré !} saving {Enregistrement…} other {Enregistrer les modifications}}",
+        "columns": {
+          "files": "Fichiers",
+          "access": "Accès"
+        },
+        "workspaceFiles": {
+          "label": "Fichiers de l’espace de travail",
+          "disabled": "La fonctionnalité Fichiers n’est pas activée sur ce déploiement",
+          "above": "Les fichiers propres à chaque espace de travail : si ses espaces de travail peuvent les offrir",
+          "description": "Les fichiers propres à l’espace de travail",
+          "everyone": "Tout le monde",
+          "nobody": "Personne"
+        },
+        "descriptions": {
+          "org_files": "Les fichiers partagés de l’organisation",
+          "platform_files": "Les fichiers partagés sur toute la plateforme",
+          "system_files": "Les fichiers propres au déploiement, en lecture seule"
+        },
+        "givenByEach": "{what}, donnés par chaque espace de travail dans les limites de ce que ses administrateurs détiennent",
+        "givenHere": "{label}, donnés à cet espace de travail",
+        "setInEach": "Défini dans chaque espace de travail",
+        "setByDeployment": "Défini par le déploiement",
+        "modes": {
+          "off": "Désactivé",
+          "read": "Lecture",
+          "write": "Lecture et écriture"
+        },
+        "modeHints": {
+          "off": "Les personnes de cet espace de travail n’obtiennent pas ces fichiers par lui",
+          "read": "Elles listent et lisent ces fichiers",
+          "write": "Les membres les écrivent et les suppriment aussi ; les lecteurs les lisent"
+        },
+        "myFiles": {
+          "label": "Mes fichiers",
+          "description": "Chaque membre écrit les siens ; les lecteurs {viewers, select, read {lisent les leurs} other {n’en ont pas}}. Un réglage du déploiement, pas de l’espace de travail"
+        },
+        "errors": {
+          "read": "Impossible de lire les fichiers de cet espace de travail.",
+          "save": "Enregistrement impossible."
+        },
+        "draft": {
+          "conflicts": "Modifié ailleurs depuis que vous avez commencé : enregistrer conserve vos choix.",
+          "unsaved": "Modifications non enregistrées.",
+          "discard": "Annuler les modifications"
+        }
+      },
+      "notInWorkspace": {
+        "title": "{label} ne vous est pas disponible dans cet espace de travail",
+        "description": "Les stratégies décident de ce que vous pouvez utiliser ici, dans Accès › Stratégies."
       }
     },
     "organization": {
