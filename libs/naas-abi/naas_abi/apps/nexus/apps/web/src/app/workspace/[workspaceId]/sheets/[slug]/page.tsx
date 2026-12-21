@@ -23,6 +23,9 @@ import {
 } from '@/components/sheets/sheets-outline';
 import { downloadSheetsWorkbookXlsx } from '@/lib/export-sheets-workbook-xlsx';
 import { SheetsStatusBar } from '@/components/office/office-status-bar';
+import { OfficeReadPage } from '@/components/office/office-read';
+import { Loading } from '@/components/ui/spinner';
+import { isMobileViewport, useIsMobile } from '@/hooks/use-is-mobile';
 import {
   openSheetsAgentPane,
   sheetsApiErrorMessage,
@@ -182,6 +185,8 @@ export default function SheetsEditorPage() {
   const runtimeDetail = useSheetsStore((s) => s.runtimeDetail);
   const refreshToken = useSheetsStore((s) => s.refreshToken);
   const agentWriting = useSheetsStore((s) => s.agentWriting);
+  // A phone reads the workbook; editing, and so the agent pane and the runtime, are a computer's (D1).
+  const isPhone = useIsMobile();
 
   const [title, setTitle] = useState(slug);
   const [html, setHtml] = useState('');
@@ -205,11 +210,13 @@ export default function SheetsEditorPage() {
   const saveInFlight = useRef(false);
   const saveRef = useRef<() => Promise<void>>(async () => {});
   const refreshRef = useRef<() => Promise<void>>(async () => {});
+  // A phone reads without the runtime; a window widened past a phone's width starts it then.
+  const runtimeSkippedRef = useRef(false);
 
   useEffect(() => {
-    if (!slug) return;
+    if (!slug || isPhone) return;
     openSheetsAgentPane({ slug });
-  }, [slug]);
+  }, [slug, isPhone]);
 
   useEffect(() => {
     setSelectedIndex(0);
@@ -260,13 +267,15 @@ export default function SheetsEditorPage() {
     async (opts?: { quiet?: boolean; ensureRuntime?: boolean }) => {
       if (!workspaceId || !slug) return;
       const quiet = Boolean(opts?.quiet);
-      const ensureRuntime = opts?.ensureRuntime !== false;
+      const wantsRuntime = opts?.ensureRuntime !== false;
+      const ensureRuntime = wantsRuntime && !isMobileViewport();
+      if (wantsRuntime && !ensureRuntime) runtimeSkippedRef.current = true;
       const gen = ++loadGenRef.current;
       if (quiet) {
         setRefreshing(true);
       } else {
         setLoading(true);
-        setRuntimeStatus('ensuring');
+        if (ensureRuntime) setRuntimeStatus('ensuring');
       }
       setError(null);
       try {
@@ -377,6 +386,12 @@ export default function SheetsEditorPage() {
   useEffect(() => {
     void loadWorkbook({ quiet: false, ensureRuntime: true });
   }, [loadWorkbook]);
+
+  useEffect(() => {
+    if (isPhone || !runtimeSkippedRef.current) return;
+    runtimeSkippedRef.current = false;
+    void loadWorkbook({ quiet: true, ensureRuntime: true });
+  }, [isPhone, loadWorkbook]);
 
   // Auto-refresh when Abi (or store) bumps refreshToken after a sheets write tool.
   useEffect(() => {
@@ -694,6 +709,22 @@ export default function SheetsEditorPage() {
       }
     />
   );
+
+  if (isPhone) {
+    return (
+      <OfficeReadPage title={title} loading={loading} loader={<Loading label="Loading workbook…" className="flex-1" />} error={error}>
+        <WorkbookGrid
+          key={slug}
+          readOnly
+          html={html}
+          workspaceId={workspaceId}
+          selectedIndex={currentIndex}
+          onSelect={setSelectedIndex}
+          onChange={() => undefined}
+        />
+      </OfficeReadPage>
+    );
+  }
 
   if (loading) {
     return (

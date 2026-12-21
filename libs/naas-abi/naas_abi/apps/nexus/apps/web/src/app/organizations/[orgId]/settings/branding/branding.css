@@ -44,7 +44,7 @@
   gap: var(--space-6);
 }
 
-@media (max-width: 900px) {
+@media (max-width: 1023px) {
   .org-settings-branding-logos {
     grid-template-columns: minmax(0, 1fr);
   }

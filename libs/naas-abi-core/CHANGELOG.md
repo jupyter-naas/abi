@@ -64,6 +64,14 @@
 
 <!-- version list -->
 
+## v7.5.1 (2026-12-21)
+
+### Bug Fixes
+
+- **iam**: Keep organization allow-lists small and grantable fast
+  ([`cab0e4c`](https://github.com/jupyter-naas/abi/commit/cab0e4c6e2c1013bb56859accad3ce919bf9444d))
+
+
 ## v7.5.0 (2026-12-20)
 
 ### Features

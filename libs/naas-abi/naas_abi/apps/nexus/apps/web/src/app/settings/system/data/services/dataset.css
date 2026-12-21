@@ -33,7 +33,7 @@
 }
 
 .data-dataset-stats dt {
-  font-size: 10px;
+  font-size: var(--font-size-micro);
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--muted-foreground-hex);

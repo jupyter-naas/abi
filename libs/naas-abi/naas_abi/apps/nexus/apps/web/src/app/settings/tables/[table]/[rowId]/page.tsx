@@ -9,7 +9,6 @@ import { useConfirm } from '@/components/ui/dialogs';
 import { OrgSettingsPageHeader } from '@/app/organizations/[orgId]/settings/components/org-settings-page-header';
 import { cellText, NULL_LABEL, REDACTED_LABEL, type CellValue } from '../../../lib/table-cells';
 import { platformTablePath } from '../../../lib/tables';
-import { useTablesView } from '../../../lib/tables-view';
 import '@/app/organizations/[orgId]/settings/users/users.css';
 import { readApiError, safeDecode } from '../../../lib/page-helpers';
 
@@ -116,7 +115,6 @@ export default function PlatformTableRowPage() {
         }
         const loaded: PlatformTableRow = await res.json();
         setData(loaded);
-        useTablesView.getState().rememberLabels([loaded]);
       } catch {
         if (!cancelled) setLoadError('Failed to load this row. Please try again.');
       } finally {

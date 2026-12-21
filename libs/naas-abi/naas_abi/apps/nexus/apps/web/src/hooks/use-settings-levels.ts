@@ -181,24 +181,22 @@ export function useSettingsLevels({ organization }: { organization?: PageOrganiz
 
 /**
  * A Settings layout's levels: the tabs of its header (`settingsTabs`) and the level its
- * column lists, the page's. ``mobile``: a tab opens its level's list.
+ * column lists, the page's.
  */
 export function useSettingsTabs({
   organization,
-  mobile,
 }: {
   organization?: PageOrganization;
-  mobile: boolean;
-}): { tabs: SettingsTab[]; level: SettingsLevel | null; pagesReady: boolean } {
+} = {}): { tabs: SettingsTab[]; level: SettingsLevel | null; pagesReady: boolean } {
   const pathname = usePathname() ?? '';
   const { levels, pagesReady } = useSettingsLevels({ organization });
   const view = useMemo(
     () => ({
-      tabs: settingsTabs(levels, pathname, { mobile, lastVisited: settingsLevelReturnPath }),
+      tabs: settingsTabs(levels, pathname, { lastVisited: settingsLevelReturnPath }),
       level: currentSettingsLevel(levels, pathname),
       pagesReady,
     }),
-    [levels, pathname, mobile, pagesReady]
+    [levels, pathname, pagesReady]
   );
   return view;
 }

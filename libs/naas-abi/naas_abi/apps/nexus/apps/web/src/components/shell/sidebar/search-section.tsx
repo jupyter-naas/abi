@@ -56,7 +56,7 @@ export function SearchSection({ collapsed, detailOnly }: { collapsed: boolean; d
       <Link href={href(null)} aria-current={active === null ? 'page' : undefined} className="shell-sidebar-home">
         <LayoutGrid size={14} aria-hidden="true" />
         <span>All topics</span>
-        <span className="text-[10px] text-muted-foreground">{onCount}/{scopes.length} on</span>
+        <span className="text-micro text-muted-foreground">{onCount}/{scopes.length} on</span>
       </Link>
 
       {scopeGroups(scopes).map(group => {
@@ -66,7 +66,7 @@ export function SearchSection({ collapsed, detailOnly }: { collapsed: boolean; d
             <div className="flex items-center justify-between px-2 py-1 text-xs font-medium text-muted-foreground">
               <span>{group.label}</span>
               {(group.id === 'web' ? webEngines.length : group.scopes.length) > 1 && (
-                <button type="button" className="text-[10px] hover:text-foreground"
+                <button type="button" className="text-micro hover:text-foreground"
                   onClick={() => {
                     if (group.id !== 'web') { group.scopes.forEach(scope => setScopeOn(scope.id, !allOn)); return; }
                     webEngines.filter(e => e.enabled === allOn).forEach(e => toggleSource(e.id));
@@ -96,7 +96,7 @@ export function SearchSection({ collapsed, detailOnly }: { collapsed: boolean; d
                       className={cn('flex min-w-0 flex-1 items-center gap-2', !on && 'text-muted-foreground')}>
                       <TopicIcon name={scope.icon} className="flex-shrink-0" />
                       <span className="flex-1 truncate">{scope.label}</span>
-                      {hits !== null && <span className="text-[10px] text-muted-foreground">{hits}</span>}
+                      {hits !== null && <span className="text-micro text-muted-foreground">{hits}</span>}
                     </Link>
                     <ScopeSwitch label={scope.label} on={on} onChange={() => setScopeOn(scope.id, !on)} />
                   </div>

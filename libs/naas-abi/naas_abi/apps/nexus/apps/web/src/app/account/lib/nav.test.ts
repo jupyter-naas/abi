@@ -10,6 +10,7 @@ describe('Account menu', () => {
       '/account/profile',
       '/account/appearance',
       '/account/api-keys',
+      '/account/usage',
       '/account/notifications',
       '/account/machines',
       '/account/logins',
@@ -18,7 +19,7 @@ describe('Account menu', () => {
 });
 
 describe('accountSettingsNavFor', () => {
-  const base = ['Profile', 'Appearance', 'API Keys'];
+  const base = ['Profile', 'Appearance', 'API Keys', 'Usage'];
 
   it('lists Notifications only when the platform offers it', () => {
     expect(labels(accountSettingsNavFor())).toEqual(base);

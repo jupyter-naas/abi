@@ -296,15 +296,6 @@ function FilesBrowser() {
   }, [activeContextMenu, toolbarMenuOpen]);
 
   useEffect(() => {
-    if (!addSheetOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setAddSheetOpen(false);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [addSheetOpen]);
-
-  useEffect(() => {
     return () => {
       if (pdfViewerUrl) {
         URL.revokeObjectURL(pdfViewerUrl);

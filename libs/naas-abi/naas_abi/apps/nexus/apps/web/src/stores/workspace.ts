@@ -599,6 +599,23 @@ const mapApiConversation = (conversation: ApiConversation): Conversation => ({
 });
 
 /**
+ * The composer once the open conversation's row arrives after it was opened (#2115).
+ * Opening a listed conversation restores its agent as a pick (`setActiveConversation`);
+ * one opened before its row was known got the roster's default instead, so the row
+ * restores it then. Nothing when the row was already there (opening restored it), or the
+ * person picked an agent meanwhile.
+ */
+function restoreArrivedConversationAgent(
+  state: WorkspaceState,
+  arrived: Conversation | undefined,
+): Partial<WorkspaceState> {
+  if (!arrived?.agent || state.agentExplicitlySelected) return {};
+  if (state.activeConversationId !== arrived.id) return {};
+  if (state.conversations.some((c) => c.id === arrived.id)) return {};
+  return { selectedAgent: arrived.agent, agentExplicitlySelected: true };
+}
+
+/**
  * Opening the chat pane closes the left column to free the screen; closing the pane
  * gives it back, unless a column was opened meanwhile. The Workspaces picker (left of
  * the dock) stays as it is.
@@ -1289,11 +1306,15 @@ export const useWorkspaceStore = create<WorkspaceState>()(
           state.activeConversationId && knownIds.has(state.activeConversationId)
             ? state.activeConversationId
             : null;
+        const active = activeConversationId
+          ? mergedWorkspaceConversations.find((c) => c.id === activeConversationId)
+          : undefined;
         return {
           conversations,
           paneOpenTabIds,
           paneConversationId,
           activeConversationId,
+          ...restoreArrivedConversationAgent(state, active),
         };
       });
     } catch (error) {
@@ -1346,6 +1367,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         return {
           conversations,
           ...(syncAgent ? { selectedAgent: mapped.agent } : {}),
+          ...restoreArrivedConversationAgent(state, merged),
         };
       });
     } catch (error) {
@@ -1992,6 +2014,9 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         // The column the chat pane closed for now is the one to show after a reload
         // (the pane is not kept open across one).
         activePanelSection: state.activePanelSection ?? state.panelSectionBeforePane,
+        // A closed column (null) stays closed after a reload only if one was ever open:
+        // with no last column, none was chosen yet (home-route.ts, panelFromPathChange).
+        lastActivePanelSection: state.lastActivePanelSection,
         dockWidth: state.dockWidth,
         sectionPanelWidth: state.sectionPanelWidth,
         aiPaneWidth: state.aiPaneWidth,

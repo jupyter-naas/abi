@@ -1,0 +1,47 @@
+.usage-calendar-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.usage-calendar-content {
+  width: max-content;
+  padding-bottom: 4px;
+}
+
+.usage-calendar {
+  display: grid;
+  grid-template-rows: 18px repeat(7, 12px);
+  gap: 3px;
+  align-items: center;
+}
+
+.usage-calendar-month,
+.usage-calendar-day {
+  color: hsl(var(--muted-foreground));
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.usage-calendar-cell {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border: 1px solid hsl(var(--border) / 0.4);
+  border-radius: 2px;
+}
+
+.usage-calendar-cell[data-in-period='false'] {
+  opacity: 0.45;
+}
+
+.usage-calendar-cell[data-in-period='true'] {
+  border-color: hsl(var(--foreground) / 0.35);
+}
+
+.usage-calendar-legend {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 4px;
+  margin-top: 12px;
+}

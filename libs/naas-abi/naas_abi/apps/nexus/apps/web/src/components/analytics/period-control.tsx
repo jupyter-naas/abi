@@ -16,9 +16,30 @@ export function PeriodControl({
   timeZone: string;
 }) {
   return (
+    <CalendarPeriodControl
+      value={value}
+      onChange={onChange}
+      timeZone={timeZone}
+      periods={ANALYTICS_PERIODS}
+    />
+  );
+}
+
+export function CalendarPeriodControl<P extends string>({
+  value,
+  onChange,
+  timeZone,
+  periods,
+}: {
+  value: P;
+  onChange: (period: P) => void;
+  timeZone: string;
+  periods: readonly { id: P; label: string }[];
+}) {
+  return (
     <div className="flex flex-wrap items-center gap-3">
       <div role="radiogroup" aria-label="Period" className="flex items-center border border-border bg-card">
-        {ANALYTICS_PERIODS.map((p) => {
+        {periods.map((p) => {
           const active = p.id === value;
           return (
             <button

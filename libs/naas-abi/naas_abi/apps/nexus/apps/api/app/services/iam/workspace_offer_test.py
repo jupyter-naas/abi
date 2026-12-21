@@ -12,6 +12,7 @@ from naas_abi.apps.nexus.apps.api.app.core.config import FeatureFlagsConfig
 from naas_abi.apps.nexus.apps.api.app.services.iam import container_defaults
 from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import (
     NOTHING_SID,
+    not_held,
     nothing_document,
     plan_and_apply,
     sync,
@@ -23,6 +24,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
     scoped_resource,
     workspace_container,
 )
+from naas_abi.apps.nexus.apps.api.app.services.iam.ontologies_offer import with_every_file
 from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
 from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
     WHOLE_MODULE,
@@ -254,6 +256,49 @@ def test_a_module_turned_on_in_w_only_is_reachable_in_w_not_in_w2(world):
         # Adding what is offered already changes nothing.
         assert not widen_offer(world.iam, records[W].access_policy_id, seeded)
     assert _uses(world, "olivia", _scope(*sales, W2))
+
+
+def test_widening_an_organization_writes_nothing_it_allows_already(world):
+    """Issue #2162: an organization's seeds named again what its whole modules and its
+    every-file statement allowed, past ``MAX_DOCUMENT_BYTES``."""
+    records, report = _make(world, {"w": Offer.of(modules=["acme.sales"], features=["chat"])})
+    assert not report.failed
+    org = records[org_container("acme")].access_policy_id
+    with as_service_account("api"):
+        policy = world.iam.get_policy(org)
+        world.iam.update_policy(
+            policy.id,
+            expected_revision=policy.revision,
+            document=with_every_file(policy.document, True),
+        )
+        before = world.iam.get_policy(org).document.to_dict()
+        covered = Offer.of(
+            agents=[("acme.sales", "SalesAgent"), ("acme.sales", "OtherAgent")],
+            apps=[("acme.sales", "Board")],
+            ontologies=[f"acme:file{i}.ttl" for i in range(50)],
+        )
+        assert not widen_offer(world.iam, org, covered)
+        assert world.iam.get_policy(org).document.to_dict() == before
+        # What it does not allow yet is still added.
+        assert widen_offer(world.iam, org, Offer.of(agents=[("acme.hr", "HrAgent")]))
+        after = offer_of(world.iam.get_policy(org).document)
+    assert after.agents == {("acme.sales", WHOLE_MODULE), ("acme.hr", "HrAgent")}
+    assert not after.ontologies
+
+
+def test_not_held_keeps_what_a_whole_module_or_every_file_does_not_allow():
+    held = Offer.of(modules=["acme.sales"], ontologies=["acme:a.ttl"])
+    offer = Offer.of(
+        agents=[("acme.sales", "SalesAgent"), ("acme.hr", "HrAgent")],
+        ontologies=["acme:a.ttl", "acme:b.ttl"],
+        features=["chat"],
+    )
+    assert not_held(offer, held, every_file=False) == Offer.of(
+        agents=[("acme.hr", "HrAgent")], ontologies=["acme:a.ttl", "acme:b.ttl"], features=["chat"]
+    )
+    assert not_held(offer, held, every_file=True) == Offer.of(
+        agents=[("acme.hr", "HrAgent")], features=["chat"]
+    )
 
 
 def test_a_workspace_offering_more_agents_than_one_statement_holds_reaches_each(world):

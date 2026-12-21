@@ -21,8 +21,9 @@ export const ADMIN_EMAIL = process.env.NEXUS_ADMIN_EMAIL || 'admin@example.com';
 const CODE_TIMEOUT_MS = 30_000;
 const POLL_MS = 500;
 // The code page of the provider: a field named `code`; its email page: a field named `email`.
+// The code page carries the address too, in a hidden field: not the email page's.
 const CODE_FIELD = 'input[name="code"]';
-const EMAIL_FIELD = 'input[name="email"]';
+const EMAIL_FIELD = 'input[name="email"]:not([type="hidden"])';
 
 export function mailDirectory(): string {
   const configured = process.env.NEXUS_E2E_MAIL_DIR;

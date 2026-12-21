@@ -5,3 +5,66 @@
   color: var(--workspace-accent, var(--color-primary));
   background-color: color-mix(in srgb, var(--workspace-accent, var(--color-primary)) 10%, transparent);
 }
+
+/* A phone. The Table view reads as cards: the title on its own line, the row's values under it on one
+ * muted line (a value the row lacks left out), the whole row a tap target. Sorting and
+ * filtering stay in the view bar; the column heads and the trailing hint go. */
+@media (max-width: 767px) {
+  .database-view-table {
+    overflow: visible;
+  }
+
+  .database-view-table table {
+    display: block;
+    min-width: 0;
+  }
+
+  .database-view-table tbody {
+    display: block;
+  }
+
+  /* A filtered-out table keeps no empty frame. */
+  .database-view-table[data-empty],
+  .database-view-table thead,
+  .database-view-table colgroup,
+  .database-view-table .database-view-trailing {
+    display: none;
+  }
+
+  .database-view-table tbody tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 6px;
+    padding: 10px var(--space-3);
+  }
+
+  .database-view-table tbody td {
+    display: block;
+    min-width: 0;
+    padding: 0;
+  }
+
+  /* The title column's width (`titleWidth`) is the table's, not a card's. */
+  .database-view-table td.database-view-title {
+    flex-basis: 100%;
+    max-width: none;
+  }
+
+  .database-view-table td.database-view-value {
+    display: flex;
+    align-items: baseline;
+    max-width: 100%;
+    font-size: var(--font-size-xs);
+    color: hsl(var(--muted-foreground));
+  }
+
+  .database-view-table td.database-view-value[data-empty] {
+    display: none;
+  }
+
+  .database-view-table td.database-view-value:not([data-empty]) ~ td.database-view-value:not([data-empty])::before {
+    content: '·';
+    margin-right: 6px;
+  }
+}

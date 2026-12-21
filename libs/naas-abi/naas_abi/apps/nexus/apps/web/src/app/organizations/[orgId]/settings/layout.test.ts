@@ -9,6 +9,8 @@ const state = vi.hoisted(() => ({
   readsAnalytics: false,
   primary: '#112233',
   organizationReads: 0,
+  mobile: false,
+  holdOrgRead: null as Promise<void> | null,
 }));
 
 vi.mock('next/navigation', () => ({
@@ -23,7 +25,7 @@ vi.mock('next/link', async () => {
       createElement('a', { href, ...rest }, children as never),
   };
 });
-vi.mock('@/hooks/use-is-mobile', () => ({ useIsMobile: () => false }));
+vi.mock('@/hooks/use-is-mobile', () => ({ useIsMobile: () => state.mobile }));
 vi.mock('@/hooks/use-dev-route-warmup', () => ({ useDevRouteWarmup: () => undefined }));
 vi.mock('@/hooks/use-platform-settings-access', () => ({
   usePlatformSettingsAccess: () => ({ status: 'ready', actions: {}, retry: () => undefined }),
@@ -69,6 +71,7 @@ vi.mock('@/stores/auth', () => ({
       return new Response(JSON.stringify([{ id: 'acme' }, { id: 'beta' }]), { status: 200 });
     }
     state.organizationReads += 1;
+    if (state.holdOrgRead) await state.holdOrgRead;
     return new Response(
       JSON.stringify({ name: 'Acme', current_user_role: state.role, primary_color: state.primary }),
       { status: 200 }
@@ -87,7 +90,11 @@ afterEach(async () => {
   mounted = null;
   state.replaced = [];
   state.readsAnalytics = false;
+  state.mobile = false;
+  state.primary = '#112233';
+  state.holdOrgRead = null;
   window.sessionStorage.clear();
+  window.localStorage.clear();
 });
 
 async function render(): Promise<string> {
@@ -153,6 +160,17 @@ describe('organization settings by URL (UJ-O1)', () => {
     expect(settingsLevelReturnPath('organization')).toBe('/organizations/acme/settings/general');
   });
 
+  it('show the desktop-only gate on a phone, and remember nothing (#2100)', async () => {
+    state.role = 'admin';
+    state.access = { actions: { 'iam:ListPolicies': true } };
+    state.mobile = true;
+    const text = await render();
+    expect(text).toContain('Open Nexus on a larger screen to use Organization settings');
+    expect(text).not.toContain('GENERAL PAGE');
+    expect(text).not.toContain('Users');
+    expect(settingsReturnPath('nothing')).toBe('nothing');
+  });
+
   it('restyle on a branding update without remounting the page (#1607)', async () => {
     state.role = 'admin';
     state.access = { actions: { 'iam:ListPolicies': true } };
@@ -183,5 +201,24 @@ describe('organization settings by URL (UJ-O1)', () => {
     expect(mounted.host.querySelector<HTMLInputElement>('[data-page]')!.value).toBe('unsaved');
     const root = mounted.host.querySelector<HTMLElement>('[data-org-settings-root]')!;
     expect(root.getAttribute('style')).not.toBe(styleBefore);
+  });
+
+  it('keeps the colours last shown while the organization is read, never Nexus green (#2171)', async () => {
+    state.role = 'admin';
+    state.access = { actions: { 'iam:ListPolicies': true } };
+    const { rememberBrandColors } = await import('@/lib/brand-color-cache');
+    rememberBrandColors('/organizations/acme/settings/general', { '--color-primary': '#0057B8' });
+    let release: () => void = () => undefined;
+    state.holdOrgRead = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    mounted = await mount(OrganizationSettingsLayout, { children: createElement('p', null, 'GENERAL PAGE') });
+    const pending = mounted.host.querySelector<HTMLElement>('[data-org-settings-root]')!;
+    expect(pending.style.getPropertyValue('--color-primary')).toBe('#0057B8');
+    expect(pending.className).not.toContain('settings-layout-root-platform-colors');
+    release();
+    for (let i = 0; i < 4; i += 1) await mounted.flush();
+    const painted = mounted.host.querySelector<HTMLElement>('[data-org-settings-root]')!;
+    expect(painted.style.getPropertyValue('--color-primary')).toBe('#112233');
   });
 });

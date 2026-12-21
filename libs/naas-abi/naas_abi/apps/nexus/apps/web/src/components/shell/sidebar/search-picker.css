@@ -1,8 +1,8 @@
 .search-picker-stack { display:flex; flex-direction:column; gap:2px; }
 .search-picker { position:relative; width:100%; }
 .search-picker--arrow { width:32px; flex-shrink:0; }
-.search-picker-trigger { display:flex; align-items:center; gap:8px; width:100%; min-height:28px; padding:4px 10px; color:var(--muted-foreground-hex); font-size:12px; border-radius:var(--org-border-radius,0px); }
-.search-picker--arrow .search-picker-trigger { justify-content:center; min-height:32px; padding:4px; }
+.search-picker-trigger { display:flex; align-items:center; gap:var(--space-2); width:100%; min-height:28px; padding:var(--space-1) 10px; color:var(--muted-foreground-hex); font-size:12px; border-radius:var(--org-border-radius,0px); }
+.search-picker--arrow .search-picker-trigger { justify-content:center; min-height:32px; padding:var(--space-1); }
 .search-picker-trigger.is-filtered { color:var(--foreground-hex); }
 .search-picker-trigger--sm { min-height:32px; font-size:var(--font-size-sm); color:var(--foreground-hex); }
 .search-picker-label { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left; }
@@ -10,11 +10,11 @@
 /* Focus changes nothing on a picker: no frame, no colour. */
 .search-picker-trigger:focus-visible { outline:none; }
 
-.search-picker-action { flex-shrink:0; border-top:1px solid var(--border-hex); padding:8px 12px; text-align:left; font-size:12px; color:var(--workspace-accent,var(--color-primary)); }
+.search-picker-action { flex-shrink:0; border-top:1px solid var(--border-hex); padding:var(--space-2) var(--space-3); text-align:left; font-size:12px; color:var(--workspace-accent,var(--color-primary)); }
 .search-picker-action:hover { background:var(--muted-bg-hex); }
 
 /* A cumulative picker's picks, on top: the first three, then "See more". */
 .search-picker-selected { border-bottom: 1px solid var(--border-hex); padding-bottom: 2px; }
-.search-picker-group-title { margin: 0; padding: 6px 12px 2px; font-size: 10px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted-foreground-hex); }
-.search-picker-more { display: block; width: 100%; padding: 4px 12px 6px; font-size: 11px; text-align: left; color: var(--workspace-accent, var(--primary-hex)); }
+.search-picker-group-title { margin: 0; padding: 6px 12px 2px; font-size: var(--font-size-micro); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted-foreground-hex); }
+.search-picker-more { display: block; width: 100%; padding: var(--space-1) var(--space-3) 6px; font-size: var(--font-size-caption); text-align: left; color: var(--workspace-accent, var(--primary-hex)); }
 .search-picker-more:hover { text-decoration: underline; }

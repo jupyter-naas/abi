@@ -20,14 +20,14 @@
 
 .data-vector-spark-empty {
   justify-content: center;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   color: var(--muted-foreground-hex);
 }
 
 .data-vector-fields {
   overflow: hidden;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--muted-foreground-hex);
@@ -52,7 +52,7 @@
   align-items: center;
   gap: 6px;
   padding: 6px 8px 0 12px;
-  font-size: 10px;
+  font-size: var(--font-size-micro);
   font-weight: var(--font-weight-semibold);
   letter-spacing: 0.06em;
   text-transform: uppercase;

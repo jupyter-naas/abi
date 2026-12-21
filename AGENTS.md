@@ -480,6 +480,22 @@ Non-obvious gotchas discovered during setup:
 - **Ports are offset per worktree** (see `abi dev ports`), so they are not the config defaults. `abi dev` injects `OXIGRAPH_URL` into each service; the `config.yaml` default `:7878` is not the live port. To run a test that builds its own engine against the live triple store, pass `OXIGRAPH_URL=http://127.0.0.1:<oxigraph-port>`.
 - **Login:** the platform administrator (`NEXUS_USER_ADMIN_EMAIL`) at the built-in identity provider, with the code it emails: `uv run abi dev code` prints the newest one (dev mail is a file in `storage/email`). There is no password. Web UI is the `nexus-web` port.
 
+## Decision: no AI tool credited in the history
+
+Commits are signed by the people who make them. An AI coding tool (Claude Code, Cursor, Copilot, Codex, Devin, ...) is never an author, a committer or a co-author, and a commit message or a pull request carries no "generated with" footer and no link to an agent session. Naming a product in prose (a model, a provider module) is fine.
+
+Decision:
+
+- `scripts/check_commit_messages.py` refuses those lines and identities. The `commit-messages` job (`.github/workflows/commit_messages.yml`) runs it on every pull request to `main` over the pull request's commits, its title and its description (fenced code blocks left out), again whenever they are edited, since a squash merge builds its message from them.
+- `make check-commit-messages` runs it locally (`RANGE`, default `origin/main..HEAD`); `--message-file` checks one message, as a `commit-msg` hook.
+- Agents working in this repository turn their tool's attribution off (for Claude Code, `"attribution": {"commit": "", "pr": ""}` in the settings).
+
+Consequences:
+
+- A credited commit fails its pull request: reword it (`git rebase -i`) and push again.
+- The commits already on `main` are left as they are; the check looks at a pull request's own commits only.
+- Tests: `tests/unit/test_commit_messages.py`.
+
 ## Decision: release and dependency inputs
 
 Decision:

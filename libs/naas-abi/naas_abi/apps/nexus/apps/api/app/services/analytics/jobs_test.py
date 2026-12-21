@@ -924,3 +924,195 @@ async def test_indexing_message_facts_waits_for_a_chat_write(sessions) -> None:
     async with sessions() as db:
         assert (await db.execute(select(MessageModel.feedback))).scalars().all() == ["like"]
         assert (await db.execute(select(MessageToolModel.tool_name))).scalars().all() == ["search"]
+
+
+# -- the activity projection (#2136) ---------------------------------------------------
+
+
+def _publish_native(events: EventService, *, actor: str | None = "alice", **fields) -> None:
+    from naas_abi.apps.nexus.apps.api.app.services.identity_events.events import EVENT_CLASSES
+
+    events.publish(
+        EVENT_CLASSES["CreateWorkspace"](
+            actor_id=actor, actor_user_id=actor, target_workspace_id="ws-1", **fields
+        )
+    )
+
+
+def _publish_sign_in(events: EventService, user: str = "alice") -> None:
+    from naas_abi_core.services.identity.ontologies.modules.IdentityEventOntology import SignIn
+
+    events.publish(
+        SignIn(actor_id="api", provider="builtin", user_id=user, method="code", outcome="signed_in")
+    )
+
+
+async def _activity_keys(sessions) -> list[str]:
+    from naas_abi.apps.nexus.apps.api.app.models import AnalyticsActivityEventModel
+
+    async with sessions() as db:
+        rows = await db.execute(select(AnalyticsActivityEventModel.event_type))
+        return sorted(t.rsplit("/", 1)[-1] for t in rows.scalars().all())
+
+
+async def _activity_total(sessions) -> int:
+    from naas_abi.apps.nexus.apps.api.app.models import AnalyticsActivityQuarterModel
+
+    async with sessions() as db:
+        return (
+            await db.execute(
+                select(func.coalesce(func.sum(AnalyticsActivityQuarterModel.count), 0))
+            )
+        ).scalar_one()
+
+
+async def _position(sessions) -> int:
+    from naas_abi.apps.nexus.apps.api.app.services.analytics.adapters.secondary.analytics__secondary_adapter__activity import (  # noqa: E501
+        ActivitySecondaryAdapterPostgres,
+    )
+
+    async with sessions() as db:
+        return await ActivitySecondaryAdapterPostgres(db).consumer_position(
+            jobs_module.ACTIVITY_CONSUMER
+        )
+
+
+@pytest.mark.asyncio
+async def test_activity_reads_every_type_and_keeps_the_attributed(sessions, events) -> None:
+    jobs = AnalyticsJobs(sessions, events=events)
+    publish(events, payload("page"))  # the tracker's envelope
+    _publish_sign_in(events)
+    _publish_native(events)
+    _publish_native(events, actor=None)  # no person: read, not projected
+    assert await jobs.drain_activity() == 4
+    assert await _activity_keys(sessions) == [
+        "AnalyticsEventRecorded",
+        "CreateWorkspace",
+        "SignIn",
+    ]
+    assert await _position(sessions) == events.max_seq()
+    assert await jobs.drain_activity() == 0
+    # A type first seen later, a module's own: read like the others, nothing to list.
+    from naas_abi_core.services.event.ontologies.modules.EventOntology import LogProcess
+
+    class InvoiceIssued(LogProcess):
+        _class_uri = "http://example.com/billing/InvoiceIssued"
+
+    events.publish(InvoiceIssued(actor_id="alice", actor_user_id="alice"))
+    assert await jobs.drain_activity() == 1
+    assert "InvoiceIssued" in await _activity_keys(sessions)
+    assert await _activity_total(sessions) == 4
+
+
+@pytest.mark.asyncio
+async def test_activity_crash_before_commit_moves_nothing(sessions, events, monkeypatch) -> None:
+    """Read, then the database fails before the batch is committed: the position stays,
+    and the next drain applies the batch once."""
+    monkeypatch.setattr(jobs_module, "BATCH", 2)
+    jobs = AnalyticsJobs(sessions, events=events)
+    for index in range(3):
+        publish(events, payload(f"e-{index}"))
+    original = jobs_module.ActivitySecondaryAdapterPostgres.apply_activity
+    failing = [True]
+
+    async def down(self, recorded, *, not_before):
+        if failing[0]:
+            raise ConnectionError("database down")
+        return await original(self, recorded, not_before=not_before)
+
+    monkeypatch.setattr(jobs_module.ActivitySecondaryAdapterPostgres, "apply_activity", down)
+    with pytest.raises(jobs_module.Unavailable):
+        await jobs.drain_activity()
+    assert await _position(sessions) == 0 and await _activity_total(sessions) == 0
+    failing[0] = False
+    assert await jobs.drain_activity() == 3
+    assert await jobs.drain_activity() == 0
+    assert await _activity_total(sessions) == 3
+
+
+@pytest.mark.asyncio
+async def test_activity_workers_at_once_count_each_record_once(
+    sessions, events, monkeypatch
+) -> None:
+    monkeypatch.setattr(jobs_module, "BATCH", 3)
+    for index in range(10):
+        publish(events, payload(f"e-{index}"))
+    workers = [AnalyticsJobs(sessions, events=events) for _ in range(3)]
+    await asyncio.gather(*(w.drain_activity() for w in workers))
+    await asyncio.gather(*(w.drain_activity() for w in workers))
+    assert await _activity_total(sessions) == 10
+    assert await _position(sessions) == events.max_seq()
+
+
+@pytest.mark.asyncio
+async def test_activity_heal_counts_a_record_committed_behind_the_position(
+    sessions, events
+) -> None:
+    """Concurrent writers can commit a lower seq after a higher one was read: the heal
+    replays the last hours of every type and counts it, once."""
+    jobs = AnalyticsJobs(sessions, events=events)
+    publish(events, payload("late"))
+    publish(events, payload("early"))
+    await jobs._move(events.max_seq())  # read past ``late`` without applying it
+    assert await jobs.drain_activity() == 0 and await _activity_total(sessions) == 0
+    assert await jobs.heal() == 2  # the tracker rollups' own replay
+    assert await _activity_total(sessions) == 2
+    async with sessions() as db:
+        await jobs_module.AnalyticsSecondaryAdapterPostgresEvents(db).record_job_run(
+            jobs_module.HEAL_JOB, NOW.replace(tzinfo=None) - timedelta(hours=1)
+        )
+        await db.commit()
+    await jobs.heal()
+    assert await _activity_total(sessions) == 2
+
+
+@pytest.mark.asyncio
+async def test_activity_reads_a_restarted_log_again(sessions, events) -> None:
+    jobs = AnalyticsJobs(sessions, events=events)
+    publish(events, payload("e-1"))
+    await jobs._move(500)  # the position of a log since reset
+    assert await jobs.drain_activity() == 0  # a poll never lists the log's types
+    assert await jobs.check_activity_restart() is True
+    assert await jobs.check_activity_restart() is False
+    assert await jobs.drain_activity() == 1
+    assert await _activity_total(sessions) == 1
+    assert await _position(sessions) == events.max_seq()
+
+
+@pytest.mark.asyncio
+async def test_activity_record_the_database_refuses_is_skipped(
+    sessions, events, monkeypatch, caplog
+) -> None:
+    original = jobs_module.ActivitySecondaryAdapterPostgres.apply_activity
+
+    async def refuse(self, recorded, *, not_before):
+        if any(r.user_id == "mallory" for r in recorded):
+            raise ValueError("refused")
+        return await original(self, recorded, not_before=not_before)
+
+    monkeypatch.setattr(jobs_module.ActivitySecondaryAdapterPostgres, "apply_activity", refuse)
+    jobs = AnalyticsJobs(sessions, events=events)
+    publish(events, payload("a"))
+    poison = payload("poison")
+    poison["user_id"] = "mallory"
+    publish(events, poison)
+    publish(events, payload("b"))
+    with caplog.at_level(logging.WARNING, logger=jobs_module.logger.name):
+        assert await jobs.drain_activity() == 3
+    assert "1 activity record(s) skipped" in caplog.text
+    assert await _activity_total(sessions) == 2
+    assert await _position(sessions) == events.max_seq()
+
+
+@pytest.mark.asyncio
+async def test_activity_purge_keeps_the_counts(sessions, events) -> None:
+    from naas_abi.apps.nexus.apps.api.app.models import AnalyticsActivityEventModel
+
+    later = NOW + timedelta(days=jobs_module.ACTIVITY_DETAIL_DAYS + 1)
+    jobs = AnalyticsJobs(sessions, events=events)
+    publish(events, payload("e-1"))
+    await jobs.drain_activity()
+    future = AnalyticsJobs(sessions, events=events, now=lambda: later)
+    await future.purge()
+    assert await _count(sessions, AnalyticsActivityEventModel) == 0
+    assert await _activity_total(sessions) == 1

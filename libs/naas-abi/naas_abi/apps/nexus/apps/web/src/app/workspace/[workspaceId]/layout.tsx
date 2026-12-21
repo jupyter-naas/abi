@@ -8,6 +8,9 @@ import { useWorkspaceStore } from '@/stores/workspace';
 import { selectSession, useAuthStore } from '@/stores/auth';
 import { useWebPassReady } from '@/lib/use-web-pass-ready';
 import { FeatureRouteLoading } from '@/components/shell/feature-route-loading';
+import { DesktopOnlyGate } from '@/components/shell/desktop-only-gate';
+import { desktopOnlyFeatureAt } from '@/components/shell/nav-registry';
+import { useIsMobile } from '@/hooks/use-is-mobile';
 
 export default function WorkspaceIdLayout({
   children,
@@ -28,6 +31,8 @@ export default function WorkspaceIdLayout({
   // Maps, previews and logos load from this host's own routes, which need the web pass.
   const webPassReady = useWebPassReady();
   const currentWorkspace = workspaces.find((w) => w.id === workspaceId);
+  // A phone shows a desktop-only feature as the gate, whichever of its pages is linked (#2100).
+  const desktopOnly = useIsMobile() && pathname ? desktopOnlyFeatureAt(pathname, workspaceId) : null;
 
   // Before paint, so section pages fetch the target workspace instead of
   // rendering one frame against the previous id.
@@ -118,7 +123,7 @@ export default function WorkspaceIdLayout({
     <>
       {pathNeedsGraphExport(pathname) && <GraphExportResume workspaceId={workspaceId} />}
       {/* The shell is there; its content says it loads until the pass is in hand (#2063). */}
-      {webPassReady ? children : <FeatureRouteLoading />}
+      {desktopOnly ? <DesktopOnlyGate feature={desktopOnly} /> : webPassReady ? children : <FeatureRouteLoading />}
     </>
   );
 }

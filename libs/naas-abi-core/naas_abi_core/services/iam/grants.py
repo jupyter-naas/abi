@@ -40,6 +40,7 @@ through a sub-policy is narrowed without a search (``within_chain``).
 from __future__ import annotations
 
 import re
+from bisect import bisect_right
 from collections import deque
 from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
@@ -430,6 +431,12 @@ def _alphabet(literals: set[str], *token_lists: Tokens) -> list[str]:
 _prefix = lru_cache(maxsize=16384)(literal_prefix)
 
 
+@lru_cache(maxsize=16384)
+def _suffix(pattern: str) -> str:
+    """The characters after the last wildcard: every match ends with them."""
+    return pattern[max(pattern.rfind("*"), pattern.rfind("?")) + 1 :]
+
+
 def _compatible(a: str, b: str) -> bool:
     """Whether some name could match both: one literal prefix extends the other."""
     pa, pb = _prefix(a), _prefix(b)
@@ -520,8 +527,17 @@ def _embeds(grant: str, held: str) -> bool:
     ``?`` within a ``?`` or a ``*``, each character within the same one or a
     wildcard (a variable's mark within the same mark or a ``*``). Sufficient,
     not necessary: what it does not show, the search decides."""
-    if held.endswith("*") and grant.startswith(held[:-1]):
+    if grant == held or (held.endswith("*") and grant.startswith(held[:-1])):
         return True
+    if _prefix(held) == held:  # one name: only itself is within it
+        return False
+    # A literal of ``held`` takes the same literal only: its literal prefix must open
+    # ``grant``'s, its literal suffix end it. Most pairs of a chain (other modules, other
+    # ids) fail here, at no cost.
+    if not _prefix(grant).startswith(_prefix(held)):
+        return False
+    if not _suffix(grant).endswith(_suffix(held)):
+        return False
     g, h = _glob(grant), _glob(held)
     # within[j]: whether grant[i:] embeds in held[j:], for i from the end.
     within = [all(kind == _RUN for kind, _ in h[j:]) for j in range(len(h) + 1)]
@@ -611,14 +627,58 @@ def overlaps(
     return _overlaps(grant, tuple(sorted(set(others))), within, bounds)
 
 
+# ``_by_prefix``: the literal prefixes sorted, their lengths, the patterns of each.
+_PrefixIndex = tuple[tuple[str, ...], tuple[int, ...], dict[str, tuple[str, ...]]]
+
+
+@lru_cache(maxsize=4096)
+def _by_prefix(patterns: tuple[str, ...]) -> _PrefixIndex:
+    """``patterns`` grouped by literal prefix."""
+    groups: dict[str, list[str]] = {}
+    for pattern in patterns:
+        groups.setdefault(_prefix(pattern), []).append(pattern)
+    return (
+        tuple(sorted(groups)),
+        tuple(sorted({len(k) for k in groups})),
+        {k: tuple(v) for k, v in groups.items()},
+    )
+
+
+def _compatible_in(pattern: str, index: _PrefixIndex) -> Iterator[str]:
+    """The patterns of ``index`` (``_by_prefix``) ``_compatible`` with ``pattern``: those
+    whose literal prefix opens its own, then those whose prefix extends it."""
+    prefixes, lengths, groups = index
+    own = _prefix(pattern)
+    for length in lengths:
+        if length > len(own):
+            break
+        yield from groups.get(own[:length], ())
+    for prefix in prefixes[bisect_right(prefixes, own) :]:
+        if not prefix.startswith(own):
+            break
+        yield from groups[prefix]
+
+
 def _meet(ours: Iterable[str], theirs: Iterable[str]) -> tuple[str, ...]:
     """Patterns each within one of ``ours`` and one of ``theirs``, shown without
     a search: one of either side that a pattern of the other embeds. It may say
-    less than the intersection, never more."""
+    less than the intersection, never more. Only pairs whose literal prefixes are
+    ``_compatible`` are compared: no other pair embeds, and a chain names hundreds."""
     ours, theirs = tuple(ours), tuple(theirs)
-    found = dict.fromkeys(p for p in ours if any(_embeds(p, t) for t in theirs))
-    found.update(dict.fromkeys(t for t in theirs if any(_embeds(t, p) for p in ours)))
+    index = _by_prefix(theirs)
+    found = dict.fromkeys(
+        p for p in ours if any(_embeds(p, t) for t in _compatible_in(p, index))
+    )
+    within = {t for p in ours for t in _compatible_in(p, index) if _embeds(t, p)}
+    found.update(dict.fromkeys(t for t in theirs if t in within))
     return tuple(found)
+
+
+@lru_cache(maxsize=4096)
+def _chain_forms(resources: tuple[str, ...], scope: str | None) -> tuple[str, ...]:
+    """``resources`` in held form at ``scope``, as ``within_chain`` meets them: each
+    policy of a chain once, not once per statement it bounds."""
+    return tuple(f for r in resources for f in held_forms(r, scope, canonical=False))
 
 
 def within_chain(
@@ -632,20 +692,14 @@ def within_chain(
     (``_meet``, on held forms, ``${scope}`` filled). It may say less than the
     sub-policy reaches, never more: what a giver holds through it, and what the
     broker grants for it."""
-    own = [
-        f for r in statement.resources for f in held_forms(r, scope, canonical=False)
-    ]
-    parts = [(statement.actions, tuple(own))]
+    own = _chain_forms(tuple(statement.resources), scope)
+    parts = [(statement.actions, own)]
     for level in chain:
         narrowed: list[tuple[tuple[str, ...], tuple[str, ...]]] = []
         for bound in level:
             if bound.effect != "Allow":
                 continue
-            theirs = [
-                f
-                for r in bound.resources
-                for f in held_forms(r, scope, canonical=False)
-            ]
+            theirs = _chain_forms(tuple(bound.resources), scope)
             for actions, resources in parts:
                 met_actions = _meet(actions, bound.actions)
                 met_resources = _meet(resources, theirs)

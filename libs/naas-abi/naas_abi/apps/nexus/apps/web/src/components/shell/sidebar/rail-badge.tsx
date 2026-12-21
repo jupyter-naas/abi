@@ -56,7 +56,7 @@ export function RailBadgeMark({ badge, labeled }: { badge: RailBadge | null | un
       data-rail-badge=""
       title={badge.title}
       className={cn(
-        'pointer-events-none flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-semibold leading-none text-destructive-foreground',
+        'pointer-events-none flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-micro font-semibold leading-none text-destructive-foreground',
         labeled ? 'ml-auto' : 'absolute -right-1 -top-1 ring-2 ring-background',
       )}
     >

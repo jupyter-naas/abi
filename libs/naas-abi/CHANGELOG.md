@@ -160,6 +160,313 @@
 
 <!-- version list -->
 
+## v8.19.3 (2026-12-21)
+
+### Bug Fixes
+
+- **nexus**: Keep organization colours when switching settings
+  ([`741ee81`](https://github.com/jupyter-naas/abi/commit/741ee813af88682b9c5be9ad1f2ab6a32fda4a83))
+
+
+## v8.19.2 (2026-12-21)
+
+### Bug Fixes
+
+- **iam**: Keep organization allow-lists small and grantable fast
+  ([`cab0e4c`](https://github.com/jupyter-naas/abi/commit/cab0e4c6e2c1013bb56859accad3ce919bf9444d))
+
+
+## v8.19.1 (2026-12-21)
+
+### Bug Fixes
+
+- **nexus**: Keep the type scale in cn() and the chat button in its corner under a tablet drawer
+  ([#2160](https://github.com/jupyter-naas/abi/pull/2160),
+  [`53bd496`](https://github.com/jupyter-naas/abi/commit/53bd496a53376202f3831b83343309533fe8eff1))
+
+
+## v8.19.0 (2026-12-21)
+
+### Bug Fixes
+
+- **nexus**: Align usage calendar and record meaningful activity
+  ([#2158](https://github.com/jupyter-naas/abi/pull/2158),
+  [`0c777c4`](https://github.com/jupyter-naas/abi/commit/0c777c40bdc58c45aa539366710cc187fab803aa))
+
+- **nexus**: Include Usage in settings navigation contracts
+  ([#2158](https://github.com/jupyter-naas/abi/pull/2158),
+  [`0c777c4`](https://github.com/jupyter-naas/abi/commit/0c777c40bdc58c45aa539366710cc187fab803aa))
+
+- **nexus**: Keep the activity filters on one scrollable line on phones
+  ([#2158](https://github.com/jupyter-naas/abi/pull/2158),
+  [`0c777c4`](https://github.com/jupyter-naas/abi/commit/0c777c40bdc58c45aa539366710cc187fab803aa))
+
+- **nexus**: Space activity log reads and show each feed record once
+  ([#2158](https://github.com/jupyter-naas/abi/pull/2158),
+  [`0c777c4`](https://github.com/jupyter-naas/abi/commit/0c777c40bdc58c45aa539366710cc187fab803aa))
+
+### Features
+
+- **nexus**: Add personal account usage analytics
+  ([#2158](https://github.com/jupyter-naas/abi/pull/2158),
+  [`0c777c4`](https://github.com/jupyter-naas/abi/commit/0c777c40bdc58c45aa539366710cc187fab803aa))
+
+- **nexus**: Unify activity analytics on the EventService log
+  ([#2158](https://github.com/jupyter-naas/abi/pull/2158),
+  [`0c777c4`](https://github.com/jupyter-naas/abi/commit/0c777c40bdc58c45aa539366710cc187fab803aa))
+
+
+## v8.18.0 (2026-12-21)
+
+### Bug Fixes
+
+- **nexus**: Align usage calendar and record meaningful activity
+  ([#2133](https://github.com/jupyter-naas/abi/pull/2133),
+  [`eaabb8f`](https://github.com/jupyter-naas/abi/commit/eaabb8f0d3f85245d2bcce7906c532ed93833703))
+
+- **nexus**: Include Usage in settings navigation contracts
+  ([#2133](https://github.com/jupyter-naas/abi/pull/2133),
+  [`eaabb8f`](https://github.com/jupyter-naas/abi/commit/eaabb8f0d3f85245d2bcce7906c532ed93833703))
+
+### Features
+
+- **nexus**: Add personal account usage analytics
+  ([#2133](https://github.com/jupyter-naas/abi/pull/2133),
+  [`eaabb8f`](https://github.com/jupyter-naas/abi/commit/eaabb8f0d3f85245d2bcce7906c532ed93833703))
+
+
+## v8.17.1 (2026-12-21)
+
+### Bug Fixes
+
+- **nexus**: Convert an organization's older access into an allow-list at start
+  ([#2141](https://github.com/jupyter-naas/abi/pull/2141),
+  [`b35ad15`](https://github.com/jupyter-naas/abi/commit/b35ad15e06db526b884ba9ea4bf39bffddaf4b84))
+
+
+## v8.17.0 (2026-12-21)
+
+### Bug Fixes
+
+- **nexus**: A first load opens the page's column when none was chosen yet
+  ([#2120](https://github.com/jupyter-naas/abi/pull/2120),
+  [`e988d37`](https://github.com/jupyter-naas/abi/commit/e988d3759d1563f29bc1fa11e09e3202a6d6c46b))
+
+- **nexus**: A phone's header actions start under the text
+  ([#2120](https://github.com/jupyter-naas/abi/pull/2120),
+  [`e988d37`](https://github.com/jupyter-naas/abi/commit/e988d3759d1563f29bc1fa11e09e3202a6d6c46b))
+
+- **nexus**: A saved view's delete button shows on touch screens
+  ([#2120](https://github.com/jupyter-naas/abi/pull/2120),
+  [`e988d37`](https://github.com/jupyter-naas/abi/commit/e988d3759d1563f29bc1fa11e09e3202a6d6c46b))
+
+- **nexus**: Analytics events wait for the session's CSRF token
+  ([#2120](https://github.com/jupyter-naas/abi/pull/2120),
+  [`e988d37`](https://github.com/jupyter-naas/abi/commit/e988d3759d1563f29bc1fa11e09e3202a6d6c46b))
+
+- **nexus**: Audit follow-ups for the phone gate and lists
+  ([#2120](https://github.com/jupyter-naas/abi/pull/2120),
+  [`e988d37`](https://github.com/jupyter-naas/abi/commit/e988d3759d1563f29bc1fa11e09e3202a6d6c46b))
+
+- **nexus**: Browser bar colour survives navigations
+  ([#2120](https://github.com/jupyter-naas/abi/pull/2120),
+  [`e988d37`](https://github.com/jupyter-naas/abi/commit/e988d3759d1563f29bc1fa11e09e3202a6d6c46b))
+
+- **nexus**: Chat composer agent, context meter label and landscape composer
+  ([#2120](https://github.com/jupyter-naas/abi/pull/2120),
+  [`e988d37`](https://github.com/jupyter-naas/abi/commit/e988d3759d1563f29bc1fa11e09e3202a6d6c46b))
+
+- **nexus**: Hover-only controls and settings search fields on touch screens
+  ([#2120](https://github.com/jupyter-naas/abi/pull/2120),
+  [`e988d37`](https://github.com/jupyter-naas/abi/commit/e988d3759d1563f29bc1fa11e09e3202a6d6c46b))
+
+- **nexus**: Installed app icons and browser bar colour follow the tenant and the theme
+  ([#2120](https://github.com/jupyter-naas/abi/pull/2120),
+  [`e988d37`](https://github.com/jupyter-naas/abi/commit/e988d3759d1563f29bc1fa11e09e3202a6d6c46b))
+
+- **nexus**: Keep a phone's document column free of a template's full-height body
+  ([#2120](https://github.com/jupyter-naas/abi/pull/2120),
+  [`e988d37`](https://github.com/jupyter-naas/abi/commit/e988d3759d1563f29bc1fa11e09e3202a6d6c46b))
+
+- **nexus**: Replay the drawer's slide when another pane takes it
+  ([#2120](https://github.com/jupyter-naas/abi/pull/2120),
+  [`e988d37`](https://github.com/jupyter-naas/abi/commit/e988d3759d1563f29bc1fa11e09e3202a6d6c46b))
+
+- **nexus**: Settings headers, view bar, Code and graph toolbars on narrow screens
+  ([#2120](https://github.com/jupyter-naas/abi/pull/2120),
+  [`e988d37`](https://github.com/jupyter-naas/abi/commit/e988d3759d1563f29bc1fa11e09e3202a6d6c46b))
+
+- **nexus**: The More sheet keeps five readable columns on a phone held sideways
+  ([#2120](https://github.com/jupyter-naas/abi/pull/2120),
+  [`e988d37`](https://github.com/jupyter-naas/abi/commit/e988d3759d1563f29bc1fa11e09e3202a6d6c46b))
+
+- **nexus**: The open run keeps its tint under its name on phones
+  ([#2120](https://github.com/jupyter-naas/abi/pull/2120),
+  [`e988d37`](https://github.com/jupyter-naas/abi/commit/e988d3759d1563f29bc1fa11e09e3202a6d6c46b))
+
+### Documentation
+
+- **nexus**: AGENTS.md matches the desktop-only gate and the pane rule
+  ([#2120](https://github.com/jupyter-naas/abi/pull/2120),
+  [`e988d37`](https://github.com/jupyter-naas/abi/commit/e988d3759d1563f29bc1fa11e09e3202a6d6c46b))
+
+- **nexus**: How a phone reads a document, a deck and a workbook
+  ([#2120](https://github.com/jupyter-naas/abi/pull/2120),
+  [`e988d37`](https://github.com/jupyter-naas/abi/commit/e988d3759d1563f29bc1fa11e09e3202a6d6c46b))
+
+- **nexus**: Kit Dialog bare and full, SearchBox, chat on a phone rules
+  ([#2120](https://github.com/jupyter-naas/abi/pull/2120),
+  [`e988d37`](https://github.com/jupyter-naas/abi/commit/e988d3759d1563f29bc1fa11e09e3202a6d6c46b))
+
+- **nexus**: Name the phone's read-only office page
+  ([#2120](https://github.com/jupyter-naas/abi/pull/2120),
+  [`e988d37`](https://github.com/jupyter-naas/abi/commit/e988d3759d1563f29bc1fa11e09e3202a6d6c46b))
+
+- **nexus**: The small type sizes and the touch-size sidebar rows in AGENTS.md
+  ([#2120](https://github.com/jupyter-naas/abi/pull/2120),
+  [`e988d37`](https://github.com/jupyter-naas/abi/commit/e988d3759d1563f29bc1fa11e09e3202a6d6c46b))
+
+### Features
+
+- **nexus**: A run reads as a full-screen detail on phones
+  ([#2120](https://github.com/jupyter-naas/abi/pull/2120),
+  [`e988d37`](https://github.com/jupyter-naas/abi/commit/e988d3759d1563f29bc1fa11e09e3202a6d6c46b))
+
+- **nexus**: An office item read on a phone ends with the gate's copy-link action
+  ([#2120](https://github.com/jupyter-naas/abi/pull/2120),
+  [`e988d37`](https://github.com/jupyter-naas/abi/commit/e988d3759d1563f29bc1fa11e09e3202a6d6c46b))
+
+- **nexus**: Full-screen Dialog and overlays moved to the kit
+  ([#2120](https://github.com/jupyter-naas/abi/pull/2120),
+  [`e988d37`](https://github.com/jupyter-naas/abi/commit/e988d3759d1563f29bc1fa11e09e3202a6d6c46b))
+
+- **nexus**: List then detail for Documents, Slides, Sheets and Orchestrations on phones
+  ([#2120](https://github.com/jupyter-naas/abi/pull/2120),
+  [`e988d37`](https://github.com/jupyter-naas/abi/commit/e988d3759d1563f29bc1fa11e09e3202a6d6c46b))
+
+- **nexus**: Nexus mobile, wave 2 (#2114) ([#2120](https://github.com/jupyter-naas/abi/pull/2120),
+  [`e988d37`](https://github.com/jupyter-naas/abi/commit/e988d3759d1563f29bc1fa11e09e3202a6d6c46b))
+
+- **nexus**: Open-on-a-larger-screen gate for desktop-only features on phones
+  ([#2120](https://github.com/jupyter-naas/abi/pull/2120),
+  [`e988d37`](https://github.com/jupyter-naas/abi/commit/e988d3759d1563f29bc1fa11e09e3202a6d6c46b))
+
+- **nexus**: Page headers wrap and toolbars fold what does not fit
+  ([#2120](https://github.com/jupyter-naas/abi/pull/2120),
+  [`e988d37`](https://github.com/jupyter-naas/abi/commit/e988d3759d1563f29bc1fa11e09e3202a6d6c46b))
+
+- **nexus**: Read a deck on a phone, slides at full width one under the other
+  ([#2120](https://github.com/jupyter-naas/abi/pull/2120),
+  [`e988d37`](https://github.com/jupyter-naas/abi/commit/e988d3759d1563f29bc1fa11e09e3202a6d6c46b))
+
+- **nexus**: Read a document on a phone in one column at the screen's width
+  ([#2120](https://github.com/jupyter-naas/abi/pull/2120),
+  [`e988d37`](https://github.com/jupyter-naas/abi/commit/e988d3759d1563f29bc1fa11e09e3202a6d6c46b))
+
+- **nexus**: Read a workbook on a phone, scrolling both ways
+  ([#2120](https://github.com/jupyter-naas/abi/pull/2120),
+  [`e988d37`](https://github.com/jupyter-naas/abi/commit/e988d3759d1563f29bc1fa11e09e3202a6d6c46b))
+
+- **nexus**: Sidebar list rows reach the touch size on a touch screen
+  ([#2120](https://github.com/jupyter-naas/abi/pull/2120),
+  [`e988d37`](https://github.com/jupyter-naas/abi/commit/e988d3759d1563f29bc1fa11e09e3202a6d6c46b))
+
+- **nexus**: Tables in the read features on phones
+  ([#2120](https://github.com/jupyter-naas/abi/pull/2120),
+  [`e988d37`](https://github.com/jupyter-naas/abi/commit/e988d3759d1563f29bc1fa11e09e3202a6d6c46b))
+
+- **nexus**: Tablet layout, panes as drawers and a compact dock
+  ([#2120](https://github.com/jupyter-naas/abi/pull/2120),
+  [`e988d37`](https://github.com/jupyter-naas/abi/commit/e988d3759d1563f29bc1fa11e09e3202a6d6c46b))
+
+- **nexus**: The last hand-rolled overlays move to the kit Dialog
+  ([#2120](https://github.com/jupyter-naas/abi/pull/2120),
+  [`e988d37`](https://github.com/jupyter-naas/abi/commit/e988d3759d1563f29bc1fa11e09e3202a6d6c46b))
+
+### Refactoring
+
+- **nexus**: Feature CSS widths move to the breakpoint tokens
+  ([#2120](https://github.com/jupyter-naas/abi/pull/2120),
+  [`e988d37`](https://github.com/jupyter-naas/abi/commit/e988d3759d1563f29bc1fa11e09e3202a6d6c46b))
+
+- **nexus**: One read-only office page for phones, on the kit
+  ([#2120](https://github.com/jupyter-naas/abi/pull/2120),
+  [`e988d37`](https://github.com/jupyter-naas/abi/commit/e988d3759d1563f29bc1fa11e09e3202a6d6c46b))
+
+- **nexus**: Settings gate before the settings' reads, simpler phone list-detail
+  ([#2120](https://github.com/jupyter-naas/abi/pull/2120),
+  [`e988d37`](https://github.com/jupyter-naas/abi/commit/e988d3759d1563f29bc1fa11e09e3202a6d6c46b))
+
+- **nexus**: Simpler phone table rules ([#2120](https://github.com/jupyter-naas/abi/pull/2120),
+  [`e988d37`](https://github.com/jupyter-naas/abi/commit/e988d3759d1563f29bc1fa11e09e3202a6d6c46b))
+
+- **nexus**: Simpler tablet panes ([#2120](https://github.com/jupyter-naas/abi/pull/2120),
+  [`e988d37`](https://github.com/jupyter-naas/abi/commit/e988d3759d1563f29bc1fa11e09e3202a6d6c46b))
+
+- **nexus**: Simpler toolbar folding, one wrap rule, one export list
+  ([#2120](https://github.com/jupyter-naas/abi/pull/2120),
+  [`e988d37`](https://github.com/jupyter-naas/abi/commit/e988d3759d1563f29bc1fa11e09e3202a6d6c46b))
+
+- **nexus**: Simplify part B - CSS frame bar, kit copy buttons, steadier dismiss
+  ([#2120](https://github.com/jupyter-naas/abi/pull/2120),
+  [`e988d37`](https://github.com/jupyter-naas/abi/commit/e988d3759d1563f29bc1fa11e09e3202a6d6c46b))
+
+- **nexus**: Simplify the S10 follow-ups ([#2120](https://github.com/jupyter-naas/abi/pull/2120),
+  [`e988d37`](https://github.com/jupyter-naas/abi/commit/e988d3759d1563f29bc1fa11e09e3202a6d6c46b))
+
+- **nexus**: The Orchestrations frame switches take fill on a phone
+  ([#2120](https://github.com/jupyter-naas/abi/pull/2120),
+  [`e988d37`](https://github.com/jupyter-naas/abi/commit/e988d3759d1563f29bc1fa11e09e3202a6d6c46b))
+
+- **nexus**: The type and spacing scale in the shell, the kit and the chat
+  ([#2120](https://github.com/jupyter-naas/abi/pull/2120),
+  [`e988d37`](https://github.com/jupyter-naas/abi/commit/e988d3759d1563f29bc1fa11e09e3202a6d6c46b))
+
+- **nexus**: Wave-1 debts - one scroll fade, escape and viewport helpers in lib, Card header wraps
+  ([#2120](https://github.com/jupyter-naas/abi/pull/2120),
+  [`e988d37`](https://github.com/jupyter-naas/abi/commit/e988d3759d1563f29bc1fa11e09e3202a6d6c46b))
+
+### Testing
+
+- **nexus**: Responsive checks at four screen sizes
+  ([#2120](https://github.com/jupyter-naas/abi/pull/2120),
+  [`e988d37`](https://github.com/jupyter-naas/abi/commit/e988d3759d1563f29bc1fa11e09e3202a6d6c46b))
+
+- **nexus**: Responsive checks catch a squeezed header, and how to run them
+  ([#2120](https://github.com/jupyter-naas/abi/pull/2120),
+  [`e988d37`](https://github.com/jupyter-naas/abi/commit/e988d3759d1563f29bc1fa11e09e3202a6d6c46b))
+
+- **nexus**: The Runs frame bar fills a phone's line, and the Jobs tests stub the viewport
+  ([#2120](https://github.com/jupyter-naas/abi/pull/2120),
+  [`e988d37`](https://github.com/jupyter-naas/abi/commit/e988d3759d1563f29bc1fa11e09e3202a6d6c46b))
+
+
+## v8.16.2 (2026-12-21)
+
+### Bug Fixes
+
+- **nexus**: Theme the floating chat launcher on feature pages (#2134)
+  ([#2135](https://github.com/jupyter-naas/abi/pull/2135),
+  [`6b5a8af`](https://github.com/jupyter-naas/abi/commit/6b5a8afe649dd0ca54e35a0f54cee06f759c5267))
+
+
+## v8.16.1 (2026-12-21)
+
+### Bug Fixes
+
+- **nexus**: Keep dragged Home widgets inside the desk
+  ([#2118](https://github.com/jupyter-naas/abi/pull/2118),
+  [`4e5f104`](https://github.com/jupyter-naas/abi/commit/4e5f104f02f58ce5d764b3b5b6605a62edd1f836))
+
+- **nexus**: Keep Home widgets off the cells under the corner buttons
+  ([#2118](https://github.com/jupyter-naas/abi/pull/2118),
+  [`4e5f104`](https://github.com/jupyter-naas/abi/commit/4e5f104f02f58ce5d764b3b5b6605a62edd1f836))
+
+- **nexus**: Stretch the Home desk cells so the last column reaches the right edge
+  ([#2118](https://github.com/jupyter-naas/abi/pull/2118),
+  [`4e5f104`](https://github.com/jupyter-naas/abi/commit/4e5f104f02f58ce5d764b3b5b6605a62edd1f836))
+
+
 ## v8.16.0 (2026-12-20)
 
 ### Features

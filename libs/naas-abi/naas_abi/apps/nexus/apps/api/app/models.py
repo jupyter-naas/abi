@@ -1126,6 +1126,7 @@ class AnalyticsEventModel(Base):
         Index("idx_analytics_events_org_ts", "organization_id", "timestamp"),
         Index("idx_analytics_events_ws_ts", "workspace_id", "timestamp"),
         Index("idx_analytics_events_ts", "timestamp"),
+        Index("idx_analytics_events_user_ts", "user_id", "timestamp"),
     )
 
     # sha256 of (user_id, the tracker's event_id): a replay of the same event is
@@ -1151,6 +1152,7 @@ class AnalyticsHourlyModel(Base):
         ),
         Index("idx_analytics_hourly_org_hour", "organization_id", "bucket_hour"),
         Index("idx_analytics_hourly_ws_hour", "workspace_id", "bucket_hour"),
+        Index("idx_analytics_hourly_user_hour", "user_id", "bucket_hour"),
     )
 
     bucket_hour = Column(DateTime(timezone=False), nullable=False)  # UTC, minute 0
@@ -1172,6 +1174,7 @@ class AnalyticsUserHourlyModel(Base):
         PrimaryKeyConstraint("bucket_hour", "organization_id", "workspace_id", "user_id"),
         Index("idx_analytics_user_hourly_org_hour", "organization_id", "bucket_hour"),
         Index("idx_analytics_user_hourly_ws_hour", "workspace_id", "bucket_hour"),
+        Index("idx_analytics_user_hourly_user_hour", "user_id", "bucket_hour"),
     )
 
     bucket_hour = Column(DateTime(timezone=False), nullable=False)  # UTC, minute 0
@@ -1234,6 +1237,75 @@ class AnalyticsJobModel(Base):
 
     name = Column(String(64), primary_key=True)
     last_run_at = Column(DateTime(timezone=False), nullable=False)
+
+
+class AnalyticsActivityEventModel(Base):
+    """One EventService record attributed to a person (#2136, migration 0085), as
+    ``event_log.normalize`` reads it: the activity feeds. Kept
+    ``ACTIVITY_DETAIL_DAYS``; the quarter-hour counts stay."""
+
+    __tablename__ = "analytics_activity_events"
+    __table_args__ = (
+        Index("idx_analytics_activity_user_ts", "user_id", "timestamp"),
+        Index("idx_analytics_activity_ws_ts", "workspace_id", "timestamp"),
+        Index("idx_analytics_activity_org_ts", "organization_id", "timestamp"),
+        Index("idx_analytics_activity_ts", "timestamp"),
+    )
+
+    record_id = Column(String(255), primary_key=True)  # the stored event's id
+    seq = Column(BigInteger, nullable=False, default=0)
+    timestamp = Column(DateTime(timezone=False), nullable=False)  # UTC, published
+    event_type = Column(String(255), nullable=False)
+    kind = Column(String(128), nullable=False, default="")
+    category = Column(String(16), nullable=False)
+    outcome = Column(String(16), nullable=False)
+    user_id = Column(String, nullable=False)
+    workspace_id = Column(String, nullable=False, default="")
+    organization_id = Column(String, nullable=False, default="")
+    page_path = Column(String(512), nullable=False, default="")
+
+
+class AnalyticsActivityQuarterModel(Base):
+    """Attributed EventService records per quarter hour (UTC), person, scope, type and
+    outcome (#2136): the counts of every period, in any time zone (all offsets are
+    whole quarters)."""
+
+    __tablename__ = "analytics_activity_quarters"
+    __table_args__ = (
+        PrimaryKeyConstraint(
+            "bucket",
+            "user_id",
+            "workspace_id",
+            "organization_id",
+            "event_type",
+            "kind",
+            "outcome",
+        ),
+        Index("idx_analytics_activity_q_user", "user_id", "bucket"),
+        Index("idx_analytics_activity_q_ws", "workspace_id", "bucket"),
+        Index("idx_analytics_activity_q_org", "organization_id", "bucket"),
+    )
+
+    bucket = Column(DateTime(timezone=False), nullable=False)  # UTC, minute 0/15/30/45
+    user_id = Column(String, nullable=False)
+    workspace_id = Column(String, nullable=False, default="")
+    organization_id = Column(String, nullable=False, default="")
+    event_type = Column(String(255), nullable=False)
+    kind = Column(String(128), nullable=False, default="")
+    category = Column(String(16), nullable=False)
+    outcome = Column(String(16), nullable=False)
+    count = Column(Integer, nullable=False, default=0)
+
+
+class AnalyticsConsumerModel(Base):
+    """Where a projection is in the EventService log: the last ``seq`` it applied,
+    moved once the records up to it are committed, never back (#2136)."""
+
+    __tablename__ = "analytics_consumers"
+
+    consumer_id = Column(String(128), primary_key=True)
+    last_seq = Column(BigInteger, nullable=False, default=0)
+    updated_at = Column(DateTime(timezone=False), nullable=False)
 
 
 # ============================================

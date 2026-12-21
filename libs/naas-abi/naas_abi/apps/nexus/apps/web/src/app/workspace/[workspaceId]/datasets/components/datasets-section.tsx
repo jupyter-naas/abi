@@ -5,7 +5,6 @@ import { filterDatasets, groupByNamespace } from '@/components/datasets/datasets
 import { ChevronRight, Database, LayoutGrid, Search, Table2 } from 'lucide-react';
 import { usePathname, useRouter } from 'next/navigation';
 import { cn } from '@/lib/utils';
-import { useIsMobile } from '@/hooks/use-is-mobile';
 import { useDatasetsStore, type DatasetInfo } from '@/stores/datasets';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { CollapsibleSection } from '@/components/shell/sidebar/collapsible-section';
@@ -28,7 +27,7 @@ export { filterDatasets };
  * search, then the tables under their namespace (every one open unless folded) or A–Z. A
  * namespace's name opens its gallery; its chevron folds it.
  */
-export function DatasetsNamespaceGroups({ dense }: { dense?: boolean }) {
+export function DatasetsNamespaceGroups() {
   const router = useRouter();
   const pathname = usePathname();
   const currentWorkspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
@@ -69,7 +68,6 @@ export function DatasetsNamespaceGroups({ dense }: { dense?: boolean }) {
         className={cn(
           'datasets-section-row',
           active && 'datasets-section-row--active',
-          dense && 'datasets-section-row--dense',
         )}
         aria-current={active ? 'page' : undefined}
       >
@@ -186,8 +184,6 @@ export function DatasetsSection({
   detailOnly?: boolean;
 }) {
   const router = useRouter();
-  const isMobile = useIsMobile();
-  const isMobilePanel = isMobile && !!detailOnly;
   const currentWorkspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
 
   const openCatalog = () => {
@@ -205,7 +201,7 @@ export function DatasetsSection({
       detailOnly={detailOnly}
       onNavigate={openCatalog}
     >
-      <DatasetsNamespaceGroups dense={isMobilePanel} />
+      <DatasetsNamespaceGroups />
     </CollapsibleSection>
   );
 }
