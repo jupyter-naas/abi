@@ -6,6 +6,9 @@ import { escapeIsFree } from '@/lib/escape-key';
 import { cn } from '@/lib/utils';
 import { InShellDrawer } from './shell-panes';
 
+/** A drawer and its dimmed backdrop: over the page, not part of it. */
+export const SHELL_OVERLAY = '[data-shell-drawer], [data-shell-backdrop]';
+
 /**
  * A side pane as a drawer over the content, in the tablet shell (#2101). It sits below the top
  * bar and right of the dock, which stay usable: not a modal `Dialog`. A tap on the dimmed content
@@ -42,6 +45,7 @@ export function ShellDrawer({
         tabIndex={-1}
         aria-label={t('closeNamed', { name: label })}
         onClick={onClose}
+        data-shell-backdrop=""
         className="absolute inset-0 z-[100] cursor-default bg-black/20 animate-in fade-in duration-200 motion-reduce:animate-none"
       />
       <section
