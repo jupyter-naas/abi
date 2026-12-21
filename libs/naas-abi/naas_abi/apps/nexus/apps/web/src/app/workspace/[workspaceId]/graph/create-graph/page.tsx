@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
+import { useTranslations } from 'next-intl';
+import { msg, useText, type Text } from '@/i18n/message';
 import { AlertCircle, Check, ChevronDown, Loader2, Network, Plus, Save, X } from 'lucide-react';
 import { GraphHeader as Header } from '@/components/graph/graph-header';
 import { cn } from '@/lib/utils';
@@ -36,8 +38,9 @@ interface ApiGraphPack {
   graphs: ApiGraphInfo[];
 }
 
-function formatRoleLabel(role: string): string {
-  if (!role || role === 'unknown') return 'Unknown';
+/** A graph role as the API names it, capitalized; no role reads as Unknown. */
+function formatRoleLabel(role: string, unknown: string): string {
+  if (!role || role === 'unknown') return unknown;
   return role.charAt(0).toUpperCase() + role.slice(1);
 }
 
@@ -56,6 +59,9 @@ function RolePicker({
   disabled?: boolean;
   onChange: (role: string) => void;
 }) {
+  const t = useTranslations('graph.createGraph');
+  const tc = useTranslations('common');
+  const unknown = tc('unknown');
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [popoverPos, setPopoverPos] = useState<{ top: number; left: number; width: number } | null>(
@@ -96,8 +102,8 @@ function RolePicker({
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return options;
-    return options.filter((role) => role.includes(q) || formatRoleLabel(role).toLowerCase().includes(q));
-  }, [options, query]);
+    return options.filter((role) => role.includes(q) || formatRoleLabel(role, unknown).toLowerCase().includes(q));
+  }, [options, query, unknown]);
 
   const trimmed = query.trim();
   const normalizedQuery = normalizeRoleLabel(trimmed);
@@ -134,7 +140,7 @@ function RolePicker({
           disabled && 'cursor-not-allowed opacity-50',
         )}
       >
-        <span>{formatRoleLabel(value)}</span>
+        <span>{formatRoleLabel(value, unknown)}</span>
         <ChevronDown size={16} className={cn('text-muted-foreground transition-transform', open && 'rotate-180')} />
       </button>
 
@@ -166,7 +172,7 @@ function RolePicker({
                   setOpen(false);
                 }
               }}
-              placeholder="Search or create role..."
+              placeholder={t('rolePlaceholder')}
               className="mb-1 w-full rounded border-0 bg-muted px-3 py-2 text-sm outline-none focus:ring-1 focus:ring-primary/30"
             />
             <div className="max-h-60 overflow-y-auto">
@@ -179,14 +185,14 @@ function RolePicker({
                     onClick={() => handlePick(role)}
                     className="flex w-full items-center justify-between gap-2 rounded px-3 py-2 text-left text-sm hover:bg-accent"
                   >
-                    <span>{formatRoleLabel(role)}</span>
+                    <span>{formatRoleLabel(role, unknown)}</span>
                     {isSelected && <Check size={14} className="text-muted-foreground" />}
                   </button>
                 );
               })}
               {filtered.length === 0 && !canCreate && (
                 <p className="px-3 py-2 text-sm text-muted-foreground">
-                  {isAdminAttempt ? 'Admin role cannot be assigned' : 'No matching role'}
+                  {isAdminAttempt ? t('adminRole') : t('noMatchingRole')}
                 </p>
               )}
               {canCreate && (
@@ -197,10 +203,10 @@ function RolePicker({
                 >
                   <Plus size={14} className="text-muted-foreground" />
                   <span>
-                    Create{' '}
-                    <span className="font-medium text-foreground">
-                      &ldquo;{formatRoleLabel(normalizedQuery)}&rdquo;
-                    </span>
+                    {t.rich('createRole', {
+                      role: formatRoleLabel(normalizedQuery, unknown),
+                      name: (chunks) => <span className="font-medium text-foreground">{chunks}</span>,
+                    })}
                   </span>
                 </button>
               )}
@@ -218,6 +224,10 @@ export default function CreateGraphPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const workspaceId = params.workspaceId as string;
+  const t = useTranslations('graph.createGraph');
+  const tc = useTranslations('common');
+  const text = useText();
+  const unknown = tc('unknown');
   const { selectGraph, setVisibleGraphs } = useKnowledgeGraphStore();
 
   // When `?edit=<graph uri>` is present we load that graph and switch to update mode.
@@ -231,9 +241,9 @@ export default function CreateGraphPage() {
   const [graphPacks, setGraphPacks] = useState<ApiGraphPack[]>([]);
   const [rolesLoading, setRolesLoading] = useState(true);
   const [creating, setCreating] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Text | null>(null);
   // A name refused by the server (taken: 409, or no letter or digit: 400), said on the field.
-  const [nameError, setNameError] = useState<string | null>(null);
+  const [nameError, setNameError] = useState<Text | null>(null);
   const [created, setCreated] = useState<CreatedGraph | null>(null);
   // Who else the new graph is given to; this workspace always holds it.
   const [access, setAccess] = useState<AccessTarget[]>([]);
@@ -251,8 +261,8 @@ export default function CreateGraphPage() {
   const roleOptions = useMemo(() => {
     const merged = new Set(selectableRoles);
     if (roleLabel && roleLabel !== 'admin') merged.add(roleLabel);
-    return Array.from(merged).sort((a, b) => formatRoleLabel(a).localeCompare(formatRoleLabel(b)));
-  }, [selectableRoles, roleLabel]);
+    return Array.from(merged).sort((a, b) => formatRoleLabel(a, unknown).localeCompare(formatRoleLabel(b, unknown)));
+  }, [selectableRoles, roleLabel, unknown]);
 
   const graphsForSelectedRole = useMemo(
     () => graphPacks.find((pack) => pack.role_label === roleLabel)?.graphs ?? [],
@@ -305,7 +315,7 @@ export default function CreateGraphPage() {
           setRoles(knownRoles);
           const payload = await detailRes.json().catch(() => ({}));
           setError(
-            typeof payload?.detail === 'string' ? payload.detail : 'Failed to load graph for editing',
+            typeof payload?.detail === 'string' ? payload.detail : msg('graph.createGraph.loadForEditFailed'),
           );
         }
       } else {
@@ -371,30 +381,27 @@ export default function CreateGraphPage() {
       if (!res.ok) {
         const payload = await res.json().catch(() => ({}));
         const fallback = isEditing
-          ? `Failed to update graph (${res.status})`
-          : `Failed to create graph (${res.status})`;
-        const message = typeof payload?.detail === 'string' ? payload.detail : fallback;
+          ? msg('graph.createGraph.updateFailedStatus', { status: res.status })
+          : msg('graph.createGraph.createFailedStatus', { status: res.status });
+        // The API's words are shown as received (D6).
+        const message: Text = typeof payload?.detail === 'string' ? payload.detail : fallback;
         if (!isEditing && (res.status === 409 || res.status === 400)) {
           setNameError(message);
           return;
         }
-        throw new Error(message);
+        setError(message);
+        return;
       }
       const data = (await res.json()) as CreatedGraph;
       setCreated(data);
       // Said in the app's one toast stack, as an import of triples is.
-      toast.success(isEditing ? 'Graph updated' : 'Graph created', `"${trimmedLabel}"`);
+      toast.success(isEditing ? msg('graph.createGraph.updatedToast') : msg('graph.createGraph.createdToast'), msg('graph.createGraph.toastName', { name: trimmedLabel }));
       selectGraph(data.id);
       setVisibleGraphs([data.id]);
       window.dispatchEvent(new CustomEvent('graph-list-update'));
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : isEditing
-            ? 'Failed to update graph'
-            : 'Failed to create graph',
-      );
+    } catch {
+      // A network failure speaks the browser's language: the catalog's words instead.
+      setError(isEditing ? msg('graph.createGraph.updateFailed') : msg('graph.createGraph.createFailed'));
     } finally {
       setCreating(false);
     }
@@ -416,18 +423,16 @@ export default function CreateGraphPage() {
 
   return (
     <div className="flex h-full flex-col">
-      <Header title="New Graph" />
+      <Header title={t('newTitle')} />
       <div className="flex flex-1 flex-col overflow-y-auto bg-card p-6">
         <div className="mx-auto w-full max-w-2xl">
           <div className="mb-6 flex items-center justify-between">
             <div className="flex items-center gap-3">
               <Network size={24} className="text-workspace-accent" />
               <div>
-                <h2 className="text-lg font-semibold">{isEditing ? 'Edit Graph' : 'New Graph'}</h2>
+                <h2 className="text-lg font-semibold">{isEditing ? t('editTitle') : t('newTitle')}</h2>
                 <p className="text-sm text-muted-foreground">
-                  {isEditing
-                    ? 'Update this graph’s label, role and description.'
-                    : 'Create a new named graph in the triple store.'}
+                  {isEditing ? t('editIntro') : t('newIntro')}
                 </p>
               </div>
             </div>
@@ -435,7 +440,7 @@ export default function CreateGraphPage() {
               type="button"
               onClick={handleCancel}
               className="rounded p-2 text-muted-foreground hover:bg-muted"
-              title="Close"
+              title={tc('close')}
             >
               <X size={20} />
             </button>
@@ -444,10 +449,10 @@ export default function CreateGraphPage() {
           {created ? (
             <div className="space-y-4 rounded-lg border bg-muted/30 p-4">
               <p className="text-sm font-medium text-foreground">
-                Graph &quot;{created.label}&quot; {isEditing ? 'updated' : 'created'} successfully.
+                {isEditing ? t('updatedSuccess', { name: created.label }) : t('createdSuccess', { name: created.label })}
               </p>
               <p className="text-xs text-muted-foreground">
-                Role: {formatRoleLabel(created.role_label)}
+                {t('roleLine', { role: formatRoleLabel(created.role_label, unknown) })}
               </p>
               <p className="break-all text-xs text-muted-foreground">{created.uri}</p>
               <div className="flex gap-3 pt-2">
@@ -456,21 +461,21 @@ export default function CreateGraphPage() {
                   onClick={isEditing ? handleCancel : resetForm}
                   className="flex-1 rounded-lg border px-4 py-2 text-sm font-medium hover:bg-muted"
                 >
-                  {isEditing ? 'Back to Network' : 'Create another'}
+                  {isEditing ? t('backToNetwork') : t('createAnother')}
                 </button>
                 <button
                   type="button"
                   onClick={openGraph}
                   className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-workspace-accent px-4 py-2 text-sm font-medium text-white hover:opacity-90"
                 >
-                  Open in Explore
+                  {t('openInExplore')}
                 </button>
               </div>
             </div>
           ) : (
             <div className="space-y-6">
               <div>
-                <label className="mb-2 block text-sm font-medium">Label *</label>
+                <label className="mb-2 block text-sm font-medium">{t('label')}</label>
                 <input
                   type="text"
                   value={label}
@@ -478,7 +483,7 @@ export default function CreateGraphPage() {
                     setLabel(e.target.value);
                     setNameError(null);
                   }}
-                  placeholder="e.g., Customer Knowledge Graph"
+                  placeholder={t('labelPlaceholder')}
                   aria-invalid={nameError ? true : undefined}
                   className={cn(
                     'w-full rounded-lg border bg-background px-4 py-2 text-sm outline-none focus:ring-2 focus:ring-primary',
@@ -487,17 +492,17 @@ export default function CreateGraphPage() {
                 />
                 {nameError && (
                   <p role="alert" className="mt-1.5 text-xs text-destructive" data-name-error="">
-                    {nameError}
+                    {text(nameError)}
                   </p>
                 )}
               </div>
 
               <div>
-                <label className="mb-2 block text-sm font-medium">Role *</label>
+                <label className="mb-2 block text-sm font-medium">{t('role')}</label>
                 {rolesLoading ? (
                   <div className="flex items-center gap-2 rounded-lg border bg-muted/30 px-4 py-3 text-sm text-muted-foreground">
                     <Loader2 size={14} className="animate-spin" />
-                    Loading roles...
+                    {t('loadingRoles')}
                   </div>
                 ) : (
                   <RolePicker
@@ -508,13 +513,13 @@ export default function CreateGraphPage() {
                 )}
                 <div className="mt-3 rounded-lg border bg-muted/20 px-4 py-3">
                   <p className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                    Existing graphs in this role
+                    {t('existingInRole')}
                   </p>
                   {rolesLoading ? (
-                    <p className="text-xs text-muted-foreground">Loading...</p>
+                    <p className="text-xs text-muted-foreground">{tc('loading')}</p>
                   ) : graphsForSelectedRole.length === 0 ? (
                     <p className="text-xs text-muted-foreground">
-                      No graphs currently use the &quot;{formatRoleLabel(roleLabel)}&quot; role.
+                      {t('noGraphsInRole', { role: formatRoleLabel(roleLabel, unknown) })}
                     </p>
                   ) : (
                     <ul className="space-y-1 text-sm">
@@ -531,13 +536,13 @@ export default function CreateGraphPage() {
 
               <div>
                 <label className="mb-2 block text-sm font-medium">
-                  Description
-                  <span className="ml-2 text-xs font-normal text-muted-foreground">(optional)</span>
+                  {tc('description')}
+                  <span className="ml-2 text-xs font-normal text-muted-foreground">{t('optional')}</span>
                 </label>
                 <textarea
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
-                  placeholder="Short description of this graph..."
+                  placeholder={t('descriptionPlaceholder')}
                   rows={3}
                   className="w-full resize-none rounded-lg border bg-background px-4 py-2 text-sm outline-none focus:ring-2 focus:ring-primary"
                 />
@@ -549,7 +554,7 @@ export default function CreateGraphPage() {
                   loading={accessLoading}
                   value={access}
                   onChange={setAccess}
-                  noun="graph"
+                  noun={t('accessNoun')}
                   disabled={creating}
                 />
               )}
@@ -557,7 +562,7 @@ export default function CreateGraphPage() {
               {error && (
                 <div className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive">
                   <AlertCircle size={16} className="mt-0.5 shrink-0" />
-                  {error}
+                  {text(error)}
                 </div>
               )}
 
@@ -567,7 +572,7 @@ export default function CreateGraphPage() {
                   onClick={handleCancel}
                   className="flex-1 rounded-lg border px-4 py-2 text-sm font-medium hover:bg-muted"
                 >
-                  Cancel
+                  {tc('cancel')}
                 </button>
                 <button
                   type="button"
@@ -585,7 +590,7 @@ export default function CreateGraphPage() {
                   ) : (
                     <Plus size={16} />
                   )}
-                  {isEditing ? 'Save Changes' : 'Create Graph'}
+                  {isEditing ? t('saveChanges') : t('createGraph')}
                 </button>
               </div>
             </div>

@@ -1,22 +1,27 @@
 import { BFO_BUCKET_BY_TYPE, BFO_BUCKET_BY_URI, BFO_BUCKET_DEFS, getBfoBucket } from './bfo-buckets';
 import { dictionaryKindLabel, type DictionaryTerm } from './ontology-dictionary-tree';
+import { msg, type Message } from '@/i18n/message';
+
+/** The type of the bucket of classes no BFO bucket was resolved for. */
+const UNKNOWN = BFO_BUCKET_BY_TYPE.Unknown.type;
 
 /** The seven BFO columns used in Nexus graphs (excludes Entity and Unknown). */
 export const BFO_SEVEN_BUCKETS = BFO_BUCKET_DEFS.filter(
-  (bucket) => bucket.type !== 'Entity' && bucket.type !== 'Unknown',
+  (bucket) => bucket.type !== 'Entity' && bucket.type !== UNKNOWN,
 );
 
 export type OntologyGapReason = 'label' | 'definition' | 'example' | 'bfoBucket';
 
 export type OntologyGapItem = {
   term: DictionaryTerm;
-  kindLabel: string;
+  kindLabel: Message;
   reasons: OntologyGapReason[];
 };
 
 export type TypologyBarSegment = {
   key: string;
-  label: string;
+  /** The bucket's question ("Who"), a catalog message. */
+  label: Message;
   count: number;
   color: string;
   border: string;
@@ -33,15 +38,9 @@ export type ClassBfoBucketBars = {
 
 export const ONTOLOGY_GAP_QUICK_FILTERS: OntologyGapReason[] = ['label', 'definition', 'example', 'bfoBucket'];
 
-const GAP_LABELS: Record<OntologyGapReason, string> = {
-  label: 'Label',
-  definition: 'Definition',
-  example: 'Example',
-  bfoBucket: 'BFO 7B',
-};
-
-export function ontologyGapReasonLabel(reason: OntologyGapReason): string {
-  return GAP_LABELS[reason];
+/** A gap's name as the quick filters show it ("Label", "BFO 7B"): a catalog message. */
+export function ontologyGapReasonLabel(reason: OntologyGapReason): Message {
+  return msg(`ontology.hierarchyQuality.gaps.${reason}`);
 }
 
 function hasLiteral(term: DictionaryTerm, path: string, key: 'label' | 'definition' | 'example') {
@@ -51,7 +50,7 @@ function hasLiteral(term: DictionaryTerm, path: string, key: 'label' | 'definiti
 function missingBfoBucket(term: DictionaryTerm) {
   if (term.type !== 'entity') return false;
   const bucket = getBfoBucket(term.bfoBucket || undefined);
-  return !bucket || bucket.type === 'Unknown';
+  return !bucket || bucket.type === UNKNOWN;
 }
 
 /** Terms in this file that still need label, definition, example and/or a BFO bucket (classes). */
@@ -86,8 +85,8 @@ export function filterOntologyGapItems(items: OntologyGapItem[], active: Ontolog
 }
 
 const UNKNOWN_SEGMENT: TypologyBarSegment = {
-  key: 'Unknown',
-  label: 'Unknown',
+  key: UNKNOWN,
+  label: BFO_BUCKET_BY_TYPE.Unknown.label,
   count: 0,
   color: BFO_BUCKET_BY_TYPE.Unknown.color,
   border: BFO_BUCKET_BY_TYPE.Unknown.border,
@@ -97,7 +96,7 @@ function bucketRows(
   counts: Map<string, number>,
   total: number,
 ): { unknown: ClassBfoBucketBar; buckets: ClassBfoBucketBar[] } {
-  const unknownRow: TypologyBarSegment = { ...UNKNOWN_SEGMENT, count: counts.get('Unknown') || 0 };
+  const unknownRow: TypologyBarSegment = { ...UNKNOWN_SEGMENT, count: counts.get(UNKNOWN) || 0 };
   const bucketRowsList: TypologyBarSegment[] = BFO_SEVEN_BUCKETS.map((bucket) => ({
     key: bucket.type,
     label: bucket.label,
@@ -112,7 +111,7 @@ function bucketRows(
     pctOfTotal: total > 0 ? row.count / total : null,
   });
   const buckets = bucketRowsList.map(withShare);
-  buckets.sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+  buckets.sort((a, b) => b.count - a.count || a.key.localeCompare(b.key));
   return { unknown: withShare(unknownRow), buckets };
 }
 
@@ -122,10 +121,10 @@ export function ontologyClassBfoBucketBars(terms: DictionaryTerm[]): ClassBfoBuc
   const total = classes.length;
   const counts = new Map<string, number>();
   for (const bucket of BFO_SEVEN_BUCKETS) counts.set(bucket.type, 0);
-  counts.set('Unknown', 0);
+  counts.set(UNKNOWN, 0);
   for (const term of classes) {
-    const bucketType = getBfoBucket(term.bfoBucket || undefined)?.type ?? 'Unknown';
-    const key = BFO_SEVEN_BUCKETS.some((bucket) => bucket.type === bucketType) ? bucketType : 'Unknown';
+    const bucketType = getBfoBucket(term.bfoBucket || undefined)?.type ?? UNKNOWN;
+    const key = BFO_SEVEN_BUCKETS.some((bucket) => bucket.type === bucketType) ? bucketType : UNKNOWN;
     counts.set(key, (counts.get(key) || 0) + 1);
   }
   const { unknown, buckets } = bucketRows(counts, total);
@@ -133,8 +132,8 @@ export function ontologyClassBfoBucketBars(terms: DictionaryTerm[]): ClassBfoBuc
 }
 
 function classBucketKey(term: DictionaryTerm): string {
-  const bucketType = getBfoBucket(term.bfoBucket || undefined)?.type ?? 'Unknown';
-  return BFO_SEVEN_BUCKETS.some((bucket) => bucket.type === bucketType) ? bucketType : 'Unknown';
+  const bucketType = getBfoBucket(term.bfoBucket || undefined)?.type ?? UNKNOWN;
+  return BFO_SEVEN_BUCKETS.some((bucket) => bucket.type === bucketType) ? bucketType : UNKNOWN;
 }
 
 /** Classes in this ontology file that fall under a BFO bar (`bar.key`, including `Unknown`). */
@@ -194,7 +193,7 @@ export function bfoBucketSubclassChain(term: DictionaryTerm, allTerms: Dictionar
   }
   if (!chain.length) {
     const own = getBfoBucket(term.bfoBucket || undefined);
-    if (own && own.type !== 'Entity' && own.type !== 'Unknown') push(term.name);
+    if (own && own.type !== 'Entity' && own.type !== UNKNOWN) push(term.name);
   }
   return chain.join(' › ') || '—';
 }

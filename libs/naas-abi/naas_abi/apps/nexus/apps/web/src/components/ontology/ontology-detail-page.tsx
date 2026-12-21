@@ -7,6 +7,8 @@
  */
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { useFormatter, useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
 import { ArrowLeft, ArrowRight, X } from 'lucide-react';
 import { KpiCard } from '@/components/ui/kpi-card';
 import { Tabs, type TabItem } from '@/components/ui/tabs';
@@ -42,14 +44,7 @@ import '@/components/access/policies/policies.css';
 import './ontology-dashboard.css';
 import './ontology-page.css';
 
-const number = (value: number) => value.toLocaleString();
-
-const TABS: TabItem<OntologyTab>[] = [
-  { id: 'overview', label: 'Overview' },
-  { id: 'types', label: 'Network' },
-  { id: 'terms', label: 'Terms' },
-  { id: 'details', label: 'Details' },
-];
+const TAB_IDS: readonly OntologyTab[] = ['overview', 'types', 'terms', 'details'];
 
 function OntologyDetailChrome({
   tab,
@@ -67,21 +62,23 @@ function OntologyDetailChrome({
   heading?: ReactNode;
   showTabs?: boolean;
 }) {
+  const t = useTranslations('ontology.detail');
+  const tabs: TabItem<OntologyTab>[] = TAB_IDS.map((id) => ({ id, label: t(`tabs.${id}`) }));
   return (
     <div className="ontology-detail-chrome">
       <div className="ontology-detail-toolbar">
         <button type="button" className="access-policy-back shrink-0" data-action="back" onClick={back}>
-          <ArrowLeft size={14} aria-hidden /> All Ontologies
+          <ArrowLeft size={14} aria-hidden /> {t('allOntologies')}
         </button>
-        <button type="button" className="ontology-page-close shrink-0" aria-label="Close ontology" onClick={back}>
+        <button type="button" className="ontology-page-close shrink-0" aria-label={t('close')} onClick={back}>
           <X size={18} aria-hidden />
         </button>
       </div>
       {heading}
       {showTabs && (
         <Tabs
-          label="Ontology views"
-          items={TABS}
+          label={t('tabsLabel')}
+          items={tabs}
           value={tab}
           onChange={(next) => navigate(ontologyTabRoute(query, next))}
           className="ontology-detail-tabs w-full min-w-0"
@@ -108,6 +105,11 @@ export function OntologyDetailPage({
   ontologies: OntologyDeclaration[];
   onReload: () => void;
 }) {
+  const t = useTranslations('ontology.detail');
+  const tc = useTranslations('common');
+  const text = useText();
+  const format = useFormatter();
+  const number = (value: number) => format.number(value);
   const router = useRouter();
   const query = useSearchParams()?.toString() || '';
   const params = new URLSearchParams(query);
@@ -161,19 +163,20 @@ export function OntologyDetailPage({
       <div className="ontology-page ontology-page--detail">
         <OntologyDetailChrome tab={tab} query={query} navigate={navigate} back={back} showTabs={false} />
         <main className="ontology-page-body ontology-page-body--detail">
-          <p className="text-sm text-muted-foreground">This ontology is not in the workspace or in the sidebar&apos;s selection.</p>
+          <p className="text-sm text-muted-foreground">{t('notInSelection')}</p>
         </main>
       </div>
     );
   }
 
   const kpisPanel = (
-    <section className="ontology-page-kpis" aria-label="Ontology KPIs">
+    <section className="ontology-page-kpis" aria-label={t('kpis')}>
       <div className="ontology-overview-kpis">
         {kpis.figures.map((figure) => {
           const pressed = isPseudoKind(figure.type)
             ? dashboardType === figure.type
             : !(dashboardType && isPseudoKind(dashboardType)) && (kinds as string[]).includes(figure.type);
+          const label = text(figure.label);
           return (
             <div key={figure.type} className="ontology-kind-kpi" aria-pressed={pressed}>
               <button
@@ -182,13 +185,13 @@ export function OntologyDetailPage({
                 onClick={() => navigate(ontologyKindTermsRoute(query, figure.type))}
                 title={
                   figure.type === 'restriction'
-                    ? 'Distinct owl:Restriction statements made in this ontology. Open them on Terms.'
-                    : `Filter the sidebar and open Terms for ${figure.label}`
+                    ? t('restrictionsTitle')
+                    : t('figureTitle', { kind: label })
                 }
               >
-                <KpiCard className="ontology-kpi-card h-full" label={figure.label} value={number(figure.count)} />
+                <KpiCard className="ontology-kpi-card h-full" label={label} value={number(figure.count)} />
               </button>
-              <button type="button" className="ontology-open-view" aria-label={`Open Network for ${figure.label}`} onClick={() => navigate(ontologyTabRoute(query, 'types'))}>
+              <button type="button" className="ontology-open-view" aria-label={t('openNetwork', { kind: label })} onClick={() => navigate(ontologyTabRoute(query, 'types'))}>
                 <ArrowRight size={12} aria-hidden />
               </button>
             </div>
@@ -212,9 +215,9 @@ export function OntologyDetailPage({
             className="org-settings-primary-button shrink-0"
             data-action="save-ontology"
             disabled
-            title="Saving this ontology is not available yet"
+            title={t('saveUnavailable')}
           >
-            Save
+            {tc('save')}
           </button>
         ) : null}
       </div>
@@ -232,7 +235,7 @@ export function OntologyDetailPage({
   } else if (tab === 'types') {
     panel = tile.failed ? (
       <p className="ontology-dashboard-empty">
-        This ontology could not be read. <button type="button" onClick={onReload}>Try again</button>
+        {t('unreadable')} <button type="button" onClick={onReload}>{tc('tryAgain')}</button>
       </p>
     ) : (
       <OntologyTermsDatabase
@@ -251,14 +254,14 @@ export function OntologyDetailPage({
           onOpenTerm: (term) => openTerm(term),
           onExploreTerm: (term) => openTerm(term, true),
         } : undefined}
-        emptyLabel="No classes to draw."
+        emptyLabel={t('noClassesToDraw')}
         onOpen={(item) => openTerm(item.term)}
       />
     );
   } else if (tab === 'terms') {
     panel = tile.failed ? (
       <p className="ontology-dashboard-empty">
-        This ontology could not be read. <button type="button" onClick={onReload}>Try again</button>
+        {t('unreadable')} <button type="button" onClick={onReload}>{tc('tryAgain')}</button>
       </p>
     ) : (
       <OntologyTermsDatabase
@@ -269,10 +272,10 @@ export function OntologyDetailPage({
         records={records}
         emptyLabel={
           typed.kind === 'restriction'
-            ? 'This ontology states no restrictions.'
+            ? t('noRestrictions')
             : tile.terms.length
-              ? 'No types of the picked kind in this ontology.'
-              : 'No types are declared in this ontology.'
+              ? t('noTypesOfKind')
+              : t('noTypes')
         }
         onOpen={(item) => openTerm(item.term)}
       />
@@ -284,7 +287,7 @@ export function OntologyDetailPage({
   return (
     <div className="ontology-page ontology-page--detail">
       <OntologyDetailChrome tab={tab} query={query} navigate={navigate} back={back} heading={ontologyTitle} />
-      <main className="ontology-page-body ontology-page-body--detail" aria-label={`Ontology ${tile.name}`}>
+      <main className="ontology-page-body ontology-page-body--detail" aria-label={t('section', { name: tile.name })}>
         {panel}
       </main>
     </div>

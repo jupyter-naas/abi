@@ -12,6 +12,8 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { CSS2DObject, CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRenderer.js';
 import { Maximize2, RotateCcw } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
 import { bfoBucketName, type BfoBucketDef } from '@/lib/bfo-buckets';
 import type { ExplorerOverview } from '@/lib/graph-explorer';
 import { declutterLabels, forceLayout3d, universeFrame, universeModel, type LabelBox, type Point3, type UniverseNode } from '@/lib/graph-exploration';
@@ -42,6 +44,8 @@ export default function GraphKnowledgeUniverse({
   bucketOf: (classUri: string) => BfoBucketDef;
   onOpenClass: (classUri: string) => void;
 }) {
+  const t = useTranslations('graph.graphKnowledgeUniverse');
+  const text = useText();
   const model = useMemo(() => universeModel(overview.classes, overview.class_links, bucketOf, labels, UNIVERSE_BUDGET), [overview, bucketOf, labels]);
   const positions = useMemo(() => forceLayout3d(model.nodes, model.links), [model]);
   const host = useRef<HTMLDivElement | null>(null);
@@ -233,22 +237,23 @@ export default function GraphKnowledgeUniverse({
     else void node.requestFullscreen?.();
   };
 
-  const empty = model.nodes.length ? null : "No counted class yet: the universe appears once the graph's counts are computed.";
+  const empty = model.nodes.length ? null : t('empty');
 
   return (
-    <article ref={frame} className="ontology-hierarchy-bfo-card graph-universe" aria-label="Knowledge universe">
+    <article ref={frame} className="ontology-hierarchy-bfo-card graph-universe" aria-label={t('label')}>
       <div className="ontology-bfo-buckets-head">
         <div className="graph-universe-heading">
           <span className="graph-workspace-count graph-universe-meta">
-            {model.nodes.length.toLocaleString()} {model.nodes.length === 1 ? 'class' : 'classes'} · {model.links.length.toLocaleString()} {model.links.length === 1 ? 'link' : 'links'}
-            {model.leftOut ? ` · the ${model.nodes.length} largest of ${model.nodes.length + model.leftOut}` : ''}
+            {model.leftOut
+              ? t('metaLeftOut', { classes: model.nodes.length, links: model.links.length, total: model.nodes.length + model.leftOut })
+              : t('meta', { classes: model.nodes.length, links: model.links.length })}
           </span>
         </div>
         <div className="graph-universe-tools">
-          <button type="button" className="graph-icon-button" title="Reset the camera" aria-label="Reset the camera" onClick={() => reset.current()}>
+          <button type="button" className="graph-icon-button" title={t('resetCamera')} aria-label={t('resetCamera')} onClick={() => reset.current()}>
             <RotateCcw size={14} aria-hidden />
           </button>
-          <button type="button" className="graph-icon-button" title="Full screen" aria-label="Full screen" onClick={fullscreen}>
+          <button type="button" className="graph-icon-button" title={t('fullScreen')} aria-label={t('fullScreen')} onClick={fullscreen}>
             <Maximize2 size={14} aria-hidden />
           </button>
         </div>
@@ -257,33 +262,31 @@ export default function GraphKnowledgeUniverse({
         {empty ? (
           <p className="ontology-dashboard-empty graph-universe-stage graph-universe-empty">{empty}</p>
         ) : webgl ? (
-          <div ref={host} className="graph-universe-stage" role="img" aria-label="Knowledge universe: classes in 3D" />
+          <div ref={host} className="graph-universe-stage" role="img" aria-label={t('stage3d')} />
         ) : (
           <UniverseFlat nodes={model.nodes} links={model.links} positions={positions} onSelect={setSelected} />
         )}
         {hover ? (
           <div className="graph-universe-tooltip" style={{ left: hover.x + 12, top: hover.y + 12 }}>
             <strong>{hover.node.label}</strong>
-            <span>{`${hover.node.count.toLocaleString()} instances · ${bfoBucketName(hover.node.bucket)}`}</span>
+            <span>{t('nodeFacts', { count: hover.node.count, bucket: bfoBucketName(hover.node.bucket, text) })}</span>
           </div>
         ) : null}
         {selected ? (
           <div className="graph-universe-selection">
             <strong>{selected.label}</strong>
             <span>
-              {selected.count.toLocaleString()} instances · {bfoBucketName(selected.bucket)}
+              {t('nodeFacts', { count: selected.count, bucket: bfoBucketName(selected.bucket, text) })}
             </span>
             <button type="button" className="ontology-quick-filter" onClick={() => onOpenClass(selected.id)}>
-              Explore in Graphs
+              {t('explore')}
             </button>
           </div>
         ) : null}
       </div>
-      <ul className="graph-workspace-legend graph-universe-legend" aria-label="How to read it">
+      <ul className="graph-workspace-legend graph-universe-legend" aria-label={t('legendLabel')}>
         <li className="graph-workspace-legend-note">
-          Size: instances of the class. Thickness: relations between classes. Positions: a force layout over the links, not a measure of
-          meaning.
-          {overview.class_links == null ? ' The links appear with the next count refresh of this graph.' : ''}
+          {overview.class_links == null ? t('legendPending') : t('legend')}
         </li>
       </ul>
     </article>
@@ -302,6 +305,7 @@ function UniverseFlat({
   positions: Record<string, Point3>;
   onSelect: (node: UniverseNode) => void;
 }) {
+  const t = useTranslations('graph.graphKnowledgeUniverse');
   const xs = nodes.map((node) => positions[node.id].x);
   const ys = nodes.map((node) => positions[node.id].y);
   const pad = 30;
@@ -310,7 +314,7 @@ function UniverseFlat({
   const w = Math.max(...xs) - minX + pad;
   const h = Math.max(...ys) - minY + pad;
   return (
-    <svg className="graph-universe-stage" viewBox={`${minX} ${minY} ${w} ${h}`} role="img" aria-label="Knowledge universe: classes in 2D">
+    <svg className="graph-universe-stage" viewBox={`${minX} ${minY} ${w} ${h}`} role="img" aria-label={t('stage2d')}>
       {links.map((link) => (
         <line
           key={`${link.source}|${link.target}`}
@@ -325,7 +329,7 @@ function UniverseFlat({
       ))}
       {nodes.map((node) => (
         <circle key={node.id} cx={positions[node.id].x} cy={positions[node.id].y} r={node.radius} fill={node.bucket.color} onClick={() => onSelect(node)}>
-          <title>{`${node.label}: ${node.count.toLocaleString()} instances`}</title>
+          <title>{t('nodeTitle', { name: node.label, count: node.count })}</title>
         </circle>
       ))}
     </svg>

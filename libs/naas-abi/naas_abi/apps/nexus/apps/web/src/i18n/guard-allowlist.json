@@ -182,5 +182,30 @@
     "text": "unexpected api.",
     "file": "src/components/access/service-fixtures.ts",
     "reason": "The message of an error a test fixture throws when a test calls an API it did not set up: read by developers in a failing test, never shown by the app."
+  },
+  {
+    "text": "N-Triples (.nt)",
+    "file": "src/app/workspace/[workspaceId]/graph/explore/page.tsx",
+    "reason": "The name and extension of an RDF serialization format (export menu), the same in every language."
+  },
+  {
+    "text": "Turtle (.ttl)",
+    "file": "src/app/workspace/[workspaceId]/graph/explore/page.tsx",
+    "reason": "The name and extension of an RDF serialization format (export menu), the same in every language."
+  },
+  {
+    "text": "OWL (.owl)",
+    "file": "src/app/workspace/[workspaceId]/graph/explore/page.tsx",
+    "reason": "The name and extension of an RDF serialization format (export menu), the same in every language."
+  },
+  {
+    "text": "Control",
+    "file": "src/components/graph/explorer/graph-flow-canvas.tsx",
+    "reason": "A keyboard key code (React Flow's zoomActivationKeyCode), not words."
+  },
+  {
+    "text": "RDFS:label",
+    "file": "src/lib/ontology-page.ts",
+    "reason": "The predicate rdfs:label as the metadata coverage card names it, beside SKOS:definition and SKOS:example: an identifier, the same in every language."
   }
 ]

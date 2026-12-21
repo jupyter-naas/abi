@@ -12,6 +12,8 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { ArrowLeft, ArrowUpRight, Search, SlidersHorizontal, X } from 'lucide-react';
 import { ToolbarButton } from '@/components/database-view/primitives';
 import { Notice } from '@/components/ui/notice';
+import { useFormatter, useTranslations } from 'next-intl';
+import { msg, UserError, useText, type Text } from '@/i18n/message';
 import { bfoBucketName, type BfoBucketDef } from '@/lib/bfo-buckets';
 import { readGraph } from '@/hooks/use-graph-request';
 import { explorerRequest, type ExplorerOverview, type KnowledgeGraphTarget } from '@/lib/graph-explorer';
@@ -34,11 +36,8 @@ import { NETWORK_SEARCH_INPUT, type NetworkBarSlots } from './graph-network-bar'
 type Grouping = ClusterGrouping | 'instances';
 /** Classes listed in the filters before "Show all". */
 const CLASSES_SHOWN = 12;
-const GROUPINGS: Array<{ id: Grouping; label: string }> = [
-  { id: 'class', label: 'Classes' },
-  { id: 'instances', label: 'Instances' },
-  { id: 'bucket', label: 'BFO 7B' },
-];
+/** The groupings of Clusters; their names are the catalog's (`graph.clustersMode.groupings`). */
+const GROUPINGS: Grouping[] = ['class', 'instances', 'bucket'];
 type InstancePage = { items: ReadIndividual[]; neighbors?: ReadIndividual[]; relations?: ReadRelation[]; relations_truncated?: boolean };
 
 /** The individuals and relations of a network page, once each, as canvas discs and lines. */
@@ -106,6 +105,11 @@ export function GraphClustersMode({
   /** Explore the individuals of one BFO category. */
   onExploreBucket: (bucketType: string) => void;
 }) {
+  const t = useTranslations('graph.clustersMode');
+  const tc = useTranslations('common');
+  const text = useText();
+  const format = useFormatter();
+  const bucketName = useCallback((bucket: BfoBucketDef) => bfoBucketName(bucket, text), [text]);
   const [grouping, setGrouping] = useState<Grouping>('class');
   const [within, setWithin] = useState<string | null>(initialWithin);
   const [selected, setSelected] = useState<string | null>(null);
@@ -145,7 +149,7 @@ export function GraphClustersMode({
   }, [counted, bucketOf, labels]);
   const classes = useMemo(() => counted.filter((item) => !isHidden(item.uri)), [counted, isHidden]);
   const links = overview?.class_links;
-  const grouped = useMemo(() => clusterGraph(classes, links, bucketOf, labels, within || grouping === 'instances' ? 'class' : grouping, within), [classes, links, bucketOf, labels, grouping, within]);
+  const grouped = useMemo(() => clusterGraph(classes, links, bucketOf, labels, within || grouping === 'instances' ? 'class' : grouping, bucketName, within), [classes, links, bucketOf, labels, grouping, bucketName, within]);
   // The search keeps the clusters whose name, or one of whose classes, holds it.
   const model = useMemo(() => {
     const needle = search.trim().toLowerCase();
@@ -171,7 +175,7 @@ export function GraphClustersMode({
 
   // Instances: Explore's graph seed, read once when the grouping is first asked for.
   const showInstances = grouping === 'instances' && !within;
-  const [instancePage, setInstancePage] = useState<{ page: InstancePage | null; error: string | null }>({ page: null, error: null });
+  const [instancePage, setInstancePage] = useState<{ page: InstancePage | null; error: Text | null }>({ page: null, error: null });
   useEffect(() => {
     if (!showInstances || instancePage.page) return;
     const controller = new AbortController();
@@ -179,7 +183,7 @@ export function GraphClustersMode({
     readGraph<InstancePage>(request.endpoint, JSON.stringify(request.body), controller.signal)
       .then((page) => setInstancePage({ page, error: null }))
       .catch((reason: unknown) => {
-        if (!controller.signal.aborted) setInstancePage({ page: null, error: reason instanceof Error ? reason.message : 'Could not load the instances.' });
+        if (!controller.signal.aborted) setInstancePage({ page: null, error: reason instanceof UserError ? reason.text : reason instanceof Error && reason.message ? reason.message : msg('graph.clustersMode.instancesFailed') });
       });
     return () => controller.abort();
   }, [showInstances, instancePage.page, target, graphUri]);
@@ -196,13 +200,13 @@ export function GraphClustersMode({
   const choices = within ? (
     <div className="ontology-hierarchy-gap-quick graph-workspace-layouts">
       <button type="button" className="ontology-quick-filter inline-flex items-center gap-1" onClick={() => { setWithin(null); setSelected(within); }}>
-        <ArrowLeft size={12} aria-hidden /> All buckets
+        <ArrowLeft size={12} aria-hidden /> {t('allBuckets')}
       </button>
-      <span className="text-xs font-medium">{bfoBucketName(bucketByType(within))}</span>
+      <span className="text-xs font-medium">{bucketName(bucketByType(within))}</span>
     </div>
   ) : (
-    <div className="ontology-hierarchy-gap-quick graph-workspace-layouts" role="group" aria-label="Group by">
-      {GROUPINGS.map(({ id, label }) => (
+    <div className="ontology-hierarchy-gap-quick graph-workspace-layouts" role="group" aria-label={t('groupBy')}>
+      {GROUPINGS.map((id) => (
         <button
           key={id}
           type="button"
@@ -213,7 +217,7 @@ export function GraphClustersMode({
             setSelected(null);
           }}
         >
-          {label}
+          {t(`groupings.${id}`)}
         </button>
       ))}
     </div>
@@ -221,33 +225,33 @@ export function GraphClustersMode({
   const slots: NetworkBarSlots = {
     count: showInstances
       ? instanceModel
-        ? `${instanceModel.nodes.length} instances · ${instanceModel.relations.length} relations`
+        ? t('instanceCount', { instances: instanceModel.nodes.length, relations: instanceModel.relations.length })
         : ''
-      : `${model.clusters.length} ${model.clusters.length === 1 ? 'cluster' : 'clusters'} · ${shownLinks.length} ${shownLinks.length === 1 ? 'link' : 'links'}`,
+      : t('clusterCount', { clusters: model.clusters.length, links: shownLinks.length }),
     search: (
       <div className="relative">
         <Search size={13} className="absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground" aria-hidden />
-        <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search" aria-label={showInstances ? 'Search the instances' : 'Search the clusters'} className={NETWORK_SEARCH_INPUT} />
+        <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder={tc('search')} aria-label={showInstances ? t('searchInstances') : t('searchClusters')} className={NETWORK_SEARCH_INPUT} />
       </div>
     ),
     tools: (
-      <ToolbarButton active={left} title="Filters" aria-label="Filters" aria-pressed={left} onClick={() => setLeft((open) => !open)}>
+      <ToolbarButton active={left} title={t('filters')} aria-label={t('filters')} aria-pressed={left} onClick={() => setLeft((open) => !open)}>
         <SlidersHorizontal size={13} aria-hidden />
       </ToolbarButton>
     ),
   };
   // As Explore's: the filters in a panel on the left, open from the start, the layout at its bottom.
   const filters = left ? (
-    <aside className="graph-workspace-panel graph-workspace-left" aria-label="Cluster filters">
+    <aside className="graph-workspace-panel graph-workspace-left" aria-label={t('filtersPanel')}>
       <div className="graph-workspace-panel-head">
-        <strong>Filters</strong>
-        <button type="button" className="graph-icon-button" aria-label="Close the filters" onClick={() => setLeft(false)}>
+        <strong>{t('filters')}</strong>
+        <button type="button" className="graph-icon-button" aria-label={t('closeFilters')} onClick={() => setLeft(false)}>
           <X size={14} aria-hidden />
         </button>
       </div>
       <section className="graph-workspace-section">
         <FacetHead
-          title="BFO categories"
+          title={t('bfoCategories')}
           all={!hiddenBuckets.length}
           none={facets.buckets.every(({ bucket }) => hiddenBuckets.includes(bucket.type))}
           onAll={() => setHiddenBuckets([])}
@@ -257,14 +261,14 @@ export function GraphClustersMode({
           <label key={bucket.type} className="graph-check">
             <input type="checkbox" checked={!hiddenBuckets.includes(bucket.type)} onChange={() => setHiddenBuckets((current) => toggleIn(current, bucket.type))} />
             <span className="graph-check-swatch" style={{ background: bucket.color }} />
-            <span className="graph-check-label">{bfoBucketName(bucket)}</span>
-            <span className="graph-check-count">{count.toLocaleString()}</span>
+            <span className="graph-check-label">{bucketName(bucket)}</span>
+            <span className="graph-check-count">{format.number(count)}</span>
           </label>
         ))}
       </section>
       <section className="graph-workspace-section">
         <FacetHead
-          title="Classes"
+          title={t('classes')}
           all={facets.classes.every((item) => classShown({ hiddenBuckets, hiddenClasses }, item))}
           none={!!facets.classes.length && facets.classes.every((item) => !classShown({ hiddenBuckets, hiddenClasses }, item))}
           onAll={() => { setHiddenClasses([]); setHiddenBuckets([]); }}
@@ -287,41 +291,38 @@ export function GraphClustersMode({
             />
             <span className="graph-check-swatch" style={{ background: item.color }} />
             <span className="graph-check-label">{item.label}</span>
-            <span className="graph-check-count">{item.count.toLocaleString()}</span>
+            <span className="graph-check-count">{format.number(item.count)}</span>
           </label>
         ))}
         {facets.classes.length > CLASSES_SHOWN ? (
           <button type="button" className="graph-link-row" onClick={() => setAllClasses((open) => !open)}>
-            {allClasses ? 'Show fewer' : `Show all ${facets.classes.length}`}
+            {allClasses ? t('showFewer') : t('showAll', { count: facets.classes.length })}
           </button>
         ) : null}
         {hiddenBuckets.length || hiddenClasses.length ? (
           <button type="button" className="graph-link-row graph-clear-picked" onClick={() => { setHiddenBuckets([]); setHiddenClasses([]); }}>
-            Show every category and class
+            {t('showEveryCategory')}
           </button>
         ) : null}
       </section>
       {showInstances ? (
         <section className="graph-workspace-section">
-          <h4>Instances</h4>
-          <p className="graph-workspace-hint">
-            The graph&apos;s first {EXPLORE_BUDGET.seed} instances with their neighbours and relations (200 at most), coloured by BFO category. Select one to see its links; open it in
-            Explore to follow them further.
-          </p>
+          <h4>{t('instances')}</h4>
+          <p className="graph-workspace-hint">{t('instancesHint', { count: EXPLORE_BUDGET.seed })}</p>
         </section>
       ) : (
       <section className="graph-workspace-section">
-        <h4>Relations between groups</h4>
-        <p className="graph-workspace-hint">A line joins two groups when their instances are related; its number is how many relations. At 1 every line shows; raise it to hide the lines with fewer relations.</p>
-        <label className="graph-workspace-weight" title="Hide the lines between groups with fewer relations than this">
-          At least
+        <h4>{t('relationsBetween')}</h4>
+        <p className="graph-workspace-hint">{t('relationsHint')}</p>
+        <label className="graph-workspace-weight" title={t('minWeightTitle')}>
+          {t('atLeast')}
           <input type="range" min={1} max={Math.max(1, maxLink)} value={Math.min(minWeight, Math.max(1, maxLink))} onChange={(event) => setMinWeight(Number(event.target.value))} />
-          <span>{minWeight.toLocaleString()}</span>
+          <span>{format.number(minWeight)}</span>
         </label>
       </section>
       )}
       <section className="graph-workspace-section graph-workspace-layout-section">
-        <h4>Layout</h4>
+        <h4>{t('layout')}</h4>
         {choices}
       </section>
     </aside>
@@ -333,9 +334,9 @@ export function GraphClustersMode({
         {bar(slots)}
         <div className="graph-workspace-body" data-mode="clusters">
           {filters}
-          <section className="graph-workspace-centre" aria-label="Instances">
+          <section className="graph-workspace-centre" aria-label={t('instances')}>
             {instancePage.page?.relations_truncated ? (
-              <p className="graph-workspace-notice" role="status">Some relations were left out (200 at most): open an instance in Explore to page through its own.</p>
+              <p className="graph-workspace-notice" role="status">{t('relationsTruncated')}</p>
             ) : null}
             <div className="graph-workspace-canvas">
               {instanceModel ? (
@@ -354,41 +355,41 @@ export function GraphClustersMode({
                   fitKey={`instances:${instanceModel.nodes.length}`}
                   onSelect={setSelected}
                   onOpen={onExploreIndividual}
-                  ariaLabel="Instances canvas"
+                  ariaLabel={t('instancesCanvas')}
                 />
               ) : instancePage.error ? (
-                <p className="ontology-dashboard-empty" role="alert">{instancePage.error}</p>
+                <p className="ontology-dashboard-empty" role="alert">{text(instancePage.error)}</p>
               ) : (
-                <p className="ontology-dashboard-empty" role="status">Loading the instances…</p>
+                <p className="ontology-dashboard-empty" role="status">{t('loadingInstances')}</p>
               )}
             </div>
-            <p className="graph-workspace-legend-note">Double click an instance to explore it.</p>
+            <p className="graph-workspace-legend-note">{t('instancesLegend')}</p>
           </section>
           {instance ? (
-            <aside className="graph-workspace-panel graph-workspace-right" aria-label="Selected instance">
+            <aside className="graph-workspace-panel graph-workspace-right" aria-label={t('selectedInstance')}>
               <div className="graph-workspace-panel-head">
                 <strong className="truncate" title={instance.label}>{instance.label}</strong>
                 {onOpenIndividual ? (
-                  <button type="button" className="graph-icon-button" aria-label={`Open the page of ${instance.label}`} title="Open its page" onClick={() => onOpenIndividual(instance.id)}>
+                  <button type="button" className="graph-icon-button" aria-label={t('openPageOf', { name: instance.label })} title={t('openPage')} onClick={() => onOpenIndividual(instance.id)}>
                     <ArrowUpRight size={14} aria-hidden />
                   </button>
                 ) : null}
                 <span className="flex-1" />
-                <button type="button" className="graph-icon-button" aria-label="Close" onClick={() => setSelected(null)}>
+                <button type="button" className="graph-icon-button" aria-label={tc('close')} onClick={() => setSelected(null)}>
                   <X size={14} aria-hidden />
                 </button>
               </div>
-              <p className="graph-inspector-meta">{[instance.detail, bfoBucketName(bucketOf(instance.classUri))].filter(Boolean).join(' · ')}</p>
+              <p className="graph-inspector-meta">{[instance.detail, bucketName(bucketOf(instance.classUri))].filter(Boolean).join(' · ')}</p>
               <p className="graph-inspector-uri">{instance.id}</p>
               <dl className="graph-cluster-figures">
                 <div>
-                  <dt>Relations shown</dt>
-                  <dd>{(instanceModel?.degree.get(instance.id) ?? 0).toLocaleString()}</dd>
+                  <dt>{t('relationsShown')}</dt>
+                  <dd>{format.number(instanceModel?.degree.get(instance.id) ?? 0)}</dd>
                 </div>
               </dl>
               <div className="graph-workspace-actions">
                 <button type="button" className="ontology-quick-filter" onClick={() => onExploreIndividual(instance.id)}>
-                  Open in Explore
+                  {t('openInExplore')}
                 </button>
               </div>
             </aside>
@@ -400,14 +401,14 @@ export function GraphClustersMode({
     return (
       <>
         {bar()}
-        <p className="ontology-dashboard-empty">Loading the graph&apos;s counts…</p>
+        <p className="ontology-dashboard-empty">{t('loadingCounts')}</p>
       </>
     );
   if (!counted.length)
     return (
       <>
         {bar()}
-        <p className="ontology-dashboard-empty">No counted class in this graph yet: its counts are still being computed.</p>
+        <p className="ontology-dashboard-empty">{t('noCountedClass')}</p>
       </>
     );
 
@@ -416,10 +417,10 @@ export function GraphClustersMode({
     {bar(slots)}
     <div className="graph-workspace-body" data-mode="clusters">
       {filters}
-      <section className="graph-workspace-centre" aria-label="Clusters">
+      <section className="graph-workspace-centre" aria-label={t('clusters')}>
         {links == null ? (
           <p className="graph-workspace-notice" role="status">
-            The relations between clusters are computed with this graph&apos;s next count refresh. The clusters and their sizes are already real.
+            {t('linksPending')}
           </p>
         ) : null}
         <div className="graph-workspace-canvas">
@@ -427,7 +428,7 @@ export function GraphClustersMode({
             nodes={model.clusters.map((item) => ({
               id: item.id,
               label: item.label,
-              detail: `${item.count.toLocaleString()} instances`,
+              detail: t('clusterInstances', { count: item.count }),
               color: item.color,
               border: item.border,
               size: Math.round(56 + Math.sqrt(item.count / heaviest) * 120),
@@ -436,7 +437,7 @@ export function GraphClustersMode({
               id: `${link.source}|${link.target}`,
               source: link.source,
               target: link.target,
-              label: link.count.toLocaleString(),
+              label: format.number(link.count),
               width: 1 + (Math.log10(1 + link.count) / Math.log10(1 + maxLink)) * 6,
               directed: false,
             }))}
@@ -451,57 +452,56 @@ export function GraphClustersMode({
                 setSelected(null);
               } else onExploreClass(id);
             }}
-            ariaLabel="Clusters canvas"
+            ariaLabel={t('clustersCanvas')}
           />
         </div>
         <p className="graph-workspace-legend-note">
-          Positions come from a force layout over the links between clusters: closeness says they are linked, not that they mean the same. Double click a category to
-          open its classes, a class to explore its instances.
+          {t('clustersLegend')}
         </p>
       </section>
       {cluster ? (
-        <aside className="graph-workspace-panel graph-workspace-right" aria-label="Selected cluster">
+        <aside className="graph-workspace-panel graph-workspace-right" aria-label={t('selectedCluster')}>
           <div className="graph-workspace-panel-head">
             <strong className="truncate">{cluster.label}</strong>
           </div>
           <dl className="graph-cluster-figures">
             <div>
-              <dt>Instances</dt>
-              <dd>{cluster.count.toLocaleString()}</dd>
+              <dt>{t('instances')}</dt>
+              <dd>{format.number(cluster.count)}</dd>
             </div>
             <div>
-              <dt>Internal relations</dt>
-              <dd>{links == null ? '—' : cluster.internal.toLocaleString()}</dd>
+              <dt>{t('internalRelations')}</dt>
+              <dd>{links == null ? '—' : format.number(cluster.internal)}</dd>
             </div>
             <div>
-              <dt>External relations</dt>
-              <dd>{links == null ? '—' : cluster.external.toLocaleString()}</dd>
+              <dt>{t('externalRelations')}</dt>
+              <dd>{links == null ? '—' : format.number(cluster.external)}</dd>
             </div>
           </dl>
           <div className="graph-workspace-actions">
             {!within && grouping === 'bucket' ? (
               <>
                 <button type="button" className="ontology-quick-filter" onClick={() => { setWithin(cluster.id); setSelected(null); }}>
-                  Drill down
+                  {t('drillDown')}
                 </button>
                 <button type="button" className="ontology-quick-filter" onClick={() => onExploreBucket(cluster.id)}>
-                  Open in Explore
+                  {t('openInExplore')}
                 </button>
               </>
             ) : (
               <button type="button" className="ontology-quick-filter" onClick={() => onExploreClass(cluster.id)}>
-                Open in Explore
+                {t('openInExplore')}
               </button>
             )}
           </div>
           {neighbours.length ? (
             <section className="graph-workspace-section">
-              <h4>Most linked to</h4>
+              <h4>{t('mostLinked')}</h4>
               {neighbours.map(({ other, count }) =>
                 other ? (
                   <button key={other.id} type="button" className="graph-neighbour-group" onClick={() => setSelected(other.id)}>
                     <span>{other.label}</span>
-                    <span className="graph-check-count">{count.toLocaleString()}</span>
+                    <span className="graph-check-count">{format.number(count)}</span>
                   </button>
                 ) : null,
               )}
@@ -509,18 +509,18 @@ export function GraphClustersMode({
           ) : null}
           <section className="graph-workspace-section">
             <h4>
-              Composition <small>{cluster.classes.length} {cluster.classes.length === 1 ? 'class' : 'classes'}</small>
+              {t('composition')} <small>{t('classCount', { count: cluster.classes.length })}</small>
             </h4>
             {cluster.classes.slice(0, 25).map((item) => (
               <div key={item.uri} className="graph-neighbour-group">
                 <span title={item.uri}>{item.label}</span>
-                <span className="graph-check-count">{item.count.toLocaleString()}</span>
+                <span className="graph-check-count">{format.number(item.count)}</span>
                 <button type="button" className="graph-link-row" onClick={() => onExploreClass(item.uri)}>
-                  Explore
+                  {t('explore')}
                 </button>
               </div>
             ))}
-            {cluster.classes.length > 25 ? <p className="graph-browser-muted">And {cluster.classes.length - 25} more classes.</p> : null}
+            {cluster.classes.length > 25 ? <p className="graph-browser-muted">{t('moreClasses', { count: cluster.classes.length - 25 })}</p> : null}
           </section>
         </aside>
       ) : null}
@@ -530,17 +530,21 @@ export function GraphClustersMode({
 }
 
 /** A mode whose data the graph cannot give yet: what it will show and what it waits for. */
-export function GraphModePending({ bar, title, issue, planned, needs, shows }: { bar?: ReactNode; title: string; issue: number; planned: string; needs: string[]; shows: string[] }) {
+export function GraphModePending({ bar, title, issue, planned, needs, shows }: { bar?: ReactNode; title: string; issue: number; planned: string | Date; needs: string[]; shows: string[] }) {
+  const t = useTranslations('graph.clustersMode.pending');
+  const format = useFormatter();
+  // A date is written as its month in the page's language: "January 2027", "janvier 2027".
+  const when = planned instanceof Date ? format.dateTime(planned, { month: 'long', year: 'numeric' }) : planned;
   return (
     <>
     {bar}
     <div className="graph-mode-pending">
       <Notice tone="info">
-        <strong>{title} is planned for {planned}</strong> (#{issue}); nothing here is simulated.
+        {t.rich('planned', { title, planned: when, issue: String(issue), strong: (chunks) => <strong>{chunks}</strong> })}
       </Notice>
       <div className="graph-mode-pending-grid">
         <section>
-          <h4>It will show</h4>
+          <h4>{t('shows')}</h4>
           <ul>
             {shows.map((item) => (
               <li key={item}>{item}</li>
@@ -548,7 +552,7 @@ export function GraphModePending({ bar, title, issue, planned, needs, shows }: {
           </ul>
         </section>
         <section>
-          <h4>It waits for</h4>
+          <h4>{t('needs')}</h4>
           <ul>
             {needs.map((item) => (
               <li key={item}>{item}</li>

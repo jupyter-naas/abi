@@ -8,6 +8,9 @@ import { Menu, MenuBar, type MenuEntry } from '@/components/ui/menu';
 
 export type FilesViewMode = 'list' | 'grid';
 
+/** The spacings' names (`ONTOLOGY_SPACING` holds ids since #2151; Files translates its menu in S2). */
+const SPACING_LABELS: Record<OntologySpacingValue, string> = { compact: 'Compact', comfortable: 'Comfortable', spacious: 'Spacious' };
+
 export type FilesMenuBarProps = {
   /** All Views is open: its folders are the views, nothing can be created or uploaded there. */
   isViewsRoot: boolean;
@@ -87,10 +90,10 @@ export function FilesMenuBar({
       id: 'spacing',
       kind: 'submenu',
       label: 'Spacing',
-      value: ONTOLOGY_SPACING.find((option) => option.value === spacing)?.label ?? 'Compact',
+      value: SPACING_LABELS[spacing] ?? SPACING_LABELS.compact,
       items: ONTOLOGY_SPACING.map((option) => ({
         id: `spacing-${option.value}`,
-        label: option.label,
+        label: SPACING_LABELS[option.value],
         checked: option.value === spacing,
         onSelect: () => onSpacingChange(option.value),
       })),

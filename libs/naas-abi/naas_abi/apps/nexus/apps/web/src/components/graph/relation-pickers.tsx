@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useTranslations } from 'next-intl';
 import { Check, ChevronDown, Loader2, Search } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { getApiUrl } from '@/lib/config';
@@ -69,6 +70,7 @@ export function SearchablePicker({
   onChange: (uri: string) => void;
   className?: string;
 }) {
+  const tc = useTranslations('common');
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [popoverPos, setPopoverPos] = useState<{ top: number; left: number; width: number } | null>(
@@ -144,7 +146,7 @@ export function SearchablePicker({
         )}
       >
         <span className={cn('truncate text-left', !selected && 'text-muted-foreground')}>
-          {loading ? 'Loading...' : selected ? selected.label : placeholder}
+          {loading ? tc('loading') : selected ? selected.label : placeholder}
         </span>
         {loading ? (
           <Loader2 size={14} className="shrink-0 animate-spin text-muted-foreground" />
@@ -238,6 +240,7 @@ export function RelationTargetPicker({
   onChange: (targetUri: string) => void;
   className?: string;
 }) {
+  const t = useTranslations('graph.relationPickers');
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
@@ -365,7 +368,7 @@ export function RelationTargetPicker({
           {selected ? (
             <TargetOptionDisplay label={selected.label} uri={selected.uri} />
           ) : (
-            <span className="block truncate">Search and select target</span>
+            <span className="block truncate">{t('selectTarget')}</span>
           )}
         </span>
         <ChevronDown
@@ -400,7 +403,7 @@ export function RelationTargetPicker({
                     setOpen(false);
                   }
                 }}
-                placeholder="Search target instances..."
+                placeholder={t('searchTargets')}
                 className="w-full rounded border-0 bg-muted py-2 pl-8 pr-3 text-sm outline-none focus:ring-1 focus:ring-primary/30"
               />
             </div>
@@ -408,7 +411,7 @@ export function RelationTargetPicker({
               {loading ? (
                 <div className="flex items-center gap-2 px-3 py-2 text-sm text-muted-foreground">
                   <Loader2 size={14} className="animate-spin" />
-                  Searching...
+                  {t('searching')}
                 </div>
               ) : (
                 <>
@@ -428,7 +431,7 @@ export function RelationTargetPicker({
                     );
                   })}
                   {options.length === 0 && (
-                    <p className="px-3 py-2 text-sm text-muted-foreground">No matching instances</p>
+                    <p className="px-3 py-2 text-sm text-muted-foreground">{t('noMatches')}</p>
                   )}
                 </>
               )}

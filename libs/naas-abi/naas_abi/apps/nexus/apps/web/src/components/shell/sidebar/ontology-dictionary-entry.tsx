@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
 import { useOntologyDictionaryStore } from '@/stores/ontology-dictionary';
 import { useOntologyIconsStore } from '@/stores/ontology-icons';
 import { useWorkspaceStore } from '@/stores/workspace';
@@ -17,11 +18,11 @@ import { OntologyUsedIn } from '@/components/ontology/ontology-used-in';
 import { classProperties, classRestrictions } from '@/lib/ontology-class-properties';
 import { referencedClasses } from '@/lib/ontology-bfo-groups';
 import type { DictionaryTerm } from '@/lib/ontology-dictionary-tree';
-import { ontologyBrowser, termRoute, termTabs } from '@/lib/ontology-navigation';
+import { ontologyBrowser, termRoute } from '@/lib/ontology-navigation';
 import { termPageRoute } from '@/lib/ontology-page';
 import { dictionaryKindLabel } from '@/lib/ontology-dictionary-tree';
 import { ArrowLeft, BookOpen, FileCode, RefreshCw } from 'lucide-react';
-import { BFO_BUCKET_BY_TYPE, BFO_BUCKET_BY_URI } from '@/lib/bfo-buckets';
+import { BFO_BUCKET_BY_TYPE, BFO_BUCKET_BY_URI, bfoBucketTag } from '@/lib/bfo-buckets';
 import { bfoBucketResolver } from '@/lib/detail-network';
 import { cn } from '@/lib/utils';
 import { Card } from '@/components/ui/card';
@@ -74,6 +75,7 @@ export function OntologyDictionaryEntry({
   showBack?: boolean;
 } = {}) {
   const t = useTranslations('shell.sidebar.ontology.entry');
+  const text = useText();
   const tDictionary = useTranslations('shell.sidebar.ontology.dictionary');
   const tc = useTranslations('common');
   const router = useRouter();
@@ -147,9 +149,9 @@ export function OntologyDictionaryEntry({
   const parentLabel = t('parentLabel', { type: term.type });
   const renderLinks = (links: Array<{id: string; name: string}> | undefined, kind?: DictionaryTerm['type']) => links?.length
     ? <div className="flex flex-wrap gap-x-3 gap-y-1">{links.map(link => <span key={link.id}>{linkedTerm(link.id, link.name, kind)}</span>)}</div> : missing;
-  const kindLabel = termType === 'ontology' ? dictionaryKindLabel('ontology') : dictionaryKindLabel(term.type);
+  const kindLabel = text(termType === 'ontology' ? dictionaryKindLabel('ontology') : dictionaryKindLabel(term.type));
   const viewKey = params?.get('view') || 'classes';
-  const backLabel = termTabs.find(([id]) => id === viewKey)?.[1] ?? t('dictionary');
+  const backLabel = t('backTo', { view: viewKey });
   const goBack = () => {
     const next = new URLSearchParams(params?.toString() || '');
     next.delete('term');
@@ -173,7 +175,7 @@ export function OntologyDictionaryEntry({
   const bfoField = term.type === 'entity' ? profileField('term-bfo', t('bfoField'), (
     <span className="flex flex-wrap items-center gap-2">
       <span className="h-2.5 w-2.5 shrink-0 rounded-full border" style={{ backgroundColor: bucket.color, borderColor: bucket.border }} aria-hidden />
-      <span title={bucket.uri || bucket.description}>{bucket.type === 'Unknown' ? tDictionary('bfoUnknown') : bucket.type === 'Entity' ? bucket.type : `${bucket.label} · ${bucket.type}`}</span>
+      <span title={bucket.uri || text(bucket.description)}>{bfoBucketTag(bucket, text)}</span>
       <button type="button" onClick={() => void refreshBucket()} disabled={refreshing || !workspaceId}
         aria-label={t('refreshBucket')} title={t('refreshBucket')}
         className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50">

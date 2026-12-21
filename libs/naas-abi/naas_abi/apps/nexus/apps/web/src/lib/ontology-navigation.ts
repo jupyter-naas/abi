@@ -7,10 +7,9 @@ export const termViews = {
   entity: 'classes', relationship: 'relations', attribute: 'attributes',
   annotation: 'annotations', individual: 'individuals',
 } as const;
-export const termTabs = [
-  ['classes', 'Classes'], ['relations', 'Object Properties'],
-  ['attributes', 'Data Properties'], ['annotations', 'Annotations'], ['individuals', 'Individuals'],
-] as const;
+/** The dictionary's views of one kind of term; their names are the catalog's (`ontology.views`, `shell.sidebar.ontology.entry.backTo`). */
+export const termTabs = ['classes', 'relations', 'attributes', 'annotations', 'individuals'] as const;
+export type TermTab = (typeof termTabs)[number];
 export function kindForView(view: string) {
   return (Object.keys(termViews) as DictionaryTerm['type'][]).find(kind => termViews[kind] === view);
 }
