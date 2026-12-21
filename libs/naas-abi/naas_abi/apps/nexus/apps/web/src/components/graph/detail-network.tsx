@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import type { GraphEdge, GraphNode } from '@/stores/knowledge-graph';
 import { ArrowUpRight } from 'lucide-react';
 import { individualHref } from '@/lib/graph-instance-browser';
@@ -38,12 +39,13 @@ export function DetailNetwork({
   bfoZones?: boolean;
   ontologyCards?: boolean;
 }) {
+  const t = useTranslations('graph.detailNetwork');
   const pin = layout === 'preview';
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const nodesById = useMemo(() => new Map(nodes.map(node => [node.id, node])), [nodes]);
   const edge = pin ? undefined : edges.find(item => item.id === selectedEdgeId);
   return (
-    <div className="graph-detail-network" data-layout={layout} aria-label="Network">
+    <div className="graph-detail-network" data-layout={layout} aria-label={t('label')}>
       <div className="graph-detail-network-canvas">
         <InstanceNetworkCanvas
           nodes={nodes}
@@ -64,7 +66,7 @@ export function DetailNetwork({
           ontologyCards={ontologyCards}
         />
         {onOpen && (
-          <button type="button" className="graph-detail-network-open" onClick={onOpen} aria-label="Open Network" title="Open Network">
+          <button type="button" className="graph-detail-network-open" onClick={onOpen} aria-label={t('open')} title={t('open')}>
             <span>
               <ArrowUpRight size={12} />
             </span>
@@ -73,7 +75,7 @@ export function DetailNetwork({
       </div>
       {edge && <div className="graph-detail-network-relation" role="status">
         <span>{nodesById.get(edge.source)?.label} → {edge.label} → {nodesById.get(edge.target)?.label}</span>
-        <button type="button" aria-label="Close relationship" onClick={() => setSelectedEdgeId(null)}>×</button>
+        <button type="button" aria-label={t('closeRelationship')} onClick={() => setSelectedEdgeId(null)}>×</button>
       </div>}
     </div>
   );
@@ -96,6 +98,7 @@ export function InstanceDetailNetwork({
   graphUri: string;
   layout?: 'preview' | 'page';
 }) {
+  const t = useTranslations('graph.detailNetwork');
   const router = useRouter();
   const query = useSearchParams().toString();
   const relationsKey = instanceDomainRelationsKey(relations);
@@ -108,7 +111,7 @@ export function InstanceDetailNetwork({
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   if (!graph.edges.length) {
     return layout === 'page'
-      ? <p className="graph-detail-network-status" role="status">No connections to show in this network.</p>
+      ? <p className="graph-detail-network-status" role="status">{t('noConnections')}</p>
       : null;
   }
   const open = (id: string) => {
@@ -148,14 +151,15 @@ export function TermDetailNetwork({
   basePath?: string;
   layout?: 'preview' | 'page';
 }) {
+  const t = useTranslations('graph.detailNetwork');
   const router = useRouter();
   const params = useSearchParams();
   const graph = useMemo(() => filterTermGraph(buildTermGraph(term, terms), BFO_LAYOUT_RELATIONS), [term, terms]);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   if (!graph.edges.length) {
     return layout === 'page'
-      ? <div className="graph-detail-network-page"><p className="graph-detail-network-status" role="status">No connections to show in this network.</p></div>
-      : <p className="ontology-context-note">No restrictions to display.</p>;
+      ? <div className="graph-detail-network-page"><p className="graph-detail-network-status" role="status">{t('noConnections')}</p></div>
+      : <p className="ontology-context-note">{t('noRestrictions')}</p>;
   }
   const open = (id: string) => {
     if (id === graph.rootId) return;
@@ -180,7 +184,7 @@ export function TermDetailNetwork({
       onNodeDoubleClick={open}
       viewStateKey={`term:${term.type}:${term.id}:${layout}`}
       layout={layout}
-      searchPlaceholder="Search terms…"
+      searchPlaceholder={t('searchTerms')}
       onOpen={layout === 'preview' ? openNetworkTab : undefined}
       bfoZones
       ontologyCards

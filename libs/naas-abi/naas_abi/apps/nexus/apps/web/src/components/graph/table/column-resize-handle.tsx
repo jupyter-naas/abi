@@ -1,5 +1,6 @@
 'use client';
 
+import { useTranslations } from 'next-intl';
 import type { GraphTableSizing } from './use-graph-table-sizing';
 import './graph-table.css';
 
@@ -8,15 +9,16 @@ export function ColumnResizeHandle({ id, label, sizing }: {
   label: string;
   sizing: GraphTableSizing;
 }) {
+  const t = useTranslations('graph.columnResizeHandle');
   return (
     <div
       role="separator"
       aria-orientation="vertical"
-      aria-label={`Resize ${label} column`}
+      aria-label={t('label', { column: label })}
       aria-valuemin={sizing.minWidth(id)}
       aria-valuenow={Math.round(sizing.colWidths[id] ?? 160)}
       tabIndex={0}
-      title="Drag to resize · Double-click to fit content"
+      title={t('hint')}
       data-column-resize=""
       data-testid={`column-resize-${id}`}
       className={`graph-table-resize${sizing.activeResizeCol === id ? ' is-resizing' : ''}`}
