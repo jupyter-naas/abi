@@ -358,7 +358,8 @@
       "notifications": "Notifications",
       "privateTitle": "Privé pour {name}",
       "privateNote": "rien n’en est montré dans une vue.",
-      "privateNoteWhat": "{what} : rien n’en est montré dans une vue."
+      "privateNoteWhat": "{what} : rien n’en est montré dans une vue.",
+      "stopFailed": "Impossible d’arrêter la vue."
     },
     "sidebar": {
       "office": {
@@ -7161,6 +7162,14 @@
             "label": "Cache",
             "description": "Niveaux de cache chaud et froid"
           }
+        },
+        "unnarrowed": {
+          "named": "{policy} ne restreint encore rien : tout est autorisé. Elle est dans une ancienne forme, les éléments ne peuvent donc pas être activés ici.",
+          "unnamed": "Cette stratégie d’accès ne restreint encore rien : tout est autorisé. Elle est dans une ancienne forme, les éléments ne peuvent donc pas être activés ici.",
+          "noPolicyOrganization": "Cette organisation n’a pas encore de stratégie d’accès.",
+          "noPolicyPlatform": "La plateforme n’a pas encore de stratégie d’accès.",
+          "noPolicyNewOrganizations": "L’accès par défaut des organisations n’est pas encore créé.",
+          "noPolicyWorkspace": "Cet espace de travail n’a pas encore de stratégie d’accès."
         }
       },
       "agents": {
@@ -7805,7 +7814,9 @@
           "empty": "Aucun espace de travail dans l’organisation pour l’instant.",
           "noMatch": "Aucun espace de travail ne correspond à « {query} »",
           "saving": "Enregistrement..."
-        }
+        },
+        "roleOrgAdmin": "Administrateur de l’organisation",
+        "workspaceAccessOnly": "Accès par espace de travail uniquement"
       },
       "domains": {
         "title": "Domaines",
@@ -8106,6 +8117,27 @@
           "searchPlaceholder": "Rechercher des membres…",
           "searchLabel": "Rechercher des membres de l’organisation",
           "noMatch": "Aucun membre correspondant."
+        },
+        "featureNames": {
+          "maps": "Cartes",
+          "chat": "Chat",
+          "files": "Fichiers",
+          "agents": "Agents",
+          "skills": "Compétences",
+          "apps": "Applications",
+          "marketplace": "Marketplace",
+          "search": "Recherche",
+          "ontology": "Ontologie",
+          "graph": "Graphe",
+          "datasets": "Jeux de données",
+          "settings": "Paramètres",
+          "code": "Code",
+          "slides": "Présentations",
+          "documents": "Documents",
+          "sheets": "Feuilles de calcul",
+          "tasks": "Tâches",
+          "orchestrations": "Orchestrations",
+          "vectors": "Vecteurs"
         }
       },
       "workspaceNew": {
@@ -10576,7 +10608,8 @@
       "owner": "Propriétaire",
       "admin": "Administrateur",
       "member": "Membre",
-      "viewer": "Lecteur"
+      "viewer": "Lecteur",
+      "changeFailed": "Impossible de modifier le rôle."
     },
     "searchSources": {
       "features": {
@@ -10661,6 +10694,10 @@
           "none": "Cette stratégie n’en accorde rien.",
           "other": "Qui détient cette stratégie va jusqu’à {level, select, read {Lecture} write {Écriture} other {Administration}}, dans les limites de l’offre de l’espace de travail."
         }
+      },
+      "apiErrors": {
+        "read": "Impossible de lire les niveaux d’accès (HTTP {status}).",
+        "save": "Impossible d’enregistrer les niveaux d’accès (HTTP {status})."
       }
     },
     "workspaceOffer": {
@@ -10802,7 +10839,16 @@
       },
       "wholeModule": "Module entier",
       "itemByItem": "Élément par élément",
-      "notListed": "Ses éléments ne sont pas listés : offrez le module entier."
+      "notListed": "Ses éléments ne sont pas listés : offrez le module entier.",
+      "apiErrors": {
+        "read": "Impossible de lire l’offre de l’espace de travail (HTTP {status}).",
+        "save": "Impossible d’enregistrer l’offre (HTTP {status}).",
+        "saveSearchSources": "Impossible d’enregistrer les sources de recherche (HTTP {status}).",
+        "saveModels": "Impossible d’enregistrer les modèles (HTTP {status}).",
+        "saveFiles": "Impossible d’enregistrer les fichiers (HTTP {status}).",
+        "saveOntologies": "Impossible d’enregistrer les ontologies (HTTP {status}).",
+        "forbidden": "Vous ne pouvez pas modifier ce que cet espace de travail propose."
+      }
     },
     "groups": {
       "columns": {
@@ -11529,6 +11575,26 @@
       "kept": "{count, plural, one {# autre instruction reste telle qu’écrite (vue Instructions).} other {# autres instructions restent telles qu’écrites (vue Instructions).}}",
       "publisherCount": "{kind, select, module {module} engine {services du noyau} other {Nexus}} · {chosen} sur {total} choisis",
       "groupCount": "{types, plural, one {# type} other {# types}}{chosen, plural, =0 {} other { · # choisis}}"
+    },
+    "levelPolicies": {
+      "external_viewer": "Un client sur un portail (#2047) : aucun rôle intégré. Fonctionnalités : chat, fichiers et applications ; l’agent et l’application de son groupe de portail, les fichiers de l’espace de travail, ses propres chats. L’ensemble de modèles des membres.",
+      "viewer": "Lecture seule, dans les espaces de travail auxquels la personne appartient. Fonctionnalités : applications. Aucun modèle.",
+      "member": "Travailler dans les espaces de travail auxquels la personne appartient : lecture et écriture. Fonctionnalités : applications, chat, fichiers, jeux de données, graphe, cartes, ontologie, recherche, tâches et vecteurs. Les agents et applications de l’espace de travail, et l’ensemble de modèles des membres du déploiement.",
+      "admin": "Administrer un espace de travail : ses paramètres, ses personnes, ses workflows et ses cartes. Toutes les fonctionnalités, les workflows, pipelines et cartes de l’espace de travail, et tous les modèles."
+    },
+    "capabilityGroups": {
+      "workflow_runners": "Permet à ses membres d’exécuter les workflows et pipelines proposés par leurs espaces de travail.",
+      "models_all": "Permet à ses membres de discuter avec tous les modèles, au-delà de l’ensemble de modèles des membres."
+    },
+    "groupKinds": {
+      "platform-admins": "Administrateurs de la plateforme",
+      "level": "Niveau",
+      "org-admins": "Administrateurs de l’organisation",
+      "workspace-admins": "Administrateurs d’espace de travail",
+      "workspace": "Espace de travail",
+      "people": "Personnes de l’organisation",
+      "capability": "Capacité",
+      "custom": "Personnalisé"
     }
   },
   "people": {

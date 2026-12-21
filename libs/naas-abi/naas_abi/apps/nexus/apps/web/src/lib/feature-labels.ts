@@ -1,40 +1,29 @@
-import { getFeatureForWorkspacePath } from './feature-access';
+import { msg, type Message, type Text } from '@/i18n/message';
 
-/** Display names of the feature flag keys (api core/feature_flags.py KNOWN_FEATURE_KEYS). */
-export const FEATURE_LABELS: Record<string, string> = {
-  maps: 'Maps',
-  chat: 'Chat',
-  files: 'Files',
-  agents: 'Agents',
-  skills: 'Skills',
-  apps: 'Apps',
-  marketplace: 'Marketplace',
-  search: 'Search',
-  ontology: 'Ontology',
-  graph: 'Graph',
-  datasets: 'Datasets',
-  settings: 'Settings',
-  code: 'Code',
-  slides: 'Slides',
-  documents: 'Documents',
-  sheets: 'Sheets',
-  tasks: 'Tasks',
-  orchestrations: 'Orchestrations',
-  vectors: 'Vectors',
+/** Display names of the feature flag keys (api core/feature_flags.py KNOWN_FEATURE_KEYS), as messages. */
+export const FEATURE_LABELS: Record<string, Message> = {
+  maps: msg('settings.organization.workspaces.featureNames.maps'),
+  chat: msg('settings.organization.workspaces.featureNames.chat'),
+  files: msg('settings.organization.workspaces.featureNames.files'),
+  agents: msg('settings.organization.workspaces.featureNames.agents'),
+  skills: msg('settings.organization.workspaces.featureNames.skills'),
+  apps: msg('settings.organization.workspaces.featureNames.apps'),
+  marketplace: msg('settings.organization.workspaces.featureNames.marketplace'),
+  search: msg('settings.organization.workspaces.featureNames.search'),
+  ontology: msg('settings.organization.workspaces.featureNames.ontology'),
+  graph: msg('settings.organization.workspaces.featureNames.graph'),
+  datasets: msg('settings.organization.workspaces.featureNames.datasets'),
+  settings: msg('settings.organization.workspaces.featureNames.settings'),
+  code: msg('settings.organization.workspaces.featureNames.code'),
+  slides: msg('settings.organization.workspaces.featureNames.slides'),
+  documents: msg('settings.organization.workspaces.featureNames.documents'),
+  sheets: msg('settings.organization.workspaces.featureNames.sheets'),
+  tasks: msg('settings.organization.workspaces.featureNames.tasks'),
+  orchestrations: msg('settings.organization.workspaces.featureNames.orchestrations'),
+  vectors: msg('settings.organization.workspaces.featureNames.vectors'),
 };
 
-export function featureLabel(feature: string): string {
-  return FEATURE_LABELS[feature] || feature;
-}
-
-export function sortFeaturesByName(features: string[]): string[] {
-  return [...features].sort((a, b) =>
-    featureLabel(a).localeCompare(featureLabel(b), undefined, { sensitivity: 'base' })
-  );
-}
-
-/** The section a blocked workspace path belongs to, by its display name ("Sheets"). */
-export function blockedSectionLabel(path: string | null): string | null {
-  const feature = path ? getFeatureForWorkspacePath(path) : null;
-  return (feature && FEATURE_LABELS[feature]) || null;
+/** A feature's name: a message of the catalog, or its key when it is not a known one. */
+export function featureLabel(feature: string): Text {
+  return FEATURE_LABELS[feature] ?? feature;
 }

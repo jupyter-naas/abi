@@ -27,14 +27,11 @@ export type OrganizationRole = 'admin' | 'member' | 'viewer';
 /** A person's level: one choice, in all their workspaces. */
 export type Level = Exclude<AccessLevel, 'admin'>;
 export const LEVELS: Level[] = ['member', 'viewer', 'external_viewer'];
-/**
- * A level's name in English, for the pure models that still sort or export by it; a component
- * shows it in the page's language with `usePersonLevelLabel` (`people.levels`).
- */
-export const LEVEL_LABELS: Record<Level, string> = {
-  member: 'Member',
-  viewer: 'Viewer',
-  external_viewer: 'External viewer',
+/** A level's name as a message, for the pure models; a component can show it with `useText` or `usePersonLevelLabel`. */
+export const LEVEL_LABELS: Record<Level, Message> = {
+  member: msg('people.levels.member'),
+  viewer: msg('people.levels.viewer'),
+  external_viewer: msg('people.levels.external_viewer'),
 };
 
 /** The catalog key of a level's name, for a message built outside components. */

@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AlertCircle } from 'lucide-react';
 import { useTranslations } from 'next-intl';
-import { msg, useText, type Message, type Text } from '@/i18n/message';
+import { UserError, msg, useText, type Message, type Text } from '@/i18n/message';
 import { ownerHref } from '@/components/access/policies/policy-owners';
 import { ActionEmitsChips, EmitsNote, useActionEmits } from '@/components/activity/action-emits-ui';
 import type { ActionEmitsApi } from '@/components/activity/action-emits';
@@ -47,7 +47,7 @@ import {
 
 const DEFAULT_API = createAccessLevelsApi();
 
-const message = (e: unknown, fallback: Message): Text => (e instanceof Error && e.message ? e.message : fallback);
+const message = (e: unknown, fallback: Message): Text => (e instanceof UserError ? e.text : e instanceof Error && e.message ? e.message : fallback);
 
 /**
  * Settings › Access › Services: how far people go with each core service of the engine (the

@@ -248,7 +248,7 @@ export function featureCellValues(
   if (column === 'feature') return [row.label];
   if (column === 'description') return [describe(row.key, text)];
   const shown = shownLevel(row.choice, level);
-  return shown ? [LEVEL_LABELS[shown]] : [];
+  return shown ? [text(LEVEL_LABELS[shown])] : [];
 }
 
 /** What the search bar reads of a row: its name, key and description, whether it is not offered
@@ -280,7 +280,7 @@ export function featureExportRow(row: FeatureRow, level: AccessLevel | null, tex
     row.label,
     row.key,
     describe(row.key, text),
-    shown ? LEVEL_LABELS[shown] : '',
+    shown ? text(LEVEL_LABELS[shown]) : '',
     text(msg(row.offered ? 'common.yes' : 'common.no')),
   ];
 }

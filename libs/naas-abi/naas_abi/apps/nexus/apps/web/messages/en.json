@@ -358,7 +358,8 @@
       "notifications": "Notifications",
       "privateTitle": "Private to {name}",
       "privateNote": "nothing of it is shown in a view.",
-      "privateNoteWhat": "{what}: nothing of it is shown in a view."
+      "privateNoteWhat": "{what}: nothing of it is shown in a view.",
+      "stopFailed": "Could not stop the view."
     },
     "sidebar": {
       "office": {
@@ -7161,6 +7162,14 @@
             "label": "Cache",
             "description": "Hot and cold cache tiers"
           }
+        },
+        "unnarrowed": {
+          "named": "{policy} does not narrow anything yet: everything is allowed. It is in an older form, so items cannot be switched here.",
+          "unnamed": "This access policy does not narrow anything yet: everything is allowed. It is in an older form, so items cannot be switched here.",
+          "noPolicyOrganization": "This organization has no access policy yet.",
+          "noPolicyPlatform": "The platform has no access policy yet.",
+          "noPolicyNewOrganizations": "Default organization access is not made yet.",
+          "noPolicyWorkspace": "This workspace has no access policy yet."
         }
       },
       "agents": {
@@ -7805,7 +7814,9 @@
           "empty": "No organization workspaces yet.",
           "noMatch": "No workspaces match \"{query}\"",
           "saving": "Saving..."
-        }
+        },
+        "roleOrgAdmin": "Org admin",
+        "workspaceAccessOnly": "Workspace access only"
       },
       "domains": {
         "title": "Domains",
@@ -8106,6 +8117,27 @@
           "searchPlaceholder": "Search members…",
           "searchLabel": "Search organization members",
           "noMatch": "No matching members."
+        },
+        "featureNames": {
+          "maps": "Maps",
+          "chat": "Chat",
+          "files": "Files",
+          "agents": "Agents",
+          "skills": "Skills",
+          "apps": "Apps",
+          "marketplace": "Marketplace",
+          "search": "Search",
+          "ontology": "Ontology",
+          "graph": "Graph",
+          "datasets": "Datasets",
+          "settings": "Settings",
+          "code": "Code",
+          "slides": "Slides",
+          "documents": "Documents",
+          "sheets": "Sheets",
+          "tasks": "Tasks",
+          "orchestrations": "Orchestrations",
+          "vectors": "Vectors"
         }
       },
       "workspaceNew": {
@@ -10576,7 +10608,8 @@
       "owner": "Owner",
       "admin": "Admin",
       "member": "Member",
-      "viewer": "Viewer"
+      "viewer": "Viewer",
+      "changeFailed": "Could not change the role."
     },
     "searchSources": {
       "features": {
@@ -10661,6 +10694,10 @@
           "none": "This policy grants nothing of it.",
           "other": "Whoever holds this policy goes up to {level, select, read {Read} write {Write} other {Admin}}, within the workspace’s offer."
         }
+      },
+      "apiErrors": {
+        "read": "Could not read the access levels (HTTP {status}).",
+        "save": "Could not save the access levels (HTTP {status})."
       }
     },
     "workspaceOffer": {
@@ -10802,7 +10839,16 @@
       },
       "wholeModule": "Whole module",
       "itemByItem": "Item by item",
-      "notListed": "Its items are not listed: offer the whole module."
+      "notListed": "Its items are not listed: offer the whole module.",
+      "apiErrors": {
+        "read": "Could not read the workspace’s offer (HTTP {status}).",
+        "save": "Could not save the offer (HTTP {status}).",
+        "saveSearchSources": "Could not save the search sources (HTTP {status}).",
+        "saveModels": "Could not save the models (HTTP {status}).",
+        "saveFiles": "Could not save the files (HTTP {status}).",
+        "saveOntologies": "Could not save the ontologies (HTTP {status}).",
+        "forbidden": "You may not change what this workspace offers."
+      }
     },
     "groups": {
       "columns": {
@@ -11529,6 +11575,26 @@
       "kept": "{count, plural, one {# other statement stays as written (Statements view).} other {# other statements stay as written (Statements view).}}",
       "publisherCount": "{kind, select, module {module} engine {kernel services} other {Nexus}} · {chosen} of {total} chosen",
       "groupCount": "{types, plural, one {# type} other {# types}}{chosen, plural, =0 {} other { · # chosen}}"
+    },
+    "levelPolicies": {
+      "external_viewer": "A client on a portal (#2047): no built-in role. Features: chat, files and apps; the agent and app of their portal group, the workspace’s files, their own chats. The member model set.",
+      "viewer": "Read only, in the workspaces they belong to. Features: apps. No model.",
+      "member": "Work in the workspaces they belong to: read and write. Features: apps, chat, files, datasets, graph, maps, ontology, search, tasks and vectors. The workspace’s agents and apps, and the deployment’s member model set.",
+      "admin": "Administer a workspace: its settings, people, workflows and maps. Every feature, the workspace’s workflows, pipelines and maps, and every model."
+    },
+    "capabilityGroups": {
+      "workflow_runners": "Lets its Members run the workflows and pipelines their workspaces offer.",
+      "models_all": "Lets its Members chat with every model, beyond the member model set."
+    },
+    "groupKinds": {
+      "platform-admins": "Platform admins",
+      "level": "Level",
+      "org-admins": "Org admins",
+      "workspace-admins": "Workspace admins",
+      "workspace": "Workspace",
+      "people": "Org people",
+      "capability": "Capability",
+      "custom": "Custom"
     }
   },
   "people": {

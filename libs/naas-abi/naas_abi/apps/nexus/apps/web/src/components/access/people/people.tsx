@@ -23,7 +23,8 @@ import { principalLabel } from '../attachments/attachments-model';
 import { groupHolders, peopleAt, type PersonRow } from './people-model';
 import './people.css';
 
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const message = (e: unknown) =>
+  e instanceof UserError ? translate(e.text) : e instanceof Error ? e.message : String(e);
 
 type Props = AccessViewProps & {
   /** Changes a member's role (tests pass a fake); the membership routes by default. */

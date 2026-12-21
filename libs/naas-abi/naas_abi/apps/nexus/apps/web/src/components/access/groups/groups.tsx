@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
 import { IamAdminError } from '@/lib/iam-admin/api';
 import { ConfirmDialog } from '@/components/ui/dialogs';
 import { listAllGroups } from '@/lib/iam-admin/batched';
@@ -67,6 +68,7 @@ export function GroupsView({
   const t = useTranslations('access.groups');
   const ownerLabel = useOwnerLabel();
   const tc = useTranslations('common');
+  const text = useText();
   const [groups, setGroups] = useState<PrincipalView[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelectedState] = useState<string | null>(focus);
@@ -109,7 +111,7 @@ export function GroupsView({
     }
   };
 
-  const kindOf = (g: PrincipalView) => GROUP_KIND_LABELS[groupKind(g)];
+  const kindOf = (g: PrincipalView) => text(GROUP_KIND_LABELS[groupKind(g)]);
   // The owner by its name (Organization Dev), as the policies list says it; its id stays searchable.
   const ownerScopes = useMemo(() => (groups ?? []).map((g) => g.owner_scope ?? PLATFORM), [groups]);
   const ownerNames = useContainerNames(api, ownerScopes, nonce);

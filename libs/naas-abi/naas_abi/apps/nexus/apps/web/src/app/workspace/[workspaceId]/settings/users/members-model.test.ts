@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { testTranslator } from '@/i18n/testing';
-import type { Text } from '@/i18n/message';
+import { msg, type Text } from '@/i18n/message';
 import {
   levelLabel,
   memberCellValues,
@@ -42,7 +42,7 @@ describe('a member of the workspace', () => {
     const row = readWorkspaceMember(raw({ role: 'owner', level: null, name: null, email: null, created_at: null }));
     expect(row).toMatchObject({ level: null, admin: true, name: 'Unknown', email: '', joinedAt: null });
     expect(levelLabel(null)).toBe('—');
-    expect(levelLabel('viewer')).toBe('Viewer');
+    expect(levelLabel('viewer')).toEqual(msg('people.levels.viewer'));
   });
 
   it('reads their roles, and gives each column the texts its filter and facets see', () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { testTranslator } from '@/i18n/testing';
-import type { Text } from '@/i18n/message';
+import { msg, type Text } from '@/i18n/message';
 import {
   CANDIDATE_LIMIT,
   LEVELS,
@@ -187,7 +187,11 @@ describe('the request bodies', () => {
 describe('the level', () => {
   it('is Member or Viewer, and a note says it applies everywhere', () => {
     expect(LEVELS).toEqual(['member', 'viewer', 'external_viewer']);
-    expect(LEVEL_LABELS).toEqual({ member: 'Member', viewer: 'Viewer', external_viewer: 'External viewer' });
+    expect(LEVEL_LABELS).toEqual({
+      member: msg('people.levels.member'),
+      viewer: msg('people.levels.viewer'),
+      external_viewer: msg('people.levels.external_viewer'),
+    });
     expect(en('people.createUser.levelNote')).toMatch(/all of this person.s workspaces/);
     expect(en('people.levels.external_viewer')).toBe('External viewer');
   });

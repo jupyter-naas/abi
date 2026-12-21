@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, CornerDownRight, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
 import { IamAdminError } from '@/lib/iam-admin/api';
 import type { AttachmentView, PolicyView } from '@/lib/iam-admin/types';
 import type { AccessViewProps } from '../access-props';
@@ -106,6 +107,7 @@ type Props = AccessViewProps & {
 export function PoliciesView({ api, can, scope, directory, nonce = 0, open, focus = null, onFocus }: Props) {
   const t = useTranslations('access.policies');
   const tc = useTranslations('common');
+  const text = useText();
   const kindLabel = (policy: PolicyView) => t('kind', { kind: kindOf(policy) });
   const lists = can('iam:ListPolicies');
   const holdsOnly = !lists && can('iam:ListAttachments');
@@ -340,7 +342,7 @@ export function PoliciesView({ api, can, scope, directory, nonce = 0, open, focu
           {selection.kind === 'policy' && levelPolicyOf(selection.policy) && (
             <section className="access-policy-level" data-level-summary={levelPolicyOf(selection.policy)!.level}>
               <h3 className="access-policy-title">{t('levelGrants', { name: selection.policy.name })}</h3>
-              <p className="access-policy-muted">{levelPolicyOf(selection.policy)!.summary}</p>
+              <p className="access-policy-muted">{text(levelPolicyOf(selection.policy)!.summary)}</p>
               <p className="access-policy-muted">{t('levelNote')}</p>
             </section>
           )}
@@ -400,7 +402,7 @@ export function PoliciesView({ api, can, scope, directory, nonce = 0, open, focu
               <span
                 className="platform-users-badge access-policy-badge"
                 data-level-policy={levelPolicyOf(policy)!.level}
-                title={levelPolicyOf(policy)!.summary}
+                title={text(levelPolicyOf(policy)!.summary)}
               >
                 {t('levelBadge')}
               </span>

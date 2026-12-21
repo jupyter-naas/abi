@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { isOrgOfferTarget } from '@/lib/access-model/target';
 import { Save } from 'lucide-react';
 import { useTranslations } from 'next-intl';
-import { msg, useText, type Message, type Text } from '@/i18n/message';
+import { UserError, msg, useText, type Message, type Text } from '@/i18n/message';
 import { useWorkspaceSettingsText } from '@/components/shell/settings-nav';
 import { usePageDraft } from '@/hooks/use-page-state';
 import { SettingsPageHeader, SettingsTableToolbar } from '@/components/settings/settings-ui';
@@ -51,7 +51,7 @@ const DEFAULT_FEATURE_API = createFeatureAccessApi();
 export const FILES_FEATURE = 'files';
 
 function message(error: unknown, fallback: Message): Text {
-  return error instanceof Error && error.message ? error.message : fallback;
+  return error instanceof UserError ? error.text : error instanceof Error && error.message ? error.message : fallback;
 }
 
 /**

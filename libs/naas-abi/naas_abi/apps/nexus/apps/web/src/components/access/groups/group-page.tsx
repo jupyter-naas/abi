@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
 import { useConfirm } from '@/components/ui/dialogs';
 import { RolePickerDialog } from '@/components/people/role-picker-dialog';
 import { IamAdminError } from '@/lib/iam-admin/api';
@@ -71,6 +72,7 @@ export function GroupPage({
   const levelLabel = useLevelText();
   const tg = useTranslations('access.groups');
   const tc = useTranslations('common');
+  const text = useText();
   const isNew = groupId === null;
   const [group, setGroup] = useState<GroupView | null>(null);
   const [held, setHeld] = useState<AttachmentView[] | null>(isNew ? [] : null);
@@ -197,7 +199,7 @@ export function GroupPage({
     isNew ? draftPolicies.map((p) => p.id) : (held ?? []).filter((a) => (a.scope ?? null) === (scope.value ?? null)).map((a) => a.policy_id),
   );
   const morePolicies = attachable.filter((p) => !heldHere.has(p.id));
-  const kind = group ? GROUP_KIND_LABELS[groupKind(group)] : GROUP_KIND_LABELS.custom;
+  const kind = text(group ? GROUP_KIND_LABELS[groupKind(group)] : GROUP_KIND_LABELS.custom);
 
   const addMember = async (member: AttachCandidate) => {
     if (isNew) {
