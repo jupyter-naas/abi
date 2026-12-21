@@ -2,7 +2,7 @@
 import { createElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, type Mounted } from '@/lib/testing/mount';
-import { ShellDrawer } from './shell-drawer';
+import { SHELL_OVERLAY, ShellDrawer } from './shell-drawer';
 
 let mounted: Mounted | null = null;
 afterEach(async () => {
@@ -29,6 +29,11 @@ describe('ShellDrawer', () => {
     const drawer = host.querySelector('[data-shell-drawer="left"]');
     expect(drawer?.getAttribute('aria-label')).toBe('Chat');
     expect(drawer?.textContent).toBe('Item');
+  });
+
+  it('marks its backdrop and its pane as the shell overlay', async () => {
+    const { host } = await open(vi.fn());
+    expect(host.querySelectorAll(SHELL_OVERLAY)).toHaveLength(2);
   });
 
   it('closes on a tap on the dimmed content', async () => {

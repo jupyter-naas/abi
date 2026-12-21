@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import {
@@ -17,6 +18,8 @@ export function MapsLayerGeoJsonDebugPanel({
   open: boolean;
   onClose: () => void;
 }) {
+  const t = useTranslations('maps.geojsonDebug');
+  const tc = useTranslations('common');
   const [store, setStore] = useState<LayerGeoJsonDebugStore>({});
   const [openLayer, setOpenLayer] = useState<string | null>(null);
 
@@ -39,12 +42,8 @@ export function MapsLayerGeoJsonDebugPanel({
   return (
     <Dialog
       size="lg"
-      title="GeoJSON layers"
-      description={
-        <>
-          Last fetch per active layer, stored in this browser (<code>nexus-maps-layer-geojson-debug</code>).
-        </>
-      }
+      title={t('title')}
+      description={t.rich('description', { code: (chunks) => <code>{chunks}</code> })}
       onClose={onClose}
       footer={
         <>
@@ -54,16 +53,16 @@ export function MapsLayerGeoJsonDebugPanel({
             disabled={!layerIds.length}
             onClick={() => downloadJson('maps-layers.geojson.json', store)}
           >
-            Download all
+            {t('downloadAll')}
           </Button>
           <Button variant="secondary" size="sm" onClick={() => clearLayerGeoJsonDebug()}>
-            Clear
+            {tc('clear')}
           </Button>
         </>
       }
     >
       {!layerIds.length ? (
-        <p className="text-muted-foreground">Waiting for layer feeds… Snapshots save after each successful load.</p>
+        <p className="text-muted-foreground">{t('waiting')}</p>
       ) : (
         <ul className="maps-geojson-debug__list border border-border/55 bg-muted/10 px-3 py-2">
           {layerIds.map((layerId) => {
@@ -95,8 +94,8 @@ export function MapsLayerGeoJsonDebugPanel({
                   <pre className="maps-geojson-debug__preview">{JSON.stringify(row.collection, null, 2)}</pre>
                 ) : null}
                 <div className="maps-geojson-debug__meta">
-                  saved {row.savedAt}
-                  {row.collection.nexus?.fetchedAt ? ` · fetched ${row.collection.nexus.fetchedAt}` : null}
+                  {t('saved', { at: row.savedAt })}
+                  {row.collection.nexus?.fetchedAt ? ` · ${t('fetched', { at: row.collection.nexus.fetchedAt })}` : null}
                 </div>
               </li>
             );

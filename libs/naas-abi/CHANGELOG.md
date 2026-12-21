@@ -121,6 +121,23 @@
 
 <!-- version list -->
 
+## v8.19.2 (2026-12-21)
+
+### Bug Fixes
+
+- **iam**: Keep organization allow-lists small and grantable fast
+  ([`cab0e4c`](https://github.com/jupyter-naas/abi/commit/cab0e4c6e2c1013bb56859accad3ce919bf9444d))
+
+
+## v8.19.1 (2026-12-21)
+
+### Bug Fixes
+
+- **nexus**: Keep the type scale in cn() and the chat button in its corner under a tablet drawer
+  ([#2160](https://github.com/jupyter-naas/abi/pull/2160),
+  [`53bd496`](https://github.com/jupyter-naas/abi/commit/53bd496a53376202f3831b83343309533fe8eff1))
+
+
 ## v8.19.0 (2026-12-21)
 
 ### Bug Fixes

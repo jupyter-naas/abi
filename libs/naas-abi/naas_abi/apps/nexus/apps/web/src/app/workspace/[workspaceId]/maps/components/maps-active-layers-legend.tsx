@@ -3,6 +3,8 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { ChevronDown, Map as MapIcon } from 'lucide-react';
 import Link from 'next/link';
+import { useTranslations } from 'next-intl';
+import { useText, type Text } from '@/i18n/message';
 import { cn } from '@/lib/utils';
 import { groupFeedLayers, groupLayerEntries } from '../lib/layouts';
 import { MapsLayerBrandIcon } from './maps-layer-brand-icon';
@@ -11,6 +13,7 @@ import { mapsIconMap } from '../lib/maps-icons';
 import { layerPinColor } from '../lib/maps-layer-colors';
 import type { LayoutEntry } from '../lib/layouts';
 import { mapsLayerPath } from '../lib/maps-route';
+import { layerGroupText } from '../lib/maps-layer-groups';
 
 export type LayerLegendSublayer = {
   label: string;
@@ -21,7 +24,7 @@ export type LayerLegendSublayer = {
 
 export type LayerLegendStatus =
   | { count: number; sublayers?: LayerLegendSublayer[] }
-  | { error: string };
+  | { error: Text };
 
 export interface MapsActiveLayersLegendProps {
   workspaceId: string | null;
@@ -54,6 +57,8 @@ function LayerRow({
   /** Listed under its feed row: its own color and icon, not the feed logo. */
   inFeed?: boolean;
 }) {
+  const t = useTranslations('maps.legend');
+  const text = useText();
   const color = layerPinColor(entry);
   const logoUrl = inFeed ? undefined : resolveMapsPinImageUrl(entry.layerLogoUrl);
   const Icon = mapsIconMap[entry.icon] ?? MapIcon;
@@ -96,9 +101,9 @@ function LayerRow({
         )}
         <span
           className="tabular-nums text-muted-foreground"
-          title={status && 'error' in status ? status.error : undefined}
+          title={status && 'error' in status ? text(status.error) : undefined}
         >
-          {!status ? '…' : 'error' in status ? 'error' : status.count}
+          {!status ? '…' : 'error' in status ? t('error') : status.count}
         </span>
       </div>
       {!collapsed ? (
@@ -157,6 +162,7 @@ function FeedRow({
   onToggleLayer: (layerId: string) => void;
   feedLegendsByLayerId?: Record<string, ReactNode>;
 }) {
+  const t = useTranslations('maps.legend');
   const logo = resolveMapsPinImageUrl(logoUrl);
   const counts = layers.map((layer) => statuses[layer.id]);
   const loading = counts.some((status) => !status);
@@ -178,7 +184,7 @@ function FeedRow({
           className="maps-legend__layer-title maps-legend__layer-title--expandable"
           aria-expanded={!collapsed}
           onClick={onToggle}
-          title={`${title}: ${layers.length} layer${layers.length === 1 ? '' : 's'} on`}
+          title={t('feedLayersOn', { title, count: layers.length })}
         >
           <span className="min-w-0 truncate text-left">{title}</span>
           <ChevronDown
@@ -214,6 +220,8 @@ export function MapsActiveLayersLegend({
   noLayers,
   feedLegendsByLayerId,
 }: MapsActiveLayersLegendProps) {
+  const t = useTranslations('maps.legend');
+  const text = useText();
   const groups = useMemo(
     () => groupLayerEntries(entries),
     [entries],
@@ -229,13 +237,13 @@ export function MapsActiveLayersLegend({
   const [collapsedFeeds, setCollapsedFeeds] = useState<Record<string, boolean>>({});
 
   return (
-    <div className="maps-legend maps-legend--panel" aria-label="Map legend">
+    <div className="maps-legend maps-legend--panel" aria-label={t('label')}>
       {noLayers ? (
-        <p className="maps-legend__hint">None on — use the sidebar switches to add data.</p>
+        <p className="maps-legend__hint">{t('noneOn')}</p>
       ) : null}
       {groups.map((group) => (
         <div key={group.id} className="maps-legend__group">
-          <div className="maps-legend__group-label">{group.label}</div>
+          <div className="maps-legend__group-label">{text(layerGroupText(group.label))}</div>
           <div className="maps-legend__group-items">
             {groupFeedLayers(group.entries).map((item) =>
               item.type === 'feed' ? (

@@ -1,6 +1,9 @@
 'use client';
 
+import { useMemo } from 'react';
 import { usePathname } from 'next/navigation';
+import { useTranslations } from 'next-intl';
+import { useNavText } from '@/components/shell/nav-registry';
 import { Menu, MenuBar, type MenuEntry } from '@/components/ui/menu';
 import { useDatasetsStore } from '@/stores/datasets';
 import { useWorkspaceStore } from '@/stores/workspace';
@@ -13,6 +16,9 @@ import { DatasetWriteDialogs } from './dataset-write-dialogs';
  * admins (the last two on the table on screen), then Refresh for everyone.
  */
 export function useDatasetsFileMenu(): MenuEntry[] {
+  const t = useTranslations('datasets.menu');
+  const tc = useTranslations('common');
+  const label = useMemo(() => (id: 'newTable' | 'uploadCsv' | 'deleteTable') => t(id), [t]);
   const workspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
   const loading = useDatasetsStore((s) => s.loading || s.refreshing);
   const fetchDatasets = useDatasetsStore((s) => s.fetchDatasets);
@@ -20,10 +26,10 @@ export function useDatasetsFileMenu(): MenuEntry[] {
   const open = useDatasetWrites((s) => s.open);
   const { namespace, name } = parseDatasetsRoute(usePathname());
   return [
-    ...fileMenuWriteEntries({ canWrite: canWrite && !!workspaceId, namespace, name, open }),
+    ...fileMenuWriteEntries({ canWrite: canWrite && !!workspaceId, namespace, name, open, label }),
     {
       id: 'refresh',
-      label: loading ? 'Refreshing…' : 'Refresh',
+      label: loading ? t('refreshing') : tc('refresh'),
       disabled: loading || !workspaceId,
       onSelect: () => void fetchDatasets(workspaceId, { force: true }),
     },
@@ -35,12 +41,14 @@ export function useDatasetsFileMenu(): MenuEntry[] {
  * `Header nav=`: the File menu (`useDatasetsFileMenu`), and the write dialogs it opens.
  */
 export function DatasetsMenuBar() {
+  const t = useTranslations('datasets.menu');
+  const datasets = useNavText().label('datasets');
   const canWrite = useCanWriteDatasets();
   const items = useDatasetsFileMenu();
   return (
     <>
-      <MenuBar label="Datasets menus" title="Datasets" testId="datasets-menu-bar">
-        <Menu label="File" testId="datasets-menu-file" itemTestIdPrefix="datasets-menuitem-" items={items} />
+      <MenuBar label={t('menus')} title={datasets} testId="datasets-menu-bar">
+        <Menu label={t('file')} testId="datasets-menu-file" itemTestIdPrefix="datasets-menuitem-" items={items} />
       </MenuBar>
       {canWrite ? <DatasetWriteDialogs /> : null}
     </>

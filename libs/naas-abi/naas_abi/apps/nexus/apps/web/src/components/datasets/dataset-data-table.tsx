@@ -6,6 +6,7 @@
  * preview is a sample, SQL is where the table is searched.
  */
 import { useMemo } from 'react';
+import { useTranslations } from 'next-intl';
 import {
   SettingsTableClear,
   SettingsTableHead,
@@ -16,7 +17,7 @@ import {
 import { TablePager } from '@/components/settings/users-table/table-pager';
 import { UsersExportMenu } from '@/components/settings/users-table/users-table-actions';
 import { downloadTableExport, type UsersExportFormat } from '@/components/settings/users-table/users-table-export';
-import { DataGridCell, gridFooter } from './data-grid';
+import { DataGridCell, useGridFooter } from './data-grid';
 
 const ROW = 'row';
 
@@ -45,6 +46,8 @@ export function DatasetDataTable({
   /** The export's file name, before its date. */
   exportName: string;
 }) {
+  const t = useTranslations('datasets.grid');
+  const gridFooter = useGridFooter();
   // '#' first: the preview opens in its own order, a header click sorts it otherwise.
   const tableColumns = useMemo<SettingsColumn<string>[]>(
     () => [{ id: ROW, label: '#', className: 'w-14' }, ...columns.map((c, index) => ({ id: String(index), label: c.name }))],
@@ -76,7 +79,7 @@ export function DatasetDataTable({
       shown.map((row) => columns.map((_, index) => cellText(row.values[index]))),
       format,
       `${exportName}_${new Date().toISOString().slice(0, 10)}`,
-      'Data',
+      t('sheetName'),
     );
 
   return (
@@ -94,10 +97,10 @@ export function DatasetDataTable({
         <UsersExportMenu onExport={exportShown} disabled={shown.length === 0} />
       </div>
       <div className="org-settings-users-table-wrap">
-        <table className="org-settings-users-table" aria-label="Rows">
+        <table className="org-settings-users-table" aria-label={t('rowsLabel')}>
           <SettingsTableHead table={table} />
           <tbody>
-            {shown.length === 0 && <SettingsTableNoMatch colSpan={columns.length + 1} />}
+            {shown.length === 0 && <SettingsTableNoMatch colSpan={columns.length + 1} noun={t('noun')} />}
             {table.paged.pageRows.map((row) => (
               <tr key={row.position} data-row={row.position}>
                 <td className="text-muted-foreground tabular-nums">{row.position}</td>

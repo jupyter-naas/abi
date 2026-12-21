@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
+import { useFormatter, useTranslations } from 'next-intl';
 import {
   ArrowLeft,
   Check,
@@ -19,6 +20,7 @@ import {
 } from 'lucide-react';
 import { authFetch } from '@/stores/auth';
 import { cn } from '@/lib/utils';
+import { msg, useText, type Text } from '@/i18n/message';
 import {
   Avatar,
   BranchChip,
@@ -34,8 +36,9 @@ import {
   btnOutline,
   btnPrimary,
   diffAnchorId,
+  failureText,
   readJson,
-  timeAgo,
+  useTimeAgo,
 } from '../_components/prkit';
 
 interface Check {
@@ -46,13 +49,11 @@ interface Check {
 
 type Tab = 'conversation' | 'commits' | 'files';
 
-const REVIEW_LABEL: Record<string, string> = {
-  approved: 'approved these changes',
-  changes_requested: 'requested changes',
-  comment: 'commented',
-};
-
 export default function PrDetailPage() {
+  const t = useTranslations('code.pr');
+  const text = useText();
+  const format = useFormatter();
+  const timeAgo = useTimeAgo();
   const params = useParams();
   const workspaceId = typeof params?.workspaceId === 'string' ? params.workspaceId : '';
   const owner = typeof params?.owner === 'string' ? params.owner : '';
@@ -71,7 +72,7 @@ export default function PrDetailPage() {
   const [tab, setTab] = useState<Tab>('conversation');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Text | null>(null);
 
   const [newComment, setNewComment] = useState('');
   const [showReview, setShowReview] = useState(false);
@@ -111,7 +112,7 @@ export default function PrDetailPage() {
         await Promise.all([fetchPr(), fetchConversation()]);
         setError(null);
       } catch (e) {
-        setError((e as Error).message);
+        setError(failureText(e));
       } finally {
         setLoading(false);
       }
@@ -195,7 +196,7 @@ export default function PrDetailPage() {
       setNewComment('');
       await fetchConversation();
     } catch (e) {
-      setError((e as Error).message);
+      setError(failureText(e));
     } finally {
       setBusy(false);
     }
@@ -220,7 +221,7 @@ export default function PrDetailPage() {
       setShowReview(false);
       await reloadAll();
     } catch (e) {
-      setError((e as Error).message);
+      setError(failureText(e));
     } finally {
       setBusy(false);
     }
@@ -242,7 +243,7 @@ export default function PrDetailPage() {
       }).then(readJson);
       await reloadAll();
     } catch (e) {
-      setError((e as Error).message);
+      setError(failureText(e));
     } finally {
       setBusy(false);
     }
@@ -266,16 +267,16 @@ export default function PrDetailPage() {
   if (loading) {
     return (
       <div className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground">
-        <Loader2 size={16} className="animate-spin" /> Loading pull request…
+        <Loader2 size={16} className="animate-spin" /> {t('loading')}
       </div>
     );
   }
   if (!pr) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
-        <p>{error ?? 'Pull request not found.'}</p>
+        <p>{text(error ?? msg('code.pr.notFound'))}</p>
         <Link href={`${repoBase}/pulls`} className={btnOutline}>
-          <ArrowLeft size={14} /> Back to pull requests
+          <ArrowLeft size={14} /> {t('back')}
         </Link>
       </div>
     );
@@ -289,7 +290,7 @@ export default function PrDetailPage() {
           href={`${repoBase}/pulls`}
           className="mb-2 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
         >
-          <ArrowLeft size={13} /> Pull requests
+          <ArrowLeft size={13} /> {t('pullRequests')}
         </Link>
         <div className="flex items-start gap-2">
           <h1 className="text-lg font-semibold leading-tight">
@@ -301,7 +302,7 @@ export default function PrDetailPage() {
               target="_blank"
               rel="noreferrer"
               className="mt-1 text-muted-foreground hover:text-foreground"
-              title="Open in Forgejo"
+              title={t('openInForgejo')}
             >
               <ExternalLink size={14} />
             </a>
@@ -312,10 +313,10 @@ export default function PrDetailPage() {
           <span className="flex items-center gap-1">
             <Avatar name={pr.author} size={16} />
             <span className="font-medium text-foreground">{pr.author}</span>
-            wants to merge {commits.length > 0 ? `${commits.length} commit(s) ` : ''}into
+            {t('wantsToMerge', { count: commits.length })}
           </span>
           <BranchChip name={pr.target_branch} />
-          <span>from</span>
+          <span>{t('from')}</span>
           <BranchChip name={pr.source_branch} />
         </div>
       </div>
@@ -324,11 +325,11 @@ export default function PrDetailPage() {
       <nav className="flex flex-shrink-0 items-center gap-1 border-b border-border/50 px-5">
         {(
           [
-            ['conversation', 'Conversation', timeline.length, MessageSquare],
-            ['commits', 'Commits', commits.length || null, GitCommitVertical],
-            ['files', 'Files changed', diff.length || null, FileDiff],
+            ['conversation', timeline.length, MessageSquare],
+            ['commits', commits.length || null, GitCommitVertical],
+            ['files', diff.length || null, FileDiff],
           ] as const
-        ).map(([key, label, count, Icon]) => (
+        ).map(([key, count, Icon]) => (
           <button
             key={key}
             onClick={() => setTab(key as Tab)}
@@ -340,15 +341,15 @@ export default function PrDetailPage() {
             )}
           >
             <Icon size={15} />
-            {label}
-            {count ? <span className="text-xs text-muted-foreground">{count}</span> : null}
+            {t(`tabs.${key}`)}
+            {count ? <span className="text-xs text-muted-foreground">{format.number(count)}</span> : null}
           </button>
         ))}
       </nav>
 
       {error && (
         <div className="border-b border-red-500/20 bg-red-500/10 px-5 py-2 text-xs text-red-600">
-          {error}
+          {text(error)}
         </div>
       )}
 
@@ -361,13 +362,13 @@ export default function PrDetailPage() {
               <div className="flex items-center gap-2 border-b border-border/50 bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
                 <Avatar name={pr.author} size={18} />
                 <span className="font-medium text-foreground">{pr.author}</span>
-                <span>opened this pull request</span>
+                <span>{t('opened')}</span>
               </div>
               <div className="px-3 py-3 text-sm">
                 {pr.body.trim() ? (
                   <Markdown>{pr.body}</Markdown>
                 ) : (
-                  <span className="text-muted-foreground">No description provided.</span>
+                  <span className="text-muted-foreground">{t('noDescription')}</span>
                 )}
               </div>
             </article>
@@ -394,7 +395,7 @@ export default function PrDetailPage() {
             )}
             {pr.state === 'merged' && (
               <div className="flex items-center gap-2 rounded-md border border-violet-500/30 bg-violet-500/10 px-3 py-2.5 text-sm text-violet-600">
-                <GitMerge size={16} /> This pull request was merged.
+                <GitMerge size={16} /> {t('merged')}
               </div>
             )}
 
@@ -403,14 +404,14 @@ export default function PrDetailPage() {
               <textarea
                 value={newComment}
                 onChange={(e) => setNewComment(e.target.value)}
-                placeholder="Leave a comment"
+                placeholder={t('commentPlaceholder')}
                 rows={3}
                 className="w-full resize-y rounded-md border border-border bg-transparent px-2.5 py-1.5 text-sm outline-none focus:border-workspace-accent"
               />
               <div className="mt-2 flex justify-end">
                 <button onClick={addComment} disabled={busy || !newComment.trim()} className={btnPrimary}>
                   {busy ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
-                  Comment
+                  {t('comment')}
                 </button>
               </div>
             </div>
@@ -420,7 +421,7 @@ export default function PrDetailPage() {
         {tab === 'commits' && (
           <div className="mx-auto max-w-3xl">
             {commits.length === 0 ? (
-              <p className="text-sm text-muted-foreground">No commits.</p>
+              <p className="text-sm text-muted-foreground">{t('noCommits')}</p>
             ) : (
               <ul className="overflow-hidden rounded-md border border-border/60 divide-y divide-border/40">
                 {commits.map((c) => (
@@ -447,7 +448,7 @@ export default function PrDetailPage() {
             {/* File tree (sticky) — GitHub-style */}
             <aside className="sticky top-0 hidden max-h-[78vh] w-60 flex-shrink-0 self-start overflow-auto rounded-md border border-border/60 p-1.5 lg:block">
               <p className="px-1 pb-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-                {diff.length} file{diff.length === 1 ? '' : 's'} changed
+                {t('filesChanged', { count: diff.length })}
               </p>
               <DiffFileTree files={diff} onSelect={scrollToFile} />
             </aside>
@@ -456,14 +457,14 @@ export default function PrDetailPage() {
             <div className="min-w-0 flex-1 space-y-3">
               <div className="flex items-center gap-3">
                 <p className="text-xs text-muted-foreground lg:hidden">
-                  {diff.length} file{diff.length === 1 ? '' : 's'} changed
+                  {t('filesChanged', { count: diff.length })}
                 </p>
                 {pr.state === 'open' && (
                   <button
                     onClick={() => setShowReview((v) => !v)}
                     className={cn(btnPrimary, 'ml-auto px-2.5 py-1 text-xs')}
                   >
-                    <Check size={14} /> Review changes
+                    <Check size={14} /> {t('review.open')}
                   </button>
                 )}
               </div>
@@ -473,11 +474,11 @@ export default function PrDetailPage() {
                 <div className="flex flex-wrap gap-3 text-sm">
                   {(
                     [
-                      ['comment', 'Comment'],
-                      ['approved', 'Approve'],
-                      ['changes_requested', 'Request changes'],
+                      'comment',
+                      'approved',
+                      'changes_requested',
                     ] as const
-                  ).map(([ev, label]) => (
+                  ).map((ev) => (
                     <label key={ev} className="flex items-center gap-1.5">
                       <input
                         type="radio"
@@ -485,21 +486,21 @@ export default function PrDetailPage() {
                         checked={reviewEvent === ev}
                         onChange={() => setReviewEvent(ev)}
                       />
-                      {label}
+                      {t(`review.events.${ev}`)}
                     </label>
                   ))}
                 </div>
                 <textarea
                   value={reviewBody}
                   onChange={(e) => setReviewBody(e.target.value)}
-                  placeholder="Review summary (optional)"
+                  placeholder={t('review.summary')}
                   rows={2}
                   className="w-full rounded-md border border-border bg-transparent px-2.5 py-1.5 text-sm outline-none focus:border-workspace-accent"
                 />
                 <div className="flex justify-end">
                   <button onClick={submitReview} disabled={busy} className={btnPrimary}>
                     {busy ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
-                    Submit review
+                    {t('review.submit')}
                   </button>
                 </div>
               </div>
@@ -521,12 +522,14 @@ function ts(iso: string | null): number {
 }
 
 function CommentCard({ comment }: { comment: Comment }) {
+  const t = useTranslations('code.pr');
+  const timeAgo = useTimeAgo();
   return (
     <article className="overflow-hidden rounded-md border border-border/60">
       <div className="flex items-center gap-2 border-b border-border/50 bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
         <Avatar name={comment.author} size={18} />
         <span className="font-medium text-foreground">{comment.author}</span>
-        <span>commented {timeAgo(comment.created_at)}</span>
+        <span>{t('commented', { when: timeAgo(comment.created_at) })}</span>
         {comment.path && (
           <code className="ml-auto rounded bg-muted px-1.5 py-0.5 font-mono text-[10px]">
             {comment.path}
@@ -542,6 +545,8 @@ function CommentCard({ comment }: { comment: Comment }) {
 }
 
 function ReviewEvent({ review }: { review: Review }) {
+  const t = useTranslations('code.pr');
+  const timeAgo = useTimeAgo();
   const cfg =
     review.state === 'approved'
       ? { Icon: CheckCircle2, tone: 'text-emerald-600' }
@@ -556,7 +561,7 @@ function ReviewEvent({ review }: { review: Review }) {
         <Avatar name={review.author} size={16} />
         <span className="font-medium">{review.author}</span>
         <span className="text-muted-foreground">
-          {REVIEW_LABEL[review.state] ?? 'reviewed'} {timeAgo(review.submitted_at)}
+          {t('reviewed', { state: review.state, when: timeAgo(review.submitted_at) })}
         </span>
       </div>
       {review.body.trim() && (
@@ -583,6 +588,7 @@ function MergeBox({
   busy: boolean;
   onMerge: () => void;
 }) {
+  const t = useTranslations('code.pr.mergeBox');
   const failing = checks.filter((c) => c.status === 'failure').length;
   const pending = checks.filter((c) => c.status === 'pending').length;
   const canMerge = pr.mergeable && failing === 0;
@@ -598,26 +604,30 @@ function MergeBox({
             ) : (
               <CheckCircle2 size={14} className="text-emerald-600" />
             )}
-            {checks.length} check{checks.length === 1 ? '' : 's'}
-            {failing > 0 ? ` · ${failing} failing` : pending > 0 ? ` · ${pending} pending` : ' passed'}
+            {t('checks', {
+              count: checks.length,
+              state: failing > 0 ? 'failing' : pending > 0 ? 'pending' : 'passed',
+              failing,
+              pending,
+            })}
           </p>
         )}
         <p className="flex items-center gap-1.5 font-medium">
           {canMerge ? (
             <>
               <CheckCircle2 size={16} className="text-emerald-600" />
-              This branch has no conflicts
+              {t('noConflicts')}
             </>
           ) : (
             <>
               <XCircle size={16} className="text-amber-600" />
-              {pr.mergeable ? 'Checks are not passing' : 'Cannot be merged automatically'}
+              {pr.mergeable ? t('checksFailing') : t('conflicts')}
             </>
           )}
         </p>
         {pr.approvals > 0 && (
           <p className="flex items-center gap-1 text-xs text-emerald-600">
-            <CheckCircle2 size={13} /> {pr.approvals} approval{pr.approvals === 1 ? '' : 's'}
+            <CheckCircle2 size={13} /> {t('approvals', { count: pr.approvals })}
           </p>
         )}
       </div>
@@ -627,13 +637,13 @@ function MergeBox({
           onChange={(e) => setMethod(e.target.value as 'merge' | 'squash' | 'rebase')}
           className="rounded-md border border-border bg-transparent px-2 py-1.5 text-xs outline-none focus:border-workspace-accent"
         >
-          <option value="merge">Create a merge commit</option>
-          <option value="squash">Squash and merge</option>
-          <option value="rebase">Rebase and merge</option>
+          <option value="merge">{t('methods.merge')}</option>
+          <option value="squash">{t('methods.squash')}</option>
+          <option value="rebase">{t('methods.rebase')}</option>
         </select>
         <button onClick={onMerge} disabled={busy || !canMerge} className={btnPrimary}>
           {busy ? <Loader2 size={14} className="animate-spin" /> : <GitMerge size={14} />}
-          Merge pull request
+          {t('merge')}
         </button>
       </div>
     </div>

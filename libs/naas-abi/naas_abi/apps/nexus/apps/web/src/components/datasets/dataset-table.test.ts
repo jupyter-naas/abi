@@ -2,10 +2,18 @@
 import { act, createElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, type Mounted } from '@/lib/testing/mount';
-import { gridFooter } from './data-grid';
+import { createTranslator } from 'next-intl';
+import { gridFooter as gridFooterIn, type GridT } from './data-grid';
+import { formatUpdated as formatUpdatedIn } from './datasets-format';
+import { testDatasetsFormat } from './datasets-format.testkit';
+import { TEST_CATALOGS } from '@/i18n/testing';
 import { DatasetsApiError, type DatasetsApi } from './datasets-api';
 import { DatasetTablePage, type DatasetTablePageProps } from './dataset-table-page';
-import { defaultSql, formatUpdated, resultGrid, tabFromParams, tableStats, withTab } from './dataset-table-model';
+import { defaultSql, resultGrid, tabFromParams, tableStats, withTab } from './dataset-table-model';
+
+const GRID = createTranslator({ locale: 'en', messages: TEST_CATALOGS.en, namespace: 'datasets.grid' }) as unknown as GridT;
+const gridFooter = (shown: number, total?: number | null) => gridFooterIn(GRID, shown, total);
+const formatUpdated = (iso: string | null, now: number) => formatUpdatedIn(testDatasetsFormat('en'), iso, now);
 import type { DatasetInfo, DatasetQueryResult } from './datasets-types';
 
 const nav = vi.hoisted(() => ({ search: '', replaced: [] as string[] }));
@@ -86,10 +94,10 @@ describe('tableStats', () => {
     expect(formatUpdated(null, now)).toBe('—');
     expect(formatUpdated('not a date', now)).toBe('—');
     expect(formatUpdated('2026-12-01T11:59:40Z', now)).toBe('just now');
-    expect(formatUpdated('2026-12-01T11:15:00Z', now)).toBe('45 min ago');
-    expect(formatUpdated('2026-12-01T07:00:00Z', now)).toBe('5 h ago');
-    expect(formatUpdated('2026-11-29T12:00:00Z', now)).toBe('2 d ago');
-    expect(formatUpdated('2026-10-02T12:00:00Z', now)).toBe('2 Oct 2026');
+    expect(formatUpdated('2026-12-01T11:15:00Z', now)).toBe('45 min. ago');
+    expect(formatUpdated('2026-12-01T07:00:00Z', now)).toBe('5 hr. ago');
+    expect(formatUpdated('2026-11-29T12:00:00Z', now)).toBe('2 days ago');
+    expect(formatUpdated('2026-10-02T12:00:00Z', now)).toBe('Oct 2, 2026');
   });
 });
 

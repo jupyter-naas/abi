@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 
-import { mapsUpstreamGet } from '../_lib';
+import { mapsUpstreamGet, mapsText } from '../_lib';
 import { compactCountryCenters, type CountryCenterRow } from './centers';
 import { mapsRoute } from '../_guard';
 
@@ -31,7 +31,8 @@ async function handle() {
       { headers: { 'Cache-Control': 'public, max-age=86400' } },
     );
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Natural Earth unavailable';
+    const t = await mapsText();
+    const message = err instanceof Error ? err.message : t('api.errors.naturalEarthUnavailable');
     return NextResponse.json({ error: message }, { status: 502 });
   }
 }

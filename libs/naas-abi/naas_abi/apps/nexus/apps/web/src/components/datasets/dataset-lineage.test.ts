@@ -5,7 +5,10 @@ import { mount, type Mounted } from '@/lib/testing/mount';
 import type { JobView } from '@/app/settings/system/orchestrations/jobs-types';
 import { DatasetTablePage } from './dataset-table-page';
 import { DatasetsDashboard } from './datasets-dashboard';
-import { LINEAGE_NOTE, useLineageTab } from './dataset-lineage';
+import { useLineageTab } from './dataset-lineage';
+import { testTranslator } from '@/i18n/testing';
+
+const LINEAGE_NOTE = testTranslator('en')('datasets.lineage.note');
 import {
   jobNextAt,
   namespaceLineage,
@@ -129,7 +132,7 @@ describe('lineage helpers', () => {
   it('sums up the triggers and the next run', () => {
     const [sync] = namespaceLineage('acme_crm', [SYNC], link, NOW).jobs;
     expect(triggersSummary(sync)).toBe('Every 1 hour');
-    expect(triggersSummary({ triggers: [] })).toBe('Manual');
+    expect(triggersSummary({ triggers: [] })).toEqual({ key: 'datasets.lineage.manual' });
     expect(jobNextAt(sync)).toBe('2026-12-01T13:00:00Z');
     expect(jobNextAt({ ...sync, paused: true })).toBeNull();
   });
@@ -172,7 +175,7 @@ describe('the Lineage tab', () => {
     expect(backfill.querySelector('[data-last-run]')?.textContent).toBe('Never ran');
     expect(sync.querySelector('[aria-label="Scheduled job"]')).not.toBeNull();
     expect(sync.querySelector('[data-triggers]')?.textContent).toBe('Every 1 hour');
-    expect(sync.querySelector('[data-last-run]')?.textContent).toMatch(/^Succeeded.*h ago1\.5 s$/);
+    expect(sync.querySelector('[data-last-run]')?.textContent).toMatch(/^Succeeded.*hr\. ago1\.5 s$/);
     expect(sync.querySelector('[data-next-run]')?.textContent).toMatch(/^Next /);
     const name = sync.querySelector('a.dataset-lineage-job-name');
     expect(name?.getAttribute('href')).toBe('/workspace/ws-1/orchestrations?view=jobs&job=acme.crm%2Fsync');

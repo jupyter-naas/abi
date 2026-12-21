@@ -2,6 +2,7 @@
 
 import { useMemo, useState, type ReactNode } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { useFormatter, useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
 import { isRecordDrag, readDraggedRecordId, startRowDrag } from './drag';
 
@@ -12,7 +13,8 @@ import { isRecordDrag, readDraggedRecordId, startRowDrag } from './drag';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const isoDay = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+/** A week from Monday (1 January 2024 was one): the weekdays' names, in the page's language. */
+const WEEK = Array.from({ length: 7 }, (_, i) => new Date(2024, 0, 1 + i));
 
 /** The 42 days (6 weeks, Monday first) shown for the month of ``month``. */
 export function monthGrid(month: Date): string[] {
@@ -48,6 +50,9 @@ export function CalendarView<R>({
   /** Dropping a row on a day; omit to make days inert. */
   onMoveToDate?: (record: R, day: string) => void;
 }) {
+  const t = useTranslations('ui.databaseView');
+  const tc = useTranslations('common');
+  const format = useFormatter();
   const today = isoDay(new Date());
   const [month, setMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
   const [dropDay, setDropDay] = useState<string | null>(null);
@@ -87,10 +92,10 @@ export function CalendarView<R>({
     <div className="space-y-3">
       <div className="flex items-center gap-2">
         <span className="text-sm font-medium">
-          {month.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}
+          {format.dateTime(month, { month: 'long', year: 'numeric' })}
         </span>
         <div className="ml-auto flex items-center gap-1">
-          <button type="button" onClick={() => shift(-1)} title="Previous month" className="flex h-7 w-7 items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground">
+          <button type="button" onClick={() => shift(-1)} title={t('previousMonth')} className="flex h-7 w-7 items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground">
             <ChevronLeft size={14} />
           </button>
           <button
@@ -98,18 +103,18 @@ export function CalendarView<R>({
             onClick={() => setMonth(new Date(new Date().getFullYear(), new Date().getMonth(), 1))}
             className="h-7 px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
           >
-            Today
+            {tc('today')}
           </button>
-          <button type="button" onClick={() => shift(1)} title="Next month" className="flex h-7 w-7 items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground">
+          <button type="button" onClick={() => shift(1)} title={t('nextMonth')} className="flex h-7 w-7 items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground">
             <ChevronRight size={14} />
           </button>
         </div>
       </div>
 
       <div className="grid grid-cols-7 border-l border-t border-border/50">
-        {WEEKDAYS.map((name) => (
-          <div key={name} className="border-b border-r border-border/50 px-1.5 py-1 text-caption font-medium text-muted-foreground">
-            {name}
+        {WEEK.map((day) => (
+          <div key={day.getDay()} className="border-b border-r border-border/50 px-1.5 py-1 text-caption font-medium text-muted-foreground">
+            {format.dateTime(day, { weekday: 'short' })}
           </div>
         ))}
         {days.map((day) => {
@@ -156,7 +161,7 @@ export function CalendarView<R>({
       {undated.length > 0 && (
         <div className="space-y-1">
           <p className="text-xs font-medium text-muted-foreground">
-            No {dateLabel.toLowerCase()} ({undated.length})
+            {t('undated', { property: dateLabel.toLowerCase(), count: undated.length })}
           </p>
           <div className="grid gap-1 sm:grid-cols-2 lg:grid-cols-4">{undated.map(item)}</div>
         </div>

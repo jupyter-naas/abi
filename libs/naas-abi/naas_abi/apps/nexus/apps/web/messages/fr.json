@@ -284,6 +284,54 @@
     "imageUpload": {
       "failed": "Impossible d’importer l’image.",
       "unreadable": "L’image importée est illisible."
+    },
+    "databaseView": {
+      "viewOptions": "Options de la vue",
+      "layout": "Disposition",
+      "duplicate": "Dupliquer",
+      "deleteView": "Supprimer la vue",
+      "addView": "Ajouter une vue",
+      "newView": "Nouvelle vue",
+      "copyName": "{name} (copie)",
+      "removeFilter": "Retirer le filtre",
+      "selectValue": "Choisir une valeur…",
+      "valuePlaceholder": "Valeur…",
+      "locked": "{name} n’est pas disponible dans cette vue",
+      "filters": "Filtres",
+      "noFilters": "Aucun filtre. Les lignes s’affichent telles qu’elles arrivent.",
+      "addFilter": "Ajouter un filtre",
+      "clearAll": "Tout effacer",
+      "sortBy": "Trier par",
+      "ascending": "Croissant",
+      "descending": "Décroissant",
+      "resetTo": "Revenir au tri par {property}",
+      "group": "Grouper",
+      "groupBy": "Grouper par",
+      "alwaysGrouped": "Un tableau Kanban est toujours groupé.",
+      "properties": "Propriétés",
+      "shown": "Affichées",
+      "onlyTitleShown": "Seul le champ {property} est affiché.",
+      "moveUp": "Monter",
+      "moveDown": "Descendre",
+      "hideProperty": "Masquer la propriété",
+      "hidden": "Masquées",
+      "showProperty": "Afficher la propriété",
+      "moreViewOptions": "Autres options de la vue",
+      "operators": {
+        "is": "est",
+        "is_not": "n’est pas",
+        "contains": "contient",
+        "not_contains": "ne contient pas",
+        "is_empty": "est vide",
+        "is_not_empty": "n’est pas vide"
+      },
+      "emptyGroup": "Sans {property}",
+      "previousMonth": "Mois précédent",
+      "nextMonth": "Mois suivant",
+      "undated": "Sans {property} ({count})"
+    },
+    "codeEditor": {
+      "loading": "Chargement de l’éditeur…"
     }
   },
   "shell": {
@@ -867,6 +915,149 @@
       },
       "activity": {
         "loadFailed": "Impossible de charger l’activité ({status})"
+      },
+      "maps": {
+        "title": "Cartes",
+        "description": "Couches de données sur la carte",
+        "activeLayers": "Couches actives",
+        "onCount": "{on}/{total} affichées",
+        "noMatch": "Aucune couche ne correspond à ces filtres.",
+        "dataPoints": "{count, plural, one {# point de données} other {# points de données}}",
+        "layerSwitch": {
+          "on": "Sur la carte — cliquez pour retirer {label}",
+          "off": "Absent de la carte — cliquez pour ajouter {label}",
+          "label": "Afficher {label} sur la carte"
+        },
+        "feed": {
+          "hideLayers": "{title} : masquer ses couches",
+          "showLayers": "{title} : afficher ses couches",
+          "layersOn": "{title} : {on} sur {count, plural, one {# couche affichée} other {# couches affichées}}",
+          "allLayers": "toutes les couches de {title}"
+        },
+        "filter": {
+          "feedCount": "{count, plural, one {# flux} other {# flux}}",
+          "feedDetail": "{group} · {count, plural, one {# couche} other {# couches}}",
+          "groups": {
+            "noun": "groupes",
+            "all": "Tous les groupes",
+            "selected": "{count, plural, one {# groupe sélectionné} other {# groupes sélectionnés}}"
+          },
+          "feeds": {
+            "noun": "flux",
+            "all": "Tous les flux",
+            "selected": "{count, plural, one {# flux sélectionné} other {# flux sélectionnés}}"
+          }
+        },
+        "groups": {
+          "public": "Public",
+          "environment": "Environnement",
+          "sigint": "SIGINT",
+          "situation": "Situation",
+          "organizationsFacilities": "Sites des organisations",
+          "custom": "Personnalisé"
+        },
+        "kindDescription": {
+          "stored": "Couche stockée",
+          "feed": "Couche de flux",
+          "workspace": "Couche de l’espace de travail (SPARQL)",
+          "imported": "GeoJSON importé (ce navigateur)"
+        },
+        "errors": {
+          "loadLayers": "Impossible de charger les couches de la carte",
+          "loadGraphLayers": "Impossible de charger les couches cartographiques du graphe"
+        },
+        "layers": {
+          "earthquakes": {
+            "title": "Séismes",
+            "description": "Flux GeoJSON de l’USGS (M≥2,5, dernier jour). Couche publique gratuite."
+          },
+          "wildfires": {
+            "title": "Feux de forêt",
+            "description": "Feux de forêt nommés en cours selon EONET (7 j). WMS FIRMS VIIRS 24 h en option quand FIRMS_MAP_KEY est défini."
+          },
+          "temperature": {
+            "title": "Température",
+            "description": "Température actuelle de l’air à 2 m dans un échantillon de villes, via Open-Meteo (gratuit, sans clé d’API)."
+          },
+          "gdacs": {
+            "title": "GDACS",
+            "description": "Événements multirisques du GDACS de l’ONU (séismes, tempêtes, inondations, volcans, sécheresse, feux de forêt)."
+          },
+          "eonet-all": {
+            "title": "Événements EONET",
+            "description": "Événements naturels en cours selon EONET de la NASA (toutes catégories, 30 derniers jours). Les feux de forêt restent une couche à part."
+          },
+          "openaq": {
+            "title": "Qualité de l’air",
+            "description": "OpenAQ quand OPENAQ_API_KEY est défini ; sinon un échantillon de villes en PM2,5 d’Open-Meteo."
+          },
+          "nws-alerts": {
+            "title": "Alertes NWS",
+            "description": "Alertes météo en cours du NWS américain (repères au centroïde). Relayées avec un User-Agent Maps."
+          },
+          "tropical-storms": {
+            "title": "Tempêtes tropicales",
+            "description": "Cyclones tropicaux en cours selon le NHC (compatible avec le GeoJSON CurrentStorms)."
+          },
+          "volcanoes": {
+            "title": "Volcans",
+            "description": "Événements volcaniques en cours selon EONET de la NASA (90 derniers jours)."
+          },
+          "flights": {
+            "title": "Vols",
+            "description": "Avions en direct : requête sur la vue via adsb.lol, échantillon mondial via airplanes.live."
+          },
+          "conflict": {
+            "title": "Sites de conflit",
+            "description": "Repères de conflit OSINT statiques et sélectionnés (liste propre à Maps, sous maps/lib)."
+          },
+          "gulf-strikes": {
+            "title": "Frappes dans le Golfe",
+            "description": "Titres en direct sur les frappes Golfe / Iran / Israël tirés de flux RSS, géocodés sur les sites du théâtre via /api/maps/gulf-strikes."
+          },
+          "news": {
+            "title": "Actualités",
+            "description": "Titres RSS du monde (BBC / Al Jazeera / Reuters) placés sur des géocodes de région sommaires."
+          },
+          "ais": {
+            "title": "Navires AIS",
+            "description": "Navires en direct via AISStream quand AISSTREAM_API_KEY est défini sur nexus-web. Sans clé, la couche reste vide et le dit."
+          },
+          "iss": {
+            "title": "ISS",
+            "description": "Position actuelle de la Station spatiale internationale (open-notify). Substitut léger de CelesTrak."
+          }
+        }
+      },
+      "vectors": {
+        "noModel": "Aucun modèle",
+        "allModels": "Tous les modèles",
+        "allDimensions": "Toutes les dimensions",
+        "loading": "Chargement des collections…",
+        "empty": "Aucune collection pour l’instant",
+        "noMatch": "Aucune collection ne correspond",
+        "vectors": "Vecteurs",
+        "allCollections": "Toutes les collections",
+        "modelsNoun": "modèles",
+        "dimensionsNoun": "dimensions",
+        "searchLabel": "Rechercher des collections",
+        "searchPlaceholder": "Rechercher des collections…",
+        "loadFailed": "Impossible de charger les collections"
+      },
+      "datasets": {
+        "allNamespaces": "Tous les espaces de noms",
+        "namespacesSelected": "{count, plural, one {# espace de noms sélectionné} other {# espaces de noms sélectionnés}}",
+        "loading": "Chargement des tables…",
+        "empty": "Aucun jeu de données pour l’instant",
+        "noMatch": "Aucune table ne correspond",
+        "fold": "Replier {namespace}",
+        "unfold": "Déplier {namespace}",
+        "all": "Tous les jeux de données",
+        "tables": "{count, plural, one {# table} other {# tables}}",
+        "namespacesNoun": "espaces de noms",
+        "search": "Rechercher des tables",
+        "searchPlaceholder": "Rechercher des tables…",
+        "description": "Tables SQL publiées par les modules"
       }
     },
     "nav": {
@@ -4672,10 +4863,1414 @@
       }
     }
   },
-  "maps": {},
-  "datasets": {},
-  "vectors": {},
-  "code": {},
+  "maps": {
+    "legend": {
+      "label": "Légende de la carte",
+      "noneOn": "Aucune couche affichée — utilisez les interrupteurs de la barre latérale pour ajouter des données.",
+      "error": "erreur",
+      "feedLayersOn": "{title} : {count, plural, one {# couche affichée} other {# couches affichées}}"
+    },
+    "toolbar": {
+      "coord": "{value, number, ::.00}°{hemisphere, select, N {N} S {S} E {E} other {O}}",
+      "center": "{lat}, {lng}",
+      "zoom": "Zoom {zoom}",
+      "radius": "vue de ~{radius} NM"
+    },
+    "feedCanvas": {
+      "emptyTitle": "Aucune donnée",
+      "emptyBody": "Ce flux ne renvoie aucun point à placer sur la carte pour le moment.",
+      "source": "Source",
+      "stale": "périmé",
+      "loadFailed": "Impossible de charger le flux",
+      "timedOut": "La requête du flux de la carte a expiré.",
+      "unavailable": "Flux indisponible",
+      "emptyInView": "Aucune donnée dans cette vue",
+      "readyOfTotal": "{meta} sur {total}",
+      "coverageLine": "{cities, plural, one {# ville} other {# villes}} · {countries, plural, one {# pays} other {# pays}}",
+      "panelLabel": "Lieux de la carte et sources",
+      "allCities": "Toutes les villes",
+      "allLocations": "Tous les lieux",
+      "cities": "Villes",
+      "closePanel": "Fermer le panneau du lieu",
+      "observed": "Observé : <time>{when}</time>",
+      "openInGraph": "Ouvrir dans le graphe de connaissances",
+      "addressesCount": "Adresses ({count})",
+      "viewAddress": "Voir l’adresse",
+      "noStreetAddress": "Aucune adresse postale n’est encore liée à cette ville.",
+      "relationships": "Relations",
+      "evidence": "Sources",
+      "locations": "Lieux",
+      "noLocationsInGroup": "Aucun lieu dans ce groupe.",
+      "addressCount": "{count, plural, one {# adresse} other {# adresses}}",
+      "noLocationsMatch": "Aucun lieu ne correspond à ces filtres.",
+      "viewLabel": "Vue de la carte",
+      "addresses": "Adresses",
+      "cityCoverage": "Couverture par ville",
+      "clearFilters": "Effacer les filtres de la carte",
+      "showAll": "Tout afficher",
+      "searchLocations": "Rechercher des lieux…"
+    },
+    "places": {
+      "reykjavik": "Reykjavik",
+      "oslo": "Oslo",
+      "stockholm": "Stockholm",
+      "moscow": "Moscou",
+      "berlin": "Berlin",
+      "london": "Londres",
+      "paris": "Paris",
+      "rome": "Rome",
+      "madrid": "Madrid",
+      "athens": "Athènes",
+      "cairo": "Le Caire",
+      "casablanca": "Casablanca",
+      "lagos": "Lagos",
+      "nairobi": "Nairobi",
+      "johannesburg": "Johannesburg",
+      "riyadh": "Riyad",
+      "dubai": "Dubaï",
+      "delhi": "Delhi",
+      "mumbai": "Bombay",
+      "bangkok": "Bangkok",
+      "singapore": "Singapour",
+      "jakarta": "Jakarta",
+      "tokyo": "Tokyo",
+      "seoul": "Séoul",
+      "beijing": "Pékin",
+      "shanghai": "Shanghai",
+      "sydney": "Sydney",
+      "melbourne": "Melbourne",
+      "wellington": "Wellington",
+      "honolulu": "Honolulu",
+      "anchorage": "Anchorage",
+      "vancouver": "Vancouver",
+      "seattle": "Seattle",
+      "sanFrancisco": "San Francisco",
+      "losAngeles": "Los Angeles",
+      "lasVegas": "Las Vegas",
+      "denver": "Denver",
+      "chicago": "Chicago",
+      "houston": "Houston",
+      "miami": "Miami",
+      "newYork": "New York",
+      "montreal": "Montréal",
+      "mexicoCity": "Mexico",
+      "sanJoseCr": "San José (Costa Rica)",
+      "bogota": "Bogota",
+      "lima": "Lima",
+      "saoPaulo": "São Paulo",
+      "buenosAires": "Buenos Aires",
+      "santiago": "Santiago",
+      "edinburgh": "Édimbourg",
+      "dublin": "Dublin",
+      "kyiv": "Kyiv",
+      "istanbul": "Istanbul",
+      "tehran": "Téhéran",
+      "islamabad": "Islamabad",
+      "dhaka": "Dacca",
+      "manila": "Manille",
+      "denpasar": "Denpasar",
+      "brasilia": "Brasilia",
+      "fairbanks": "Fairbanks"
+    },
+    "temperature": {
+      "pinDetail": "Température de l’air à 2 m (Open-Meteo)",
+      "pinLabel": "{place} · {temp, number, ::.0} °C",
+      "loading": "Chargement d’Open-Meteo…",
+      "readyMeta": "{count, plural, one {# ville échantillonnée} other {# villes échantillonnées}} · température actuelle de l’air à 2 m · Open-Meteo (sans clé)"
+    },
+    "importedLayer": {
+      "empty": "Collez du GeoJSON ou choisissez un fichier .geojson / .json.",
+      "invalidJson": "JSON non valide. Vérifiez les virgules, les guillemets et les crochets.",
+      "notObject": "Un objet GeoJSON est attendu.",
+      "noPoints": "Aucune entité Point trouvée. Les couches de carte Nexus demandent une géométrie Point ([lng, lat]).",
+      "unsupported": "Utilisez une FeatureCollection, une seule Feature ou l’ancien format `{legacy}`.",
+      "slugRequired": "L’identifiant de la couche est obligatoire.",
+      "slugFormat": "Lettres minuscules, chiffres et tirets uniquement (48 au maximum, en commençant par une lettre ou un chiffre)."
+    },
+    "layerEditor": {
+      "slugFormat": "Lettres minuscules, chiffres et tirets, en commençant par une lettre ou un chiffre (48 au maximum).",
+      "slugTaken": "Cet identifiant est déjà utilisé par une autre couche.",
+      "readFileFailed": "Impossible de lire le fichier.",
+      "runFailed": "Impossible d’exécuter la requête",
+      "titleRequired": "Le titre est obligatoire.",
+      "groupTooLong": "Le nom du groupe est trop long ({max} caractères au maximum).",
+      "feedPathPrefix": "Le chemin du flux doit commencer par /api/.",
+      "queryRequired": "La requête SPARQL est obligatoire.",
+      "adminOnlySave": "Seuls les propriétaires et les administrateurs de l’espace de travail peuvent enregistrer ses couches.",
+      "saveFailed": "Impossible d’enregistrer la couche",
+      "sourceLabel": "Source des données de la couche",
+      "sparqlAdminOnly": "Les couches SPARQL demandent d’être administrateur de l’espace de travail",
+      "feedTabHint": "Un flux issu d’un chemin de l’API Nexus (repères ou GeoJSON) ; ajoutez des couches pour ses types d’entités",
+      "feedAdminOnly": "Les flux demandent d’être administrateur de l’espace de travail",
+      "apiFeed": "Flux d’API",
+      "adminOnlyEdit": "Seuls les propriétaires et les administrateurs de l’espace de travail peuvent créer ou modifier ses couches et ses flux de couches.",
+      "title": "Titre",
+      "titlePlaceholder": "Sites, bureaux, actifs…",
+      "slug": "Identifiant de la couche",
+      "slugHint": "Tiré du titre ; utilisé dans l’URL de la carte et la liste des couches. Vous pouvez le modifier avant d’enregistrer.",
+      "group": "Groupe de la couche",
+      "groupHint": "Choisissez un groupe existant ou saisissez-en un nouveau. Les couches d’un même groupe sont listées ensemble.",
+      "colour": "Couleur",
+      "icon": "Icône",
+      "defaultBasemap": "Fond de carte par défaut",
+      "defaultBasemapHint": "Utilisé quand cette couche est la seule active sur la carte (sans tuiles OpenStreetMap).",
+      "template": "Modèle",
+      "importFile": "Importer un fichier",
+      "geoJsonPlaceholder": "Collez une FeatureCollection ou {legacy}…",
+      "featuresReady": "{count, plural, one {# entité Point prête} other {# entités Point prêtes}}",
+      "geoJsonBrowserOnly": "Les couches GeoJSON ne sont stockées que dans ce navigateur. Utilisez SPARQL pour une couche partagée avec l’espace de travail.",
+      "feedPath": "Chemin du flux",
+      "feedPathHint": "Un chemin de cette API Nexus qui renvoie du GeoJSON ou {legacy}, appelé avec le jeton du membre.",
+      "logoUrl": "URL du logo",
+      "countLabel": "Libellé du nombre",
+      "membersChoice": "Choix du membre",
+      "feedBasemapHint": "Utilisé quand cette couche est la seule sur la carte.",
+      "graphs": "Graphes",
+      "graphsHint": "Limitez la requête à certains graphes, ou n’en sélectionnez aucun pour chercher dans tous les graphes que cet espace de travail peut lire.",
+      "loadingGraphs": "Chargement des graphes…",
+      "noGraphs": "Cet espace de travail ne peut encore lire aucun graphe.",
+      "query": "Requête SPARQL",
+      "run": "Exécuter",
+      "pinCount": "{count, plural, one {# repère} other {# repères}}",
+      "queryHint": "Le SELECT doit projeter ?label ?lat ?lng. Facultatif : ?uri ?detail ?graph.",
+      "save": "Enregistrer la couche",
+      "unnamedPoint": "Point"
+    },
+    "basemapsSettings": {
+      "defaultFailed": "Impossible de changer le fond de carte par défaut",
+      "toggleFailed": "Impossible de modifier le fond de carte",
+      "deleteFailed": "Impossible de supprimer le fond de carte",
+      "deleteTitle": "Supprimer « {title} » ?",
+      "deleteDescription": "Le fond de carte est retiré du sélecteur de type de carte pour tous les membres de cet espace de travail.",
+      "title": "Fonds de carte",
+      "description": "Styles de fond proposés par le contrôle de type de carte, partagés par tous les membres de l’espace de travail. Les fonds intégrés et ceux du déploiement peuvent être renommés, restylés ou masqués ; les fonds personnalisés peuvent aussi être supprimés.",
+      "new": "Nouveau fond de carte",
+      "adminOnly": "Seuls les propriétaires et les administrateurs de l’espace de travail peuvent modifier les fonds de carte.",
+      "shownAll": "{total, plural, one {# fond de carte affiché} other {# fonds de carte affichés}} dans le sélecteur de type de carte.",
+      "shownSome": "{shown} sur {total, plural, one {# fond de carte affiché} other {# fonds de carte affichés}} dans le sélecteur de type de carte.",
+      "opensOn": "Les cartes s’ouvrent sur <strong>{title}</strong>{source, select, workspace {, le fond par défaut de l’espace de travail} other {, le fond par défaut du déploiement}}, sauf si un membre choisit un autre fond de carte dans cet espace de travail.",
+      "defaultIdle": "Le fond par défaut de l’espace de travail, « {title} », est masqué ou n’est plus disponible.",
+      "resetHint": "Ouvrir les cartes sur le fond de carte par défaut du déploiement",
+      "reset": "Revenir au fond par défaut du déploiement",
+      "columns": {
+        "column": "Colonne",
+        "style": "Style",
+        "access": "Accès",
+        "default": "Par défaut"
+      },
+      "seeded": "fourni",
+      "shared": "partagé",
+      "category": {
+        "standard": "Standard",
+        "organization": "Organisation",
+        "custom": "Personnalisé"
+      },
+      "renderer": {
+        "tile": "Tuiles",
+        "countries": "Pays",
+        "geojson": "GeoJSON"
+      },
+      "enabledLabel": "{title} activé dans le sélecteur de type de carte",
+      "workspaceDefault": "Par défaut de l’espace de travail",
+      "deploymentDefault": "Par défaut du déploiement",
+      "makeDefaultLabel": "Faire de {title} le fond par défaut de l’espace de travail",
+      "makeDefault": "Définir par défaut",
+      "editLabel": "Modifier {title}",
+      "deleteLabel": "Supprimer {title}",
+      "systemNoDelete": "Fourni par le déploiement : masquez-le ou restreignez son accès au lieu de le supprimer"
+    },
+    "newBasemap": {
+      "templates": {
+        "countries": {
+          "label": "Pays (couleurs du thème)",
+          "hint": "Frontières des pays Natural Earth aux couleurs du thème de l’espace de travail, sans tuiles de rues."
+        },
+        "palette": {
+          "label": "Pays (palette personnalisée)",
+          "hint": "Pays Natural Earth avec vos propres couleurs de remplissage, de frontières et d’océan (mode clair)."
+        },
+        "geojson": {
+          "label": "GeoJSON personnalisé",
+          "hint": "Importez des contours de polygones (des régions, par exemple) ; sans OSM en dessous."
+        },
+        "tile": {
+          "label": "Serveur de tuiles",
+          "hint": "Un modèle de tuiles XYZ en https:// avec {placeholders} (et {optional} en option)."
+        }
+      },
+      "notFeatureCollection": "Une FeatureCollection GeoJSON est attendue.",
+      "invalidGeoJson": "JSON du GeoJSON non valide.",
+      "previewType": "L’aperçu doit être au format PNG, JPEG, WebP ou SVG.",
+      "previewSize": "L’aperçu doit faire moins de {size}.",
+      "titleRequired": "Le titre est obligatoire.",
+      "saveFailed": "Impossible d’enregistrer le fond de carte",
+      "editTitle": "Modifier le fond de carte",
+      "newTitle": "Nouveau fond de carte",
+      "description": "Enregistré pour tous les membres de cet espace de travail. Identifiant : <code>{id}</code>",
+      "saveChanges": "Enregistrer les modifications",
+      "save": "Enregistrer le fond de carte",
+      "namePlaceholder": "Présence EMEA",
+      "column": "Colonne du sélecteur",
+      "order": "Ordre",
+      "style": "Style",
+      "palette": {
+        "fill": "Terres",
+        "stroke": "Frontières",
+        "background": "Océan"
+      },
+      "tileUrl": "URL des tuiles",
+      "attribution": "Attribution",
+      "preview": "Image d’aperçu",
+      "previewReplace": "Image d’aperçu (remplacer)",
+      "previewHint": "PNG, JPEG, WebP ou SVG, carrée, jusqu’à {size}."
+    },
+    "feedLayer": {
+      "pickFeed": "Choisissez un flux.",
+      "idFormat": "L’identifiant ne doit contenir que des lettres minuscules, des chiffres et des tirets (48 au maximum).",
+      "idTaken": "L’identifiant « {id} » est déjà utilisé.",
+      "noFeeds": "Créez d’abord un flux : une couche puise dans un flux.",
+      "title": "Titre",
+      "titlePlaceholder": "Solaire",
+      "feed": "Flux",
+      "feedLocked": "Une couche reste sur son flux",
+      "id": "Identifiant",
+      "idHint": "Utilisé dans les liens de la carte (?layer=…).",
+      "order": "Ordre",
+      "orderHint": "Position sous le flux dans la barre latérale.",
+      "types": "Types d’entités",
+      "typesHint": "Les entités du flux que cette couche affiche (leur <code>{field}</code>). Aucune cochée : toutes les entités.",
+      "sparqlNoTypes": "Les flux SPARQL n’ont pas de types d’entités : cette couche affiche tous les repères.",
+      "reading": "Lecture du flux…",
+      "readFailed": "Impossible de lire le flux : {error}",
+      "noTypes": "Ce flux n’a pas de types d’entités.",
+      "color": "Couleur",
+      "colorHint": "Repères et regroupement par pays.",
+      "icon": "Icône",
+      "useFeedLogo": "Utiliser le logo du flux",
+      "create": "Créer la couche",
+      "save": "Enregistrer la couche"
+    },
+    "presence": {
+      "mobileApprox": "Mobile (approximatif)",
+      "thisIPhone": "Cet iPhone",
+      "thisMobile": "Cet appareil (mobile)",
+      "thisDevice": "Cet appareil",
+      "laptop": "Ordinateur / cet appareil",
+      "iphoneApprox": "iPhone (approximatif)",
+      "noGeolocation": "La géolocalisation n’est pas disponible dans ce navigateur.",
+      "denied": "Autorisation de localisation refusée. Le repère GCP reste affiché.",
+      "unavailable": "Localisation indisponible. Le repère GCP reste affiché.",
+      "awaiting": "Cet appareil (en attente de localisation)",
+      "title": "Ici",
+      "meta": "Aperçu de présence · {count, plural, one {# repère} other {# repères}}",
+      "locate": "Me localiser",
+      "requesting": "Demande de localisation…",
+      "legend": "Légende de la carte",
+      "pins": "Repères",
+      "map": {
+        "label": "Carte de présence"
+      }
+    },
+    "errors": {
+      "requestFailed": "La requête a échoué ({status})",
+      "notAuthenticated": "Non authentifié",
+      "importedLayerNotFound": "Couche importée introuvable dans ce navigateur",
+      "noLocations": "Le flux de la carte n’a renvoyé aucun lieu",
+      "countryCentersUnavailable": "Centres des pays indisponibles",
+      "countryBordersUnavailable": "Frontières des pays indisponibles",
+      "countryBordersInvalid": "Frontières des pays invalides",
+      "notAvailable": "Indisponible",
+      "loadFailed": "Échec du chargement"
+    },
+    "access": {
+      "loadFailed": "Impossible de charger les accès aux cartes",
+      "saveFailed": "Impossible de modifier l’accès",
+      "sharedFrom": "Partagé depuis {name}",
+      "deploymentLocked": "Élément du déploiement : un administrateur de la plateforme choisit où il est disponible",
+      "chooseHint": "Choisir les espaces de travail qui peuvent l’utiliser",
+      "modalTitle": "Accès : {title}",
+      "deploymentDescription": "Élément du déploiement. Choisissez tous les espaces de travail, ou seulement certains. Les membres peuvent toujours le masquer dans leur propre espace de travail.",
+      "ownedDescription": "Appartient à cet espace de travail. Partagez-le en lecture seule avec d’autres espaces de travail que vous administrez. Les membres peuvent toujours le masquer dans leur propre espace de travail.",
+      "save": "Enregistrer l’accès",
+      "scope": {
+        "all": "Tous les espaces de travail",
+        "allAdminsOnly": "Tous les espaces de travail (administrateurs de la plateforme uniquement)",
+        "only": "Seulement ces espaces de travail",
+        "plus": "Cet espace de travail, plus",
+        "none": "Aucun espace de travail",
+        "noneHint": "(conservé, mais disponible nulle part)"
+      },
+      "noOtherWorkspaces": "Vous n’administrez aucun autre espace de travail.",
+      "ownerTag": "(propriétaire)",
+      "thisWorkspaceTag": "(cet espace de travail)",
+      "alsoKept": "Également conservés : {count, plural, one {# espace de travail} other {# espaces de travail}} que vous n’administrez pas.",
+      "summary": {
+        "all": "Tous les espaces de travail",
+        "thisOnly": "Cet espace de travail uniquement",
+        "sharedWith": "Partagé avec {name}",
+        "sharedWithCount": "Partagé avec {count} espaces de travail",
+        "none": "Aucun espace de travail",
+        "count": "{count} espaces de travail"
+      }
+    },
+    "conflict": {
+      "sites": {
+        "natanz": {
+          "name": "Complexe d’enrichissement de Natanz",
+          "country": "Iran",
+          "description": "Principale installation d’enrichissement d’uranium. Halls de centrifugeuses souterrains. Sous surveillance de l’AIEA."
+        },
+        "fordow": {
+          "name": "Usine d’enrichissement de combustible de Fordo",
+          "country": "Iran",
+          "description": "Site d’enrichissement profondément enterré près de Qom. Très protégé, à 80 m sous la roche."
+        },
+        "isfahan": {
+          "name": "Centre de technologie nucléaire d’Ispahan",
+          "country": "Iran",
+          "description": "Installation de conversion de l’uranium (UCF). Produit l’UF6 qui alimente les centrifugeuses."
+        },
+        "arak": {
+          "name": "Réacteur à eau lourde d’Arak",
+          "country": "Iran",
+          "description": "Site du réacteur à eau lourde IR-40. Modifié dans le cadre du JCPOA. Capacité de production de plutonium."
+        },
+        "bushehr": {
+          "name": "Centrale nucléaire de Bouchehr",
+          "country": "Iran",
+          "description": "Centrale nucléaire civile construite par la Russie sur la côte du golfe Persique."
+        },
+        "tehran": {
+          "name": "Téhéran, capitale iranienne",
+          "country": "Iran",
+          "description": "Siège du Guide suprême et du commandement du CGRI. QG du CGRI au nord-est de Téhéran."
+        },
+        "irgc-aerospace": {
+          "name": "QG de la force aérospatiale du CGRI",
+          "country": "Iran",
+          "description": "Commande les programmes iraniens de missiles balistiques et de drones. Drones Shaheed / Shahed."
+        },
+        "tel-aviv": {
+          "name": "Tel-Aviv / QG de Tsahal",
+          "country": "Israël",
+          "description": "QG militaire israélien (Kirya). Centre financier et démographique. Batteries du Dôme de fer actives."
+        },
+        "dimona": {
+          "name": "Centre de recherche nucléaire du Néguev (Dimona)",
+          "country": "Israël",
+          "description": "Installation israélienne non déclarée de recherche sur les armes nucléaires. Hors des garanties de l’AIEA."
+        },
+        "nevatim": {
+          "name": "Base aérienne de Nevatim",
+          "country": "Israël",
+          "description": "Base des escadrons de F-35I Adir de l’armée de l’air israélienne. Principale plateforme de frappe à longue portée."
+        },
+        "ramat-david": {
+          "name": "Base aérienne de Ramat David",
+          "country": "Israël",
+          "description": "Base du nord de l’armée de l’air israélienne. Escadrons de F-16I. Rôle clé sur le théâtre nord."
+        },
+        "haifa": {
+          "name": "Haïfa, base navale et industrie",
+          "country": "Israël",
+          "description": "QG de la marine israélienne. Rafael Advanced Defense Systems à proximité. Infrastructure portuaire critique."
+        },
+        "udeid": {
+          "name": "Base aérienne d’Al-Udeid (Qatar)",
+          "country": "Qatar (CENTCOM américain)",
+          "description": "Plus grande base aérienne américaine du Moyen-Orient. QG avancé du CENTCOM. Opérations de B-52 et KC-135."
+        },
+        "dhafra": {
+          "name": "Base aérienne d’Al Dhafra (Émirats arabes unis)",
+          "country": "Émirats arabes unis (US Air Force)",
+          "description": "F-35A, reconnaissance U-2, ravitailleurs KC-10. Atout clé pour le renseignement et la frappe."
+        },
+        "ali-al-salem": {
+          "name": "Base aérienne d’Ali Al Salem (Koweït)",
+          "country": "Koweït (États-Unis)",
+          "description": "Plateforme de l’armée de terre et de l’armée de l’air américaines près de la frontière irakienne. Nœud logistique critique."
+        },
+        "carrier-strike": {
+          "name": "Golfe Persique, zone d’opérations du groupe aéronaval",
+          "country": "US Navy",
+          "description": "Zone d’opérations approximative du groupe aéronaval. Goulet du détroit d’Ormuz. Menace des vedettes rapides du CGRI."
+        },
+        "hormuz": {
+          "name": "Détroit d’Ormuz",
+          "country": "Eaux internationales",
+          "description": "~20 % du transit pétrolier mondial. Menace de minage iranien. Zone de patrouille navale du CGRI."
+        },
+        "beirut": {
+          "name": "Beyrouth, présence du Hezbollah",
+          "country": "Liban",
+          "description": "QG politique et militaire du Hezbollah dans la banlieue sud (Dahiyeh). Front actif."
+        },
+        "damascus": {
+          "name": "Damas, axe du régime syrien",
+          "country": "Syrie",
+          "description": "Corridor logistique du CGRI et du Hezbollah. Frappes d’interdiction répétées de l’armée de l’air israélienne."
+        },
+        "baghdad": {
+          "name": "Bagdad, milices irakiennes des PMF",
+          "country": "Irak",
+          "description": "QG des Forces de mobilisation populaire (PMF) alignées sur l’Iran. Activité par procuration contre les intérêts américains."
+        }
+      },
+      "detail": "{severity, select, critical {critique} high {élevé} other {moyen}} · {country} · {type, select, nuclear {nucléaire} capital {capitale} base {base} naval {naval} other {zone}}",
+      "loading": "Chargement des repères de conflit…",
+      "readyMeta": "{count, plural, one {# site OSINT sélectionné} other {# sites OSINT sélectionnés}} · liste statique de Maps",
+      "emptyTitle": "Aucun site de conflit",
+      "emptyBody": "La liste des repères de conflit de Maps est vide."
+    },
+    "api": {
+      "errors": {
+        "naturalEarthUnavailable": "Natural Earth indisponible",
+        "layerLookupFailed": "Échec de la recherche de la couche",
+        "feedFailed": "Échec du flux {title}",
+        "firmsFailed": "Échec de la source FIRMS",
+        "flightsFailed": "Échec de la récupération des vols",
+        "gdacsFailed": "Échec de la récupération GDACS",
+        "gulfStrikesFailed": "Échec de la récupération des frappes dans le Golfe",
+        "issFailed": "Échec de la récupération de l’ISS",
+        "newsFailed": "Échec de la récupération des actualités",
+        "nhcFailed": "Échec de la récupération NHC",
+        "nwsFailed": "Échec de la récupération NWS",
+        "placePhotoFailed": "Échec de la récupération de la photo du lieu"
+      },
+      "firms": {
+        "wmsAvailable": "Superposition FIRMS WMS disponible.",
+        "keyUnset": "FIRMS_MAP_KEY non définie ; le canevas Incendies n’utilise que les incidents nommés d’EONET."
+      },
+      "flights": {
+        "coverageViewport": "{radius} nm autour du centre de la carte",
+        "coverageSample": "échantillon mondial",
+        "emptyView": "Aucun avion dans cette vue. Zoomez ou déplacez la carte vers une zone plus fréquentée.",
+        "emptySample": "Aucun avion dans les régions d’échantillon de Cartes."
+      },
+      "openaq": {
+        "fallbackFailed": "OpenAQ vide ou en échec ; affichage des échantillons PM2.5 d’Open-Meteo par ville.",
+        "fallbackNoKey": "OPENAQ_API_KEY non définie ; affichage des échantillons PM2.5 d’Open-Meteo par ville.",
+        "station": "Station OpenAQ",
+        "unknownCountry": "Inconnu"
+      },
+      "regions": {
+        "natanz": "Natanz",
+        "fordow": "Fordo",
+        "isfahan": "Ispahan",
+        "bushehr": "Bouchehr",
+        "bandarAbbas": "Bandar Abbas",
+        "shiraz": "Chiraz",
+        "tabriz": "Tabriz",
+        "khargIsland": "Île de Kharg",
+        "hormuz": "Détroit d’Ormuz",
+        "telAviv": "Tel Aviv",
+        "haifa": "Haïfa",
+        "jerusalem": "Jérusalem",
+        "dimona": "Dimona",
+        "nevatim": "Nevatim",
+        "abuDhabi": "Abou Dhabi",
+        "alDhafra": "Al Dhafra",
+        "jebelAli": "Jebel Ali",
+        "doha": "Doha / Al Udeid",
+        "kuwait": "Koweït",
+        "bahrain": "Bahreïn",
+        "jeddah": "Djeddah / mer Rouge",
+        "yemen": "Yémen / Houthis",
+        "beirut": "Beyrouth",
+        "damascus": "Damas",
+        "baghdad": "Bagdad",
+        "amman": "Amman",
+        "muscat": "Mascate / Oman",
+        "persianGulf": "Golfe Persique",
+        "iran": "Iran",
+        "israel": "Israël",
+        "uae": "Émirats arabes unis",
+        "unitedStates": "États-Unis",
+        "ukraine": "Ukraine",
+        "russia": "Russie",
+        "israelGaza": "Israël / Gaza",
+        "lebanon": "Liban",
+        "syria": "Syrie",
+        "iraq": "Irak",
+        "chinaTaiwan": "Chine / Taïwan",
+        "koreanPeninsula": "Péninsule coréenne",
+        "india": "Inde",
+        "africa": "Afrique",
+        "europe": "Europe",
+        "latinAmerica": "Amérique latine",
+        "middleEast": "Moyen-Orient"
+      }
+    },
+    "feeds": {
+      "ais": {
+        "title": "Navires AIS",
+        "loading": "Vérification de la source AIS…",
+        "ready": "{count, plural, one {# navire} other {# navires}}",
+        "emptyTitle": "AIS non configuré",
+        "emptyBody": "Aucun flux AIS gratuit sans clé n’est configuré. Cette couche est réservée à une source sous licence."
+      },
+      "eonetAll": {
+        "title": "Événements EONET",
+        "loading": "Chargement de NASA EONET…",
+        "ready": "{count, plural, one {# événement ouvert} other {# événements ouverts}} (30 j) · NASA EONET",
+        "emptyTitle": "Aucun événement EONET ouvert",
+        "emptyBody": "NASA EONET n’a renvoyé aucun événement ouvert sur les 30 derniers jours."
+      },
+      "flights": {
+        "title": "Vols",
+        "loading": "Chargement des aéronefs…",
+        "ready": "{count, plural, one {# aéronef} other {# aéronefs}}",
+        "emptyTitle": "Aucun aéronef dans la vue",
+        "emptyBody": "Zoomez sur une région fréquentée pour charger les aéronefs en direct, ou attendez l’échantillon mondial."
+      },
+      "news": {
+        "title": "Actualités",
+        "loading": "Chargement des actualités mondiales…",
+        "ready": "{count, plural, one {# titre} other {# titres}} · BBC / Al Jazeera / Reuters",
+        "emptyTitle": "Aucun titre géolocalisé",
+        "emptyBody": "Les flux RSS n’ont renvoyé aucun titre rattaché à une région pour le moment."
+      },
+      "nwsAlerts": {
+        "title": "Alertes NWS",
+        "loading": "Chargement des alertes NWS…",
+        "ready": "{count, plural, one {# alerte active} other {# alertes actives}} (centroïdes) · NWS",
+        "emptyTitle": "Aucune alerte NWS active",
+        "emptyBody": "api.weather.gov n’a renvoyé aucune alerte active avec géométrie."
+      },
+      "tropicalStorms": {
+        "title": "Tempêtes tropicales",
+        "loading": "Chargement des tempêtes NHC…",
+        "ready": "{count, plural, one {# cyclone actif} other {# cyclones actifs}} · NHC",
+        "emptyTitle": "Aucune tempête tropicale active",
+        "emptyBody": "NHC CurrentStorms ne signale aucun cyclone nommé actif pour le moment."
+      },
+      "volcanoes": {
+        "title": "Volcans",
+        "loading": "Chargement des événements volcaniques…",
+        "ready": "{count, plural, one {# événement volcanique ouvert} other {# événements volcaniques ouverts}} (90 j) · NASA EONET",
+        "emptyTitle": "Aucun événement volcanique ouvert",
+        "emptyBody": "NASA EONET n’a aucun événement volcanique ouvert sur les 90 derniers jours."
+      },
+      "gulfStrikes": {
+        "title": "Frappes dans le Golfe",
+        "loading": "Chargement des titres sur les frappes dans le Golfe…",
+        "ready": "{count, plural, one {# signalement de frappe} other {# signalements de frappes}} · BBC / Al Jazeera / Reuters (filtre de théâtre)",
+        "emptyTitle": "Aucun titre sur des frappes pour le moment",
+        "emptyBody": "Les flux RSS n’ont renvoyé aucun titre sur des frappes dans le Golfe, en Iran ou en Israël. Conflict Sites affiche toujours les repères d’infrastructures sélectionnés."
+      },
+      "openaq": {
+        "title": "Qualité de l’air",
+        "loading": "Chargement de la qualité de l’air…",
+        "ready": "{count, plural, one {# mesure PM2.5} other {# mesures PM2.5}} · OpenAQ / Open-Meteo",
+        "emptyTitle": "Aucune mesure de qualité de l’air",
+        "emptyBody": "OpenAQ v3 exige une clé d’API gratuite. Définissez OPENAQ_API_KEY sur l’hôte web Nexus."
+      },
+      "gdacs": {
+        "title": "GDACS",
+        "loading": "Chargement des aléas GDACS…",
+        "ready": "{count, plural, one {# événement multi-aléas} other {# événements multi-aléas}} · GDACS",
+        "emptyTitle": "Aucun événement GDACS",
+        "emptyBody": "Le flux GDACS MAP n’a renvoyé aucun événement actif."
+      },
+      "iss": {
+        "title": "ISS",
+        "loading": "Localisation de l’ISS…",
+        "ready": "Station spatiale internationale · open-notify",
+        "emptyTitle": "Position de l’ISS indisponible",
+        "emptyBody": "open-notify n’a renvoyé aucune position actuelle de l’ISS."
+      },
+      "earthquakes": {
+        "title": "Séismes",
+        "loading": "Chargement d’USGS…",
+        "ready": "{count, plural, one {# événement} other {# événements}} (M≥2,5, dernier jour) · USGS"
+      },
+      "graph": {
+        "loading": "Chargement des lieux du graphe…",
+        "ready": "{count, plural, one {# lieu} other {# lieux}}",
+        "emptyBody": "Aucun enregistrement cartographiable dans cet instantané du graphe."
+      },
+      "layout": {
+        "loading": "Exécution de la requête de la disposition…",
+        "ready": "{count, plural, one {# lieu} other {# lieux}} · disposition de l’espace de travail",
+        "emptyBody": "La requête de la disposition n’a renvoyé aucune ligne avec ?lat et ?lng valides."
+      },
+      "wildfires": {
+        "readyFirms": "Points chauds VIIRS 24 h (FIRMS) · {count, plural, one {# incident nommé} other {# incidents nommés}} (EONET, 7 j)",
+        "readyNoFirms": "{count, plural, one {# incident nommé} other {# incidents nommés}} (EONET, 7 j) · FIRMS WMS désactivé (pas de MAP_KEY)",
+        "title": "Feux de forêt",
+        "loading": "Chargement d’EONET…"
+      }
+    },
+    "accessMode": {
+      "readFailed": "Impossible de lire l’accès à Maps",
+      "saveFailed": "Impossible d’enregistrer",
+      "title": "Accès",
+      "description": "Indique si cet espace de travail reçoit tous les flux et fonds de carte du déploiement, y compris ceux ajoutés plus tard, ou seulement ceux qu’il utilise actuellement, désignés par leur nom. Désigner restreint l’espace de travail ; tout redonner relève de l’administrateur de la plateforme.",
+      "named": "Seulement ceux utilisés actuellement, par nom",
+      "layout": {
+        "legend": "Flux",
+        "every": "Tous les flux, y compris ceux ajoutés plus tard",
+        "summaryEvery": "Tous les flux du déploiement, y compris ceux ajoutés plus tard",
+        "summaryNamed": "{used} sur {total} flux du déploiement, par nom : un flux ajouté plus tard n’est pas accordé"
+      },
+      "basemap": {
+        "legend": "Fonds de carte",
+        "every": "Tous les fonds de carte, y compris ceux ajoutés plus tard",
+        "summaryEvery": "Tous les fonds de carte du déploiement, y compris ceux ajoutés plus tard",
+        "summaryNamed": "{used} sur {total} fonds de carte du déploiement, par nom : un fond ajouté plus tard n’est pas accordé"
+      }
+    },
+    "allLayers": {
+      "title": "Couches actives",
+      "loadingMap": "Chargement des couches de la carte…",
+      "basemapOnly": "Fond de carte seul",
+      "loadingCount": "{count, plural, one {Chargement de # couche…} other {Chargement de # couches…}}",
+      "ready": "{points, plural, one {# point} other {# points}} sur {layers, plural, one {# couche} other {# couches}}",
+      "noLayerTitle": "Aucune couche activée",
+      "noPointsTitle": "Aucun point pour le moment",
+      "noLayerBody": "Activez des couches dans la barre latérale pour superposer des données.",
+      "noPointsBody": "Les couches activées n’ont renvoyé aucun point cartographiable."
+    },
+    "coverage": {
+      "title": "Couverture par ville",
+      "countries": "Pays avec des bureaux répertoriés",
+      "summary": "L’ombrage des pays résume la présence des villes répertoriées.",
+      "shadingUnavailable": "Ombrage des pays indisponible. Les repères de villes restent disponibles.",
+      "loadingBoundaries": "Chargement des frontières des pays…",
+      "countryLabel": "{country} · {count, plural, one {# ville} other {# villes}}"
+    },
+    "basemapControl": {
+      "mapType": "Type de carte",
+      "basemap": "Fond de carte",
+      "close": "Fermer les types de fond de carte",
+      "change": "Fond de carte : {name}. Changer le type de carte"
+    },
+    "groupControl": {
+      "title": "Grouper",
+      "current": "Grouper : {value}",
+      "default": "par défaut",
+      "feed": {
+        "label": "Flux des couches",
+        "hint": "Un compte par flux (chaque site une fois)"
+      },
+      "layer": {
+        "label": "Couches",
+        "hint": "Un compte par couche"
+      },
+      "off": {
+        "label": "Désactivé",
+        "hint": "Chaque lieu, sans regroupement"
+      }
+    },
+    "countryFilter": {
+      "all": "Tous les pays",
+      "none": "Aucun pays",
+      "some": "{count, plural, one {# pays} other {# pays}}",
+      "filterBy": "Filtrer par pays",
+      "searchPlaceholder": "Rechercher des pays…",
+      "searchLabel": "Rechercher des pays",
+      "deselectAll": "Tout désélectionner",
+      "noMatch": "Aucun pays ne correspond"
+    },
+    "regionFilter": {
+      "all": "Toutes les régions",
+      "none": "Aucune région",
+      "some": "{count, plural, one {# région} other {# régions}}",
+      "filterBy": "Filtrer par région",
+      "searchPlaceholder": "Rechercher des régions…",
+      "searchLabel": "Rechercher des régions",
+      "deselectAll": "Tout désélectionner",
+      "noMatch": "Aucune région ne correspond"
+    },
+    "pointSearch": {
+      "placeholder": "Rechercher des points…",
+      "results": "Résultats de la recherche",
+      "noMatch": "Aucun point ne correspond à « {query} »",
+      "searchLocations": "Rechercher des lieux",
+      "searchPoints": "Rechercher des points de la carte",
+      "clear": "Effacer la recherche"
+    },
+    "recordMedia": {
+      "seePhotos": "Voir les photos",
+      "reviews": "{count, plural, one {# avis} other {# avis}}",
+      "website": "Site web",
+      "directions": "Itinéraire",
+      "streetView": "Street View",
+      "searchImages": "Rechercher des images",
+      "call": "Appeler",
+      "address": "Adresse",
+      "phone": "Téléphone",
+      "cited": "Citée",
+      "citedSource": "Source de la photo citée"
+    },
+    "menu": {
+      "needsWorkspace": "Ouvrez Maps dans un espace de travail",
+      "newLayer": "Nouvelle couche",
+      "newBasemap": "Nouveau fond de carte",
+      "geojsonLayers": "Couches GeoJSON",
+      "menus": "Menus de Maps",
+      "file": "Fichier"
+    },
+    "locate": {
+      "goTo": "Aller à votre position",
+      "hintDefault": "Aller à votre position actuelle sur la carte.",
+      "hintUnavailable": "La localisation n’est pas disponible dans ce navigateur.",
+      "hintDenied": "L’accès à la localisation est bloqué. Autorisez la localisation pour ce site dans les paramètres de votre navigateur, puis rechargez.",
+      "hintFailed": "Votre position n’a pas pu être utilisée. Vérifiez les autorisations du navigateur et réessayez.",
+      "you": "Votre position"
+    },
+    "geojsonDebug": {
+      "title": "Couches GeoJSON",
+      "description": "Dernière récupération par couche active, enregistrée dans ce navigateur (<code>nexus-maps-layer-geojson-debug</code>).",
+      "downloadAll": "Tout télécharger",
+      "waiting": "En attente des flux des couches… Les instantanés sont enregistrés après chaque chargement réussi.",
+      "saved": "enregistré {at}",
+      "fetched": "récupéré {at}"
+    },
+    "library": {
+      "intro": "Activez des couches de données dans Public (et Personnalisé quand il est configuré). Choisissez le fond de carte avec le contrôle de la carte (en haut à droite)."
+    },
+    "newLayer": {
+      "title": "Nouvelle couche",
+      "description": "Importez du GeoJSON (ce navigateur) ou définissez une requête SPARQL sur les graphes de l’espace de travail (partagée avec tous les membres).",
+      "create": "Créer la couche"
+    },
+    "mapView": {
+      "basemap": "Fond de carte",
+      "map": "Carte",
+      "activeLayers": "{count, plural, one {# couche active} other {# couches actives}}"
+    },
+    "feedLegends": {
+      "earthquakes": "M≥2,5 · dernières 24 h · taille ∝ magnitude",
+      "cold": "Froid (≤ 0)",
+      "mild": "Doux (10-18)",
+      "warm": "Chaud (26-32)",
+      "hot": "Très chaud (> 32)",
+      "firms": "Feux actifs NASA FIRMS VIIRS (dernières 24 h)",
+      "eonet": "Feux de forêt ouverts nommés EONET (7 derniers jours)",
+      "critical": "Critique",
+      "high": "Élevé",
+      "medium": "Moyen",
+      "elevated": "Relevé"
+    }
+  },
+  "datasets": {
+    "format": {
+      "justNow": "à l’instant",
+      "rows": "{count, plural, one {# ligne} other {# lignes}}",
+      "columns": "{count, plural, one {# col.} other {# col.}}",
+      "tables": "{count, plural, one {# table} other {# tables}}",
+      "namespaces": "{count, plural, one {# espace de noms} other {# espaces de noms}}",
+      "updated": "mis à jour {when}",
+      "quoted": "« {query} »",
+      "moreChips": "+{count} de plus"
+    },
+    "dashboard": {
+      "descriptionWorkspace": "Tables SQL publiées par les modules",
+      "descriptionPlatform": "Tables de l’entrepôt de jeux de données, par espace de noms",
+      "loadingTables": "Chargement des tables…",
+      "noTablesIn": "Aucune table dans {namespace}",
+      "noDatasets": "Aucun jeu de données pour l’instant",
+      "noReadableTable": "Cet espace de noms n’a aucune table que vous pouvez lire.",
+      "emptyHint": "Des modules comme Clockify, Gmail, Calendar et GitHub publient ici des tables après l’exécution de leurs tâches d’ingestion.",
+      "noMatch": "Aucune table ne correspond",
+      "noMatchHint": "Modifiez les espaces de noms ou la recherche dans la barre latérale.",
+      "clearFilters": "Effacer les filtres",
+      "tablesOf": "Tables de {namespace}",
+      "namespaces": "Espaces de noms",
+      "namespaceDescription": "Les tables de {namespace}",
+      "filtered": "Filtré :"
+    },
+    "cards": {
+      "open": "Ouvrir {name}",
+      "primaryKey": "Clé primaire",
+      "partitionedBy": "Partitionnée par",
+      "updatedAt": "Mise à jour le {date}"
+    },
+    "namespaces": {
+      "columns": {
+        "name": "Espace de noms",
+        "freshness": "Fraîcheur",
+        "module": "Module",
+        "summary": "Description",
+        "tables": "Tables",
+        "count": "Nombre de tables",
+        "rows": "Lignes",
+        "volume": "Volume",
+        "updated": "Mis à jour"
+      },
+      "views": {
+        "gallery": "Galerie",
+        "table": "Tableau",
+        "list": "Liste"
+      },
+      "noMatch": "Aucun espace de noms ne correspond à cette vue. Modifiez la recherche ou les filtres."
+    },
+    "api": {
+      "requestFailed": "La requête a échoué",
+      "notATable": "Ce n’est pas une table",
+      "sqlInWorkspace": "Le SQL libre s’exécute dans un espace de travail : ouvrez-y Jeux de données.",
+      "historyInWorkspace": "L’historique d’une table s’affiche dans un espace de travail.",
+      "noAppend": "La plateforme remplace les lignes d’une table ; elle ne peut pas en ajouter."
+    },
+    "history": {
+      "loadFailed": "Impossible de charger l’historique",
+      "loading": "Chargement de l’historique…",
+      "emptyTitle": "Pas encore d’historique",
+      "emptyHint": "Aucun instantané n’a modifié cette table.",
+      "snapshots": "Instantanés",
+      "snapshot": "Instantané {id}",
+      "latest": "Le plus récent",
+      "viewing": "Affiché",
+      "viewSnapshot": "Voir les données de cet instantané",
+      "tab": "Historique"
+    },
+    "stats": {
+      "label": "Chiffres de la table",
+      "rows": "Lignes",
+      "notCounted": "Non comptées",
+      "columns": "Colonnes",
+      "key": "Clé",
+      "noPrimaryKey": "Pas de clé primaire",
+      "updated": "Mise à jour",
+      "notKnown": "Inconnue",
+      "volume": "Volume",
+      "notMeasured": "Non mesuré",
+      "volumeNote": "Les lignes gardées dans le catalogue avant leur premier vidage ne sont pas comptées"
+    },
+    "lineage": {
+      "manual": "Manuel",
+      "moduleBadgeHint": "Publié par {module} : ses tâches dans Orchestrations",
+      "workflow": "Workflow",
+      "scheduledJob": "Tâche planifiée",
+      "job": "Tâche",
+      "paused": "En pause",
+      "neverRan": "Jamais exécutée",
+      "next": "Prochaine : {date}",
+      "loading": "Chargement des tâches…",
+      "unavailableTitle": "Orchestrations n’est pas disponible ici",
+      "unavailableHint": "Les tâches qui publient les jeux de données ne peuvent pas être lues sur cette page.",
+      "noModuleTitle": "Aucun module ne publie cet espace de noms",
+      "noModuleHint": "Aucun module ayant des tâches ne correspond à son nom.",
+      "publishedBy": "Publié par <module></module>",
+      "openInOrchestrations": "Ouvrir dans Orchestrations",
+      "note": "Tâches du module propriétaire de cet espace de noms. Elles peuvent aussi écrire dans d’autres tables.",
+      "noJobs": "<module></module> n’a aucune tâche",
+      "jobs": "Tâches",
+      "tab": "Lignage",
+      "loadFailed": "Impossible de charger les tâches"
+    },
+    "schema": {
+      "columns": "Colonnes",
+      "primaryKeyHint": "Clé primaire (indicative, sert à faire correspondre les upserts)",
+      "keyMarker": "clé",
+      "partitionHint": "Colonne de partition",
+      "partitionMarker": "partition",
+      "partitionBy": "par {transform}",
+      "column": "Colonne",
+      "type": "Type",
+      "primaryKey": "Clé primaire",
+      "partition": "Partition",
+      "yes": "Oui",
+      "no": "Non",
+      "noun": "colonnes"
+    },
+    "sql": {
+      "copy": "Copier le SQL",
+      "failed": "La requête a échoué",
+      "platformNotice": "Le SQL libre s’exécute dans un espace de travail : ouvrez-y Jeux de données. Copiez la requête pour l’exécuter ailleurs.",
+      "running": "Exécution…",
+      "run": "Exécuter",
+      "runsInReadOnly": "S’exécute dans <code>{namespace}</code>, en lecture seule · ⌘↵ ou Ctrl↵",
+      "runsIn": "S’exécute dans <code>{namespace}</code>",
+      "truncated": "Seules les {count, number} premières lignes. Ajoutez un LIMIT ou un WHERE pour voir la suite.",
+      "noColumns": "La requête n’a renvoyé aucune colonne."
+    },
+    "table": {
+      "loadFailed": "Impossible de charger la table",
+      "rowsFailed": "Impossible de charger les lignes",
+      "notFound": "Table introuvable",
+      "notFoundHint": "{table} n’existe pas, ou vous ne pouvez pas la lire.",
+      "backTo": "Retour à {namespace}",
+      "tabs": {
+        "schema": "Schéma",
+        "data": "Table"
+      },
+      "asOfSnapshot": "La table telle qu’à l’instantané {id}.",
+      "backToLatest": "Revenir au plus récent",
+      "loadingRows": "Chargement des lignes…",
+      "noRows": "Pas encore de lignes",
+      "empty": "La table est vide.",
+      "loadingSchema": "Chargement du schéma…",
+      "noColumns": "Aucune colonne",
+      "views": "Vues de la table"
+    },
+    "freshness": {
+      "staleCount": "{count, plural, one {# périmée} other {# périmées}}",
+      "fresh": "À jour",
+      "stale": "Périmée",
+      "scheduleNote": "Les tâches de son module s’exécutent au plus toutes les {interval}",
+      "staleHint": "Inchangée depuis plus de 2 exécutions de sa planification.",
+      "freshHint": "Modifiée dans les 2 dernières exécutions de sa planification.",
+      "namespaceStaleHint": "Des tables sont inchangées depuis plus de 2 exécutions de leur planification",
+      "namespaceFreshHint": "Chaque table a été modifiée dans les 2 dernières exécutions de sa planification"
+    },
+    "grid": {
+      "someRows": "{shown, number} sur {total, plural, one {# ligne} other {# lignes}}",
+      "rows": "{count, plural, one {# ligne} other {# lignes}}",
+      "row": "Ligne",
+      "sheetName": "Données",
+      "rowsLabel": "Lignes",
+      "noun": "lignes"
+    },
+    "csv": {
+      "noHeader": "Commencez par une ligne d’en-tête qui nomme les colonnes, par exemple id,name.",
+      "emptyColumn": "La ligne d’en-tête contient un nom de colonne vide.",
+      "duplicateColumn": "La colonne « {column} » apparaît deux fois dans l’en-tête.",
+      "badColumn": "La colonne « {column} » doit commencer par une lettre, suivie de lettres, de chiffres ou de « _ ».",
+      "nameMissing": "{what, select, namespace {Nommez l’espace de noms.} other {Nommez la table.}}",
+      "badName": "Lettres, chiffres et « _ », en commençant par une lettre."
+    },
+    "writes": {
+      "deleteMessage": "Supprime {name} et {count, plural, one {sa # ligne} other {ses # lignes}}. Les tâches et les requêtes qui la lisent échoueront ensuite.",
+      "deleteMessageAll": "Supprime {name} et toutes ses lignes. Les tâches et les requêtes qui la lisent échoueront ensuite.",
+      "tooLarge": "Le CSV dépasse {megabytes} Mo : découpez-le en imports plus petits.",
+      "nameTaken": "{namespace} a déjà une table nommée {name}.",
+      "csvHint": "D’abord une ligne d’en-tête. Les lignes commençant par # sont ignorées.",
+      "chooseFile": "Choisir un fichier CSV…",
+      "newTitle": "Nouvelle table",
+      "newDescription": "Chaque colonne du CSV devient une colonne de texte.",
+      "create": "Créer la table",
+      "namespace": "Espace de noms",
+      "uploadTitle": "Importer un CSV dans {name}",
+      "uploadDescription": "Les colonnes de l’en-tête doivent être celles de la table. Les cellules sont converties aux types des colonnes ; une cellule vide reste vide.",
+      "replaceRows": "Remplacer les lignes",
+      "addRows": "Ajouter les lignes",
+      "existingRows": "Lignes déjà présentes",
+      "modeAppend": "Les garder : ajouter les lignes du CSV après elles",
+      "modeReplace": "Les remplacer par les lignes du CSV",
+      "deleteTitle": "Supprimer la table",
+      "created": "Table créée",
+      "replaced": "Lignes remplacées",
+      "added": "Lignes ajoutées",
+      "deleted": "Table supprimée"
+    },
+    "menu": {
+      "newTable": "Nouvelle table…",
+      "uploadCsv": "Importer un CSV…",
+      "deleteTable": "Supprimer la table…",
+      "refreshing": "Actualisation…",
+      "menus": "Menus de Jeux de données",
+      "file": "Fichier"
+    },
+    "drop": {
+      "notATable": "Ce CSV ne correspond à aucune table",
+      "notATableHint": "Déposez un CSV qui porte le nom d’une table, par exemple orders.csv.",
+      "hint": "Déposez un CSV qui porte le nom d’une table pour la créer ou y ajouter des lignes"
+    },
+    "page": {
+      "newTable": "Nouvelle table",
+      "loadFailed": "Impossible de charger les jeux de données"
+    }
+  },
+  "vectors": {
+    "placement": {
+      "platform": "Plateforme",
+      "thisWorkspace": "Cet espace de travail",
+      "workspace": "Espace de travail {id}"
+    },
+    "model": {
+      "dimensions": "{count, plural, one {# dimension} other {# dimensions}}",
+      "noModel": "Aucun modèle",
+      "statusOn": "La recherche sémantique vectorise la requête avec ce modèle",
+      "statusOff": "Aucun modèle : la recherche sémantique est désactivée",
+      "locked": "Elle contient {count, plural, one {# vecteur} other {# vecteurs}} vectorisés avec {model} : son modèle ne peut pas changer. Revectorisez-les dans une nouvelle collection.",
+      "anyDimension": "toute dimension",
+      "dims": "{count, number} dim.",
+      "defaultOption": "{label} (par défaut)"
+    },
+    "search": {
+      "errors": {
+        "filterLine": "Écrivez chaque filtre sous la forme clé de métadonnées = valeur : « {line} » n’en est pas un.",
+        "topK": "Top k est un nombre entier de 1 à {max}.",
+        "keywordEmpty": "Saisissez les mots à rechercher.",
+        "textEmpty": "Saisissez le texte à rechercher.",
+        "minScore": "Le score minimal est un nombre, par exemple 0,5.",
+        "textUnavailable": "Cette collection n’a pas de modèle d’embedding : définissez-en un dans l’onglet Infos pour y rechercher par le sens.",
+        "keywordUnavailable": "La base vectorielle ne peut pas rechercher dans cette collection par mot-clé.",
+        "failed": "La recherche a échoué."
+      },
+      "fullTextHint": "Le texte intégral du document indexé",
+      "columns": {
+        "score": "Score",
+        "title": "Titre",
+        "metadata": "Métadonnées",
+        "metadataHinted": "Métadonnées ({hint})"
+      },
+      "noMatchTitle": "Aucune correspondance",
+      "noMatchDescription": "Aucun vecteur de la collection ne correspond à cette requête.",
+      "results": "Résultats de la recherche",
+      "resultsNoun": "résultats",
+      "less": "Moins",
+      "more": "Plus",
+      "modes": {
+        "semantic": "Sémantique",
+        "keyword": "Mot-clé"
+      },
+      "mode": "Mode de recherche",
+      "keywords": "Mots-clés",
+      "text": "Texte",
+      "keywordsPlaceholder": "python acme",
+      "textPlaceholder": "Une personne ayant dirigé des projets data",
+      "topK": "Top k",
+      "minScore": "Score min.",
+      "keywordHint": "Chaque mot, quelle que soit la casse, dans les champs texte.",
+      "semanticHint": "Vectorisé avec le modèle de la collection, puis classé selon sa distance.",
+      "options": "Champs de métadonnées et filtres",
+      "fields": "Champs texte",
+      "fieldsHint": "Clés de métadonnées, séparées par des virgules ; text si vide.",
+      "filters": "Filtres exacts",
+      "filtersHint": "Un par ligne : clé de métadonnées = valeur."
+    },
+    "newCollection": {
+      "title": "Nouvelle collection",
+      "descriptionWorkspace": "Une collection de vecteurs vide, placée dans cet espace de travail.",
+      "descriptionPlatform": "Une collection de vecteurs vide, placée dans aucun espace de travail.",
+      "nameHint": "Lettres, chiffres, _ . ~ et -.",
+      "model": "Modèle d’embedding",
+      "modelHint": "Une recherche textuelle vectorise la requête avec ce modèle.",
+      "noModelHint": "Aucun modèle : recherche par vecteur ou identifiant uniquement, jusqu’à ce qu’un modèle soit défini dans Infos.",
+      "dimension": "Dimension",
+      "dimensionFromModel": "Celle du modèle : chaque vecteur qu’il écrit a cette longueur.",
+      "dimensionHint": "La longueur de chaque vecteur, telle que le modèle d’embedding les écrit (384, 1536…).",
+      "distance": "Distance",
+      "errors": {
+        "failed": "Impossible de créer la collection.",
+        "nameRequired": "Donnez un nom à la collection.",
+        "nameInvalid": "Lettres, chiffres, _ . ~ et -, en commençant par une lettre, un chiffre ou _.",
+        "nameTaken": "Une collection nommée {name} existe déjà.",
+        "dimensionRequired": "Indiquez la dimension de ses vecteurs.",
+        "dimensionRange": "Un nombre entier de 1 à {max, number}."
+      }
+    },
+    "collections": {
+      "columns": {
+        "name": "Collection",
+        "model": "Modèle",
+        "placement": "Emplacement",
+        "distance": "Distance",
+        "dimension": "Dimension",
+        "vectors": "Vecteurs"
+      },
+      "views": {
+        "gallery": "Galerie",
+        "table": "Tableau",
+        "list": "Liste"
+      },
+      "open": "Ouvrir {name}",
+      "count": "{count, plural, one {# collection} other {# collections}}",
+      "noMatch": "Aucune collection ne correspond à cette vue. Modifiez la recherche ou les filtres."
+    },
+    "dashboard": {
+      "loading": "Chargement des collections…",
+      "emptyTitle": "Aucune collection de vecteurs pour l’instant",
+      "emptyWorkspace": "Les fichiers indexés dans une conversation et les collections créées ici apparaissent ici.",
+      "emptyPlatform": "La base vectorielle ne contient aucune collection.",
+      "title": "Vecteurs",
+      "description": {
+        "workspace": "Collections de vecteurs : des embeddings à inspecter et à rechercher",
+        "platform": "Toutes les collections de la base vectorielle"
+      },
+      "badge": "{count, plural, one {# collection} other {# collections}}"
+    },
+    "table": {
+      "id": "ID",
+      "sheetName": "Vecteurs",
+      "deleteFailed": "Impossible de supprimer les vecteurs.",
+      "loadedOf": "{loaded, number} vecteurs chargés sur {count, number}",
+      "count": "{count, plural, one {# vecteur} other {# vecteurs}}",
+      "columns": "Colonnes : clés de métadonnées",
+      "columnsHinted": "Colonnes : clés de métadonnées ({hint})",
+      "deleteSelected": "Supprimer {count, plural, one {# vecteur} other {# vecteurs}}",
+      "label": "Vecteurs",
+      "noun": "vecteur",
+      "nounPlural": "vecteurs",
+      "loadMore": "Charger plus de vecteurs",
+      "deleteTitle": "Supprimer {count, plural, one {# vecteur} other {# vecteurs}} ?",
+      "deleteDescription": "Ils quittent définitivement la collection : les recherches ne les trouvent plus."
+    },
+    "collection": {
+      "backLabel": "Vecteurs",
+      "subtitle": "{placement} · collection de vecteurs",
+      "notFoundTitle": "Collection introuvable",
+      "notFoundDescription": "{name} n’existe pas, ou n’est pas affichée ici.",
+      "backTo": "Retour à {label}",
+      "tabs": {
+        "search": "Recherche",
+        "table": "Tableau",
+        "info": "Infos"
+      },
+      "loadingVectors": "Chargement des vecteurs…",
+      "emptyTitle": "Aucun vecteur pour l’instant",
+      "emptyDescription": "La collection est vide.",
+      "loading": "Chargement de la collection…",
+      "info": {
+        "placement": "Emplacement",
+        "model": "Modèle d’embedding",
+        "platformModel": "Une collection de la plateforme : un administrateur de la plateforme définit son modèle dans <link>Paramètres de la plateforme › Vecteurs</link>.",
+        "workspaceModel": "Les propriétaires et administrateurs de l’espace de travail où elle est placée définissent son modèle.",
+        "distance": "Distance",
+        "dimension": "Dimension",
+        "vectors": "Vecteurs"
+      },
+      "dropWarning": "Supprimer la collection supprime tous ses vecteurs, partout où elle est utilisée.",
+      "drop": "Supprimer la collection",
+      "figures": "Chiffres de la collection",
+      "metadataFields": "Champs de métadonnées",
+      "metadataFieldsHint": "Clés de métadonnées de la première page",
+      "metadataFieldsHintHinted": "Clés de métadonnées de la première page ({hint})",
+      "views": "Vues de la collection",
+      "dropTitle": "Supprimer {name} ?",
+      "dropDescription": "La collection et tous ses vecteurs sont supprimés définitivement.",
+      "errors": {
+        "readVectors": "Impossible de lire les vecteurs.",
+        "readMore": "Impossible de lire plus de vecteurs.",
+        "readModels": "Impossible de lire les modèles d’embedding.",
+        "setModel": "Impossible de définir le modèle.",
+        "read": "Impossible de lire la collection.",
+        "drop": "Impossible de supprimer la collection."
+      },
+      "model": {
+        "adminCanCorrect": "Un administrateur de la plateforme peut corriger un modèle erroné dans Paramètres de la plateforme › Vecteurs.",
+        "correct": "Corriger le modèle",
+        "correctWarning": "Uniquement pour corriger un enregistrement erroné : ses {count, number} vecteurs restent tels quels. La recherche sémantique vectorise les requêtes avec le modèle choisi : si les vecteurs n’ont pas été produits avec lui, les résultats sont faux.",
+        "required": "Cette collection n’a pas de modèle d’embedding : la recherche sémantique est désactivée. Choisissez le modèle avec lequel ses vecteurs ont été produits.",
+        "label": "Modèle d’embedding",
+        "correctSave": "Corriger le modèle",
+        "set": "Définir le modèle",
+        "noneOfDimension": "Aucun modèle du registre n’a {dimension} dimensions."
+      }
+    },
+    "page": {
+      "title": "Vecteurs",
+      "newCollection": "Nouvelle collection",
+      "created": "{name} créée",
+      "deleted": "{name} supprimée"
+    }
+  },
+  "code": {
+    "redirecting": "Redirection…",
+    "layout": {
+      "refresh": "Actualiser la vue Code"
+    },
+    "errors": {
+      "failed": "Échec ({status})",
+      "requestFailed": "La requête a échoué ({status})"
+    },
+    "repos": {
+      "title": "Dépôts",
+      "find": "Trouver un dépôt…",
+      "empty": "Aucun dépôt. <link>Créez-en un</link>.",
+      "private": "Privé",
+      "public": "Public",
+      "emptyBadge": "vide",
+      "updated": "Mis à jour {when}",
+      "loadFailed": "Impossible de charger les dépôts ({status})"
+    },
+    "new": {
+      "title": "Créer un dépôt",
+      "name": "Nom du dépôt",
+      "nameInvalid": "Utilisez uniquement des lettres, des chiffres et . _ -",
+      "visibility": "Visibilité",
+      "visibilities": {
+        "private": {
+          "label": "Privé",
+          "description": "Seuls vous et les collaborateurs pouvez le voir."
+        },
+        "public": {
+          "label": "Public",
+          "description": "Toute personne de ce Forgejo peut le voir."
+        }
+      },
+      "readme": "Initialiser avec un README",
+      "readmeHint": "Laissez décoché pour créer un dépôt vide et y pousser votre code existant.",
+      "create": "Créer le dépôt"
+    },
+    "repo": {
+      "repositories": "Dépôts",
+      "private": "Privé",
+      "public": "Public",
+      "moreTabs": "Plus d’onglets",
+      "tabs": {
+        "code": "Code",
+        "workspaces": "Espaces de code",
+        "branches": "Branches",
+        "pulls": "Pull requests",
+        "actions": "Actions"
+      },
+      "emptyTitle": "Ce dépôt est vide",
+      "emptyDescription": "Poussez votre code pour commencer — l’onglet Branches contient l’URL de clonage, un jeton généré et des commandes prêtes à coller.",
+      "setUp": "Configurer et pousser",
+      "binary": "Fichier binaire non affiché.",
+      "emptyDirectory": "Dossier vide.",
+      "clone": {
+        "button": "Cloner",
+        "title": "Cloner en HTTPS",
+        "private": "Ce dépôt est privé. Quand git demande des identifiants, utilisez votre <strong>nom d’utilisateur</strong> ci-dessous et un <strong>jeton d’accès personnel</strong> comme mot de passe — pas votre mot de passe de connexion.",
+        "public": "Ce dépôt est public — clonez-le anonymement, sans identifiants.",
+        "command": "Commande de clonage",
+        "copyCommand": "Copier la commande de clonage",
+        "generateToken": "Générer un jeton d’accès",
+        "generateHint": "Crée un jeton d’accès personnel et vous donne une commande prête à coller qui l’intègre — sans invite. Le jeton n’est affiché qu’une fois.",
+        "ready": "Prête à coller — jeton intégré",
+        "copyCommandWithToken": "Copier la commande de clonage avec le jeton",
+        "username": "nom d’utilisateur",
+        "token": "jeton",
+        "copyToken": "Copier le jeton d’accès",
+        "saveToken": "Enregistrez ce jeton maintenant — il ne sera plus affiché.",
+        "tokenStored": "Cette commande enregistre le jeton dans le <code>.git/config</code> du clone et dans l’historique de votre shell — utilisez-la sur une machine de confiance, ou lancez la commande simple ci-dessus et collez le jeton quand il est demandé."
+      }
+    },
+    "branches": {
+      "deleteTitle": "Supprimer la branche « {name} » ?",
+      "deleteDescription": "Cette action est irréversible.",
+      "setup": {
+        "title": "Configuration rapide — ce dépôt est vide",
+        "description": "Générez d’abord un jeton d’accès (il est intégré aux commandes), puis poussez le code depuis votre machine.",
+        "generateToken": "Générer un jeton d’accès",
+        "generateHint": "Générez d’abord un jeton — il vous donne l’accès en écriture et est intégré aux commandes prêtes à coller ci-dessous.",
+        "generated": "Jeton d’accès généré — copiez-le maintenant, il ne sera plus affiché.",
+        "credentials": "utilisateur <code>{username}</code> · jeton <code>{token}</code>",
+        "remote": "Dépôt distant (jeton intégré — copier-coller)",
+        "pushExisting": "…pousser un dépôt existant en ligne de commande",
+        "createNew": "…ou créer un dépôt en ligne de commande",
+        "noCommits": "<code>src refspec main does not match any</code> signifie que votre dossier n’a pas encore de commit — utilisez le second bloc.",
+        "selfSigned": "La ligne git config fait confiance au certificat local auto-signé pour cet hôte."
+      },
+      "newBranch": "Nouvelle branche",
+      "from": "Depuis",
+      "all": "Toutes les branches",
+      "empty": "Aucune branche.",
+      "protected": "protégée",
+      "newWorkspace": "Nouvel espace de code",
+      "newPullRequest": "Nouvelle PR",
+      "delete": "Supprimer {name}",
+      "notDeletable": "Branche protégée / par défaut"
+    },
+    "commits": {
+      "count": "{count, plural, one {# commit} other {# commits}}",
+      "empty": "Aucun commit sur cette branche pour l’instant.",
+      "copySha": "Copier le SHA du commit"
+    },
+    "actions": {
+      "title": "Exécutions de workflows",
+      "empty": "Aucune exécution de workflow pour l’instant.",
+      "emptyHint": "Ajoutez un workflow dans <path>.forgejo/workflows/</path> et poussez pour déclencher la CI.",
+      "openLogs": "Ouvrir les journaux d’exécution dans Forgejo"
+    },
+    "pulls": {
+      "moreActions": "Plus d’actions sur les pull requests",
+      "filters": {
+        "open": "Ouvertes",
+        "closed": "Fermées",
+        "all": "Toutes"
+      },
+      "filterCount": "{filter, select, open {Ouvertes} closed {Fermées} other {Toutes}} ({count})",
+      "new": "Nouvelle pull request",
+      "sourceBranch": "branche source…",
+      "title": "Titre",
+      "body": "Décrivez vos modifications (facultatif)",
+      "create": "Créer la pull request",
+      "empty": "{filter, select, open {Aucune pull request ouverte.} closed {Aucune pull request fermée.} other {Aucune pull request.}}"
+    },
+    "pr": {
+      "loading": "Chargement de la pull request…",
+      "notFound": "Pull request introuvable.",
+      "back": "Retour aux pull requests",
+      "pullRequests": "Pull requests",
+      "openInForgejo": "Ouvrir dans Forgejo",
+      "wantsToMerge": "souhaite fusionner {count, plural, =0 {dans} one {# commit dans} other {# commits dans}}",
+      "from": "depuis",
+      "tabs": {
+        "conversation": "Conversation",
+        "commits": "Commits",
+        "files": "Fichiers modifiés"
+      },
+      "opened": "a ouvert cette pull request",
+      "noDescription": "Aucune description.",
+      "merged": "Cette pull request a été fusionnée.",
+      "commentPlaceholder": "Laisser un commentaire",
+      "comment": "Commenter",
+      "noCommits": "Aucun commit.",
+      "filesChanged": "{count, plural, one {# fichier modifié} other {# fichiers modifiés}}",
+      "review": {
+        "open": "Relire les modifications",
+        "events": {
+          "comment": "Commenter",
+          "approved": "Approuver",
+          "changes_requested": "Demander des modifications"
+        },
+        "summary": "Résumé de la relecture (facultatif)",
+        "submit": "Envoyer la relecture"
+      },
+      "commented": "a commenté {when}",
+      "reviewed": "{state, select, approved {a approuvé ces modifications} changes_requested {a demandé des modifications} comment {a commenté} other {a relu}} {when}",
+      "mergeBox": {
+        "checks": "{state, select, failing {{count, plural, one {# vérification} other {# vérifications}} · {failing, number} en échec} pending {{count, plural, one {# vérification} other {# vérifications}} · {pending, number} en attente} other {{count, plural, one {# vérification réussie} other {# vérifications réussies}}}}",
+        "noConflicts": "Cette branche n’a aucun conflit",
+        "checksFailing": "Les vérifications ne passent pas",
+        "conflicts": "Fusion automatique impossible",
+        "approvals": "{count, plural, one {# approbation} other {# approbations}}",
+        "methods": {
+          "merge": "Créer un commit de fusion",
+          "squash": "Squash et fusionner",
+          "rebase": "Rebase et fusionner"
+        },
+        "merge": "Fusionner la pull request"
+      },
+      "state": {
+        "merged": "Fusionnée",
+        "closed": "Fermée",
+        "open": "Ouverte"
+      },
+      "diff": {
+        "noChanges": "Aucun fichier modifié.",
+        "noInlineDiff": "Fichier binaire ou aucun diff en ligne disponible."
+      }
+    },
+    "workspaces": {
+      "phase": "{phase, select, pending {en attente} starting {démarrage} running {en cours} stopping {arrêt} stopped {en pause} failed {en échec} error {erreur} deleting {suppression} other {{phase}}}",
+      "private": "Environnements de code",
+      "back": "Espaces de code",
+      "resume": "Reprendre",
+      "pause": "Mettre en pause",
+      "previewHint": "Ouvrir votre serveur de développement dans un nouvel onglet",
+      "editor": "Éditeur de l’espace de code",
+      "sandboxReady": "Le bac à sable local est prêt",
+      "sandboxHint": "Il n’y a pas de VS Code intégré en développement local. Parcourez et modifiez les fichiers dans <strong>Code → Dépôts</strong>, ou demandez à Abi dans le chat de modifier le checkout via le harnais OpenCode.",
+      "openRepository": "Ouvrir le dépôt",
+      "goToRepositories": "Aller aux dépôts",
+      "failed": "L’espace de code n’a pas pu démarrer. Supprimez-le puis recréez-le.",
+      "paused": "Espace de code en pause. Reprenez-le pour commencer à modifier.",
+      "preparing": "Préparation de votre espace de code… cela peut prendre une minute au premier démarrage.",
+      "waitingLogs": "En attente des journaux…",
+      "yours": "Vos espaces de code",
+      "empty": "Aucun espace de code pour l’instant. Créez le premier ci-dessous.",
+      "delete": "Supprimer {name}",
+      "new": {
+        "title": "Nouvel espace de code",
+        "description": "Lancez un IDE isolé dans le navigateur sur une branche du monorepo. Vous pourrez le mettre en pause et le reprendre plus tard.",
+        "randomName": "Proposer un nom aléatoire",
+        "template": "Modèle",
+        "noTemplates": "Aucun modèle disponible",
+        "sourceBranch": "Branche source",
+        "newBranch": "Nouvelle branche (facultatif)",
+        "branchOff": "dériver de {branch}",
+        "branchHint": "Laissez vide pour travailler directement sur <code>{branch}</code>.",
+        "create": "Créer l’espace de code"
+      }
+    }
+  },
   "settings": {
     "workspace": {
       "layout": {

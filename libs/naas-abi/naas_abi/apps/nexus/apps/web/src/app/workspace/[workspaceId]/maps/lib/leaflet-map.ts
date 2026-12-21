@@ -172,6 +172,7 @@ export function createUserLocationMarker(
   map: LeafletMap,
   lat: number,
   lng: number,
+  title: string,
 ): Marker {
   const size = 16;
   const icon = L.divIcon({
@@ -180,7 +181,7 @@ export function createUserLocationMarker(
     iconSize: [size, size],
     iconAnchor: [size / 2, size / 2],
   });
-  return L.marker([lat, lng], { icon, title: 'Your location', zIndexOffset: 1000 }).addTo(map);
+  return L.marker([lat, lng], { icon, title, zIndexOffset: 1000 }).addTo(map);
 }
 
 /** Zoom +/- control: bottom-right, squared (see maps-components.css). */

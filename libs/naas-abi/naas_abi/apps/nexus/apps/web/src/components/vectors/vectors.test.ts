@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, type Mounted } from '@/lib/testing/mount';
+import { testTranslator } from '@/i18n/testing';
+import type { Text } from '@/i18n/message';
 import { sanitizeViews } from '@/components/database-view/use-database-views';
 import { VectorsApiError, createPlatformVectorsApi, createWorkspaceVectorsApi, type VectorsApi } from './vectors-api';
 import {
-  COLLECTION_VIEWS,
+  collectionViews,
   DIMENSION_FILTER_ID,
   MAX_CARD_PROPERTIES,
   MODEL_FILTER_ID,
@@ -12,6 +14,7 @@ import {
   cardProperties,
   collectionGroups,
   collectionRecords,
+  collectionsSchema,
   withoutQuickFilters,
   workspacePlacement,
   type CollectionKey,
@@ -33,17 +36,23 @@ import {
   modelLock,
   modelOptionLabel,
   modelsForDimension,
-  newCollectionProblems,
+  newCollectionProblems as collectionProblems,
   parseFilters,
   placementLabel,
   platformPlacementLabel,
   pointMetadata,
   queryTerms,
-  searchQuery,
+  searchQuery as buildSearchQuery,
+  NO_MODEL,
   shownMetadata,
   type SearchDraft,
 } from './vectors-model';
 import type { EmbeddingModelOption, VectorCollection } from './vectors-types';
+
+const en = testTranslator('en');
+/** A text as the English page shows it. */
+const english = (value: Text): string => (typeof value === 'string' ? value : en(value.key as never, value.values as never));
+const COLLECTION_VIEWS = collectionViews(english);
 
 const collection = (name: string, extra: Partial<VectorCollection> = {}): VectorCollection => ({
   name,
@@ -214,16 +223,16 @@ describe('the platform vectors API', () => {
 
 describe('the vectors model', () => {
   it('says where a collection is placed, as the workspace sees it', () => {
-    expect(placementLabel(collection('a', { workspace_id: 'ws-1' }), 'ws-1')).toBe('This workspace');
-    expect(placementLabel(collection('a'), 'ws-1')).toBe('Platform');
-    expect(placementLabel(collection('a', { workspace_id: 'ws-2' }), null)).toBe('Workspace ws-2');
+    expect(placementLabel(collection('a', { workspace_id: 'ws-1' }), 'ws-1', english)).toBe('This workspace');
+    expect(placementLabel(collection('a'), 'ws-1', english)).toBe('Platform');
+    expect(placementLabel(collection('a', { workspace_id: 'ws-2' }), null, english)).toBe('Workspace ws-2');
   });
 
   it('names the workspace a collection is placed in, as Platform Settings says it', () => {
-    expect(platformPlacementLabel(collection('a', { workspace_id: 'ws-1', workspace_name: 'Acme' }))).toBe('Acme');
-    expect(platformPlacementLabel(collection('a', { workspace_id: 'ws-2', workspace_name: null }))).toBe('Workspace ws-2');
-    expect(platformPlacementLabel(collection('a', { workspace_id: 'ws-2', workspace_name: '  ' }))).toBe('Workspace ws-2');
-    expect(platformPlacementLabel(collection('a'))).toBe('Platform');
+    expect(platformPlacementLabel(collection('a', { workspace_id: 'ws-1', workspace_name: 'Acme' }), english)).toBe('Acme');
+    expect(platformPlacementLabel(collection('a', { workspace_id: 'ws-2', workspace_name: null }), english)).toBe('Workspace ws-2');
+    expect(platformPlacementLabel(collection('a', { workspace_id: 'ws-2', workspace_name: '  ' }), english)).toBe('Workspace ws-2');
+    expect(platformPlacementLabel(collection('a'), english)).toBe('Platform');
   });
 
   it('reads a point\'s metadata, {} when it has none, and the metadata keys of points', () => {
@@ -263,7 +272,7 @@ describe('the vectors model', () => {
   });
 
   it('groups collections by model, the models A to Z, then No model', () => {
-    const groups = groupByModel([...COLLECTIONS, collection('alpha', { embedding_model: 'zeta-embed' })]);
+    const groups = groupByModel([...COLLECTIONS, collection('alpha', { embedding_model: 'zeta-embed' })], english(NO_MODEL));
     expect(groups.map((g) => [g.label, g.collections.map((c) => c.name)])).toEqual([
       ['acme-embed', ['chat_c1', 'notes']],
       ['zeta-embed', ['alpha']],
@@ -273,10 +282,14 @@ describe('the vectors model', () => {
   });
 
   it('says why a collection\'s model cannot change: it holds vectors and records one', () => {
-    expect(modelLock(collection('a', { vectors: 1200, embedding_model: 'acme-embed' }))).toBe(
+    const lock = (c: VectorCollection) => {
+      const message = modelLock(c);
+      return message && english(message);
+    };
+    expect(lock(collection('a', { vectors: 1200, embedding_model: 'acme-embed' }))).toBe(
       'It holds 1,200 vectors embedded with acme-embed: its model cannot change. Re-embed into a new collection.',
     );
-    expect(modelLock(collection('a', { vectors: 1, embedding_model: 'acme-embed' }))).toContain('It holds 1 vector embedded');
+    expect(lock(collection('a', { vectors: 1, embedding_model: 'acme-embed' }))).toContain('It holds 1 vector embedded');
     // Empty: changed or cleared. No model yet: a first one is declared, even over vectors.
     expect(modelLock(collection('a', { vectors: 0, embedding_model: 'acme-embed' }))).toBeNull();
     expect(modelLock(collection('a', { vectors: 9, embedding_model: null }))).toBeNull();
@@ -286,8 +299,8 @@ describe('the vectors model', () => {
   it('offers the models of a collection\'s dimension, and those that say none', () => {
     expect(modelsForDimension(MODELS, 384).map((m) => m.id)).toEqual(['acme-embed', 'acme-any']);
     expect(modelsForDimension(MODELS, null).map((m) => m.id)).toEqual(['acme-embed', 'acme-large', 'acme-any']);
-    expect(modelOptionLabel(MODELS[0])).toBe('Acme embed · acme · 384 dims (default)');
-    expect(modelOptionLabel(MODELS[2])).toBe('Acme any · demo · any dimension');
+    expect(modelOptionLabel(MODELS[0], english)).toBe('Acme embed · acme · 384 dims (default)');
+    expect(modelOptionLabel(MODELS[2], english)).toBe('Acme any · demo · any dimension');
   });
 
   it('marks the query\'s words in a text: whole words, any case, no stop word', () => {
@@ -312,6 +325,11 @@ describe('the vectors model', () => {
   it('builds a semantic or a keyword query, and refuses what the collection cannot do', () => {
     const draft = (patch: Partial<SearchDraft>): SearchDraft => ({ ...EMPTY_SEARCH, ...patch });
     const both = { textSearch: true, keywordSearch: true };
+    // The query, or its error as the English page shows it.
+    const searchQuery = (form: SearchDraft, can: typeof both) => {
+      const built = buildSearchQuery(form, can);
+      return 'error' in built ? { error: english(built.error) } : built;
+    };
     expect(EMPTY_SEARCH.mode).toBe('semantic');
     expect(searchQuery(draft({ text: ' hello ' }), both)).toEqual({ query: { mode: 'text', text: 'hello', k: 10, minScore: null } });
     expect(searchQuery(draft({ text: 'hello', minScore: '0.25', k: '3' }), both)).toEqual({
@@ -335,6 +353,8 @@ describe('the vectors model', () => {
   });
 
   it('checks a new collection by field, and puts the API\'s refusals under theirs', () => {
+    const newCollectionProblems = (...args: Parameters<typeof collectionProblems>) =>
+      Object.fromEntries(Object.entries(collectionProblems(...args)).map(([field, text]) => [field, english(text as Text)]));
     expect(newCollectionProblems({ name: '', dimension: '' })).toEqual({
       name: 'Give the collection a name.',
       dimension: 'Give the dimension of its vectors.',
@@ -357,9 +377,9 @@ const view = (patch: Partial<ReturnType<typeof COLLECTION_VIEWS.createView>> = {
 });
 
 describe('the collections database', () => {
-  const records = collectionRecords(COLLECTIONS, workspacePlacement('ws-1'));
+  const records = collectionRecords(COLLECTIONS, workspacePlacement('ws-1', english));
   const names = (patch: Parameters<typeof view>[0] = {}, search = '') =>
-    collectionGroups(records, view(patch), search).flatMap((g) => g.records.map((r) => r.name));
+    collectionGroups(records, view(patch), search, collectionsSchema(english)).flatMap((g) => g.records.map((r) => r.name));
 
   it('reads a record per collection, with its placement', () => {
     expect(records.map((r) => [r.name, r.placement, r.model])).toEqual([
@@ -433,7 +453,7 @@ function props(overrides: Partial<VectorsDashboardProps> = {}): VectorsDashboard
   return {
     scope: 'workspace',
     collections: COLLECTIONS,
-    placementOf: workspacePlacement('ws-1'),
+    placementOf: workspacePlacement('ws-1', english),
     onOpen: vi.fn(),
     ...overrides,
   };

@@ -4,6 +4,8 @@ import { useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, Layers, LayoutGrid, Map } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
 import { cn } from '@/lib/utils';
 import { useIsMobile } from '@/hooks/use-is-mobile';
 import { useWorkspaceStore } from '@/stores/workspace';
@@ -26,6 +28,7 @@ import { resolveMapsPinImageUrl } from '../lib/maps-pin-image-url';
 import { useMapsLayerParams } from '../lib/use-maps-layer-params';
 import { useMapLayers } from '../lib/use-map-layouts';
 import { useMapsSidebarLayerCounts } from '../lib/use-maps-sidebar-layer-counts';
+import { layerGroupText } from '../lib/maps-layer-groups';
 import { useMapsStore } from '@/stores/maps';
 import './maps-components.css';
 
@@ -40,15 +43,14 @@ function LayerSwitch({
   on: boolean;
   onChange: () => void;
 }) {
-  const title = on
-    ? `On the map — click to leave ${label} out`
-    : `Not on the map — click to add ${label}`;
+  const t = useTranslations('shell.sidebar.maps.layerSwitch');
+  const title = on ? t('on', { label }) : t('off', { label });
   return (
     <button
       type="button"
       role="switch"
       aria-checked={on}
-      aria-label={`Show ${label} on the map`}
+      aria-label={t('label', { label })}
       title={title}
       onClick={onChange}
       className={cn(
@@ -81,8 +83,9 @@ function LayerSwatch({ entry }: { entry: LayoutEntry }) {
 }
 
 function PointCount({ count }: { count: number | undefined }) {
+  const t = useTranslations('shell.sidebar.maps');
   return count === undefined ? null : (
-    <span className="text-[10px] tabular-nums text-muted-foreground" title={`${count} data points`}>
+    <span className="text-[10px] tabular-nums text-muted-foreground" title={t('dataPoints', { count })}>
       {count}
     </span>
   );
@@ -143,6 +146,9 @@ export function MapsDatasetGroups({
 }: {
   dense?: boolean;
 }) {
+  const t = useTranslations('shell.sidebar.maps');
+  const tc = useTranslations('common');
+  const text = useText();
   const { workspaceId, layerIds, hasLayerChoice, isOn, setLayerOn, setLayersOn, selectLayerExclusive } =
     useMapsLayerParams();
   const { entries, error, loading } = useMapLayers();
@@ -159,12 +165,12 @@ export function MapsDatasetGroups({
   const sameWorkspace = filter.workspaceId === workspaceId;
   const groups = sameWorkspace ? filter.groups : NO_SELECTION;
   const feeds = sameWorkspace ? filter.feeds : NO_SELECTION;
-  const groupOptions = useMemo(() => sidebarGroupOptions(entries), [entries]);
-  const feedOptions = useMemo(() => sidebarFeedOptions(entries, groups), [entries, groups]);
+  const groupOptions = useMemo(() => sidebarGroupOptions(entries, text), [entries, text]);
+  const feedOptions = useMemo(() => sidebarFeedOptions(entries, text, groups), [entries, text, groups]);
   const listed = useMemo(() => filterSidebarEntries(entries, { groups, feeds }), [entries, groups, feeds]);
   const setGroups = (next: string[]) => {
     // Feeds outside the chosen groups leave the selection with them.
-    const offered = new Set(sidebarFeedOptions(entries, next).map((option) => option.value));
+    const offered = new Set(sidebarFeedOptions(entries, text, next).map((option) => option.value));
     setFilter({ workspaceId, groups: next, feeds: feeds.filter((feed) => offered.has(feed)) });
   };
   const setFeeds = (next: string[]) => setFilter({ workspaceId, groups, feeds: next });
@@ -181,9 +187,9 @@ export function MapsDatasetGroups({
         className="shell-sidebar-home"
       >
         <LayoutGrid size={14} aria-hidden="true" />
-        <span>Active layers</span>
+        <span>{t('activeLayers')}</span>
         <span className="text-[10px] text-muted-foreground">
-          {onCount}/{combinable.length} on
+          {t('onCount', { on: onCount, total: combinable.length })}
         </span>
       </Link>
 
@@ -196,9 +202,9 @@ export function MapsDatasetGroups({
           onClear={() => setGroups([])}
           loading={loading}
           error={null}
-          label={sidebarFilterLabel(groups, groupOptions, 'groups')}
-          noun="groups"
-          allLabel="All groups"
+          label={sidebarFilterLabel(groups, groupOptions, 'groups', text)}
+          noun={t('filter.groups.noun')}
+          allLabel={t('filter.groups.all')}
         />
         <SearchPicker
           key={`feeds:${workspaceId}`}
@@ -208,14 +214,14 @@ export function MapsDatasetGroups({
           onClear={() => setFeeds([])}
           loading={loading}
           error={null}
-          label={sidebarFilterLabel(feeds, feedOptions, 'feeds')}
-          noun="feeds"
-          allLabel="All feeds"
+          label={sidebarFilterLabel(feeds, feedOptions, 'feeds', text)}
+          noun={t('filter.feeds.noun')}
+          allLabel={t('filter.feeds.all')}
         />
       </div>
 
       {!loading && listed.length === 0 && entries.length > 0 && (
-        <p className="maps-status">No layers match these filters.</p>
+        <p className="maps-status">{t('noMatch')}</p>
       )}
 
       {groupLayerEntries(listed).map((group) => {
@@ -224,14 +230,14 @@ export function MapsDatasetGroups({
         return (
           <div key={group.id} className="shell-sidebar-home-gutter mb-2 space-y-0.5">
             <div className="flex items-center justify-between px-2 py-1 text-xs font-medium text-muted-foreground">
-              <span>{group.label}</span>
+              <span>{text(layerGroupText(group.label))}</span>
               {groupCombinable.length > 1 && (
                 <button
                   type="button"
                   className="text-[10px] hover:text-foreground"
                   onClick={() => setLayersOn(groupCombinable.map((e) => e.id), !allOn)}
                 >
-                  {allOn ? 'None' : 'All'}
+                  {allOn ? tc('none') : tc('all')}
                 </button>
               )}
             </div>
@@ -264,8 +270,8 @@ export function MapsDatasetGroups({
                         onCount === 0 && 'text-muted-foreground',
                       )}
                       aria-expanded={open}
-                      aria-label={`${item.title}: ${open ? 'hide' : 'show'} its layers`}
-                      title={`${item.title}: ${onCount} of ${item.layers.length} layers on`}
+                      aria-label={open ? t('feed.hideLayers', { title: item.title }) : t('feed.showLayers', { title: item.title })}
+                      title={t('feed.layersOn', { title: item.title, on: onCount, count: item.layers.length })}
                       onClick={() => setExpanded((current) => ({ ...current, [item.feedId]: !open }))}
                     >
                       {logo ? (
@@ -284,7 +290,7 @@ export function MapsDatasetGroups({
                       <PointCount count={layerCounts[`feed:${item.feedId}`]} />
                     </button>
                     <LayerSwitch
-                      label={`all layers of ${item.title}`}
+                      label={t('feed.allLayers', { title: item.title })}
                       on={onCount === item.layers.length}
                       onChange={() => setLayersOn(ids, onCount !== item.layers.length)}
                     />
@@ -325,6 +331,7 @@ export function MapsSection({
   const isMobile = useIsMobile();
   const isMobilePanel = isMobile && !!detailOnly;
   const currentWorkspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
+  const t = useTranslations('shell.sidebar.maps');
 
   const openLibrary = () => {
     router.push(mapsLibraryPath(currentWorkspaceId));
@@ -334,8 +341,8 @@ export function MapsSection({
     <CollapsibleSection
       id="maps"
       icon={<Map size={18} />}
-      label="Maps"
-      description="Data layers on the map"
+      label={t('title')}
+      description={t('description')}
       href={getWorkspacePath(currentWorkspaceId, '/maps')}
       collapsed={collapsed}
       detailOnly={detailOnly}

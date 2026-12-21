@@ -1,5 +1,7 @@
 'use client';
 
+import { useTranslations } from 'next-intl';
+
 import { MAPS_PUBLIC_FEEDS } from '../lib/datasets';
 import { eonetEventsToPins } from '../lib/maps-feed';
 import { MapsFeedCanvas } from './maps-feed-canvas';
@@ -11,13 +13,14 @@ export async function fetchPins(signal: AbortSignal) {
 }
 
 export function MapsEonetAll() {
+  const t = useTranslations('maps.feeds.eonetAll');
   return (
     <MapsFeedCanvas
-      title="EONET Events"
-      loadingLabel="Loading NASA EONET…"
-      readyMeta={(n) => `${n} open events (30d) · NASA EONET`}
-      emptyTitle="No open EONET events"
-      emptyBody="NASA EONET returned no open events for the last 30 days."
+      title={t('title')}
+      loadingLabel={t('loading')}
+      readyMeta={(n) => t('ready', { count: n })}
+      emptyTitle={t('emptyTitle')}
+      emptyBody={t('emptyBody')}
       sourceHref="https://eonet.gsfc.nasa.gov/"
       sourceLabel="EONET"
       fetchPins={fetchPins}

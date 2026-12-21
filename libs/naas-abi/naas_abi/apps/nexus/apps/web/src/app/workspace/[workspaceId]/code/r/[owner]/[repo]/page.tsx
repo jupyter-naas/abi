@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
+import { useFormatter, useTranslations } from 'next-intl';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
@@ -22,19 +23,9 @@ import { Dialog } from '@/components/ui/dialog';
 import { authFetch } from '@/stores/auth';
 import { readCodeRepos } from '@/lib/code-repos';
 import { CODE_FILE_UPDATED_EVENT, useCodeStore } from '@/stores/code';
-
-function timeAgo(iso: string | null | undefined): string {
-  if (!iso) return '';
-  const then = new Date(iso).getTime();
-  if (Number.isNaN(then)) return '';
-  const s = Math.max(0, Math.floor((Date.now() - then) / 1000));
-  if (s < 60) return 'just now';
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m ago`;
-  const h = Math.floor(m / 60);
-  if (h < 24) return `${h}h ago`;
-  return `${Math.floor(h / 24)}d ago`;
-}
+import { msg, UserError, useText, type Text } from '@/i18n/message';
+import { fileSize } from '@/i18n/format';
+import { failureText, useTimeAgo } from './pulls/_components/prkit';
 
 interface Entry {
   name: string;
@@ -61,6 +52,11 @@ interface Commit {
 }
 
 export default function RepoCodePage() {
+  const t = useTranslations('code.repo');
+  const tc = useTranslations('common');
+  const text = useText();
+  const format = useFormatter();
+  const timeAgo = useTimeAgo();
   const params = useParams();
   const workspaceId = typeof params?.workspaceId === 'string' ? params.workspaceId : '';
   const owner = typeof params?.owner === 'string' ? params.owner : '';
@@ -79,13 +75,13 @@ export default function RepoCodePage() {
   const [empty, setEmpty] = useState(false);
   const [latest, setLatest] = useState<Commit | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Text | null>(null);
   // Clone dialog + on-demand personal access token (private repos need auth).
   const [cloneOpen, setCloneOpen] = useState(false);
   const [isPrivate, setIsPrivate] = useState(true);
   const [gitToken, setGitToken] = useState<{ username: string; token: string } | null>(null);
   const [tokenBusy, setTokenBusy] = useState(false);
-  const [tokenErr, setTokenErr] = useState<string | null>(null);
+  const [tokenErr, setTokenErr] = useState<Text | null>(null);
 
   // Resolve branches + clone url + default ref once.
   useEffect(() => {
@@ -116,7 +112,7 @@ export default function RepoCodePage() {
           }
         }
       } catch (e) {
-        setError((e as Error).message);
+        setError(failureText(e));
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -180,7 +176,7 @@ export default function RepoCodePage() {
           setReadme(null);
         }
       } catch (e) {
-        setError((e as Error).message);
+        setError(failureText(e));
       } finally {
         setLoading(false);
       }
@@ -224,7 +220,7 @@ export default function RepoCodePage() {
       );
       if (res.ok) setFile((await res.json()) as FileContent);
     } catch (e) {
-      setError((e as Error).message);
+      setError(failureText(e));
     } finally {
       setLoading(false);
     }
@@ -264,11 +260,12 @@ export default function RepoCodePage() {
       });
       if (!res.ok) {
         const body = (await res.json().catch(() => ({}))) as { detail?: string };
-        throw new Error(body?.detail || `Failed (${res.status})`);
+        if (body?.detail) throw new Error(body.detail);
+        throw new UserError(msg('code.errors.failed', { status: res.status }));
       }
       setGitToken((await res.json()) as { username: string; token: string });
     } catch (e) {
-      setTokenErr((e as Error).message);
+      setTokenErr(failureText(e));
     } finally {
       setTokenBusy(false);
     }
@@ -281,16 +278,13 @@ export default function RepoCodePage() {
       <div className="flex h-full items-center justify-center p-6">
         <div className="max-w-md space-y-3 text-center">
           <UploadCloud size={28} className="mx-auto text-workspace-accent" />
-          <h2 className="text-sm font-medium">This repository is empty</h2>
-          <p className="text-xs text-muted-foreground">
-            Push your code to get started — the Branches tab has the clone URL, a generated
-            token, and ready-to-paste commands.
-          </p>
+          <h2 className="text-sm font-medium">{t('emptyTitle')}</h2>
+          <p className="text-xs text-muted-foreground">{t('emptyDescription')}</p>
           <Link
             href={`${codeBase}/r/${repoId}/branches`}
             className="inline-flex items-center gap-1.5 rounded-md bg-workspace-accent px-3 py-1.5 text-xs font-medium text-white hover:opacity-90"
           >
-            Set up & push
+            {t('setUp')}
           </Link>
         </div>
       </div>
@@ -323,36 +317,31 @@ export default function RepoCodePage() {
             className="flex items-center gap-1.5 rounded-md bg-workspace-accent px-3 py-1 text-xs font-medium text-white hover:opacity-90"
           >
             <Code size={13} />
-            Clone
+            {t('clone.button')}
             <ChevronDown size={13} />
           </button>
 
           <Dialog
             open={cloneOpen}
-            title="Clone over HTTPS"
+            title={t('clone.title')}
             onClose={() => setCloneOpen(false)}
             description={
-              isPrivate ? (
-                <>
-                  This is a private repository. When git asks for credentials, use your{' '}
-                  <span className="font-medium text-foreground">username</span> below and a{' '}
-                  <span className="font-medium text-foreground">personal access token</span> as
-                  the password — not your login password.
-                </>
-              ) : (
-                <>This repository is public — clone it anonymously, no credentials needed.</>
-              )
+              isPrivate
+                ? t.rich('clone.private', {
+                    strong: (chunks) => <span className="font-medium text-foreground">{chunks}</span>,
+                  })
+                : t('clone.public')
             }
           >
             <div className="space-y-3 text-xs">
               {/* Plain URL — works, but git will prompt for the credentials above. */}
               <div>
                 <div className="mb-1 text-caption font-medium uppercase tracking-wide text-muted-foreground">
-                  Clone command
+                  {t('clone.command')}
                 </div>
                 <div className="flex items-start gap-2 rounded-md border border-border bg-muted/30 p-2">
                   <code className="min-w-0 flex-1 break-all font-mono">{gitClone(cloneUrl)}</code>
-                  <CopyButton value={gitClone(cloneUrl)} label="Copy clone command" className="-my-1 shrink-0" />
+                  <CopyButton value={gitClone(cloneUrl)} label={t('clone.copyCommand')} className="-my-1 shrink-0" />
                 </div>
               </div>
 
@@ -369,19 +358,16 @@ export default function RepoCodePage() {
                     ) : (
                       <KeyRound size={13} />
                     )}
-                    Generate access token
+                    {t('clone.generateToken')}
                   </button>
-                  <p className="text-muted-foreground">
-                    Creates a personal access token and gives you a ready-to-paste command with
-                    it embedded — no prompt. The token is shown only once.
-                  </p>
+                  <p className="text-muted-foreground">{t('clone.generateHint')}</p>
                 </div>
               ) : (
                 <div className="space-y-2">
                   <div>
                     <div className="mb-1 flex items-center gap-1.5 text-caption font-medium uppercase tracking-wide text-workspace-accent">
                       <KeyRound size={11} />
-                      Ready to paste — token embedded
+                      {t('clone.ready')}
                     </div>
                     <div className="flex items-start gap-2 rounded-md border border-workspace-accent/40 bg-workspace-accent-5 p-2">
                       <code className="min-w-0 flex-1 break-all font-mono">
@@ -389,37 +375,34 @@ export default function RepoCodePage() {
                       </code>
                       <CopyButton
                         value={gitClone(authedUrl)}
-                        label="Copy clone command with token"
+                        label={t('clone.copyCommandWithToken')}
                         className="-my-1 shrink-0"
                       />
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-muted-foreground">
                     <span>
-                      username{' '}
+                      {t('clone.username')}{' '}
                       <span className="font-mono text-foreground">{gitToken.username}</span>
                     </span>
                     <span className="inline-flex items-center gap-1">
-                      token{' '}
+                      {t('clone.token')}{' '}
                       <span className="font-mono text-foreground">
                         {gitToken.token.slice(0, 6)}…
                       </span>
-                      <CopyButton value={gitToken.token} label="Copy access token" className="-my-1" />
+                      <CopyButton value={gitToken.token} label={t('clone.copyToken')} className="-my-1" />
                     </span>
                   </div>
-                  <p className="text-amber-600 dark:text-amber-500">
-                    Save this token now — it won’t be shown again.
-                  </p>
+                  <p className="text-amber-600 dark:text-amber-500">{t('clone.saveToken')}</p>
                   <p className="text-muted-foreground">
-                    This command stores the token in the clone’s{' '}
-                    <code className="font-mono">.git/config</code> and your shell history — use it
-                    on a trusted machine, or run the plain command above and paste the token when
-                    prompted.
+                    {t.rich('clone.tokenStored', {
+                      code: (chunks) => <code className="font-mono">{chunks}</code>,
+                    })}
                   </p>
                 </div>
               ))}
 
-              {tokenErr && <p className="text-red-600">{tokenErr}</p>}
+              {tokenErr && <p className="text-red-600">{text(tokenErr)}</p>}
             </div>
           </Dialog>
         </div>
@@ -427,7 +410,7 @@ export default function RepoCodePage() {
 
       {error && (
         <div className="border-b border-red-500/20 bg-red-500/10 px-4 py-2 text-xs text-red-600">
-          {error}
+          {text(error)}
         </div>
       )}
 
@@ -469,15 +452,15 @@ export default function RepoCodePage() {
           {loading ? (
             <div className="flex items-center gap-2 text-sm text-muted-foreground">
               <Loader2 size={16} className="animate-spin" />
-              Loading…
+              {tc('loading')}
             </div>
           ) : file ? (
             <div className="overflow-hidden rounded-lg border border-border/60">
               <div className="border-b border-border/50 bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground">
-                {file.name} · {file.size} bytes
+                {file.name} · {fileSize(format, file.size)}
               </div>
               {file.is_binary || file.text === null ? (
-                <p className="p-4 text-xs text-muted-foreground">Binary file not shown.</p>
+                <p className="p-4 text-xs text-muted-foreground">{t('binary')}</p>
               ) : /\.md$/i.test(file.name) ? (
                 <div className="markdown-body p-4 text-sm">
                   <ReactMarkdown remarkPlugins={[remarkGfm]}>{file.text}</ReactMarkdown>
@@ -514,7 +497,7 @@ export default function RepoCodePage() {
                 )}
                 <ul>
                   {entries.length === 0 && (
-                  <li className="px-3 py-3 text-xs text-muted-foreground">Empty directory.</li>
+                  <li className="px-3 py-3 text-xs text-muted-foreground">{t('emptyDirectory')}</li>
                 )}
                 {entries.map((e) => (
                   <li key={e.path} className="border-b border-border/30 last:border-0">
