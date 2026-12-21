@@ -40,8 +40,9 @@ export function MobileMoreSheet({ open, onClose }: MobileMoreSheetProps) {
 
   return (
     // data-org-branded: the dialog is a portal, outside the shell, where the radius token lives.
-    <Dialog title="More" flush onClose={onClose} data-org-branded="true">
-      {/* Five across on a phone in landscape, which is wide and short. */}
+    <Dialog title="More" size="lg" flush onClose={onClose} data-org-branded="true">
+      {/* Five across on a phone in landscape, which is wide and short: the sheet is a centered
+          card there (the kit's sheet is below 768 px), wide enough (`lg`) for five labels. */}
       <div className="grid grid-cols-3 gap-1 overflow-y-auto px-3 pb-4 sm:grid-cols-5">
         {items.map((item) => (
           <button
