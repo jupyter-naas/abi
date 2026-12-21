@@ -121,6 +121,23 @@
 
 <!-- version list -->
 
+## v8.16.1 (2026-12-21)
+
+### Bug Fixes
+
+- **nexus**: Keep dragged Home widgets inside the desk
+  ([#2118](https://github.com/jupyter-naas/abi/pull/2118),
+  [`4e5f104`](https://github.com/jupyter-naas/abi/commit/4e5f104f02f58ce5d764b3b5b6605a62edd1f836))
+
+- **nexus**: Keep Home widgets off the cells under the corner buttons
+  ([#2118](https://github.com/jupyter-naas/abi/pull/2118),
+  [`4e5f104`](https://github.com/jupyter-naas/abi/commit/4e5f104f02f58ce5d764b3b5b6605a62edd1f836))
+
+- **nexus**: Stretch the Home desk cells so the last column reaches the right edge
+  ([#2118](https://github.com/jupyter-naas/abi/pull/2118),
+  [`4e5f104`](https://github.com/jupyter-naas/abi/commit/4e5f104f02f58ce5d764b3b5b6605a62edd1f836))
+
+
 ## v8.16.0 (2026-12-20)
 
 ### Features
