@@ -121,6 +121,14 @@
 
 <!-- version list -->
 
+## v8.19.3 (2026-12-21)
+
+### Bug Fixes
+
+- **nexus**: Keep organization colours when switching settings
+  ([`741ee81`](https://github.com/jupyter-naas/abi/commit/741ee813af88682b9c5be9ad1f2ab6a32fda4a83))
+
+
 ## v8.19.2 (2026-12-21)
 
 ### Bug Fixes
