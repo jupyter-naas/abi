@@ -10,29 +10,32 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import { DatabaseZap, RefreshCw } from 'lucide-react';
-import { useFormatter } from 'next-intl';
+import { useFormatter, useTranslations } from 'next-intl';
+import { useText, type Text } from '@/i18n/message';
+import { dm } from '../data-text';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
 import { Spinner } from '@/components/ui/spinner';
 import { computedAgo } from '@/lib/computed-at';
-import { formatCount } from '../data-model';
 import { loadReadModel, rebuildReadModel, type ReadModelView } from './knowledge-graph-read-model-api';
 import { headerWrap } from '@/components/ui/page-header';
 import { cn } from '@/lib/utils';
 
 /** "12 graphs · 12 counted · 11 indexed". */
-export function readModelSummary(view: ReadModelView): string {
+export function readModelSummary(view: ReadModelView): Text {
   const s = view.status;
-  return [
-    `${formatCount(s.graphs)} ${s.graphs === 1 ? 'graph' : 'graphs'}`,
-    `${formatCount(s.graphs_counted)} counted`,
-    `${formatCount(s.graphs_indexed)} indexed`,
-    `${formatCount(s.ontologies)} ${s.ontologies === 1 ? 'ontology' : 'ontologies'}`,
-  ].join(' · ');
+  return dm('services.readModel.summary', {
+    graphs: s.graphs,
+    counted: s.graphs_counted,
+    indexed: s.graphs_indexed,
+    ontologies: s.ontologies,
+  });
 }
 
 export function KnowledgeGraphReadModel() {
+  const t = useTranslations('settings.platform.system.data.services.readModel');
+  const text = useText();
   const format = useFormatter();
   const [view, setView] = useState<ReadModelView | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -63,11 +66,7 @@ export function KnowledgeGraphReadModel() {
       return;
     }
     setError(null);
-    setMessage(
-      answer.data.inline
-        ? 'Rebuild started in the API (no job host). The figures below update when it ends.'
-        : `Rebuild started (run ${answer.data.run_id}).`,
-    );
+    setMessage(answer.data.inline ? t('startedInline') : t('started', { run: answer.data.run_id ?? '' }));
     void reload();
   };
 
@@ -79,52 +78,52 @@ export function KnowledgeGraphReadModel() {
         <div className={headerWrap.text}>
           <h3 id="kg-read-model-title" className="flex items-center gap-2 text-base font-semibold">
             <DatabaseZap size={16} aria-hidden="true" />
-            Read model
+            {t('title')}
           </h3>
-          <p className="text-sm text-muted-foreground">
-            What the Knowledge graph and Ontology pages list, count and search, derived from the triple store. A graph is
-            counted again on every insert or delete through the triple store, or from its page&apos;s Recount.
-          </p>
+          <p className="text-sm text-muted-foreground">{t('intro')}</p>
         </div>
         <div className="flex items-center gap-2">
           <Button variant="secondary" size="sm" onClick={() => void rebuild(true)} disabled={busy} data-action="rebuild-full">
-            Recount everything
+            {t('recountEverything')}
           </Button>
           <Button size="sm" onClick={() => void rebuild(false)} disabled={busy} data-action="rebuild">
             {starting === 'rebuild' ? <Spinner size={14} /> : <RefreshCw size={14} aria-hidden="true" />}
-            Rebuild
+            {t('rebuild')}
           </Button>
         </div>
       </div>
       {error ? <Notice tone="error">{error}</Notice> : null}
       {view && !view.jobs_available ? (
-        <Notice tone="warning">The job host is unavailable: Rebuild runs in the API.</Notice>
+        <Notice tone="warning">{t('noJobHost')}</Notice>
       ) : null}
       {message ? <Notice tone="success">{message}</Notice> : null}
       {view ? (
         <p className="text-sm" data-testid="read-model-summary">
-          {readModelSummary(view)}
+          {text(readModelSummary(view))}
           {view.status.rebuilding ? (
             <Badge variant="info" className="ml-2">
-              rebuilding
+              {t('rebuilding')}
             </Badge>
           ) : null}
         </p>
       ) : null}
       {last ? (
         <p className="text-sm text-muted-foreground" data-testid="read-model-last" title={last.finished_at}>
-          Last rebuilt here {computedAgo(format, last.finished_at) ?? last.finished_at}: {formatCount(last.counted)} counted,{' '}
-          {formatCount(last.removed)} removed
-          {last.failed.length ? `, ${last.failed.length} failed` : ''}.
+          {t('lastRebuilt', {
+            ago: computedAgo(format, last.finished_at) ?? last.finished_at,
+            counted: last.counted,
+            removed: last.removed,
+            failed: last.failed.length,
+          })}
         </p>
       ) : null}
       {view && view.runs.length > 0 ? (
         <div className="kg-read-model-runs text-sm">
-          <h4 className="mb-1 font-medium">Latest runs</h4>
+          <h4 className="mb-1 font-medium">{t('latestRuns')}</h4>
           <ul className="flex flex-col gap-1">
             {view.runs.slice(0, 5).map((run) => (
               <li key={run.run_id} className="flex items-center gap-2" data-run={run.run_id}>
-                <span>{run.full ? 'Recount' : 'Rebuild'}</span>
+                <span>{run.full ? t('recount') : t('rebuild')}</span>
                 <Badge variant={run.status === 'SUCCEEDED' ? 'success' : run.status === 'FAILED' || run.status === 'TIMED_OUT' ? 'destructive' : 'info'}>
                   {run.status.toLowerCase()}
                 </Badge>

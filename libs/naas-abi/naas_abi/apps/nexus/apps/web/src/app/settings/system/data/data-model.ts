@@ -1,4 +1,6 @@
 /** Pure helpers for the data explorer (no React, no fetch). */
+import { formatter } from '@/i18n/format';
+import { msg, type Text } from '@/i18n/message';
 import type { ResourceEntry } from './data-types';
 
 export interface Crumb {
@@ -6,7 +8,8 @@ export interface Crumb {
   label: string;
 }
 
-export const ROOT_CRUMB: Crumb = { id: '', label: 'All' };
+/** The service's root: the page names it (its label), never this crumb. */
+export const ROOT_CRUMB: Crumb = { id: '', label: '' };
 
 /**
  * The path after opening ``next`` from where ``path`` ends. Ids are opaque (a graph
@@ -47,63 +50,71 @@ export function filterEntries(entries: ResourceEntry[], text: string): ResourceE
   );
 }
 
+const BYTE_UNITS = ['kilobyte', 'megabyte', 'gigabyte', 'terabyte'] as const;
+
+/** "1.5 kB", "1,5 ko": a size in bytes, in binary steps, in the page's language. */
 export function formatBytes(bytes: number | null | undefined): string {
   if (bytes === null || bytes === undefined) return '';
-  if (bytes < 1024) return `${bytes} B`;
-  const units = ['KB', 'MB', 'GB', 'TB'];
+  const format = formatter();
+  if (bytes < 1024) return format.number(bytes, { style: 'unit', unit: 'byte', unitDisplay: 'short' });
   let value = bytes / 1024;
   let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
+  while (value >= 1024 && unit < BYTE_UNITS.length - 1) {
     value /= 1024;
     unit += 1;
   }
-  return `${value >= 10 ? Math.round(value) : value.toFixed(1)} ${units[unit]}`;
+  return format.number(value >= 10 ? Math.round(value) : Math.round(value * 10) / 10, {
+    style: 'unit',
+    unit: BYTE_UNITS[unit],
+    unitDisplay: 'short',
+    maximumFractionDigits: 1,
+  });
 }
 
+/** A count in the page's language ("1,234", "1 234"). */
 export function formatCount(value: number): string {
-  return new Intl.NumberFormat('en-US').format(value);
+  return formatter().number(value);
 }
 
+/**
+ * "3 files": a count and an English noun. Kept for System pages that still glue English nouns
+ * (the System fork of #2154 moves them to ICU plurals); the data browsers use the catalog.
+ */
 export function plural(count: number, one: string, many: string): string {
   return `${formatCount(count)} ${count === 1 ? one : many}`;
 }
 
-/** "just now", "5 min ago", "in 3 h", "yesterday", then a short date. */
+/** "just now", "5 minutes ago", "in 3 hours", "yesterday", then a short date, in the page's language. */
 export function relativeTime(iso: string | null | undefined, now: number = Date.now()): string {
   if (!iso) return '';
   const at = Date.parse(iso);
   if (Number.isNaN(at)) return iso;
-  const seconds = Math.round((at - now) / 1000);
-  const abs = Math.abs(seconds);
-  const future = seconds > 0;
-  const say = (value: number, unit: string) => (future ? `in ${value} ${unit}` : `${value} ${unit} ago`);
-  if (abs < 45) return future ? 'in a moment' : 'just now';
-  if (abs < 3600) return say(Math.round(abs / 60), 'min');
-  if (abs < 86_400) return say(Math.round(abs / 3600), 'h');
-  if (!future && abs < 2 * 86_400) return 'yesterday';
-  if (abs < 7 * 86_400) return say(Math.round(abs / 86_400), 'd');
+  const format = formatter();
   const date = new Date(at);
+  const abs = Math.abs(at - now) / 1000;
+  const future = at > now;
+  const options = { now: new Date(now) };
+  if (abs < 45) return format.relativeTime(date, { ...options, unit: 'second' });
+  if (abs < 3600) return format.relativeTime(date, { ...options, unit: 'minute' });
+  if (abs < 86_400) return format.relativeTime(date, { ...options, unit: 'hour' });
+  if (abs < 7 * 86_400 && (future || abs >= 86_400)) return format.relativeTime(date, { ...options, unit: 'day' });
   const sameYear = date.getFullYear() === new Date(now).getFullYear();
-  return date.toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    ...(sameYear ? {} : { year: 'numeric' }),
-  });
+  return format.dateTime(date, { month: 'short', day: 'numeric', ...(sameYear ? {} : { year: 'numeric' }) });
 }
 
-/** ``timeZone``: an IANA name (an organization's); the browser's when left out. */
+/** ``timeZone``: an IANA name (an organization's); the browser's when left out. In the page's language. */
 export function absoluteTime(iso: string | null | undefined, timeZone?: string): string {
   if (!iso) return '';
   const at = Date.parse(iso);
   if (Number.isNaN(at)) return iso;
-  return new Date(at).toLocaleString('en-US', {
+  return formatter().dateTime(new Date(at), {
     year: 'numeric',
     month: 'short',
     day: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
     second: '2-digit',
-    timeZone,
+    ...(timeZone ? { timeZone } : {}),
   });
 }
 
@@ -121,14 +132,16 @@ export function ttlSeconds(amount: string, unit: TtlUnit): number | null | undef
 }
 
 export function formatDuration(seconds: number): string {
-  if (seconds < 60) return `${Math.max(0, Math.round(seconds))} s`;
-  if (seconds < 3600) return `${Math.round(seconds / 60)} min`;
+  const format = formatter();
+  const unit = (value: number, name: string) => format.number(value, { style: 'unit', unit: name, unitDisplay: 'short' });
+  if (seconds < 60) return unit(Math.max(0, Math.round(seconds)), 'second');
+  if (seconds < 3600) return unit(Math.round(seconds / 60), 'minute');
   if (seconds < 86_400) {
     const h = Math.floor(seconds / 3600);
     const m = Math.round((seconds % 3600) / 60);
-    return m ? `${h} h ${m} min` : `${h} h`;
+    return m ? `${unit(h, 'hour')} ${unit(m, 'minute')}` : unit(h, 'hour');
   }
-  return `${Math.round(seconds / 86_400)} d`;
+  return unit(Math.round(seconds / 86_400), 'day');
 }
 
 /** The parsed value when ``text`` is a JSON object or array, else ``undefined``. */
@@ -278,15 +291,16 @@ export function decodeLocation(params: URLSearchParams): Location {
 }
 
 /** "Today", "Yesterday", or a short date: day separators in log lists. */
-export function dayLabel(iso: string | null | undefined, now: number = Date.now()): string {
-  if (!iso) return 'Unknown time';
+export function dayLabel(iso: string | null | undefined, now: number = Date.now()): Text {
+  const unknown = msg('settings.platform.system.data.model.unknownTime');
+  if (!iso) return unknown;
   const at = new Date(Date.parse(iso));
-  if (Number.isNaN(at.getTime())) return 'Unknown time';
+  if (Number.isNaN(at.getTime())) return unknown;
   const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
   const diff = Math.round((day(new Date(now)) - day(at)) / 86_400_000);
-  if (diff === 0) return 'Today';
-  if (diff === 1) return 'Yesterday';
-  return at.toLocaleDateString('en-US', {
+  if (diff === 0) return msg('common.today');
+  if (diff === 1) return msg('common.yesterday');
+  return formatter().dateTime(at, {
     weekday: 'short',
     month: 'short',
     day: 'numeric',

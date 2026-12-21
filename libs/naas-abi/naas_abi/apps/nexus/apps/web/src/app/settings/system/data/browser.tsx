@@ -15,8 +15,10 @@ import {
   Trash2,
   UploadCloud,
 } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { useText, type Text } from '@/i18n/message';
 import type { Failure } from './data-api';
-import { childId, plural, type Crumb } from './data-model';
+import { childId, type Crumb } from './data-model';
 import type { ResourceEntry, ResourceServiceInfo } from './data-types';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -28,7 +30,14 @@ import { SearchBox } from '@/components/ui/search-box';
 import { Loading } from '@/components/ui/spinner';
 import { Hint } from './data-ui';
 import { CopyButton } from '@/components/ui/copy-button';
-import type { Column, Level, ServiceView } from './services/types';
+import type { Column, Level, Noun, ServiceView } from './services/types';
+
+/** The label of the create button: the view's own, else New <noun>. */
+function useCreateLabel(view: ServiceView): string {
+  const t = useTranslations('settings.platform.system.data.browser');
+  const text = useText();
+  return view.createLabel ? text(view.createLabel) : t('newNoun', { one: text(view.noun.one) });
+}
 
 function entryIcon(view: ServiceView, entry: ResourceEntry) {
   return view.entryIcon?.(entry) ?? (entry.kind === 'container' ? Folder : FileText);
@@ -51,37 +60,40 @@ export function ServiceHeader({
   info: ResourceServiceInfo;
   count: number | null;
   more: boolean;
-  noun: { one: string; many: string };
+  noun: Noun;
   onCreate?: () => void;
-  createBlocked?: string | null;
+  createBlocked?: Text | null;
   onRefresh: () => void;
   onRecent: () => void;
   onShortcuts: () => void;
 }) {
+  const t = useTranslations('settings.platform.system.data.browser');
+  const tc = useTranslations('common');
+  const text = useText();
+  const createLabel = useCreateLabel(view);
   const caps = info.capabilities;
   return (
     <header className="data-service-header">
       <div className="data-service-heading">
-        {view.readOnly && <Badge>Read-only</Badge>}
-        {caps.reveal && <Badge variant="warning">Masked values</Badge>}
+        {view.readOnly && <Badge>{t('readOnly')}</Badge>}
+        {caps.reveal && <Badge variant="warning">{t('masked')}</Badge>}
         {count !== null && (
           <span className="data-muted data-service-count">
-            {plural(count, noun.one, noun.many)}
-            {more ? '+' : ''}
+            {t('count', { count, one: text(noun.one), many: text(noun.many), more: more ? 'true' : 'false' })}
           </span>
         )}
       </div>
       <div className="data-service-actions">
         <Button variant="secondary" size="sm" onClick={onRecent}>
-          <History size={14} aria-hidden="true" /> Recent changes
+          <History size={14} aria-hidden="true" /> {t('recentChanges')}
         </Button>
-        <Hint label="Keyboard shortcuts" shortcut="?">
-          <Button variant="secondary" size="icon" aria-label="Keyboard shortcuts" onClick={onShortcuts}>
+        <Hint label={t('shortcuts')} shortcut="?">
+          <Button variant="secondary" size="icon" aria-label={t('shortcuts')} onClick={onShortcuts}>
             <Keyboard size={14} aria-hidden="true" />
           </Button>
         </Hint>
-        <Hint label="Refresh" shortcut="R">
-          <Button variant="secondary" size="icon" aria-label="Refresh" onClick={onRefresh}>
+        <Hint label={tc('refresh')} shortcut="R">
+          <Button variant="secondary" size="icon" aria-label={tc('refresh')} onClick={onRefresh}>
             <RefreshCw size={14} aria-hidden="true" />
           </Button>
         </Hint>
@@ -89,15 +101,15 @@ export function ServiceHeader({
           <Hint label={createBlocked}>
             <span className="data-disabled-wrap">
               <Button size="sm" disabled>
-                <Plus size={14} aria-hidden="true" /> {view.createLabel ?? `New ${view.noun.one}`}
+                <Plus size={14} aria-hidden="true" /> {createLabel}
               </Button>
             </span>
           </Hint>
         )}
         {onCreate && (
-          <Hint label={view.createLabel ?? `New ${view.noun.one}`} shortcut="N">
+          <Hint label={createLabel} shortcut="N">
             <Button size="sm" onClick={onCreate}>
-              <Plus size={14} aria-hidden="true" /> {view.createLabel ?? `New ${view.noun.one}`}
+              <Plus size={14} aria-hidden="true" /> {createLabel}
             </Button>
           </Hint>
         )}
@@ -125,16 +137,18 @@ export function Toolbar({
   searchRef: React.RefObject<HTMLInputElement | null>;
   placeholder: string;
 }) {
+  const t = useTranslations('settings.platform.system.data.browser');
+  const tc = useTranslations('common');
   return (
     <div className="data-toolbar">
       {path.length > 1 && (
-        <Hint label="Up one level" shortcut="⌫">
-          <Button variant="ghost" size="icon" aria-label="Up one level" onClick={onUp}>
+        <Hint label={t('upOneLevel')} shortcut="⌫">
+          <Button variant="ghost" size="icon" aria-label={t('upOneLevel')} onClick={onUp}>
             <CornerLeftUp size={14} aria-hidden="true" />
           </Button>
         </Hint>
       )}
-      <nav className="data-crumbs" aria-label="Path">
+      <nav className="data-crumbs" aria-label={t('path')}>
         {path.map((c, i) => {
           const label = i === 0 ? rootLabel : c.label;
           return (
@@ -158,7 +172,7 @@ export function Toolbar({
         size="sm"
         className="data-search"
         placeholder={placeholder}
-        label="Search"
+        label={tc('search')}
         value={search}
         onChange={onSearch}
         onKeyDown={(e) => {
@@ -170,6 +184,7 @@ export function Toolbar({
 }
 
 function NameCell({ view, entry }: { view: ServiceView; entry: ResourceEntry }) {
+  const text = useText();
   const Icon = entryIcon(view, entry);
   const summary = view.summary ? view.summary(entry) : entry.attributes.summary;
   return (
@@ -180,7 +195,7 @@ function NameCell({ view, entry }: { view: ServiceView; entry: ResourceEntry }) 
       <span className="data-row-text">
         <span className="data-row-title">
           <span className="data-row-label" title={entry.id}>
-            {view.title?.(entry) ?? entry.name}
+            {text(view.title?.(entry)) || entry.name}
           </span>
           {view.badges && <span className="data-row-badges">{view.badges(entry)}</span>}
         </span>
@@ -191,16 +206,17 @@ function NameCell({ view, entry }: { view: ServiceView; entry: ResourceEntry }) 
 }
 
 function RowActions({ entry, onDelete }: { entry: ResourceEntry; onDelete: (entry: ResourceEntry) => void }) {
+  const t = useTranslations('settings.platform.system.data.browser');
   return (
     <span className="data-row-actions hover-reveal" onClick={(e) => e.stopPropagation()}>
-      <CopyButton value={entry.id} label="Copy id" />
+      <CopyButton value={entry.id} label={t('copyId')} />
       {entry.kind === 'container' && entry.actions.includes('delete') && (
         <Button
           variant="destructive-ghost"
           size="icon"
           className="h-7 w-7"
-          aria-label={`Delete ${entry.name}`}
-          title={`Delete ${entry.name}`}
+          aria-label={t('deleteNamed', { name: entry.name })}
+          title={t('deleteNamed', { name: entry.name })}
           onClick={() => onDelete(entry)}
         >
           <Trash2 size={14} aria-hidden="true" />
@@ -221,28 +237,32 @@ function ListLayout({
 }: {
   view: ServiceView;
   columns: Column[];
-  groupBy?: (entry: ResourceEntry) => string;
+  groupBy?: (entry: ResourceEntry) => Text;
   entries: ResourceEntry[];
   selected: string | null;
   onActivate: (entry: ResourceEntry) => void;
   onDelete: (entry: ResourceEntry) => void;
 }) {
+  const t = useTranslations('settings.platform.system.data.browser');
+  const tc = useTranslations('common');
+  const text = useText();
+  const groupOf = (entry: ResourceEntry) => (groupBy ? text(groupBy(entry)) : undefined);
   // The name always keeps room; extra columns scroll sideways in a narrow pane.
   const template = ['minmax(200px, 1fr)', ...columns.map((c) => c.width), '64px'].join(' ');
   return (
-    <div className="data-list" role="listbox" aria-label="Entries" style={{ ['--data-cols' as string]: template }}>
+    <div className="data-list" role="listbox" aria-label={t('entries')} style={{ ['--data-cols' as string]: template }}>
       <div className="data-list-head" aria-hidden="true">
-        <span>Name</span>
+        <span>{tc('name')}</span>
         {columns.map((c) => (
           <span key={c.id} className={c.align === 'end' ? 'data-align-end' : undefined}>
-            {c.label}
+            {text(c.label)}
           </span>
         ))}
         <span />
       </div>
       {entries.map((entry, i) => {
-        const group = groupBy?.(entry);
-        const newGroup = group !== undefined && (i === 0 || groupBy?.(entries[i - 1]) !== group);
+        const group = groupOf(entry);
+        const newGroup = group !== undefined && (i === 0 || groupOf(entries[i - 1]) !== group);
         return (
           <Fragment key={entry.id}>
             {newGroup && (
@@ -290,8 +310,10 @@ function CardsLayout({
   onActivate: (entry: ResourceEntry) => void;
   onDelete: (entry: ResourceEntry) => void;
 }) {
+  const t = useTranslations('settings.platform.system.data.browser');
+  const text = useText();
   return (
-    <div className="data-cards" role="listbox" aria-label="Entries">
+    <div className="data-cards" role="listbox" aria-label={t('entries')}>
       {entries.map((entry) => {
         const Icon = entryIcon(view, entry);
         const summary = view.summary ? view.summary(entry) : entry.attributes.summary;
@@ -305,12 +327,12 @@ function CardsLayout({
             selected={selected === entry.id}
             onClick={() => onActivate(entry)}
             icon={Icon}
-            title={view.title?.(entry) ?? entry.name}
+            title={text(view.title?.(entry)) || entry.name}
             titleHint={entry.id}
             actions={<RowActions entry={entry} onDelete={onDelete} />}
             badges={view.badges?.(entry)}
             summary={level.card ? undefined : summary}
-            facts={columns.map((c) => ({ id: c.id, label: c.label, value: c.render(entry) }))}
+            facts={columns.map((c) => ({ id: c.id, label: text(c.label), value: c.render(entry) }))}
           >
             {level.card?.(entry)}
           </DataCard>
@@ -321,6 +343,7 @@ function CardsLayout({
 }
 
 function LoadMore({ onVisible, loading }: { onVisible: () => void; loading: boolean }) {
+  const tc = useTranslations('common');
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const node = ref.current;
@@ -334,7 +357,7 @@ function LoadMore({ onVisible, loading }: { onVisible: () => void; loading: bool
   return (
     <div ref={ref} className="data-load-more">
       <Button variant="secondary" size="sm" onClick={onVisible} disabled={loading}>
-        {loading ? 'Loading…' : 'Load more'}
+        {loading ? tc('loading') : tc('loadMore')}
       </Button>
     </div>
   );
@@ -377,6 +400,11 @@ export function Browser({
   onCreate?: () => void;
   onDrop?: (files: File[]) => void;
 }) {
+  const t = useTranslations('settings.platform.system.data.browser');
+  const tc = useTranslations('common');
+  const text = useText();
+  const createLabel = useCreateLabel(view);
+  const many = text((level.noun ?? view.noun).many);
   const [lookup, setLookup] = useState('');
   const [dragging, setDragging] = useState(false);
   const columns = level.columns ?? [];
@@ -388,18 +416,18 @@ export function Browser({
     body = search ? (
       <EmptyState
         icon={<Search size={22} strokeWidth={1.5} />}
-        title="No matches"
-        description={`Nothing loaded matches “${search}”.${hasMore ? ' Load more entries to search further.' : ''}`}
+        title={t('noMatches')}
+        description={t('noMatchesText', { search, more: hasMore ? 'true' : 'false' })}
       />
     ) : (
       <EmptyState
         icon={<view.icon size={22} strokeWidth={1.5} />}
-        title={level.emptyTitle ?? `No ${(level.noun ?? view.noun).many} yet`}
-        description={level.emptyText}
+        title={level.emptyTitle ? text(level.emptyTitle) : t('emptyTitle', { many })}
+        description={level.emptyText ? text(level.emptyText) : undefined}
         action={
           onCreate && (
             <Button size="sm" onClick={onCreate}>
-              <Plus size={14} aria-hidden="true" /> {view.createLabel ?? `New ${view.noun.one}`}
+              <Plus size={14} aria-hidden="true" /> {createLabel}
             </Button>
           )
         }
@@ -454,8 +482,7 @@ export function Browser({
     >
       {failure && (
         <Notice tone="error" className="data-level-notice">
-          {failure.source === 'audit' ? 'Audit log: ' : ''}
-          {failure.reason}
+          {failure.source === 'audit' ? t('auditFailure', { reason: failure.reason }) : failure.reason}
         </Notice>
       )}
       {level.notice && <div className="data-level-notice">{level.notice}</div>}
@@ -468,19 +495,19 @@ export function Browser({
           }}
         >
           <p className="data-lookup-text">
-            This service cannot list these {(level.noun ?? view.noun).many}. Open one by its id.
+            {t('cannotList', { many })}
           </p>
           <div className="data-lookup-row">
             <Input
-              aria-label="Id to open"
-              placeholder="Id"
+              aria-label={t('idToOpen')}
+              placeholder={t('idPlaceholder')}
               value={lookup}
               onChange={(e) => setLookup(e.target.value)}
               autoComplete="off"
               spellCheck={false}
             />
             <Button type="submit" variant="secondary" disabled={!lookup.trim()}>
-              Open
+              {tc('open')}
             </Button>
           </div>
         </form>
@@ -490,7 +517,7 @@ export function Browser({
       {dragging && (
         <div className="data-drop-overlay" aria-hidden="true">
           <UploadCloud size={28} />
-          <p>Drop to upload here</p>
+          <p>{t('dropToUpload')}</p>
         </div>
       )}
     </div>

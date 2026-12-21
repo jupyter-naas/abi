@@ -13,6 +13,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { FolderOpen } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
 import { DatasetsDashboard } from '@/components/datasets/datasets-dashboard';
 import { DatasetTablePage, type DatasetTableTab } from '@/components/datasets/dataset-table-page';
@@ -54,6 +55,8 @@ export function PlatformDatasetTable({
   table: string;
   extraTabs?: DatasetTableTab[];
 }) {
+  const t = useTranslations('settings.platform.system.data.dashboards');
+  const tNav = useTranslations('settings.platform.nav.items');
   const api = useMemo(() => injected ?? createPlatformDatasetsApi(), [injected]);
   // History, as in a workspace; the resources API has none (501), so no tab here.
   const history = useHistoryTab(api, namespace, table);
@@ -70,7 +73,7 @@ export function PlatformDatasetTable({
   const [reloads, setReloads] = useState(0);
   const go = (query: string) => router.push(query ? `${pathname}?${query}` : pathname);
   return (
-    <SystemFrame title="Datasets" subtitle="Tables in the dataset warehouse, by namespace." bare>
+    <SystemFrame title={tNav('datasets')} subtitle={t('datasetsSubtitle')} bare>
       <div className="p-6">
         <DatasetTablePage
           key={reloads}
@@ -88,10 +91,10 @@ export function PlatformDatasetTable({
                 variant="secondary"
                 size="sm"
                 onClick={() => go(browserQuery(namespace, table))}
-                title="Replace the rows from CSV, upload a file or delete the table"
+                title={t('tableBrowseTitle')}
               >
                 <FolderOpen size={14} aria-hidden="true" />
-                Browse and edit
+                {t('browseAndEdit')}
               </Button>
               <SystemRefresh onClick={() => setReloads((n) => n + 1)} />
             </>
@@ -103,6 +106,8 @@ export function PlatformDatasetTable({
 }
 
 export function PlatformDatasetsDashboard({ api: injected, jobsApi }: { api?: DatasetsApi; jobsApi?: JobsApi | null }) {
+  const t = useTranslations('settings.platform.system.data.dashboards');
+  const tNav = useTranslations('settings.platform.nav.items');
   const api = useMemo(() => injected ?? createPlatformDatasetsApi(), [injected]);
   // The platform's jobs, read once for the page: Fresh / Stale badges.
   const { lineageFor } = useNamespaceJobs({ scope: 'platform', api: jobsApi });
@@ -128,18 +133,18 @@ export function PlatformDatasetsDashboard({ api: injected, jobsApi }: { api?: Da
         setError(null);
       })
       .catch((failure: unknown) => {
-        if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : 'Failed to load datasets');
+        if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : t('datasetsLoadFailed'));
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [api, reloads]);
+  }, [api, reloads, t]);
 
   const go = useCallback((query: string) => router.push(query ? `${pathname}?${query}` : pathname), [router, pathname]);
 
   return (
-    <SystemFrame title="Datasets" subtitle="Tables in the dataset warehouse, by namespace." bare>
+    <SystemFrame title={tNav('datasets')} subtitle={t('datasetsSubtitle')} bare>
       <div className="p-6">
         <DatasetsDashboard
           scope="platform"
@@ -154,9 +159,9 @@ export function PlatformDatasetsDashboard({ api: injected, jobsApi }: { api?: Da
           tableBadges={tableBadges}
           actions={
             <>
-              <Button variant="secondary" size="sm" onClick={() => go(browserQuery(namespace))} title="Create, upload and delete tables">
+              <Button variant="secondary" size="sm" onClick={() => go(browserQuery(namespace))} title={t('datasetsBrowseTitle')}>
                 <FolderOpen size={14} aria-hidden="true" />
-                Browse and edit
+                {t('browseAndEdit')}
               </Button>
               <SystemRefresh onClick={() => setReloads((n) => n + 1)} />
             </>

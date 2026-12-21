@@ -62,5 +62,10 @@
     "text": "min s",
     "file": "src/app/settings/system/orchestrations/jobs-model.ts",
     "reason": "The unit symbols of a duration (min, s), the same in every language Nexus has; the numbers go through the formatter."
+  },
+  {
+    "text": "ops@example.com, cto@example.com",
+    "file": "src/app/settings/system/data/services/email.tsx",
+    "reason": "Sample email addresses shown as the To field's placeholder: the same in every language."
   }
 ]

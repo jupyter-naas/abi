@@ -13,6 +13,8 @@
  */
 import { useCallback, useEffect, useId, useState } from 'react';
 import { Camera, History, RotateCcw } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { formatter } from '@/i18n/format';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
@@ -33,24 +35,23 @@ import {
 import { headerWrap } from '@/components/ui/page-header';
 import { cn } from '@/lib/utils';
 
-const STATUS: Record<SnapshotStatus, { label: string; variant: 'success' | 'info' | 'destructive' | 'warning' }> = {
-  complete: { label: 'Complete', variant: 'success' },
-  running: { label: 'Running', variant: 'info' },
-  failed: { label: 'Failed', variant: 'destructive' },
-  incomplete: { label: 'Incomplete', variant: 'warning' },
+const STATUS: Record<SnapshotStatus, 'success' | 'info' | 'destructive' | 'warning'> = {
+  complete: 'success',
+  running: 'info',
+  failed: 'destructive',
+  incomplete: 'warning',
 };
 
-const RUN_LABEL: Record<string, string> = {
-  triple_store_snapshot: 'Snapshot',
-  triple_store_restore: 'Restore',
-};
+const RUN_JOBS = ['triple_store_snapshot', 'triple_store_restore'];
 
 /** `20261202T010000Z` → a local date and time. */
 export function snapshotDate(snapshot: Pick<Snapshot, 'id' | 'created_at'>): string {
   const match = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z/.exec(snapshot.id);
   const iso = snapshot.created_at || (match ? `${match[1]}-${match[2]}-${match[3]}T${match[4]}:${match[5]}:${match[6]}Z` : '');
   const date = iso ? new Date(iso) : null;
-  return date && !Number.isNaN(date.getTime()) ? date.toLocaleString() : snapshot.id;
+  return date && !Number.isNaN(date.getTime())
+    ? formatter().dateTime(date, { dateStyle: 'medium', timeStyle: 'short' })
+    : snapshot.id;
 }
 
 type Step =
@@ -70,6 +71,8 @@ function RestorePicker({
   onGraph: (graph: string) => void;
   onAll: () => void;
 }) {
+  const t = useTranslations('settings.platform.system.data.services.snapshots');
+  const tc = useTranslations('common');
   const selectId = useId();
   const [mode, setMode] = useState<'graph' | 'all'>('graph');
   const [graph, setGraph] = useState(snapshot.graphs[0]?.iri ?? '');
@@ -77,18 +80,18 @@ function RestorePicker({
   return (
     <Dialog
       open
-      title="Restore from snapshot"
-      description={`Snapshot of ${snapshotDate(snapshot)}`}
+      title={t('restoreTitle')}
+      description={t('snapshotOf', { date: snapshotDate(snapshot) })}
       onClose={onCancel}
       onSubmit={next}
       className="kg-snapshot-restore"
       footer={
         <>
           <Button variant="ghost" onClick={onCancel}>
-            Cancel
+            {tc('cancel')}
           </Button>
           <Button onClick={next} disabled={mode === 'graph' && !graph}>
-            Continue
+            {tc('continue')}
           </Button>
         </>
       }
@@ -96,10 +99,10 @@ function RestorePicker({
       <fieldset className="flex flex-col gap-2">
         <label className="flex items-center gap-2">
           <input type="radio" name="restore-mode" value="graph" checked={mode === 'graph'} onChange={() => setMode('graph')} />
-          One graph
+          {t('oneGraph')}
         </label>
         {mode === 'graph' ? (
-          <Field label="Graph" htmlFor={selectId}>
+          <Field label={t('graph')} htmlFor={selectId}>
             <select
               id={selectId}
               className="h-9 w-full rounded-md border border-border bg-background px-2 text-sm"
@@ -108,7 +111,7 @@ function RestorePicker({
             >
               {snapshot.graphs.map((g) => (
                 <option key={g.iri} value={g.iri}>
-                  {g.iri} ({formatCount(g.triples)} triples)
+                  {t('graphOption', { iri: g.iri, count: g.triples })}
                 </option>
               ))}
             </select>
@@ -116,7 +119,7 @@ function RestorePicker({
         ) : null}
         <label className="flex items-center gap-2">
           <input type="radio" name="restore-mode" value="all" checked={mode === 'all'} onChange={() => setMode('all')} />
-          Everything ({snapshot.graph_count} graphs)
+          {t('everything', { count: snapshot.graph_count })}
         </label>
       </fieldset>
     </Dialog>
@@ -124,6 +127,8 @@ function RestorePicker({
 }
 
 export function KnowledgeGraphSnapshots() {
+  const t = useTranslations('settings.platform.system.data.services.snapshots');
+  const tc = useTranslations('common');
   const [view, setView] = useState<SnapshotsView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -152,7 +157,7 @@ export function KnowledgeGraphSnapshots() {
     const answer = await takeSnapshot();
     setStarting(false);
     if (answer.ok) {
-      setMessage(`Snapshot started (run ${answer.data.run_id}). It appears below when it finishes.`);
+      setMessage(t('started', { run: answer.data.run_id }));
       void reload();
     } else {
       setError(answer.reason);
@@ -174,7 +179,7 @@ export function KnowledgeGraphSnapshots() {
       return;
     }
     close();
-    setMessage(`Restore started (run ${answer.data.run_id}).`);
+    setMessage(t('restoreStarted', { run: answer.data.run_id }));
     void reload();
   };
 
@@ -182,11 +187,11 @@ export function KnowledgeGraphSnapshots() {
   const unavailable = !view
     ? null
     : !view.available
-      ? 'Snapshots are off: they need object storage and services.triple_store.snapshots.enabled.'
+      ? t('unavailable.off', { setting: 'services.triple_store.snapshots.enabled' })
       : !view.supported
-        ? 'This triple store keeps no named graphs it can clear one by one: snapshots are not available.'
+        ? t('unavailable.unsupported')
         : !view.jobs_available
-          ? 'The job host is unavailable: snapshots run as Orchestrations jobs.'
+          ? t('unavailable.noJobs')
           : null;
 
   return (
@@ -195,40 +200,45 @@ export function KnowledgeGraphSnapshots() {
         <div className={headerWrap.text}>
           <h3 id="kg-snapshots-title" className="flex items-center gap-2 text-base font-semibold">
             <History size={16} aria-hidden="true" />
-            Snapshots
+            {t('title')}
           </h3>
           <p className="text-sm text-muted-foreground">
-            Every named graph, written to object storage
-            {view?.schedule ? ` on schedule ${view.schedule}${view.time_zone ? ` (${view.time_zone})` : ''}` : ''}
-            {view?.retention ? `; the ${view.retention} newest are kept` : ''}.
+            {t('intro', {
+              schedule: view?.schedule ?? '',
+              hasSchedule: view?.schedule ? 'true' : 'false',
+              timeZone: view?.time_zone ?? '',
+              hasTimeZone: view?.time_zone ? 'true' : 'false',
+              retention: view?.retention ?? 0,
+              hasRetention: view?.retention ? 'true' : 'false',
+            })}
           </p>
         </div>
         <Button size="sm" onClick={snapshotNow} disabled={!canAct || starting} data-action="snapshot-now">
           {starting ? <Spinner size={14} /> : <Camera size={14} aria-hidden="true" />}
-          Snapshot now
+          {t('snapshotNow')}
         </Button>
       </div>
       {error ? <Notice tone="error">{error}</Notice> : null}
       {unavailable ? <Notice tone="warning">{unavailable}</Notice> : null}
       {message ? <Notice tone="success">{message}</Notice> : null}
       {view && view.snapshots.length === 0 && !unavailable ? (
-        <p className="text-sm text-muted-foreground">No snapshot yet.</p>
+        <p className="text-sm text-muted-foreground">{t('noSnapshot')}</p>
       ) : null}
       {view && view.snapshots.length > 0 ? (
         <table className="kg-snapshots-table w-full text-sm">
           <thead>
             <tr className="text-left text-muted-foreground">
-              <th className="py-1 font-medium">Date</th>
-              <th className="py-1 font-medium">Graphs</th>
-              <th className="py-1 font-medium">Triples</th>
-              <th className="py-1 font-medium">Size</th>
-              <th className="py-1 font-medium">Status</th>
-              <th className="py-1" aria-label="Actions" />
+              <th className="py-1 font-medium">{tc('date')}</th>
+              <th className="py-1 font-medium">{t('graphs')}</th>
+              <th className="py-1 font-medium">{t('triples')}</th>
+              <th className="py-1 font-medium">{tc('size')}</th>
+              <th className="py-1 font-medium">{tc('status')}</th>
+              <th className="py-1" aria-label={tc('actions')} />
             </tr>
           </thead>
           <tbody>
             {view.snapshots.map((snapshot) => {
-              const status = STATUS[snapshot.status] ?? STATUS.incomplete;
+              const status = Object.hasOwn(STATUS, snapshot.status) ? snapshot.status : 'incomplete';
               return (
                 <tr key={snapshot.id} className="kg-snapshot-row border-t border-border" data-snapshot={snapshot.id}>
                   <td className="py-2" title={snapshot.id}>{snapshotDate(snapshot)}</td>
@@ -236,7 +246,9 @@ export function KnowledgeGraphSnapshots() {
                   <td className="py-2">{formatCount(snapshot.triple_count)}</td>
                   <td className="py-2">{formatBytes(snapshot.size_bytes)}</td>
                   <td className="py-2">
-                    <Badge variant={status.variant} title={snapshot.error ?? undefined}>{status.label}</Badge>
+                    <Badge variant={STATUS[status]} title={snapshot.error ?? undefined}>
+                      {t('status', { status })}
+                    </Badge>
                   </td>
                   <td className="py-2 text-right">
                     {snapshot.status === 'complete' ? (
@@ -248,7 +260,7 @@ export function KnowledgeGraphSnapshots() {
                         data-action="restore"
                       >
                         <RotateCcw size={14} aria-hidden="true" />
-                        Restore…
+                        {t('restoreButton')}
                       </Button>
                     ) : null}
                   </td>
@@ -260,11 +272,11 @@ export function KnowledgeGraphSnapshots() {
       ) : null}
       {view && view.runs.length > 0 ? (
         <div className="kg-snapshot-runs text-sm">
-          <h4 className="mb-1 font-medium">Latest runs</h4>
+          <h4 className="mb-1 font-medium">{t('latestRuns')}</h4>
           <ul className="flex flex-col gap-1">
             {view.runs.slice(0, 5).map((run) => (
               <li key={run.run_id} className="flex items-center gap-2" data-run={run.run_id}>
-                <span>{RUN_LABEL[run.job] ?? run.job}</span>
+                <span>{RUN_JOBS.includes(run.job) ? t('runJob', { job: run.job }) : run.job}</span>
                 {run.graph ? <span className="font-mono text-xs text-muted-foreground">{run.graph}</span> : null}
                 <Badge variant={run.status === 'SUCCEEDED' ? 'success' : run.status === 'FAILED' || run.status === 'TIMED_OUT' ? 'destructive' : 'info'}>
                   {run.status.toLowerCase()}
@@ -287,9 +299,9 @@ export function KnowledgeGraphSnapshots() {
       {step?.kind === 'confirm-graph' ? (
         <ConfirmDialog
           open
-          title="Restore this graph?"
-          description={`${step.graph} is cleared, then reloaded from the snapshot of ${snapshotDate(step.snapshot)}. Changes made since are lost. Other graphs are not touched.`}
-          confirmLabel="Restore graph"
+          title={t('confirmGraphTitle')}
+          description={t('confirmGraphText', { graph: step.graph, date: snapshotDate(step.snapshot) })}
+          confirmLabel={t('restoreGraph')}
           confirmText={step.snapshot.id}
           busy={busy}
           error={restoreError}
@@ -300,9 +312,9 @@ export function KnowledgeGraphSnapshots() {
       {step?.kind === 'warn-all' ? (
         <ConfirmDialog
           open
-          title="Restore the whole store?"
-          description={`Every one of the ${step.snapshot.graph_count} graphs of this snapshot, system graphs included, is cleared and reloaded. Changes made to them since ${snapshotDate(step.snapshot)} are lost. Graphs created after the snapshot are kept.`}
-          confirmLabel="Continue"
+          title={t('warnAllTitle')}
+          description={t('warnAllText', { count: step.snapshot.graph_count, date: snapshotDate(step.snapshot) })}
+          confirmLabel={tc('continue')}
           onCancel={close}
           onConfirm={() => setStep({ kind: 'confirm-all', snapshot: step.snapshot })}
         />
@@ -310,9 +322,9 @@ export function KnowledgeGraphSnapshots() {
       {step?.kind === 'confirm-all' ? (
         <ConfirmDialog
           open
-          title="Confirm: restore everything"
-          description="This replaces every graph of the snapshot. It cannot be undone."
-          confirmLabel="Restore everything"
+          title={t('confirmAllTitle')}
+          description={t('confirmAllText')}
+          confirmLabel={t('restoreEverything')}
           confirmText={step.snapshot.id}
           busy={busy}
           error={restoreError}
