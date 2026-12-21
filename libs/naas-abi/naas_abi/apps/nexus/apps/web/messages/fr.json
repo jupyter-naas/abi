@@ -3149,7 +3149,744 @@
         }
       }
     },
-    "platform": {}
+    "platform": {
+      "system": {
+        "data": {}
+      },
+      "title": "Paramètres de la plateforme",
+      "forbidden": {
+        "checkFailedTitle": "Votre accès n’a pas pu être vérifié",
+        "checkFailedBody": "Le service des permissions n’a pas répondu. Réessayez dans un instant.",
+        "noAccessTitle": "Vous n’avez pas accès à cette page",
+        "noAccessBody": "La plateforme affiche ce que vos permissions vous permettent d’ouvrir. Demandez l’accès à un administrateur de la plateforme."
+      },
+      "jobsBadgeTitle": "{more, select, true {{count}+ exécutions en échec} other {{count, plural, one {# exécution en échec} other {# exécutions en échec}}}} depuis votre dernière visite",
+      "nav": {
+        "groups": {
+          "access": "Accès",
+          "features": "Fonctionnalités",
+          "system": "Système",
+          "observability": "Observabilité",
+          "resources": "Ressources",
+          "data": "Données"
+        },
+        "items": {
+          "general": "Général",
+          "theme": "Thème",
+          "organizations": "Organisations",
+          "users": "Utilisateurs",
+          "groups": "Groupes",
+          "policies": "Stratégies",
+          "features": "Fonctionnalités",
+          "coreServices": "Services principaux",
+          "modules": "Modules",
+          "serviceAccounts": "Comptes de service",
+          "approvals": "Approbations des modules",
+          "simulator": "Simulateur",
+          "models": "Modèles",
+          "agents": "Agents",
+          "apps": "Applications",
+          "datasets": "Jeux de données",
+          "files": "Fichiers",
+          "ontologies": "Ontologies",
+          "orchestrations": "Orchestrations",
+          "search": "Recherche",
+          "vectors": "Vecteurs",
+          "overview": "Vue d’ensemble",
+          "services": "Services",
+          "discovery": "Découverte",
+          "nats": "NATS",
+          "bus": "Bus",
+          "layers": "Couches",
+          "diagrams": "Diagrammes",
+          "traces": "Traces",
+          "activity": "Activité",
+          "requests": "Requêtes",
+          "workflows": "Workflows",
+          "drives": "Lecteurs",
+          "tables": "Tables Nexus",
+          "secrets": "Secrets",
+          "email": "E-mail",
+          "sourceControl": "Gestion de versions",
+          "codingEnvironments": "Environnements de code",
+          "knowledgeGraph": "Graphe de connaissances",
+          "vectorStore": "Base vectorielle",
+          "documents": "Documents",
+          "objectStorage": "Stockage d’objets",
+          "keyValue": "Clé-valeur",
+          "cache": "Cache",
+          "unknownService": "Service"
+        }
+      },
+      "access": {
+        "features": {
+          "title": "Fonctionnalités",
+          "badge": "{count, plural, one {# fonctionnalité} other {# fonctionnalités}}",
+          "columns": {
+            "feature": "Fonctionnalité",
+            "description": "Description",
+            "offered": "Proposée"
+          },
+          "offered": "Proposée",
+          "notOffered": "Non proposée",
+          "offer": "Proposer",
+          "takeBack": "Retirer",
+          "platform": {
+            "description": "Ce que la plateforme propose à chaque organisation : une organisation ne propose à ses espaces de travail que celles-ci",
+            "readFailed": "Impossible de lire ce que propose la plateforme.",
+            "offerDetail": "Chaque organisation pourra les proposer à ses espaces de travail, en un seul enregistrement.",
+            "takeBackDetail": "Plus aucune organisation ne les propose, et plus personne ne les utilise, en un seul enregistrement."
+          },
+          "newOrganizations": {
+            "description": "Ce qu’une nouvelle organisation propose d’abord à ses espaces de travail : copié une fois à sa création, les organisations créées avant gardent leur offre",
+            "readFailed": "Impossible de lire ce que proposent les nouvelles organisations.",
+            "offerDetail": "Les organisations créées à partir de maintenant les proposent, en un seul enregistrement ; celles créées avant gardent leur offre.",
+            "takeBackDetail": "Les organisations créées à partir de maintenant ne les proposent pas, en un seul enregistrement ; celles créées avant gardent leur offre."
+          },
+          "offeredNotice": "{count, plural, one {# fonctionnalité proposée.} other {# fonctionnalités proposées.}}",
+          "takenBackNotice": "{count, plural, one {# fonctionnalité retirée.} other {# fonctionnalités retirées.}}",
+          "saveFailed": "Impossible d’enregistrer.",
+          "loading": "Chargement des fonctionnalités…",
+          "empty": "Aucune fonctionnalité.",
+          "searchPlaceholder": "Rechercher une fonctionnalité, proposée, non proposée…",
+          "configure": "Configurer",
+          "offerRow": "Proposer {name}",
+          "notOfferedByPlatform": "La plateforme ne la propose pas : proposez-la d’abord là (Plateforme).",
+          "configureRow": "Configurer {name} →"
+        },
+        "noAccess": "Vous ne pouvez pas gérer les accès de la plateforme.",
+        "offer": {
+          "loading": "Chargement des organisations…",
+          "empty": "Aucune organisation à ouvrir.",
+          "platform": "Plateforme · chaque organisation",
+          "newOrganizations": "Nouvelles organisations · leur première offre"
+        },
+        "subtitles": {
+          "policies": "Chaque stratégie, rôles intégrés compris, et qui la détient à quel niveau",
+          "groups": "Des groupes de personnes, ce que chacun détient, et les revendications de connexion qui les remplissent",
+          "serviceAccounts": "Les comptes sous lesquels agissent les modules et les scripts, avec leurs stratégies et leurs clés",
+          "approvals": "Ce que chaque module demande à faire, approuvé ou restreint avant son exécution",
+          "simulator": "Demandez à l’IAM si quelqu’un peut faire quelque chose, et quelle instruction en décide"
+        }
+      },
+      "api": {
+        "noAnswer": "L’API n’a pas répondu.",
+        "answered": "L’API a répondu {status}.",
+        "forbidden": "Vous n’êtes pas autorisé à faire cela."
+      },
+      "drives": {
+        "title": "Lecteurs",
+        "count": "{count, plural, one {# lecteur} other {# lecteurs}}",
+        "subtitle": "Où la plateforme stocke les fichiers, selon sa configuration, et si chaque stockage répond",
+        "loading": "Chargement des lecteurs…",
+        "empty": "Aucun lecteur configuré",
+        "columns": {
+          "name": "Nom",
+          "type": "Type",
+          "provider": "Fournisseur",
+          "location": "Emplacement",
+          "status": "Statut"
+        },
+        "status": {
+          "reachable": "Accessible",
+          "unreachable": "Inaccessible"
+        },
+        "forbidden": "Seul un administrateur de la plateforme peut lister les lecteurs.",
+        "footnote": "Les lecteurs sont définis dans la configuration de la plateforme (<code>services.object_storage</code>). Les rôles et les stratégies décident qui ouvre quel dossier d’un lecteur. Le statut est une petite lecture du stockage, faite à l’ouverture de la page."
+      },
+      "models": {
+        "title": "Modèles",
+        "subtitle": "Avec quels modèles les personnes discutent directement, par niveau. Le modèle propre d’un agent est toujours autorisé.",
+        "sets": "Ensembles",
+        "setsHint": "Un Lecteur ne discute avec aucun modèle, un Membre avec l’ensemble par défaut des membres, un administrateur avec tous les modèles ; chaque Membre et Lecteur calcule des embeddings (recherche). Les ensembles viennent de la configuration et sont synchronisés à chaque démarrage : en lecture seule ici.",
+        "setNames": {
+          "member": "Ensemble par défaut des membres",
+          "all": "Tous les modèles",
+          "embeddings": "Modèles d’embedding"
+        },
+        "heldBy": {
+          "member": "Les Membres (le groupe du niveau), dans les espaces de travail dont ils font partie",
+          "all": "Les administrateurs d’espace de travail et d’organisation, et le groupe de capacité Models · all",
+          "embeddings": "Chaque Membre et Lecteur, pour la recherche"
+        },
+        "policyLine": "{made, select, yes {<link>{name}</link>} other {{name} · pas encore créée (créée au prochain démarrage)}} · détenue par {heldBy}",
+        "memberSetFrom": "Depuis <code>nexus_config.models.member_set</code>.",
+        "everyModel": "Tous les modèles",
+        "memberEmpty": "Vide : les Membres ne discutent directement avec aucun modèle (leurs agents utilisent toujours le leur).",
+        "noModel": "Aucun modèle.",
+        "group": "Groupe {name}",
+        "createGroup": "Créer le groupe {name}",
+        "groupNotMade": "Le groupe {name} n’est pas encore créé."
+      },
+      "workflows": {
+        "title": "Workflows",
+        "count": "{filtered, select, yes {{shown, number} sur {total, plural, one {# workflow} other {# workflows}}} other {{total, plural, one {# workflow} other {# workflows}}}}",
+        "description": "Chaque workflow et pipeline des modules de la plateforme, et si Orchestrations l’affiche. Les espaces de travail les activent dans leurs propres paramètres.",
+        "loading": "Chargement des workflows…",
+        "emptyTitle": "Aucun workflow",
+        "emptyDescription": "Les modules de la plateforme ne déclarent aucun workflow ni pipeline.",
+        "searchPlaceholder": "Rechercher des workflows…",
+        "columns": {
+          "name": "Nom",
+          "type": "Type",
+          "module": "Module",
+          "orchestration": "Orchestrations"
+        },
+        "exportColumns": {
+          "name": "Nom",
+          "key": "Clé",
+          "type": "Type",
+          "module": "Module",
+          "description": "Description",
+          "orchestration": "Orchestrations"
+        },
+        "shown": "Affiché",
+        "apiOnly": "Agents et API uniquement",
+        "loadFailed": "Impossible de charger les workflows.",
+        "loadFailedStatus": "Impossible de charger les workflows (HTTP {status})."
+      },
+      "tables": {
+        "title": "Tables Nexus",
+        "badge": "{tables, plural, one {# table} other {# tables}} · {rows, plural, one {# ligne} other {# lignes}}",
+        "subtitle": "Chaque table de la base de données Nexus, ses lignes et son schéma",
+        "exporting": "Export {done}/{total}",
+        "excelPerTable": "Excel (.xlsx), une feuille par table",
+        "searchPlaceholder": "Rechercher des tables, sections et descriptions…",
+        "searchLabel": "Rechercher des tables",
+        "filteredCount": "{shown, number} sur {total, plural, one {# table} other {# tables}}",
+        "clearFilters": "Effacer la recherche et les filtres",
+        "loading": "Chargement des tables…",
+        "columns": {
+          "table": "Table",
+          "section": "Section",
+          "description": "Description",
+          "rows": "Lignes",
+          "columns": "Colonnes"
+        },
+        "noMatch": "Aucune table ne correspond à la recherche et aux filtres",
+        "hideSchemaOf": "Masquer le schéma de {name}",
+        "showSchemaOf": "Afficher le schéma de {name}",
+        "hideSchema": "Masquer le schéma",
+        "showSchema": "Afficher le schéma",
+        "derivedTitle": "Dérivée du triple store : reconstruite là-bas, en lecture seule ici",
+        "derived": "Dérivée",
+        "loadFailedStatus": "Impossible de charger les tables (HTTP {status}).",
+        "loadFailed": "Impossible de charger les tables. Veuillez réessayer.",
+        "exportTableFailed": "Impossible d’exporter {name} (HTTP {status}).",
+        "exportFailed": "Impossible d’exporter les tables.",
+        "schema": {
+          "loading": "Chargement du schéma…",
+          "loadFailed": "Impossible de charger le schéma de {name}.",
+          "columns": {
+            "column": "Colonne",
+            "type": "Type",
+            "nullable": "Nullable",
+            "default": "Par défaut",
+            "keys": "Clés"
+          },
+          "maskedTitle": "Les valeurs sont masquées dans la vue de la table",
+          "masked": "masquée",
+          "primary": "primaire"
+        },
+        "table": {
+          "notAvailable": "Cette table n’est pas disponible.",
+          "loadFailedStatus": "Impossible de charger {name} (HTTP {status}).",
+          "loadFailed": "Impossible de charger {name}. Veuillez réessayer.",
+          "badge": "{name} · {rows, plural, one {# ligne} other {# lignes}} · {columns, plural, one {# colonne} other {# colonnes}}",
+          "excel": "Excel (.xlsx)",
+          "closeLabel": "Fermer, retour aux tables Nexus",
+          "searchPlaceholder": "Rechercher dans toutes les colonnes…",
+          "searchLabel": "Rechercher dans {name}",
+          "truncated": "Affichage des {shown, number} premières lignes sur {total, number}.",
+          "filteredCount": "{shown, number} sur {total, plural, one {# ligne} other {# lignes}}",
+          "loading": "Chargement de {name}…",
+          "noRows": "Aucune ligne",
+          "columnsList": "Colonnes : {columns}",
+          "noMatch": "Aucune ligne ne correspond à la recherche et aux filtres",
+          "pagesLabel": "Pages de la table",
+          "rowsRange": "Lignes {from, number} à {to, number} sur {total, number}",
+          "previousPage": "Page précédente",
+          "nextPage": "Page suivante",
+          "pageOf": "Page {page, number} sur {count, number}",
+          "footnote": "Vue en lecture seule de la table de la base de données. Cliquez sur une ligne pour l’ouvrir. Les identifiants (empreintes de mots de passe et de jetons, jetons de connexion, clés d’API, secrets) sont masqués, et les valeurs longues sont coupées à {limit, number} caractères."
+        },
+        "row": {
+          "removeAdminConfirm": "Retirer l’accès administrateur de la plateforme à {name} ?",
+          "updateFailed": "Impossible de mettre à jour l’utilisateur",
+          "cannotRemoveSelf": "Vous ne pouvez pas retirer votre propre accès administrateur de la plateforme",
+          "removeAdmin": "Retirer l’accès administrateur",
+          "makeAdmin": "Rendre administrateur de la plateforme",
+          "loadFailedStatus": "Impossible de charger cette ligne (HTTP {status}).",
+          "loadFailed": "Impossible de charger cette ligne. Veuillez réessayer.",
+          "loading": "Chargement de la ligne…",
+          "usersFootnote": "Les administrateurs de la plateforme accèdent aux Paramètres de la plateforme, aux services de la plateforme et au flux d’événements en direct. Les comptes listés sous <code>users:</code> dans la configuration sont promus à nouveau à chaque démarrage."
+        }
+      },
+      "organizations": {
+        "title": "Organisations",
+        "count": "{count, plural, one {# organisation} other {# organisations}}",
+        "filteredCount": "{shown, number} sur {total, plural, one {# organisation} other {# organisations}}",
+        "subtitle": "Chaque organisation de la plateforme : ouvrez ses paramètres, renommez-la, supprimez-la une fois qu’elle n’a plus d’espace de travail",
+        "create": "Créer une organisation",
+        "searchPlaceholder": "Rechercher un nom, un slug, un ID, une raison sociale, un lieu, un site web…",
+        "searchLabel": "Rechercher des organisations",
+        "loading": "Chargement des organisations…",
+        "empty": "Aucune organisation pour l’instant",
+        "noMatch": "Aucune organisation ne correspond à la recherche et aux filtres",
+        "columns": {
+          "name": "Organisation",
+          "id": "ID",
+          "legal_name": "Raison sociale",
+          "location": "Lieu",
+          "website": "Site web",
+          "created": "Créée le"
+        },
+        "exportColumns": {
+          "name": "Nom",
+          "slug": "Slug",
+          "id": "ID",
+          "legalName": "Raison sociale",
+          "city": "Ville",
+          "country": "Pays",
+          "website": "Site web",
+          "created": "Créée le"
+        },
+        "openSettings": "Ouvrir ses paramètres",
+        "openSettingsOf": "Ouvrir les paramètres de {name}",
+        "renameOf": "Renommer {name}",
+        "deleteOf": "Supprimer {name}",
+        "newNameOf": "Nouveau nom de {name}",
+        "deleteConfirm": "Saisissez <strong>{name}</strong> pour la supprimer. Une organisation n’est supprimée qu’une fois qu’elle n’a plus d’espace de travail.",
+        "typeToConfirm": "Saisissez {name} pour confirmer",
+        "deleteOrganization": "Supprimer l’organisation",
+        "notFound": "Organisation introuvable.",
+        "footnote": "Une ligne ouvre les paramètres propres de l’organisation : ses informations générales, son image de marque, ses membres et ses espaces de travail. Une organisation n’est supprimée qu’une fois qu’elle n’a plus d’espace de travail.",
+        "new": {
+          "title": "Nouvelle organisation",
+          "subtitle": "Son nom et ses informations générales ; l’image de marque, les membres et les espaces de travail suivent dans ses paramètres",
+          "create": "Créer l’organisation",
+          "slug": "Slug *",
+          "slugInvalid": "Lettres minuscules, chiffres et tirets, commençant et finissant par une lettre ou un chiffre.",
+          "slugHint": "Nomme l’organisation dans son adresse de connexion. Il ne peut pas être réutilisé.",
+          "offer": "Offre",
+          "offerFrom": "Commence avec l’offre de",
+          "platformDefault": "Offre par défaut de la plateforme pour les nouvelles organisations",
+          "offerHint": "Une copie, faite une fois : modifier la source plus tard ne change rien ici. Ses administrateurs l’élargissent ou la restreignent ensuite dans Accès.",
+          "contact": "Contact",
+          "address": "Adresse"
+        }
+      },
+      "users": {
+        "title": "Utilisateurs",
+        "count": "{count, plural, one {# utilisateur} other {# utilisateurs}}",
+        "filteredCount": "{shown, number} sur {total, plural, one {# utilisateur} other {# utilisateurs}}",
+        "subtitle": "Chaque compte de la plateforme, et les personnes invitées qui ne se sont pas encore connectées",
+        "holdersSubtitle": "Les personnes qui détiennent un rôle ou une stratégie sur la plateforme",
+        "exportWaitsForRoles": "Disponible une fois tous les rôles lus",
+        "create": "Créer un utilisateur",
+        "searchPlaceholder": "Rechercher un nom, un e-mail, un ID IAM, un statut, une organisation…",
+        "searchLabel": "Rechercher des utilisateurs",
+        "loading": "Chargement des utilisateurs…",
+        "empty": "Aucun utilisateur pour l’instant",
+        "noMatch": "Aucun utilisateur ne correspond à la recherche et aux filtres",
+        "notFound": "Utilisateur introuvable.",
+        "columns": {
+          "user": "Utilisateur",
+          "iam": "ID IAM",
+          "status": "Statut",
+          "organizations": "Organisations",
+          "role": "Rôle",
+          "created": "Créé le"
+        },
+        "exportColumns": {
+          "name": "Nom",
+          "email": "E-mail",
+          "iamId": "ID IAM",
+          "status": "Statut",
+          "deactivated": "Désactivé",
+          "organizations": "Organisations",
+          "role": "Rôle",
+          "created": "Créé le",
+          "provider": "Fournisseur d’identité"
+        },
+        "words": {
+          "signedIn": "Connecté",
+          "invited": "Invité, pas encore",
+          "deactivated": "Désactivé",
+          "active": "Actif",
+          "noRole": "Aucun rôle",
+          "noOrganization": "Aucune organisation",
+          "noDate": "Aucune date",
+          "noIamId": "Pas encore"
+        },
+        "editName": "Modifier le nom",
+        "editNameOf": "Modifier le nom de {email}",
+        "removeAdmin": "Retirer l’administration de la plateforme",
+        "makeAdmin": "Rendre administrateur de la plateforme",
+        "removeAdminFrom": "Retirer l’administration de la plateforme à {email}",
+        "makeAdminOf": "Rendre {email} administrateur de la plateforme",
+        "removeAdminConfirm": "Retirer l’administration de la plateforme à {email} ?",
+        "removeAdminDetail": "Cette personne perd tous les droits sur la plateforme qui vont avec.",
+        "makeAdminConfirm": "Rendre {email} administrateur de la plateforme ?",
+        "makeAdminDetail": "Cette personne pourra alors tout faire, partout, sur la plateforme.",
+        "reactivate": "Réactiver",
+        "reactivateOf": "Réactiver {email}",
+        "deactivate": "Désactiver",
+        "deactivateTitle": "Désactiver : aucune connexion, aucun appel d’API ; données et appartenances conservées",
+        "deactivateOf": "Désactiver {email}",
+        "deactivateConfirm": "Désactiver {email} ?",
+        "deactivateDetail": "Cette personne ne peut plus se connecter ni appeler l’API. Ses données et ses appartenances sont conservées.",
+        "deleteOf": "Supprimer {email}",
+        "openPerson": "Ouvrir ses rôles et permissions",
+        "noIamUser": "L’IAM n’a pas encore d’utilisateur pour cette personne",
+        "you": "Vous",
+        "newNameOf": "Nouveau nom de {email}",
+        "readingDeletion": "Lecture de ce qui sera supprimé…",
+        "deleteConfirm": "Saisissez <strong>{email}</strong> pour supprimer le compte.",
+        "typeToConfirm": "Saisissez {email} pour confirmer",
+        "deleteAccount": "Supprimer le compte",
+        "footnote": "Une ligne ouvre la page de la personne, où ses rôles, groupes et stratégies à chaque niveau sont visibles, attachés et détachés, et où vous pouvez voir Nexus comme elle. La désactivation bloque sa connexion auprès du fournisseur d’identité et chaque appel d’API, et conserve ses données et ses appartenances. Personne ne se désactive, ne se supprime ni ne se rétrograde soi-même, et la plateforme garde toujours un administrateur.",
+        "deletion": {
+          "heading": "Supprimer {email} retire :",
+          "providerManaged": "Rien chez {provider} : ses personnes y sont gérées, supprimez donc aussi le compte là-bas.",
+          "providerAccount": "Son compte chez le fournisseur d’identité, {provider}.",
+          "iamUser": "Son utilisateur IAM, <code>{user}</code>, avec {attachments, plural, one {# attachement de stratégie} other {# attachements de stratégie}} et son appartenance à {groups, plural, one {# groupe} other {# groupes}}.",
+          "memberships": "Ses appartenances :",
+          "membership": "{role} de {label}",
+          "noMembership": "Aucune appartenance à une organisation ou à un espace de travail.",
+          "sessions": "{sessions, plural, one {# session connectée} other {# sessions connectées}} et {keys, plural, one {# clé d’API} other {# clés d’API}}.",
+          "invitations": "{count, plural, one {# invitation en attente} other {# invitations en attente}}.",
+          "staysHeading": "Ce qui reste :",
+          "staysIn": "Ce que cette personne a écrit dans ces espaces de travail (conversations, fichiers, graphes, agents…) y reste :",
+          "staysAnywhere": "Ce que cette personne a écrit reste partout : aucun de ses espaces de travail n’est supprimé."
+        },
+        "invite": {
+          "invited": "{email} invité.",
+          "renewed": "Invitation de {email} renouvelée.",
+          "accountMade": "Son compte a été créé chez le fournisseur d’identité.",
+          "provisioningSkipped": "Aucun compte n’a été créé chez le fournisseur d’identité (vous ne pouvez pas en créer là-bas). L’e-mail lui demande de se connecter avec un compte qu’elle y a, ou de demander à un administrateur d’en créer un.",
+          "emailSent": "Un lien de connexion lui a été envoyé par e-mail.",
+          "emailNotSent": "Aucun e-mail n’a pu être envoyé : envoyez-lui vous-même le lien de connexion."
+        },
+        "new": {
+          "title": "Créer un utilisateur",
+          "subtitle": "Ajoutez quelqu’un à la plateforme : son compte est créé chez le fournisseur d’identité s’il n’existe pas encore",
+          "backToUsers": "Retour aux utilisateurs",
+          "email": "E-mail *",
+          "emailInvalid": "Saisissez une adresse e-mail.",
+          "fullName": "Nom complet",
+          "fullNameHint": "Utilisé pour un nouveau compte ; un compte existant garde son nom",
+          "roleHint": "Les administrateurs de la plateforme gèrent toute la plateforme : chaque organisation, espace de travail et utilisateur.",
+          "provider": "Fournisseur d’identité",
+          "providerManaged": "Ce fournisseur gère ses personnes : la personne se connecte avec le compte qu’elle y a.",
+          "footnote": "Ses organisations, espaces de travail et niveau se donnent sur la page Utilisateurs de chaque organisation.",
+          "roleIncomplete": "Son Rôle n’est pas entièrement créé : {reason}. Ouvrez sa page pour le terminer.",
+          "roleIncompleteUnknown": "Son Rôle n’est pas entièrement créé : erreur inconnue. Ouvrez sa page pour le terminer."
+        },
+        "person": {
+          "noAccount": "Cette personne n’a pas encore de compte.",
+          "organizations": "Organisations",
+          "organizationsHint": "Les organisations auxquelles elle appartient. Ses espaces de travail, groupes et stratégies y sont modifiés sur sa page dans chacune.",
+          "noOrganization": "Dans aucune organisation.",
+          "administers": "L’administre",
+          "member": "Membre",
+          "theirPage": "Sa page là-bas"
+        }
+      },
+      "general": {
+        "title": "Général",
+        "subtitle": "L’identité que partagent toutes les organisations de cette plateforme : couleurs, nom, logo, page de connexion et adresses",
+        "readFailed": "L’identité du site n’a pas pu être lue.",
+        "saveFailed": "Les couleurs n’ont pas pu être enregistrées.",
+        "saved": "Enregistré !",
+        "saving": "Enregistrement…",
+        "saveChanges": "Enregistrer les modifications",
+        "conflicts": "Modifié ailleurs depuis le début de votre édition : {fields}. Enregistrer garde votre version.",
+        "conflictFields": {
+          "primary_color": "Principale",
+          "accent_color": "Accent",
+          "customized": "Réinitialisation"
+        },
+        "unsaved": "Modifications non enregistrées.",
+        "discard": "Annuler les modifications",
+        "logoAlt": "Logo de la plateforme",
+        "sharedAt": "{address} · Partagé par toutes les organisations",
+        "shared": "Partagé par toutes les organisations",
+        "identityHint": "Défini dans la configuration de la plateforme, sous <code>tenant:</code>, et appliqué au prochain démarrage ; les couleurs se règlent ici, par-dessus celles de la configuration. Le logo et les couleurs propres d’une organisation, dans ses paramètres d’Image de marque, s’appliquent à l’intérieur de celle-ci, et les couleurs d’un espace de travail à l’intérieur de l’espace de travail.",
+        "colors": "Couleurs",
+        "colorsHint": "Les écrans propres à la plateforme : Paramètres de la plateforme, la page de connexion, la page sans espace de travail.",
+        "resetTitle": "Revenir aux couleurs de la configuration (tenant:)",
+        "reset": "Revenir à la configuration",
+        "primaryColor": "Couleur principale",
+        "accentColor": "Couleur d’accent",
+        "current": "Actuelle : {color}{configured, select, yes { (configuration)} other {}}",
+        "shown": "Affichée",
+        "hidden": "Masquée",
+        "sections": {
+          "identity": "Identité du site",
+          "logo": "Logo par défaut",
+          "sign-in": "Page de connexion",
+          "addresses": "Adresses"
+        },
+        "rows": {
+          "name": "Nom",
+          "domain": "Domaine",
+          "tabTitle": "Titre de l’onglet",
+          "favicon": "Favicon",
+          "ogTitle": "Titre de l’aperçu de lien",
+          "ogDescription": "Description de l’aperçu de lien",
+          "ogImage": "Image de l’aperçu de lien",
+          "logo": "Logo carré",
+          "logoWide": "Logo large",
+          "emoji": "Emoji",
+          "backgroundColor": "Couleur de fond",
+          "cardColor": "Couleur de la carte",
+          "textColor": "Couleur du texte",
+          "fieldColor": "Couleur des champs",
+          "cornerRadius": "Rayon des coins",
+          "cardWidth": "Largeur de la carte",
+          "cardPadding": "Marge intérieure de la carte",
+          "font": "Police",
+          "backgroundImage": "Image de fond",
+          "footerText": "Texte de pied de page",
+          "termsLine": "Ligne des conditions",
+          "poweredByLine": "Ligne « Powered by »",
+          "webAddress": "Adresse web",
+          "apiAddress": "Adresse de l’API",
+          "ontologyNamespace": "Espace de noms de l’ontologie"
+        }
+      },
+      "theme": {
+        "title": "Thème",
+        "sections": "{count, plural, one {# section} other {# sections}}",
+        "description": "Le kit de conception à partir duquel chaque page de Nexus est construite (components/ui). Utilisez ces composants ; ne les restylez pas dans une fonctionnalité.",
+        "sectionsLabel": "Sections du thème",
+        "kit": {
+          "button": {
+            "label": "Boutons",
+            "use": "Chaque action. Principal une fois par vue ; secondaire, fantôme, destructif ; boutons-icônes dans les barres d’outils. 36 px dans les en-têtes (md), 32 px en ligne (sm)."
+          },
+          "copy-button": {
+            "label": "Bouton Copier",
+            "use": "Copie un ID, une clé ou une valeur, et une coche confirme : le « Copier l’ID » d’une page qui garde l’ID hors de l’écran."
+          },
+          "badge": {
+            "label": "Badges",
+            "use": "Un statut, un type, un nombre à côté d’un libellé. Mono pour les identifiants."
+          },
+          "input": {
+            "label": "Champs de saisie",
+            "use": "Input, Select, Textarea. Toujours dans un Field."
+          },
+          "checkbox": {
+            "label": "Case à cocher",
+            "use": "Un choix oui/non dans un formulaire ou une ligne de tableau ; indéterminée dans un en-tête « tout sélectionner »."
+          },
+          "field": {
+            "label": "Champ",
+            "use": "Libellé, contrôle, aide ou erreur. Remplace SettingsField, .org-settings-field, .account-profile-field."
+          },
+          "search-box": {
+            "label": "Champ de recherche",
+            "use": "Le seul champ de recherche : bordure neutre au focus, bouton d’effacement, Échap efface."
+          },
+          "notice": {
+            "label": "Avis",
+            "use": "Ligne de succès, d’erreur, d’avertissement ou d’information, avec une action facultative à sa droite ; LoadError est la ligne d’erreur d’une lecture qui a échoué, avec Réessayer. Remplace SettingsNotice et l’avis de l’explorateur de données."
+          },
+          "empty-state": {
+            "label": "État vide",
+            "use": "Une liste, un tableau ou un panneau sans contenu. Encadré sur une page, simple dans un panneau."
+          },
+          "status-line": {
+            "label": "Ligne de statut",
+            "use": "Le statut sur une ligne d’une page de paramètres (une modification enregistrée, annoncée) : haute d’une ligne dès le premier rendu, pour qu’un message ne déplace jamais le contenu en dessous."
+          },
+          "spinner": {
+            "label": "Chargement",
+            "use": "Spinner dans les boutons et les lignes ; Loading pour un panneau ou une page."
+          },
+          "progress": {
+            "label": "Progression",
+            "use": "L’avancement d’une longue tâche (une archive en préparation) ; sans chiffres, qu’elle est en cours."
+          },
+          "card": {
+            "label": "Carte",
+            "use": "Un bloc titré d’une page. Remplace SettingsSection et la section System."
+          },
+          "page-header": {
+            "label": "En-tête de page",
+            "use": "Titre, nombre, description, actions en haut à droite."
+          },
+          "kpi-card": {
+            "label": "Carte KPI",
+            "use": "Un nombre avec son libellé et sa tendance."
+          },
+          "toolbar": {
+            "label": "Barre d’outils",
+            "use": "La barre au-dessus d’un panneau : recherche et filtres à gauche, actions à droite."
+          },
+          "tabs": {
+            "label": "Onglets",
+            "use": "Soulignés au bord d’un panneau, segmentés dans une barre d’outils. Les flèches déplacent."
+          },
+          "menu": {
+            "label": "Menus",
+            "use": "Barres de menus (Fichier / Édition / Affichage), débordement (⋯) et menus de ligne, un seul style, sur Radix. Chaque barre d’application (Apps, Chat, Datasets, Documents, Events, Files, Graph, Home, Maps, Ontology, Search, Sheets, Slides, Tasks) est une MenuBar de Menus issus de données ; testId + itemTestIdPrefix nomment le déclencheur, le panneau et les lignes."
+          },
+          "hover-tip": {
+            "label": "Info-bulle",
+            "use": "Un titre et son usage, à côté d’un lien ou d’un sélecteur, après une pause (un lien 1 s, un sélecteur 1,5 s) : la colonne des Paramètres, ses sélecteurs. Reste dans l’écran."
+          },
+          "tree-row": {
+            "label": "Lignes de liste et d’arbre",
+            "use": "Listes et arbres de la barre latérale : flèche, icône, libellé, actions au survol."
+          },
+          "split-pane": {
+            "label": "Panneau divisé",
+            "use": "La poignée entre deux colonnes (barre latérale, navigation des paramètres, panneau IA)."
+          },
+          "dialog": {
+            "label": "Boîte de dialogue",
+            "use": "Chaque fenêtre modale, cinq largeurs : sm, md, lg, xl, full. Focus piégé, Échap ferme, ⌘↵ valide ; dismissible='{false}' la garde ouverte pendant qu’une action s’exécute."
+          },
+          "dialogs": {
+            "label": "Confirmation et saisie",
+            "use": "useConfirm (avec saisie de confirmation) et usePrompt au lieu de window.confirm / prompt."
+          },
+          "toast": {
+            "label": "Notification",
+            "use": "toast.success / toast.error depuis n’importe où ; une seule pile pour toute l’application. Une action au plus (Télécharger) ; une durée de 0 la garde jusqu’à sa fermeture."
+          }
+        },
+        "demo": {
+          "tipTitle": "Agents",
+          "tipDescription": "Les agents que vous pouvez utiliser ici, et ceux que cet espace de travail construit",
+          "hoverMe": "Survolez-moi",
+          "menu": {
+            "newFile": "Nouveau fichier",
+            "open": "Ouvrir…",
+            "view": "Affichage",
+            "export": "Exporter",
+            "csv": "CSV",
+            "excel": "Excel",
+            "spacing": "Espacement",
+            "compact": "Compact",
+            "spacious": "Aéré",
+            "pin": "Épingler (garde le menu ouvert)",
+            "notAvailable": "Indisponible",
+            "disabledWhy": "Une ligne désactivée indique toujours pourquoi au survol",
+            "note": "Une note explique pourquoi les lignes ci-dessus sont grisées.",
+            "file": "Fichier",
+            "undo": "Annuler",
+            "nothingToView": "Rien à afficher"
+          },
+          "grid": "Grille",
+          "list": "Liste",
+          "archive": "Archiver",
+          "leftPane": "Panneau gauche · {width} px",
+          "dragToResize": "Faites glisser pour redimensionner",
+          "rightPane": "Panneau droit",
+          "rows": {
+            "mdHeader": "md (en-tête)",
+            "smInline": "sm (en ligne)",
+            "icon": "icône",
+            "copy": "copie",
+            "variants": "variantes",
+            "statusLine": "ligne de statut",
+            "inline": "en ligne",
+            "progress": "progression",
+            "menuBar": "barre de menus",
+            "overflow": "débordement",
+            "link": "lien",
+            "sizes": "tailles",
+            "confirm": "confirmation",
+            "tones": "tons"
+          },
+          "primary": "Principal",
+          "secondary": "Secondaire",
+          "ghost": "Fantôme",
+          "link": "Lien",
+          "copyId": "Copier l’ID",
+          "neutral": "Neutre",
+          "running": "En cours",
+          "queued": "En file",
+          "degraded": "Dégradé",
+          "failed": "Échec",
+          "outline": "Contour",
+          "nameHint": "Visible par chaque membre.",
+          "acme": "Acme",
+          "emailError": "Saisissez une adresse e-mail.",
+          "member": "Membre",
+          "admin": "Administrateur",
+          "readOnly": "Lecture seule",
+          "descriptionPlaceholder": "À quoi sert cet espace de travail",
+          "weeklyDigest": "Envoyer un récapitulatif hebdomadaire",
+          "someRowsSelected": "Quelques lignes sélectionnées",
+          "searchPeople": "Rechercher des personnes…",
+          "noticeSuccess": "Modifications enregistrées.",
+          "noticeError": "L’espace de travail n’a pas pu être chargé. Réessayez dans un instant.",
+          "readAgain": "Relire",
+          "loadError": "Impossible de charger les agents.",
+          "noticeWarning": "Cette clé expire dans 3 jours.",
+          "noticeInfo": "Les membres voient cette page en lecture seule.",
+          "statusLine": "Lire tous les graphes : activé.",
+          "emptyKeysTitle": "Aucune clé d’API pour l’instant",
+          "emptyKeysDescription": "Créez une clé pour appeler l’API depuis un script.",
+          "createKey": "Créer une clé",
+          "noMemberMatches": "Aucun membre ne correspond à « {query} »",
+          "clearSearch": "Effacez la recherche pour voir tout le monde.",
+          "loadingMembers": "Chargement des membres…",
+          "preparingArchive": "Préparation de l’archive",
+          "waitingToStart": "En attente de démarrage",
+          "inWorkspaces": "dans {count, plural, one {# espace de travail} other {# espaces de travail}}",
+          "vsLastWeek": "par rapport à la semaine dernière",
+          "failedRuns": "Exécutions en échec",
+          "card": "Carte",
+          "paddedBody": "Corps avec marges",
+          "bodyText": "Texte du corps.",
+          "membersDescription": "Les personnes qui peuvent ouvrir cet espace de travail.",
+          "invite": "Inviter",
+          "inSettings": "Dans les paramètres",
+          "settingsHeaderDescription": "SettingsPageHeader ajoute Recharger à gauche des actions.",
+          "demoToolbar": "Barre d’outils de démonstration",
+          "searchFiles": "Rechercher des fichiers",
+          "layout": "Disposition",
+          "synced": "Synchronisé",
+          "scope": "Portée",
+          "mine": "Les miens",
+          "sharedWithMe": "Partagés avec moi",
+          "demoMenus": "Menus de démonstration",
+          "files": "Fichiers",
+          "toggleProjects": "Déplier Projets",
+          "projects": "Projets",
+          "roadmapOpen": "Feuille de route (ouverte)",
+          "projectInert": "project.json (inerte)",
+          "archiveConfirm": "Archiver cette page ?",
+          "archiveDetail": "Vous pourrez la restaurer depuis l’archive.",
+          "deleteWorkspaceConfirm": "Supprimer l’espace de travail « {name} » ?",
+          "deleteWorkspaceDetail": "Ses fichiers, conversations et agents sont supprimés. Cette action est irréversible.",
+          "typeToConfirm": "Saisir pour confirmer",
+          "roadmap": "Feuille de route",
+          "prompt": "Saisie",
+          "dialogTitle": "Boîte de dialogue · {size}",
+          "dialogDescription": "En-tête, corps défilant, pied.",
+          "submitShortcut": "⌘↵ pour enregistrer",
+          "notDismissible": "Impossible à fermer pendant 2 s",
+          "success": "Succès",
+          "info": "Info",
+          "toastSavedDetail": "L’espace de travail s’appelle désormais « Acme ».",
+          "toastDeleteFailed": "Suppression impossible",
+          "toastDeleteFailedDetail": "Le serveur a répondu 409 : la clé est utilisée.",
+          "toastExportStarted": "Export lancé",
+          "toastExportDetail": "Vous recevrez un lien par e-mail.",
+          "toastArchiveReady": "L’archive reports.zip est prête (1,2 Go)",
+          "toastArchiveDetail": "Disponible jusqu’à 14:30 (24 h).",
+          "toastDownloading": "Téléchargement de reports.zip",
+          "withAction": "Avec une action"
+        }
+      }
+    }
   },
   "admin": {},
   "access": {},

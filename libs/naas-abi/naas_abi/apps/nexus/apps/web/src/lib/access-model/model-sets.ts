@@ -14,25 +14,12 @@ import type { PolicyView } from '@/lib/iam-admin/types';
 
 export type ModelSetKey = 'member' | 'all' | 'embeddings';
 
-export const MODEL_SETS: { key: ModelSetKey; name: string; title: string; heldBy: string }[] = [
-  {
-    key: 'member',
-    name: 'Models · member',
-    title: 'Members’ default set',
-    heldBy: 'Members (the level group), in the workspaces they belong to',
-  },
-  {
-    key: 'all',
-    name: 'Models · all',
-    title: 'Every model',
-    heldBy: 'Workspace and organization admins, and the capability group Models · all',
-  },
-  {
-    key: 'embeddings',
-    name: 'Models · embeddings',
-    title: 'Embedding models',
-    heldBy: 'Every Member and Viewer, for search',
-  },
+/** Each set and its platform policy's name (an identifier); the page names the set and who holds it
+ *  by `key` (`settings.platform.models.sets`). */
+export const MODEL_SETS: { key: ModelSetKey; name: string }[] = [
+  { key: 'member', name: 'Models · member' },
+  { key: 'all', name: 'Models · all' },
+  { key: 'embeddings', name: 'Models · embeddings' },
 ];
 
 const MODEL_PREFIX = 'abi:model_registry:model/';

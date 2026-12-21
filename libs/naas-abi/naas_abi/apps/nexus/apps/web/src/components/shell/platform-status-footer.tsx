@@ -3,6 +3,7 @@
 import { type ReactNode } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
 import { ExternalLink, GitBranch, RefreshCw } from 'lucide-react';
 import { ApiStatusIndicator } from '@/components/shell/api-status-indicator';
 import { useCodeStore } from '@/stores/code';
@@ -92,6 +93,7 @@ function Slot({
 export function PlatformStatusFooter() {
   const t = useTranslations('shell.statusFooter');
   const tc = useTranslations('common');
+  const text = useText();
   const pathname = usePathname() || '';
   const router = useRouter();
   const fetchWorkspaces = useWorkspaceStore((s) => s.fetchWorkspaces);
@@ -326,7 +328,7 @@ export function PlatformStatusFooter() {
             'hover:bg-muted hover:text-foreground',
             refreshing && 'opacity-60',
           )}
-          title={refreshTitle}
+          title={text(refreshTitle)}
         >
           <RefreshCw size={11} className={cn(refreshing && 'animate-spin')} />
           <span className="hidden sm:inline">{tc('refresh')}</span>
