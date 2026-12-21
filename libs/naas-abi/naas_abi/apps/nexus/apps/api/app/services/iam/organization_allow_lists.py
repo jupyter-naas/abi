@@ -58,7 +58,6 @@ alone. It runs last of the start's offer moves (``main._offer_moves``), after
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -91,13 +90,12 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
     offer_statements,
     with_offer,
 )
+from naas_abi_core import logger
 from naas_abi_core.engine.call_context import as_service_account
 from naas_abi_core.services.iam.IAMPorts import IAMNotFoundError, ResourceNotFoundError
 from naas_abi_core.services.iam.policy import POLICY_VERSION
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
-
-logger = logging.getLogger(__name__)
 
 MIGRATION_NAME = "organization_allow_lists_v1"
 # Its starts that left an organization failed (``{"attempts": n}``), until it is recorded.
@@ -485,11 +483,8 @@ async def migrate(
         report.kept = sorted(c for c in policies if is_org_container(c))
     for container, done in sorted(report.converted.items()):
         logger.info(
-            "Organization allow-lists%s: %s (%s) converted: %s",
-            " (dry run)" if dry_run else "",
-            done.get("policy"),
-            container,
-            _summary(done),
+            f"Organization allow-lists{' (dry run)' if dry_run else ''}: "
+            f"{done.get('policy')} ({container}) converted: {_summary(done)}"
         )
     if dry_run:
         return report
@@ -503,28 +498,21 @@ async def migrate(
         if attempts < MAX_ATTEMPTS:
             await offer_moves.rewrite(db, ATTEMPTS_NAME, {"attempts": attempts})
             logger.warning(
-                "Organization allow-lists: %d organizations not converted yet (attempt %d of "
-                "%d, next start): %s",
-                len(report.failed),
-                attempts,
-                MAX_ATTEMPTS,
-                report.failed,
+                f"Organization allow-lists: {len(report.failed)} organizations not converted "
+                f"yet (attempt {attempts} of {MAX_ATTEMPTS}, next start): {report.failed}"
             )
             return report
         report.pending = dict(report.failed)
         logger.warning(
-            "Organization allow-lists: recorded after %d starts with %d organizations still "
-            "in an older form, left to the platform admin (a module denied in part the "
-            "deployment never listed, or a shape no older version wrote): %s",
-            attempts,
-            len(report.pending),
-            report.pending,
+            f"Organization allow-lists: recorded after {attempts} starts with "
+            f"{len(report.pending)} organizations still in an older form, left to the platform "
+            "admin (a module denied in part the deployment never listed, or a shape no older "
+            f"version wrote): {report.pending}"
         )
     await offer_moves.record(db, MIGRATION_NAME, report.to_dict())
     logger.info(
-        "Organization allow-lists: %d converted, %d already allow-lists",
-        len(report.converted),
-        len(report.kept),
+        f"Organization allow-lists: {len(report.converted)} converted, "
+        f"{len(report.kept)} already allow-lists"
     )
     return report
 

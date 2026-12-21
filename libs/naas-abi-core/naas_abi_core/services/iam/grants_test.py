@@ -1123,3 +1123,82 @@ def test_a_universe_with_nesting_has_only_names_that_can_exist():
     assert not overlaps(
         f"{W}/nexus:organization/*/triple_store:graph/*", ("*",), graphs
     )
+
+
+def _embeds_by_search(grant: str, held: str) -> bool:
+    """``_embeds`` with no shortcut: the alignment of tokens alone."""
+    g, h = grants._glob(grant), grants._glob(held)
+    within = [all(kind == grants._RUN for kind, _ in h[j:]) for j in range(len(h) + 1)]
+    for i in range(len(g) - 1, -1, -1):
+        kind, char = g[i]
+        row = [False] * (len(h) + 1)
+        for j in range(len(h) - 1, -1, -1):
+            held_kind, held_char = h[j]
+            if held_kind == grants._RUN:
+                row[j] = row[j + 1] or within[j]
+            elif held_kind == grants._ONE:
+                row[j] = (
+                    kind == grants._ONE
+                    or (kind == grants._LIT and char not in grants._MARK_CHARS)
+                ) and within[j + 1]
+            else:
+                row[j] = kind == grants._LIT and char == held_char and within[j + 1]
+        within = row
+    return within[0]
+
+
+def _patterns(count: int, seed: int) -> list[str]:
+    import random
+
+    rng = random.Random(seed)
+    steps = [
+        "abi:",
+        "module:agent/",
+        "bob/",
+        "hr/",
+        "Agent",
+        "*",
+        "?",
+        "x",
+        "/",
+        "\x01",
+    ]
+    found = {
+        "".join(rng.choice(steps) for _ in range(rng.randint(1, 6)))
+        for _ in range(count)
+    }
+    return sorted(found)
+
+
+def test_embeds_shortcuts_decide_as_the_alignment_does():
+    """Issue #2162: the literal prefix and suffix, and a pattern naming one name, decide
+    a pair without the alignment, never otherwise than it."""
+    patterns = _patterns(300, seed=7)
+    for grant in patterns:
+        for held in patterns:
+            assert grants._embeds(grant, held) == _embeds_by_search(grant, held), (
+                grant,
+                held,
+            )
+
+
+def test_meet_compares_only_compatible_prefixes_with_the_same_result():
+    """Issue #2162: an organization's allow-list names hundreds of patterns; ``_meet``
+    compares a pattern with those whose literal prefix opens or extends its own only."""
+
+    def meet_by_pairs(ours: list[str], theirs: list[str]) -> tuple[str, ...]:
+        found = dict.fromkeys(
+            p for p in ours if any(_embeds_by_search(p, t) for t in theirs)
+        )
+        found.update(
+            dict.fromkeys(
+                t for t in theirs if any(_embeds_by_search(t, p) for p in ours)
+            )
+        )
+        return tuple(found)
+
+    patterns = _patterns(400, seed=11)
+    for start in range(0, 40, 4):
+        ours = patterns[start : start + 4]
+        theirs = patterns[start * 5 :]
+        assert grants._meet(ours, theirs) == meet_by_pairs(ours, theirs)
