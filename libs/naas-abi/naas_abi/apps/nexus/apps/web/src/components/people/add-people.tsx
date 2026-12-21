@@ -251,7 +251,7 @@ export function AddPeople({
           >
             {!listing.ready ? (
               <li role="presentation" className="px-3 py-2 text-xs text-muted-foreground">
-                {t('searching')}
+                {tc('searching')}
               </li>
             ) : (
               options.map((option, index) => (

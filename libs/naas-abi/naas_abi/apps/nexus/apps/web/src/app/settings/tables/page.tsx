@@ -313,7 +313,7 @@ export default function NexusTablesPage() {
                 setColumnFilters(() => ({}));
               }}
             >
-              {t('clearFilters')}
+              {tc('clearSearchAndFilters')}
             </button>
           </p>
         )}

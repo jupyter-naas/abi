@@ -28,11 +28,12 @@ export const STATUS_FILTERS: { id: 'all' | 'active' | 'failed' | 'succeeded' | '
 /** The runs' status picker, a dropdown as the other Settings filters. */
 export function StatusSelect({ value, onChange }: { value: string[]; onChange: (statuses: string[]) => void }) {
   const t = useTranslations('settings.platform.system.orchestrations.runsList');
+  const tc = useTranslations('common');
   const active = STATUS_FILTERS.find((f) => f.statuses.join(',') === value.join(','))?.id ?? 'all';
   const options = useMemo(() => STATUS_FILTERS.map((f) => ({ value: f.id, label: t(`filters.${f.id}`) })), [t]);
   return (
     <SettingsFilterSelect
-      label={t('status')}
+      label={tc('status')}
       value={active}
       onChange={(id) => onChange(STATUS_FILTERS.find((f) => f.id === id)?.statuses ?? [])}
       options={options}
@@ -54,6 +55,7 @@ export function RunsList({
   onOpen: (run: RunSummary) => void;
 }) {
   const t = useTranslations('settings.platform.system.orchestrations.runsList');
+  const tCommon = useTranslations('common');
   const tz = useTimeZone();
   if (runs === null) return <Loading />;
   if (!runs.length) {
@@ -68,12 +70,12 @@ export function RunsList({
   return (
     <div className={`runs-list${showJob ? ' runs-list-with-job' : ''}`} role="listbox" aria-label={t('label')}>
       <div className="runs-head" aria-hidden="true">
-        <span>{t('status')}</span>
+        <span>{tCommon('status')}</span>
         {showJob && <span>{t('job')}</span>}
         <span>{t('run')}</span>
         <span>{t('trigger')}</span>
         <span>{t('started')}</span>
-        <span className="data-align-end">{t('duration')}</span>
+        <span className="data-align-end">{tCommon('duration')}</span>
         <span className="data-align-end">{t('attempt')}</span>
       </div>
       {runs.map((run) => {

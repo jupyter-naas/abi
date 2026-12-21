@@ -147,6 +147,7 @@ export function AuthorizedBy({
 
 function RecordFacts({ record, onOpenEvent }: { record: AuthorizationRecord; onOpenEvent?: (uri: string) => void }) {
   const t = useTranslations('activity.authorization');
+  const tc = useTranslations('common');
   const text = useText();
   const statement = statementText(record);
   return (
@@ -161,7 +162,7 @@ function RecordFacts({ record, onOpenEvent }: { record: AuthorizationRecord; onO
           </Badge>
           {record.reason ? <span className="ml-2 text-muted-foreground">{record.reason}</span> : null}
         </dd>
-        <dt>{t('policy')}</dt>
+        <dt>{tc('policy')}</dt>
         <dd>
           {record.policy_id ? (
             <>
@@ -185,7 +186,7 @@ function RecordFacts({ record, onOpenEvent }: { record: AuthorizationRecord; onO
         ) : null}
         {record.resource ? (
           <>
-            <dt>{t('resource')}</dt>
+            <dt>{tc('resource')}</dt>
             <dd className="data-mono">{record.resource}</dd>
           </>
         ) : null}

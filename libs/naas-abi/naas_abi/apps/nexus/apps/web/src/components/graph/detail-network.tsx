@@ -40,12 +40,13 @@ export function DetailNetwork({
   ontologyCards?: boolean;
 }) {
   const t = useTranslations('graph.detailNetwork');
+  const tc = useTranslations('common');
   const pin = layout === 'preview';
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const nodesById = useMemo(() => new Map(nodes.map(node => [node.id, node])), [nodes]);
   const edge = pin ? undefined : edges.find(item => item.id === selectedEdgeId);
   return (
-    <div className="graph-detail-network" data-layout={layout} aria-label={t('label')}>
+    <div className="graph-detail-network" data-layout={layout} aria-label={tc('network')}>
       <div className="graph-detail-network-canvas">
         <InstanceNetworkCanvas
           nodes={nodes}

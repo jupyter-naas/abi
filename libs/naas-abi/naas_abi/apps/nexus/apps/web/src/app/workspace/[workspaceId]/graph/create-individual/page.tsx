@@ -613,7 +613,7 @@ export default function CreateIndividualPage() {
 
               <div>
                 <label className="mb-2 block text-sm font-medium">
-                  {t('class')}
+                  {tc('class')}
                   <span className="ml-2 text-xs font-normal text-muted-foreground">
                     {t('classAggregated')}
                   </span>

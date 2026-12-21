@@ -249,6 +249,7 @@ function FilterDropdown({
   anchorRef: React.MutableRefObject<HTMLButtonElement | null>;
 }) {
   const t = useTranslations('graph.nodeTable');
+  const tCommon = useTranslations('common');
   const dropRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const [search, setSearch] = useState('');
@@ -318,7 +319,7 @@ function FilterDropdown({
           ref={inputRef}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder={t('searchValues')}
+          placeholder={tCommon('searchValues')}
           className="flex-1 bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
           onKeyDown={(e) => e.key === 'Escape' && onClose()}
         />
@@ -346,7 +347,7 @@ function FilterDropdown({
       {/* Value list */}
       <div className="overflow-y-auto">
         {displayed.length === 0 ? (
-          <p className="px-2 py-3 text-center text-xs text-muted-foreground">{t('noValues')}</p>
+          <p className="px-2 py-3 text-center text-xs text-muted-foreground">{tCommon('noValues')}</p>
         ) : (
           displayed.map((val) => (
             <label
@@ -488,7 +489,7 @@ function DataTable({ columns, rows, exportFilename, statsSlot }: { columns: ColD
             <ListFilter className="h-3 w-3 shrink-0" />
             <span>{t('rowsShown', { shown: sorted.length, total: rows.length })}</span>
             <button onClick={clearAllFilters} className="ml-auto underline hover:text-foreground">
-              {t('clearFilters')}
+              {tc('clearAllFilters')}
             </button>
           </div>
         )}

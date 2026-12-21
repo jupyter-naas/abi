@@ -15,6 +15,7 @@ import { ServicesForbidden } from '../services-forbidden';
 export default function ServiceDetailPage() {
   const params = useParams();
   const t = useTranslations('settings.organization.services');
+  const tc = useTranslations('common');
   const text = useText();
   const serviceId = typeof params?.serviceId === 'string' ? params.serviceId : '';
   const servicesPath = orgSettingsSectionPath(params?.orgId as string, 'services');
@@ -69,7 +70,7 @@ export default function ServiceDetailPage() {
             className={buttonVariants({ variant: 'secondary' })}
           >
             <ExternalLink size={14} />
-            {t('openInNewTab')}
+            {tc('openInNewTab')}
           </a>
         </div>
       </header>

@@ -72,6 +72,7 @@ function MetaRow({ label, value }: { label: string; value: string }) {
 /** Metadata for one app. Only rendered when the user explicitly asks for it. */
 function AppDetailView({ mod, onBack }: { mod: OpenAppModule; onBack: () => void }) {
   const t = useTranslations('shell.sidebar.apps');
+  const tc = useTranslations('common');
   return (
     <div className="flex flex-col h-full overflow-y-auto">
       <button
@@ -129,12 +130,12 @@ function AppDetailView({ mod, onBack }: { mod: OpenAppModule; onBack: () => void
         )}
 
         {/* Meta */}
-        {mod.module_name && <MetaRow label={t('meta.module')} value={mod.module_name} />}
+        {mod.module_name && <MetaRow label={tc('module')} value={mod.module_name} />}
         {mod.maintainer && <MetaRow label={t('meta.maintainer')} value={mod.maintainer} />}
         {mod.author && <MetaRow label={t('meta.author')} value={mod.author} />}
-        {mod.tier && <MetaRow label={t('meta.tier')} value={mod.tier} />}
-        {mod.version && <MetaRow label={t('meta.version')} value={mod.version} />}
-        {mod.license && <MetaRow label={t('meta.license')} value={mod.license} />}
+        {mod.tier && <MetaRow label={tc('tier')} value={mod.tier} />}
+        {mod.version && <MetaRow label={tc('version')} value={mod.version} />}
+        {mod.license && <MetaRow label={tc('license')} value={mod.license} />}
         {mod.keywords && mod.keywords.length > 0 && (
           <MetaRow label={t('meta.keywords')} value={mod.keywords.join(', ')} />
         )}
@@ -153,7 +154,7 @@ function AppDetailView({ mod, onBack }: { mod: OpenAppModule; onBack: () => void
             rel="noopener noreferrer"
             className="flex w-full items-center justify-center gap-1.5 py-2 text-xs font-semibold bg-workspace-accent text-white hover:bg-workspace-accent/90 transition-colors rounded"
           >
-            <ExternalLink size={12} /> {t('openInNewTab')}
+            <ExternalLink size={12} /> {tc('openInNewTab')}
           </a>
         )}
       </div>
@@ -163,6 +164,7 @@ function AppDetailView({ mod, onBack }: { mod: OpenAppModule; onBack: () => void
 
 export function AppsSection({ collapsed, detailOnly }: { collapsed: boolean; detailOnly?: boolean }) {
   const t = useTranslations('shell.sidebar.apps');
+  const tCommon = useTranslations('common');
   const tApps = useTranslations('apps.facets');
   const currentWorkspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
   const openAppModule = useWorkspaceStore((s) => s.openAppModule);
@@ -431,7 +433,7 @@ export function AppsSection({ collapsed, detailOnly }: { collapsed: boolean; det
     <CollapsibleSection
       id="apps"
       icon={<LayoutGrid size={18} />}
-      label={t('label')}
+      label={tCommon('apps')}
       description={t('description')}
       href={basePath}
       collapsed={collapsed}

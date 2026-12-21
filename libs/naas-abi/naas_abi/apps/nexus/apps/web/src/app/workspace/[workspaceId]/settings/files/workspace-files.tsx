@@ -350,7 +350,7 @@ export function WorkspaceFiles({
     {dirty ? (
       <div className="org-settings-general-draft" role="status">
         <p className="org-settings-general-draft-text">
-          {draft.conflicts.length > 0 ? t('draft.conflicts') : t('draft.unsaved')}
+          {draft.conflicts.length > 0 ? t('draft.conflicts') : tc('unsavedChanges')}
         </p>
         <button
           type="button"
@@ -361,7 +361,7 @@ export function WorkspaceFiles({
           disabled={saving}
           className="org-settings-general-draft-discard"
         >
-          {t('draft.discard')}
+          {tc('discardChanges')}
         </button>
       </div>
     ) : null}

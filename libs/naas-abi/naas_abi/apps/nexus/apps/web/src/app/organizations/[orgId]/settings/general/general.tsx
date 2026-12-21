@@ -89,6 +89,7 @@ export default function OrganizationGeneralPage() {
   const orgId = params.orgId as string;
   const tLanguage = useTranslations('settings.organization.general.language');
   const t = useTranslations('settings.organization.general');
+  const tc = useTranslations('common');
   const text = useText();
   const { organization: ORGANIZATION_FIELDS, contact: CONTACT_FIELDS, address: ADDRESS_FIELDS } = useIdentityFields();
   const fieldLabels: Record<string, string> = Object.fromEntries([
@@ -255,7 +256,7 @@ export default function OrganizationGeneralPage() {
             }
           >
             <Save size={16} />
-            {saved ? t('saved') : saving ? t('saving') : t('save')}
+            {saved ? tc('savedBang') : saving ? t('saving') : t('save')}
           </button>
         }
       />
@@ -269,10 +270,10 @@ export default function OrganizationGeneralPage() {
           <p className="org-settings-general-draft-text">
             {draft.conflicts.length > 0
               ? t('draft.conflicts', { fields: draft.conflicts.map((f) => fieldLabels[f] ?? f).join(', ') })
-              : t('draft.unsaved')}
+              : tc('unsavedChanges')}
           </p>
           <button type="button" onClick={draft.discard} className="org-settings-general-draft-discard">
-            {t('draft.discard')}
+            {tc('discardChanges')}
           </button>
         </div>
       ) : null}

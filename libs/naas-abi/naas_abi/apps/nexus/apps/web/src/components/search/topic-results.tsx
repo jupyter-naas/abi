@@ -42,7 +42,7 @@ export function TopicResults({
       <div className="flex items-center justify-between gap-2 px-1 text-xs text-muted-foreground">
         <span aria-live="polite">
           {loading && !items.length
-            ? t('searching')
+            ? tc('searching')
             : query
               ? t('countMatching', { count: countLabel, noun, query })
               : t('count', { count: countLabel, noun })}

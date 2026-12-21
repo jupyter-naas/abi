@@ -20,6 +20,7 @@ type Props = {
 /** The app project's files (left column of the Apps editor). */
 export function AppFileTree({ files, selected, dirtyPaths, entry, onSelect, onCreate, onDelete }: Props) {
   const t = useTranslations('apps.editor.files');
+  const tc = useTranslations('common');
   const format = useFormatter();
   const tree = useMemo(() => buildFileTree(files), [files]);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
@@ -91,7 +92,7 @@ export function AppFileTree({ files, selected, dirtyPaths, entry, onSelect, onCr
     <div className="flex h-full min-h-0 flex-col border-r border-border bg-background">
       <div className="flex items-center justify-between border-b border-border px-2 py-1.5">
         <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-          {t('title')}
+          {tc('files')}
         </span>
         <button
           type="button"

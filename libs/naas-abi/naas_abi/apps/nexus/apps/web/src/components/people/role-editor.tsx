@@ -37,6 +37,7 @@ export function RoleEditor({
   reachesOtherwise?: boolean;
 }) {
   const t = useTranslations('people.roleEditor');
+  const tc = useTranslations('common');
   const known = new Map([...options.groups, ...options.policies].map((o) => [`${o.kind === 'policy' ? 'p' : 'g'}:${o.id}`, o]));
   const chosen = [
     ...value.groups.map((id) => known.get(`g:${id}`)),
@@ -49,7 +50,7 @@ export function RoleEditor({
   return (
     <div className="space-y-2" data-role-editor>
       <div className="flex flex-wrap gap-1.5" data-role-tags>
-        {chosen.length === 0 && <span className="text-xs text-muted-foreground">{t('noRole')}</span>}
+        {chosen.length === 0 && <span className="text-xs text-muted-foreground">{tc('noRole')}</span>}
         {chosen.map((option) => (
           <span
             key={`${option.kind}:${option.id}`}
@@ -88,7 +89,7 @@ export function RoleEditor({
         >
           <option value="">{t('addPlaceholder')}</option>
           {more.some((o) => o.kind !== 'policy') && (
-            <optgroup label={t('groups')}>
+            <optgroup label={tc('groups')}>
               {more
                 .filter((o) => o.kind !== 'policy')
                 .map((o) => (
@@ -99,7 +100,7 @@ export function RoleEditor({
             </optgroup>
           )}
           {more.some((o) => o.kind === 'policy') && (
-            <optgroup label={t('policies')}>
+            <optgroup label={tc('policies')}>
               {more
                 .filter((o) => o.kind === 'policy')
                 .map((o) => (

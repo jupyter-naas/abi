@@ -290,10 +290,10 @@ export function MemberRoleSection({
           <div data-role-list="workspaces">{person === undefined ? loading : list(heldWorkspaces, t('empty.workspaces'))}</div>
         </Card>
       )}
-      <Card title={t('groups')} description={t(`groupsHelp.${scope.kind}`)} actions={addButton('groups', moreGroups)}>
+      <Card title={tc('groups')} description={t(`groupsHelp.${scope.kind}`)} actions={addButton('groups', moreGroups)}>
         <div data-role-list="groups">{person === undefined ? loading : list(heldGroups, t('empty.groups'))}</div>
       </Card>
-      <Card title={t('policies')} description={t(`policiesHelp.${scope.kind}`)} actions={addButton('policies', morePolicies)}>
+      <Card title={tc('policies')} description={t(`policiesHelp.${scope.kind}`)} actions={addButton('policies', morePolicies)}>
         <div data-role-list="policies">{person === undefined ? loading : list(items.policies, t('empty.policies'))}</div>
       </Card>
       {picker && (

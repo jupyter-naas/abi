@@ -33,7 +33,7 @@ export function HomeMenuBar({
 
   return (
     <MenuBar label={t('label')} title={nav.label('home')} testId="home-menu-bar">
-      <Menu label={t('file')} testId="home-menu-file" items={fileItems} />
+      <Menu label={tc('file')} testId="home-menu-file" items={fileItems} />
       <Menu
         label={tc('edit')}
         testId="home-menu-edit"

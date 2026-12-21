@@ -94,7 +94,7 @@ export function SpanDetail({
 
       <dl className="span-facts">
         <div>
-          <dt>{t('duration')}</dt>
+          <dt>{tc('duration')}</dt>
           <dd>{formatSpanMs(span.duration_ms)}</dd>
         </div>
         <div>
@@ -169,7 +169,7 @@ export function SpanDetail({
 
       {Object.keys(span.resource).length > 0 && (
         <section className="data-section">
-          <h4 className="data-section-title">{t('resource')}</h4>
+          <h4 className="data-section-title">{tc('resource')}</h4>
           <Table entries={Object.entries(span.resource).sort(([a], [b]) => a.localeCompare(b))} />
         </section>
       )}

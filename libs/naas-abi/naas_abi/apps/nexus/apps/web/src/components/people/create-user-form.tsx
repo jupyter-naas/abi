@@ -471,7 +471,7 @@ export function CreateUserForm({
           {providers.choosable && (
             <div className="account-profile-field">
               <label className="account-profile-field-label" htmlFor="create-user-provider">
-                {t('provider')}
+                {tc('identityProvider')}
               </label>
               <select
                 id="create-user-provider"

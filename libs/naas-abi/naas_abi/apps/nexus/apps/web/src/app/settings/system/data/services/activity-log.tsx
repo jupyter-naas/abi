@@ -141,7 +141,7 @@ export function RequestPreview({ detail }: { detail: ResourceDetail }) {
             </dd>
           </div>
           <div>
-            <dt>{t('duration')}</dt>
+            <dt>{tc('duration')}</dt>
             <dd>
               <Duration ms={a.duration_ms as number | undefined} />
             </dd>

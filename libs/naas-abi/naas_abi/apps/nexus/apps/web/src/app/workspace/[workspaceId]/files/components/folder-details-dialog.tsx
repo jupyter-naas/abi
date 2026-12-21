@@ -60,7 +60,7 @@ export function FolderDetailsDialog({
 
   return (
     <Dialog
-      title={folder.name || t('folder')}
+      title={folder.name || tc('folder')}
       description={t('title')}
       icon={<Folder size={18} />}
       onClose={onClose}
@@ -89,7 +89,7 @@ export function FolderDetailsDialog({
         <dd title={folder.path}>{folder.path || '/'}</dd>
         <dt>{tc('size')}</dt>
         <dd data-testid="folder-details-size">{busy && !entry ? t('calculating') : text(view.size)}</dd>
-        <dt>{t('files')}</dt>
+        <dt>{tc('files')}</dt>
         <dd data-testid="folder-details-files">{text(view.files)}</dd>
         {at ? (
           <>

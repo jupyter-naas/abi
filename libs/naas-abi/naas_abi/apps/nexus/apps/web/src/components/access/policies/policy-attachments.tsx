@@ -63,6 +63,7 @@ export function PolicyAttachments({
   boundOf?: string | null;
 }) {
   const t = useTranslations('access.policies.attachments');
+  const tc = useTranslations('common');
   const levelLabel = useLevelText();
   const [items, setItems] = useState<AttachmentView[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -130,9 +131,9 @@ export function PolicyAttachments({
           <table className="access-table access-holding-table">
             <thead>
               <tr>
-                <th>{t('columns.who')}</th>
-                <th title={t('columns.scopeHint')}>{t('columns.scope')}</th>
-                <th aria-label={t('columns.actions')} />
+                <th>{tc('who')}</th>
+                <th title={t('columns.scopeHint')}>{tc('scope')}</th>
+                <th aria-label={tc('actions')} />
               </tr>
             </thead>
             <tbody>

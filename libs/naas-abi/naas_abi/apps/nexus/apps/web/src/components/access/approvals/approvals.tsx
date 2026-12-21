@@ -207,6 +207,7 @@ function Statements({
   onResource: (index: number, resource: string) => void;
 }) {
   const t = useTranslations('access.approvals');
+  const tCommon = useTranslations('common');
   return (
     <ol className="access-approval-statements">
       {document.statements.map((statement, index) => {
@@ -220,7 +221,7 @@ function Statements({
             </div>
             <div className="access-approval-columns">
               <ItemList
-                title={t('actions')}
+                title={tCommon('actions')}
                 values={statement.actions}
                 kept={editable ? choice[index].actions : null}
                 onToggle={(v) => onAction(index, v)}

@@ -364,7 +364,7 @@ export function FeatureAccess({
       {unsavedCount > 0 || Object.keys(rowErrors).length > 0 ? (
         <div className="org-settings-general-draft" role="status">
           <p className="org-settings-general-draft-text">
-            {unsavedCount > 0 ? t('draft.unsaved') : t('draft.refused')}
+            {unsavedCount > 0 ? tc('unsavedChanges') : t('draft.refused')}
           </p>
           <button
             type="button"
@@ -373,7 +373,7 @@ export function FeatureAccess({
             className="org-settings-general-draft-discard"
             data-action="discard"
           >
-            {t('draft.discard')}
+            {tc('discardChanges')}
           </button>
         </div>
       ) : null}

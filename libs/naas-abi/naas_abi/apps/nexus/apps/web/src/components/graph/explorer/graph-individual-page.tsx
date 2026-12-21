@@ -193,12 +193,13 @@ const READ_ONLY = 'account-profile-field-input account-profile-field-input-reado
 /** One value's box: an input, or a text area for a long one; read only without `onChange`. */
 function ValueBox({ id, value, label, title, onChange }: { id: string; value: string; label: string; title?: string; onChange?: (value: string) => void }) {
   const t = useTranslations('graph.individualPage');
+  const tCommon = useTranslations('common');
   const shared = {
     id,
     value,
     title,
     'aria-label': label,
-    placeholder: t('notSpecified'),
+    placeholder: tCommon('notSpecified'),
     readOnly: !onChange,
     onChange: onChange ? (event: { target: { value: string } }) => onChange(event.target.value) : undefined,
     className: onChange ? INPUT : READ_ONLY,
@@ -412,8 +413,8 @@ function InstancePicker({
         </button>
       </div>
       {search ? (
-        <ul className="graph-individual-instance-options" role="listbox" aria-label={t('instances')}>
-          {found.loading ? <li className="text-xs text-muted-foreground">{t('searching')}</li> : null}
+        <ul className="graph-individual-instance-options" role="listbox" aria-label={tc('instances')}>
+          {found.loading ? <li className="text-xs text-muted-foreground">{tc('searching')}</li> : null}
           {!found.loading && !items.length ? <li className="text-xs text-muted-foreground">{t('noInstanceNamed')}</li> : null}
           {items.map((item) => (
             <li key={item.uri}>
@@ -1154,14 +1155,14 @@ export function GraphIndividualPage({
               showId
               badge={
                 <>
-                  <span className="platform-users-badge access-policy-badge">{t('instanceBadge')}</span>
+                  <span className="platform-users-badge access-policy-badge">{tc('instance')}</span>
                   {canWrite ? null : (
                     <span
                       className="platform-users-badge access-policy-badge"
                       data-read-only=""
                       title={t('readOnlyTitle')}
                     >
-                      {t('readOnly')}
+                      {tc('readOnly')}
                     </span>
                   )}
                 </>
@@ -1206,7 +1207,7 @@ export function GraphIndividualPage({
                       className={saved ? 'org-settings-primary-button org-settings-primary-button-saved' : 'org-settings-primary-button'}
                     >
                       <Save size={16} aria-hidden />
-                      {saved ? t('savedBang') : saving ? tc('saving') : t('saveChanges')}
+                      {saved ? tc('savedBang') : saving ? tc('saving') : tc('saveChanges')}
                     </button>
                   </>
                 ) : undefined
@@ -1215,9 +1216,9 @@ export function GraphIndividualPage({
             {saveError ? <Notice tone="error">{text(saveError)}</Notice> : null}
             {dirty ? (
               <div className="org-settings-general-draft" role="status">
-                <p className="org-settings-general-draft-text">{t('unsaved')}</p>
+                <p className="org-settings-general-draft-text">{tc('unsavedChanges')}</p>
                 <button type="button" onClick={discard} className="org-settings-general-draft-discard">
-                  {t('discard')}
+                  {tc('discardChanges')}
                 </button>
               </div>
             ) : null}
@@ -1225,9 +1226,9 @@ export function GraphIndividualPage({
               <div className="account-profile-form-grid graph-individual-fields">
                 <div className="account-profile-field">
                   <label className="account-profile-field-label" htmlFor="individual-graph" title={graphUri}>
-                    {t('graph')}
+                    {tc('graph')}
                   </label>
-                  <ValueBox id="individual-graph" value={graphLabel || localName(graphUri)} label={t('graph')} title={graphUri} />
+                  <ValueBox id="individual-graph" value={graphLabel || localName(graphUri)} label={tc('graph')} title={graphUri} />
                 </div>
                 {fields.label ? (
                   <PropertyField
@@ -1282,7 +1283,7 @@ export function GraphIndividualPage({
               </div>
             </Card>
             <Card
-              title={t('dataProperties')}
+              title={tc('dataProperties')}
               description={t('dataPropertiesDescription', { count: fields.rest.length })}
             >
               {fields.rest.length ? (

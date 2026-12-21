@@ -92,7 +92,7 @@ export function OntologyMenuBar() {
   const views: OntologyMenuView[] = dictionary ? ['system', 'details', 'network', 'overview'] : ['network', 'overview', ...termTabs];
   const viewItems: MenuEntry[] = [
     { id: 'sidebar', kind: 'heading', label: t('sidebar') },
-    { id: 'files', label: t('files'), checked: !dictionary, onSelect: () => selectBrowser('files') },
+    { id: 'files', label: tc('files'), checked: !dictionary, onSelect: () => selectBrowser('files') },
     { id: 'dictionary', label: t('dictionary'), checked: dictionary, onSelect: () => selectBrowser('dictionary') },
     { id: 'sep-views', kind: 'separator' },
     ...views.map(view => ({ id: `view-${view}`, label: tViews(view), onSelect: () => navigate(view) })),
@@ -102,22 +102,22 @@ export function OntologyMenuBar() {
     { id: 'curved', label: t('curves'), checked: curved, onSelect: () => setConnectors('curved') },
     { id: 'sep-spacing', kind: 'separator' },
     {
-      id: 'spacing', kind: 'submenu', label: t('spacing'), value: tSpacing(spacing.value),
+      id: 'spacing', kind: 'submenu', label: tc('spacing'), value: tSpacing(spacing.value),
       items: ONTOLOGY_SPACING.map(option => ({
         id: option.value, label: tSpacing(option.value), checked: option.value === spacing.value,
         onSelect: () => router.replace(`${root}?${ontologySpacingRoute(query, option.value)}`, { scroll: false }),
       })),
     },
     { id: 'sep-refresh', kind: 'separator' },
-    { id: 'refresh', label: refreshing ? t('refreshing') : tc('refresh'), disabled: refreshing, onSelect: () => void refresh() },
+    { id: 'refresh', label: refreshing ? tc('refreshing') : tc('refresh'), disabled: refreshing, onSelect: () => void refresh() },
   ];
   return <MenuBar
     label={t('label')}
-    title={t('title')}
+    title={tc('ontology')}
     className="flex-wrap"
     trailing={refreshError && <span role="alert" className="ml-2 text-xs text-destructive">{refreshError}</span>}
   >
-    <Menu label={t('file')} items={fileItems} />
+    <Menu label={tc('file')} items={fileItems} />
     <Menu label={t('view')} items={viewItems} />
     {newTerm && openPath && <NewTermDialog kind={newTerm} ontology={openPath} onClose={() => setNewTerm(null)}
       onCreated={() => { setNewTerm(null); useOntologyStore.setState(state => ({ graphRefreshTrigger: state.graphRefreshTrigger + 1 })); }} />}

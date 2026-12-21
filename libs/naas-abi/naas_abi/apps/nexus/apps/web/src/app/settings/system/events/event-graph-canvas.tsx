@@ -526,7 +526,7 @@ export function EventGraphCanvas({
 
         {selectedNode && (
           <aside className="absolute right-3 top-3 max-h-[calc(100%-9rem)] w-64 overflow-y-auto rounded-lg border bg-background/95 p-3 text-xs shadow-sm">
-            <p className="text-[10px] uppercase tracking-wide text-muted-foreground">{t('inspect')}</p>
+            <p className="text-[10px] uppercase tracking-wide text-muted-foreground">{tc('inspect')}</p>
             <p className="mt-1 flex items-center gap-1.5 font-medium">
               <span
                 className="inline-block h-2 w-2 flex-shrink-0 rounded-full"

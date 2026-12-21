@@ -120,13 +120,13 @@ export function OntologyFileNetwork({ workspaceId, path, fileTerms, restrictions
   const inspected = selectedNode ? inspectorTerm(selectedNode, terms) : undefined;
   return <section className="ontology-dashboard-network" aria-label={t('label')}>
     {(quickFilters || items.length > 0 || slices?.loading || slices?.error) && <div className="ontology-dashboard-network-toolbar">
-      {quickFilters && <div className="flex items-center gap-1" role="group" aria-label={t('graph')}>
-        <button type="button" className="ontology-quick-filter" aria-pressed={zones} onClick={() => setZonesOn((on) => !on)}>{t('zone')}</button>
-        <button type="button" className="ontology-quick-filter" aria-pressed={showRestrictions} onClick={() => setRestrictionsOn((on) => !on)}>{t('restrictions')}</button>
+      {quickFilters && <div className="flex items-center gap-1" role="group" aria-label={tc('graph')}>
+        <button type="button" className="ontology-quick-filter" aria-pressed={zones} onClick={() => setZonesOn((on) => !on)}>{tc('zone')}</button>
+        <button type="button" className="ontology-quick-filter" aria-pressed={showRestrictions} onClick={() => setRestrictionsOn((on) => !on)}>{tc('restrictions')}</button>
         <button type="button" className="ontology-quick-filter" aria-pressed={showObjectProperties} onClick={() => setObjectPropertiesOn((on) => !on)}>{t('objectProperties')}</button>
       </div>}
       {items.length > 0 && <div className="ontology-dashboard-network-processes" role="group" aria-label={t('filterByProcess')}>
-        <span>{t('processes')}</span>
+        <span>{tc('processes')}</span>
         <button type="button" aria-pressed={!chosen.size} onClick={() => setSelected({ path, ids: new Set() })}>{tc('all')}</button>
         {items.map(item => <button type="button" key={item.id} aria-pressed={chosen.has(item.id)} title={item.path} onClick={() => toggle(item.id)}>
           {item.name.replace(/\s+Process Ontology$/i, '').replace(/\s+Ontology$/i, '')}

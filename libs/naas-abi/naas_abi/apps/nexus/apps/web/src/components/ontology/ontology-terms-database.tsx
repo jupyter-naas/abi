@@ -99,6 +99,7 @@ export function OntologyTermsDatabase({ workspaceId, kind, records, emptyLabel, 
   };
 }) {
   const t = useTranslations('ontology.ontologyTermsDatabase');
+  const tc = useTranslations('common');
   const allViewTypes = useMemo(() => new Map(ALL_TYPES.map((type): [TermViewType, ViewTypeDef<TermViewType>] => [type, { type, label: t(`views.${type}`), icon: VIEW_ICONS[type] }])), [t]);
   const text = useText();
   const schema = useTermsSchema();
@@ -152,9 +153,9 @@ export function OntologyTermsDatabase({ workspaceId, kind, records, emptyLabel, 
       count={count} countLabel={n => t('count', { noun, count: n })}
       defaultFilterProperty={kind === 'all' ? 'type' : kind === 'restriction' ? 'property' : 'definition'}
       groupedTypes={[]} drawnTypes={network || catalog ? [] : DRAWN_TYPES} annotatedTypes={network ? ['network'] : []} iconOnly singleRow flush
-      afterViews={network && <div className="ml-2 flex shrink-0 items-center gap-1" role="group" aria-label={t('graph')}>
-        <button type="button" className="ontology-quick-filter" aria-pressed={zones} onClick={() => setZones((on) => !on)}>{t('zone')}</button>
-        <button type="button" className="ontology-quick-filter" aria-pressed={restrictionsOn} onClick={() => setRestrictionsOn((on) => !on)}>{t('restrictions')}</button>
+      afterViews={network && <div className="ml-2 flex shrink-0 items-center gap-1" role="group" aria-label={tc('graph')}>
+        <button type="button" className="ontology-quick-filter" aria-pressed={zones} onClick={() => setZones((on) => !on)}>{tc('zone')}</button>
+        <button type="button" className="ontology-quick-filter" aria-pressed={restrictionsOn} onClick={() => setRestrictionsOn((on) => !on)}>{tc('restrictions')}</button>
         <button type="button" className="ontology-quick-filter" aria-pressed={objectPropertiesOn} onClick={() => setObjectPropertiesOn((on) => !on)}>{t('objectProperties')}</button>
       </div>} />
     {(network || !catalog) && view.type === 'network' && graph && workspaceId ? api.hydrated && (

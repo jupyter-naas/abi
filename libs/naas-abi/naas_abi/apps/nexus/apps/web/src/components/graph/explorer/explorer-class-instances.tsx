@@ -90,7 +90,7 @@ export function ExplorerClassInstances({
                 <span>{item.label || item.uri.split(/[#/]/).pop() || item.uri}</span>
                 {showGraphHint || item.graph_uris.length > 1 ? (
                   <small className="graph-explorer-graph-hint" title={instanceGraphsHint(item.graph_uris, graphLabels).title} data-instance-graphs={item.graph_uris.length}>
-                    {item.graph_uris.length > 1 ? t('graphCount', { count: item.graph_uris.length }) : instanceGraphsHint(item.graph_uris, graphLabels).text}
+                    {item.graph_uris.length > 1 ? tc('graphCount', { count: item.graph_uris.length }) : instanceGraphsHint(item.graph_uris, graphLabels).text}
                   </small>
                 ) : null}
               </button>

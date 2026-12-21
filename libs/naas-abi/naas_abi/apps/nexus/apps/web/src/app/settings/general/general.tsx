@@ -200,7 +200,7 @@ export default function PlatformGeneralPage() {
                 }
               >
                 <Save size={16} />
-                {saved ? t('saved') : saving ? t('saving') : t('saveChanges')}
+                {saved ? tc('savedBang') : saving ? t('saving') : tc('saveChanges')}
               </button>
             ) : null}
           </>
@@ -219,10 +219,10 @@ export default function PlatformGeneralPage() {
                     )
                     .join(', '),
                 })
-              : t('unsaved')}
+              : tc('unsavedChanges')}
           </p>
           <button type="button" onClick={discard} className="org-settings-general-draft-discard">
-            {t('discard')}
+            {tc('discardChanges')}
           </button>
         </div>
       ) : null}

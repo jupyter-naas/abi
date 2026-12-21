@@ -122,6 +122,7 @@ function ChoiceList({
 }) {
   const t = useTranslations(`tasks.settings.${kind}`);
   const tSettings = useTranslations('tasks.settings');
+  const tCommon = useTranslations('common');
   const update = (index: number, patch: Partial<TaskChoice>) =>
     onChange(choices.map((c, i) => (i === index ? { ...c, ...patch } : c)));
   const move = (index: number, delta: number) => {
@@ -158,7 +159,7 @@ function ChoiceList({
                 aria-label={t('nameLabel')}
                 onChange={(e) => update(index, { label: e.target.value })}
               />
-              {isLocked && <span className="tasks-settings-badge">{tSettings('system')}</span>}
+              {isLocked && <span className="tasks-settings-badge">{tCommon('system')}</span>}
               <span className="tasks-settings-row-actions">
                 <button
                   type="button"
@@ -435,7 +436,7 @@ export default function TasksSettingsPage() {
                   disabled={disabled}
                   onChange={(e) => set({ feed_enabled: e.target.checked })}
                 />
-                {draft.feed_enabled ? t('feed.on') : t('feed.off')}
+                {draft.feed_enabled ? t('feed.on') : tc('off')}
               </label>
               <label className="tasks-drawer-label" htmlFor="tasks-settings-feed-limit">{t('feed.limit')}</label>
               <input
@@ -477,14 +478,14 @@ export default function TasksSettingsPage() {
 
           {settings.can_edit && (
             <div className="tasks-settings-actions">
-              {saved && !dirty && <span className="tasks-settings-hint">{t('saved')}</span>}
+              {saved && !dirty && <span className="tasks-settings-hint">{tc('savedDot')}</span>}
               <button
                 type="button"
                 className="tasks-button"
                 disabled={!dirty || saving}
                 onClick={() => setDraft(toDraft(settings))}
               >
-                {t('discard')}
+                {tc('discardChanges')}
               </button>
               <button
                 type="button"

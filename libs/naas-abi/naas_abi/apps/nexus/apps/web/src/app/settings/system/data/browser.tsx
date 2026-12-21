@@ -207,6 +207,7 @@ function NameCell({ view, entry }: { view: ServiceView; entry: ResourceEntry }) 
 
 function RowActions({ entry, onDelete }: { entry: ResourceEntry; onDelete: (entry: ResourceEntry) => void }) {
   const t = useTranslations('settings.platform.system.data.browser');
+  const tCommon = useTranslations('common');
   return (
     <span className="data-row-actions hover-reveal" onClick={(e) => e.stopPropagation()}>
       <CopyButton value={entry.id} label={t('copyId')} />
@@ -215,8 +216,8 @@ function RowActions({ entry, onDelete }: { entry: ResourceEntry; onDelete: (entr
           variant="destructive-ghost"
           size="icon"
           className="h-7 w-7"
-          aria-label={t('deleteNamed', { name: entry.name })}
-          title={t('deleteNamed', { name: entry.name })}
+          aria-label={tCommon('deleteNamed', { name: entry.name })}
+          title={tCommon('deleteNamed', { name: entry.name })}
           onClick={() => onDelete(entry)}
         >
           <Trash2 size={14} aria-hidden="true" />

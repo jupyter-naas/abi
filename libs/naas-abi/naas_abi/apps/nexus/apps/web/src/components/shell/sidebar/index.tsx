@@ -43,6 +43,7 @@ const translateY = (px: number) => `translateY(${px}px)`;
 export function Sidebar() {
   const navText = useNavText();
   const t = useTranslations('shell.sidebar.dock');
+  const tc = useTranslations('common');
   const railLabel = useRailLabel();
   const [mounted, setMounted] = useState(false);
   const [draggingId, setDraggingId] = useState<SidebarSection | null>(null);
@@ -685,7 +686,7 @@ export function Sidebar() {
             type="button"
             data-dock-more=""
             data-testid="dock-more"
-            aria-label={overflowSections.some((s) => railBadges[s.id]) ? t('moreNeedsLooking') : t('more')}
+            aria-label={overflowSections.some((s) => railBadges[s.id]) ? t('moreNeedsLooking') : tc('more')}
             aria-haspopup="menu"
             aria-expanded={moreOpen}
             onClick={() => {
@@ -698,7 +699,7 @@ export function Sidebar() {
               setMoreOpen(true);
             }}
             onPointerEnter={(e) => showTip(
-              { id: 'dock-more', label: t('more'), description: t('moreDescription') },
+              { id: 'dock-more', label: tc('more'), description: t('moreDescription') },
               e.currentTarget,
             )}
             onPointerLeave={hideHoverTip}
@@ -712,7 +713,7 @@ export function Sidebar() {
             )}
           >
             <MoreHorizontal size={18} className="flex-shrink-0" />
-            {labeled && <span className="truncate text-sm font-medium">{t('more')}</span>}
+            {labeled && <span className="truncate text-sm font-medium">{tc('more')}</span>}
             {overflowSections.some((s) => railBadges[s.id]) && (
               <span
                 aria-hidden="true"

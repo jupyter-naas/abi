@@ -16,6 +16,7 @@ const themes = [
 
 export default function AppearancePage() {
   const t = useTranslations('account.appearance');
+  const tc = useTranslations('common');
   const { theme, resolvedTheme, setTheme } = useTheme();
   const [mounted, setMounted] = useState(false);
 
@@ -44,7 +45,7 @@ export default function AppearancePage() {
         title={
           <span className="flex items-center gap-2">
             <SunMoon size={16} className="text-muted-foreground" />
-            {t('theme.title')}
+            {tc('theme')}
           </span>
         }
         description={t('theme.description')}

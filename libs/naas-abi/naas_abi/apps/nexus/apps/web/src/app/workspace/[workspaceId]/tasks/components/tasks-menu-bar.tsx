@@ -7,12 +7,13 @@ import { useNavText } from '@/components/shell/nav-registry';
 /** The Tasks app menu bar, sitting in the topnav through `Header nav=`. */
 export function TasksMenuBar({ onNewTask, onSettings }: { onNewTask: () => void; onSettings: () => void }) {
   const t = useTranslations('tasks.menu');
+  const tc = useTranslations('common');
   const tSidebar = useTranslations('shell.sidebar.tasks');
   const nav = useNavText();
   return (
     <MenuBar label={t('label')} title={nav.label('tasks')} testId="tasks-menu-bar">
       <Menu
-        label={t('file')}
+        label={tc('file')}
         testId="tasks-menu-file"
         itemTestIdPrefix="tasks-menuitem-"
         items={[

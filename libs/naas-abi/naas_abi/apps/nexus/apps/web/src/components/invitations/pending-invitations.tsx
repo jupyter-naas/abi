@@ -84,7 +84,7 @@ export function PendingInvitations({
     if (
       !(await confirm({
         title: t('revokeConfirm', { email: invitation.email }),
-        confirmLabel: t('revoke'),
+        confirmLabel: tc('revoke'),
       }))
     ) {
       return;

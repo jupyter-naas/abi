@@ -119,7 +119,7 @@ export function ExploreWorkbench({ workspaceId, viewIdToLoad }: ExploreWorkbench
       if (!state.columns.length) {
         // A label projection is optional: even an instance without a label remains a row.
         fallbackRoot.current = rootSelection
-        const columns: Column[] = [{ id: 'label', label: t('labelColumn'), datatype: 'string',
+        const columns: Column[] = [{ id: 'label', label: tc('label'), datatype: 'string',
           source: { kind: 'property', predicate: 'http://www.w3.org/2000/01/rdf-schema#label' } }]
         fallbackColumns.current = columns
         dispatch({ type: 'setColumns', columns })

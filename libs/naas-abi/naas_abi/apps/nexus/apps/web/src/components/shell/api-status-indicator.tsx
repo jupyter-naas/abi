@@ -71,6 +71,7 @@ type PopoverPos = {
 
 export function ApiStatusIndicator({ compact = false }: { compact?: boolean } = {}) {
   const t = useTranslations('shell.apiStatus');
+  const tc = useTranslations('common');
   const format = useFormatter();
   const uptime = useUptime();
   const apiUrl = getApiUrl();
@@ -357,7 +358,7 @@ export function ApiStatusIndicator({ compact = false }: { compact?: boolean } = 
 
           <dl className={cn('text-muted-foreground', compact ? 'space-y-1' : 'space-y-1.5')}>
             <div className="flex items-baseline justify-between gap-2">
-              <dt>{t('url')}</dt>
+              <dt>{tc('url')}</dt>
               <dd
                 className={cn(
                   'min-w-0 truncate font-mono text-foreground',

@@ -120,13 +120,14 @@ export function SettingsShellHeader({
  */
 export function SettingsDesktopOnly({ label, brand }: { label: string; brand?: SettingsBrand | null }) {
   const t = useTranslations('access.kit.settingsHeader');
+  const tCommon = useTranslations('common');
   const router = useRouter();
   const workspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
   const workspaceHref = useWorkspaceReturnPath(workspaceId ? getWorkspaceHomePath(workspaceId) : '/', workspaceId);
   return (
     <SettingsLayoutRoot brand={brand}>
       <div className="org-settings-layout-left">
-        <SettingsShellHeader onBack={() => router.push(workspaceHref)} backAriaLabel={t('backToWorkspace')} />
+        <SettingsShellHeader onBack={() => router.push(workspaceHref)} backAriaLabel={tCommon('backToWorkspace')} />
         <DesktopOnlyGate feature={{ label, icon: Settings }} />
       </div>
     </SettingsLayoutRoot>

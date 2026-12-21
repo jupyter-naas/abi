@@ -56,7 +56,7 @@ export function SchemaTable({ state }: { state: SchemaState | undefined }) {
       <thead>
         <tr>
           <th>{t('columns.column')}</th>
-          <th>{t('columns.type')}</th>
+          <th>{tc('type')}</th>
           <th>{t('columns.nullable')}</th>
           <th>{t('columns.default')}</th>
           <th>{t('columns.keys')}</th>

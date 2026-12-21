@@ -80,6 +80,7 @@ function PlatformSettingsShell({ brand, children }: { brand: SettingsBrand | nul
   const router = useRouter();
   const t = useTranslations('settings.platform');
   const tAccount = useTranslations('shell.accountNav');
+  const tCommon = useTranslations('common');
   const navText = usePlatformSettingsNavText();
   const { status, actions, retry } = usePlatformSettingsAccess({ fresh: true });
   const currentWorkspaceId = useWorkspaceStore((state) => state.currentWorkspaceId);
@@ -139,7 +140,7 @@ function PlatformSettingsShell({ brand, children }: { brand: SettingsBrand | nul
             tabs={tabs}
             tabsPending={!pagesReady}
             onBack={handleBack}
-            backAriaLabel={tAccount('backToWorkspace')}
+            backAriaLabel={tCommon('backToWorkspace')}
           />
 
           <div data-org-settings-body="" className="org-settings-layout-body">

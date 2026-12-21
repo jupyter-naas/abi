@@ -392,8 +392,8 @@ export function GraphExploreMode({
         </ToolbarButton>
         <ToolbarButton
           active={!!selected && right}
-          title={selected ? t('inspector') : t('selectToInspect')}
-          aria-label={t('inspector')}
+          title={selected ? tc('inspector') : t('selectToInspect')}
+          aria-label={tc('inspector')}
           aria-pressed={!!selected && right}
           disabled={!selected}
           className={selected ? undefined : 'cursor-not-allowed opacity-40'}
@@ -433,8 +433,8 @@ export function GraphExploreMode({
               {t('resetFilters')}
             </button>
           </div>
-          <section className="graph-workspace-section" aria-label={t('instances')}>
-            <h4>{t('instances')}</h4>
+          <section className="graph-workspace-section" aria-label={tc('instances')}>
+            <h4>{tc('instances')}</h4>
             {picked.length ? (
               picked.map((id) => {
                 const node = state.nodes[id];
@@ -462,7 +462,7 @@ export function GraphExploreMode({
             ) : null}
           </section>
           <section className="graph-workspace-section">
-            <h4>{t('scope')}</h4>
+            <h4>{tc('scope')}</h4>
             <label className="graph-check">
               <input type="radio" checked readOnly /> {t('currentGraph')}
             </label>
@@ -505,7 +505,7 @@ export function GraphExploreMode({
           </section>
           <section className="graph-workspace-section">
             <FacetHead
-              title={t('classes')}
+              title={tc('classes')}
               all={facets.classes.every((item) => classShown(classFilters, item))}
               none={!!facets.classes.length && facets.classes.every((item) => !classShown(classFilters, item))}
               onAll={() => setState((current) => ({ ...current, hiddenClasses: [], hiddenBuckets: [] }))}
@@ -600,8 +600,8 @@ export function GraphExploreMode({
             </section>
           ) : null}
           <section className="graph-workspace-section graph-workspace-layout-section">
-            <h4>{t('layout')}</h4>
-            <div className="ontology-hierarchy-gap-quick graph-workspace-layouts" role="group" aria-label={t('layout')}>
+            <h4>{tc('layout')}</h4>
+            <div className="ontology-hierarchy-gap-quick graph-workspace-layouts" role="group" aria-label={tc('layout')}>
               {EXPLORE_LAYOUTS.map((id) => (
                 <button
                   key={id}
@@ -668,7 +668,7 @@ export function GraphExploreMode({
               {selected.expanded ? t('neighbours') : tc('expand')}
             </button>
             <button type="button" className="ontology-quick-filter" aria-pressed={state.pinned.includes(selected.id)} onClick={() => setState((current) => togglePinned(current, selected.id))}>
-              <Pin size={12} aria-hidden /> {t('pin')}
+              <Pin size={12} aria-hidden /> {tc('pin')}
             </button>
             <button type="button" className="ontology-quick-filter" onClick={() => setState((current) => ({ ...current, focus: selected.id, layout: 'radial' }))}>
               <Crosshair size={12} aria-hidden /> {t('centre')}
@@ -745,6 +745,7 @@ function IndividualSearch({
   onPick: (item: ReadIndividual) => void;
 }) {
   const t = useTranslations('graph.exploreMode');
+  const tCommon = useTranslations('common');
   const [text, setText] = useState('');
   const [hits, setHits] = useState<ReadIndividual[] | null>(null);
   const [busy, setBusy] = useState(false);
@@ -777,7 +778,7 @@ function IndividualSearch({
       <input value={text} onChange={(event) => setText(event.target.value)} placeholder={t('findInstance')} aria-label={t('findInstance')} className={NETWORK_SEARCH_INPUT} />
       {hits ? (
         <ul className="graph-workspace-hits" role="listbox" aria-label={t('instancesFound')}>
-          {busy && !hits.length ? <li className="graph-browser-muted">{t('searching')}</li> : null}
+          {busy && !hits.length ? <li className="graph-browser-muted">{tCommon('searching')}</li> : null}
           {!busy && !hits.length ? <li className="graph-browser-muted">{t('noMatch')}</li> : null}
           {hits.map((item) => (
             <li key={item.uri}>

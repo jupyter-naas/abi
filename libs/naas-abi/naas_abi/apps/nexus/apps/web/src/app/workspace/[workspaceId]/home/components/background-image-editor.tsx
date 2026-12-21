@@ -426,7 +426,7 @@ export function BackgroundImageEditor({
                 value={url}
                 onChange={(event) => setUrl(event.target.value)}
                 placeholder="https://example.com/wallpaper.jpg"
-                aria-label={t('url')}
+                aria-label={tc('imageUrl')}
                 autoFocus={focusUrl}
                 className="min-w-0 flex-1 border border-border bg-muted/50 px-3 py-2 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-workspace-accent"
               />

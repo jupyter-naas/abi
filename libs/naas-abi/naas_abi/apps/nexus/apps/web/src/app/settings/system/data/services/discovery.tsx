@@ -84,6 +84,7 @@ function Chips({ values, tone = 'neutral', max = 6 }: { values: string[]; tone?:
 
 function ModuleCard({ entry }: { entry: ResourceEntry }) {
   const t = useTranslations('settings.platform.system.data.services.discovery');
+  const tc = useTranslations('common');
   const a = entry.attributes;
   return (
     <div className="data-discovery-card">
@@ -94,7 +95,7 @@ function ModuleCard({ entry }: { entry: ResourceEntry }) {
       </span>
       {list(a.agents).length > 0 && (
         <span className="data-discovery-row">
-          <span className="data-discovery-label">{t('agents')}</span>
+          <span className="data-discovery-label">{tc('agents')}</span>
           <Chips values={list(a.agents)} tone="info" />
         </span>
       )}

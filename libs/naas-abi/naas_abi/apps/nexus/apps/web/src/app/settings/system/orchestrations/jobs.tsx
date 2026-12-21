@@ -168,6 +168,7 @@ export function JobsTab({
   onStarted?: () => void;
 }) {
   const t = useTranslations('settings.platform.system.orchestrations');
+  const tc = useTranslations('common');
   const tViews = useTranslations('settings.platform.system.views');
   const text = useText();
   const format = useFormatter();
@@ -562,13 +563,13 @@ export function JobsTab({
   const pickerSelects = pickers ? (
     <>
       <SettingsFilterSelect
-        label={t('module')}
+        label={tc('module')}
         value={location.module ?? ''}
         onChange={(module) => go({ module: module || null })}
         options={modules}
       />
       <SettingsFilterSelect
-        label={t('typePicker')}
+        label={tc('type')}
         value={location.type}
         onChange={(type) => go({ type: type as TypeFilter })}
         options={TYPE_FILTERS.map((f) => ({ value: f.value, label: text(f.label) }))}

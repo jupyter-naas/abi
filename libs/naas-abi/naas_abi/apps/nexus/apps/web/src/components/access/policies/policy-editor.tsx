@@ -421,7 +421,7 @@ export function PolicyEditor({
         badge={
           readOnly ? (
             <span className="platform-users-badge access-policy-badge">
-              {policy?.managed ? t('managed') : t('readOnly')}
+              {policy?.managed ? t('managed') : tc('readOnly')}
             </span>
           ) : undefined
         }
@@ -602,7 +602,7 @@ export function PolicyEditor({
             onClick={() => void reload()}
           >
             <RotateCcw size={16} />
-            {t('discard')}
+            {tc('discardChanges')}
           </button>
         </AccessHeaderAction>
       )}
@@ -618,7 +618,7 @@ export function PolicyEditor({
             disabled={!canSave}
             onClick={() => void save()}
           >
-            {saving ? tc('saving') : policy ? t('saveChanges') : t('create')}
+            {saving ? tc('saving') : policy ? tc('saveChanges') : t('create')}
           </button>
         </AccessHeaderAction>
       )}
@@ -646,7 +646,7 @@ export function PolicyEditor({
         <div className="access-policy-modes" role="tablist" aria-label={t('views')}>
           {tab('visual', t('advanced'), () => void showForm('visual'))}
           {builder && tab('builder', t('builder'), () => void showForm('builder'))}
-          {tab('text', t('code'), showText)}
+          {tab('text', tc('code'), showText)}
         </div>
   
         {mode === 'builder' && !builder ? (

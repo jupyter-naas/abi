@@ -270,6 +270,7 @@ const RETAINER_ITEMS = ['engineer', 'migration', 'regulatory', 'integrations', '
 
 function TcoBadge({ mod, cfg }: { mod: ModuleInfo; cfg: MarketplaceConfig }) {
   const t = useTranslations('marketplace.tco');
+  const tCommon = useTranslations('common');
   const tPricing = useTranslations('marketplace.pricing');
   const prices = usePrices();
   const ent = isEnterprise(mod, cfg);
@@ -316,7 +317,7 @@ function TcoBadge({ mod, cfg }: { mod: ModuleInfo; cfg: MarketplaceConfig }) {
           </p>
           <div className="border divide-y text-xs">
             <div className={cn('grid px-2 py-1.5 bg-muted/40 text-muted-foreground font-medium', ent ? 'grid-cols-4' : 'grid-cols-3')}>
-              <span>{t('columns.tier')}</span>
+              <span>{tCommon('tier')}</span>
               <span className="text-center">{t('columns.queries')}</span>
               <span className="text-right">{t('columns.llmCost')}</span>
               {ent && <span className="text-right text-blue-600">{t('columns.tco')}</span>}
@@ -574,6 +575,7 @@ function StaticCard({
 
 function ExternalAppCard({ app }: { app: { name: string; url: string; description?: string | null; icon_emoji?: string | null } }) {
   const t = useTranslations('marketplace.pricing');
+  const tCommon = useTranslations('common');
   return (
     <a href={app.url} target="_blank" rel="noreferrer noopener">
       <div className="glass-card flex flex-col gap-3 p-5 transition-all hover:border-workspace-accent hover:shadow-md">
@@ -587,7 +589,7 @@ function ExternalAppCard({ app }: { app: { name: string; url: string; descriptio
         <div className="flex items-center justify-between gap-2 pt-2 border-t border-border/50">
           <span className="px-2 py-0.5 text-xs font-medium bg-muted text-muted-foreground">{t('tags.free')}</span>
           <button className="flex items-center gap-1 px-3 py-1 text-xs font-semibold bg-workspace-accent text-white hover:bg-workspace-accent/90 transition-colors">
-            <ExternalLink size={11} /> {t('cta.open')}
+            <ExternalLink size={11} /> {tCommon('open')}
           </button>
         </div>
       </div>
@@ -634,7 +636,7 @@ function AgentIdCard({ mod, onClose, cfg, workspaceId }: { mod: ModuleInfo; onCl
               <div className="flex flex-col items-end gap-1.5">
                 {mod.installed && (
                   <span className="flex items-center gap-1 px-2.5 py-0.5 text-xs font-medium bg-emerald-500/10 text-emerald-600">
-                    <CheckCircle2 size={11} /> {t('installed')}
+                    <CheckCircle2 size={11} /> {tc('installed')}
                   </span>
                 )}
                 {!mod.functional && (
@@ -679,7 +681,7 @@ function AgentIdCard({ mod, onClose, cfg, workspaceId }: { mod: ModuleInfo; onCl
 
             {/* Module path */}
             <div className="border bg-muted/30 p-3 space-y-1.5">
-              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t('module')}</p>
+              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{tc('module')}</p>
               <p className="break-all font-mono text-xs text-muted-foreground">{mod.module_path}</p>
             </div>
 

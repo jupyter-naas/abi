@@ -12,12 +12,13 @@ import { Menu, MenuBar } from '@/components/ui/menu';
  */
 export function SearchMenuBar({ workspaceId, canEdit }: { workspaceId: string; canEdit: boolean }) {
   const t = useTranslations('search.menu');
+  const tc = useTranslations('common');
   const nav = useNavText();
   const router = useRouter();
   return (
     <MenuBar label={t('label')} title={nav.label('search')} testId="search-menu-bar">
       <Menu
-        label={t('file')}
+        label={tc('file')}
         items={[{
           id: 'new-topic',
           label: t('newTopic'),

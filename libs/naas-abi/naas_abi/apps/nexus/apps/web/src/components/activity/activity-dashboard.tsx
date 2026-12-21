@@ -220,7 +220,7 @@ function ActivityDashboardBody({ api: injected, tracesApi: injectedTraces, nonce
               <Activity size={18} />
             </span>
           }
-          title={t('title')}
+          title={tc('activity')}
           badge={types && !typesFailure ? t('typesBadge', { count: types.length }) : undefined}
           description={t(`tabs.${location.view}.description`)}
           actions={

@@ -153,6 +153,7 @@ type Tab = 'conversation' | 'state' | 'writes' | 'metadata';
 
 export function CheckpointView({ view, onOpen }: { view: Checkpoint; onOpen?: (id: string) => void }) {
   const t = useTranslations('settings.platform.system.data.viewers.checkpoint');
+  const tCommon = useTranslations('common');
   const [tab, setTab] = useState<Tab>('conversation');
   const messages = view.messages ?? [];
   const channels = view.channels ?? {};
@@ -183,7 +184,7 @@ export function CheckpointView({ view, onOpen }: { view: Checkpoint; onOpen?: (i
           </dd>
         </div>
         <div>
-          <dt>{t('saved')}</dt>
+          <dt>{tCommon('saved')}</dt>
           <dd title={view.created_at ? absoluteTime(view.created_at) : undefined}>
             <RelativeTime iso={view.created_at} />
           </dd>
@@ -231,7 +232,7 @@ export function CheckpointView({ view, onOpen }: { view: Checkpoint; onOpen?: (i
           </dd>
         </div>
         <div>
-          <dt>{t('previous')}</dt>
+          <dt>{tCommon('previous')}</dt>
           <dd>
             {view.parent_entry && onOpen ? (
               <button type="button" className="data-link ckpt-previous" onClick={() => onOpen(view.parent_entry as string)}>

@@ -117,6 +117,7 @@ export function InstancesTable({
   onExporter?: (exporter: InstancesExporter | null) => void;
 }) {
   const t = useTranslations('graph.instancesTable');
+  const tc = useTranslations('common');
   const columns = useMemo(() => instanceColumns(showGraph, (column) => t(`columns.${column}`)), [showGraph, t]);
   const table = useSettingsTable({
     rows: instances,
@@ -143,7 +144,7 @@ export function InstancesTable({
       shown.map((row) => columns.map((c) => instanceCell(row, c.id, graphLabels))),
       format,
       `${exportName}_${new Date().toISOString().slice(0, 10)}`,
-      t('sheet'),
+      tc('instances'),
     );
 
   // The latest rows shown, read when the header's Export is used.
@@ -172,7 +173,7 @@ export function InstancesTable({
         {onExporter ? null : <UsersExportMenu onExport={exportShown} disabled={shown.length === 0} />}
       </div>
       <div className="org-settings-users-table-wrap">
-        <table className="org-settings-users-table" aria-label={t('label')}>
+        <table className="org-settings-users-table" aria-label={tc('instances')}>
           <SettingsTableHead table={table} />
           <tbody>
             {shown.length === 0 && <SettingsTableNoMatch colSpan={columns.length} noun={t('noun')} />}

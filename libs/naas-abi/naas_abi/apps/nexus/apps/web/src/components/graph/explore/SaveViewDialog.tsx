@@ -79,7 +79,7 @@ export function SaveViewDialog({
           rows={3}
         />
       </Field>
-      <Field label={t('folder')} hint={t('folderHint')} htmlFor="save-view-path">
+      <Field label={tc('folder')} hint={t('folderHint')} htmlFor="save-view-path">
         <Input
           id="save-view-path"
           value={path}

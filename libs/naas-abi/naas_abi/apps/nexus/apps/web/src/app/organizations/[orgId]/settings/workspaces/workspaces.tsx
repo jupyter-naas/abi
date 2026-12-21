@@ -318,10 +318,10 @@ export default function OrganizationWorkspacesPage() {
       [
         tc('name'),
         t('export.slug'),
-        t('columns.group'),
+        tc('group'),
         tc('owner'),
         tc('members'),
-        t('columns.features'),
+        tc('features'),
         tc('created'),
       ],
       visibleWorkspaces.map((workspace) => [
@@ -476,7 +476,7 @@ export default function OrganizationWorkspacesPage() {
                 setColumnFilters({});
               }}
             >
-              {t('clearFilters')}
+              {tc('clearSearchAndFilters')}
             </button>
           </p>
         )}
@@ -604,7 +604,7 @@ export default function OrganizationWorkspacesPage() {
                           <Checkbox
                             checked={selected.has(workspace.id)}
                             onCheckedChange={(checked) => toggleOne(workspace.id, checked)}
-                            aria-label={t('select', { name: workspace.name })}
+                            aria-label={tc('selectNamed', { name: workspace.name })}
                           />
                         </td>
                       )}

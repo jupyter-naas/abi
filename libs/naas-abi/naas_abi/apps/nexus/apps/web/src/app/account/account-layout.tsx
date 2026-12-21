@@ -25,6 +25,7 @@ export function AccountLayout({
   const router = useRouter();
   const isMobile = useIsMobile();
   const t = useTranslations('shell.accountNav');
+  const tc = useTranslations('common');
   const { isDetail, sectionId } = parseAccountRoute(pathname);
   const sectionLabel = sectionId ? t(sectionId) : null;
   const showMobileList = isMobile && !isDetail;
@@ -89,7 +90,7 @@ export function AccountLayout({
           tabs={isMobile ? undefined : tabs}
           tabsPending={!isMobile && !pagesReady}
           onBack={handleBack}
-          backAriaLabel={showMobileDetail ? t('backToSettings') : t('backToWorkspace')}
+          backAriaLabel={showMobileDetail ? t('backToSettings') : tc('backToWorkspace')}
         />
 
         <div

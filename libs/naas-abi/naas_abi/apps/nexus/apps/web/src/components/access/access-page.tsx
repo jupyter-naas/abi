@@ -102,6 +102,7 @@ export function AccessPage({
   onInstance,
 }: AccessPageProps) {
   const t = useTranslations('access.page');
+  const tCommon = useTranslations('common');
   const scopeLabel = useScopeLabel();
   // An instance's page is shown alone: what the view says, else (before it says) the address.
   const [instance, setInstance] = useState<boolean | null>(null);
@@ -141,7 +142,7 @@ export function AccessPage({
       <span>{t('manage')}</span>
       <select
         className="access-input"
-        aria-label={t('scope')}
+        aria-label={tCommon('scope')}
         value={Math.min(picked, scopes.length - 1)}
         onChange={(e) => onPick?.(Number(e.target.value))}
       >

@@ -185,7 +185,7 @@ export function ChatSection({ collapsed, detailOnly }: { collapsed: boolean; det
   const handleDelete = useCallback(
     async (id: string, title: string) => {
       const name = title === UNTITLED_CONVERSATION_TITLE ? tl('untitled') : title;
-      if (await confirm({ title: t('deleteConversation', { name }) })) {
+      if (await confirm({ title: tc('deleteNamedConfirm', { name }) })) {
         deleteConversation(id);
       }
     },
@@ -237,10 +237,10 @@ export function ChatSection({ collapsed, detailOnly }: { collapsed: boolean; det
               href={getWorkspacePath(currentWorkspaceId, '/settings/agents')}
               className={labelClass(true)}
             >
-              {t('agents')}
+              {tc('agents')}
             </Link>
           ) : (
-            <p className={labelClass()}>{t('agents')}</p>
+            <p className={labelClass()}>{tc('agents')}</p>
           )}
           {visibleAgents.length === 0 && (
             <p className="chat-section-hint">{t('noAgents')}</p>
@@ -339,7 +339,7 @@ export function ChatSection({ collapsed, detailOnly }: { collapsed: boolean; det
               href={getWorkspacePath(currentWorkspaceId, '/settings/skills')}
               className={labelClass(true)}
             >
-              {t('skills')}
+              {tc('skills')}
             </Link>
             {sortedSkills.length === 0 && (
               <p className="chat-section-hint">{t('noSkills')}</p>

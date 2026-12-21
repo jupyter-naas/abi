@@ -49,7 +49,7 @@ export function OntologyDetails({
   const tModel = useTranslations('ontology.model');
   const tc = useTranslations('common');
   const format = useFormatter();
-  const empty = t('notSpecified');
+  const empty = tc('notSpecified');
   const declaration = dashboardOntologies(ontologies, [tile.path])[0];
   const iri = declaration?.id || meta?.iri || '';
   const file = isCreatedOntology(meta)
@@ -63,11 +63,11 @@ export function OntologyDetails({
             <div className="account-profile-form-grid">
               {readOnlyText('ontology-iri', t('iri'), iri, empty)}
               {readOnlyText('ontology-description', tc('description'), tile.description || '', empty, true)}
-              {readOnlyText('ontology-file', t('file'), file, empty)}
-              {readOnlyText('ontology-module', t('module'), tile.moduleName, empty)}
-              {readOnlyText('ontology-source', t('source'), tModel('source', { source: record?.source || 'module' }), empty)}
+              {readOnlyText('ontology-file', tc('file'), file, empty)}
+              {readOnlyText('ontology-module', tc('module'), tile.moduleName, empty)}
+              {readOnlyText('ontology-source', tc('source'), tModel('source', { source: record?.source || 'module' }), empty)}
               {readOnlyText('ontology-imports', t('imports'), (meta?.imports || []).join('\n'), empty, true)}
-              {readOnlyText('ontology-license', t('license'), meta?.license || '', empty)}
+              {readOnlyText('ontology-license', tc('license'), meta?.license || '', empty)}
               {readOnlyText('ontology-contributors', t('contributors'), format.list(meta?.contributors || []), empty)}
               {readOnlyText('ontology-date', tc('date'), meta?.date || '', empty)}
               {readOnlyText('ontology-modified-by', t('lastModifiedBy'), '', empty)}

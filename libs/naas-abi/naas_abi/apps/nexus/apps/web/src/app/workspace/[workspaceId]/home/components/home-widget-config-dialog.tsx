@@ -103,7 +103,7 @@ export function HomeWidgetConfigDialog({
             ))}
           </div>
         </Field>
-        <Field label={t('title')} htmlFor={`${ids}-title`} hint={tc('optional')}>
+        <Field label={tc('title')} htmlFor={`${ids}-title`} hint={tc('optional')}>
           <Input
             id={`${ids}-title`}
             value={title}
@@ -135,7 +135,7 @@ export function HomeWidgetConfigDialog({
               <div key={index} className="flex items-center gap-2">
                 <Input
                   aria-label={t('linkLabel', { index: index + 1 })}
-                  placeholder={t('linkLabelPlaceholder')}
+                  placeholder={tc('label')}
                   value={link.label}
                   maxLength={80}
                   className="w-40"

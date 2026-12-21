@@ -114,7 +114,7 @@ export const ConversationItem = React.memo(function ConversationItem({
               className="chat-context-menu-item"
             >
               <Pin size={12} />
-              {pinned ? t('unpin') : t('pin')}
+              {pinned ? t('unpin') : tc('pin')}
             </button>
             <button
               type="button"
@@ -138,7 +138,7 @@ export const ConversationItem = React.memo(function ConversationItem({
               className="chat-context-menu-item"
             >
               <Archive size={12} />
-              {t('archive')}
+              {tc('archive')}
             </button>
             <div className="chat-context-menu-divider" />
             <button

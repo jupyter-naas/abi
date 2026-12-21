@@ -115,7 +115,7 @@ export function GroupsView({
   const ownerNames = useContainerNames(api, ownerScopes, nonce);
   const ownerOfGroup = (g: PrincipalView) => ownerLabel(g.owner_scope, ownerNames);
   const columns: ListColumn<PrincipalView>[] = [
-    { id: 'name', label: t('columns.name'), sortBy: (g) => (g.name ?? g.id).toLowerCase(), values: (g) => [g.name ?? g.id] },
+    { id: 'name', label: tc('group'), sortBy: (g) => (g.name ?? g.id).toLowerCase(), values: (g) => [g.name ?? g.id] },
     {
       id: 'kind',
       label: t('columns.kind'),
@@ -125,13 +125,13 @@ export function GroupsView({
     },
     {
       id: 'owner',
-      label: t('columns.owner'),
+      label: tc('owner'),
       sortBy: ownerOfGroup,
       values: (g) => [ownerOfGroup(g)],
     },
     {
       id: 'members',
-      label: t('columns.members'),
+      label: tc('members'),
       sortBy: (g) => counts[g.id] ?? -1,
       values: (g) => [String(counts[g.id] ?? '–')],
     },
@@ -148,7 +148,7 @@ export function GroupsView({
     return (
       <div className="access-group org-settings-users-main access-instance-page">
         <button type="button" className="access-person-back" onClick={() => setSelected(null)}>
-          <ArrowLeft size={14} /> {t('back')}
+          <ArrowLeft size={14} /> {tc('groups')}
         </button>
         <GroupPage
           key={NEW_GROUP}
@@ -178,7 +178,7 @@ export function GroupsView({
     return (
       <div className="access-group org-settings-users-main access-instance-page">
         <button type="button" className="access-person-back" onClick={() => setSelected(null)}>
-          <ArrowLeft size={14} /> {t('back')}
+          <ArrowLeft size={14} /> {tc('groups')}
         </button>
         <GroupPage
           key={selected}
@@ -233,7 +233,7 @@ export function GroupsView({
         onClear={list.clear}
       />
       <div className="org-settings-users-table-wrap">
-        <table className="org-settings-users-table" aria-label={t('tableAria')}>
+        <table className="org-settings-users-table" aria-label={tc('groups')}>
           <ListHead columns={columns} controls={list} />
           <tbody>
             {paged.pageRows.map((group) => (
@@ -265,7 +265,7 @@ export function GroupsView({
                         type="button"
                         className="org-settings-users-remove"
                         title={tc('delete')}
-                        aria-label={t('deleteNamed', { name: group.name ?? group.id })}
+                        aria-label={tc('deleteNamed', { name: group.name ?? group.id })}
                         onClick={() => setDeleting(group)}
                       >
                         <Trash2 size={16} />

@@ -43,13 +43,13 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
   /** "N instances", or "n of N instances" when graphs or classes are picked. */
   const individualsCount = (total: number | null | undefined, selected: number | null | undefined): string => {
     if (total == null) return t('countingInstances');
-    if (selected == null) return t('instances', { count: total });
+    if (selected == null) return tc('instanceCount', { count: total });
     return t('instancesOf', { selected, count: total });
   };
   /** The graphs an instance is in: its graph's name, or "N graphs". */
   const graphsHint = (uris: string[]) => {
     const hint = instanceGraphsHint(uris, graphLabels);
-    return { text: uris.length > 1 ? t('graphCount', { count: uris.length }) : hint.text, title: hint.title };
+    return { text: uris.length > 1 ? tc('graphCount', { count: uris.length }) : hint.text, title: hint.title };
   };
   const router = useRouter();
   const query = useSearchParams().toString();
@@ -220,15 +220,15 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
   const classPickerProps = { loading: request.loading, error: request.error ? text(request.error) : null };
   const graphLabel =
     scope.graphs.length === 1
-      ? workspaceGraphs.find((g) => g.uri === scope.graphs[0])?.label || t('graphCount', { count: 1 })
+      ? workspaceGraphs.find((g) => g.uri === scope.graphs[0])?.label || tc('graphCount', { count: 1 })
       : scope.graphs.length
-        ? t('graphCount', { count: scope.graphs.length })
+        ? tc('graphCount', { count: scope.graphs.length })
         : t('allGraphs');
   const classLabel =
     scope.classes.length === 1
-      ? classes.find((c) => c.uri === scope.classes[0])?.label || t('classCount', { count: 1 })
+      ? classes.find((c) => c.uri === scope.classes[0])?.label || tc('classCount', { count: 1 })
       : scope.classes.length
-        ? t('classCount', { count: scope.classes.length })
+        ? tc('classCount', { count: scope.classes.length })
         : t('allClasses');
   const isExplorer = path.endsWith('/explorer');
   const instances = (uri: string, label: string) =>
@@ -399,7 +399,7 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
               value: c.uri,
               label: c.label,
               title: c.uri,
-              detail: t('instances', { count: c.count }),
+              detail: tc('instanceCount', { count: c.count }),
             }))}
           value={scope.classes}
           noun={t('classesNoun')}
@@ -434,7 +434,7 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
           }}
           className={`w-full rounded-md border bg-background py-2 pl-7 text-xs ${searching ? 'pr-7' : 'pr-2'}`}
         />
-        {searching && <button type="button" aria-label={t('clearSearch')} onClick={() => setSearch('')} className="absolute right-2 top-2.5 text-muted-foreground"><X size={12} /></button>}
+        {searching && <button type="button" aria-label={tc('clearSearch')} onClick={() => setSearch('')} className="absolute right-2 top-2.5 text-muted-foreground"><X size={12} /></button>}
       </label>
       {searching || scope.graphs.length || scope.classes.length ? (
         <div className="flex justify-start">
@@ -446,14 +446,14 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
               navigate({ graph: null, classFilter: null, class: null, find: null, page: null });
             }}
           >
-            {t('clearFilters')}
+            {tc('clearAllFilters')}
           </button>
         </div>
       ) : null}
       </div>
       {searching ? (
         <section {...treeKeyboard} className="graph-explorer-class-list graph-explorer-search-results" aria-label={t('searchResults')} aria-busy={hits.loading}>
-          {search.trim().length < 2 ? <p className="graph-explorer-message">{t('typeTwoCharacters')}</p> : hits.loading ? <p className="graph-explorer-message" role="status">{t('searching')}</p> : hits.error ? <p className="graph-explorer-message" role="alert">{hits.error} <button onClick={hits.retry}>{tc('retry')}</button></p> : (
+          {search.trim().length < 2 ? <p className="graph-explorer-message">{t('typeTwoCharacters')}</p> : hits.loading ? <p className="graph-explorer-message" role="status">{tc('searching')}</p> : hits.error ? <p className="graph-explorer-message" role="alert">{hits.error} <button onClick={hits.retry}>{tc('retry')}</button></p> : (
             <>
               {searchGroups.length ? (
                 <ul>

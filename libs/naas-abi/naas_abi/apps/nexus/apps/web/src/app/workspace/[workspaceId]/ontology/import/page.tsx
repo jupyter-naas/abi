@@ -66,6 +66,7 @@ function saveRecords(workspaceId: string, records: ImportRecord[]) {
 
 function StatusBadge({ status, error }: { status: ImportStatus; error?: string }) {
   const t = useTranslations('ontology.importPage.status');
+  const tCommon = useTranslations('common');
   if (status === 'processing') {
     return (
       <span className="flex items-center gap-1.5 text-sm text-muted-foreground">
@@ -78,14 +79,14 @@ function StatusBadge({ status, error }: { status: ImportStatus; error?: string }
     return (
       <span className="flex items-center gap-1.5 text-sm text-red-500" title={error}>
         <AlertCircle size={13} />
-        {t('error')}
+        {tCommon('error')}
       </span>
     );
   }
   return (
     <span className="flex items-center gap-1.5 text-sm text-green-600">
       <CheckCircle2 size={13} />
-      {t('done')}
+      {tCommon('done')}
     </span>
   );
 }
@@ -267,8 +268,8 @@ export default function OntologyImportPage() {
               {/* Result preview */}
               {lastDone && (
                 <div className="grid grid-cols-2 gap-3">
-                  <KpiCard label={t('classes')} value={format.number(lastDone.classes)} icon={Box} />
-                  <KpiCard label={t('objectProperties')} value={format.number(lastDone.properties)} icon={Link2} />
+                  <KpiCard label={tc('classes')} value={format.number(lastDone.classes)} icon={Box} />
+                  <KpiCard label={tc('objectProperties')} value={format.number(lastDone.properties)} icon={Link2} />
                 </div>
               )}
 
@@ -317,9 +318,9 @@ export default function OntologyImportPage() {
                       <thead>
                         <tr className="border-b bg-muted/30">
                           <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">{tc('date')}</th>
-                          <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">{t('columns.file')}</th>
-                          <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">{t('columns.ontology')}</th>
-                          <th className="px-4 py-2.5 text-right font-medium text-muted-foreground">{t('columns.classes')}</th>
+                          <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">{tc('file')}</th>
+                          <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">{tc('ontology')}</th>
+                          <th className="px-4 py-2.5 text-right font-medium text-muted-foreground">{tc('classes')}</th>
                           <th className="px-4 py-2.5 text-right font-medium text-muted-foreground">{t('columns.properties')}</th>
                           <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">{tc('status')}</th>
                         </tr>

@@ -39,6 +39,7 @@ import {
 
 export function WorkflowCatalog({ load = fetchWorkflowCatalog }: { load?: () => Promise<CatalogWorkflow[]> }) {
   const t = useTranslations('settings.platform.workflows');
+  const tc = useTranslations('common');
   const text = useText();
   const [rows, setRows] = useState<CatalogWorkflow[] | null>(null);
   const [error, setError] = useState('');
@@ -73,14 +74,14 @@ export function WorkflowCatalog({ load = fetchWorkflowCatalog }: { load?: () => 
       table.shown.map((row) => catalogExportRow(row, words)),
       format,
       `workflows_${date}`,
-      t('title')
+      tc('workflows')
     );
   };
 
   return (
     <div className="space-y-6">
       <PageHeader
-        title={t('title')}
+        title={tc('workflows')}
         badge={
           rows
             ? t('count', { shown: table.shown.length, total: all.length, filtered: table.shown.length === all.length ? 'no' : 'yes' })
@@ -108,7 +109,7 @@ export function WorkflowCatalog({ load = fetchWorkflowCatalog }: { load?: () => 
             meta={<SettingsTableClear table={table} />}
           />
           <div className="org-settings-users-table-wrap">
-            <table className="org-settings-users-table" aria-label={t('title')}>
+            <table className="org-settings-users-table" aria-label={tc('workflows')}>
               <SettingsTableHead table={table} />
               <tbody>
                 {table.shown.length === 0 && <SettingsTableNoMatch colSpan={columns.length} />}

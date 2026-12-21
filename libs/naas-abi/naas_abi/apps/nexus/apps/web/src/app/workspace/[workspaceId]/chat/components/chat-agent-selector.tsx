@@ -59,6 +59,7 @@ export function ChatAgentSelector({
   source?: ChatAgentSelectorSource;
 } = {}) {
   const t = useTranslations('chat.agentSelector');
+  const tc = useTranslations('common');
   const [mounted, setMounted] = useState(false);
   const [open, setOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -270,7 +271,7 @@ export function ChatAgentSelector({
       <div className="chat-agent-selector-scroll">
         {defaultAgents.length > 0 && (
           <>
-            <div className="chat-agent-selector-section-label">{t('agents')}</div>
+            <div className="chat-agent-selector-section-label">{tc('agents')}</div>
             {defaultAgents.map((agent) => renderAgentRow(agent))}
           </>
         )}
@@ -294,7 +295,7 @@ export function ChatAgentSelector({
   );
 
   const mobileSheet = open && isMobile && (
-    <Dialog title={t('agents')} flush onClose={closePicker}>
+    <Dialog title={tc('agents')} flush onClose={closePicker}>
       {agentListPanel}
     </Dialog>
   );

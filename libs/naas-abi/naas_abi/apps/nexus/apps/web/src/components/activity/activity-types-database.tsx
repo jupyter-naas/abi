@@ -174,11 +174,12 @@ function TypeValue({
   timeZone?: string;
 }) {
   const t = useTranslations('activity.types');
+  const tc = useTranslations('common');
   if (propertyKey === 'lastAt') {
     return record.lastAt ? (
       <time dateTime={record.lastAt}>{absoluteTime(record.lastAt, timeZone)}</time>
     ) : (
-      <span className="text-muted-foreground">{t('never')}</span>
+      <span className="text-muted-foreground">{tc('never')}</span>
     );
   }
   const text = schema.propertyText(record, propertyKey);

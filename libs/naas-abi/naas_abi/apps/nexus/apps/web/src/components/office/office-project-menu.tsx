@@ -42,7 +42,7 @@ export function officeProjectMenuItems({
 export function useOfficeProjectMenuLabels(): OfficeProjectMenuLabels {
   const t = useTranslations('documents.office.menu');
   const tc = useTranslations('common');
-  return { rename: tc('rename'), archive: t('archive'), restore: t('restore') };
+  return { rename: tc('rename'), archive: tc('archive'), restore: tc('restore') };
 }
 
 export function OfficeProjectMenu({

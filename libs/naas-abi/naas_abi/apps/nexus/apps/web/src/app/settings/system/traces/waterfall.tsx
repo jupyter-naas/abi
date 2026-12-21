@@ -146,6 +146,7 @@ function SpanRow({
   onZoom: () => void;
 }) {
   const t = useTranslations('settings.platform.system.traces');
+  const tc = useTranslations('common');
   const { span } = row;
   const color = serviceColor(span.service);
   const p = placement(span.start_ms, span.duration_ms, window);
@@ -187,7 +188,7 @@ function SpanRow({
         <span className="trace-name" title={span.name}>
           {span.name}
         </span>
-        {error && <AlertCircle size={12} className="trace-error-icon" aria-label={t('error')} />}
+        {error && <AlertCircle size={12} className="trace-error-icon" aria-label={tc('error')} />}
         {collapsed && row.children > 0 && <span className="trace-hidden-count">+{row.children}</span>}
       </span>
       <span className="trace-lane">

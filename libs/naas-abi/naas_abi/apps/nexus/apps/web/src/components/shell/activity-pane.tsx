@@ -121,12 +121,12 @@ export function ActivityPanel({
     <aside
       className="flex h-full max-w-full shrink-0 flex-col border-l border-border/50 bg-background"
       style={{ width: ACTIVITY_PANE_WIDTH }}
-      aria-label={t('title')}
+      aria-label={tc('activity')}
       data-activity-pane="true"
     >
       <div className="flex h-10 shrink-0 items-center justify-between border-b border-border/50 pl-3 pr-1">
         <span className="flex items-center gap-1.5 text-sm font-semibold">
-          <History size={14} aria-hidden="true" /> {t('title')}
+          <History size={14} aria-hidden="true" /> {tc('activity')}
         </span>
         <button
           type="button"
@@ -148,7 +148,7 @@ export function ActivityPanel({
           onChange={setChosen}
           items={[
             { id: 'page', label: t('thisPage'), disabled: !pageScope },
-            { id: 'workspace', label: t('thisWorkspace') },
+            { id: 'workspace', label: tc('thisWorkspace') },
           ]}
         />
       </div>

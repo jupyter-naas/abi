@@ -117,6 +117,7 @@ export function ResourceAccessPicker({
   disabled?: boolean;
 }) {
   const t = useTranslations('access.picker');
+  const tc = useTranslations('common');
   const noun = nounProp ?? t('resource');
   const toggle = (kind: AccessTargetKind, id: string, on: boolean) =>
     onChange(withAccess(value, kind, id, on ? levels[kind][0] : null));
@@ -160,7 +161,7 @@ export function ResourceAccessPicker({
   const organization = options?.organization ?? null;
   return (
     <fieldset className="space-y-2" data-resource-access-picker="" disabled={disabled}>
-      <legend className="mb-2 block text-sm font-medium">{t('legend')}</legend>
+      <legend className="mb-2 block text-sm font-medium">{tc('access')}</legend>
       <ul className="divide-y divide-border rounded-lg border">
         <li className="flex items-center justify-between gap-3 px-3 py-2" data-access-row="workspace:own" data-locked="">
           <Checkbox
@@ -170,7 +171,7 @@ export function ResourceAccessPicker({
             title={t('ownTitle', { noun })}
             label={
               <span className="flex items-center gap-1.5">
-                {options?.workspace.name ?? t('thisWorkspace')}
+                {options?.workspace.name ?? tc('thisWorkspace')}
                 <span className="text-xs text-muted-foreground">{t('thisWorkspaceTag')}</span>
                 <Lock size={12} className="text-muted-foreground" aria-hidden />
               </span>

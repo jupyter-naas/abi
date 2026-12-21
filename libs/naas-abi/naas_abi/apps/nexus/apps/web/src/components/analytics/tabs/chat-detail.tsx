@@ -86,7 +86,7 @@ export function ChatDetailView({
             <span>{tc('back')}</span>
           </button>
           <div className="min-w-0">
-            <div className="text-xs uppercase tracking-wider text-muted-foreground">{t('conversation')}</div>
+            <div className="text-xs uppercase tracking-wider text-muted-foreground">{tc('conversation')}</div>
             <div className="truncate font-mono text-sm font-medium text-foreground">{conversationId}</div>
           </div>
         </div>

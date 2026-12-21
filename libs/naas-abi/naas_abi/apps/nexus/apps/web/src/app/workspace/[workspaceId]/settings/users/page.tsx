@@ -326,7 +326,7 @@ function Members() {
                     setFilters({});
                   }}
                 >
-                  {t('clearFilters')}
+                  {tc('clearSearchAndFilters')}
                 </button>
               </>
             ) : null
@@ -465,7 +465,7 @@ function Members() {
                                   ? t('roles.policy', { scope: role.scope ?? '', hasScope: role.scope ? 'yes' : 'no' })
                                   : role.implied
                                     ? t('roles.implied')
-                                    : t('roles.group')
+                                    : tc('group')
                               }
                               className={
                                 role.kind === 'group'

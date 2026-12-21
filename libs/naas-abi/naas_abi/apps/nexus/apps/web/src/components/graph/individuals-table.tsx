@@ -61,10 +61,10 @@ export function IndividualsTable({
   const tc = useTranslations('common');
   const columns = [
     ...(!readOnly ? [{ id: 'selection', label: tc('select'), width: 44, minWidth: 44 }] : []),
-    ...(graphLabels ? [{ id: 'graph', label: t('columns.graph'), width: 180 }] : []),
+    ...(graphLabels ? [{ id: 'graph', label: tc('graph'), width: 180 }] : []),
     { id: 'uri', label: t('columns.uri'), width: 240 },
-    { id: 'label', label: t('columns.label'), width: 320 },
-    { id: 'class', label: t('columns.class'), width: 220 },
+    { id: 'label', label: tc('label'), width: 320 },
+    { id: 'class', label: tc('class'), width: 220 },
     { id: 'bucket', label: t('columns.bucket'), width: 160 },
     { id: 'outgoing', label: '→', title: t('columns.outgoing'), width: 80, numeric: true },
     { id: 'incoming', label: '←', title: t('columns.incoming'), width: 80, numeric: true },
@@ -143,7 +143,7 @@ export function IndividualsTable({
 
       <div className="flex shrink-0 items-center gap-3 border-b px-4 py-2">
         <span className="text-sm font-semibold">
-          {readOnly ? t('count', { count: instances.length }) : t('countSelected', { count: instances.length })}
+          {readOnly ? tc('instanceCount', { count: instances.length }) : t('countSelected', { count: instances.length })}
         </span>
         {!readOnly && (
           <div className="ml-auto">
@@ -223,7 +223,7 @@ export function IndividualsTable({
                     <td className="graph-table-instance-cell">
                       <input
                         type="checkbox"
-                        aria-label={t('selectOne', { name: instanceLabel(inst) })}
+                        aria-label={tc('selectNamed', { name: instanceLabel(inst) })}
                         checked={checked}
                         onChange={() => toggleRow(inst.uri)}
                         className="h-4 w-4 cursor-pointer rounded accent-workspace-accent"

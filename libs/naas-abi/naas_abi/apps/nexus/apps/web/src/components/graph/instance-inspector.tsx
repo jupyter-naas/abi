@@ -65,10 +65,10 @@ export function InstanceInspector({ instance, graphUri, graphLabel, workspaceId,
         {instance.uri ? <p className="graph-inspector-uri">{instance.uri}</p> : null}
         {classUri && <Link className="graph-browser-class-link" href={classDefinitionHref(workspaceId, classUri)}>{classLabel}<ArrowUpRight size={13} /></Link>}
       </div>
-      <button className="graph-browser-icon-button" type="button" aria-label={t('close')} onClick={onClose}><X size={16} /></button>
+      <button className="graph-browser-icon-button" type="button" aria-label={tc('closeInspector')} onClick={onClose}><X size={16} /></button>
     </header>}
     <div className="graph-inspector-content">
-      <section className="graph-inspector-section graph-inspector-graph"><h3>{t('graph')}</h3>
+      <section className="graph-inspector-section graph-inspector-graph"><h3>{tc('graph')}</h3>
         <dl className="graph-inspector-properties">
           <div><dt>label</dt><dd>{graphLabel || compactUri(graphUri)}</dd></div>
           <div><dt>uri</dt><dd className="graph-inspector-graph-uri">{graphUri}</dd></div>
@@ -86,7 +86,7 @@ export function InstanceInspector({ instance, graphUri, graphLabel, workspaceId,
           </li>)}</ul> : <p className="graph-browser-muted">{t('noRelationships', { role: roleFilter })}</p>}
         </section>
       </>}
-      <details className="graph-inspector-identifiers"><summary>{t('identifiers')}</summary><dl>{classUri && <><dt>{t('class')}</dt><dd>{classUri}</dd></>}<dt>{t('graph')}</dt><dd>{graphUri}</dd></dl></details>
+      <details className="graph-inspector-identifiers"><summary>{t('identifiers')}</summary><dl>{classUri && <><dt>{tc('class')}</dt><dd>{classUri}</dd></>}<dt>{tc('graph')}</dt><dd>{graphUri}</dd></dl></details>
     </div>
     {!headless && <footer className="graph-inspector-footer">{onOpenPage
       ? <button type="button" onClick={onOpenPage}>{t('openPage')} <ArrowUpRight size={14} /></button>

@@ -105,17 +105,18 @@ function GraphDetails({
   logo?: GraphLogoValue | null;
 }) {
   const t = useTranslations('graph.graphTabsPage');
+  const tc = useTranslations('common');
   const format = useFormatter();
-  const empty = t('notSpecified');
+  const empty = tc('notSpecified');
   const field = (id: string, label: string, value: string) => readOnlyText(id, label, value, empty);
   const metrics = overview?.graph_metrics?.find((item) => item.uri === graphUri);
   const k = overview?.kpis;
   const owner = metrics?.owner_workspace_id
     ? target.scope === 'workspace' && metrics.owner_workspace_id === target.workspaceId
-      ? t('thisWorkspace')
+      ? tc('thisWorkspace')
       : metrics.owner_workspace_name || t('otherWorkspace')
     : '';
-  const access = target.scope === 'platform' ? '' : (graph?.can_write ?? metrics?.can_write) ? t('readWrite') : t('readOnly');
+  const access = target.scope === 'platform' ? '' : (graph?.can_write ?? metrics?.can_write) ? tc('readAndWrite') : tc('readOnly');
   const role = graph?.role_label || metrics?.role_label || '';
   const coverage = k?.instances && k.labeled_instances != null ? format.number(k.labeled_instances / k.instances, { style: 'percent', maximumFractionDigits: 0 }) : '';
   const label = graph?.label || metrics?.label || localName(graphUri);
@@ -131,13 +132,13 @@ function GraphDetails({
               {field('graph-iri', t('fields.iri'), graphUri)}
               {target.scope === 'workspace' ? field('graph-logo', 'logo', logo?.logo ?? '') : null}
               {target.scope === 'workspace' ? field('graph-logo-path', 'logo_path', logo?.logo_path ?? '') : null}
-              {field('graph-role', t('fields.role'), role === 'unknown' ? '' : role)}
+              {field('graph-role', tc('role'), role === 'unknown' ? '' : role)}
               {field('graph-owner', t('fields.owner'), owner)}
-              {target.scope === 'workspace' ? field('graph-access', t('fields.access'), access) : null}
+              {target.scope === 'workspace' ? field('graph-access', tc('access'), access) : null}
               {field('graph-triples', t('fields.triples'), figure(k?.triples))}
-              {field('graph-individuals', t('fields.instances'), figure(k?.instances))}
+              {field('graph-individuals', tc('instances'), figure(k?.instances))}
               {field('graph-named', t('fields.named'), figure(k?.named_individuals))}
-              {field('graph-classes', t('fields.classes'), figure(k?.classes))}
+              {field('graph-classes', tc('classes'), figure(k?.classes))}
               {field('graph-predicates', t('fields.predicates'), figure(k?.predicates))}
               {field('graph-relations', t('fields.relations'), figure(k?.relations))}
               {field('graph-literals', t('fields.literals'), figure(k?.literal_values))}
@@ -228,6 +229,7 @@ export function GraphTabsPage({
   onBack: () => void;
 }) {
   const t = useTranslations('graph.graphTabsPage');
+  const tCommon = useTranslations('common');
   const text = useText();
   const tabs = useMemo<TabItem<GraphTab>[]>(() => GRAPH_TABS.map((item) => ({ ...item, label: text(item.label) })), [text]);
   const tab = graphTab(query);
@@ -256,8 +258,8 @@ export function GraphTabsPage({
     />
   ));
   const databaseTabs: BarTab[] = [
-    { id: 'table', label: t('views.table'), icon: Table2, onSelect: () => showView('table') },
-    { id: 'gallery', label: t('views.gallery'), icon: LayoutGrid, onSelect: () => showView('gallery') },
+    { id: 'table', label: tCommon('table'), icon: Table2, onSelect: () => showView('table') },
+    { id: 'gallery', label: tCommon('gallery'), icon: LayoutGrid, onSelect: () => showView('gallery') },
   ];
 
   // The graph's heading, above the tabs on every tab (as an ontology's).

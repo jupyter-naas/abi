@@ -308,6 +308,7 @@ export function EventGraphToolbar({
   layout: string;
 }) {
   const t = useTranslations('settings.platform.system.events');
+  const tCommon = useTranslations('common');
   const [suggestOpen, setSuggestOpen] = useState(false);
   const searchRef = useDismissOnOutside(suggestOpen, () => setSuggestOpen(false));
 
@@ -376,7 +377,7 @@ export function EventGraphToolbar({
       </div>
 
       <FilterDropdown
-        title={t('processes')}
+        title={tCommon('processes')}
         groups={model.processGroups}
         instances={model.processInstances}
         hiddenTypes={filters.hiddenProcessTypes}
@@ -393,7 +394,7 @@ export function EventGraphToolbar({
       />
 
       <FilterDropdown
-        title={t('classes')}
+        title={tCommon('classes')}
         groups={model.classGroups}
         instances={model.classInstances}
         hiddenTypes={filters.hiddenClassTypes}

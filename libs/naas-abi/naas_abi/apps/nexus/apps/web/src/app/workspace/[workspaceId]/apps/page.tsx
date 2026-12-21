@@ -305,7 +305,7 @@ function EmbedView({
   // straight in the editor. Apps that cannot be edited stay visible but greyed,
   // so the menu reads as the whole catalogue rather than a filtered remnant.
   const editItems: MenuEntry[] = [
-    { id: 'apps-heading', kind: 'heading', label: t('editMenu.apps') },
+    { id: 'apps-heading', kind: 'heading', label: tc('apps') },
     ...records.map((candidate) => ({
       id: `app-${candidate.id}`,
       label: candidate.name,
@@ -371,7 +371,7 @@ function EmbedView({
               href={externalHref}
               target="_blank"
               rel="noopener noreferrer"
-              title={tShell('openInNewTab')}
+              title={tc('openInNewTab')}
               className={headerBtn(false)}
             >
               <ExternalLink size={16} />

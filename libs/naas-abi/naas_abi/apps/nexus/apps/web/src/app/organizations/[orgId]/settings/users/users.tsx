@@ -414,7 +414,7 @@ export default function OrgUsersPage() {
       }
       if (columnId === 'role') {
         const names = [...new Set(user.roles.map((r) => r.name))];
-        return names.length > 0 ? names : [t('noRole')];
+        return names.length > 0 ? names : [tc('noRole')];
       }
       const names = assignedNamesByUser[user.userId] || [];
       return names.length > 0 ? names : [t('noWorkspaces')];
@@ -607,7 +607,7 @@ export default function OrgUsersPage() {
                 setColumnFilters({});
               }}
             >
-              {t('clearFilters')}
+              {tc('clearSearchAndFilters')}
             </button>
           </p>
         )}

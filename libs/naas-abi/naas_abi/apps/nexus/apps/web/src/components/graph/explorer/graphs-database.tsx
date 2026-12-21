@@ -193,8 +193,9 @@ function PropertyText({ schema, record, propertyKey }: { schema: GraphsSchema; r
 /** A card's figure: "Counting…" while the graph is counted. */
 function Figure({ schema, record, propertyKey }: { schema: GraphsSchema; record: GraphRecord; propertyKey: GraphKey }) {
   const t = useTranslations('graph.graphsDatabase');
+  const tc = useTranslations('common');
   if (record.pending && (propertyKey === 'instances' || propertyKey === 'triples' || propertyKey === 'classes'))
-    return <span className="text-muted-foreground">{t('counting')}</span>;
+    return <span className="text-muted-foreground">{tc('counting')}</span>;
   return <PropertyText schema={schema} record={record} propertyKey={propertyKey} />;
 }
 

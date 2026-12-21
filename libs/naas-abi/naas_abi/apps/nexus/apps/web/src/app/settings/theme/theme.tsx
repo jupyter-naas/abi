@@ -56,7 +56,8 @@ function Specimen({ id, entries, children }: { id: string; entries: KitEntry[]; 
 /** A link with the Settings column's tip, after a short pause. */
 function HoverTipDemo() {
   const d = useTranslations('settings.platform.theme.demo');
-  const tip = useHoverTip({ title: d('tipTitle'), description: d('tipDescription'), delay: 300 });
+  const tCommon = useTranslations('common');
+  const tip = useHoverTip({ title: tCommon('agents'), description: d('tipDescription'), delay: 300 });
   return (
     <>
       <button type="button" ref={tip.ref} {...tip.anchorProps} className="border border-border px-3 py-2 text-sm">
@@ -145,7 +146,7 @@ export default function ThemePage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title={t('title')}
+        title={tc('theme')}
         badge={t('sections', { count: themeSections().length })}
         description={t('description')}
       />
@@ -206,7 +207,7 @@ export default function ThemePage() {
           </Field>
           <Field label={tc('role')} htmlFor="theme-role">
             <Select id="theme-role" defaultValue="member">
-              <option value="member">{d('member')}</option>
+              <option value="member">{tc('member')}</option>
               <option value="admin">{d('admin')}</option>
             </Select>
           </Field>
@@ -296,11 +297,11 @@ export default function ThemePage() {
             </ToolbarGroup>
             <ToolbarSeparator />
             <Tabs
-              label={d('layout')}
+              label={tc('layout')}
               variant="segmented"
               value={segment}
               onChange={setSegment}
-              items={[{ id: 'grid', label: d('grid') }, { id: 'list', label: d('list') }]}
+              items={[{ id: 'grid', label: d('grid') }, { id: 'list', label: tc('list') }]}
             />
           </Toolbar>
           <table className={settingsTable.table}>
@@ -324,7 +325,7 @@ export default function ThemePage() {
 
       <Specimen id="tabs" entries={sections.tabs}>
         <Tabs
-          label={d('scope')}
+          label={tc('scope')}
           value={tab}
           onChange={setTab}
           items={[
@@ -337,9 +338,9 @@ export default function ThemePage() {
 
       <Specimen id="menus" entries={sections.menus}>
         <Row label={d('rows.menuBar')}>
-          <MenuBar label={d('demoMenus')} title={d('files')}>
-            <Menu label={d('menu.file')} items={menu} testId="theme-menu-file" itemTestIdPrefix="theme-menuitem-" />
-            <Menu label={tc('edit')} items={[{ id: 'undo', label: d('menu.undo'), shortcut: '⌘Z' }]} />
+          <MenuBar label={d('demoMenus')} title={tc('files')}>
+            <Menu label={tc('file')} items={menu} testId="theme-menu-file" itemTestIdPrefix="theme-menuitem-" />
+            <Menu label={tc('edit')} items={[{ id: 'undo', label: tc('undo'), shortcut: '⌘Z' }]} />
             <Menu label={d('menu.view')} disabled title={d('menu.nothingToView')} items={[]} />
           </MenuBar>
         </Row>
@@ -347,7 +348,7 @@ export default function ThemePage() {
           <Menu
             align="end"
             trigger={<Button size="icon" variant="ghost" aria-label={tc('moreActions')}><MoreHorizontal size={14} /></Button>}
-            items={[{ id: 'rename', label: tc('rename') }, { id: 'archive', label: d('archive'), destructive: true }]}
+            items={[{ id: 'rename', label: tc('rename') }, { id: 'archive', label: tc('archive'), destructive: true }]}
           />
         </Row>
       </Specimen>
@@ -398,7 +399,7 @@ export default function ThemePage() {
           ))}
         </Row>
         <Row label={d('rows.confirm')}>
-          <Button size="sm" variant="secondary" onClick={() => void confirm({ title: d('archiveConfirm'), description: d('archiveDetail'), confirmLabel: d('archive'), destructive: false })}>
+          <Button size="sm" variant="secondary" onClick={() => void confirm({ title: d('archiveConfirm'), description: d('archiveDetail'), confirmLabel: tc('archive'), destructive: false })}>
             {tc('confirm')}
           </Button>
           <Button size="sm" variant="destructive" onClick={() => void confirm({ title: d('deleteWorkspaceConfirm', { name: 'acme' }), description: d('deleteWorkspaceDetail'), confirmText: 'acme' })}>

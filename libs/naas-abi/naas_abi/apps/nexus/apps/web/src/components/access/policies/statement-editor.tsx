@@ -138,6 +138,7 @@ export function StatementEditor({
   readOnly?: boolean;
 }) {
   const t = useTranslations('access.statements');
+  const tc = useTranslations('common');
   const catalogList = useMemo(() => grantableCatalogs(publishers ?? []), [publishers]);
   const modules = useMemo(
     () => [...new Set((publishers ?? []).flatMap((p) => p.types.flatMap((t) => (t.module ? [t.module] : []))))],
@@ -242,7 +243,7 @@ export function StatementEditor({
               )}
             </div>
             <div className="access-policy-field">
-              <span>{t('actions')}</span>
+              <span>{tc('actions')}</span>
               <PatternList
                 label={t('actionsOf', { n })}
                 addLabel={t('addToActions', { n })}

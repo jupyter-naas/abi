@@ -116,7 +116,7 @@ export function NewOntologyDialog({
       }
     >
       <div className="space-y-4">
-        <Field label={t('label')} htmlFor={`${ids}-label`}>
+        <Field label={tc('label')} htmlFor={`${ids}-label`}>
           <Input
             id={`${ids}-label`}
             data-autofocus=""

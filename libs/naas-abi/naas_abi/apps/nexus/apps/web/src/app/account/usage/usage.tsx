@@ -66,6 +66,7 @@ function historyNote(format: Formatter, since: string | null, firstDay: string |
 
 export default function UsagePage() {
   const t = useTranslations('account.usage');
+  const tc = useTranslations('common');
   const text = useText();
   const format = useFormatter();
   const periods = PERIODS.map((id) => ({ id, label: t(`periods.${id}`) }));
@@ -142,18 +143,18 @@ export default function UsagePage() {
       ) : (
         <>
           <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-            <KpiCard label={t('events')} value={format.number(data.total_events)} icon={Activity} />
+            <KpiCard label={tc('events')} value={format.number(data.total_events)} icon={Activity} />
             <KpiCard label={t('pageViews')} value={format.number(data.page_views)} icon={Eye} />
             <KpiCard
               label={t('topPage')}
               value={data.top_page?.path ?? '—'}
-              hint={data.top_page ? t('views', { count: data.top_page.views }) : undefined}
+              hint={data.top_page ? tc('viewCount', { count: data.top_page.views }) : undefined}
               icon={FileText}
               valueClassName="break-all text-lg"
             />
           </div>
           <Card
-            title={t('overview')}
+            title={tc('overview')}
             subtitle={t('overviewSubtitle', { count: data.total_events, note: note ? text(note) : '', hasNote: note ? 'true' : 'false' })}
           >
             <ActivityCalendar days={data.days} periodStart={data.period_start} />

@@ -332,7 +332,7 @@ function PdfPreviewPanel({ url, onClose, width }: { url: string; onClose: () => 
           target="_blank"
           rel="noopener noreferrer"
           className="touch-target flex h-7 w-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
-          title={t('openInNewTab')}
+          title={tc('openInNewTab')}
         >
           <ExternalLink size={14} />
         </a>
@@ -363,7 +363,7 @@ function PdfPreviewPanel({ url, onClose, width }: { url: string; onClose: () => 
               rel="noopener noreferrer"
               className="flex items-center gap-1 text-workspace-accent hover:underline"
             >
-              <ExternalLink size={14} /> {t('openInNewTab')}
+              <ExternalLink size={14} /> {tc('openInNewTab')}
             </a>
           </div>
         )}
@@ -386,6 +386,7 @@ function LinkWithPreview({
   isUserBubble?: boolean;
 }) {
   const t = useTranslations('chat.interface');
+  const tCommon = useTranslations('common');
   const linkRef = useRef<HTMLAnchorElement>(null);
   const [showPreview, setShowPreview] = useState(false);
   const [position, setPosition] = useState<{ top: number; left: number } | null>(null);
@@ -433,7 +434,7 @@ function LinkWithPreview({
             className="mt-2 flex items-center gap-1.5 text-xs text-workspace-accent hover:underline"
           >
             <ExternalLink size={12} />
-            {t('openInNewTab')}
+            {tCommon('openInNewTab')}
           </a>
         </div>
       </span>

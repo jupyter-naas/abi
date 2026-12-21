@@ -24,6 +24,7 @@ const BFOBucketFilters = dynamic(() => import('@/components/graph/vis-network').
 
 export function OntologyTermNetwork({ term, terms, systemSidebar = false }: { term: DictionaryTerm; terms: DictionaryTerm[]; systemSidebar?: boolean }) {
   const t = useTranslations('ontology.termNetwork');
+  const tc = useTranslations('common');
   const text = useText();
   const format = useFormatter();
   const router = useRouter(); const params = useSearchParams();
@@ -110,7 +111,7 @@ export function OntologyTermNetwork({ term, terms, systemSidebar = false }: { te
     nodes: relationGraph.nodes, edges: relationGraph.edges, selectedNodeId: selectedNode?.id || null,
     onSelect: selectNode,
     bucketDefinitions: processView ? PROCESS_BUCKET_DEFS : undefined, bucketHeading: processView ? t('processBuckets') : undefined,
-    onOpen: selectNode, canOpen: id => visible.nodes.some(node => node.id === id), openLabel: t('inspect'),
+    onOpen: selectNode, canOpen: id => visible.nodes.some(node => node.id === id), openLabel: tc('inspect'),
   });
 
   return <section className="ontology-term-network" aria-label={t('label', { name: term.name })}>
@@ -127,11 +128,11 @@ export function OntologyTermNetwork({ term, terms, systemSidebar = false }: { te
       </div>
       <div className="ontology-term-row">
         {processGraph && <div className="ontology-term-presentation" role="group" aria-label={t('presentation')}>
-          <button type="button" aria-pressed={processView} onClick={() => changePresentation('process')}>{t('process')}</button>
-          <button type="button" aria-pressed={!processView} onClick={() => changePresentation('ontology')}>{t('ontology')}</button>
+          <button type="button" aria-pressed={processView} onClick={() => changePresentation('process')}>{tc('process')}</button>
+          <button type="button" aria-pressed={!processView} onClick={() => changePresentation('ontology')}>{tc('ontology')}</button>
         </div>}
         {!processView && <>
-          <label className="ontology-term-layout">{t('layout')}
+          <label className="ontology-term-layout">{tc('layout')}
             <select value={layout} onChange={event => {
               const next = event.target.value as 'bfo' | 'network' | 'TD' | 'LR';
               setLayout(next);
@@ -142,16 +143,16 @@ export function OntologyTermNetwork({ term, terms, systemSidebar = false }: { te
               }
             }}>
               <option value="bfo">{t('layouts.bfo')}</option>
-              <option value="network">{t('layouts.network')}</option>
+              <option value="network">{tc('network')}</option>
               <option value="TD">{t('layouts.TD')}</option>
               <option value="LR">{t('layouts.LR')}</option>
             </select>
           </label>
-          <div className="flex flex-wrap items-center gap-1" role="group" aria-label={t('graph')}>
-            {zones && <button type="button" className="ontology-quick-filter" aria-pressed={zoneBuckets} title={t('zoneTitle')} onClick={() => setZoneBuckets(on => !on)}>{t('zone')}</button>}
+          <div className="flex flex-wrap items-center gap-1" role="group" aria-label={tc('graph')}>
+            {zones && <button type="button" className="ontology-quick-filter" aria-pressed={zoneBuckets} title={t('zoneTitle')} onClick={() => setZoneBuckets(on => !on)}>{tc('zone')}</button>}
             {zones && <button type="button" className="ontology-quick-filter" aria-pressed={zoneTopLevel} title={t('topLevelTitle')} onClick={() => setZoneTopLevel(on => !on)}>{t('topLevel')}</button>}
             {!zones && <button type="button" className="ontology-quick-filter" aria-pressed={hierarchy} title={t('hierarchyTitle')} onClick={() => setHierarchy(on => !on)}>{term.type === 'entity' ? t('subclassOf') : t('hierarchy')}</button>}
-            <button type="button" className="ontology-quick-filter" aria-pressed={restrictions} title={t('restrictionsTitle')} onClick={() => setRestrictions(on => !on)}>{t('restrictions')}</button>
+            <button type="button" className="ontology-quick-filter" aria-pressed={restrictions} title={t('restrictionsTitle')} onClick={() => setRestrictions(on => !on)}>{tc('restrictions')}</button>
             <button type="button" className="ontology-quick-filter" aria-pressed={properties} title={t('propertiesTitle')} onClick={() => setProperties(on => !on)}>{t('properties')}</button>
           </div>
           {!systemSidebar && <label className="ontology-term-legend" title={t('legendTitle')}>

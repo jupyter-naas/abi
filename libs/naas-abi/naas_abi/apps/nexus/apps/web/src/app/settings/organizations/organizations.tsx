@@ -190,7 +190,7 @@ function OrganizationRow({
               className="org-settings-users-remove"
               data-action="delete"
               title={tc('delete')}
-              aria-label={t('deleteOf', { name: organization.name })}
+              aria-label={tc('deleteNamed', { name: organization.name })}
               onClick={() => {
                 setError(null);
                 setPanel({ mode: 'delete', typed: '' });
@@ -446,7 +446,7 @@ export function PlatformOrganizations({
                 setFilters({});
               }}
             >
-              {tTables('clearFilters')}
+              {tc('clearSearchAndFilters')}
             </button>
           </p>
         )}

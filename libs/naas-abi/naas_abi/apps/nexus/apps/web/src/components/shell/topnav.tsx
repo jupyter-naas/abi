@@ -26,6 +26,7 @@ import { isWorkspaceHome, panelSectionOnPage, panelSectionToOpen } from './home-
  */
 export function TopNav() {
   const t = useTranslations('shell.topnav');
+  const tc = useTranslations('common');
   const navText = useNavText();
   const isMobile = useIsMobile();
   const { nav, actions } = useTopNavContent();
@@ -145,7 +146,7 @@ export function TopNav() {
               'hover:bg-muted hover:text-foreground',
               activityOpen ? 'bg-muted text-foreground' : 'text-muted-foreground'
             )}
-            title={t('activity')}
+            title={tc('activity')}
             aria-label={t('toggleActivity')}
             aria-pressed={activityOpen}
           >

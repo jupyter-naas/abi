@@ -50,7 +50,8 @@ const OWN_HEADER: readonly SystemView[] = ['orchestrations', 'traces', 'events',
 
 function Failed({ state }: { state: Extract<Loaded<unknown>, { ok: false }> }) {
   const t = useTranslations('settings.platform.system.failed');
-  return <SourceNote label={state.status === 403 ? t('access') : t('thisView')} reason={state.reason} />;
+  const tc = useTranslations('common');
+  return <SourceNote label={state.status === 403 ? tc('access') : t('thisView')} reason={state.reason} />;
 }
 
 function View<T>({ state, render }: { state: Loaded<T> | null; render: (data: T) => React.ReactNode }) {

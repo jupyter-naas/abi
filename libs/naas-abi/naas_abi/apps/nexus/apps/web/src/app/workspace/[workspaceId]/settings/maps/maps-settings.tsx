@@ -585,7 +585,7 @@ function MapsSettings({ selectedFeed, selectedLayer }: { selectedFeed: string | 
                             size="icon"
                             disabled={!canEdit || !editable || feed.system || busyId === feed.id}
                             onClick={() => void deleteFeed(feed)}
-                            aria-label={t('deleteLabel', { name: feed.title })}
+                            aria-label={tc('deleteNamed', { name: feed.title })}
                             title={text(feed.system ? SEEDED_FEED_HINT : !editable ? SHARED_HINT : msg('settings.workspace.maps.hints.deleteFeed'))}
                           >
                             <Trash2 size={14} />
@@ -856,7 +856,7 @@ function FeedPage({
                               size="icon"
                               disabled={Boolean(block) || busyId === layer.id}
                               onClick={() => onDeleteLayer(layer)}
-                              aria-label={t('deleteLabel', { name: layer.title })}
+                              aria-label={tc('deleteNamed', { name: layer.title })}
                               title={block ? text(block) : tc('delete')}
                             >
                               <Trash2 size={14} />

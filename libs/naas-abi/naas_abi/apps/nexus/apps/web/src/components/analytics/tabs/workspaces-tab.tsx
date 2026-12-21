@@ -12,6 +12,7 @@ import type { WorkspacesResponse } from '../types';
 /** Organization scope only: activity per workspace of the organization. */
 export function WorkspacesTab({ scope, filters }: AnalyticsTabProps) {
   const t = useTranslations('analytics.workspaces');
+  const tc = useTranslations('common');
   const format = useFormatter();
   const { data, loading, error } = useAnalytics<WorkspacesResponse>(scope, '/workspaces', filters, {
     skip: scope.kind !== 'organization',
@@ -20,7 +21,7 @@ export function WorkspacesTab({ scope, filters }: AnalyticsTabProps) {
   if (error) return <ErrorBlock message={error} />;
   const ws = data?.workspaces ?? [];
   return (
-    <Card title={t('title')} subtitle={t('subtitle')}>
+    <Card title={tc('workspaces')} subtitle={t('subtitle')}>
       {ws.length === 0 ? (
         <EmptyBlock>{t('empty')}</EmptyBlock>
       ) : (

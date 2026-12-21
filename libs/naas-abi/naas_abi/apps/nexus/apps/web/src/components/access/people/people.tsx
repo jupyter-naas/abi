@@ -189,7 +189,7 @@ export function PeopleView({
         <table className="access-table">
           <thead>
             <tr>
-              <th>{t('columns.who')}</th>
+              <th>{tc('who')}</th>
               <th>{tc('role')}</th>
               <th>{t('columns.policies')}</th>
               <th>{t('columns.viaGroups')}</th>
@@ -229,7 +229,7 @@ export function PeopleView({
                         value={person.role ?? ''}
                         onChange={(e) => void run(() => changeRole(target, person.id, e.target.value as BuiltInRole))}
                       >
-                        {person.role === null && <option value="">{t('noRole')}</option>}
+                        {person.role === null && <option value="">{tc('noRole')}</option>}
                         {roles.map((role) => (
                           <option key={role} value={role}>
                             {roleLabel(role)}

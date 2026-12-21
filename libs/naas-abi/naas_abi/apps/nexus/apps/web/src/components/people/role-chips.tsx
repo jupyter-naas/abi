@@ -30,6 +30,7 @@ export function readRoleChips(value: unknown): RoleChip[] {
  */
 export function RoleChips({ roles }: { roles: readonly RoleChip[] }) {
   const t = useTranslations('people.roleChips');
+  const tc = useTranslations('common');
   if (roles.length === 0) return <span className="text-muted-foreground">—</span>;
   return (
     <span className="flex flex-wrap gap-1" data-field="role">
@@ -42,7 +43,7 @@ export function RoleChips({ roles }: { roles: readonly RoleChip[] }) {
               ? t('policy', { hasScope: role.scope ? 'yes' : 'no', scope: role.scope ?? '' })
               : role.implied
                 ? t('implied')
-                : t('group')
+                : tc('group')
           }
           className={
             role.kind === 'group'

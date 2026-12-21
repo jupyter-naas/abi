@@ -174,7 +174,7 @@ export function InstanceDrawer({
               {detail?.label || compactUri(uri)}
             </div>
             <div className="truncate text-[11px] text-muted-foreground" title={detail?.class_uri || ''}>
-              {detail?.class_label || (detail?.class_uri ? compactUri(detail.class_uri) : t('instance'))}
+              {detail?.class_label || (detail?.class_uri ? compactUri(detail.class_uri) : tc('instance'))}
             </div>
             <div className="truncate font-mono text-[10px] text-muted-foreground/70" title={uri}>
               {uri}

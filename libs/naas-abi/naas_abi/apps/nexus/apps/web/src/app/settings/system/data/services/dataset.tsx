@@ -71,6 +71,7 @@ function NamespaceCard({ entry }: { entry: ResourceEntry }) {
 
 export function TablePreview({ detail }: { detail: ResourceDetail }) {
   const t = useTranslations('settings.platform.system.data.services.dataset');
+  const tc = useTranslations('common');
   const view = tableView(detail);
   if (!view) return null;
   const [namespace, table] = detail.entry.id.split('/');
@@ -84,11 +85,11 @@ export function TablePreview({ detail }: { detail: ResourceDetail }) {
           <dd>{formatCount(total)}</dd>
         </div>
         <div>
-          <dt>{t('columns')}</dt>
+          <dt>{tc('columns')}</dt>
           <dd>{view.columns.length}</dd>
         </div>
         <div>
-          <dt>{t('key')}</dt>
+          <dt>{tc('key')}</dt>
           <dd className="data-dataset-stat-text">{view.primary_key?.length ? view.primary_key.join(', ') : '—'}</dd>
         </div>
       </dl>

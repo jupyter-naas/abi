@@ -212,7 +212,7 @@ export default function AppsSettingsPage() {
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 className="text-muted-foreground hover:text-foreground"
-                                title={t('openInNewTab')}
+                                title={tc('openInNewTab')}
                               >
                                 <ExternalLink size={12} />
                               </a>

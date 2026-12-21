@@ -64,6 +64,7 @@ export function PlatformFeatures({
 }) {
   const featureDescription = useFeatureDescription();
   const t = useTranslations('settings.platform.access.features');
+  const tc = useTranslations('common');
   const wordingKey = WORDING_KEYS[target];
   const wording = useMemo(
     () => ({
@@ -142,7 +143,7 @@ export function PlatformFeatures({
   return (
     <div className="space-y-6">
       <SettingsPageHeader
-        title={t('title')}
+        title={tc('features')}
         badge={state ? t('badge', { count: rows.length }) : undefined}
         description={wording.description}
       />

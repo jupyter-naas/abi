@@ -30,6 +30,7 @@ function usePersistedAuthReady(): boolean {
 export default function OrganizationBrandingPage() {
   const params = useParams();
   const t = useTranslations('settings.organization.branding');
+  const tc = useTranslations('common');
   const orgId = params.orgId as string;
   const authReady = usePersistedAuthReady();
   const token = useAuthStore(selectSession);
@@ -143,7 +144,7 @@ export default function OrganizationBrandingPage() {
               }
             >
               <Save size={16} />
-              {saved ? t('saved') : saving ? t('saving') : t('save')}
+              {saved ? tc('savedBang') : saving ? t('saving') : t('save')}
             </button>
           </>
         }

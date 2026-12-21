@@ -68,11 +68,11 @@ export function SystemModules({
             <table className="system-table">
               <thead>
                 <tr>
-                  <th>{t('module')}</th>
+                  <th>{tc('module')}</th>
                   <th>{tc('name')}</th>
-                  <th className="system-num">{t('agents')}</th>
+                  <th className="system-num">{tc('agents')}</th>
                   <th className="system-num">{t('orchestrations')}</th>
-                  <th className="system-num">{t('ontologies')}</th>
+                  <th className="system-num">{tc('ontologies')}</th>
                   <th>{t('jobs')}</th>
                 </tr>
               </thead>
@@ -104,10 +104,10 @@ export function SystemModules({
             <table className="system-table">
               <thead>
                 <tr>
-                  <th>{t('module')}</th>
-                  <th>{t('instances')}</th>
-                  <th>{t('version')}</th>
-                  <th>{t('agents')}</th>
+                  <th>{tc('module')}</th>
+                  <th>{tc('instances')}</th>
+                  <th>{tc('version')}</th>
+                  <th>{tc('agents')}</th>
                   <th>{t('jobs')}</th>
                   <th>{t('nextLeaseExpiry')}</th>
                 </tr>
@@ -141,9 +141,9 @@ export function SystemModules({
                             <table className="system-table system-table-nested">
                               <thead>
                                 <tr>
-                                  <th>{t('instance')}</th>
+                                  <th>{tc('instance')}</th>
                                   <th>{tc('status')}</th>
-                                  <th>{t('version')}</th>
+                                  <th>{tc('version')}</th>
                                   <th>{t('contract')}</th>
                                   <th>{t('leaseExpiry')}</th>
                                   <th aria-label={tc('actions')} />

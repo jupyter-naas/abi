@@ -47,6 +47,7 @@ type ModuleSubmoduleGroup = {
 
 export function OntologySection({ collapsed, detailOnly }: { collapsed: boolean; detailOnly?: boolean }) {
   const t = useTranslations('shell.sidebar.ontology');
+  const tc = useTranslations('common');
   const keyboard = useOntologyTreeKeyboard();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -209,7 +210,7 @@ export function OntologySection({ collapsed, detailOnly }: { collapsed: boolean;
     <CollapsibleSection
       id="ontology"
       icon={<BrainCircuit size={18} />}
-      label={t('title')}
+      label={tc('ontology')}
       description={t('description')}
       href={getWorkspacePath(currentWorkspaceId, '/ontology')}
       collapsed={collapsed}
@@ -219,7 +220,7 @@ export function OntologySection({ collapsed, detailOnly }: { collapsed: boolean;
         onClick={() => router.push(getWorkspacePath(currentWorkspaceId, `/ontology?${dashboardRoute(routeQuery)}`), {scroll: false})}>
         <LayoutGrid size={14} aria-hidden="true" /><span>{t('dashboard')}</span>
       </button>
-      {!dictionaryMode && <h2 className="px-2 pb-2 pt-2 text-[13px] font-medium">{t('files')}</h2>}
+      {!dictionaryMode && <h2 className="px-2 pb-2 pt-2 text-[13px] font-medium">{tc('files')}</h2>}
       {ontologyTooltip && typeof document !== 'undefined' && createPortal(
         <div
           className="fixed z-[100] whitespace-nowrap rounded-md border border-border bg-popover px-3 py-2 text-sm shadow-lg animate-in fade-in-0 zoom-in-95 duration-100"

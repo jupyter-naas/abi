@@ -23,6 +23,7 @@ export function CodeSection({
   detailOnly?: boolean;
 }) {
   const t = useTranslations('shell.sidebar.code');
+  const tc = useTranslations('common');
   const router = useRouter();
   const pathname = usePathname();
   const params = useParams();
@@ -63,7 +64,7 @@ export function CodeSection({
     <CollapsibleSection
       id="code"
       icon={<Code size={18} />}
-      label={t('title')}
+      label={tc('code')}
       description={t('description')}
       href={getWorkspacePath(workspaceId, '/code/repos')}
       collapsed={collapsed}

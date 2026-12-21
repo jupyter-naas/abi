@@ -112,6 +112,7 @@ function Ranked({
 
 export function GraphPreview({ detail }: { detail: ResourceDetail }) {
   const t = useTranslations('settings.platform.system.data.services.tripleStore');
+  const tc = useTranslations('common');
   const view = summary(detail);
   if (!view) return null;
   const prefixes = view.prefixes ?? {};
@@ -132,7 +133,7 @@ export function GraphPreview({ detail }: { detail: ResourceDetail }) {
         )}
         {view.class_count !== undefined && (
           <div>
-            <dt>{t('classes')}</dt>
+            <dt>{tc('classes')}</dt>
             <dd>{formatCount(view.class_count)}</dd>
           </div>
         )}
@@ -146,7 +147,7 @@ export function GraphPreview({ detail }: { detail: ResourceDetail }) {
       ) : (
         <>
           <div className="data-triple-store-rankings">
-            <Ranked title={t('classes')} icon={Shapes} items={view.classes ?? []} of={view.class_count} prefixes={prefixes} />
+            <Ranked title={tc('classes')} icon={Shapes} items={view.classes ?? []} of={view.class_count} prefixes={prefixes} />
             <Ranked
               title={t('predicates')}
               icon={Waypoints}

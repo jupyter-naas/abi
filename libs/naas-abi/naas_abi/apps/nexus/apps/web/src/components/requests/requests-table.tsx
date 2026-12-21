@@ -177,12 +177,12 @@ export function RequestsTable({
             <table className={settingsTable.table}>
               <thead>
                 <tr className={settingsTable.headRow}>
-                  <th className={settingsTable.th}>{t('columns.time')}</th>
+                  <th className={settingsTable.th}>{tc('time')}</th>
                   <th className={settingsTable.th}>{t('columns.method')}</th>
                   <th className={settingsTable.th}>{t('columns.path')}</th>
                   <th className={settingsTable.th}>{tc('status')}</th>
-                  <th className={cn(settingsTable.th, 'text-right')}>{t('columns.duration')}</th>
-                  <th className={settingsTable.th}>{t('columns.actor')}</th>
+                  <th className={cn(settingsTable.th, 'text-right')}>{tc('duration')}</th>
+                  <th className={settingsTable.th}>{tc('actor')}</th>
                 </tr>
               </thead>
               <tbody>

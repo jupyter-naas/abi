@@ -87,7 +87,7 @@ export function TopicScopeView({ workspaceId, topic, route, canEdit, highlight =
     <>
       <div className="flex items-center gap-1 border-b text-sm" role="tablist">
         <SubTab active={route.tab === 'results'} onClick={() => onTab('results')}><List size={14} /> {t('results')}</SubTab>
-        <SubTab active={route.tab === 'ontology'} onClick={() => onTab('ontology')}><BookOpen size={14} /> {t('ontology')}</SubTab>
+        <SubTab active={route.tab === 'ontology'} onClick={() => onTab('ontology')}><BookOpen size={14} /> {tc('ontology')}</SubTab>
         <SubTab active={route.tab === 'details'} onClick={() => onTab('details')}><Contact size={14} /> {detailLabel}</SubTab>
       </div>
 

@@ -13,7 +13,8 @@ import { useInShellDrawer } from '../shell-panes';
 // Rendered by next/dynamic as a component while a section's code loads.
 function SectionLoading() {
   const t = useTranslations('shell.sidebar.panel');
-  return <div className="px-2 py-3 text-xs text-muted-foreground">{t('loading')}</div>;
+  const tc = useTranslations('common');
+  return <div className="px-2 py-3 text-xs text-muted-foreground">{tc('loading')}</div>;
 }
 const sectionLoading = () => <SectionLoading />;
 

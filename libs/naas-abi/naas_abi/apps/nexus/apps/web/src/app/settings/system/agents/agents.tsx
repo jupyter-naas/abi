@@ -92,7 +92,7 @@ function RunsList({
         <span>{t('invocation')}</span>
         <span>{t('caller')}</span>
         <span>{t('submitted')}</span>
-        <span className="data-align-end">{t('duration')}</span>
+        <span className="data-align-end">{tc('duration')}</span>
       </div>
       {runs.map((run) => (
         <div
@@ -179,7 +179,7 @@ function RunPanel({
         <div className="data-inspector-facts">
           <AgentStatus status={run.status} />
           <span className="data-fact">
-            <span className="data-fact-label">{t('module')}</span>
+            <span className="data-fact-label">{tc('module')}</span>
             <span className="data-fact-value" title={run.module_id}>
               {moduleLabel(run.module_id)}
             </span>
@@ -219,7 +219,7 @@ function RunPanel({
           <Property label={t('finished')}>{run.finished_at ? absoluteTime(run.finished_at) : '—'}</Property>
         </dl>
         <h4 className="agents-events-title">
-          {t('events')} <span className="jobs-tab-count">{run.events}</span>
+          {tc('events')} <span className="jobs-tab-count">{run.events}</span>
         </h4>
         {!detail ? (
           <Loading />

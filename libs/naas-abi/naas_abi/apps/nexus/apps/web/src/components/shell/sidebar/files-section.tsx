@@ -367,7 +367,7 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
       if (!folderPath || isSystemPath(folderPath)) return;
 
       const confirmed = await confirm({
-        title: t('deleteTitle', { name: folder.name }),
+        title: tc('deleteNamedConfirm', { name: folder.name }),
         description: folder.type === 'folder' ? t('deleteFolderWarning') : t('deleteFileWarning'),
         confirmLabel: tc('delete'),
         destructive: true,
@@ -619,7 +619,7 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
     <CollapsibleSection
       id="files"
       icon={<Files size={18} />}
-      label={t('label')}
+      label={tc('files')}
       description={t('description')}
       href={getWorkspacePath(currentWorkspaceId, '/files')}
       collapsed={collapsed}
@@ -655,7 +655,7 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
         {filtering ? (
           <button
             type="button"
-            aria-label={t('clearSearch')}
+            aria-label={tc('clearSearch')}
             onClick={clearExplorerQuery}
             className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
           >

@@ -110,7 +110,7 @@ export function IdpGroupBindings({
             <thead>
               <tr className={settingsTable.headRow}>
                 <th className={settingsTable.th}>{t('provider')}</th>
-                <th className={settingsTable.th}>{t('group')}</th>
+                <th className={settingsTable.th}>{tc('group')}</th>
                 <th className={settingsTable.th}>{tc('role')}</th>
                 <th className={`${settingsTable.th} text-right`}>{tc('actions')}</th>
               </tr>
@@ -147,7 +147,7 @@ export function IdpGroupBindings({
             value={provider}
             onChange={(event) => setProvider(event.target.value)}
             className="sm:w-48"
-            aria-label={t('providerAria')}
+            aria-label={tc('identityProvider')}
           >
             {state.providers.map((p) => (
               <option key={p.name} value={p.name}>

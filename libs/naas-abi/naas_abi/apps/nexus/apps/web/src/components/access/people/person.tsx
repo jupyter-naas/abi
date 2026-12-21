@@ -292,8 +292,8 @@ export function PersonView({
               />
             </section>
           )}
-          <section className="access-person-section" aria-label={t('groups')}>
-            <h4 className="access-person-heading">{t('groups')}</h4>
+          <section className="access-person-section" aria-label={tc('groups')}>
+            <h4 className="access-person-heading">{tc('groups')}</h4>
             {loaded.groups.length === 0 ? (
               <p className="access-holding-empty">{t('noGroup')}</p>
             ) : (

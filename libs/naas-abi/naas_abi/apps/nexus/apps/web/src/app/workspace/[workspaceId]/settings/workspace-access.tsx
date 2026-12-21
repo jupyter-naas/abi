@@ -37,11 +37,12 @@ import { authFetch, useAuthStore } from '@/stores/auth';
  *  scope, null while the workspaces are read. */
 function useWorkspaceScope() {
   const t = useTranslations('settings.workspace.workspaceAccess');
+  const tCommon = useTranslations('common');
   const workspaceId = useParams()?.workspaceId as string;
   const workspace = useWorkspaceStore((s) => s.workspaces.find((w) => w.id === workspaceId || w.slug === workspaceId));
   const org = workspaceOrganization(workspace);
   const id = workspace?.id;
-  const name = workspace?.name || t('thisWorkspace');
+  const name = workspace?.name || tCommon('thisWorkspace');
   const scope = useMemo(() => (id ? workspaceAccessScope(org, id, name) : null), [org, id, name]);
   return { workspaceId, scope };
 }

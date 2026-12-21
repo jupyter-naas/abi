@@ -62,6 +62,7 @@ export function InstanceNetworkCanvas({
   ontologyCards?: boolean;
 }) {
   const t = useTranslations('graph.instanceNetworkCanvas');
+  const tc = useTranslations('common');
   const [search, setSearch] = useState('');
   const filtered = useMemo(
     () => filterInstanceNetwork(nodes, edges, { search }),
@@ -88,7 +89,7 @@ export function InstanceNetworkCanvas({
               aria-label={t('searchLabel')}
             />
             {search && (
-              <button type="button" onClick={() => setSearch('')} aria-label={t('clearSearch')}>
+              <button type="button" onClick={() => setSearch('')} aria-label={tc('clearSearch')}>
                 <X size={14} />
               </button>
             )}

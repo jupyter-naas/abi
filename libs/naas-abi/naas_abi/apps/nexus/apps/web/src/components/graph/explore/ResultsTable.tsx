@@ -369,7 +369,7 @@ export function ResultsTable({
                 className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent"
                 data-testid="explore-row-menu-inspect"
               >
-                <PanelRight size={12} /> {t('inspect')}
+                <PanelRight size={12} /> {tc('inspect')}
               </button>
             )}
             {menu.uri && onOpenIndividual && (

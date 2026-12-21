@@ -11,6 +11,7 @@ import type { PagesResponse } from '../types';
 export function PagesTab({ scope, filters }: AnalyticsTabProps) {
   const t = useTranslations('analytics.pages');
   const tc = useTranslations('analytics.common');
+  const tCommon = useTranslations('common');
   const { data, loading, error } = useAnalytics<PagesResponse>(scope, '/pages', filters);
   if (loading && !data) return <LoadingBlock />;
   if (error) return <ErrorBlock message={error} />;
@@ -27,7 +28,7 @@ export function PagesTab({ scope, filters }: AnalyticsTabProps) {
             sublabel: t('sublabel', { path: p.page_path, count: p.unique_users }),
             value: p.views,
           }))}
-          valueLabel={(v) => tc('views', { count: v })}
+          valueLabel={(v) => tCommon('viewCount', { count: v })}
         />
       )}
     </Card>

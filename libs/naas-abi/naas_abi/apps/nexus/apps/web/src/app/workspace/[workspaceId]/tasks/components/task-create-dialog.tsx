@@ -123,7 +123,7 @@ export function TaskCreateDialog({
           className="tasks-drawer-title w-full"
           value={title}
           maxLength={300}
-          aria-label={tProperties('title')}
+          aria-label={tc('title')}
           placeholder={t('titlePlaceholder')}
           onChange={(e) => setTitle(e.target.value)}
         />
@@ -260,11 +260,11 @@ export function TaskCreateDialog({
         </div>
 
         <div>
-          <p className="tasks-drawer-section-title">{tProperties('content')}</p>
+          <p className="tasks-drawer-section-title">{tc('content')}</p>
           <MarkdownEditor
             value={content}
             maxLength={20000}
-            ariaLabel={tProperties('content')}
+            ariaLabel={tc('content')}
             placeholder={tDrawer('contentPlaceholder')}
             onChange={setContent}
           />

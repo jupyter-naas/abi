@@ -1122,7 +1122,7 @@ export function IndividualDetailPanel({
           <div className="mb-6">
             <h3 className="mb-3 flex items-center gap-2 font-medium">
               <Network size={16} className="text-sky-500" />
-              {t('network')}
+              {tc('network')}
             </h3>
             <InstanceDetailNetwork
               layout="preview"

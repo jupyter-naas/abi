@@ -72,7 +72,7 @@ export function FilesMenuBar({
     { id: 'sep-upload', kind: 'separator' },
     { id: 'upload', label: t('upload'), disabled: locked, onSelect: onUpload },
     { id: 'sep-refresh', kind: 'separator' },
-    { id: 'refresh', label: loading ? t('refreshing') : tc('refresh'), disabled: loading, onSelect: onRefresh },
+    { id: 'refresh', label: loading ? tc('refreshing') : tc('refresh'), disabled: loading, onSelect: onRefresh },
     ...(showMyDownloads && onOpenMyDownloads
       ? ([
           { id: 'sep-downloads', kind: 'separator' },
@@ -87,14 +87,14 @@ export function FilesMenuBar({
       : []),
   ];
   const viewItems: MenuEntry[] = [
-    { id: 'layout', kind: 'heading', label: t('layout') },
-    { id: 'list', label: t('list'), checked: viewMode === 'list', onSelect: () => onViewModeChange('list') },
+    { id: 'layout', kind: 'heading', label: tc('layout') },
+    { id: 'list', label: tc('list'), checked: viewMode === 'list', onSelect: () => onViewModeChange('list') },
     { id: 'grid', label: t('grid'), checked: viewMode === 'grid', onSelect: () => onViewModeChange('grid') },
     { id: 'sep-spacing', kind: 'separator' },
     {
       id: 'spacing',
       kind: 'submenu',
-      label: t('spacing'),
+      label: tc('spacing'),
       value: spacingLabel(ONTOLOGY_SPACING.some((option) => option.value === spacing) ? spacing : 'compact'),
       items: ONTOLOGY_SPACING.map((option) => ({
         id: `spacing-${option.value}`,
@@ -115,7 +115,7 @@ export function FilesMenuBar({
 
   return (
     <MenuBar label={t('menus')} title={nav.label('files')} testId="files-menu-bar">
-      <Menu label={t('file')} testId="files-menu-file" itemTestIdPrefix="files-menuitem-" items={fileItems} />
+      <Menu label={tc('file')} testId="files-menu-file" itemTestIdPrefix="files-menuitem-" items={fileItems} />
       <Menu label={t('view')} testId="files-menu-view" itemTestIdPrefix="files-menuitem-" items={viewItems} />
     </MenuBar>
   );

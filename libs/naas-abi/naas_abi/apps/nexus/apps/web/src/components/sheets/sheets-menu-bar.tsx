@@ -188,7 +188,7 @@ export function SheetsMenuBar({
   if (onCommit) {
     saveItems.push({
       id: 'commit',
-      label: tm('save'),
+      label: tc('save'),
       shortcut: `${mod}S`,
       disabled: commitDisabled,
       onSelect: onCommit,
@@ -233,7 +233,7 @@ export function SheetsMenuBar({
   const canToggleManualEdit = Boolean(onManualEditChange) && mode !== 'code';
   const editItems = buildSheetsEditMenu({
     labels: {
-      undo: tm('undo'),
+      undo: tc('undo'),
       redo: tm('redo'),
       duplicate: t('duplicateTab'),
       delete: t('deleteTab'),
@@ -268,7 +268,7 @@ export function SheetsMenuBar({
     },
     {
       id: 'code',
-      label: tm('code'),
+      label: tc('code'),
       disabled: !canChangeMode,
       checked: mode === 'code',
       onSelect: () => onModeChange?.('code'),
@@ -284,7 +284,7 @@ export function SheetsMenuBar({
   ];
 
   const menus: [string, string, MenuEntry[]][] = [
-    ['file', tm('file'), fileItems],
+    ['file', tc('file'), fileItems],
     ['edit', tm('edit'), editItems],
     ['view', tm('view'), viewItems],
     ['insert', tm('insert'), insertItems],

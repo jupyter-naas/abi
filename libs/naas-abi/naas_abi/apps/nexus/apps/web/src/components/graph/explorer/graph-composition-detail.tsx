@@ -195,7 +195,7 @@ export function GraphCompositionDetail({
                   type="checkbox"
                   className="graph-composition-detail-pick"
                   checked={picked.includes(item.uri)}
-                  aria-label={t('select', { name: item.label || localName(item.uri) })}
+                  aria-label={tc('selectNamed', { name: item.label || localName(item.uri) })}
                   onChange={() => pick(item.uri)}
                 />
                 <button
