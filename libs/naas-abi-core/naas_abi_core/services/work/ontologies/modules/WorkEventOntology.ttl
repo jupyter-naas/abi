@@ -44,6 +44,12 @@ work:WorkTaskCreated a owl:Class ;
     rdfs:label "Work Task Created"@en ;
     rdfs:comment "A person, a coordinator for its person, or a run's agent for its owner, made a task or a subtask."@en .
 
+work:WorkTaskProposed a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/work/CreateTask> ;
+    rdfs:label "Work Task Proposed"@en ;
+    rdfs:comment "A run's agent, for its owner, proposed a task in a project whose coordinator is on: a proposal and no task yet, until the coordinator settles it."@en .
+
 work:WorkTaskUpdated a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
     abi:realizesAction <http://ontology.naas.ai/abi/action/work/UpdateTask> ;

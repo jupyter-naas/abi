@@ -208,6 +208,15 @@ class WorkTaskCreated(_WorkEvent):
     _name: ClassVar[str] = "WorkTaskCreated"
 
 
+class WorkTaskProposed(_WorkEvent):
+    """A run's agent, for its owner, proposed a task in a project whose
+    coordinator is on: a proposal (``proposal_id``) and no task yet, until the
+    coordinator settles it (``proposal_file``). (``CreateTask``)"""
+
+    _class_uri: ClassVar[str] = f"{_NS}WorkTaskProposed"
+    _name: ClassVar[str] = "WorkTaskProposed"
+
+
 class WorkTaskUpdated(_WorkEvent):
     """A person changed a task's fields. (``UpdateTask``)"""
 
@@ -442,6 +451,13 @@ def work_event(
     event_type = OPERATION_EVENTS.get(operation)
     if event_type is None:
         return None
+    if (
+        operation == "agent_create_task"
+        and not attributes.get("made")
+        and attributes.get("proposal") is not None
+    ):
+        # A project whose coordinator is on: a proposal, and no task yet.
+        event_type = WorkTaskProposed
     fields: dict[str, Any] = {}
     for key, value in attributes.items():
         named = _FIELDS.get(key)

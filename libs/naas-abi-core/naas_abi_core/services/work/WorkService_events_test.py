@@ -211,4 +211,4 @@ def test_each_recorded_operation_has_the_event_of_its_action():
         if op in AGENT_TASK_READS or op in AGENT_TASK_STAGED:
             continue
         guard = "UpdateTask" if op == "workflow" else action
-        assert (OPERATION_EVENTS[f"agent_{op}"].__name__,) == EVENTS_OF[guard], op
+        assert OPERATION_EVENTS[f"agent_{op}"].__name__ in EVENTS_OF[guard], op
