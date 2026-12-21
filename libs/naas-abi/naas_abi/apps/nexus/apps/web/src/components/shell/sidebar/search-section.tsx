@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import { LayoutGrid, Search } from 'lucide-react';
 import { ALL_VIEW_LIMIT } from '@/components/search/scope-views';
 import { TopicIcon } from '@/components/search/topic-icon';
@@ -22,6 +23,8 @@ import { getWorkspacePath } from './utils';
  * Counts are the current query's hits in the All view.
  */
 export function SearchSection({ collapsed, detailOnly }: { collapsed: boolean; detailOnly?: boolean }) {
+  const t = useTranslations('shell.sidebar.search');
+  const tc = useTranslations('common');
   const currentWorkspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
   const pathname = usePathname();
   const route = readSearchRoute(useSearchParams());
@@ -47,16 +50,16 @@ export function SearchSection({ collapsed, detailOnly }: { collapsed: boolean; d
     <CollapsibleSection
       id="search"
       icon={<Search size={18} />}
-      label="Search"
-      description="Search people, organizations and more"
+      label={t('title')}
+      description={t('description')}
       href={getWorkspacePath(currentWorkspaceId, '/search')}
       collapsed={collapsed}
       detailOnly={detailOnly}
     >
       <Link href={href(null)} aria-current={active === null ? 'page' : undefined} className="shell-sidebar-home">
         <LayoutGrid size={14} aria-hidden="true" />
-        <span>All topics</span>
-        <span className="text-micro text-muted-foreground">{onCount}/{scopes.length} on</span>
+        <span>{t('allTopics')}</span>
+        <span className="text-micro text-muted-foreground">{t('onCount', { on: onCount, total: scopes.length })}</span>
       </Link>
 
       {scopeGroups(scopes).map(group => {
@@ -72,7 +75,7 @@ export function SearchSection({ collapsed, detailOnly }: { collapsed: boolean; d
                     webEngines.filter(e => e.enabled === allOn).forEach(e => toggleSource(e.id));
                     invalidate(WEB_SCOPE);
                   }}>
-                  {allOn ? 'None' : 'All'}
+                  {allOn ? tc('none') : tc('all')}
                 </button>
               )}
             </div>
@@ -120,13 +123,14 @@ function rowClass(isActive: boolean) {
 
 /** Includes a scope in the "All" view. Square, like the search chips. */
 function ScopeSwitch({ label, on, onChange }: { label: string; on: boolean; onChange: () => void }) {
+  const t = useTranslations('shell.sidebar.search');
   return (
     <button
       type="button"
       role="switch"
       aria-checked={on}
-      aria-label={`Search ${label}`}
-      title={on ? `Searched in All — click to leave ${label} out` : `Left out of All — click to search ${label}`}
+      aria-label={t('scopeSwitch', { name: label })}
+      title={on ? t('scopeOnTitle', { name: label }) : t('scopeOffTitle', { name: label })}
       onClick={onChange}
       className={cn('relative h-[14px] w-[25px] flex-shrink-0 rounded-none transition-colors', on ? 'bg-workspace-accent' : 'bg-muted-foreground/30')}
     >

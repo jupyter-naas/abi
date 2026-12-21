@@ -9,6 +9,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { History, X } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Notice } from '@/components/ui/notice';
@@ -21,13 +22,13 @@ import {
   activityScopeForRoute,
   activitySummary,
   createActivityApi,
-  describeActivity,
   resourceLabel,
   type ActivityApi,
   type ActivityEntry,
   type ActivityScope,
 } from '@/lib/workspace-activity';
 import { ACTIVITY_PANE_WIDTH } from '@/lib/shell-columns';
+import { msg, useText, UserError, type Text } from '@/i18n/message';
 import { authFetch } from '@/stores/auth';
 import { useWorkspaceStore } from '@/stores/workspace';
 
@@ -63,6 +64,9 @@ export function ActivityPanel({
   api: ActivityApi;
   onClose: () => void;
 }) {
+  const t = useTranslations('shell.activityPane');
+  const tc = useTranslations('common');
+  const text = useText();
   const [chosen, setChosen] = useState<ActivityFilter>('page');
   const filter: ActivityFilter = pageScope ? chosen : 'workspace';
   const scope = filter === 'page' ? pageScope : null;
@@ -70,7 +74,8 @@ export function ActivityPanel({
 
   const [entries, setEntries] = useState<ActivityEntry[] | null>(null);
   const [next, setNext] = useState<string | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
+  // The API's reason as it says it, else ours.
+  const [failure, setFailure] = useState<Text | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   // The scope on show: a page asked for under another scope is dropped.
   const shownKey = useRef(scopeKey);
@@ -90,7 +95,7 @@ export function ActivityPanel({
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
-        setFailure(error instanceof Error ? error.message : 'Activity could not be loaded');
+        setFailure(error instanceof UserError ? error.text : error instanceof Error ? error.message : msg('shell.activityPane.loadFailed'));
       });
     return () => controller.abort();
     // scopeKey stands for the scope: a new object each render must not refetch.
@@ -108,7 +113,7 @@ export function ActivityPanel({
         setEntries((shown) => [...(shown ?? []), ...page.entries]);
         setNext(page.next_before);
       })
-      .catch((error: unknown) => setFailure(error instanceof Error ? error.message : 'Activity could not be loaded'))
+      .catch((error: unknown) => setFailure(error instanceof UserError ? error.text : error instanceof Error ? error.message : msg('shell.activityPane.loadFailed')))
       .finally(() => setLoadingMore(false));
   };
 
@@ -116,57 +121,53 @@ export function ActivityPanel({
     <aside
       className="flex h-full max-w-full shrink-0 flex-col border-l border-border/50 bg-background"
       style={{ width: ACTIVITY_PANE_WIDTH }}
-      aria-label="Activity"
+      aria-label={t('title')}
       data-activity-pane="true"
     >
       <div className="flex h-10 shrink-0 items-center justify-between border-b border-border/50 pl-3 pr-1">
         <span className="flex items-center gap-1.5 text-sm font-semibold">
-          <History size={14} aria-hidden="true" /> Activity
+          <History size={14} aria-hidden="true" /> {t('title')}
         </span>
         <button
           type="button"
           onClick={onClose}
           className="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
           style={{ borderRadius: 'var(--org-border-radius, 0px)' }}
-          title="Close activity"
-          aria-label="Close activity"
+          title={t('close')}
+          aria-label={t('close')}
         >
           <X size={16} />
         </button>
       </div>
       <div className="shrink-0 px-3 pt-2">
         <Tabs<ActivityFilter>
-          label="Activity scope"
+          label={t('scope')}
           variant="segmented"
           fill
           value={filter}
           onChange={setChosen}
           items={[
-            { id: 'page', label: 'This page', disabled: !pageScope },
-            { id: 'workspace', label: 'This workspace' },
+            { id: 'page', label: t('thisPage'), disabled: !pageScope },
+            { id: 'workspace', label: t('thisWorkspace') },
           ]}
         />
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
         {failure && (
           <Notice tone="error" className="mt-3">
-            {failure}
+            {text(failure)}
           </Notice>
         )}
         {!entries && !failure && <Loading className="mt-3" />}
         {entries && entries.length === 0 && (
           <EmptyState
             icon={<History size={22} strokeWidth={1.5} />}
-            title="No changes yet"
-            description={
-              filter === 'page'
-                ? 'Changes made to what this page shows appear here.'
-                : 'Changes made in this workspace appear here.'
-            }
+            title={t('emptyTitle')}
+            description={filter === 'page' ? t('emptyPage') : t('emptyWorkspace')}
           />
         )}
         {entries && entries.length > 0 && (
-          <ol className="data-history" aria-label="Recent changes">
+          <ol className="data-history" aria-label={t('recentChanges')}>
             {entries.map((entry) => (
               <ActivityRow key={entry.id} workspaceId={workspaceId} entry={entry} />
             ))}
@@ -174,7 +175,7 @@ export function ActivityPanel({
         )}
         {entries && next && (
           <Button variant="ghost" size="sm" className="mt-2 w-full" onClick={loadMore} disabled={loadingMore}>
-            {loadingMore ? 'Loading…' : 'Load more'}
+            {loadingMore ? tc('loading') : tc('loadMore')}
           </Button>
         )}
       </div>
@@ -187,7 +188,8 @@ export function ActivityPanel({
  * what it did, when it says more than the name, and when. A deleted resource is not a link.
  */
 function ActivityRow({ workspaceId, entry }: { workspaceId: string; entry: ActivityEntry }) {
-  const actor = entry.actor || entry.actor_id || 'Someone';
+  const t = useTranslations('shell.activityPane');
+  const actor = entry.actor || entry.actor_id || t('someone');
   const deleted = entry.action === 'deleted';
   const href = deleted ? null : activityHref(workspaceId, entry);
   const label = resourceLabel(entry);
@@ -195,12 +197,16 @@ function ActivityRow({ workspaceId, entry }: { workspaceId: string; entry: Activ
   return (
     <HistoryItem
       actor={actor}
-      line={
-        <>
-          <strong>{actor}</strong> {describeActivity(entry)}{' '}
-          {href ? (
+      line={t.rich('row', {
+        actor,
+        action: entry.action,
+        type: entry.resource_type,
+        label,
+        strong: (chunks) => <strong>{chunks}</strong>,
+        resource: (chunks) =>
+          href ? (
             <Link href={href} className="font-medium text-primary hover:underline" title={entry.resource_id}>
-              {label}
+              {chunks}
             </Link>
           ) : (
             <span
@@ -208,11 +214,10 @@ function ActivityRow({ workspaceId, entry }: { workspaceId: string; entry: Activ
               title={entry.resource_id}
               data-deleted={deleted ? 'true' : undefined}
             >
-              {label}
+              {chunks}
             </span>
-          )}
-        </>
-      }
+          ),
+      })}
       meta={
         <>
           {summary ? <span className="truncate">{summary} ·</span> : null} <RelativeTime iso={entry.at} />

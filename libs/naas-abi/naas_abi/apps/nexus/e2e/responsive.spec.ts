@@ -16,6 +16,11 @@ import { LIMITS, auditPage, watchConsole } from './responsive-audit';
  * The workspace is `NEXUS_E2E_WORKSPACE`, else the first one the API lists; the chat and the
  * document are the workspace's first. A screen whose item is missing is skipped. Read-only: the
  * pages are only opened. Run it: AGENTS.md › Testing and verification › Responsive checks.
+ *
+ * `NEXUS_E2E_LANGUAGE` runs the same screens in another language (#2138): `fr` opens the browser in
+ * French (its `Accept-Language`: an account whose own language is set keeps it), `en-XA` sets the
+ * pseudo-language's cookie (development only). Each screen then also checks `<html lang>` and keeps a
+ * screenshot, `<language>-<screen>.png`, beside the test's results.
  */
 
 type Screen = 'phone' | 'tablet' | 'desktop';
@@ -42,13 +47,21 @@ const ROUTES: Route[] = [
   { name: 'settings list', phone: 'gate', path: (t) => ws(t, '/settings/agents') },
 ];
 
-const BOTTOM_BAR = 'nav[aria-label="Primary"]';
+const BOTTOM_BAR = 'nav[data-mobile-bottom-nav]';
 const FOOTER = '[data-platform-status-footer]';
 const GATE = '[data-desktop-only-gate]';
 // Loading indicators (the perf spec's): the page is measured once they are gone.
 const LOADING = '[aria-busy="true"], .animate-pulse, [role="progressbar"]';
 
 let targets: Targets | undefined;
+
+const LANGUAGE = process.env.NEXUS_E2E_LANGUAGE || '';
+const PSEUDO = 'en-XA';
+// A language Nexus has comes from the browser; the pseudo-language only from its cookie.
+if (LANGUAGE && LANGUAGE !== PSEUDO) test.use({ locale: LANGUAGE });
+test.beforeEach(async ({ context, baseURL }) => {
+  if (LANGUAGE === PSEUDO) await context.addCookies([{ name: 'nexus-language', value: PSEUDO, url: baseURL! }]);
+});
 
 test.beforeAll(async ({ playwright }, testInfo) => {
   const api = await playwright.request.newContext({
@@ -74,7 +87,7 @@ test.beforeAll(async ({ playwright }, testInfo) => {
 /** Wait for the page to stop loading; a page that keeps a spinner is measured as it is. */
 async function settle(page: Page): Promise<void> {
   await page
-    .waitForFunction((loading) => !document.querySelector(loading) && !/^\s*Loading/.test(document.body.innerText), LOADING, {
+    .waitForFunction((loading) => !document.querySelector(loading) && !/^\s*(Loading|Chargement|\[Ļóáðíñĝ)/.test(document.body.innerText), LOADING, {
       timeout: 30_000,
       polling: 250,
     })
@@ -116,5 +129,10 @@ for (const route of ROUTES) {
     expect.soft(audit.clipped, 'controls clipped at the right edge of a header or toolbar').toEqual([]);
     expect.soft(audit.squeezed, 'title rows squeezed by their actions').toEqual([]);
     expect.soft(consoleErrors(), 'console errors').toEqual([]);
+
+    if (LANGUAGE) {
+      expect.soft(await page.evaluate(() => document.documentElement.lang), '<html lang>').toBe(LANGUAGE);
+      await page.screenshot({ path: testInfo.outputPath(`${LANGUAGE}-${route.name.replace(/\W+/g, '-')}.png`) });
+    }
   });
 }

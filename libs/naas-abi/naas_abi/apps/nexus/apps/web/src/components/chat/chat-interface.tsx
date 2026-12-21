@@ -13,7 +13,7 @@ import { Dialog } from '@/components/ui/dialog';
 import { Field } from '@/components/ui/field';
 import { Select, Textarea } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
-import { useWorkspaceStore, getModelHistory, type AgentType, type Message, type MessageFeedback, type MessageFeedbackDetails, type SidebarSection, type ToolCall } from '@/stores/workspace';
+import { useWorkspaceStore, getModelHistory, UNTITLED_CONVERSATION_TITLE, type AgentType, type Message, type MessageFeedback, type MessageFeedbackDetails, type SidebarSection, type ToolCall } from '@/stores/workspace';
 import { useSurfaceConversation } from '@/stores/chat-thread-selectors';
 import { nextChatUrl } from '@/app/workspace/[workspaceId]/chat/lib/chat-route';
 import { useIntegrationsStore } from '@/stores/integrations';
@@ -878,7 +878,7 @@ export function ChatInterface({
   useEffect(() => {
     if (!mounted || isPane) return;
     const t = setTimeout(() => {
-      if (activeConversationTitle && activeConversationTitle !== 'New Conversation') {
+      if (activeConversationTitle && activeConversationTitle !== UNTITLED_CONVERSATION_TITLE) {
         document.title = `${activeConversationTitle} | ${tabTitle}`;
       } else {
         document.title = `Chat | ${tabTitle}`;

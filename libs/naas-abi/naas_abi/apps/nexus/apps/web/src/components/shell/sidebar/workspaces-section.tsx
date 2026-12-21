@@ -3,6 +3,7 @@
 import { useId, useMemo, useState } from 'react';
 import { Check, ChevronRight, Search } from 'lucide-react';
 import { useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
 import {
   groupByOrganization,
@@ -22,6 +23,7 @@ import { WorkspaceMark, WorkspaceMarkFrame } from '../workspace-mark';
 import { shellTokens } from '../tokens';
 
 export function WorkspacesSection({ onPicked }: { onPicked?: () => void }) {
+  const t = useTranslations('shell.sidebar.workspaces');
   const router = useRouter();
   const [query, setQuery] = useState('');
   const workspaces = useWorkspaceStore((s) => s.workspaces);
@@ -63,16 +65,16 @@ export function WorkspacesSection({ onPicked }: { onPicked?: () => void }) {
           type="search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search workspaces"
+          placeholder={t('search')}
           autoFocus
           className="min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none focus-visible:ring-0 placeholder:text-muted-foreground"
-          aria-label="Search workspaces"
+          aria-label={t('search')}
         />
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto scrollbar-none">
         {listed.length === 0 ? (
-          <p className="px-2 py-2 text-xs text-muted-foreground">No workspaces match</p>
+          <p className="px-2 py-2 text-xs text-muted-foreground">{t('noMatches')}</p>
         ) : showOrganizations ? (
           // Each organization folds on its heading (kept per browser); a search opens
           // every one it finds workspaces in, and a folded one still shows the current workspace.
@@ -122,14 +124,17 @@ function OrganizationBlock({
   currentWorkspaceId: string | null;
   onPick: (workspace: Workspace) => void;
 }) {
+  const t = useTranslations('shell.sidebar.workspaces');
   const workspacesId = useId();
+  // The workspaces in no organization are "Personal", in the page's language.
+  const name = section.organizationId === null ? t('personal') : section.name;
   const count = section.groups.reduce((total, group) => total + group.workspaces.length, 0);
   // The organization is the parent: its heading reads larger than the rows it holds, and its
   // workspaces (and their groups) sit indented under it, along a guide line. The heading is a
   // button that folds them; the chevron sits at its end so the mark stays over the guide line.
   return (
     <section
-      aria-label={section.name}
+      aria-label={name}
       data-organization=""
       className="flex flex-col gap-1 border-b border-border/50 pb-2 last:border-b-0"
     >
@@ -139,7 +144,7 @@ function OrganizationBlock({
           onClick={onToggle}
           aria-expanded={view.open}
           aria-controls={workspacesId}
-          title={view.open ? `Fold ${section.name}` : `Open ${section.name}`}
+          title={view.open ? t('foldOrganization', { name }) : t('openOrganization', { name })}
           className="flex w-full items-center gap-2 rounded-md px-2 py-0.5 text-left transition-colors hover:bg-workspace-accent-5"
         >
           {section.organizationId ? (
@@ -148,13 +153,13 @@ function OrganizationBlock({
               className="h-6 w-6"
             >
               <WorkspaceMark
-                name={section.name}
+                name={name}
                 logoUrl={logoUrl}
                 letterClassName="text-caption text-white"
               />
             </WorkspaceMarkFrame>
           ) : null}
-          <span className="min-w-0 flex-1 truncate">{section.name}</span>
+          <span className="min-w-0 flex-1 truncate">{name}</span>
           <span className="tabular-nums text-caption font-normal text-muted-foreground">{count}</span>
           <ChevronRight
             size={14}
@@ -166,7 +171,7 @@ function OrganizationBlock({
       <div
         id={workspacesId}
         role="group"
-        aria-label={`Workspaces of ${section.name}`}
+        aria-label={t('workspacesOf', { name })}
         hidden={view.groups.length === 0}
         className={cn(
           'ml-5 flex flex-col gap-1 border-l border-border/70 pl-1',
@@ -228,10 +233,13 @@ function GroupBlock({
   currentWorkspaceId: string | null;
   onPick: (workspace: Workspace) => void;
 }) {
+  const t = useTranslations('shell.sidebar.workspaces');
+  // The workspaces of no group list under "Others", in the page's language.
+  const name = group.group === OTHERS_GROUP ? t('others') : group.group;
   return (
-    <section aria-label={group.group} className="flex flex-col gap-1">
+    <section aria-label={name} className="flex flex-col gap-1">
       <h3 className="px-2 pt-2 text-caption font-medium uppercase tracking-wide text-muted-foreground">
-        {group.group}
+        {name}
         <span className="ml-1.5 tabular-nums opacity-70">{group.workspaces.length}</span>
       </h3>
       {group.workspaces.map((workspace) => (

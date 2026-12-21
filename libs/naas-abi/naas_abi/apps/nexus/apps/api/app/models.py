@@ -82,6 +82,9 @@ class OrganizationModel(Base):
         Boolean, nullable=False, default=False
     )  # Vertical bar between primary and secondary logo
     default_theme = Column(String, nullable=True, default=None)  # "light", "dark", or null (system)
+    # The web app's language for the people of its workspaces who chose none (migration
+    # 0084, ``core/languages.py``); null: the platform's default.
+    default_language = Column(String(16), nullable=True)
 
     # Identity (Organization Settings > General), edited in the app: never seeded.
     legal_name = Column(String(200), nullable=True)
@@ -192,6 +195,9 @@ class UserModel(Base):
     bio = Column(String, nullable=True)
     linkedin_url = Column(String, nullable=True)  # migration 0063
     github_handle = Column(String, nullable=True)  # migration 0063
+    # The web app's language the person chose (Account > Appearance, migration 0084,
+    # ``core/languages.py``); null: none, the defaults apply.
+    language = Column(String(16), nullable=True)
     is_superadmin = Column(Boolean, nullable=False, default=False, server_default="false")
     # A user signed in through an identity provider: one row per (issuer, sub),
     # whose id is its IAM principal id. The rows of the old built-in login keep

@@ -2,6 +2,7 @@
 
 import { type ReactNode } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import { ExternalLink, GitBranch, RefreshCw } from 'lucide-react';
 import { ApiStatusIndicator } from '@/components/shell/api-status-indicator';
 import { useCodeStore } from '@/stores/code';
@@ -19,14 +20,17 @@ const NA = '\u2014';
 /** Default Forgejo repo for Slides decks (matches API `coding_repo_id` default). */
 const SLIDES_DEFAULT_REPO = 'abi/monorepo';
 
-function statusLabel(status: string, phase: string | null): string {
-  if (status === 'ready') return phase || 'ready';
-  if (status === 'degraded') return phase || 'degraded';
-  if (status === 'error') return phase || 'unavailable';
-  if (status === 'ensuring') return 'starting';
-  if (status === 'running') return phase || 'running';
+type FooterT = ReturnType<typeof useTranslations<'shell.statusFooter'>>;
+
+/** The runtime's own phase when it names one (as received), else the status in words. */
+function statusLabel(status: string, phase: string | null, t: FooterT): string {
+  if (status === 'ready') return phase || t('runtime.ready');
+  if (status === 'degraded') return phase || t('runtime.degraded');
+  if (status === 'error') return phase || t('runtime.unavailable');
+  if (status === 'ensuring') return t('runtime.starting');
+  if (status === 'running') return phase || t('runtime.running');
   if (phase) return phase;
-  return status || 'idle';
+  return status || t('runtime.idle');
 }
 
 function statusDotClass(status: string): string {
@@ -86,6 +90,8 @@ function Slot({
  * Right: Refresh + API health
  */
 export function PlatformStatusFooter() {
+  const t = useTranslations('shell.statusFooter');
+  const tc = useTranslations('common');
   const pathname = usePathname() || '';
   const router = useRouter();
   const fetchWorkspaces = useWorkspaceStore((s) => s.fetchWorkspaces);
@@ -194,24 +200,24 @@ export function PlatformStatusFooter() {
   };
 
   const codeWorkspaceValue = coderName
-    ? `${coderName} ${statusLabel(coderStatus || 'idle', coderPhaseLabel)}`
+    ? `${coderName} ${statusLabel(coderStatus || 'idle', coderPhaseLabel, t)}`
     : NA;
 
   const dirtyTitle = (() => {
     if (dirtyState === null) return undefined;
     if (dirtyState) {
       if (isSlides) {
-        return 'Local buffer differs from last Save';
+        return t('dirty.slidesBuffer');
       }
-      return 'Open files have unsaved changes';
+      return t('dirty.openFiles');
     }
     if (isSlides && deckSource === 'forgejo') {
-      return 'Saved locally; preview is a Forgejo snapshot (sidecar not ready)';
+      return t('dirty.forgejoSnapshot');
     }
     if (isSlides && deckSource === 'sidecar') {
-      return 'Saved; preview matches Coder workspace';
+      return t('dirty.sidecar');
     }
-    return 'No unsaved local changes';
+    return t('dirty.none');
   })();
 
   return (
@@ -224,15 +230,15 @@ export function PlatformStatusFooter() {
       data-platform-status-footer="true"
     >
       <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden sm:gap-3">
-        <Slot label="Repo" value={repo || NA} mono title="Forgejo / git repository" />
+        <Slot label={t('repo')} value={repo || NA} mono title={t('repoTitle')} />
         <span className="text-border/80" aria-hidden>
           /
         </span>
         <Slot
-          label="Branch"
+          label={t('branch')}
           value={branch || NA}
           mono
-          title="Git branch for current coding or slides context"
+          title={t('branchTitle')}
           leading={
             branch ? <GitBranch size={11} className="shrink-0 opacity-70" /> : undefined
           }
@@ -244,8 +250,8 @@ export function PlatformStatusFooter() {
           className="inline-flex min-w-0 max-w-[18rem] items-center gap-1.5"
           title={
             coderUiUrl
-              ? `Open Code workspace in Coder: ${coderUiUrl}`
-              : 'Code workspace (Coder runtime / engineering environment)'
+              ? t('codeWorkspaceOpen', { url: coderUiUrl })
+              : t('codeWorkspaceTitle')
           }
         >
           {coderName ? (
@@ -257,7 +263,7 @@ export function PlatformStatusFooter() {
               aria-hidden
             />
           ) : null}
-          <span className="shrink-0 text-muted-foreground/70">Code workspace</span>
+          <span className="shrink-0 text-muted-foreground/70">{t('codeWorkspace')}</span>
           {coderName && coderUiUrl ? (
             <a
               href={coderUiUrl}
@@ -268,7 +274,7 @@ export function PlatformStatusFooter() {
                 'font-mono font-medium text-foreground/90 underline-offset-2',
                 'hover:text-foreground hover:underline',
               )}
-              title={`Open in Coder: ${coderUiUrl}`}
+              title={t('openInCoder', { url: coderUiUrl })}
             >
               <span className="truncate">{codeWorkspaceValue}</span>
               <ExternalLink size={10} className="shrink-0 opacity-70" aria-hidden />
@@ -300,10 +306,10 @@ export function PlatformStatusFooter() {
               {dirtyState ? (
                 <>
                   <span aria-hidden>●</span>
-                  <span>Unsaved changes</span>
+                  <span>{t('unsavedChanges')}</span>
                 </>
               ) : (
-                <span>Saved</span>
+                <span>{tc('saved')}</span>
               )}
             </span>
           </>
@@ -323,7 +329,7 @@ export function PlatformStatusFooter() {
           title={refreshTitle}
         >
           <RefreshCw size={11} className={cn(refreshing && 'animate-spin')} />
-          <span className="hidden sm:inline">Refresh</span>
+          <span className="hidden sm:inline">{tc('refresh')}</span>
         </button>
         <ApiStatusIndicator compact />
       </div>

@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { accountSettingsNav } from '@/app/account/lib/nav';
+import { testTranslator } from '@/i18n/testing';
 import { orgSettingsNavForRole } from '@/app/organizations/[orgId]/settings/lib/nav';
 import { visiblePlatformSettingsGroups } from '@/app/settings/lib/nav';
-import { SETTINGS_GROUPS } from '@/components/shell/settings-nav';
+import { labelSettingsGroups, SETTINGS_GROUPS } from '@/components/shell/settings-nav';
 import {
   activeSettingsHref,
   currentSettingsLevel,
@@ -11,8 +12,14 @@ import {
   type SettingsLevelsInput,
 } from './settings-levels';
 
+const tAccount = testTranslator('en');
+// The workspace's groups with their English names, as `useSettingsLevels` passes them.
+const WORKSPACE_GROUPS = labelSettingsGroups(SETTINGS_GROUPS, {
+  group: (id) => tAccount(`shell.settingsNav.groups.${id}`),
+  item: (id) => tAccount(`shell.settingsNav.items.${id}`),
+});
 const member: SettingsLevelsInput = {
-  account: accountSettingsNav,
+  account: accountSettingsNav((id) => tAccount(`shell.accountNav.${id}`)),
   workspace: null,
   organization: null,
   otherOrganizations: [],
@@ -27,7 +34,7 @@ const labels = (input: SettingsLevelsInput, id: string) =>
 
 const all: SettingsLevelsInput = {
   ...member,
-  workspace: { id: 'ws-1', name: 'Support', groups: SETTINGS_GROUPS },
+  workspace: { id: 'ws-1', name: 'Support', groups: WORKSPACE_GROUPS },
   organization: { id: 'acme', name: 'Acme', items: orgSettingsNavForRole('admin', { access: { actions: { 'iam:ListPolicies': true, 'iam:ListGroups': true } } }), current: true },
   platform: visiblePlatformSettingsGroups({ 'nexus:ReadSystem': true, 'nexus:ListUsers': true }),
 };
@@ -117,7 +124,7 @@ describe('the levels of Settings', () => {
   });
 
   it('roots the workspace pages at the workspace, its later groups named under the level', () => {
-    const [workspace] = settingsLevels({ ...member, workspace: { id: 'ws-1', groups: SETTINGS_GROUPS } });
+    const [workspace] = settingsLevels({ ...member, workspace: { id: 'ws-1', groups: WORKSPACE_GROUPS } });
     expect(workspace.groups.map((group) => group.label)).toEqual([null, 'Access', 'Features']);
     expect(workspace.groups[0].links[0].href).toBe('/workspace/ws-1/settings/general');
     expect(workspace.index).toBe('/workspace/ws-1/settings');
@@ -126,7 +133,7 @@ describe('the levels of Settings', () => {
   it('leaves a level out when the caller opens nothing there', () => {
     const input: SettingsLevelsInput = {
       ...member,
-      workspace: { id: 'ws-1', groups: [{ label: 'General', items: [] }] },
+      workspace: { id: 'ws-1', groups: [{ id: 'general', label: 'General', items: [] }] },
       organization: { id: 'acme', name: 'Acme', items: [], current: true },
       platform: [{ label: 'Administration', items: [] }],
     };
@@ -161,7 +168,7 @@ describe('the levels of Settings', () => {
   });
 
   it('marks the link a page is, or is under, the longest first', () => {
-    const levels = settingsLevels({ ...member, workspace: { id: 'ws-1', groups: SETTINGS_GROUPS } });
+    const levels = settingsLevels({ ...member, workspace: { id: 'ws-1', groups: WORKSPACE_GROUPS } });
     expect(activeSettingsHref(levels, '/workspace/ws-1/settings/agents/a-1')).toBe('/workspace/ws-1/settings/agents');
     expect(activeSettingsHref(levels, '/account/profile?tab=x')).toBe('/account/profile');
     expect(activeSettingsHref(levels, '/workspace/ws-1/chat')).toBeNull();

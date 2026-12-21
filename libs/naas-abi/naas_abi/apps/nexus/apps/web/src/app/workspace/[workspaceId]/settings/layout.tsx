@@ -9,6 +9,7 @@ import {
   settingsItemShown,
   settingsLandingPath,
   settingsPageOpens,
+  useWorkspaceSettingsText,
 } from '@/components/shell/settings-nav';
 import { SettingsNoAccess } from '@/components/settings/settings-no-access';
 import { SettingsLevelsNav } from '@/components/settings/settings-levels-nav';
@@ -52,6 +53,7 @@ function WorkspaceSettingsLayout({
   brand: SettingsBrand;
   children: React.ReactNode;
 }) {
+  const settingsText = useWorkspaceSettingsText();
   const pathname = usePathname() ?? '';
   const router = useRouter();
   const fetchWorkspaces = useWorkspaceStore((state) => state.fetchWorkspaces);
@@ -95,7 +97,7 @@ function WorkspaceSettingsLayout({
     holdsForTabs || opens === null || (access === 'iam' && opens === false) ? null : opens === false ? (
       <SettingsNoAccess of="workspace" />
     ) : outsideSet && item && resources ? (
-      <NotInWorkspace label={item.label} />
+      <NotInWorkspace label={settingsText.item(item.id)} />
     ) : (
       children
     );

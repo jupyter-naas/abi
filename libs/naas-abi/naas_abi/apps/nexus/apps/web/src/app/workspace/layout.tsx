@@ -2,6 +2,7 @@
 
 import { Component, useEffect, useLayoutEffect, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import { WorkspaceLayout } from '@/components/shell/workspace-layout';
 import { CurrentWorkspaceOrchestrations } from '@/components/orchestrations/workspace-orchestrations';
 import { ShellTitleProvider } from '@/components/shell/shell-title';
@@ -31,6 +32,8 @@ function isNextNavigationSentinel(reason: unknown): boolean {
 }
 
 function AsyncErrorCatcher() {
+  const t = useTranslations('shell.layout');
+  const tc = useTranslations('common');
   const [asyncError, setAsyncError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -68,10 +71,48 @@ function AsyncErrorCatcher() {
   return (
     <div style={{ position: 'fixed', bottom: 16, right: 16, zIndex: 99999, maxWidth: 500, backgroundColor: '#1a1a2e', border: '2px solid #e94560', borderRadius: 8, padding: 16, boxShadow: '0 4px 20px rgba(0,0,0,0.5)' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-        <span style={{ color: '#ff6b6b', fontWeight: 'bold', fontSize: 14 }}>Async Error Caught</span>
-        <button onClick={() => setAsyncError(null)} style={{ color: '#a8a8a8', background: 'none', border: 'none', fontSize: 18, cursor: 'pointer' }}>x</button>
+        <span style={{ color: '#ff6b6b', fontWeight: 'bold', fontSize: 14 }}>{t('asyncErrorTitle')}</span>
+        <button onClick={() => setAsyncError(null)} aria-label={tc('dismiss')} style={{ color: '#a8a8a8', background: 'none', border: 'none', fontSize: 18, cursor: 'pointer' }}>x</button>
       </div>
       <pre style={{ color: '#a8a8a8', fontSize: 11, whiteSpace: 'pre-wrap', wordBreak: 'break-all', maxHeight: 200, overflow: 'auto', margin: 0 }}>{asyncError}</pre>
+    </div>
+  );
+}
+
+/** What the boundary below shows after a rendering crash: the error, Try again, or a clean sign-in. */
+function CrashReport({ error, onRetry }: { error: Error | null; onRetry: () => void }) {
+  const t = useTranslations('shell.layout');
+  const tc = useTranslations('common');
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh', width: '100vw', backgroundColor: '#1a1a2e', padding: 32 }}>
+      <div style={{ maxWidth: 600, textAlign: 'center' }}>
+        <h2 style={{ color: '#ff6b6b', fontSize: 24, fontWeight: 'bold', marginBottom: 16 }}>{t('crashTitle')}</h2>
+        <div style={{ backgroundColor: '#16213e', border: '1px solid #e94560', borderRadius: 8, padding: 16, textAlign: 'left', marginBottom: 16, maxHeight: 300, overflow: 'auto' }}>
+          <p style={{ color: '#ff6b6b', fontSize: 14, fontWeight: 'bold', marginBottom: 8 }}>{error?.message}</p>
+          <pre style={{ color: '#a8a8a8', fontSize: 11, whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>
+            {error?.stack}
+          </pre>
+        </div>
+        <div style={{ display: 'flex', gap: 8, justifyContent: 'center' }}>
+          <button
+            onClick={onRetry}
+            style={{ backgroundColor: '#e94560', color: 'white', border: 'none', borderRadius: 6, padding: '8px 20px', fontSize: 14, cursor: 'pointer' }}
+          >
+            {tc('tryAgain')}
+          </button>
+          <button
+            onClick={() => {
+              discardDeferredStorage(['nexus-workspace-storage']);
+              localStorage.removeItem('nexus-workspace-storage');
+              localStorage.removeItem('nexus-auth-storage');
+              window.location.href = '/auth/login';
+            }}
+            style={{ backgroundColor: '#16213e', color: '#e94560', border: '1px solid #e94560', borderRadius: 6, padding: '8px 20px', fontSize: 14, cursor: 'pointer' }}
+          >
+            {t('clearCacheAndSignIn')}
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
@@ -98,36 +139,7 @@ class WorkspaceErrorBoundary extends Component<
     if (this.state.hasError) {
       return (
         <>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh', width: '100vw', backgroundColor: '#1a1a2e', padding: 32 }}>
-            <div style={{ maxWidth: 600, textAlign: 'center' }}>
-              <h2 style={{ color: '#ff6b6b', fontSize: 24, fontWeight: 'bold', marginBottom: 16 }}>NEXUS Crash Report</h2>
-              <div style={{ backgroundColor: '#16213e', border: '1px solid #e94560', borderRadius: 8, padding: 16, textAlign: 'left', marginBottom: 16, maxHeight: 300, overflow: 'auto' }}>
-                <p style={{ color: '#ff6b6b', fontSize: 14, fontWeight: 'bold', marginBottom: 8 }}>{this.state.error?.message}</p>
-                <pre style={{ color: '#a8a8a8', fontSize: 11, whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>
-                  {this.state.error?.stack}
-                </pre>
-              </div>
-              <div style={{ display: 'flex', gap: 8, justifyContent: 'center' }}>
-                <button
-                  onClick={() => this.setState({ hasError: false, error: null })}
-                  style={{ backgroundColor: '#e94560', color: 'white', border: 'none', borderRadius: 6, padding: '8px 20px', fontSize: 14, cursor: 'pointer' }}
-                >
-                  Try again
-                </button>
-                <button
-                  onClick={() => {
-                    discardDeferredStorage(['nexus-workspace-storage']);
-                    localStorage.removeItem('nexus-workspace-storage');
-                    localStorage.removeItem('nexus-auth-storage');
-                    window.location.href = '/auth/login';
-                  }}
-                  style={{ backgroundColor: '#16213e', color: '#e94560', border: '1px solid #e94560', borderRadius: 6, padding: '8px 20px', fontSize: 14, cursor: 'pointer' }}
-                >
-                  Clear cache &amp; login
-                </button>
-              </div>
-            </div>
-          </div>
+          <CrashReport error={this.state.error} onRetry={() => this.setState({ hasError: false, error: null })} />
           <div hidden>{this.props.children}</div>
         </>
       );
@@ -146,6 +158,7 @@ export default function WorkspaceShellLayout({
 }: {
   children: React.ReactNode;
 }) {
+  const t = useTranslations('shell');
   const pathname = usePathname();
   const router = useRouter();
 
@@ -243,7 +256,7 @@ export default function WorkspaceShellLayout({
                 {workspacesReady ? (
                   children
                 ) : (
-                  <FeatureRouteLoading message={retrying ? 'The platform is starting… retrying' : 'Loading your workspaces…'} />
+                  <FeatureRouteLoading message={retrying ? t('loading.platformRetrying') : t('loading.workspaces')} />
                 )}
               </WorkspaceLayout>
             </CurrentWorkspaceOrchestrations>

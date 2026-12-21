@@ -2,6 +2,7 @@
 
 import { useMemo } from 'react';
 import { usePathname } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import { accountSettingsNav } from '@/app/account/lib/nav';
 import { orgSettingsNavForRole, type OrgSettingsNavItem } from '@/app/organizations/[orgId]/settings/lib/nav';
 import { visiblePlatformSettingsGroups } from '@/app/settings/lib/nav';
@@ -16,6 +17,8 @@ import {
 import {
   SETTINGS_GROUPS,
   accessSettingsItems,
+  labelSettingsGroups,
+  useWorkspaceSettingsText,
   visibleSettingsGroups,
   workspaceOrganization,
 } from '@/components/shell/settings-nav';
@@ -43,6 +46,8 @@ export function useSettingsLevels({ organization }: { organization?: PageOrganiz
   levels: SettingsLevel[];
   pagesReady: boolean;
 } {
+  const tAccount = useTranslations('shell.accountNav');
+  const workspaceText = useWorkspaceSettingsText();
   const workspace = useWorkspaceStore((s) => s.workspaces.find((w) => w.id === s.currentWorkspaceId));
   const flags = workspace?.featureFlags;
   const workspaceAccess = useWorkspaceSettingsAccess();
@@ -119,8 +124,11 @@ export function useSettingsLevels({ organization }: { organization?: PageOrganiz
           })
         : []);
     return settingsLevels({
-      account: accountSettingsNav,
-      workspace: workspace && workspaceGroups ? { id: workspace.id, name: workspace.name, groups: workspaceGroups } : null,
+      account: accountSettingsNav((id) => tAccount(id)),
+      workspace:
+        workspace && workspaceGroups
+          ? { id: workspace.id, name: workspace.name, groups: labelSettingsGroups(workspaceGroups, workspaceText) }
+          : null,
       organization: activeId
         ? { id: activeId, name: listed?.name ?? activeId, items: organizationItems, current: activeId === workspaceOrgId }
         : null,
@@ -148,6 +156,8 @@ export function useSettingsLevels({ organization }: { organization?: PageOrganiz
     orgs,
     platformStatus,
     actions,
+    tAccount,
+    workspaceText,
   ]);
   return { levels, pagesReady };
 }

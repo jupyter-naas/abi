@@ -118,6 +118,7 @@ describe('buildQuickOpenItems', () => {
       apps: [{ id: 'acme-portal', name: 'Acme Portal' }],
       chats: [{ id: 'c1', title: 'Kickoff' }],
       files: [{ source: 'my-drive', path: 'notes.md', name: 'notes.md', type: 'file' }],
+      text: { current: 'Current', untitledChat: 'Untitled chat' },
     });
     expect(items.map((row) => row.id)).toEqual([
       'nav:home',

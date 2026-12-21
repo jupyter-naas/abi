@@ -50,11 +50,18 @@ describe('parseOrgShellBranding', () => {
     expect(parseOrgShellBranding({ login_border_radius: '0', default_theme: 'dark' })).toEqual({
       borderRadius: '0',
       defaultTheme: 'dark',
+      defaultLanguage: undefined,
     });
     expect(parseOrgShellBranding({ default_theme: 'neon' })).toEqual({
       borderRadius: '0',
       defaultTheme: undefined,
+      defaultLanguage: undefined,
     });
+  });
+
+  it('reads the organization’s default language, only one Nexus has (#2138)', () => {
+    expect(parseOrgShellBranding({ default_language: 'fr' }).defaultLanguage).toBe('fr');
+    expect(parseOrgShellBranding({ default_language: 'es' }).defaultLanguage).toBeUndefined();
   });
 });
 

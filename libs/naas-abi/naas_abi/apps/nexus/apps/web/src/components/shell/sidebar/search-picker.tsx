@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
+import { useTranslations } from 'next-intl';
 import { Check, ChevronDown, Search } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import './search-picker.css';
@@ -49,6 +50,7 @@ export function SearchPicker({ items, value, onToggle, onClear, loading, error, 
   /** The browser's own tip (``title``) repeating the label on hover; off where a hover tip says more. */
   nativeTitles?: boolean;
 }) {
+  const t = useTranslations('shell.sidebar.search.picker');
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
@@ -145,7 +147,7 @@ export function SearchPicker({ items, value, onToggle, onClear, loading, error, 
   return <div ref={wrapRef} className={cn('search-picker', arrowOnly && 'search-picker--arrow')}>
     <button ref={triggerRef} type="button" onClick={() => { if (open) close(); else { setQuery(''); setActiveIndex(0); setExpanded(false); setOpen(true); } }}
       className={cn('search-picker-trigger', size === 'sm' && 'search-picker-trigger--sm', value.length > 0 && 'is-filtered')}
-      aria-label={`${ariaLabel ?? `Filter ${noun}`}: ${label}`} aria-expanded={open} aria-haspopup="listbox" aria-controls={open ? listId : undefined}
+      aria-label={t('triggerLabel', { name: ariaLabel ?? t('filterNoun', { noun }), label })} aria-expanded={open} aria-haspopup="listbox" aria-controls={open ? listId : undefined}
       title={nativeTitles ? label : undefined}>
       {!arrowOnly && <span className="search-picker-label">{label}</span>}<ChevronDown size={14} className="shrink-0 opacity-70" />
     </button>
@@ -163,8 +165,8 @@ export function SearchPicker({ items, value, onToggle, onClear, loading, error, 
             else if (event.key === 'ArrowUp') { event.preventDefault(); setActiveIndex(Math.max(active - 1, 0)); }
             else if (event.key === 'Enter') { event.preventDefault(); pick(active); }
           }}
-          placeholder={`Search ${noun}…`} className={cn('min-w-0 flex-1 bg-transparent text-foreground outline-none focus-visible:ring-0 placeholder:text-muted-foreground', size === 'sm' ? 'text-sm' : 'text-xs')}
-          role="combobox" aria-label={`Search ${noun}`} aria-autocomplete="list" aria-expanded={open} aria-controls={listId} aria-activedescendant={`${listId}-${active}`} />
+          placeholder={t('searchPlaceholder', { noun })} className={cn('min-w-0 flex-1 bg-transparent text-foreground outline-none focus-visible:ring-0 placeholder:text-muted-foreground', size === 'sm' ? 'text-sm' : 'text-xs')}
+          role="combobox" aria-label={t('searchLabel', { noun })} aria-autocomplete="list" aria-expanded={open} aria-controls={listId} aria-activedescendant={`${listId}-${active}`} />
       </div>
       <div className="min-h-0 overflow-y-auto">
         <div id={listId} role="listbox" aria-label={noun} aria-multiselectable={!single}>
@@ -173,18 +175,18 @@ export function SearchPicker({ items, value, onToggle, onClear, loading, error, 
             className={cn('flex w-full items-center gap-2 border-b border-border px-3 py-1.5 text-left', size === 'sm' ? 'text-sm' : 'text-xs', active === 0 ? 'bg-muted' : 'hover:bg-muted/70')}>
             <span className="flex-1">{allLabel}</span>{!value.length && <Check size={14} className="text-workspace-accent" />}
           </button>}
-          {available && groups.selected.length > 0 && <div role="group" aria-label={`Selected ${noun}`} className="search-picker-selected">
-            <p className="search-picker-group-title" aria-hidden="true">Selected</p>
+          {available && groups.selected.length > 0 && <div role="group" aria-label={t('selectedGroup', { noun })} className="search-picker-selected">
+            <p className="search-picker-group-title" aria-hidden="true">{t('selected')}</p>
             {groups.selected.map((item, index) => renderRow(item, index))}
             {(groups.hidden > 0 || expanded) && <button type="button" className="search-picker-more" tabIndex={-1} onMouseDown={event => event.preventDefault()}
-              onClick={() => setExpanded(!expanded)}>{expanded ? 'See less' : `See more (${groups.hidden})`}</button>}
+              onClick={() => setExpanded(!expanded)}>{expanded ? t('seeLess') : t('seeMore', { count: groups.hidden })}</button>}
           </div>}
           {available && groups.rest.map((item, index) => renderRow(item, index + groups.selected.length))}
         </div>
         {error ? <p role="alert" className="px-3 py-4 text-xs text-destructive">{error}</p>
-          : loading && !items.length ? <p role="status" className="px-3 py-4 text-xs text-muted-foreground">Loading {noun}…</p>
-          : !options.length && <p role="status" className="px-3 py-4 text-xs text-muted-foreground">No matching {noun}.</p>}
-        {available && unavailableCount > 0 && <p role="status" className="border-t px-3 py-2 text-xs text-muted-foreground">{unavailableCount} selected {noun} unavailable. {allLabel !== undefined && `Choose ${allLabel} to reset.`}</p>}
+          : loading && !items.length ? <p role="status" className="px-3 py-4 text-xs text-muted-foreground">{t('loading', { noun })}</p>
+          : !options.length && <p role="status" className="px-3 py-4 text-xs text-muted-foreground">{t('noMatching', { noun })}</p>}
+        {available && unavailableCount > 0 && <p role="status" className="border-t px-3 py-2 text-xs text-muted-foreground">{allLabel !== undefined ? t('unavailableReset', { count: unavailableCount, noun, all: allLabel }) : t('unavailable', { count: unavailableCount, noun })}</p>}
       </div>
       {action && <button ref={actionRef} type="button" className="search-picker-action"
         onKeyDown={event => {

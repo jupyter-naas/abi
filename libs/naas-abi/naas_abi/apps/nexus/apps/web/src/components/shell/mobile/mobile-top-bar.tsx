@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from 'react';
 import { ArrowLeft } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { useRouter, usePathname } from 'next/navigation';
 import { Dialog } from '@/components/ui/dialog';
 import { useWorkspaceStore } from '@/stores/workspace';
@@ -34,6 +35,8 @@ export function MobileTopBar({
   onDetailBack,
   detailBackLabel,
 }: MobileTopBarProps) {
+  const t = useTranslations('shell.mobile');
+  const tc = useTranslations('common');
   const router = useRouter();
   const pathname = usePathname();
   const [mounted, setMounted] = useState(false);
@@ -60,7 +63,7 @@ export function MobileTopBar({
   const isChatThread = isMobileChatThreadOpen(chatRoute, mobilePendingChatSlug);
 
   const threadTitle =
-    conversations.find((c) => c.id === activeConversationId)?.title || 'New chat';
+    conversations.find((c) => c.id === activeConversationId)?.title || t('newChat');
 
   const title = resolveMobileTopBarTitle({
     variant,
@@ -92,7 +95,7 @@ export function MobileTopBar({
             type="button"
             onClick={handleBack}
             className="flex h-9 w-9 flex-shrink-0 items-center justify-center text-foreground hover:bg-muted"
-            aria-label={detailBackLabel ?? 'Back to chats'}
+            aria-label={detailBackLabel ?? t('backToChats')}
           >
             <ArrowLeft size={20} />
           </button>
@@ -101,8 +104,8 @@ export function MobileTopBar({
             type="button"
             onClick={toggleWorkspacesPanel}
             className="flex h-9 w-9 flex-shrink-0 items-center justify-center"
-            title={currentWorkspace?.name || 'Workspace'}
-            aria-label="Workspaces"
+            title={currentWorkspace?.name || tc('workspace')}
+            aria-label={tc('workspaces')}
             aria-expanded={workspacesOpen}
           >
             <WorkspaceMarkFrame
@@ -135,7 +138,7 @@ export function MobileTopBar({
 
       {workspacesOpen && (
         // data-org-branded: the dialog is a portal, outside the shell, where the radius token lives.
-        <Dialog title="Workspaces" flush onClose={closeWorkspacesPanel} data-org-branded="true">
+        <Dialog title={tc('workspaces')} flush onClose={closeWorkspacesPanel} data-org-branded="true">
           <div className="min-h-0 flex-1 overflow-hidden p-2">
             <WorkspacesSection onPicked={closeWorkspacesPanel} />
           </div>

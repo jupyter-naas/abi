@@ -9,6 +9,7 @@ import {
   type Ref,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { useTranslations } from 'next-intl';
 import { ChevronRight, Edit2, File, Folder, MoreVertical, Trash2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { isSystemPath } from '@/lib/system-files';
@@ -73,6 +74,7 @@ function FilesExplorerRowMenu({
   onRename: () => void;
   onDelete: () => void;
 }) {
+  const t = useTranslations('shell.sidebar.files');
   const triggerRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<ExplorerMenuPlacement | null>(null);
@@ -129,8 +131,8 @@ function FilesExplorerRowMenu({
           onOpenChange(!open);
         }}
         role="document"
-        aria-label="Item options"
-        title="More options"
+        aria-label={t('itemOptions')}
+        title={t('moreOptions')}
       >
         <MoreVertical size={12} />
       </div>
@@ -153,6 +155,7 @@ function FilesExplorerMenuPanel({
   pos: ExplorerMenuPlacement | null;
   menuRef?: Ref<HTMLDivElement>;
 }) {
+  const tc = useTranslations('common');
   return (
     <>
       <div
@@ -192,7 +195,7 @@ function FilesExplorerMenuPanel({
           data-testid="files-explorer-rename"
         >
           <Edit2 size={12} />
-          Rename
+          {tc('rename')}
         </button>
         <button
           type="button"
@@ -206,7 +209,7 @@ function FilesExplorerMenuPanel({
           data-testid="files-explorer-delete"
         >
           <Trash2 size={12} />
-          Delete
+          {tc('delete')}
         </button>
       </div>
     </>
@@ -342,6 +345,7 @@ function ExplorerFolderRow({
   rowPadClass: string;
   iconSize: number;
 }) {
+  const tTree = useTranslations('shell.sidebar.tree');
   const [showMenu, setShowMenu] = useState(false);
   const [isDropTarget, setIsDropTarget] = useState(false);
   const folderPath = normalizeExplorerPath(folder.path);
@@ -415,7 +419,7 @@ function ExplorerFolderRow({
       >
         <Twisty
           expanded={expanded}
-          label={`${expanded ? 'Collapse' : 'Expand'} ${folder.name}`}
+          label={expanded ? tTree('collapseItem', { name: folder.name }) : tTree('expandItem', { name: folder.name })}
           onToggle={() => onToggleDir(source, folderPath)}
         />
         <button
@@ -519,6 +523,8 @@ export function FilesExplorerTree({
   rowPadClass: string;
   iconSize: number;
 }) {
+  const t = useTranslations('shell.sidebar.files');
+  const tc = useTranslations('common');
   const key = explorerDirKey(source, parentPath);
   const loading = Boolean(loadingDirs[key]);
   const error = dirErrors[key];
@@ -538,7 +544,7 @@ export function FilesExplorerTree({
         )}
         role="status"
       >
-        Loading…
+        {tc('loading')}
       </p>
     );
   }
@@ -567,7 +573,7 @@ export function FilesExplorerTree({
           EXPLORER_ROW_TYPO,
         )}
       >
-        {filtering ? 'No matching items' : 'No items'}
+        {filtering ? t('noMatchingItems') : t('noItems')}
       </p>
     );
   }

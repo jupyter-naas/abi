@@ -4,6 +4,7 @@ import { create } from 'zustand';
 import { useWorkspaceStore } from './workspace';
 import { authFetch, useAuthStore } from './auth';
 import { isSystemPath } from '@/lib/system-files';
+import { msg, UserError, type Text } from '@/i18n/message';
 
 // Helper to get current workspace ID
 const getWorkspaceIdFromPathname = (): string | null => {
@@ -162,7 +163,7 @@ interface FilesState {
   /** The view the shown listing (`currentPath`, `files`) belongs to; null before any. */
   listedSource: FilesSource | null;
   loading: boolean;
-  error: string | null;
+  error: Text | null;
 
   // Server-side pagination + search for the Files page. `filesTotal` is the
   // number of matching entries in the current directory; `filesLimit`/`filesOffset`
@@ -216,7 +217,7 @@ interface FilesState {
   setFiles: (files: FileInfo[]) => void;
   setCurrentPath: (path: string) => void;
   setLoading: (loading: boolean) => void;
-  setError: (error: string | null) => void;
+  setError: (error: Text | null) => void;
   // Toggle/select the sort column. Same column flips direction; a new column
   // starts ascending. Persists the choice; the caller refetches to apply it.
   setFilesSort: (sortBy: FileSortKey) => void;
@@ -275,7 +276,13 @@ import {
 import { invalidateFolderStats } from '@/app/workspace/[workspaceId]/files/lib/folder-stats';
 
 /** Said when an action needs a view but All Views is open. */
-const NO_VIEW_OPEN = 'Open a view (My Files, Workspace Files…) first';
+const NO_VIEW_OPEN = msg('shell.files.noViewOpen');
+const NO_WORKSPACE = msg('shell.files.noWorkspace');
+
+/** What the store shows of a failure: its catalog message, else what the API or the browser said. */
+function failureText(error: unknown): Text {
+  return error instanceof UserError ? error.text : (error as Error).message;
+}
 
 const getApiBase = () => getApiUrl();
 
@@ -507,7 +514,7 @@ export const useFilesStore = create<FilesState>((set, get) => ({
           { signal }
         );
         if (!response.ok) {
-          throw new Error('Failed to fetch files');
+          throw new UserError(msg('shell.files.fetchFailed'));
         }
         const data = await response.json();
         const listed = Array.isArray(data.files) ? (data.files as FileInfo[]) : [];
@@ -545,7 +552,7 @@ export const useFilesStore = create<FilesState>((set, get) => ({
     } catch (error) {
       // Aborted or superseded: the newer request owns error/loading.
       if (!isCurrent()) return;
-      set({ error: (error as Error).message, loading: false });
+      set({ error: failureText(error), loading: false });
     }
   },
 
@@ -563,7 +570,7 @@ export const useFilesStore = create<FilesState>((set, get) => ({
         `${getApiBase()}/api/files/?path=${encodeURIComponent(workspaceId)}&workspace_id=${encodeURIComponent(workspaceId)}`
       );
       if (!response.ok) {
-        throw new Error('Failed to fetch lab files');
+        throw new UserError(msg('shell.files.fetchLabFailed'));
       }
       const data = await response.json();
       set({ labFiles: data.files, labLoading: false, labFolderContents: {} });
@@ -593,7 +600,7 @@ export const useFilesStore = create<FilesState>((set, get) => ({
         `${getApiBase()}/api/files/?path=${encodeURIComponent(fullPath)}&workspace_id=${encodeURIComponent(workspaceId)}`
       );
       if (!response.ok) {
-        throw new Error('Failed to fetch folder contents');
+        throw new UserError(msg('shell.files.fetchFolderFailed'));
       }
       const data = await response.json();
       const files = data.files as FileInfo[];
@@ -624,7 +631,7 @@ export const useFilesStore = create<FilesState>((set, get) => ({
     }
 
     if (scope !== 'my_drive' && !workspaceId) {
-      set({ error: 'No workspace selected', loading: false });
+      set({ error: NO_WORKSPACE, loading: false });
       return null;
     }
     
@@ -643,7 +650,7 @@ export const useFilesStore = create<FilesState>((set, get) => ({
       });
       if (!response.ok) {
         const error = await response.json();
-        throw new Error(error.detail || 'Failed to create file');
+        throw error.detail ? new Error(error.detail) : new UserError(msg('shell.files.createFileFailed'));
       }
       const file = await response.json();
       invalidateFolderStats(file?.path ?? workspacePath);
@@ -654,7 +661,7 @@ export const useFilesStore = create<FilesState>((set, get) => ({
       set({ loading: false });
       return file;
     } catch (error) {
-      set({ error: (error as Error).message, loading: false });
+      set({ error: failureText(error), loading: false });
       return null;
     }
   },
@@ -670,7 +677,7 @@ export const useFilesStore = create<FilesState>((set, get) => ({
     }
 
     if (scope !== 'my_drive' && !workspaceId) {
-      set({ error: 'No workspace selected', loading: false });
+      set({ error: NO_WORKSPACE, loading: false });
       return null;
     }
     
@@ -683,7 +690,7 @@ export const useFilesStore = create<FilesState>((set, get) => ({
       });
       if (!response.ok) {
         const error = await response.json();
-        throw new Error(error.detail || 'Failed to create folder');
+        throw error.detail ? new Error(error.detail) : new UserError(msg('shell.files.createFolderFailed'));
       }
       const folder = await response.json();
       invalidateFolderStats(folder?.path ?? workspacePath);
@@ -694,7 +701,7 @@ export const useFilesStore = create<FilesState>((set, get) => ({
       set({ loading: false });
       return folder;
     } catch (error) {
-      set({ error: (error as Error).message, loading: false });
+      set({ error: failureText(error), loading: false });
       return null;
     }
   },
@@ -707,7 +714,7 @@ export const useFilesStore = create<FilesState>((set, get) => ({
       return false;
     }
     if (scope !== 'my_drive' && !workspaceId) {
-      set({ error: 'No workspace selected', loading: false });
+      set({ error: NO_WORKSPACE, loading: false });
       return false;
     }
 
@@ -722,7 +729,7 @@ export const useFilesStore = create<FilesState>((set, get) => ({
       });
       if (!response.ok) {
         const error = await response.json();
-        throw new Error(error.detail || 'Failed to delete file');
+        throw error.detail ? new Error(error.detail) : new UserError(msg('shell.files.deleteFailed'));
       }
       const deleted = (await response.json().catch(() => null)) as { path?: string } | null;
       invalidateFolderStats(path, deleted?.path);
@@ -739,7 +746,7 @@ export const useFilesStore = create<FilesState>((set, get) => ({
       set({ loading: false });
       return true;
     } catch (error) {
-      set({ error: (error as Error).message, loading: false });
+      set({ error: failureText(error), loading: false });
       return false;
     }
   },
@@ -752,7 +759,7 @@ export const useFilesStore = create<FilesState>((set, get) => ({
       return false;
     }
     if (scope !== 'my_drive' && !workspaceId) {
-      set({ error: 'No workspace selected', loading: false });
+      set({ error: NO_WORKSPACE, loading: false });
       return false;
     }
 
@@ -765,7 +772,7 @@ export const useFilesStore = create<FilesState>((set, get) => ({
       });
       if (!response.ok) {
         const error = await response.json();
-        throw new Error(error.detail || 'Failed to rename file');
+        throw error.detail ? new Error(error.detail) : new UserError(msg('shell.files.renameFailed'));
       }
       const moved = (await response.json().catch(() => null)) as { path?: string } | null;
       invalidateFolderStats(oldPath, newPath, moved?.path);
@@ -799,7 +806,7 @@ export const useFilesStore = create<FilesState>((set, get) => ({
       set({ loading: false });
       return true;
     } catch (error) {
-      set({ error: (error as Error).message, loading: false });
+      set({ error: failureText(error), loading: false });
       return false;
     }
   },
@@ -817,7 +824,7 @@ export const useFilesStore = create<FilesState>((set, get) => ({
     }
 
     if (scope !== 'my_drive' && !workspaceId) {
-      set({ error: 'No workspace selected', loading: false });
+      set({ error: NO_WORKSPACE, loading: false });
       return null;
     }
 
@@ -838,7 +845,7 @@ export const useFilesStore = create<FilesState>((set, get) => ({
 
       if (!response.ok) {
         const error = await response.json();
-        throw new Error(error.detail || 'Failed to upload file');
+        throw error.detail ? new Error(error.detail) : new UserError(msg('shell.files.uploadFailed'));
       }
 
       const uploadedFile = await response.json();
@@ -851,7 +858,7 @@ export const useFilesStore = create<FilesState>((set, get) => ({
       set({ loading: false });
       return uploadedFile;
     } catch (error) {
-      set({ error: (error as Error).message, loading: false });
+      set({ error: failureText(error), loading: false });
       return null;
     }
   },
@@ -948,7 +955,7 @@ export const useFilesStore = create<FilesState>((set, get) => ({
       return null;
     }
     if (scope !== 'my_drive' && !workspaceId) {
-      set({ error: 'No workspace selected' });
+      set({ error: NO_WORKSPACE });
       return null;
     }
 
@@ -959,7 +966,7 @@ export const useFilesStore = create<FilesState>((set, get) => ({
       const scopeParam = `scope=${scope}`;
       const response = await authFetch(`${getApiBase()}/api/files/${encodeURIComponent(path)}?${workspaceParam}${scopeParam}`);
       if (!response.ok) {
-        throw new Error('Failed to read file');
+        throw new UserError(msg('shell.files.readFailed'));
       }
       const data = await response.json();
       const { fileContents } = get();
@@ -968,7 +975,7 @@ export const useFilesStore = create<FilesState>((set, get) => ({
       });
       return data.content;
     } catch (error) {
-      set({ error: (error as Error).message });
+      set({ error: failureText(error) });
       return null;
     }
   },
@@ -989,7 +996,7 @@ export const useFilesStore = create<FilesState>((set, get) => ({
     }
 
     if (scope !== 'my_drive' && !workspaceId) {
-      set({ error: 'No workspace selected' });
+      set({ error: NO_WORKSPACE });
       return false;
     }
     
@@ -1011,7 +1018,7 @@ export const useFilesStore = create<FilesState>((set, get) => ({
       });
       
       if (!response.ok) {
-        throw new Error('Failed to save file');
+        throw new UserError(msg('shell.files.saveFailed'));
       }
       invalidateFolderStats(path);
       
@@ -1022,7 +1029,7 @@ export const useFilesStore = create<FilesState>((set, get) => ({
       
       return true;
     } catch (error) {
-      set({ error: (error as Error).message });
+      set({ error: failureText(error) });
       return false;
     }
   },

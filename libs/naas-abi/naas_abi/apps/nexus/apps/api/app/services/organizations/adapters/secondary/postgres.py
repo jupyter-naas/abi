@@ -111,6 +111,7 @@ class OrganizationSecondaryAdapterPostgres(OrganizationPermissionPort):
             city=row.city,
             country=row.country,
             timezone=row.timezone or "UTC",
+            default_language=row.default_language,
             created_at=row.created_at,
             updated_at=row.updated_at,
         )
@@ -179,6 +180,7 @@ class OrganizationSecondaryAdapterPostgres(OrganizationPermissionPort):
             city=organization.city,
             country=organization.country,
             timezone=organization.timezone or "UTC",
+            default_language=organization.default_language,
             created_at=organization.created_at,
             updated_at=organization.updated_at,
         )

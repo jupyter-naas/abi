@@ -6,6 +6,8 @@
  *
  * These routes take a session only: an API key cannot make or revoke keys.
  */
+import { msg, type Message, type Text } from '@/i18n/message';
+import type { Formatter } from '@/i18n/format';
 import { authFetch } from '@/stores/auth';
 
 export type ApiKeyStatus = 'active' | 'revoked' | 'expired';
@@ -47,25 +49,10 @@ export type CreateApiKeyInput = {
 };
 
 export const MAX_ACTIVE_KEYS = 5;
-export const EXPIRY_CHOICES = [
-  { days: 30, label: '30 days' },
-  { days: 90, label: '90 days' },
-  { days: 365, label: '1 year' },
-] as const;
+/** The lifetimes a key may have, in days (`account.apiKeys.create.expiresIn` words them). */
+export const EXPIRY_CHOICES = [30, 90, 365] as const;
 export const DEFAULT_EXPIRY_DAYS = 365;
 export const NAME_MAX_LENGTH = 100;
-
-export const ACCESS_LABELS: Record<ApiKeyAccess, string> = {
-  full: 'Full access',
-  read: 'Read only',
-  custom: 'Custom',
-};
-
-export const STATUS_LABELS: Record<ApiKeyStatus, string> = {
-  active: 'Active',
-  revoked: 'Revoked',
-  expired: 'Expired',
-};
 
 export const CUSTOM_SCOPE_EXAMPLE = JSON.stringify(
   [{ effect: 'Allow', actions: ['triple_store:Query'], resources: ['*'] }],
@@ -75,18 +62,23 @@ export const CUSTOM_SCOPE_EXAMPLE = JSON.stringify(
 
 type Fetcher = (url: string, options?: RequestInit) => Promise<Response>;
 
-/** What the API said went wrong, in words for the user. */
+/**
+ * What went wrong, in words for the user: the API's own (`detail`, shown as received), else a
+ * message of the catalog.
+ */
 export class ApiKeysError extends Error {
   readonly status: number;
+  readonly text: Text;
 
-  constructor(message: string, status: number) {
-    super(message);
+  constructor(text: Text, status: number) {
+    super(typeof text === 'string' ? text : text.key);
     this.name = 'ApiKeysError';
     this.status = status;
+    this.text = text;
   }
 }
 
-async function failure(response: Response, fallback: string): Promise<ApiKeysError> {
+async function failure(response: Response, fallback: Message): Promise<ApiKeysError> {
   let detail = '';
   try {
     const body = await response.json();
@@ -96,20 +88,17 @@ async function failure(response: Response, fallback: string): Promise<ApiKeysErr
     // no JSON body
   }
   if (response.status === 409) {
-    return new ApiKeysError(
-      detail || `You already have ${MAX_ACTIVE_KEYS} active keys: revoke one first.`,
-      409,
-    );
+    return new ApiKeysError(detail || msg('account.apiKeys.errors.tooMany', { max: MAX_ACTIVE_KEYS }), 409);
   }
   if (response.status === 503) {
-    return new ApiKeysError('API keys are not available on this server.', 503);
+    return new ApiKeysError(msg('account.apiKeys.errors.unavailable'), 503);
   }
   return new ApiKeysError(detail || fallback, response.status);
 }
 
 export async function listApiKeys(fetcher: Fetcher = authFetch): Promise<ApiKey[]> {
   const response = await fetcher('/api/iam/api-keys');
-  if (!response.ok) throw await failure(response, 'Could not load your API keys.');
+  if (!response.ok) throw await failure(response, msg('account.apiKeys.errors.load'));
   return (await response.json()) as ApiKey[];
 }
 
@@ -128,7 +117,7 @@ export async function createApiKey(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
-  if (!response.ok) throw await failure(response, 'Could not create the API key.');
+  if (!response.ok) throw await failure(response, msg('account.apiKeys.errors.create'));
   return (await response.json()) as CreatedApiKey;
 }
 
@@ -136,13 +125,13 @@ export async function revokeApiKey(id: string, fetcher: Fetcher = authFetch): Pr
   const response = await fetcher(`/api/iam/api-keys/${encodeURIComponent(id)}`, {
     method: 'DELETE',
   });
-  if (!response.ok) throw await failure(response, 'Could not revoke the API key.');
+  if (!response.ok) throw await failure(response, msg('account.apiKeys.errors.revoke'));
   return (await response.json()) as ApiKey;
 }
 
 export type ScopeParse =
   | { ok: true; scope: ScopeStatement[] }
-  | { ok: false; error: string };
+  | { ok: false; error: Message };
 
 /** The statements a user typed, checked before they are sent: a JSON array of
  *  `{effect: 'Allow', actions: string[], resources: string[]}`. */
@@ -151,20 +140,20 @@ export function parseScopeJson(text: string): ScopeParse {
   try {
     value = JSON.parse(text);
   } catch {
-    return { ok: false, error: 'The statements are not valid JSON.' };
+    return { ok: false, error: msg('account.apiKeys.scope.invalidJson') };
   }
   if (!Array.isArray(value) || value.length === 0) {
-    return { ok: false, error: 'Give a JSON array with at least one statement.' };
+    return { ok: false, error: msg('account.apiKeys.scope.empty') };
   }
   const scope: ScopeStatement[] = [];
   for (const [index, item] of value.entries()) {
-    const where = `Statement ${index + 1}`;
+    const number = index + 1;
     if (typeof item !== 'object' || item === null || Array.isArray(item)) {
-      return { ok: false, error: `${where} must be an object.` };
+      return { ok: false, error: msg('account.apiKeys.scope.notObject', { number }) };
     }
     const statement = item as Record<string, unknown>;
     if (statement.effect !== 'Allow') {
-      return { ok: false, error: `${where}: effect must be "Allow" (a scope only narrows).` };
+      return { ok: false, error: msg('account.apiKeys.scope.effect', { number }) };
     }
     for (const field of ['actions', 'resources'] as const) {
       const list = statement[field];
@@ -173,7 +162,7 @@ export function parseScopeJson(text: string): ScopeParse {
         list.length === 0 ||
         !list.every((entry) => typeof entry === 'string' && entry.length > 0)
       ) {
-        return { ok: false, error: `${where}: ${field} must be a list of non-empty strings.` };
+        return { ok: false, error: msg('account.apiKeys.scope.list', { number, field }) };
       }
     }
     scope.push({
@@ -189,12 +178,12 @@ export function activeKeyCount(keys: ApiKey[]): number {
   return keys.filter((key) => key.status === 'active').length;
 }
 
-/** A date for a table cell: the day, or a word when there is none. */
-export function formatKeyDate(value: string | null, none: string): string {
+/** A date for a table cell, in the page's language: the day, or a word when there is none. */
+export function formatKeyDate(format: Formatter, value: string | null, none: string): string {
   if (!value) return none;
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return none;
-  return date.toLocaleDateString();
+  return format.dateTime(date, { dateStyle: 'short' });
 }
 
 /** How to use a key: the header form and the token endpoint. The key shown is

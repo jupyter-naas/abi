@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, File, Files, Folder, Search, Star, X } from 'lucide-react';
 import { useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
 import { useIsMobile } from '@/hooks/use-is-mobile';
 import { useFilesStore, type FileInfo } from '@/stores/files';
@@ -49,6 +50,9 @@ const EXPLORER_ROW_TYPO = 'files-explorer-list-row';
 const DEFAULT_EXPANDED_VIEWS: readonly FileViewSource[] = ['workspace-files', 'my-files'];
 
 export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; detailOnly?: boolean }) {
+  const t = useTranslations('shell.sidebar.files');
+  const tc = useTranslations('common');
+  const tTree = useTranslations('shell.sidebar.tree');
   const router = useRouter();
   const isMobile = useIsMobile();
   const isMobilePanel = isMobile && !!detailOnly;
@@ -176,7 +180,7 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
           const query = explorerListQuery(path, source, currentWorkspaceId);
           const response = await authFetch(`${getApiUrl()}/api/files/?${query}`);
           if (!response.ok) {
-            throw new Error('Could not load directory');
+            throw new Error(`HTTP ${response.status}`);
           }
           const data = (await response.json()) as { files?: FileInfo[] };
           files = Array.isArray(data.files) ? data.files : [];
@@ -187,7 +191,7 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
         if (generation !== loadGeneration.current) return;
         setDirErrors((prev) => ({
           ...prev,
-          [key]: error instanceof Error ? error.message : 'Could not load directory',
+          [key]: t('loadDirectoryFailed'),
         }));
       } finally {
         if (dirsInFlight.current.get(key) === generation) dirsInFlight.current.delete(key);
@@ -196,7 +200,7 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
         }
       }
     },
-    [currentWorkspaceId],
+    [currentWorkspaceId, t],
   );
 
   const ensureExpanded = useCallback((source: string, path: string) => {
@@ -305,25 +309,24 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
       if (!folderPath || isSystemPath(folderPath)) return;
 
       const newName = await prompt({
-        title: 'Rename',
-        description: `Rename "${folder.name}" to:`,
+        title: tc('rename'),
+        description: t('renamePrompt', { name: folder.name }),
         defaultValue: folder.name,
-        confirmLabel: 'Rename',
+        confirmLabel: tc('rename'),
       });
       if (!newName || newName === folder.name) return;
       if (isSystemPath(newName.trim())) {
         await confirm({
-          title: 'Invalid name',
-          description: 'Names starting with "." are system files, which are read-only.',
+          title: t('invalidName'),
+          description: t('systemNameReadOnly'),
           confirmLabel: 'OK',
         });
         return;
       }
       if (!isValidExplorerEntryName(newName)) {
         await confirm({
-          title: 'Invalid name',
-          description:
-            'Name cannot be empty and cannot contain path separators (/ or \\).',
+          title: t('invalidName'),
+          description: t('nameRules'),
           confirmLabel: 'OK',
         });
         return;
@@ -351,6 +354,8 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
       purgeExplorerSubtree,
       renameFile,
       setActiveSource,
+      t,
+      tc,
     ],
   );
 
@@ -360,12 +365,9 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
       if (!folderPath || isSystemPath(folderPath)) return;
 
       const confirmed = await confirm({
-        title: `Delete "${folder.name}"?`,
-        description:
-          folder.type === 'folder'
-            ? 'This folder and all its contents will be permanently deleted.'
-            : 'This file will be permanently deleted.',
-        confirmLabel: 'Delete',
+        title: t('deleteTitle', { name: folder.name }),
+        description: folder.type === 'folder' ? t('deleteFolderWarning') : t('deleteFileWarning'),
+        confirmLabel: tc('delete'),
         destructive: true,
       });
       if (!confirmed) return;
@@ -390,6 +392,8 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
       navigateIfBrowsePathStale,
       purgeExplorerSubtree,
       setActiveSource,
+      t,
+      tc,
     ],
   );
 
@@ -567,7 +571,7 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
             type="button"
             data-ontology-tree-toggle
             aria-expanded={expanded}
-            aria-label={`${expanded ? 'Collapse' : 'Expand'} ${label}`}
+            aria-label={expanded ? tTree('collapseItem', { name: label }) : tTree('expandItem', { name: label })}
             onClick={() => toggleDir(sourceId, '')}
             className="flex h-5 w-4 flex-shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground"
           >
@@ -613,8 +617,8 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
     <CollapsibleSection
       id="files"
       icon={<Files size={18} />}
-      label="Files"
-      description="Workspace file storage"
+      label={t('label')}
+      description={t('description')}
       href={getWorkspacePath(currentWorkspaceId, '/files')}
       collapsed={collapsed}
       detailOnly={detailOnly}
@@ -630,8 +634,8 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
         <Search size={13} className="absolute left-2.5 top-2.5 text-muted-foreground" />
         <input
           type="search"
-          aria-label="Search files explorer"
-          placeholder="Search files…"
+          aria-label={t('searchLabel')}
+          placeholder={t('searchPlaceholder')}
           value={explorerQuery}
           onChange={(event) => setExplorerQuery(event.target.value)}
           onKeyDown={(event) => {
@@ -649,7 +653,7 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
         {filtering ? (
           <button
             type="button"
-            aria-label="Clear search"
+            aria-label={t('clearSearch')}
             onClick={clearExplorerQuery}
             className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
           >
@@ -659,7 +663,7 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
       </label>
       <nav
         {...treeKeyboard}
-        aria-label="Files explorer"
+        aria-label={t('explorer')}
         aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight Home End Space"
         className="space-y-0.5"
         onKeyDown={(event) => {
@@ -710,7 +714,7 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
               className={cn('transition-transform', starredExpanded && 'rotate-90')}
             />
             <Star size={11} className="fill-amber-400 text-amber-400" />
-            <span className="flex-1 truncate text-left">Starred</span>
+            <span className="flex-1 truncate text-left">{t('starred')}</span>
             {workspaceStarredItems.length > 0 && (
               <span className="text-micro">
                 {filtering ? `${visibleStarredItems.length}/${workspaceStarredItems.length}` : workspaceStarredItems.length}
@@ -720,9 +724,9 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
           {starredExpanded && (
             <div className="ml-3 space-y-0.5">
               {workspaceStarredItems.length === 0 ? (
-                <p className="px-2 py-1 text-caption text-muted-foreground">No starred items yet</p>
+                <p className="px-2 py-1 text-caption text-muted-foreground">{t('noStarred')}</p>
               ) : visibleStarredItems.length === 0 ? (
-                <p className="px-2 py-1 text-caption text-muted-foreground">No matching starred items</p>
+                <p className="px-2 py-1 text-caption text-muted-foreground">{t('noMatchingStarred')}</p>
               ) : (
                 visibleStarredItems.map((item) => (
                   <div
@@ -771,7 +775,7 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
                     </button>
                     <button
                       type="button"
-                      title="Remove from starred"
+                      title={t('removeFromStarred')}
                       onClick={() => unstarItem(item.path, item.workspaceId)}
                       className="hidden h-5 w-5 flex-shrink-0 items-center justify-center rounded text-amber-400 hover:text-amber-500 group-hover:flex"
                     >
@@ -800,7 +804,7 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
           renderTree(viewChoice, 0)
         ) : viewFolderList.length === 0 ? (
           <p className={cn('px-2 py-1 text-muted-foreground', EXPLORER_ROW_TYPO)} role="status">
-            {viewsStatus === 'loading' ? 'Loading…' : 'No view of the files is open to you here.'}
+            {viewsStatus === 'loading' ? tc('loading') : t('noViewOpen')}
           </p>
         ) : (
           <div className="space-y-0.5">

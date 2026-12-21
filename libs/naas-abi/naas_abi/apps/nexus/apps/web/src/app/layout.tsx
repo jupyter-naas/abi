@@ -1,5 +1,5 @@
-import { cache } from 'react';
 import type { Metadata, Viewport } from 'next';
+import { getLocale, getMessages, getTranslations } from 'next-intl/server';
 import localFont from 'next/font/local';
 import Script from 'next/script';
 import { AnalyticsPageTracker } from '@/components/analytics-page-tracker';
@@ -13,6 +13,11 @@ import { parseDevAppUrls } from '@/lib/app-html';
 import { VIEW_STORAGE_GUARD } from '@/lib/view-storage-guard';
 import { BRAND_COLOR_BOOT } from '@/lib/brand-color-cache';
 import { appleTouchIcon, viewportThemeColor } from '@/lib/web-app-manifest';
+import { fetchTenantBranding } from '@/lib/tenant-branding';
+import { IntlRootProvider } from '@/i18n/client-provider';
+import { LocaleSync } from '@/i18n/locale-sync';
+import { pickMessages, ROOT_NAMESPACES, type CatalogMessages } from '@/i18n/messages';
+import { readServerLocaleDefaults } from '@/i18n/request';
 import './globals.css';
 
 const inter = localFont({
@@ -29,75 +34,21 @@ const jetbrainsMono = localFont({
   weight: '100 800',
 });
 
-const DEFAULT_TITLE = 'ABI Nexus | naas.ai';
-const DEFAULT_DESCRIPTION =
-  'The coordination platform where AI agents, knowledge, and humans connect into actionable intelligence.';
 const DEFAULT_OG_IMAGE = '/abi-logo-rounded.png';
 
-const THEMES = new Set(['light', 'dark', 'system']);
 // The theme of a browser that has none stored yet, when the platform sets none.
 const DEFAULT_THEME = 'light';
-// Past it, a page renders with the defaults (title, light) rather than wait.
-const TENANT_FETCH_TIMEOUT_MS = 2000;
-
-type TenantBranding = {
-  title: string;
-  description: string | null;
-  ogImageUrl: string | null;
-  faviconUrl: string | null;
-  logoUrl: string | null;
-  defaultTheme: string | null;
-};
-
-const FALLBACK_BRANDING: TenantBranding = {
-  title: DEFAULT_TITLE,
-  description: null,
-  ogImageUrl: null,
-  faviconUrl: null,
-  logoUrl: null,
-  defaultTheme: null,
-};
-
-// One read per request for the metadata, the viewport and the layout: a fetch with an abort
-// signal is not deduplicated by Next.
-const fetchTenantBranding = cache(async (): Promise<TenantBranding> => {
-  const apiBase =
-    process.env.NEXUS_INTERNAL_API_URL ||
-    process.env.NEXUS_API_URL ||
-    process.env.NEXT_PUBLIC_API_URL ||
-    'http://localhost:9879';
-
-  try {
-    // The root layout waits on it: an API that hangs must not hold every page.
-    const res = await fetch(`${apiBase}/api/tenant`, {
-      next: { revalidate: 60 },
-      signal: AbortSignal.timeout(TENANT_FETCH_TIMEOUT_MS),
-    });
-    if (!res.ok) {
-      return FALLBACK_BRANDING;
-    }
-    const data = await res.json();
-    return {
-      title: (data.og_title ?? data.tab_title ?? DEFAULT_TITLE) as string,
-      description: (data.og_description ?? null) as string | null,
-      ogImageUrl: (data.og_image_url ?? null) as string | null,
-      faviconUrl: (data.favicon_url ?? null) as string | null,
-      logoUrl: (data.logo_url ?? null) as string | null,
-      // Platform Settings: the configuration's `tenant.default_theme`.
-      defaultTheme: THEMES.has(data.default_theme) ? (data.default_theme as string) : null,
-    };
-  } catch {
-    return FALLBACK_BRANDING;
-  }
-});
 
 export async function generateMetadata(): Promise<Metadata> {
   const metadataBase = new URL(
     process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3042'
   );
 
-  const { title, description, ogImageUrl, faviconUrl, logoUrl } = await fetchTenantBranding();
-  const resolvedDescription = description ?? DEFAULT_DESCRIPTION;
+  const [branding, t] = await Promise.all([fetchTenantBranding(), getTranslations('shell.metadata')]);
+  const { ogImageUrl, faviconUrl, logoUrl } = branding;
+  // The configuration's title and description, else the catalog's, in the page's language.
+  const title = branding.title ?? t('title');
+  const resolvedDescription = branding.description ?? t('description');
   const ogImage = ogImageUrl || DEFAULT_OG_IMAGE;
   const iconUrl = faviconUrl || '/favicon.ico';
 
@@ -180,10 +131,15 @@ export default async function RootLayout({
   // A browser with no theme stored yet starts in the platform's (the sign-in landing
   // and the pages outside a workspace); a workspace then applies its organization's.
   // Same cached request as generateMetadata.
-  const { defaultTheme } = await fetchTenantBranding();
+  const [{ defaultTheme }, locale, messages, localeDefaults] = await Promise.all([
+    fetchTenantBranding(),
+    getLocale(),
+    getMessages(),
+    readServerLocaleDefaults(),
+  ]);
 
   return (
-    <html lang="en" className={`${inter.variable} ${jetbrainsMono.variable}`} suppressHydrationWarning>
+    <html lang={locale} className={`${inter.variable} ${jetbrainsMono.variable}`} suppressHydrationWarning>
       <head>
         {/* The workspace's or organization's colors this page last showed, before it paints: no
             flash of the platform's colors on a hard refresh (lib/brand-color-cache.ts). A plain
@@ -212,16 +168,21 @@ export default async function RootLayout({
           enableSystem
           disableTransitionOnChange
         >
-          <TenantProvider>
-            <AuthSessionManager />
-            <ViewBanner />
-            <WebSocketProvider>
-              <AnalyticsPageTracker />
-              {children}
-            </WebSocketProvider>
-            {/* The app's one toast stack: any component calls toast() from components/ui/toast. */}
-            <Toaster />
-          </TenantProvider>
+          {/* The page's language (D4) and the namespaces every page needs; a feature adds its own
+              (IntlScope, src/i18n/README.md). */}
+          <IntlRootProvider locale={locale} messages={pickMessages(messages as CatalogMessages, ROOT_NAMESPACES)}>
+            <TenantProvider>
+              <LocaleSync platform={localeDefaults.platform} browser={localeDefaults.browser} />
+              <AuthSessionManager />
+              <ViewBanner />
+              <WebSocketProvider>
+                <AnalyticsPageTracker />
+                {children}
+              </WebSocketProvider>
+              {/* The app's one toast stack: any component calls toast() from components/ui/toast. */}
+              <Toaster />
+            </TenantProvider>
+          </IntlRootProvider>
         </ThemeProvider>
       </body>
     </html>

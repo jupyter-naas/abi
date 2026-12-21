@@ -1,5 +1,6 @@
 'use client';
 
+import { useTranslations } from 'next-intl';
 import type { DictionaryFile } from '@/lib/ontology-file-filter';
 import { SearchPicker } from './search-picker';
 
@@ -19,8 +20,9 @@ export function OntologyFilePicker({ files, value, ...props }: {
   loading: boolean;
   error: string | null;
 }) {
+  const t = useTranslations('shell.sidebar.ontology.filePicker');
   const selected = value.length === 1 ? files.find(file => file.path === value[0]) : undefined;
-  const label = !value.length ? 'All ontologies' : value.length === 1 ? ontologyFileOption(selected || { path: value[0], name: '', moduleName: '' }).label : `${value.length} ontologies selected`;
-  return <SearchPicker {...props} value={value} label={label} noun="ontologies" allLabel="All ontologies"
+  const label = !value.length ? t('all') : value.length === 1 ? ontologyFileOption(selected || { path: value[0], name: '', moduleName: '' }).label : t('selected', { count: value.length });
+  return <SearchPicker {...props} value={value} label={label} noun={t('noun')} allLabel={t('all')}
     items={files.map(ontologyFileOption)} />;
 }

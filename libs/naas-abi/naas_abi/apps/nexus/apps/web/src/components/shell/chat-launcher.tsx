@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import { MessageSquare } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { useIsMobile } from '@/hooks/use-is-mobile';
 import { getFeatureForWorkspacePath } from '@/lib/feature-access';
 import { cn } from '@/lib/utils';
@@ -63,6 +64,7 @@ function cornerTaken(button: HTMLElement): boolean {
  * the desk keeps widgets off the cells under both (`data-desk-corner`).
  */
 export function ChatLauncher() {
+  const t = useTranslations('shell.chatLauncher');
   const isMobile = useIsMobile();
   const pathname = usePathname();
   const contextPanelOpen = useWorkspaceStore((s) => s.contextPanelOpen);
@@ -99,8 +101,8 @@ export function ChatLauncher() {
       ref={button}
       type="button"
       onClick={toggleContextPanel}
-      title="Chat with Abi (⌘K)"
-      aria-label="Open the Abi chat pane"
+      title={t('title')}
+      aria-label={t('open')}
       data-testid="chat-launcher"
       data-desk-corner={onHome || undefined}
       style={{ right: CORNER_GAP, bottom: raised ? RAISED_BOTTOM : CORNER_GAP, width: SIZE, height: SIZE }}

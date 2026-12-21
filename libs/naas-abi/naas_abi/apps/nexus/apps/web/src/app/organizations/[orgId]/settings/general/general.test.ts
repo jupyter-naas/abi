@@ -23,6 +23,7 @@ const admin: User = { id: 'admin', email: 'admin@example.invalid', name: 'Admin'
 /** The organization as the API holds it; another administrator may change it meanwhile. */
 let organization: Record<string, unknown>;
 let reads = 0;
+let patches: Record<string, unknown>[] = [];
 let mounted: Mounted | null = null;
 
 beforeEach(() => {
@@ -40,8 +41,15 @@ beforeEach(() => {
     current_user_role: 'admin',
   };
   reads = 0;
-  vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+  patches = [];
+  vi.stubGlobal('fetch', vi.fn(async (input: string, init: RequestInit = {}) => {
     const path = new URL(input).pathname;
+    if (path === '/api/organizations/acme' && init.method === 'PATCH') {
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      patches.push(body);
+      organization = { ...organization, ...body };
+      return Response.json(organization);
+    }
     if (path === '/api/organizations/acme') {
       reads += 1;
       return Response.json(organization);
@@ -130,7 +138,35 @@ describe('Organization › General is laid out as Workspace › General', () => 
   it('titles its sections as the other settings pages: no Organization heading, then Contact, Address, Timezone, Verified domains', async () => {
     await open();
     const titles = [...mounted!.host.querySelectorAll('section h3')].map((h) => h.textContent);
-    expect(titles).toEqual(['Contact', 'Address', 'Timezone', 'Verified domains']);
+    expect(titles).toEqual(['Contact', 'Address', 'Timezone', 'Language', 'Verified domains']);
     expect(mounted!.host.querySelector('.org-settings-card-heading-title')).toBeNull();
+  });
+});
+
+describe('Organization › General › Language (#2138)', () => {
+  const select = () => mounted!.host.querySelector<HTMLSelectElement>('#org-language')!;
+  const save = () => [...mounted!.host.querySelectorAll('button')].find((b) => b.textContent?.includes('Save'))!;
+
+  it('offers the platform’s default and each language by its own name', async () => {
+    await open();
+    expect([...select().options].map((o) => [o.value, o.textContent])).toEqual([
+      ['', 'The platform’s default'],
+      ['en', 'English'],
+      ['fr', 'Français'],
+    ]);
+    expect(select().value).toBe('');
+  });
+
+  it('saves a default, and clears it back to the platform’s', async () => {
+    await open();
+    await mounted!.select(select(), 'fr');
+    await mounted!.click(save());
+    await mounted!.flush();
+    expect(patches.at(-1)).toEqual({ default_language: 'fr' });
+
+    await mounted!.select(select(), '');
+    await mounted!.click(save());
+    await mounted!.flush();
+    expect(patches.at(-1)).toEqual({ default_language: null });
   });
 });

@@ -1,6 +1,7 @@
 /** Mount helpers for component tests (jsdom). */
 import { act, createElement, type ComponentType } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { IntlTestProvider, type IntlTestOptions } from '@/i18n/testing';
 
 export interface Mounted {
   host: HTMLDivElement;
@@ -14,12 +15,20 @@ export interface Mounted {
   unmount: () => Promise<void>;
 }
 
-export async function mount<P extends object>(component: ComponentType<P>, props: P): Promise<Mounted> {
+/**
+ * Render a component in a detached host, under the catalog's provider (English unless `intl` says
+ * otherwise: `{ locale: 'fr' }`), as the app renders it.
+ */
+export async function mount<P extends object>(
+  component: ComponentType<P>,
+  props: P,
+  intl: IntlTestOptions = {},
+): Promise<Mounted> {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const host = document.createElement('div');
   document.body.append(host);
   const root: Root = createRoot(host);
-  await act(async () => root.render(createElement(component, props)));
+  await act(async () => root.render(createElement(IntlTestProvider, intl, createElement(component, props))));
   return {
     host,
     click: async (element) => {

@@ -6,10 +6,13 @@ import {
   isNavFeaturePath,
   mobileLevelOf,
   NAV_FEATURES,
+  navDescriptionKey,
   navEntries,
   navFeature,
+  navLabelKey,
   type NavFeatureId,
 } from './nav-registry';
+import { testTranslator } from '@/i18n/testing';
 
 const OWNER = mergeFeatureFlags('owner', { code: true });
 const ids = (entries: { id: string }[]) => entries.map((entry) => entry.id);
@@ -89,7 +92,11 @@ describe('the navigation registry', () => {
   });
 
   it('names the desktop-only feature of a page, for the gate (#2100)', () => {
-    const at = (path: string) => desktopOnlyFeatureAt(path, 'ws-1')?.label ?? null;
+    const t = testTranslator();
+    const at = (path: string) => {
+      const feature = desktopOnlyFeatureAt(path, 'ws-1');
+      return feature ? t(navLabelKey(feature.id)) : null;
+    };
     expect(at('/workspace/ws-1/code')).toBe('Code');
     expect(at('/workspace/ws-1/code/r/acme/api/pulls/3')).toBe('Code');
     expect(at('/workspace/ws-1/graph/explorer')).toBe('Knowledge Graph');
@@ -112,6 +119,17 @@ describe('the navigation registry', () => {
   it('has no entry for the workspaces directory', () => {
     expect(navFeature('workspaces')).toBeUndefined();
     expect(navFeature(null)).toBeUndefined();
-    expect(navFeature('chat' satisfies NavFeatureId)?.label).toBe('Chat');
+    expect(navFeature('chat' satisfies NavFeatureId)?.id).toBe('chat');
+  });
+
+  it('names every feature and its tooltip in each catalog', () => {
+    for (const locale of ['en', 'fr'] as const) {
+      const t = testTranslator(locale);
+      for (const entry of NAV_FEATURES) {
+        expect(t(navLabelKey(entry.id))).not.toContain('shell.nav');
+        expect(t(navDescriptionKey(entry.id))).not.toContain('shell.nav');
+      }
+    }
+    expect(testTranslator('fr')(navLabelKey('graph'))).toBe('Graphe de connaissances');
   });
 });

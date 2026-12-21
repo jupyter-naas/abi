@@ -44,6 +44,9 @@ class OrganizationRecord:
     country: str | None = None
     # IANA time zone of the analytics periods (migration 0073).
     timezone: str = "UTC"
+    # The web app's language for the people of its workspaces who chose none
+    # (migration 0084); None: the platform's default.
+    default_language: str | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
 
@@ -87,6 +90,9 @@ class OrganizationCreateInput:
     country: str | None = None
     # IANA time zone of the analytics periods (migration 0073).
     timezone: str = "UTC"
+    # The web app's language for the people of its workspaces who chose none
+    # (migration 0084); None: the platform's default.
+    default_language: str | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
 
@@ -127,6 +133,7 @@ class OrganizationUpdateInput:
     city: str | None = None
     country: str | None = None
     timezone: str | None = None
+    default_language: str | None = None
     updated_at: datetime | None = None
     set_fields: set[str] | None = None
 

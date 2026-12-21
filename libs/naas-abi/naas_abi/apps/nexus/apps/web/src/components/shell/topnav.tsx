@@ -4,13 +4,15 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { History, PanelLeft, PanelRight } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { useIsMobile } from '@/hooks/use-is-mobile';
 import { TOPNAV_HEIGHT } from '@/lib/shell-columns';
 import { QuickOpen } from './quick-open';
 import { useTopNavContent } from './topnav-content';
-import { SECTION_HOME_HREF, SECTION_LABELS } from './sidebar/section-labels';
+import { SECTION_HOME_HREF } from './sidebar/section-labels';
+import { useNavText } from './nav-registry';
 import { getWorkspacePath } from './sidebar/utils';
 import { isWorkspaceHome, panelSectionOnPage, panelSectionToOpen } from './home-route';
 
@@ -23,6 +25,8 @@ import { isWorkspaceHome, panelSectionOnPage, panelSectionToOpen } from './home-
  * via MobileTopBar instead.
  */
 export function TopNav() {
+  const t = useTranslations('shell.topnav');
+  const navText = useNavText();
   const isMobile = useIsMobile();
   const { nav, actions } = useTopNavContent();
   const [mounted, setMounted] = useState(false);
@@ -55,7 +59,7 @@ export function TopNav() {
   // Workspaces sits left of the dock, so its title does not occupy TopNav.
   const sectionTitleOpen = mounted && activePanelSection !== null && activePanelSection !== 'workspaces';
   // Title follows the open column, so Workspaces opened over Events reads Workspaces.
-  const panelTitle = activePanelSection ? SECTION_LABELS[activePanelSection] : '';
+  const panelTitle = activePanelSection ? navText.section(activePanelSection) : '';
   const panelHref =
     activePanelSection && SECTION_HOME_HREF[activePanelSection]
       ? getWorkspacePath(currentWorkspaceId, SECTION_HOME_HREF[activePanelSection])
@@ -77,7 +81,8 @@ export function TopNav() {
                 'flex h-7 w-7 items-center justify-center rounded-md transition-all',
                 'hover:bg-muted hover:text-foreground text-muted-foreground'
               )}
-              title="Show dock"
+              title={t('showDock')}
+              aria-label={t('showDock')}
             >
               <PanelLeft size={14} />
             </button>
@@ -92,8 +97,8 @@ export function TopNav() {
                 'hover:bg-muted hover:text-foreground',
                 activePanelSection ? 'text-foreground' : 'text-muted-foreground'
               )}
-              title={activePanelSection ? 'Close panel' : 'Open panel'}
-              aria-label={activePanelSection ? 'Close panel' : 'Open panel'}
+              title={activePanelSection ? t('closePanel') : t('openPanel')}
+              aria-label={activePanelSection ? t('closePanel') : t('openPanel')}
               aria-pressed={Boolean(activePanelSection)}
             >
               <PanelLeft size={14} />
@@ -140,8 +145,8 @@ export function TopNav() {
               'hover:bg-muted hover:text-foreground',
               activityOpen ? 'bg-muted text-foreground' : 'text-muted-foreground'
             )}
-            title="Activity"
-            aria-label="Toggle activity panel"
+            title={t('activity')}
+            aria-label={t('toggleActivity')}
             aria-pressed={activityOpen}
           >
             <History size={14} />
@@ -155,8 +160,8 @@ export function TopNav() {
               'hover:bg-muted hover:text-foreground',
               panelOpen ? 'bg-muted text-foreground' : 'text-muted-foreground'
             )}
-            title="Toggle Abi chat pane (⌘K)"
-            aria-label="Toggle Abi chat pane"
+            title={t('toggleChatShortcut')}
+            aria-label={t('toggleChat')}
             aria-pressed={panelOpen}
           >
             <PanelRight size={14} />

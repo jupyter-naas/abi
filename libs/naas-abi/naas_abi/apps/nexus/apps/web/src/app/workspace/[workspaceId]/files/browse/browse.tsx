@@ -1,5 +1,6 @@
 'use client';
 
+import { useText } from '@/i18n/message';
 import { useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import { useRouter, useParams, usePathname, useSearchParams } from 'next/navigation';
 import ReactMarkdown from 'react-markdown';
@@ -161,6 +162,8 @@ function FilesBrowser() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const workspaceId = params.workspaceId as string;
+  // The files store's error is a message of the catalog or the API's text (#2138).
+  const text = useText();
   const spacing = ontologySpacing(searchParams?.toString() || '', 'comfortable');
   const setSpacing = useCallback(
     (value: OntologySpacingValue) => {
@@ -1744,7 +1747,7 @@ function FilesBrowser() {
       {/* Error banner */}
       {error && (
         <div className="files-browse-error-banner">
-          <span>{error}</span>
+          <span>{text(error)}</span>
           <button
             type="button"
             onClick={() => setError(null)}
@@ -2120,7 +2123,7 @@ function FilesBrowser() {
 
           {error && (
             <div className="files-browse-error-inline">
-              {error}
+              {text(error)}
             </div>
           )}
 

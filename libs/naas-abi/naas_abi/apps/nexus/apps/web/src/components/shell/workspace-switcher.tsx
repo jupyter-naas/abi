@@ -1,5 +1,6 @@
 'use client';
 
+import { useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { dockShowsLabels } from '@/lib/shell-columns';
@@ -11,6 +12,7 @@ import { toggleWorkspacesPanel } from './toggle-workspaces-panel';
  * list in a column to the left of the dock.
  */
 export function WorkspaceSwitcher() {
+  const tc = useTranslations('common');
   const workspaces = useWorkspaceStore((s) => s.workspaces);
   const currentWorkspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
   const dockWidth = useWorkspaceStore((s) => s.dockWidth);
@@ -25,9 +27,9 @@ export function WorkspaceSwitcher() {
         type="button"
         // Closing puts back the column Workspaces covered (e.g. the Events feed).
         onClick={toggleWorkspacesPanel}
-        aria-label="Workspaces"
+        aria-label={tc('workspaces')}
         aria-expanded={open}
-        title="Workspaces"
+        title={tc('workspaces')}
         className={cn(
           'flex h-full w-full items-center outline-none focus-visible:ring-0',
           labeled ? 'gap-3 px-3' : 'justify-center',

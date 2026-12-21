@@ -1,3 +1,4 @@
+import { useTranslations } from 'next-intl';
 import { Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -7,7 +8,8 @@ export function Spinner({ size = 16, className }: { size?: number; className?: s
 }
 
 /** A pane or a page that is loading: spinner and label, centred. */
-export function Loading({ label = 'Loading…', className }: { label?: string; className?: string }) {
+export function Loading({ label, className }: { label?: string; className?: string }) {
+  const t = useTranslations('common');
   return (
     <div
       role="status"
@@ -15,7 +17,7 @@ export function Loading({ label = 'Loading…', className }: { label?: string; c
       className={cn('flex items-center justify-center gap-2 py-12 text-sm text-muted-foreground', className)}
     >
       <Spinner />
-      {label}
+      {label ?? t('loading')}
     </div>
   );
 }

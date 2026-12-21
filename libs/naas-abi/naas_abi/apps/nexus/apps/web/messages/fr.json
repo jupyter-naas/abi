@@ -1,0 +1,1073 @@
+{
+  "common": {
+    "loading": "Chargement…",
+    "name": "Nom",
+    "description": "Description",
+    "delete": "Supprimer",
+    "deleting": "Suppression…",
+    "refresh": "Actualiser",
+    "reload": "Recharger",
+    "retry": "Réessayer",
+    "tryAgain": "Réessayer",
+    "close": "Fermer",
+    "cancel": "Annuler",
+    "save": "Enregistrer",
+    "saving": "Enregistrement…",
+    "saved": "Enregistré",
+    "edit": "Modifier",
+    "create": "Créer",
+    "creating": "Création…",
+    "add": "Ajouter",
+    "remove": "Retirer",
+    "search": "Rechercher",
+    "copy": "Copier",
+    "copied": "Copié",
+    "back": "Retour",
+    "next": "Suivant",
+    "previous": "Précédent",
+    "done": "Terminé",
+    "open": "Ouvrir",
+    "settings": "Paramètres",
+    "error": "Erreur",
+    "somethingWentWrong": "Une erreur est survenue",
+    "noResults": "Aucun résultat",
+    "yes": "Oui",
+    "no": "Non",
+    "confirm": "Confirmer",
+    "apply": "Appliquer",
+    "reset": "Réinitialiser",
+    "upload": "Importer",
+    "download": "Télécharger",
+    "import": "Importer",
+    "export": "Exporter",
+    "rename": "Renommer",
+    "more": "Plus",
+    "moreActions": "Plus d’actions",
+    "showMore": "Afficher plus",
+    "showLess": "Afficher moins",
+    "loadMore": "Charger plus",
+    "select": "Sélectionner",
+    "selectAll": "Tout sélectionner",
+    "clear": "Effacer",
+    "filter": "Filtrer",
+    "sort": "Trier",
+    "status": "Statut",
+    "type": "Type",
+    "created": "Créé",
+    "updated": "Mis à jour",
+    "owner": "Propriétaire",
+    "actions": "Actions",
+    "details": "Détails",
+    "preview": "Aperçu",
+    "view": "Voir",
+    "show": "Afficher",
+    "hide": "Masquer",
+    "expand": "Développer",
+    "collapse": "Réduire",
+    "dismiss": "Fermer",
+    "continue": "Continuer",
+    "submit": "Envoyer",
+    "update": "Mettre à jour",
+    "new": "Nouveau",
+    "untitled": "Sans titre",
+    "other": "Autre",
+    "none": "Aucun",
+    "all": "Tout",
+    "unknown": "Inconnu",
+    "optional": "Facultatif",
+    "required": "Obligatoire",
+    "enabled": "Activé",
+    "disabled": "Désactivé",
+    "active": "Actif",
+    "inactive": "Inactif",
+    "email": "E-mail",
+    "role": "Rôle",
+    "members": "Membres",
+    "user": "Utilisateur",
+    "users": "Utilisateurs",
+    "workspace": "Espace de travail",
+    "workspaces": "Espaces de travail",
+    "organization": "Organisation",
+    "account": "Compte",
+    "profile": "Profil",
+    "help": "Aide",
+    "signIn": "Se connecter",
+    "signOut": "Se déconnecter",
+    "date": "Date",
+    "size": "Taille",
+    "today": "Aujourd’hui",
+    "yesterday": "Hier",
+    "items": "{count, plural, one {# élément} other {# éléments}}"
+  },
+  "ui": {
+    "dialogs": {
+      "nameEmpty": "Le nom ne peut pas être vide",
+      "typeToConfirm": "Saisissez <code>{text}</code> pour confirmer"
+    },
+    "toast": {
+      "region": "Notifications",
+      "dismiss": "Fermer"
+    },
+    "searchBox": {
+      "placeholder": "Rechercher…",
+      "clearSearch": "Effacer la recherche"
+    },
+    "themeToggle": {
+      "label": "Thème",
+      "cycle": "Thème actuel : {theme}. Cliquez pour changer.",
+      "themes": {
+        "light": "Clair",
+        "dark": "Sombre",
+        "system": "Système"
+      }
+    },
+    "globalError": {
+      "title": "Erreur globale NEXUS",
+      "retry": "Réessayer"
+    }
+  },
+  "shell": {
+    "metadata": {
+      "title": "ABI Nexus | naas.ai",
+      "description": "La plateforme de coordination où les agents d’IA, les connaissances et les personnes se relient en une intelligence qui passe à l’action."
+    },
+    "viewAs": {
+      "banner": "Vous voyez Nexus comme <strong>{person}</strong> (lecture seule) dans <strong>{workspace}</strong> · {minutes} min restantes{groups, select, missing { · sans les groupes de {provider}} other {}}",
+      "providerFallback": "fournisseur d’identité",
+      "stop": "Arrêter",
+      "notifications": "Notifications",
+      "privateTitle": "Privé pour {name}",
+      "privateNote": "rien n’en est montré dans une vue.",
+      "privateNoteWhat": "{what} : rien n’en est montré dans une vue."
+    },
+    "sidebar": {
+      "office": {
+        "archived": "Archivés",
+        "documents": {
+          "label": "Documents",
+          "description": "Documents de cet espace de travail",
+          "searchLabel": "Rechercher des documents",
+          "searchPlaceholder": "Rechercher des documents…",
+          "treeView": "Documents",
+          "detailView": "Plan",
+          "detailLoading": "Chargement des sections…",
+          "detailEmpty": "Ouvrez un document pour voir ses sections."
+        },
+        "sheets": {
+          "label": "Feuilles de calcul",
+          "description": "Feuilles de calcul de cet espace de travail",
+          "searchLabel": "Rechercher des feuilles de calcul",
+          "searchPlaceholder": "Rechercher des feuilles de calcul…",
+          "treeView": "Feuilles",
+          "detailView": "Vignettes",
+          "detailLoading": "Chargement des feuilles…",
+          "detailEmpty": "Ouvrez un classeur pour voir ses onglets."
+        },
+        "slides": {
+          "label": "Présentations",
+          "description": "Présentations de cet espace de travail",
+          "searchLabel": "Rechercher des présentations",
+          "searchPlaceholder": "Rechercher des présentations…",
+          "treeView": "Présentations",
+          "detailView": "Vignettes",
+          "detailLoading": "Chargement des diapositives…",
+          "detailEmpty": "Ouvrez une présentation pour voir ses diapositives."
+        }
+      },
+      "code": {
+        "title": "Code",
+        "description": "Dépôts, espaces de développement et revues",
+        "allRepositories": "Tous les dépôts",
+        "newRepository": "Nouveau dépôt",
+        "repositories": "Dépôts",
+        "noRepositories": "Aucun dépôt"
+      },
+      "graph": {
+        "title": "Graphe de connaissances",
+        "description": "Explorer les instances et composer des vues du graphe"
+      },
+      "search": {
+        "title": "Recherche",
+        "description": "Rechercher des personnes, des organisations et plus encore",
+        "allTopics": "Tous les sujets",
+        "onCount": "{on}/{total} actifs",
+        "scopeSwitch": "Rechercher dans {name}",
+        "scopeOnTitle": "Inclus dans Tout — cliquez pour exclure {name}",
+        "scopeOffTitle": "Exclu de Tout — cliquez pour rechercher dans {name}",
+        "picker": {
+          "filterNoun": "Filtrer ({noun})",
+          "triggerLabel": "{name} : {label}",
+          "searchPlaceholder": "Rechercher ({noun})…",
+          "searchLabel": "Rechercher ({noun})",
+          "selectedGroup": "Sélection ({noun})",
+          "selected": "Sélection",
+          "seeLess": "Voir moins",
+          "seeMore": "Voir plus ({count})",
+          "loading": "Chargement ({noun})…",
+          "noMatching": "Aucun résultat ({noun}).",
+          "unavailable": "{count} élément(s) sélectionné(s) indisponible(s) ({noun}).",
+          "unavailableReset": "{count} élément(s) sélectionné(s) indisponible(s) ({noun}). Choisissez {all} pour réinitialiser."
+        },
+        "providers": {
+          "requestFailed": "Échec de la requête ({status})",
+          "updated": "Mis à jour le {date}",
+          "untitledChat": "Conversation sans titre",
+          "filesNote": "Noms des fichiers du dossier racine des Fichiers de l’espace de travail.",
+          "folder": "Dossier",
+          "datasetSubtitle": "{namespace} · {count, plural, one {# colonne} other {# colonnes}}",
+          "vectors": "{count, plural, one {# vecteur} other {# vecteurs}}",
+          "dimensions": "{count, plural, one {# dimension} other {# dimensions}}",
+          "kinds": {
+            "entity": "Classe",
+            "relationship": "Propriété d’objet",
+            "attribute": "Propriété de données",
+            "annotation": "Annotation",
+            "individual": "Individu"
+          },
+          "graphNote": "Saisissez du texte pour rechercher des libellés dans les graphes de l’espace de travail.",
+          "webNote": "Saisissez du texte pour rechercher sur le web.",
+          "noWebEngine": "Aucun moteur de recherche web n’est activé.",
+          "notSearchable": "Cette fonctionnalité ne peut pas encore être recherchée."
+        }
+      },
+      "ontology": {
+        "title": "Ontologie",
+        "description": "Définir des classes, des relations et des schémas",
+        "dashboard": "Tableau de bord",
+        "files": "Fichiers",
+        "filesTree": "Fichiers d’ontologie",
+        "noFiles": "Aucun fichier d’ontologie trouvé",
+        "loadingOntologies": "Chargement des ontologies...",
+        "references": "Références ({count})",
+        "referenceCounts": "{classes}c / {properties}p",
+        "moreClasses": "+{count} autres classes",
+        "unknownModule": "Module inconnu",
+        "filesLoadFailed": "Impossible de charger les fichiers de l’espace de travail. Utilisez Affichage → Actualiser pour réessayer.",
+        "noWorkspace": "Sélectionnez un espace de travail avant de charger les ontologies.",
+        "fileDescription": "{module} - {path}",
+        "submoduleFileDescription": "{module} / {submodule} - {path}",
+        "filePicker": {
+          "all": "Toutes les ontologies",
+          "selected": "{count} ontologies sélectionnées",
+          "noun": "ontologies"
+        },
+        "systemPicker": {
+          "all": "Tous les systèmes",
+          "selectedOne": "Système sélectionné",
+          "selected": "{count} systèmes sélectionnés",
+          "noun": "systèmes",
+          "processes": "{count} processus"
+        },
+        "dictionary": {
+          "types": {
+            "entity": "Classes",
+            "relationship": "Propriétés d’objet",
+            "attribute": "Propriétés de données",
+            "annotation": "Propriétés d’annotation",
+            "individual": "Individus"
+          },
+          "allTypes": "Tous les types",
+          "typesSelected": "{count} types sélectionnés",
+          "typesNoun": "types",
+          "referencedTitle": "Déclaré ailleurs ; la sélection y fait référence",
+          "referenced": "(référencé)",
+          "parent": "(parent)",
+          "collapseNode": "Réduire {name}",
+          "expandNode": "Développer {name}",
+          "referencedNodeTitle": "{name}\n{id}\nRéférencé par la sélection, déclaré dans un import",
+          "parentOutside": "Parent déclaré hors de cette sélection",
+          "noMatching": "Aucun terme correspondant.",
+          "noClassesToGroup": "Aucune classe à regrouper.",
+          "searchSystem": "Rechercher des éléments du système",
+          "searchSystemPlaceholder": "Rechercher des éléments du système…",
+          "searchTerms": "Rechercher des types et des définitions",
+          "searchTermsPlaceholder": "Rechercher des types et des définitions…",
+          "clearFilters": "Effacer tous les filtres",
+          "viewLabel": "Affichage de la barre latérale",
+          "layouts": {
+            "alphabetical": "A–Z",
+            "hierarchy": "Hiérarchie",
+            "bfo": "BFO 7B",
+            "buckets": "7 catégories"
+          },
+          "loadingTerms": "Chargement des termes…",
+          "matchCount": "{matches} sur {total} termes",
+          "noMatchingInFiles": "Aucun terme correspondant dans les fichiers sélectionnés.",
+          "noDeclaredTerms": "Aucun terme déclaré dans les fichiers d’ontologie de l’espace de travail.",
+          "incomplete": "Dictionnaire incomplet : {count} fichiers n’ont pas pu être lus.",
+          "treeLabel": "Termes de l’ontologie",
+          "bfoUnknown": "Inconnu"
+        },
+        "entry": {
+          "notSpecified": "Non renseigné",
+          "loadingDictionary": "Chargement du dictionnaire de l’espace de travail…",
+          "selectTerm": "Sélectionnez un terme",
+          "termUnavailable": "Ce terme n’est pas disponible dans la sélection actuelle.",
+          "selectTermHint": "Sélectionnez un terme dans la barre latérale pour lire sa définition et voir où il est défini.",
+          "someFilesUnreadable": "Certains fichiers d’ontologie n’ont pas pu être lus. Consultez la barre latérale pour plus de détails.",
+          "refreshBucketFailed": "Impossible d’actualiser la catégorie BFO.",
+          "parentLabel": "{type, select, entity {Sous-classe de} individual {Instance de} other {Sous-propriété de}}",
+          "dictionary": "Dictionnaire",
+          "imageDisabled": "Votre rôle dans l’espace de travail ne permet pas de modifier cette image",
+          "bfoField": "BFO 7 catégories",
+          "refreshBucket": "Vider la catégorie BFO en cache et la déterminer à nouveau",
+          "termSection": "Terme {name}",
+          "referencedBadge": "Référencé",
+          "saveUnavailable": "L’enregistrement de ce terme n’est pas encore disponible",
+          "definition": "Définition",
+          "definitionsAcross": "Définitions dans les fichiers sources",
+          "examples": "Exemples",
+          "aliases": "Alias",
+          "lastModifiedBy": "Dernière modification par",
+          "lastModifiedAt": "Dernière modification le",
+          "domain": "Domaine",
+          "range": "Portée",
+          "inverse": "Inverse",
+          "propertyCount": "{count} avec un domaine déclaré sur cette classe ou ses parents.",
+          "property": "Propriété",
+          "declaredOn": "Déclarée sur",
+          "constraint": "Contrainte",
+          "filler": "Valeur",
+          "statedIn": "Énoncée dans",
+          "noProperties": "{kind, select, relationship {Aucune propriété d’objet avec un domaine nommé sur cette classe ou ses parents.} other {Aucune propriété de données avec un domaine nommé sur cette classe ou ses parents.}}",
+          "propertiesIncomplete": "Certains fichiers de l’espace de travail n’ont pas pu être lus. {kind, select, relationship {Les propriétés d’objet} other {Les propriétés de données}} peuvent être incomplètes.",
+          "restrictions": "Restrictions",
+          "restrictionsDescription": "Déclarations owl:Restriction sur cette classe ou ses parents.",
+          "thisClass": "Cette classe",
+          "noRestrictions": "Aucune restriction sur cette classe ou ses parents.",
+          "definedIn": "Défini dans {count, plural, one {# fichier source} other {# fichiers sources}}"
+        }
+      },
+      "tree": {
+        "expandItem": "Développer {name}",
+        "collapseItem": "Réduire {name}",
+        "loading": "Chargement"
+      },
+      "newItem": {
+        "noTemplates": "Aucun modèle chargé"
+      },
+      "rail": {
+        "failedRuns": "{count, plural, one {# exécution en échec depuis votre dernière visite} other {# exécutions en échec depuis votre dernière visite}}",
+        "failedRunsAtLeast": "{count}+ exécutions en échec depuis votre dernière visite",
+        "badgedLabel": "{label}, {badge}"
+      },
+      "panel": {
+        "loading": "Chargement…",
+        "resizeColumn": "Faites glisser pour redimensionner la colonne"
+      },
+      "orchestrations": {
+        "label": "Orchestrations",
+        "description": "Tâches et workflows des modules de l’espace de travail",
+        "dashboard": "Tableau de bord",
+        "running": "{count} en cours",
+        "neverRan": "Jamais exécutée",
+        "rowTitle": "{name} · {module} · {status}",
+        "unseenFailures": "{count, plural, one {# exécution en échec non vue} other {# exécutions en échec non vues}}",
+        "allModules": "Tous les modules",
+        "allJobs": "Toutes les tâches",
+        "modulesNoun": "modules",
+        "typesNoun": "types",
+        "searchLabel": "Rechercher des orchestrations",
+        "searchPlaceholder": "Rechercher des orchestrations…",
+        "sidebarView": "Vue de la barre latérale",
+        "emptyShared": "Aucune orchestration n’est encore partagée avec cet espace de travail.",
+        "noMatches": "Aucune orchestration ne correspond.",
+        "count": "{total, plural, one {# orchestration} other {# orchestrations}}",
+        "countOf": "{shown} sur {total, plural, one {# orchestration} other {# orchestrations}}",
+        "layouts": {
+          "alphabetical": "A–Z",
+          "modules": "Modules",
+          "types": "Types"
+        },
+        "types": {
+          "automation": "Automatisations",
+          "event": "Événements",
+          "manual": "Manuelles"
+        }
+      },
+      "marketplace": {
+        "label": "Marketplace",
+        "description": "Agents, applications, outils et plus",
+        "types": {
+          "all": "Tout",
+          "agents": "Agents",
+          "applications": "Applications",
+          "tools": "Outils",
+          "ontologies": "Ontologies",
+          "workflows": "Workflows",
+          "pipelines": "Pipelines"
+        }
+      },
+      "tasks": {
+        "label": "Tâches",
+        "description": "Tâches du projet en itérations hebdomadaires",
+        "newTask": "Nouvelle tâche",
+        "newTaskTitle": "Nouvelle tâche dans l’onglet Tâches où vous êtes",
+        "dashboard": "Tableau de bord",
+        "justNow": "à l’instant",
+        "formerMember": "Ancien membre",
+        "memberYou": "{name} (vous)",
+        "unassigned": "Non assignée",
+        "noPriority": "Sans priorité",
+        "noLabel": "Sans étiquette",
+        "anotherIteration": "Une autre itération",
+        "anotherIterationInline": "une autre itération",
+        "pickers": {
+          "assignees": {
+            "all": "Toutes les personnes assignées",
+            "noun": "personnes assignées",
+            "count": "{count, plural, one {# personne assignée} other {# personnes assignées}}"
+          },
+          "priorities": {
+            "all": "Toutes les priorités",
+            "noun": "priorités",
+            "count": "{count, plural, one {# priorité} other {# priorités}}"
+          },
+          "labels": {
+            "all": "Toutes les étiquettes",
+            "noun": "étiquettes",
+            "count": "{count, plural, one {# étiquette} other {# étiquettes}}"
+          }
+        },
+        "loadingActivity": "Chargement de l’activité…",
+        "noActivityMatches": "Aucune activité ne correspond.",
+        "noActivity": "Aucune activité pour l’instant.",
+        "latestActivity": "Activité récente",
+        "someone": "Quelqu’un",
+        "loadingTasks": "Chargement des tâches…",
+        "noTaskMatches": "Aucune tâche ne correspond.",
+        "noTasks": "Aucune tâche pour l’instant.",
+        "countNewestFirst": "{count, plural, one {# tâche} other {# tâches}}, les plus récentes d’abord"
+      },
+      "apps": {
+        "label": "Applications",
+        "description": "Applications web de vos modules installés",
+        "allApps": "Toutes les applications",
+        "about": "À propos",
+        "demoAccess": "Accès de démonstration",
+        "login": "Identifiant",
+        "password": "Mot de passe",
+        "reveal": "afficher",
+        "conceal": "masquer",
+        "meta": {
+          "module": "Module",
+          "maintainer": "Mainteneur",
+          "author": "Auteur",
+          "tier": "Niveau",
+          "version": "Version",
+          "license": "Licence",
+          "keywords": "Mots-clés",
+          "modulePath": "Chemin du module"
+        },
+        "openInNewTab": "Ouvrir dans un nouvel onglet",
+        "appDetails": "Détails de l’application",
+        "facets": {
+          "category": {
+            "all": "Toutes les catégories",
+            "noun": "catégories",
+            "count": "{count, plural, one {# catégorie} other {# catégories}}"
+          },
+          "module": {
+            "all": "Tous les modules",
+            "noun": "modules",
+            "count": "{count, plural, one {# module} other {# modules}}"
+          }
+        },
+        "searchLabel": "Rechercher des applications",
+        "searchPlaceholder": "Rechercher des applications…",
+        "sidebarView": "Vue de la barre latérale",
+        "layouts": {
+          "alphabetical": "A–Z",
+          "modules": "Modules"
+        },
+        "noMatches": "Aucune application ne correspond."
+      },
+      "workspaces": {
+        "search": "Rechercher des espaces de travail",
+        "noMatches": "Aucun espace de travail ne correspond",
+        "personal": "Personnel",
+        "others": "Autres",
+        "foldOrganization": "Replier {name}",
+        "openOrganization": "Déplier {name}",
+        "workspacesOf": "Espaces de travail de {name}"
+      },
+      "files": {
+        "recents": {
+          "title": "Récents",
+          "loadFailed": "Impossible de charger les fichiers récents",
+          "empty": "Aucun fichier récent",
+          "noMatches": "Aucun fichier récent ne correspond",
+          "seeMore": "Voir plus",
+          "seeLess": "Voir moins"
+        },
+        "label": "Fichiers",
+        "description": "Stockage des fichiers de l’espace de travail",
+        "loadDirectoryFailed": "Impossible de charger le dossier",
+        "renamePrompt": "Renommer « {name} » en :",
+        "invalidName": "Nom non valide",
+        "systemNameReadOnly": "Les noms commençant par « . » sont des fichiers système, en lecture seule.",
+        "nameRules": "Le nom ne peut pas être vide ni contenir de séparateur de chemin (/ ou \\).",
+        "deleteTitle": "Supprimer « {name} » ?",
+        "deleteFolderWarning": "Ce dossier et tout son contenu seront définitivement supprimés.",
+        "deleteFileWarning": "Ce fichier sera définitivement supprimé.",
+        "searchLabel": "Rechercher dans l’explorateur de fichiers",
+        "searchPlaceholder": "Rechercher des fichiers…",
+        "clearSearch": "Effacer la recherche",
+        "explorer": "Explorateur de fichiers",
+        "starred": "Favoris",
+        "noStarred": "Aucun favori pour l’instant",
+        "noMatchingStarred": "Aucun favori ne correspond",
+        "removeFromStarred": "Retirer des favoris",
+        "noViewOpen": "Aucune vue des fichiers ne vous est ouverte ici.",
+        "itemOptions": "Options de l’élément",
+        "moreOptions": "Plus d’options",
+        "noMatchingItems": "Aucun élément ne correspond",
+        "noItems": "Aucun élément"
+      },
+      "dock": {
+        "label": "Dock",
+        "more": "Plus",
+        "moreNeedsLooking": "Plus, quelque chose demande votre attention",
+        "moreDescription": "Les sections qui ne tiennent pas dans le dock",
+        "moreSections": "Plus de sections",
+        "resize": "Faites glisser pour redimensionner le dock"
+      },
+      "activity": {
+        "loadFailed": "Impossible de charger l’activité ({status})"
+      }
+    },
+    "nav": {
+      "items": {
+        "chat": {
+          "label": "Chat",
+          "description": "Conversations avec Abi et votre équipe"
+        },
+        "apps": {
+          "label": "Applications",
+          "description": "Applications installées et disponibles"
+        },
+        "files": {
+          "label": "Fichiers",
+          "description": "Parcourir et gérer les fichiers de l’espace de travail"
+        },
+        "home": {
+          "label": "Accueil",
+          "description": "Vue d’ensemble et raccourcis de l’espace de travail"
+        },
+        "search": {
+          "label": "Recherche",
+          "description": "Rechercher des personnes, des organisations et plus encore"
+        },
+        "documents": {
+          "label": "Documents",
+          "description": "Créer et modifier des documents enrichis"
+        },
+        "slides": {
+          "label": "Présentations",
+          "description": "Créer et modifier des présentations"
+        },
+        "sheets": {
+          "label": "Feuilles de calcul",
+          "description": "Feuilles de calcul avec source HTML et export XLSX"
+        },
+        "maps": {
+          "label": "Cartes",
+          "description": "Cartes géographiques et de présence réseau"
+        },
+        "tasks": {
+          "label": "Tâches",
+          "description": "Tâches de projet en itérations hebdomadaires"
+        },
+        "orchestrations": {
+          "label": "Orchestrations",
+          "description": "Tâches planifiées et workflows : planifications, exécutions et échecs"
+        },
+        "marketplace": {
+          "label": "Marketplace",
+          "description": "Découvrir et installer de nouvelles applications"
+        },
+        "ontology": {
+          "label": "Ontologie",
+          "description": "Explorer les classes et relations de l’ontologie"
+        },
+        "graph": {
+          "label": "Graphe de connaissances",
+          "description": "Parcourir le graphe de connaissances"
+        },
+        "datasets": {
+          "label": "Jeux de données",
+          "description": "Gérer des jeux de données structurés"
+        },
+        "vectors": {
+          "label": "Vecteurs",
+          "description": "Collections de vecteurs : inspecter et rechercher des embeddings"
+        },
+        "code": {
+          "label": "Code",
+          "description": "Éditeur de code et dépôts"
+        },
+        "settings": {
+          "label": "Paramètres",
+          "description": "Paramètres du compte, de l’espace de travail, de l’organisation et de la plateforme"
+        },
+        "verticals": {
+          "label": "Verticales"
+        }
+      }
+    },
+    "desktopOnly": {
+      "use": "Ouvrez Nexus sur un écran plus grand pour utiliser {target}",
+      "edit": "Ouvrez Nexus sur un écran plus grand pour modifier {target}",
+      "copyLink": "Copier le lien",
+      "linkCopied": "Lien copié",
+      "copyFailed": "Le lien n’a pas pu être copié"
+    },
+    "mobile": {
+      "primaryNav": "Navigation principale",
+      "newChat": "Nouveau chat",
+      "backToChats": "Retour aux chats"
+    },
+    "loading": {
+      "platformRetrying": "La plateforme démarre… nouvel essai",
+      "workspaces": "Chargement de vos espaces de travail…"
+    },
+    "layout": {
+      "asyncErrorTitle": "Erreur asynchrone interceptée",
+      "crashTitle": "Rapport de plantage NEXUS",
+      "clearCacheAndSignIn": "Vider le cache et se reconnecter",
+      "backToFiles": "Retour aux fichiers",
+      "backToMaps": "Retour aux cartes",
+      "backToOffice": "{kind, select, documents {Retour aux documents} slides {Retour aux présentations} sheets {Retour aux feuilles de calcul} other {Retour}}",
+      "backToOrchestrations": "Retour aux orchestrations",
+      "abiPane": "Abi",
+      "activityPane": "Activité"
+    },
+    "apiStatus": {
+      "labelConnected": "API : connectée",
+      "labelUnreachable": "API : injoignable ; cliquez pour l’ouvrir dans un nouvel onglet",
+      "labelChecking": "API : vérification…",
+      "short": "API",
+      "shortOffline": "API hors ligne",
+      "shortChecking": "API…",
+      "inFlightCount": "{count, number} en cours",
+      "detailsLabel": "Détails de l’état de l’API",
+      "title": "État de l’API",
+      "stateConnected": "connectée",
+      "stateUnreachable": "injoignable",
+      "stateChecking": "vérification",
+      "url": "URL",
+      "inFlight": "En cours",
+      "shown": "({count, number} affichées)",
+      "requests": "Requêtes de cette session",
+      "done": "({count, number} terminées)",
+      "sessionUptime": "Durée de la session",
+      "lastHealthCheck": "Dernière vérification",
+      "never": "jamais",
+      "justNow": "à l’instant",
+      "offlineHint": "Cliquez sur l’indicateur pour ouvrir l’URL de l’API dans un nouvel onglet.",
+      "uptime": {
+        "hoursMinutes": "{hours} h {minutes} min",
+        "minutesSeconds": "{minutes} min {seconds} s",
+        "seconds": "{seconds} s"
+      }
+    },
+    "statusFooter": {
+      "runtime": {
+        "ready": "prêt",
+        "degraded": "dégradé",
+        "unavailable": "indisponible",
+        "starting": "démarrage",
+        "running": "en cours",
+        "idle": "inactif"
+      },
+      "dirty": {
+        "slidesBuffer": "Le tampon local diffère du dernier enregistrement",
+        "openFiles": "Des fichiers ouverts ont des modifications non enregistrées",
+        "forgejoSnapshot": "Enregistré localement ; l’aperçu est un instantané Forgejo (sidecar pas prêt)",
+        "sidecar": "Enregistré ; l’aperçu correspond à l’espace Coder",
+        "none": "Aucune modification locale non enregistrée"
+      },
+      "repo": "Dépôt",
+      "repoTitle": "Forgejo / dépôt git",
+      "branch": "Branche",
+      "branchTitle": "Branche git du code ou des présentations en cours",
+      "codeWorkspaceOpen": "Ouvrir l’espace Code dans Coder : {url}",
+      "codeWorkspaceTitle": "Espace Code (environnement Coder / ingénierie)",
+      "codeWorkspace": "Espace Code",
+      "openInCoder": "Ouvrir dans Coder : {url}",
+      "unsavedChanges": "Modifications non enregistrées"
+    },
+    "quickOpen": {
+      "newDocument": "Nouveau document",
+      "newPresentation": "Nouvelle présentation",
+      "current": "Actuel",
+      "untitledChat": "Conversation sans titre",
+      "close": "Fermer l’accès rapide",
+      "openFor": "Ouvrir l’accès rapide de {workspace}",
+      "searchIn": "Rechercher dans {workspace}",
+      "noMatches": "Aucune correspondance",
+      "empty": "Rien à ouvrir pour l’instant",
+      "groups": {
+        "navigate": "Naviguer",
+        "workspace": "Espaces de travail",
+        "app": "Apps",
+        "chat": "Conversations",
+        "file": "Fichiers"
+      }
+    },
+    "workspace": {
+      "themePermissionDenied": "Autorisation refusée",
+      "themeAdminsOnly": "Seuls les administrateurs de l’espace de travail peuvent modifier le thème.",
+      "themeSaveFailed": "Échec de l’enregistrement du thème",
+      "pleaseTryAgain": "Veuillez réessayer.",
+      "noWorkspaceSelected": "Aucun espace de travail sélectionné"
+    },
+    "accountNav": {
+      "profile": "Profil",
+      "appearance": "Apparence",
+      "apiKeys": "Clés d’API",
+      "backToSettings": "Retour aux paramètres",
+      "backToWorkspace": "Retour à l’espace de travail"
+    },
+    "accountMenu": {
+      "trigger": "Menu du compte",
+      "triggerNamed": "{name}, menu du compte",
+      "findWorkspace": "Trouver un espace de travail",
+      "logOut": "Se déconnecter"
+    },
+    "activityPane": {
+      "title": "Activité",
+      "close": "Fermer l’activité",
+      "scope": "Portée de l’activité",
+      "thisPage": "Cette page",
+      "thisWorkspace": "Cet espace de travail",
+      "loadFailed": "L’activité n’a pas pu être chargée",
+      "emptyTitle": "Aucune modification pour l’instant",
+      "emptyPage": "Les modifications de ce que montre cette page apparaissent ici.",
+      "emptyWorkspace": "Les modifications faites dans cet espace de travail apparaissent ici.",
+      "recentChanges": "Modifications récentes",
+      "someone": "Quelqu’un",
+      "row": "<strong>{actor}</strong> {action, select, created {a créé} updated {a modifié} deleted {a supprimé} run {a exécuté} paused {a mis en pause} resumed {a relancé} other {{action}}} {type, select, graph {un graphe} ontology {l’ontologie} dataset {une table} slides {une présentation} documents {un document} sheets {un classeur} task {une tâche} file {un fichier} app {une application} orchestration {une orchestration} other {{type}}} <resource>{label}</resource>"
+    },
+    "aiPane": {
+      "resize": "Faire glisser pour redimensionner le volet de chat",
+      "openChats": "Chats ouverts",
+      "newChat": "Nouveau chat",
+      "untitled": "Chat",
+      "close": "Fermer le volet de chat",
+      "closeTab": "Fermer l’onglet",
+      "closeNamed": "Fermer {title}",
+      "history": "Historique des chats",
+      "moreActions": "Plus d’actions sur le chat",
+      "recent": "Récents",
+      "noHistory": "Aucun chat pour l’instant",
+      "actions": "Actions du chat",
+      "exportTranscript": "Exporter la transcription",
+      "exportText": "Exporter en texte"
+    },
+    "chatLauncher": {
+      "title": "Discuter avec Abi (⌘K)",
+      "open": "Ouvrir le volet de chat d’Abi"
+    },
+    "contextPanel": {
+      "title": "Contexte",
+      "activeContext": "Contexte actif",
+      "noFiles": "Aucun fichier joint",
+      "relatedEntities": "Entités liées",
+      "noEntities": "Aucune entité liée",
+      "recentActivity": "Activité récente",
+      "noActivity": "Aucune activité récente"
+    },
+    "drawer": {
+      "closeNamed": "Fermer {name}"
+    },
+    "topnav": {
+      "showDock": "Afficher le dock",
+      "closePanel": "Fermer le panneau",
+      "openPanel": "Ouvrir le panneau",
+      "activity": "Activité",
+      "toggleActivity": "Afficher ou masquer le panneau d’activité",
+      "toggleChatShortcut": "Afficher ou masquer le volet de chat d’Abi (⌘K)",
+      "toggleChat": "Afficher ou masquer le volet de chat d’Abi"
+    },
+    "settingsNav": {
+      "groups": {
+        "general": "Général",
+        "access": "Accès",
+        "features": "Fonctionnalités"
+      },
+      "items": {
+        "general": "Général",
+        "users": "Utilisateurs",
+        "groups": "Groupes",
+        "analytics": "Analyses",
+        "policies": "Politiques",
+        "features": "Fonctionnalités",
+        "coreServices": "Services principaux",
+        "modules": "Modules",
+        "agents": "Agents",
+        "apps": "Applications",
+        "datasets": "Jeux de données",
+        "orchestrations": "Orchestrations",
+        "files": "Fichiers",
+        "graphs": "Graphes",
+        "maps": "Cartes",
+        "models": "Modèles",
+        "ontologies": "Ontologies",
+        "search": "Recherche",
+        "skills": "Compétences",
+        "vectors": "Vecteurs"
+      }
+    },
+    "orgPortal": {
+      "notFound": "Organisation introuvable",
+      "loadFailed": "Impossible de charger les espaces de travail",
+      "backToLogin": "Retour à la connexion",
+      "loading": "Chargement des espaces de travail..."
+    },
+    "noWorkspace": {
+      "checking": "Vérification de l’accès aux espaces de travail...",
+      "title": "Aucun espace de travail pour l’instant",
+      "description": "Vous êtes connecté{email, select, other { en tant que {email}} none {}}, mais vous n’êtes membre d’aucun espace de travail. Demandez à un administrateur de l’organisation de vous inviter, ou créez-en un ci-dessous.",
+      "nameLabel": "Nom de l’espace de travail",
+      "namePlaceholder": "Mon espace de travail",
+      "slug": "Identifiant : {slug}",
+      "create": "Créer l’espace de travail",
+      "nameRequired": "Saisissez un nom d’espace de travail",
+      "createFailed": "Impossible de créer l’espace de travail"
+    },
+    "files": {
+      "noViewOpen": "Ouvrez d’abord une vue (Mes fichiers, Fichiers de l’espace de travail…)",
+      "noWorkspace": "Aucun espace de travail sélectionné",
+      "fetchFailed": "Impossible de récupérer les fichiers",
+      "fetchLabFailed": "Impossible de récupérer les fichiers du lab",
+      "fetchFolderFailed": "Impossible de récupérer le contenu du dossier",
+      "createFileFailed": "Impossible de créer le fichier",
+      "createFolderFailed": "Impossible de créer le dossier",
+      "deleteFailed": "Impossible de supprimer le fichier",
+      "renameFailed": "Impossible de renommer le fichier",
+      "uploadFailed": "Impossible d’importer le fichier",
+      "readFailed": "Impossible de lire le fichier",
+      "saveFailed": "Impossible d’enregistrer le fichier"
+    }
+  },
+  "auth": {
+    "login": {
+      "subtitle": "Connectez-vous pour continuer",
+      "emailPlaceholder": "vous@exemple.com",
+      "emailRequired": "L’e-mail est obligatoire",
+      "emailInvalid": "Saisissez une adresse e-mail valide",
+      "chooseProvider": "Choisissez comment vous connecter avec l’un des fournisseurs ci-dessous.",
+      "noProvider": "Aucun fournisseur d’identité n’est configuré. Demandez à un administrateur d’en configurer un.",
+      "redirecting": "Redirection...",
+      "or": "ou",
+      "continueWith": "Continuer avec {provider}",
+      "terms": "En vous connectant, vous acceptez nos <terms>Conditions d’utilisation</terms> et notre <privacy>Politique de confidentialité</privacy>",
+      "poweredBy": "Propulsé par {product}",
+      "ssoErrors": {
+        "email_in_use": "Cet e-mail appartient déjà à un autre compte. Demandez à un administrateur de les relier.",
+        "suspended": "Ce compte est suspendu.",
+        "expired_request": "La connexion a expiré. Veuillez réessayer.",
+        "browser_mismatch": "La connexion a été commencée dans un autre navigateur. Veuillez réessayer ici.",
+        "provider_unavailable": "Le fournisseur d’identité est injoignable pour le moment.",
+        "no_provider": "Aucun fournisseur d’identité n’est configuré.",
+        "unknown_provider": "Ce fournisseur d’identité n’est pas configuré.",
+        "token_rejected": "La connexion du fournisseur d’identité n’a pas pu être vérifiée. Veuillez réessayer.",
+        "sign_in_failed": "La connexion a échoué. Veuillez réessayer.",
+        "access_denied": "La connexion a été annulée."
+      }
+    },
+    "orgLogin": {
+      "notFound": "Organisation « {slug} » introuvable. Affichage de la connexion par défaut.",
+      "signedInAs": "Vous êtes connecté en tant que {email}",
+      "noAccess": "Ce compte n’a pas accès à {organization}. Déconnectez-vous et connectez-vous avec un compte qui a accès à cette organisation.",
+      "logOutAndRetry": "Se déconnecter et réessayer",
+      "welcome": "Bienvenue",
+      "metadata": {
+        "title": "Connexion",
+        "description": "Connectez-vous à votre compte"
+      }
+    }
+  },
+  "account": {
+    "apiKeys": {
+      "title": "Clés d’API",
+      "subtitle": "Gérez les clés d’API pour accéder à NEXUS par programme",
+      "createKey": "Créer une clé",
+      "atLimit": "Vous pouvez avoir {max} clés actives : révoquez-en une d’abord",
+      "loading": "Chargement de vos clés d’API…",
+      "empty": "Aucune clé d’API créée pour l’instant",
+      "never": "Jamais",
+      "revokedOn": "Révoquée le {date}",
+      "columns": {
+        "key": "Clé",
+        "access": "Accès",
+        "lastUsed": "Dernière utilisation",
+        "expires": "Expiration"
+      },
+      "status": {
+        "active": "Active",
+        "revoked": "Révoquée",
+        "expired": "Expirée"
+      },
+      "accessLabels": {
+        "full": "Accès complet",
+        "read": "Lecture seule",
+        "custom": "Personnalisé"
+      },
+      "create": {
+        "title": "Créer une clé d’API",
+        "name": "Nom de la clé",
+        "namePlaceholder": "Nom de la clé (par ex. Production, CI/CD)",
+        "expiresAfter": "Expire après",
+        "expiresIn": "Expire dans {days, select, 365 {1 an} other {{days} jours}}",
+        "access": "Accès",
+        "accessFull": "Accès complet (comme vous)",
+        "accessRead": "Lecture seule (lectures et listes)",
+        "accessCustom": "Personnalisé (vos propres déclarations)",
+        "scopeHint": "Déclarations auxquelles la clé est limitée : un tableau JSON de <code>{shape}</code>. La clé ne peut jamais faire plus que vous."
+      },
+      "secret": {
+        "region": "Nouvelle clé d’API",
+        "title": "Copiez votre nouvelle clé : « {name} »",
+        "warning": "C’est la seule fois que la clé est affichée. Elle n’est pas conservée : si vous la perdez, révoquez-la et créez-en une autre.",
+        "copy": "Copier la clé",
+        "bearer": "Utilisez-la comme jeton bearer :",
+        "exchange": "Ou échangez-la contre un jeton d’accès de courte durée :",
+        "done": "Je l’ai copiée"
+      },
+      "revoke": {
+        "confirm": "Révoquer cette clé ?",
+        "action": "Révoquer",
+        "revoking": "Révocation…",
+        "keep": "Garder",
+        "label": "Révoquer la clé {name}"
+      },
+      "usage": {
+        "title": "Utiliser les clés d’API",
+        "description": "Envoyez une clé comme jeton bearer sur toute route de l’API, sauf votre compte et les clés elles-mêmes, ou échangez-la contre un jeton de courte durée sur <code>{path}</code>. Une clé expire (au plus un an), peut être révoquée à tout moment et ne fait jamais plus que vous."
+      },
+      "errors": {
+        "tooMany": "Vous avez déjà {max} clés actives : révoquez-en une d’abord.",
+        "unavailable": "Les clés d’API ne sont pas disponibles sur ce serveur.",
+        "load": "Impossible de charger vos clés d’API.",
+        "create": "Impossible de créer la clé d’API.",
+        "revoke": "Impossible de révoquer la clé d’API."
+      },
+      "scope": {
+        "invalidJson": "Les déclarations ne sont pas du JSON valide.",
+        "empty": "Donnez un tableau JSON avec au moins une déclaration.",
+        "notObject": "La déclaration {number} doit être un objet.",
+        "effect": "Déclaration {number} : effect doit valoir \"Allow\" (une portée ne fait que restreindre).",
+        "list": "Déclaration {number} : {field} doit être une liste de chaînes non vides."
+      }
+    },
+    "profile": {
+      "subtitle": "Gérez vos informations personnelles",
+      "save": "Enregistrer les modifications",
+      "saved": "Enregistré !",
+      "unknownError": "Erreur inconnue",
+      "saveFailed": "Impossible d’enregistrer le profil",
+      "draft": {
+        "unsaved": "Modifications non enregistrées.",
+        "conflicts": "Modifié ailleurs depuis que vous avez commencé : {fields}. Enregistrer garde votre version.",
+        "discard": "Annuler les modifications"
+      },
+      "fields": {
+        "name": "Nom complet",
+        "organization": "Organisation",
+        "job_title": "Fonction",
+        "bio": "Biographie",
+        "linkedin_url": "Profil LinkedIn",
+        "github_handle": "Nom d’utilisateur GitHub"
+      },
+      "placeholders": {
+        "organization": "Votre organisation",
+        "jobTitle": "Votre fonction",
+        "linkedin": "https://www.linkedin.com/in/votre-nom",
+        "github": "votre-nom-github",
+        "bio": "Parlez-nous de vous..."
+      },
+      "emailHint": "Votre fournisseur d’identité gère votre adresse e-mail : elle ne peut pas être modifiée ici.",
+      "bioCount": "{count} / {max}",
+      "avatar": {
+        "upload": "Importer une photo",
+        "hint": "Cliquez sur l’appareil photo pour importer une photo (2 Mo max.)",
+        "remove": "Retirer la photo",
+        "notImage": "Ce n’est pas une image",
+        "notImageDetail": "Importez un fichier PNG, JPG, GIF ou WEBP.",
+        "tooLarge": "Image trop lourde",
+        "tooLargeDetail": "Le fichier doit faire moins de 2 Mo.",
+        "uploadFailed": "Échec de l’import",
+        "uploadError": "Impossible d’importer la photo",
+        "removeFailed": "Échec du retrait",
+        "removeError": "Impossible de retirer la photo"
+      },
+      "deletionNote": "Un administrateur de la plateforme supprime les comptes, depuis Paramètres › Utilisateurs. Demandez au vôtre de supprimer celui-ci."
+    },
+    "appearance": {
+      "title": "Apparence",
+      "subtitle": "Personnalisez l’apparence de NEXUS sur votre appareil",
+      "theme": {
+        "title": "Thème",
+        "description": "Choisissez votre jeu de couleurs",
+        "hint": "Les changements de thème s’appliquent immédiatement et sont enregistrés sur votre compte.",
+        "light": {
+          "label": "Clair",
+          "description": "Un thème lumineux pour les environnements bien éclairés"
+        },
+        "dark": {
+          "label": "Sombre",
+          "description": "Un thème sombre qui repose les yeux"
+        }
+      },
+      "language": {
+        "title": "Langue",
+        "description": "Choisissez la langue de l’interface",
+        "hint": "Les changements de langue s’appliquent immédiatement et sont enregistrés sur votre compte.",
+        "pseudo": "Pseudo-langue (développement)",
+        "saveFailed": "Impossible d’enregistrer votre langue sur votre compte"
+      }
+    }
+  },
+  "chat": {},
+  "home": {},
+  "search": {},
+  "files": {},
+  "documents": {},
+  "sheets": {},
+  "slides": {},
+  "tasks": {},
+  "apps": {},
+  "marketplace": {},
+  "orchestrations": {},
+  "verticals": {},
+  "help": {},
+  "graph": {},
+  "ontology": {},
+  "maps": {},
+  "datasets": {},
+  "vectors": {},
+  "code": {},
+  "settings": {
+    "workspace": {},
+    "organization": {
+      "general": {
+        "language": {
+          "title": "Langue",
+          "label": "Langue par défaut",
+          "platformDefault": "Celle de la plateforme",
+          "hint": "La langue de Nexus dans les espaces de travail de l’organisation, pour les personnes qui n’en ont pas choisi dans Compte › Apparence."
+        }
+      }
+    },
+    "platform": {}
+  },
+  "admin": {},
+  "access": {},
+  "people": {},
+  "invitations": {},
+  "activity": {},
+  "analytics": {},
+  "requests": {}
+}

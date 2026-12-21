@@ -3,6 +3,8 @@ import { createElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, type Mounted } from '@/lib/testing/mount';
 import { currentToasts } from '@/components/ui/toast';
+import { msg } from '@/i18n/message';
+import { testTranslator } from '@/i18n/testing';
 import { OfficeReadFooter, OfficeReadPage, officeReadHint } from './office-read';
 
 let mounted: Mounted | null = null;
@@ -15,8 +17,9 @@ afterEach(async () => {
 describe('an item read on a phone', () => {
   it('ends by saying where to edit it, with one action', async () => {
     mounted = await mount(OfficeReadFooter, { noun: 'deck' });
-    expect(officeReadHint('deck')).toBe('Open Nexus on a larger screen to edit this deck');
-    expect(mounted.host.textContent).toBe(`${officeReadHint('deck')}Copy link`);
+    const t = testTranslator();
+    expect(officeReadHint('deck')).toEqual(msg('shell.desktopOnly.edit', { target: 'this deck' }));
+    expect(mounted.host.textContent).toBe(`${t('shell.desktopOnly.edit', { target: 'this deck' })}Copy link`);
     expect(mounted.host.querySelectorAll('button')).toHaveLength(1);
   });
 
@@ -27,7 +30,7 @@ describe('an item read on a phone', () => {
     await mounted.click(mounted.host.querySelector('button'));
     await mounted.flush();
     expect(writeText).toHaveBeenCalledWith(window.location.href);
-    expect(currentToasts().at(-1)?.title).toBe('Link copied');
+    expect(currentToasts().at(-1)?.title).toEqual(msg('shell.desktopOnly.linkCopied'));
   });
 
   it('shows the loader while the item opens, then the item under an error if any', async () => {

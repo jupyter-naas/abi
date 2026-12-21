@@ -2,7 +2,9 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter, useParams } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import { Loader2 } from 'lucide-react';
+import { msg, useText, type Message } from '@/i18n/message';
 import { selectSession, useAuthStore } from '@/stores/auth';
 import { authFetch } from '@/stores/auth';
 import { getApiUrl } from '@/lib/config';
@@ -19,7 +21,9 @@ export default function OrgWorkspacePage() {
   const orgSlug = params.orgSlug as string;
   const { isAuthenticated } = useAuthStore();
   const token = useAuthStore(selectSession);
-  const [error, setError] = useState<string | null>(null);
+  const t = useTranslations('shell.orgPortal');
+  const text = useText();
+  const [error, setError] = useState<Message | null>(null);
 
   useEffect(() => {
     if (!token) {
@@ -36,14 +40,14 @@ export default function OrgWorkspacePage() {
         );
 
         if (!brandingRes.ok) {
-          setError('Organization not found');
+          setError(msg('shell.orgPortal.notFound'));
           return;
         }
 
         // Fetch user's workspaces
         const wsRes = await authFetch('/api/workspaces');
         if (!wsRes.ok) {
-          setError('Failed to load workspaces');
+          setError(msg('shell.orgPortal.loadFailed'));
           return;
         }
 
@@ -58,7 +62,7 @@ export default function OrgWorkspacePage() {
           router.replace('/no-workspace');
         }
       } catch (err) {
-        setError('Failed to load workspaces');
+        setError(msg('shell.orgPortal.loadFailed'));
       }
     };
 
@@ -69,12 +73,12 @@ export default function OrgWorkspacePage() {
     return (
       <div className="flex min-h-screen items-center justify-center bg-background">
         <div className="text-center">
-          <p className="text-lg font-medium text-destructive">{error}</p>
+          <p className="text-lg font-medium text-destructive">{text(error)}</p>
           <button
             onClick={() => router.push(`/org/${orgSlug}/auth/login`)}
             className="mt-4 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground"
           >
-            Back to login
+            {t('backToLogin')}
           </button>
         </div>
       </div>
@@ -85,7 +89,7 @@ export default function OrgWorkspacePage() {
     <div className="flex min-h-screen items-center justify-center bg-background">
       <div className="flex flex-col items-center gap-3">
         <Loader2 className="h-8 w-8 animate-spin text-primary" />
-        <p className="text-sm text-muted-foreground">Loading workspaces...</p>
+        <p className="text-sm text-muted-foreground">{t('loading')}</p>
       </div>
     </div>
   );
