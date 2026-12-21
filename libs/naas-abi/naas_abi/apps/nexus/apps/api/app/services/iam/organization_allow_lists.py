@@ -36,9 +36,14 @@ not in the allow-list (its whole module is): that is what an allow-list is, and 
 organization's admins or the platform admin add it in Organization settings.
 
 A statement of a shape no older version wrote (a Deny of every module of a type, of a
-feature, an Allow on anything else) stops that organization's conversion: it is left as it
-was, named in the log, and retried at the next start; the move is recorded in
-``iam_migrations`` once nothing failed. What each organization gained in its allow-list,
+feature, an Allow on anything else) stops that organization's conversion, and so does a
+whole module it denies in part whose other items the deployment does not name (a remote
+module whose worker is not seen yet, ``NotNamedError``: converted, the module would be gone
+whole, issue #2055's lesson). The organization is left as it was, named in the log, and
+retried at the next start, up to ``MAX_ATTEMPTS`` starts: then the move is recorded with it
+``pending`` and a warning (its access still allows everything, its Features page says so).
+The move is recorded in ``iam_migrations`` once nothing failed. A recorded access policy IAM
+no longer has is named (``missing``) and skipped. What each organization gained in its allow-list,
 what was dropped, is logged and recorded. ``dry_run`` writes nothing
 (``abi iam migrate-org-access --dry-run``). As ``api``. Idempotent: an allow-list is left
 alone. It runs last of the start's offer moves (``main._offer_moves``), after
@@ -57,6 +62,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam import offer_moves
 from naas_abi.apps.nexus.apps.api.app.services.iam.access_model import (
     AccessModelStop,
     Universe,
+    _module_pattern,
     ceiling_offer,
     engine_universe,
     named_universe,
@@ -72,6 +78,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
 from naas_abi.apps.nexus.apps.api.app.services.iam.ontologies_offer import EVERY_FILE_SID
 from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
     SECTIONS,
+    WHOLE_MODULE,
     Item,
     Offer,
     offer_of,
@@ -87,8 +94,19 @@ from starlette.concurrency import run_in_threadpool
 logger = logging.getLogger(__name__)
 
 MIGRATION_NAME = "organization_allow_lists_v1"
+# Its starts that left an organization failed (``{"attempts": n}``), until it is recorded.
+ATTEMPTS_NAME = f"{MIGRATION_NAME}.attempts"
+# The starts it retries a failed organization before it is recorded with it pending.
+MAX_ATTEMPTS = 5
 # The module sections, whose items a Deny of the older ceiling may name.
 _MODULE_SIDS = frozenset(sid for sid, _actions in SECTIONS.values())
+
+
+class NotNamedError(AccessModelStop):
+    """A whole module its access allowed (a wildcard, or the module named whole) and denied
+    in part, none of whose other items the deployment names: converted, the module would be
+    gone whole, and with it every item the Deny left allowed. The organization is left as it
+    was until a start that lists the module (its worker seen)."""
 
 
 @dataclass(frozen=True)
@@ -113,6 +131,11 @@ class Report:
     kept: list[str] = field(default_factory=list)
     # ``{organization container: why it was not converted}``: retried at the next start.
     failed: dict[str, str] = field(default_factory=dict)
+    # ``{organization container: its recorded access policy}`` IAM no longer has: nothing
+    # to convert, named.
+    missing: dict[str, str] = field(default_factory=dict)
+    # Recorded after ``MAX_ATTEMPTS`` starts with these still failed (``failed``'s).
+    pending: dict[str, str] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -120,6 +143,8 @@ class Report:
             "converted": dict(sorted(self.converted.items())),
             "kept": sorted(self.kept),
             "failed": dict(sorted(self.failed.items())),
+            "missing": dict(sorted(self.missing.items())),
+            "pending": dict(sorted(self.pending.items())),
         }
 
     def lines(self) -> list[str]:
@@ -139,6 +164,8 @@ class Report:
                 out.append(f"  dropped: {what}")
         for container, why in sorted(self.failed.items()):
             out.append(f"Not converted: {container}: {why}")
+        for container, policy_id in sorted(self.missing.items()):
+            out.append(f"No access policy in IAM: {container} records {policy_id}")
         return out
 
 
@@ -186,11 +213,42 @@ def is_allow_list(document: Any) -> bool:
     return allow_list(document)
 
 
+def _unnamed(
+    statements: Sequence[Mapping[str, Any]], universe: Universe, offer: Offer
+) -> list[str]:
+    """``kind of module`` for each whole module ``statements`` allow and deny in part that
+    ``offer``, the conversion, keeps nothing of: the deployment names none of its other
+    items (``NotNamedError``)."""
+    whole: dict[str, set[str]] = {kind: set() for kind in SECTIONS}
+    denied: dict[str, set[str]] = {kind: set() for kind in SECTIONS}
+    for statement in statements:
+        effect = statement.get("effect")
+        for resource in statement.get("resources") or ():
+            found = _module_pattern(resource)
+            if found is None:
+                continue
+            kind, module, name = found
+            for each in list(SECTIONS) if kind == "*" else [kind]:
+                if effect == "Allow" and module == "*":
+                    whole[each] |= universe.modules(each)
+                elif effect == "Allow" and name == WHOLE_MODULE:
+                    whole[each].add(module)
+                elif effect == "Deny" and module != "*" and name != WHOLE_MODULE:
+                    denied[each].add(module)
+    return sorted(
+        f"{kind} of {module}"
+        for kind in SECTIONS
+        for module in denied[kind] & whole[kind]
+        if not any(item[0] == module for item in offer.items(kind))
+    )
+
+
 def convert(document: Any, *, universe: Universe, features: Iterable[str]) -> Conversion | None:
     """``document``, an organization's access, as an allow-list; None when it is one
     already. ``universe``: the module items its wildcards stood for; ``features``: what its
     features' wildcard stood for. ``AccessModelStop`` on a statement of a shape no older
-    version wrote, or a result that is no allow-list. Pure."""
+    version wrote, or a result that is no allow-list; ``NotNamedError`` when a whole module
+    denied in part would be gone whole. Pure."""
     raw = _as_dict(document)
     if is_allow_list(raw):
         return None
@@ -206,6 +264,13 @@ def convert(document: Any, *, universe: Universe, features: Iterable[str]) -> Co
     expanded, dropped = ceiling_offer(
         {"statements": [*older, *held_modules]}, universe=universe, features=features
     )
+    unnamed = _unnamed([*older, *held_modules], universe, expanded)
+    if unnamed:
+        raise NotNamedError(
+            f"it allows {', '.join(unnamed)} but for what it denies, and the deployment names "
+            "none of the rest (a module whose worker is not seen yet): converted, the module "
+            "would be gone whole"
+        )
     held = offer_of(raw)
     offer: Offer = replace(
         held,
@@ -298,7 +363,12 @@ def apply(
             if not is_org_container(container):
                 continue
             try:
-                policy = iam.get_policy(policy_id)
+                try:
+                    policy = iam.get_policy(policy_id)
+                except (IAMNotFoundError, ResourceNotFoundError):
+                    logger.warning(f"{container}: its access policy {policy_id} is not in IAM")
+                    report.missing[container] = policy_id
+                    continue
                 if is_allow_list(policy.document):
                     report.kept.append(container)
                     continue
@@ -393,12 +463,28 @@ async def migrate(
 
         AUTHZ.forget_offers()  # an organization's offer is read from its access again
     if report.failed:
+        attempts = int((await offer_moves.report_of(db, ATTEMPTS_NAME) or {}).get("attempts", 0))
+        attempts += 1
+        if attempts < MAX_ATTEMPTS:
+            await offer_moves.rewrite(db, ATTEMPTS_NAME, {"attempts": attempts})
+            logger.warning(
+                "Organization allow-lists: %d organizations not converted yet (attempt %d of "
+                "%d, next start): %s",
+                len(report.failed),
+                attempts,
+                MAX_ATTEMPTS,
+                report.failed,
+            )
+            return report
+        report.pending = dict(report.failed)
         logger.warning(
-            "Organization allow-lists: %d organizations not converted yet (next start): %s",
-            len(report.failed),
-            report.failed,
+            "Organization allow-lists: recorded after %d starts with %d organizations still "
+            "in an older form, left to the platform admin (a module denied in part the "
+            "deployment never listed, or a shape no older version wrote): %s",
+            attempts,
+            len(report.pending),
+            report.pending,
         )
-        return report
     await offer_moves.record(db, MIGRATION_NAME, report.to_dict())
     logger.info(
         "Organization allow-lists: %d converted, %d already allow-lists",
@@ -439,8 +525,11 @@ async def migrate_from_cli(database_url: str, iam: Any, *, settings: Any = None)
 
 
 __all__ = [
+    "ATTEMPTS_NAME",
+    "MAX_ATTEMPTS",
     "MIGRATION_NAME",
     "Conversion",
+    "NotNamedError",
     "Report",
     "apply",
     "convert",

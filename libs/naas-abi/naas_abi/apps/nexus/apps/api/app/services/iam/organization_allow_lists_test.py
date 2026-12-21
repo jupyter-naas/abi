@@ -166,6 +166,28 @@ def test_a_shape_no_older_version_wrote_stops_the_conversion(statement):
         organization_allow_lists.convert(_older(statement), universe=UNIVERSE, features=ENABLED)
 
 
+PAYROLL_OFF = {
+    "sid": "TurnedOffPayroll",
+    "effect": "Deny",
+    "actions": ["module:UseAgent"],
+    "resources": ["${scope}/module:agent/remote.hr/Payroll"],
+}
+
+
+def test_a_module_denied_in_part_the_deployment_does_not_list_stops_the_conversion():
+    """Its worker not seen yet: the deployment names the module only whole (a workspace's
+    offer) and the denied agent (the Deny). Converted, it would be gone whole, with the
+    agents the Deny left allowed: the organization is left as it was."""
+    universe = Universe(agents=frozenset({("remote.hr", "*"), ("remote.hr", "Payroll")}))
+    with pytest.raises(organization_allow_lists.NotNamedError, match="agents of remote.hr"):
+        organization_allow_lists.convert(_older(PAYROLL_OFF), universe=universe, features=ENABLED)
+    # Once the module is listed, its other agents are named and the denied one left out.
+    listed = universe.merged(Universe(agents=frozenset({("remote.hr", "Leave")})))
+    done = organization_allow_lists.convert(_older(PAYROLL_OFF), universe=listed, features=ENABLED)
+    assert done is not None
+    assert offer_of(done.document).agents == {("remote.hr", "Leave")}
+
+
 # -- at start -------------------------------------------------------------------------
 
 
@@ -332,3 +354,41 @@ async def test_the_cli_dry_run_names_what_the_workspaces_and_policies_offer(nexu
         assert _policy(nexus, org.access_policy_id).revision == before.revision
         async with nexus_db() as db:
             assert not await offer_moves.recorded(db, organization_allow_lists.MIGRATION_NAME)
+
+
+@pytest.mark.asyncio
+async def test_an_organization_still_failing_after_its_last_attempt_is_recorded_pending(
+    nexus_db,
+):
+    nexus = _world()
+    with nexus.installed():
+        org, _alpha = await _acme(nexus, nexus_db)
+        _put(nexus, org.access_policy_id, _older(PAYROLL_OFF))
+        before = _policy(nexus, org.access_policy_id)
+        universe = Universe(agents=frozenset({("remote.hr", "*"), ("remote.hr", "Payroll")}))
+        for attempt in range(1, organization_allow_lists.MAX_ATTEMPTS + 1):
+            async with nexus_db() as db:
+                report = await organization_allow_lists.migrate(
+                    db, nexus.iam, universe=universe, features=ENABLED
+                )
+                recorded = await offer_moves.recorded(db, organization_allow_lists.MIGRATION_NAME)
+            assert report is not None and ACME in report.failed
+            assert recorded == (attempt == organization_allow_lists.MAX_ATTEMPTS)
+        assert ACME in report.pending
+        assert _policy(nexus, org.access_policy_id).revision == before.revision
+
+
+@pytest.mark.asyncio
+async def test_an_access_policy_iam_no_longer_has_is_named_and_does_not_hold_the_move(
+    nexus_db,
+):
+    nexus = _world()
+    with nexus.installed():
+        org, _alpha = await _acme(nexus, nexus_db)
+        _put(nexus, org.access_policy_id, _older())
+        policies = {ACME: org.access_policy_id, "abi:nexus:organization/gone": "pol_gone"}
+        report = organization_allow_lists.apply(
+            nexus.iam, policies, universe=UNIVERSE, features=ENABLED
+        )
+        assert report.missing == {"abi:nexus:organization/gone": "pol_gone"}
+        assert not report.failed and ACME in report.converted
