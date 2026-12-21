@@ -68,6 +68,10 @@ CATALOG = ActionCatalog(
     # 12: the accounts of the work service's agents (``agent_account``,
     # ``agent_accounts.py``): CreateAgentAccount, UpdateAgentAccount,
     # DeleteAgentAccount, in process only, sealed to ``work``.
+    # 13: 12 with the audit events of IAM's own actions (``ActionSpec.events``,
+    # ``event_types``), which came from the other side of a merge.
+    # 14: the agent accounts' actions name their event, ``ServiceAccountChange``,
+    # which IAM emits itself.
     version=14,
     resource_types=(
         ResourceType("principal", id="opaque", placement="platform"),
