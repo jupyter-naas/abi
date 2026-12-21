@@ -1,9 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { testTranslator } from '@/i18n/testing';
-import type { Message } from '@/i18n/message';
+import { testText } from '@/i18n/testing';
 
-const t = testTranslator('en');
-const en = (m: Message) => t(m.key, m.values as never);
+const en = testText();
 import type { PlatformEvent } from './bfo-event-projection';
 import {
   buildEventGraphModel,

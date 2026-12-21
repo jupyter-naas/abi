@@ -1,11 +1,9 @@
+import { testText } from '@/i18n/testing';
 import { describe, expect, it, vi } from 'vitest';
-import { testTranslator } from '@/i18n/testing';
-import type { Message } from '@/i18n/message';
 import { changedProfileFields, saveMemberChanges, type MemberOrganizationProfile } from './member-details';
 
-const t = testTranslator('en');
 /** The English a failed save shows. */
-const english = (failed: Message | null) => (failed ? t(failed.key, failed.values) : failed);
+const english = testText();
 
 const saved: MemberOrganizationProfile = {
   organization: null,

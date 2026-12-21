@@ -2,11 +2,10 @@ import { describe, expect, it } from 'vitest';
 
 import { chatFailureText, chatResponseError, humanizeChatProviderError } from './chat-provider-error';
 import { onViewRefusal } from './view-model';
-import { UserError, type Text } from '@/i18n/message';
-import { testTranslator } from '@/i18n/testing';
+import { UserError } from '@/i18n/message';
+import { testText } from '@/i18n/testing';
 
-const english = testTranslator('en');
-const inEnglish = (text: Text) => (typeof text === 'string' ? text : english(text.key as never, text.values as never));
+const inEnglish = testText();
 
 describe('humanizeChatProviderError', () => {
   it('rewrites a 429 JSON dump', () => {

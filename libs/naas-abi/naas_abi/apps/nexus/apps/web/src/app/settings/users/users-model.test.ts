@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { msg } from '@/i18n/message';
-import { testTranslator } from '@/i18n/testing';
+import { testTranslator, testText } from '@/i18n/testing';
 import {
   cellValues,
   deleteConfirmed,
@@ -167,7 +167,7 @@ describe('words', () => {
       renewed: false,
       warning: 'The provider could not mail them',
     });
-    expect(said.map((text) => (typeof text === 'string' ? text : t(text.key, text.values)))).toEqual([
+    expect(said.map(testText())).toEqual([
       'new@example.com invited.',
       'Their account was made at the identity provider.',
       'No email could be sent: send them the sign-in link yourself.',
@@ -184,7 +184,7 @@ describe('words', () => {
       renewed: false,
       warning: null,
     });
-    expect(said.map((text) => (typeof text === 'string' ? text : t(text.key, text.values)))).toEqual([
+    expect(said.map(testText())).toEqual([
       'new@example.com invited.',
       'No account was made at the identity provider (you may not create one there). ' +
         'The email tells them to sign in with an account they have there, or to ask an administrator to create one.',

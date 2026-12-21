@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { testTranslator } from '@/i18n/testing';
-import { msg, type Text } from '@/i18n/message';
+import { testTranslator, testText } from '@/i18n/testing';
+import { msg } from '@/i18n/message';
 import {
   CANDIDATE_LIMIT,
   LEVELS,
@@ -30,8 +30,7 @@ import {
 
 const en = testTranslator('en');
 /** A message's English, as the page shows it. */
-const say = (text: Text | null | undefined) =>
-  text == null ? text : typeof text === 'string' ? text : en(text.key as never, text.values as never);
+const say = testText();
 
 const params = (query: string) => new URLSearchParams(query);
 
@@ -273,9 +272,8 @@ describe('a create (or link) answer', () => {
   });
 
   it('says it in French too, with the same parts', () => {
-    const fr = testTranslator('fr');
     const message = createdMessage(readCreatedPerson({ ...ADDED, warning: 'quota' })!, 'Recherche');
-    expect(fr(message.key as never, message.values as never)).toBe(
+    expect(testText('fr')(message)).toBe(
       'bob@example.com a été ajouté à Recherche. Un lien pour se connecter avec Built-in lui a été envoyé par e-mail. Avertissement\u00a0: quota.'
     );
   });

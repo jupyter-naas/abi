@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, type Mounted } from '@/lib/testing/mount';
+import { clearCookies } from '@/i18n/testing';
 
 vi.mock('@/lib/config', () => ({ getApiUrl: () => 'https://api.example.test', getOllamaUrl: () => 'http://ollama.invalid' }));
 
@@ -12,13 +13,6 @@ const ada: User = { id: 'ada', email: 'ada@example.invalid', name: 'Ada', create
 
 let mounted: Mounted | null = null;
 let patches: Record<string, unknown>[] = [];
-
-function clearCookies() {
-  for (const part of document.cookie.split(';')) {
-    const name = part.split('=')[0].trim();
-    if (name) document.cookie = `${name}=; Path=/; Max-Age=0`;
-  }
-}
 
 beforeEach(() => {
   clearViewFlag();

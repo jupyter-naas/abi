@@ -13,10 +13,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 import { renderWithIntl as renderToStaticMarkup, testTranslator } from '@/i18n/testing';
 
-vi.mock('next/link', () => ({
-  default: ({ children, ...props }: Record<string, unknown> & { children?: unknown }) =>
-    createElement('a', props, children as never),
-}));
+vi.mock('next/link', async () => (await import('@/lib/testing/next-link-mock')).nextLinkMock());
 
 import { OFFICE_KINDS } from '@/components/office/office-kinds';
 import { OfficeTreeView } from './office-tree-view';

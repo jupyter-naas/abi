@@ -1,3 +1,4 @@
+import { testText } from '@/i18n/testing';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -5,7 +6,6 @@ import {
   officeCreateStatus,
   officeCreateTemplateId,
 } from './office-create';
-import { testTranslator } from '@/i18n/testing';
 
 describe('officeCreateHref', () => {
   it('opens the Documents new route immediately', () => {
@@ -43,10 +43,9 @@ describe('officeCreateTemplateId', () => {
 
 describe('officeCreateStatus', () => {
   it('names the workspace wait first, then the surface', () => {
-    const t = testTranslator();
     const en = (kind: 'document' | 'deck', phase: 'creating' | 'opening') => {
       const message = officeCreateStatus(kind, phase);
-      return t(message.key as never, message.values as never);
+      return testText()(message);
     };
     expect(en('document', 'creating')).toBe('Creating workspace…');
     expect(en('deck', 'creating')).toBe('Creating workspace…');

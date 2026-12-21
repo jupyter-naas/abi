@@ -19,7 +19,7 @@ import {
   typeLabel,
   typeService,
 } from './activity-model';
-import { testTranslator } from '@/i18n/testing';
+import { testTranslator, testText } from '@/i18n/testing';
 
 const t = testTranslator('en');
 import type { EventSummary } from './activity-types';
@@ -119,7 +119,7 @@ describe('the frame', () => {
   });
 
   it('names its period', () => {
-    const english = (m: ReturnType<typeof framePeriod>) => t(m.key as never, m.values as never);
+    const english = testText();
     expect(english(framePeriod('24', 0))).toBe('in the last 24 h');
     expect(english(framePeriod('24', 2))).toBe('in this 24 h frame');
   });

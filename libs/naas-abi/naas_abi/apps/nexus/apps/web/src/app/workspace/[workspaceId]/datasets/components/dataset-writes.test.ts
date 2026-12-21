@@ -3,12 +3,12 @@ import { createElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, type Mounted } from '@/lib/testing/mount';
 import type { DatasetInfo } from '@/components/datasets/datasets-types';
-import { testTranslator } from '@/i18n/testing';
+import { testText } from '@/i18n/testing';
 import type { Message } from '@/i18n/message';
 
 /** A message as an English page shows it. */
 const en = (message: Message | null | undefined) =>
-  message ? testTranslator('en')(message.key as never, message.values as never) : message;
+  message ? testText()(message) : message;
 const enAll = (problems: Partial<Record<string, Message>>) =>
   Object.fromEntries(Object.entries(problems).map(([key, value]) => [key, en(value)]));
 

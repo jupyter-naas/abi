@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createElement, useState } from 'react';
-import { testTranslator } from '@/i18n/testing';
+import { testText } from '@/i18n/testing';
 import { mount, type Mounted } from '@/lib/testing/mount';
 import { BulkAccessBar, BulkBar, SelectAllCell, SelectRowCell, bulkSkipped, onOffActions, useRowSelection } from './bulk-access';
 
@@ -79,8 +79,7 @@ describe('batch changes of access', () => {
   });
 
   it('says which rows a level does not fit', () => {
-    const en = testTranslator('en');
-    const say = (message: ReturnType<typeof bulkSkipped>) => message && en(message.key as never, message.values as never);
+    const say = testText();
     expect(say(bulkSkipped(3, 1, 'feature', 'this level', 'features'))).toBe('1 of the 3 features cannot take this level and stays as it is.');
     expect(bulkSkipped(3, 0, 'feature', 'this level', 'features')).toBeNull();
     expect(say(bulkSkipped(2, 1, 'skill', 'this change', 'skills'))).toBe('1 of the 2 skills cannot take this change and stays as it is.');
@@ -94,7 +93,7 @@ describe('batch changes of access', () => {
       ['off', 'Disable', 'Disable'],
     ]);
     const question = actions[1].question(2, 'skills');
-    expect(typeof question === 'string' ? question : testTranslator('en')(question.key as never, question.values as never)).toBe(
+    expect(testText()(question)).toBe(
       'Disable 2 skills?'
     );
 

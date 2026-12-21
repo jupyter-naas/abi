@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act } from 'react';
+import { clearCookies } from './testing';
 
 const refresh = vi.fn();
 let pathname = '/workspace/w1/home';
@@ -16,15 +17,6 @@ import { LocaleSync } from './locale-sync';
 
 const ada: User = { id: 'ada', email: 'ada@example.invalid', name: 'Ada', createdAt: new Date() };
 let mounted: Mounted | null = null;
-
-function clearCookies() {
-  for (const part of document.cookie.split(';')) {
-    const name = part.split('=')[0].trim();
-    if (!name) continue;
-    document.cookie = `${name}=; Path=/; Max-Age=0`;
-    document.cookie = `${name}=; Path=/workspace/w1; Max-Age=0`;
-  }
-}
 
 beforeEach(() => {
   clearCookies();

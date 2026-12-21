@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { sanitizeViews } from '@/components/database-view/use-database-views';
-import { testTranslator } from '@/i18n/testing';
-import type { Text } from '@/i18n/message';
+import { testText } from '@/i18n/testing';
 import { buildOntologyDashboard, type OntologyDeclaration } from './ontology-dashboard';
 import type { DictionaryTerm } from './ontology-dictionary-tree';
 import {
@@ -36,11 +35,9 @@ import {
   termsKind,
 } from './ontology-page';
 
-const en = testTranslator('en');
-const fr = testTranslator('fr');
 /** The page's `useText()`, in English (French for the tests that say so). */
-const text = (value: Text) => (typeof value === 'string' ? value : en(value.key as never, value.values as never));
-const french = (value: Text) => (typeof value === 'string' ? value : fr(value.key as never, value.values as never));
+const text = testText();
+const french = testText('fr');
 const ONTOLOGY_VIEWS = ontologyViews(text);
 const ONTOLOGIES_SCHEMA = ontologiesSchema(text);
 const TERMS_SCHEMA = termsSchema(text);

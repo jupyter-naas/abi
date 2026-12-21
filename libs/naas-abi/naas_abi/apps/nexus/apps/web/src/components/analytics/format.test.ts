@@ -1,10 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { createFormatter } from 'next-intl';
-import type { Formatter } from '@/i18n/format';
+import { testFormatter } from '@/i18n/testing';
 import { formatBucket, formatDateTime, formatDuration, formatNumber, safeTimeZone } from './format';
 
-const en = createFormatter({ locale: 'en', timeZone: 'UTC' }) as Formatter;
-const fr = createFormatter({ locale: 'fr', timeZone: 'UTC' }) as Formatter;
+const en = testFormatter();
+const fr = testFormatter('fr');
 const plain = (text: string) => text.replace(/[\u00a0\u202f]/g, ' ');
 
 describe('formatBucket', () => {

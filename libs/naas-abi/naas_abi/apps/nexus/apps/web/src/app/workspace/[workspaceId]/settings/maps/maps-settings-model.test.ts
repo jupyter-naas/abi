@@ -2,8 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { WorkspaceFeedLayer } from '@/app/workspace/[workspaceId]/maps/lib/layouts';
 import type { FeedVisibilityRow } from '@/app/workspace/[workspaceId]/maps/lib/maps-feed-visibility';
 import type { MapsAccessItem } from '@/app/workspace/[workspaceId]/maps/lib/permissions-api';
-import { testTranslator } from '@/i18n/testing';
-import type { Text } from '@/i18n/message';
+import { testText } from '@/i18n/testing';
 import {
   feedCellValues,
   feedExportRow,
@@ -17,9 +16,8 @@ import {
   mapsLayerEntries,
 } from './maps-settings-model';
 
-const t = testTranslator('en');
 /** A `Text` in English, as `useText()` shows it. */
-const text = (value: Text) => (typeof value === 'string' ? value : t(value.key as never, value.values as never));
+const text = testText();
 
 const feedRow = (over: Partial<FeedVisibilityRow> & Pick<FeedVisibilityRow, 'id' | 'group'>): FeedVisibilityRow => ({
   title: over.id,

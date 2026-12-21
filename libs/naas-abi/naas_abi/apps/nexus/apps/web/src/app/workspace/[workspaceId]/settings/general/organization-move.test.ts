@@ -13,12 +13,10 @@ import {
   refreshAfterMove,
   type MovePlan,
 } from './organization-move';
-import { testTranslator } from '@/i18n/testing';
-import type { Text } from '@/i18n/message';
+import { testText } from '@/i18n/testing';
 
-const t = testTranslator('en');
 /** A `Text` in English, as `useText()` shows it. */
-const text = (value: Text) => (typeof value === 'string' ? value : t(value.key as never, value.values as never));
+const text = testText();
 /** The sections as the confirmation shows them. */
 const shown = (sections: ReturnType<typeof planSections>) =>
   sections.map((section) => ({ ...section, title: text(section.title), lines: section.lines.map(text) }));

@@ -1,11 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { createFormatter } from 'next-intl';
-import type { Formatter } from '@/i18n/format';
-import { testTranslator } from '@/i18n/testing';
+import { testText, testFormatter } from '@/i18n/testing';
 import { activityLevel, calendarLayout, dayTooltip, weekdayLabels } from './calendar';
 
-const en = createFormatter({ locale: 'en', timeZone: 'UTC' }) as Formatter;
-const fr = createFormatter({ locale: 'fr', timeZone: 'UTC' }) as Formatter;
+const en = testFormatter();
+const fr = testFormatter('fr');
 
 describe('account usage calendar', () => {
   it('puts Mondays at the top and Sundays at the bottom of each week', () => {
@@ -23,9 +21,9 @@ describe('account usage calendar', () => {
     expect([0, 1, 4, 8, 12].map((n) => activityLevel(n, 12))).toEqual([0, 1, 2, 3, 4]);
     expect(activityLevel(0, 0)).toBe(0);
     const tip = dayTooltip({ date: '2026-12-03', events: 12 }, en);
-    expect(testTranslator('en')(tip.key as never, tip.values as never)).toBe('12 events on December 3, 2026');
+    expect(testText()(tip)).toBe('12 events on December 3, 2026');
     const fr1 = dayTooltip({ date: '2026-12-03', events: 1 }, fr);
-    expect(testTranslator('fr')(fr1.key as never, fr1.values as never)).toBe('1 événement le 3 décembre 2026');
+    expect(testText('fr')(fr1)).toBe('1 événement le 3 décembre 2026');
   });
 
   it('names the weekdays and months in the page’s language', () => {

@@ -1,17 +1,13 @@
+import { testText } from '@/i18n/testing';
 import { describe, expect, it } from 'vitest';
 
-import { testTranslator } from '@/i18n/testing';
-import type { Message } from '@/i18n/message';
 import {
   formatMapsToolbarCenter,
   formatMapsToolbarViewLine,
   formatMapsToolbarZoom,
 } from './maps-toolbar-view';
 
-const translator = (locale: 'en' | 'fr') => {
-  const t = testTranslator(locale);
-  return (message: Message) => t(message.key as never, message.values as never);
-};
+const translator = (locale: 'en' | 'fr') => testText(locale);
 const en = translator('en');
 
 describe('maps-toolbar-view', () => {

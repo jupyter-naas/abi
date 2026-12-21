@@ -1,5 +1,4 @@
-import { createFormatter } from 'next-intl';
-import type { Formatter } from '@/i18n/format';
+import { testFormatter } from '@/i18n/testing';
 import { describe, expect, it } from 'vitest';
 import {
   actorLabel,
@@ -30,8 +29,8 @@ const row = (fields: Partial<RequestRow> = {}): RequestRow => ({
   ...fields,
 });
 
-const en = createFormatter({ locale: 'en', timeZone: 'UTC' }) as Formatter;
-const fr = createFormatter({ locale: 'fr', timeZone: 'UTC' }) as Formatter;
+const en = testFormatter();
+const fr = testFormatter('fr');
 
 describe('Requests location', () => {
   it('reads the view, frame, actor, search and open request, and writes back only what differs', () => {

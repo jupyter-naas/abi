@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { createTranslator } from 'next-intl';
-import en from '../../../messages/en.json';
+import { testTranslator } from '@/i18n/testing';
 import { sectionsEmptyStateCopy } from './documents-empty-state';
 
-const t = createTranslator({ locale: 'en', messages: en, namespace: 'chat.emptyState' });
+const t = testTranslator('en', 'chat.emptyState');
 
 describe('sectionsEmptyStateCopy', () => {
   it('names the pane agent and omits an unknown template', () => {

@@ -2,11 +2,9 @@ import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import type { GraphNode, GraphEdge } from '../stores/knowledge-graph';
 import { buildBucketTree, filterBucketTree, type BucketTreeNode } from './ontology-bucket-tree';
-import { testTranslator } from '@/i18n/testing';
-import type { Text } from '@/i18n/message';
+import { testText } from '@/i18n/testing';
 
-const t = testTranslator('en');
-const text = (value: Text) => (typeof value === 'string' ? value : t(value.key as never, value.values as never));
+const text = testText();
 
 const node = (id: string, type = 'Process'): GraphNode => ({ id, label: id, type, properties: {} });
 const edge = (source: string, target: string, relation_kind = 'is_a'): GraphEdge => ({ id: `${source}:${target}`, source, target, type: relation_kind, properties: { relation_kind } });

@@ -3,11 +3,9 @@ import assert from 'node:assert/strict';
 import { buildTermGraph, filterTermGraph } from './ontology-term-graph';
 import { termKey } from './ontology-context';
 import type { DictionaryTerm } from './ontology-dictionary-tree';
-import { testTranslator } from '@/i18n/testing';
-import type { Text } from '@/i18n/message';
+import { testText } from '@/i18n/testing';
 
-const t = testTranslator('en');
-const text = (value: Text) => (typeof value === 'string' ? value : t(value.key as never, value.values as never));
+const text = testText();
 
 const source = { path: '/permitted/model.ttl', name: 'Model', moduleName: 'example' };
 const bfo = (id: string, name: string): DictionaryTerm => ({ id: `http://purl.obolibrary.org/obo/BFO_${id}`, name, type: 'entity' });

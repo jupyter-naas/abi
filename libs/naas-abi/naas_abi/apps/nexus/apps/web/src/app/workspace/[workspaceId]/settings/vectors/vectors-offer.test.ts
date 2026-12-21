@@ -1,25 +1,18 @@
 // @vitest-environment jsdom
+import { testText } from '@/i18n/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 import { mount, type Mounted } from '@/lib/testing/mount';
 import { createVectorsOfferApi, type VectorsOfferApi } from './vectors-offer-api';
 import { bulkChanges, rowNote, vectorOfferExportRow, type VectorOfferRow, type VectorsOfferState } from './vectors-offer-model';
-import { testTranslator } from '@/i18n/testing';
 import type { Text } from '@/i18n/message';
 
-const t = testTranslator('en');
 /** A `Text` in English, as the page shows it. */
 const tr = (text: Text | null): string =>
-  text == null ? '' : typeof text === 'string' ? text : t(text.key as never, text.values as never);
+  testText()(text) ?? '';
 import { VectorsOffer } from './vectors-offer';
 
-vi.mock('next/link', async () => {
-  const { createElement } = await import('react');
-  return {
-    default: ({ href, children, ...rest }: { href: string; children: unknown }) =>
-      createElement('a', { href, ...rest }, children as never),
-  };
-});
+vi.mock('next/link', async () => (await import('@/lib/testing/next-link-mock')).nextLinkMock());
 
 const SCOPE = 'abi:nexus:organization/acme/nexus:workspace/ws1';
 

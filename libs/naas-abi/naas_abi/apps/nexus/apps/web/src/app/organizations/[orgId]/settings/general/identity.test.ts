@@ -1,5 +1,5 @@
+import { testText } from '@/i18n/testing';
 import { describe, expect, it } from 'vitest';
-import { testTranslator } from '@/i18n/testing';
 
 import {
   identityChanges,
@@ -51,10 +51,9 @@ describe('normalizeWebsite', () => {
 
 describe('identitySaveError', () => {
   it('names the refusal', () => {
-    const t = testTranslator('en');
     const english = (status: number, detail: unknown) => {
       const text = identitySaveError(status, detail);
-      return typeof text === 'string' ? text : t(text.key, text.values);
+      return testText()(text);
     };
     expect(english(403, 'Only admins can update organization branding')).toMatch(/administrators/);
     expect(english(422, [{ loc: ['body', 'website'] }])).toMatch(/website/);

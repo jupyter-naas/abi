@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { testTranslator } from '@/i18n/testing';
-import type { Text } from '@/i18n/message';
+import { testText } from '@/i18n/testing';
 import type { LayoutEntry } from './layouts';
 import {
   filterSidebarEntries,
@@ -11,8 +10,7 @@ import {
   toggleValue,
 } from './maps-sidebar-filter';
 
-const en = testTranslator('en');
-const text = (value: Text) => (typeof value === 'string' ? value : en(value.key as never, value.values as never));
+const text = testText();
 
 const entry = (id: string, group: string, feed?: [string, string]): LayoutEntry => ({
   id,

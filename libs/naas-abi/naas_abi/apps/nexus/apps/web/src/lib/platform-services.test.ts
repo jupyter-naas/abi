@@ -1,10 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { testTranslator } from '@/i18n/testing';
-import type { Text } from '@/i18n/message';
+import { testText } from '@/i18n/testing';
 import { describePlatformServices } from './platform-services';
 
-const en = testTranslator('en');
-const say = (text: Text) => (typeof text === 'string' ? text : en(text.key as never, text.values as never));
+const say = testText();
 
 describe('describePlatformServices', () => {
   it('links a service to the web UI of its adapter', () => {

@@ -1,4 +1,4 @@
-import { testTranslator } from '@/i18n/testing';
+import { testText } from '@/i18n/testing';
 import { describe, expect, it } from 'vitest';
 
 import type { FileView } from '@/lib/file-views';
@@ -51,8 +51,7 @@ describe('the views of the file system', () => {
   });
 
   it('are labelled by view, never as a drive, and Organization Files not by the organization', () => {
-    const t = testTranslator();
-    const name = (source: string) => t(viewLabel(source).key as never);
+    const name = (source: string) => testText()(viewLabel(source));
     expect(name(ALL_VIEWS)).toBe('All Views');
     expect(name('my-files')).toBe('My Files');
     expect(name('workspace-files')).toBe('Workspace Files');
@@ -115,7 +114,7 @@ describe('old sources (deep links, starred items) open the right view', () => {
 
 describe('the Drive and View dropdowns', () => {
   it('offer All Drives, then File System', () => {
-    expect(FILES_DRIVES.map((d) => testTranslator()(d.label.key as never))).toEqual(['All Drives', 'File System']);
+    expect(FILES_DRIVES.map((d) => testText()(d.label))).toEqual(['All Drives', 'File System']);
   });
 
   it('list the same views under All Drives and File System (one drive today)', () => {
@@ -125,8 +124,7 @@ describe('the Drive and View dropdowns', () => {
   });
 
   it('offer All Views first, then only the views the caller may open, in order', () => {
-    const t = testTranslator();
-    expect(viewChoices(VIEWS, 'all').map((c) => ({ value: c.value, label: t(c.label.key as never) }))).toEqual([
+    expect(viewChoices(VIEWS, 'all').map((c) => ({ value: c.value, label: testText()(c.label) }))).toEqual([
       { value: 'all', label: 'All Views' },
       { value: 'my-files', label: 'My Files' },
       { value: 'workspace-files', label: 'Workspace Files' },
@@ -140,8 +138,7 @@ describe('the Drive and View dropdowns', () => {
 
 describe('All Views', () => {
   it('is one folder per view the caller may open, each opening into its view', () => {
-    const t = testTranslator();
-    expect(viewFolders(VIEWS, 'all').map((f) => ({ source: f.source, label: t(f.label.key as never) }))).toEqual([
+    expect(viewFolders(VIEWS, 'all').map((f) => ({ source: f.source, label: testText()(f.label) }))).toEqual([
       { source: 'my-files', label: 'My Files' },
       { source: 'workspace-files', label: 'Workspace Files' },
       { source: 'organization-files', label: 'Organization Files' },

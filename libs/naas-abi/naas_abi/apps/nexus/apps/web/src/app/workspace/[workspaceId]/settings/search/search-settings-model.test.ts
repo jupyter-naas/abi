@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { blankTopic } from '@/lib/search-topics';
-import { testTranslator } from '@/i18n/testing';
-import type { Text } from '@/i18n/message';
+import { testText } from '@/i18n/testing';
 import { FEATURE_SCOPES, WEB_ENGINES } from '@/lib/search-scopes';
 import {
   entryDescription,
@@ -13,9 +12,8 @@ import {
   searchSortValue,
 } from './search-settings-model';
 
-const t = testTranslator('en');
 /** A `Text` in English, as `useText()` shows it. */
-const text = (value: Text) => (typeof value === 'string' ? value : t(value.key as never, value.values as never));
+const text = testText();
 
 const people = { ...blankTopic('people'), plural_label: 'People', source: 'builtin' as const };
 const projects = { ...blankTopic('project'), plural_label: 'Projects', enabled: false };

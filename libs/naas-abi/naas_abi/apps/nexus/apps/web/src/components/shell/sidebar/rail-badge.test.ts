@@ -1,13 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest';
 import { createElement } from 'react';
-import { msg, type Message } from '@/i18n/message';
-import { renderWithIntl, testTranslator } from '@/i18n/testing';
+import { msg } from '@/i18n/message';
+import { renderWithIntl, testText } from '@/i18n/testing';
 import { mount, type Mounted } from '@/lib/testing/mount';
 import { RailBadgeMark, orchestrationsBadge, useRailLabel, type RailBadge } from './rail-badge';
 
-const t = testTranslator();
-const english = (m: Message | undefined) => (m ? t(m.key as never, m.values as never) : undefined);
+const english = testText();
 const threeFailed = msg('shell.sidebar.rail.failedRuns', { count: 3 });
 
 function RailLabel({ label, badge }: { label: string; badge: RailBadge | null }) {

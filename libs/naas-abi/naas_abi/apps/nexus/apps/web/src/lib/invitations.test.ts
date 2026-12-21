@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { testTranslator } from '@/i18n/testing';
-import type { Text } from '@/i18n/message';
+import { testText } from '@/i18n/testing';
 import {
   classifyInviteAnswer,
   defaultInviteProvider,
@@ -13,10 +12,8 @@ import {
   type InviteProviders,
 } from './invitations';
 
-const en = testTranslator('en');
 /** A message's English, as the page shows it. */
-const say = (text: Text | null | undefined) =>
-  text == null ? text : typeof text === 'string' ? text : en(text.key as never, text.values as never);
+const say = testText();
 
 const builtin: InviteProvider = {
   name: 'builtin',
