@@ -1109,6 +1109,19 @@ cd apps/web && pnpm test
 
 **Web tests run on vitest only.** `pnpm test` runs every `src/**/*.test.ts` and is a pull request check (`nexus-web-tests` in `.github/workflows/pull_request.yml`), so it must stay green. Import `test`/`describe`/`it` from `vitest`, never from `node:test`: vitest finds no suite in a `node:test` file and the file fails. `node:assert/strict` is fine. A test that describes a behaviour not built yet is `it.skip` with a comment saying what is missing, not a failing test.
 
+**Responsive checks (#2103).** `e2e/responsive.spec.ts` keeps the checks of the mobile audit (#2114): the key screens (chat list and thread, files, search, home, documents list and a document, orchestrations, Account list and detail, a desktop-only feature and two settings pages) at 390×844 and 844×390 (a phone held both ways), 768×1024 (a tablet; the three as touch screens) and 1440×900. On each it fails on: a field under 16 px or a kit control (`touch-target`) under 40 px on a touch screen; a control past the right edge of a header, a toolbar, a tab list or a title row by more than 4 px (a strip that scrolls sideways is allowed); a title row whose actions squeeze its text under 160 px (a cut title, or a line wrapped to three or more); on a phone, the status footer, a bottom bar on a detail, a missing bottom bar on a list, or a desktop-only feature without its gate (and a tablet or a computer that shows the gate); any console error. The measures are `auditPage` in `e2e/responsive-audit.ts` (the limits in `LIMITS`); `watchConsole` allows one error, the socket.io 403 of a web app served on another port than the stack's, and says why. It only opens pages: no write. A screen whose item is missing (no chat, no document) is skipped.
+
+It runs against a running stack (`abi dev up`), signed in as the administrator: its own config, `playwright.responsive.config.ts`, starts no server, and the system's Chrome runs it (`channel: 'chrome'`, as the other e2e specs). From `apps/nexus/`, with the ports `abi dev ports` lists:
+
+```bash
+WEB_URL=http://localhost:<nexus-web> NEXUS_API_URL=http://localhost:<api> pnpm test:responsive
+```
+
+- Sign-in: the `setup` project signs in as `NEXUS_ADMIN_EMAIL` with the code mailed to `storage/email` (`e2e/sign-in.ts`, `NEXUS_E2E_MAIL_DIR` to read another directory) and saves the session under `test-results/.auth/` (git-ignored). `NEXUS_E2E_STORAGE_STATE=<file>` uses a saved session instead (a web app served on its own port against a shared API).
+- `NEXUS_E2E_WORKSPACE` names the workspace (else the first the API lists); the chat and the document are its first. `NEXUS_E2E_WORKERS` (4) bounds the workers: a dev server compiles each route on its first visit.
+- Pass `--trace off` for a quick run, `--project phone` for one screen size, `-g "chat list"` for one screen. A failure names what it measured (`input "Search 5 scopes…": 14px`, `h2 "Agents": its text 146px wide`) and keeps a screenshot under `test-results/responsive/`.
+- Not in CI yet: it needs a stack with a signed-in administrator and a few items. `scripts/cli_smoke.sh` already starts one in CI (5 to 10 minutes); running this spec there, by hand (`workflow_dispatch`) first, is the next step. Until then, run it before a pull request that changes the shell, the kit or a page's layout. No screenshot baselines (`toHaveScreenshot`): whether to keep them is the repository's decision.
+
 **Settings navigation baseline (#1603).** `apps/web/scripts/measure_settings.py` is an optional Python/Playwright browser tool, outside the product bundle. It measures Platform Groups, Organization General, Workspace Agents and Account Profile/Appearance: a fresh browser context, then a real Settings-link revisit after a detour. It observes unsaved input and scroll without clicking Save. From `apps/web`, against an already-running frontend:
 
 ```bash

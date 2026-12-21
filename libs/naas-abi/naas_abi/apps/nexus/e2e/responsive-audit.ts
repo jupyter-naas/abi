@@ -13,9 +13,11 @@ export interface AuditLimits {
   minTargetPx: number;
   /** How far a control may pass the right edge of its header or toolbar. */
   clipSlackPx: number;
+  /** A title row's text, squeezed by its actions under this width, wraps word by word (#2098). */
+  minTitleTextPx: number;
 }
 
-export const LIMITS: AuditLimits = { minFieldPx: 16, minTargetPx: 40, clipSlackPx: 4 };
+export const LIMITS: AuditLimits = { minFieldPx: 16, minTargetPx: 40, clipSlackPx: 4, minTitleTextPx: 160 };
 
 export interface Audit {
   /** `(pointer: coarse)`: the field and target checks run only there. */
@@ -23,6 +25,7 @@ export interface Audit {
   smallFields: string[];
   smallTargets: string[];
   clipped: string[];
+  squeezed: string[];
   /** How many fields, kit controls and bars were measured: a check that finds none proves nothing. */
   measured: { fields: number; targets: number; bars: number };
 }
@@ -89,22 +92,26 @@ export function auditPage(limits: AuditLimits): Audit {
   const CONTROLS =
     'button, a[href], input, select, textarea, [role=button], [role=tab], [role=menuitem], [role=combobox], [role=switch]';
   const bars = new Set<Element>(document.querySelectorAll('header, [role=toolbar], [role=tablist]'));
+  // A title row's text side (the row's child that holds the heading) beside its controls.
+  const titleTexts = new Map<Element, Element>();
   for (const heading of document.querySelectorAll('h1, h2')) {
     if (!shown(heading)) continue;
     let row = heading.parentElement;
     for (let depth = 0; row && row !== document.body && depth < 5; depth += 1, row = row.parentElement) {
+      // A whole pane is not a title row, nor is anything around it.
+      if (row.getBoundingClientRect().height > 240) break;
       const holdsControl = [...row.querySelectorAll(CONTROLS)].some(
         (control) => !heading.contains(control) && shown(control),
       );
       if (holdsControl) {
-        // A whole pane is not a title row.
-        if (row.getBoundingClientRect().height <= 240) bars.add(row);
+        bars.add(row);
+        let text: Element = heading;
+        while (text.parentElement && text.parentElement !== row) text = text.parentElement;
+        titleTexts.set(heading, text);
         break;
       }
     }
   }
-  const scrolls = (element: Element) => /^(auto|scroll)$/.test(getComputedStyle(element).overflowX);
-  const clips = (element: Element) => getComputedStyle(element).overflowX !== 'visible';
   const clipped = new Set<string>();
   let measuredBars = 0;
   for (const bar of bars) {
@@ -121,8 +128,9 @@ export function auditPage(limits: AuditLimits): Audit {
       let edge = Math.min(width, barBox.right);
       let scrollable = false;
       for (let parent = control.parentElement; parent && parent !== document.documentElement; parent = parent.parentElement) {
-        if (!clips(parent)) continue;
-        if (bar.contains(parent) && scrolls(parent)) {
+        const overflow = getComputedStyle(parent).overflowX;
+        if (overflow === 'visible') continue;
+        if (bar.contains(parent) && /^(auto|scroll)$/.test(overflow)) {
           scrollable = true;
           break;
         }
@@ -134,11 +142,27 @@ export function auditPage(limits: AuditLimits): Audit {
     }
   }
 
+  // A squeezed title row (#2098): its actions leave the text a narrow column, where the title is
+  // cut or a line wraps to three or more. A short title that needs no more room is not squeezed.
+  const lines = (element: Element): number => {
+    const lineHeight = parseFloat(getComputedStyle(element).lineHeight) || 20;
+    return Math.round(element.getBoundingClientRect().height / lineHeight);
+  };
+  const squeezed: string[] = [];
+  for (const [heading, text] of titleTexts) {
+    const box = text.getBoundingClientRect();
+    if (!shown(text) || !onScreen(box) || box.width >= limits.minTitleTextPx) continue;
+    const cut = heading.scrollWidth - heading.clientWidth > 1;
+    const wraps = [heading, ...text.querySelectorAll('p')].some((line) => shown(line) && lines(line) >= 3);
+    if (cut || wraps) squeezed.push(`${name(heading)}: its text ${Math.round(box.width)}px wide`);
+  }
+
   return {
     coarse,
     smallFields,
     smallTargets,
     clipped: [...clipped],
+    squeezed,
     measured: { fields: fields.length, targets: targets.length, bars: measuredBars },
   };
 }

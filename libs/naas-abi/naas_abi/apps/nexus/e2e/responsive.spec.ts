@@ -6,7 +6,9 @@ import { LIMITS, auditPage, watchConsole } from './responsive-audit';
  * held both ways, a tablet and a computer (playwright.responsive.config.ts), against a running
  * stack signed in as `NEXUS_ADMIN_EMAIL`. Each screen must have:
  *   - on a touch screen, no field under 16 px and no kit control (`touch-target`) under 40 px;
- *   - no control passing the right edge of a header or a toolbar by more than 4 px;
+ *   - no control passing the right edge of a header or a toolbar by more than 4 px, and no title
+ *     row whose actions squeeze its text to a column under 160 px (a cut title, or a line wrapped
+ *     to three or more);
  *   - on a phone, no footer, the bottom bar on a list screen (not on a detail), and the
  *     desktop-only gate on a desktop-only feature, which a tablet and a computer open;
  *   - no console error (responsive-audit.ts allows one, and says why).
@@ -37,6 +39,7 @@ const ROUTES: Route[] = [
   { name: 'account detail', phone: 'page', path: () => '/account/profile' },
   { name: 'desktop-only gate', phone: 'gate', path: (t) => ws(t, '/graph') },
   { name: 'settings gate', phone: 'gate', path: (t) => ws(t, '/settings/general') },
+  { name: 'settings list', phone: 'gate', path: (t) => ws(t, '/settings/agents') },
 ];
 
 const BOTTOM_BAR = 'nav[aria-label="Primary"]';
@@ -60,8 +63,10 @@ test.beforeAll(async ({ playwright }, testInfo) => {
     process.env.NEXUS_E2E_WORKSPACE || ((await read('/api/workspaces')) as { id: string }[] | undefined)?.[0]?.id;
   if (!workspace) throw new Error('No workspace: set NEXUS_E2E_WORKSPACE, or NEXUS_API_URL to the API the session opens');
   const query = `workspace_id=${encodeURIComponent(workspace)}`;
-  const chats = (await read(`/api/chat/conversations?${query}&limit=1`)) as { id: string }[] | undefined;
-  const documents = (await read(`/api/documents/projects?${query}`)) as { slug: string; archived?: boolean }[] | undefined;
+  const [chats, documents] = (await Promise.all([
+    read(`/api/chat/conversations?${query}&limit=1`),
+    read(`/api/documents/projects?${query}`),
+  ])) as [{ id: string }[] | undefined, { slug: string; archived?: boolean }[] | undefined];
   targets = { workspace, chat: chats?.[0]?.id, document: documents?.find((d) => !d.archived)?.slug };
   await api.dispose();
 });
@@ -71,6 +76,7 @@ async function settle(page: Page): Promise<void> {
   await page
     .waitForFunction((loading) => !document.querySelector(loading) && !/^\s*Loading/.test(document.body.innerText), LOADING, {
       timeout: 30_000,
+      polling: 250,
     })
     .catch(() => {});
   await page.waitForTimeout(800);
@@ -88,13 +94,10 @@ for (const route of ROUTES) {
     await expect(page).not.toHaveURL(/\/auth\/login|\/idp\//);
     const gate = page.locator(GATE);
     const bottomBar = page.locator(BOTTOM_BAR);
-    if (screen === 'phone') {
-      // The phone's own screen is there before anything is counted absent.
-      const view = { list: bottomBar, detail: page.locator('[data-mobile-shell]'), gate, page: page.locator('main, header').first() };
-      await expect(view[route.phone]).toBeVisible();
-    } else {
-      await expect(page.locator('main, header').first()).toBeVisible();
-    }
+    // The screen's own frame is there before anything is counted absent.
+    const main = page.locator('main, header').first();
+    const phoneView = { list: bottomBar, detail: page.locator('[data-mobile-shell]'), gate, page: main };
+    await expect(screen === 'phone' ? phoneView[route.phone] : main).toBeVisible();
     await settle(page);
 
     if (screen === 'phone') {
@@ -111,6 +114,7 @@ for (const route of ROUTES) {
     expect.soft(audit.smallFields, `fields under ${LIMITS.minFieldPx} px`).toEqual([]);
     expect.soft(audit.smallTargets, `kit controls under ${LIMITS.minTargetPx} px`).toEqual([]);
     expect.soft(audit.clipped, 'controls clipped at the right edge of a header or toolbar').toEqual([]);
+    expect.soft(audit.squeezed, 'title rows squeezed by their actions').toEqual([]);
     expect.soft(consoleErrors(), 'console errors').toEqual([]);
   });
 }
