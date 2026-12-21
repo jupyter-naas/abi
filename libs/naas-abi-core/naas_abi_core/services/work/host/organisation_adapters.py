@@ -226,7 +226,8 @@ Audit = Callable[[str, dict[str, Any]], None]
 
 async def _audited(audit: Audit | None, operation: str, ids: dict[str, Any]) -> None:
     """The audit event of a write done (`WorkService._audit`): in a worker thread, with the call's context, never on
-    the loop."""
+    the loop. A cancel of the call never loses the event of its write: `to_thread` gives it to a worker before its
+    first wait, and a cancel does not stop a worker that has started."""
     if audit is not None:
         await asyncio.to_thread(audit, operation, ids)
 

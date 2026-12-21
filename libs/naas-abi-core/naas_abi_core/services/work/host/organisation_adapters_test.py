@@ -430,3 +430,39 @@ async def test_a_coordinator_s_link_that_changes_nothing_is_not_audited(monkeypa
     assert audited == [
         ("coordinator_link", {"task": 44, "other": 44, "kind": "starts"})
     ]
+
+
+async def test_a_cancel_after_a_coordinator_s_write_never_loses_its_event(monkeypatch):
+    """The write is made: a cancel while its event is written cancels the call, and the event is still written."""
+    import asyncio
+    import threading
+
+    inner = Recording()
+    monkeypatch.setattr(organisation_adapters, "task_agents", lambda *a: inner)
+    started, release = threading.Event(), threading.Event()
+    audited: list[str] = []
+
+    def audit(operation, ids):
+        started.set()
+        release.wait(10)
+        audited.append(operation)
+
+    agents = organisation_adapters.CheckedTaskAgents(
+        TaskScope(),
+        None,
+        Rights(),
+        audit=audit,  # type: ignore[arg-type]
+    )
+    call = asyncio.ensure_future(agents.note(44, "usr_mia", "A note"))
+    while not started.is_set():
+        await asyncio.sleep(0.01)
+    call.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await call
+    release.set()
+    for _ in range(500):
+        if audited:
+            break
+        await asyncio.sleep(0.01)
+    assert inner.ran == ["note"]
+    assert audited == ["coordinator_note"]
