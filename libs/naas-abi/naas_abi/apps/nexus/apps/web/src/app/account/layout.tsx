@@ -2,12 +2,13 @@ import { IntlScope } from '@/i18n/scope';
 import { AccountLayout } from './account-layout';
 
 /**
- * Account settings: the `account` namespace for its pages, `access` for the settings shell they
- * share with the other levels (header, levels), then the client shell.
+ * Account settings: the `account` namespace for its pages; `access` and `settings` for the settings
+ * shell they share with the other levels (header, the levels' nav names every level's pages), then
+ * the client shell.
  */
 export default function Layout({ children }: { children: React.ReactNode }) {
   return (
-    <IntlScope namespaces={['account', 'access']}>
+    <IntlScope namespaces={['account', 'access', 'settings']}>
       <AccountLayout>{children}</AccountLayout>
     </IntlScope>
   );
