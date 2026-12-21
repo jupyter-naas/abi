@@ -2641,7 +2641,7 @@ wheels = [
 
 [[package]]
 name = "naas-abi-core"
-version = "7.5.0"
+version = "7.5.1"
 source = { editable = "." }
 dependencies = [
     { name = "agent-client-protocol" },

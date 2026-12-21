@@ -214,6 +214,105 @@ class EventsResponse(BaseModel):
     events: list[AnalyticsEvent]
 
 
+UsagePeriod = Literal["this_week", "this_month", "this_year"]
+
+
+class UsageDay(BaseModel):
+    date: str
+    events: int
+
+
+class ActivityCount(BaseModel):
+    name: str
+    count: int
+
+
+class ActivityTypeFacet(BaseModel):
+    """One event type (or tracker subtype) present in the period: ``key`` is the
+    filter value (``IRI`` or ``IRI|kind``)."""
+
+    key: str
+    event_type: str
+    kind: str = ""
+    label: str
+    service: str
+    category: str
+    count: int
+
+
+class ActivityFacets(BaseModel):
+    """What the period holds, before any filter: the choices the filters offer."""
+
+    categories: list[ActivityCount]
+    outcomes: list[ActivityCount]
+    types: list[ActivityTypeFacet]
+
+
+class ActivityFilters(BaseModel):
+    """The filters a response applied (empty: every value)."""
+
+    categories: list[str] = Field(default_factory=list)
+    types: list[str] = Field(default_factory=list)
+    outcomes: list[str] = Field(default_factory=list)
+
+
+class ActivityEvent(BaseModel):
+    """One attributed EventService record, as a member-facing feed shows it: its
+    type, label and outcome, who, where and when; never its payload."""
+
+    id: str
+    event_type: str
+    kind: str = ""
+    label: str
+    service: str
+    category: str
+    outcome: str
+    timestamp: str
+    user_id: str | None = None
+    user_email: str | None = None
+    workspace_id: str | None = None
+    workspace_name: str | None = None
+    page_path: str | None = None
+
+
+class ActivityFeed(BaseModel):
+    """A page of the period's records matching the filters, newest first. ``total``
+    is every matching record of the period, the events KPI's count."""
+
+    total: int
+    offset: int
+    limit: int
+    events: list[ActivityEvent]
+
+
+class UsageResponse(BaseModel):
+    timezone: str
+    period_start: str
+    # Attributed EventService records in the period, under ``filters``: the sum of the
+    # highlighted calendar days and the feed's ``total``.
+    total_events: int
+    page_views: int
+    top_page: MostVisitedPage | None
+    days: list[UsageDay]
+    filters: ActivityFilters
+    facets: ActivityFacets
+    feed: ActivityFeed
+    # The first record the activity projection holds (UTC ISO 8601); None before any.
+    history_since: str | None = None
+
+
+class ScopedActivityResponse(BaseModel):
+    """An organization's or a workspace's attributed EventService records."""
+
+    period: PeriodInfo
+    total: int
+    series: list[TimeseriesPoint]
+    filters: ActivityFilters
+    facets: ActivityFacets
+    feed: ActivityFeed
+    history_since: str | None = None
+
+
 class ChatRow(BaseModel):
     """One conversation surfaced from analytics ``page_viewed`` events.
 
@@ -609,6 +708,136 @@ class AnalyticsEventPort(ABC):
     async def renew_job(self, name: str, *, now: datetime) -> None:
         """Keep the claim of a long job held: its run is at ``now`` (the process that
         claimed it, still working)."""
+        raise NotImplementedError
+
+
+class AccountUsageQueryPort(ABC):
+    """Personal analytics across all scopes, always filtered by one account id."""
+
+    @abstractmethod
+    async def usage_page_views(
+        self, user_id: str, window: PeriodWindow, raw_since: datetime
+    ) -> list[tuple[str, int]]:
+        """Page views by path, including views with no path."""
+        raise NotImplementedError
+
+
+# ---------------------------------------------------------------------------
+# Activity (#2136): every attributed EventService record
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ActivityFilter:
+    """Which records count: each part empty means every value. ``types`` holds filter
+    values (``IRI`` or ``IRI|kind``, ``event_log.normalize.type_key``)."""
+
+    categories: tuple[str, ...] = ()
+    types: tuple[str, ...] = ()
+    outcomes: tuple[str, ...] = ()
+
+
+# Whose records: one person's, across every scope (Account Usage), or a scope's.
+ActivitySubject = str | AnalyticsScope
+
+
+@dataclass(frozen=True)
+class ActivityFacetRow:
+    event_type: str
+    kind: str
+    category: str
+    outcome: str
+    count: int
+
+
+@dataclass(frozen=True)
+class ActivityRecord:
+    key: str
+    timestamp: datetime  # naive UTC
+    event_type: str
+    kind: str
+    category: str
+    outcome: str
+    user_id: str
+    workspace_id: str
+    organization_id: str
+    page_path: str
+
+
+class ActivityProjectionPort(ABC):
+    """Write side of the activity projection: idempotent by record key, so the
+    consumer, the heal and a replay may hand it the same record."""
+
+    @abstractmethod
+    async def apply_activity(self, events: list[Any], *, not_before: datetime) -> int:
+        """Store and count the normalized records (``event_log.normalize``) attributed
+        to a person, not seen yet and not older than ``not_before`` (naive UTC).
+        Records with no organization get their workspace's. Returns how many were new."""
+        raise NotImplementedError
+
+    @abstractmethod
+    async def consumer_position(self, consumer_id: str) -> int:
+        """The last log ``seq`` the consumer applied; 0 if none."""
+        raise NotImplementedError
+
+    @abstractmethod
+    async def advance_consumer(self, consumer_id: str, last_seq: int, *, now: datetime) -> None:
+        """Move the consumer to ``last_seq``, never back (several processes drain)."""
+        raise NotImplementedError
+
+    @abstractmethod
+    async def reset_consumer(self, consumer_id: str, last_seq: int, *, now: datetime) -> None:
+        """Move the consumer to ``last_seq`` even back: a log that restarted its ``seq``."""
+        raise NotImplementedError
+
+    @abstractmethod
+    async def purge_activity(self, before: datetime) -> int:
+        """Delete the records older than ``before`` (naive UTC); the counts stay."""
+        raise NotImplementedError
+
+
+class ActivityQueryPort(ABC):
+    """Read side: the counts come from the quarter-hour rollup, the feed from the
+    records; both read the same rows under the same subject, window and filter."""
+
+    @abstractmethod
+    async def activity_counts(
+        self, subject: ActivitySubject, window: PeriodWindow, selection: ActivityFilter
+    ) -> tuple[int, ...]:
+        """Records per slot of ``window``."""
+        raise NotImplementedError
+
+    @abstractmethod
+    async def activity_facets(
+        self, subject: ActivitySubject, window: PeriodWindow
+    ) -> list[ActivityFacetRow]:
+        """Records of the window per type, subtype, category and outcome."""
+        raise NotImplementedError
+
+    @abstractmethod
+    async def activity_feed(
+        self,
+        subject: ActivitySubject,
+        window: PeriodWindow,
+        selection: ActivityFilter,
+        *,
+        limit: int,
+        offset: int,
+    ) -> tuple[list[ActivityRecord], int]:
+        """A page of the matching records (newest first) and how many match."""
+        raise NotImplementedError
+
+    @abstractmethod
+    async def activity_history_since(self) -> datetime | None:
+        """The oldest record the projection was built from (naive UTC)."""
+        raise NotImplementedError
+
+    @abstractmethod
+    async def user_emails(self, user_ids: list[str]) -> dict[str, str]:
+        raise NotImplementedError
+
+    @abstractmethod
+    async def workspace_names(self, workspace_ids: list[str]) -> dict[str, str]:
         raise NotImplementedError
 
 

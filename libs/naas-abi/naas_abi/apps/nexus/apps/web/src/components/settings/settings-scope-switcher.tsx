@@ -5,6 +5,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { SearchPicker } from '@/components/shell/sidebar/search-picker';
 import { useHoverTip } from '@/components/ui/hover-tip';
 import { useOpenableOrganizations } from '@/hooks/use-openable-organizations';
+import { readOrganization } from '@/lib/organization-resource';
 import { useWorkspaceStore, type Workspace } from '@/stores/workspace';
 import { SCOPE_PICKER_DESCRIPTIONS } from './settings-page-descriptions';
 import {
@@ -125,7 +126,10 @@ export function SettingsScopeSwitcher() {
           kind="Organization"
           value={orgId}
           options={options}
-          onPick={(id) => router.push(organizationSettingsSwitchPath(pathname, id))}
+          onPick={(id) => {
+            void readOrganization(id);
+            router.push(organizationSettingsSwitchPath(pathname, id));
+          }}
           description={SCOPE_PICKER_DESCRIPTIONS.organization}
         />
       </div>

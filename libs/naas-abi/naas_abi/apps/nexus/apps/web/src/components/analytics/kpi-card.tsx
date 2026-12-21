@@ -10,9 +10,10 @@ interface KpiCardProps {
   icon?: LucideIcon;
   trend?: { value: number; label?: string };
   className?: string;
+  valueClassName?: string;
 }
 
-export function KpiCard({ label, value, hint, icon: Icon, trend, className }: KpiCardProps) {
+export function KpiCard({ label, value, hint, icon: Icon, trend, className, valueClassName }: KpiCardProps) {
   const trendPositive = trend && trend.value >= 0;
   return (
     <div
@@ -27,7 +28,7 @@ export function KpiCard({ label, value, hint, icon: Icon, trend, className }: Kp
           <p className="kpi-card-label truncate text-xs font-medium uppercase tracking-wide text-muted-foreground" title={label}>
             {label}
           </p>
-          <p className="mt-2 text-3xl font-semibold tracking-tight text-foreground">
+          <p className={cn('mt-2 text-3xl font-semibold tracking-tight text-foreground', valueClassName)}>
             {value}
           </p>
           {hint && <p className="kpi-card-hint mt-1.5 text-xs text-muted-foreground truncate">{hint}</p>}

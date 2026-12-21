@@ -1,5 +1,5 @@
 import {
-  Bot, BrainCircuit, Code, Database, Files, FileText, GraphStar, Home, LayoutGrid, Map as MapIcon,
+  Boxes, Bot, BrainCircuit, Code, Database, Files, FileText, GraphStar, Home, LayoutGrid, Map as MapIcon,
   MessageSquare, Network, Presentation, Search, Settings, SquareKanban, Store, Table2,
   type LucideIcon,
 } from 'lucide-react';
@@ -36,6 +36,11 @@ export interface NavFeature {
   mobile: MobileLevel;
   /** Where a phone offers it; none for a desktop-only feature. */
   phone?: PhonePlace;
+  /**
+   * A workspace flag that takes it off the phone when the workspace turns it off, whatever
+   * the role holds (Apps: a member opens the apps the API lets them, #2115). The dock keeps it.
+   */
+  phoneFlag?: FeatureKey;
 }
 
 /**
@@ -46,7 +51,7 @@ export interface NavFeature {
  */
 export const NAV_FEATURES: readonly NavFeature[] = [
   { id: 'chat', label: 'Chat', description: 'Conversations with Abi and your team', icon: MessageSquare, href: '/chat', feature: 'chat', dock: 'nav', mobile: 'full', phone: 'tab' },
-  { id: 'apps', label: 'Apps', description: 'Installed and available apps', icon: LayoutGrid, href: '/apps', dock: 'nav', mobile: 'read', phone: 'tab' },
+  { id: 'apps', label: 'Apps', description: 'Installed and available apps', icon: LayoutGrid, href: '/apps', dock: 'nav', mobile: 'read', phone: 'tab', phoneFlag: 'apps' },
   { id: 'files', label: 'Files', description: 'Browse and manage workspace files', icon: Files, href: '/files', feature: 'files', dock: 'nav', mobile: 'full', phone: 'tab' },
   { id: 'home', label: 'Home', description: 'Workspace overview and shortcuts', icon: Home, href: '/home', dock: 'nav', mobile: 'read', phone: 'more' },
   { id: 'search', label: 'Search', description: 'Search people, organizations and more', icon: Search, href: '/search', feature: 'search', dock: 'nav', mobile: 'full', phone: 'more' },
@@ -76,7 +81,7 @@ export function navFeature(id: SidebarSection | null | undefined): NavFeature | 
   return id && id !== 'workspaces' ? BY_ID.get(id) : undefined;
 }
 
-/** How ``id`` works on a phone: what the desktop-only gate reads. */
+/** How ``id`` works on a phone (the desktop-only gate reads `desktopOnlyFeatureAt`). */
 export function mobileLevelOf(id: NavFeatureId): MobileLevel {
   return BY_ID.get(id)!.mobile;
 }
@@ -91,21 +96,47 @@ export function isNavFeatureOn(entry: NavFeature, features: Partial<Record<Featu
   return !entry.feature || features[entry.feature] === true;
 }
 
-/** The entries one navigation surface shows, among those the workspace turned on. */
+/**
+ * The entries one navigation surface shows, among those the workspace turned on.
+ * ``workspaceFlags``: the workspace's own flags, which take a `phoneFlag` entry off a phone.
+ */
 export function navEntries(
   surface: 'dock' | 'dock-bottom' | 'phone-tabs' | 'phone-more',
   features: Partial<Record<FeatureKey, boolean>>,
+  workspaceFlags: Partial<Record<FeatureKey, boolean>> = {},
 ): NavFeature[] {
   const shown = (entry: NavFeature) => {
     if (surface === 'dock') return entry.dock === 'nav';
     if (surface === 'dock-bottom') return entry.dock === 'bottom';
+    if (entry.phoneFlag && workspaceFlags[entry.phoneFlag] === false) return false;
     return entry.mobile !== 'desktop-only' && entry.phone === (surface === 'phone-tabs' ? 'tab' : 'more');
   };
   return NAV_FEATURES.filter((entry) => shown(entry) && isNavFeatureOn(entry, features));
 }
 
 /** Whether ``pathname`` is one of ``entry``'s pages in the workspace ``workspaceId``. */
-export function isNavFeaturePath(entry: NavFeature, pathname: string, workspaceId: string | null): boolean {
+export function isNavFeaturePath(entry: Pick<NavFeature, 'href'>, pathname: string, workspaceId: string | null): boolean {
   const base = getWorkspacePath(workspaceId, entry.href);
   return pathname === base || pathname.startsWith(`${base}/`);
+}
+
+/** What the desktop-only gate names: the feature, and its icon. */
+export type DesktopOnlyFeature = { label: string; icon: LucideIcon };
+
+/**
+ * What a phone gates: the registry's desktop-only features, then the pages that are not a
+ * feature of the dock (D1: Verticals; IDE and Lab redirect to Code).
+ */
+const DESKTOP_ONLY_PAGES: readonly (DesktopOnlyFeature & Pick<NavFeature, 'href'>)[] = [
+  ...NAV_FEATURES.filter((entry) => entry.mobile === 'desktop-only'),
+  { label: 'Verticals', icon: Boxes, href: '/verticals' },
+];
+
+/**
+ * The desktop-only feature ``pathname`` belongs to in the workspace ``workspaceId``: a phone
+ * shows the gate there. Null for a page a phone opens. The settings levels are their layouts'
+ * to gate, under the settings header.
+ */
+export function desktopOnlyFeatureAt(pathname: string, workspaceId: string | null): DesktopOnlyFeature | null {
+  return DESKTOP_ONLY_PAGES.find((page) => isNavFeaturePath(page, pathname, workspaceId)) ?? null;
 }

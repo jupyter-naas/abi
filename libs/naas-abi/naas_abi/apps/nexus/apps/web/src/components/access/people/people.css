@@ -209,8 +209,9 @@
   transition: opacity 0.12s ease;
 }
 
+/* A tap focuses the control: the reason shows on a touch screen too. */
 .access-view-as-unavailable:hover .access-view-as-tooltip,
-.access-view-as-unavailable:focus-visible .access-view-as-tooltip {
+.access-view-as-unavailable:focus .access-view-as-tooltip {
   opacity: 1;
   visibility: visible;
 }

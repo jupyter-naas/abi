@@ -29,4 +29,17 @@ describe('sections editor page', () => {
     expect(src).toContain('setDirty(queue.isDirty())');
     expect(src.match(/saveQueueRef\.current\?\.edit\(/g)?.length).toBe(2);
   });
+
+  it('reads the document on a phone: its title and the document, no editor, agent pane or runtime (#2114)', () => {
+    const phone = src.slice(src.indexOf('if (isPhone) {'), src.indexOf('\n  if (loading) {', src.indexOf('if (isPhone) {')));
+    expect(phone).toContain('<OfficeReadPage title={title} loading={loading}');
+    expect(phone).toContain('<DocumentsPreviewFrame\n          read\n');
+    expect(phone).toContain('<OfficeReadFooter noun="document" />');
+    expect(phone).not.toContain('menuBar');
+    expect(src).toContain('if (!slug || isPhone) return;\n    openDocumentsAgentPane(');
+    expect(src).toContain('const ensureRuntime = wantsRuntime && !isMobileViewport();');
+    // A window widened past a phone's width starts the runtime the phone skipped.
+    expect(src).toContain('if (isPhone || !runtimeSkippedRef.current) return;');
+    expect(src).toContain("void loadDocument({ quiet: true, ensureRuntime: true });\n  }, [isPhone, loadDocument]);");
+  });
 });

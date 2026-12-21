@@ -260,7 +260,7 @@ export function ApiStatusIndicator({ compact = false }: { compact?: boolean } = 
           'hover:bg-muted',
           status === 'offline' ? 'text-destructive' : 'text-muted-foreground',
           compact
-            ? 'h-6 gap-1 rounded px-1.5 text-[11px]'
+            ? 'h-6 gap-1 rounded px-1.5 text-caption'
             : 'h-8 gap-4 rounded-md px-2 text-xs',
         )}
       >
@@ -326,7 +326,7 @@ export function ApiStatusIndicator({ compact = false }: { compact?: boolean } = 
           className={cn(
             'border bg-card text-muted-foreground shadow-lg',
             compact
-              ? 'w-64 rounded-md border-border/70 p-2.5 text-[11px]'
+              ? 'w-64 rounded-md border-border/70 p-2.5 text-caption'
               : 'glass-card w-72 rounded-lg p-3 text-xs',
           )}
         >
@@ -336,8 +336,8 @@ export function ApiStatusIndicator({ compact = false }: { compact?: boolean } = 
               className={cn(
                 'font-medium',
                 compact
-                  ? 'text-[10px] uppercase tracking-wide'
-                  : 'rounded-full px-2 py-0.5 text-[10px]',
+                  ? 'text-micro uppercase tracking-wide'
+                  : 'rounded-full px-2 py-0.5 text-micro',
                 status === 'online' && (compact ? 'text-green-600' : 'bg-green-500/15 text-green-500'),
                 status === 'offline' && (compact ? 'text-red-600' : 'bg-red-500/15 text-red-500'),
                 status === 'checking' && (compact ? 'text-amber-600' : 'bg-amber-500/15 text-amber-500'),
@@ -353,7 +353,7 @@ export function ApiStatusIndicator({ compact = false }: { compact?: boolean } = 
               <dd
                 className={cn(
                   'min-w-0 truncate font-mono text-foreground',
-                  compact ? 'text-[10px]' : 'text-[11px]',
+                  compact ? 'text-micro' : 'text-caption',
                 )}
                 title={apiUrl}
               >
@@ -400,7 +400,7 @@ export function ApiStatusIndicator({ compact = false }: { compact?: boolean } = 
             <p
               className={cn(
                 'border-t border-border/50 text-destructive',
-                compact ? 'mt-1.5 pt-1.5 text-[10px]' : 'mt-2 pt-2 text-[11px]',
+                compact ? 'mt-1.5 pt-1.5 text-micro' : 'mt-2 pt-2 text-caption',
               )}
             >
               Click the indicator to open the API URL in a new tab.

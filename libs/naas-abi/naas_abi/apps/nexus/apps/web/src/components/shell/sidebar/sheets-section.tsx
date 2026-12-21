@@ -30,7 +30,7 @@ export const SHEETS_SECTION: OfficeSectionConfig<SheetsSidebarView> = {
 };
 
 /** Sheets sidebar: the file tree, or the open workbook's tabs. */
-export function SheetsSection(props: { collapsed: boolean; detailOnly?: boolean }) {
+export function SheetsSection(props: { collapsed: boolean; detailOnly?: boolean; phoneList?: boolean }) {
   const filmstrip = useSheetsStore((s) => s.filmstrip);
   const selectedIndex = useSheetsStore((s) => s.selectedIndex);
   const setSelectedIndex = useSheetsStore((s) => s.setSelectedIndex);

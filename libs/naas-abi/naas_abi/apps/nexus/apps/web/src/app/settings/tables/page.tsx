@@ -110,7 +110,6 @@ export default function NexusTablesPage() {
         }
         const tables: PlatformTableSummary[] = await res.json();
         setSummaries(tables);
-        useTablesView.getState().rememberLabels(tables);
       } catch {
         if (!cancelled) setLoadError('Failed to load tables. Please try again.');
       } finally {

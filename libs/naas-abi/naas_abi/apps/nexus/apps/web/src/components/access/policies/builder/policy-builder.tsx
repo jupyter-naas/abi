@@ -17,6 +17,7 @@ import {
   type Choice,
   type Choices,
 } from './builder-model';
+import { SearchBox } from '@/components/ui/search-box';
 import './policy-builder.css';
 
 const SEARCH_DELAY_MS = 250;
@@ -298,13 +299,12 @@ function TypeSection({
             </ul>
             {listing.listed && (
               <div className="access-builder-listing">
-                <input
-                  type="search"
-                  className="access-policy-input"
-                  aria-label={`Search ${title}`}
+                <SearchBox
+                  size="sm"
+                  label={`Search ${title}`}
                   placeholder={`Search ${type.label.toLowerCase()}`}
                   value={search}
-                  onChange={(event) => setSearch(event.target.value)}
+                  onChange={setSearch}
                 />
                 {listing.error && <p className="access-policy-error">{listing.error}</p>}
                 <ul className="access-builder-items" aria-label={`Existing ${title}`}>
@@ -517,13 +517,11 @@ export function PolicyBuilder({
 
   return (
     <div className="access-builder" aria-label="Policy builder">
-      <input
-        type="search"
-        className="access-policy-input access-builder-search"
-        aria-label="Search the builder"
+      <SearchBox
+        label="Search the builder"
         placeholder="Search publishers, resource types and actions"
         value={search}
-        onChange={(event) => changeSearch(event.target.value)}
+        onChange={changeSearch}
       />
       {kept > 0 && (
         <p className="access-policy-muted">

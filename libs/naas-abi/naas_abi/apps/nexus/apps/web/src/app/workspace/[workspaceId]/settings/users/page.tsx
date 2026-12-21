@@ -13,7 +13,6 @@ import { AddPeopleDialog } from '@/components/people/add-people-dialog';
 import { ColumnFilterPopover } from '@/components/graph/explore/ColumnFilterPopover';
 import { rowMatchesColumnFilter } from '@/components/settings/users-table/users-table-filter';
 import { downloadTableExport, type UsersExportFormat } from '@/components/settings/users-table/users-table-export';
-import { UsersExportMenu } from '@/components/settings/users-table/users-table-actions';
 import { TablePager, usePagedRows } from '@/components/settings/users-table/table-pager';
 import {
   RolesLoadingNote,
@@ -44,7 +43,7 @@ import {
   type SortDir,
   type WorkspaceMemberRow,
 } from './members-model';
-import { SettingsPageHeader, SettingsTableToolbar, countLabel } from '@/components/settings/settings-ui';
+import { SettingsPageHeader, SettingsTableToolbar, countLabel, settingsExportItem } from '@/components/settings/settings-ui';
 // The table of Platform and Organization settings › Users: columns that sort and filter.
 import '@/app/organizations/[orgId]/settings/users/users.css';
 import { Notice } from '@/components/ui/notice';
@@ -240,13 +239,15 @@ function Members() {
             : `${members.length} active`
         }
         description={WORKSPACE_PAGE_DESCRIPTIONS['/settings/users']}
+        secondary={[
+          settingsExportItem({
+            onExport: exportVisible,
+            disabled: filteredMembers.length === 0 || !roles.done,
+            title: roles.done ? undefined : 'Available once every role is read',
+          }),
+        ]}
         actions={
           <>
-            <UsersExportMenu
-              onExport={exportVisible}
-              disabled={filteredMembers.length === 0 || !roles.done}
-              title={roles.done ? undefined : 'Available once every role is read'}
-            />
             <Button
               onClick={() => setAddOpen(true)}
               disabled={!canManage}

@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { ChevronDown, ChevronRight, type LucideIcon } from 'lucide-react';
 import { applyBrandColorVariables, brandColorVariables } from '@/lib/color';
-import { rememberBrandColors } from '@/lib/brand-color-cache';
+import { keptBrandColors, rememberBrandColors } from '@/lib/brand-color-cache';
 import { useDevRouteWarmup } from '@/hooks/use-dev-route-warmup';
 import { workspaceReturnPath } from '@/lib/workspace-return-path';
 import { useHoverTip } from '@/components/ui/hover-tip';
@@ -34,30 +34,41 @@ export type SettingsBrand = { primary: string | null; accent: string | null };
  */
 export function SettingsLayoutRoot({
   brand,
+  brandPending = false,
   borderRadius,
   className,
   children,
 }: {
   /** Organization colours; omit for the platform defaults. */
   brand?: SettingsBrand | null;
+  /** The organization's colours are not known yet: keep the ones this page last showed, never Nexus green. */
+  brandPending?: boolean;
   /** Corner radius in px (organization branding). */
   borderRadius?: string;
   className?: string;
   children: React.ReactNode;
 }) {
+  const pathname = usePathname();
   const brandPrimary = brand?.primary ?? null;
   const brandAccent = brand?.accent ?? null;
-  const brandVariables = brand ? brandColorVariables(brandPrimary, brandAccent) : {};
-  const usesPlatformColors = Object.keys(brandVariables).length === 0;
+  const kept = brandPending ? keptBrandColors(pathname ?? '') : null;
+  const brandVariables = brandPending
+    ? (kept ?? {})
+    : brand
+      ? brandColorVariables(brandPrimary, brandAccent)
+      : {};
+  const usesPlatformColors = !brandPending && Object.keys(brandVariables).length === 0;
   const rootRef = useRef<HTMLDivElement>(null);
-  useSettingsScrollMemory(rootRef, usePathname());
+  useSettingsScrollMemory(rootRef, pathname);
 
   useEffect(() => {
+    // Still reading: leave the boot sheet and the last colours in place.
+    if (brandPending) return;
     const variables = brandColorVariables(brandPrimary, brandAccent);
     // Kept for the next hard refresh of this page (none: the platform's colors, forgotten).
     rememberBrandColors(window.location.pathname, variables);
     return applyBrandColorVariables(document.documentElement.style, variables);
-  }, [brandPrimary, brandAccent]);
+  }, [brandPending, brandPrimary, brandAccent]);
   const style = {
     ...PHONE_SIDE_INSETS,
     ...PHONE_BOTTOM_INSET,

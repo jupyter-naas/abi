@@ -99,7 +99,7 @@
   border: 1px solid var(--border-hex);
 }
 
-@media (max-width: 640px) {
+@media (max-width: 767px) {
   .platform-general-row {
     grid-template-columns: 1fr;
     gap: var(--space-1);

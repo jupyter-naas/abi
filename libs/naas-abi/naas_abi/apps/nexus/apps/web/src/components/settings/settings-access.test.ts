@@ -78,7 +78,7 @@ type Seen = {
 };
 
 function Probe() {
-  const { tabs, level } = useSettingsTabs({ mobile: false });
+  const { tabs, level } = useSettingsTabs();
   const settings = useSettingsHref();
   const seen: Seen = {
     settings,
@@ -293,7 +293,7 @@ describe('who sees what in Settings', () => {
       tabs: [],
       opens: {},
       level: 'Account',
-      column: { Account: ['Profile', 'Appearance', 'API Keys'] },
+      column: { Account: ['Profile', 'Appearance', 'API Keys', 'Usage'] },
     };
     expect(await seenBy(dave)).toEqual(expected);
     // A page they may not open: the layout refuses it, the column still lists their account.
@@ -309,7 +309,7 @@ describe('who sees what in Settings', () => {
       tabs: [],
       opens: {},
       level: 'Account',
-      column: { Account: ['Profile', 'Appearance', 'API Keys'] },
+      column: { Account: ['Profile', 'Appearance', 'API Keys', 'Usage'] },
     });
   });
 

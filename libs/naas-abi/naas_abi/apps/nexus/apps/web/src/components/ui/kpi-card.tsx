@@ -36,7 +36,7 @@ export function KpiCard({ label, value, hint, icon: Icon, trend, className }: Kp
           {trend && (
             <p
               className={cn(
-                'mt-2 inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] font-medium',
+                'mt-2 inline-flex items-center gap-1 px-1.5 py-0.5 text-caption font-medium',
                 trendPositive
                   ? 'bg-workspace-accent-10 text-workspace-accent'
                   : 'bg-destructive/10 text-destructive',

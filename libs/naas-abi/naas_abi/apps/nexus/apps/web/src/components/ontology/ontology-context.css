@@ -6,7 +6,7 @@
 .ontology-context-network-canvas { position:relative; display:flex; flex:1; min-width:0; min-height:0; background:var(--background-hex); }
 .ontology-context-network-canvas .ontology-file-flow { min-height:0; height:100%; }
 .ontology-context-network > .ontology-context-note { margin:10px 16px; }
-@media(max-width:900px) {
+@media(max-width: 1023px) {
   .ontology-context-network-stage { flex-direction:column; height:auto; }
   .ontology-context-network-canvas { height:320px; }
 }
@@ -22,4 +22,4 @@
 .ontology-context-usage-group li { padding:6px 0; border-bottom:1px solid var(--border-hex); font-size:13px; }
 .ontology-context-usage-group button { font-size:13px; }
 .ontology-context-usage-group li > span:first-of-type { color:var(--muted-foreground-hex); }
-.ontology-context-usage-group small { display:block; color:var(--muted-foreground-hex); font-size:11px; }
+.ontology-context-usage-group small { display:block; color:var(--muted-foreground-hex); font-size:var(--font-size-caption); }

@@ -15,12 +15,16 @@ const widths = {
 
 /**
  * Below 768 px (a phone) the dialog is a sheet: anchored at the bottom, full width, rounded
- * top, above the home indicator; `full` takes the whole screen. Tablets and desktops keep
- * the centered card. `dvh`, not `vh`: the visible height moves with the browser bars.
+ * top, above the home indicator, no taller than the overlay (which ends above an on-screen
+ * keyboard). `full` takes the whole screen of a phone held either way
+ * up (`phone:`, the mobile shell's query), clear of the notch and the home indicator.
+ * Tablets and desktops keep the centered card. `dvh`, not `vh`: the visible height moves
+ * with the browser bars.
  */
 const SHEET = 'max-md:max-w-none max-md:pb-[env(safe-area-inset-bottom)] max-md:animate-[kit-sheet-in_200ms_ease-out] motion-reduce:animate-none';
-const BOTTOM_SHEET = 'max-md:max-h-[90dvh] max-md:rounded-t-xl max-md:border-x-0 max-md:border-b-0';
-const FULL_SHEET = 'max-md:h-[100dvh] max-md:border-0 max-md:pt-[env(safe-area-inset-top)]';
+const BOTTOM_SHEET = 'max-md:max-h-[min(90dvh,100%)] max-md:rounded-t-xl max-md:border-x-0 max-md:border-b-0';
+const FULL_SHEET =
+  'phone:h-[100dvh] phone:max-w-none phone:border-0 phone:pt-[env(safe-area-inset-top)] phone:pb-[env(safe-area-inset-bottom)]';
 
 export type DialogSize = keyof typeof widths;
 
@@ -41,8 +45,12 @@ const FOCUSABLE =
  * topmost one answers the keyboard. Escape is marked handled, and the panel carries
  * `data-state="open"`, so page-level Escape handlers (leaving Settings) leave it alone. While an action runs,
  * `dismissible={false}` keeps it open (no Escape, backdrop or close button). `side="right"`
- * opens it as a panel along the right edge, full height, at the size's width. Other attributes
- * (`data-*`, `id`) go on the dialog element.
+ * opens it as a panel along the right edge, full height, at the size's width. `bare`: the
+ * children are the whole panel and bring their own header and close (a full-screen viewer,
+ * with `size="full"`); `title` still names the dialog. `flush`: the kit's header, and a body
+ * without padding whose content lays itself out and scrolls itself (a searchable list under a
+ * fixed search field). The overlay ends where the visible viewport does, so a sheet stays above
+ * a phone's on-screen keyboard. Other attributes (`data-*`, `id`) go on the dialog element.
  */
 export function Dialog({
   open = true,
@@ -58,6 +66,8 @@ export function Dialog({
   children,
   className,
   dismissible = true,
+  bare = false,
+  flush = false,
   ...rest
 }: Omit<HTMLAttributes<HTMLDivElement>, 'title' | 'onSubmit'> & {
   open?: boolean;
@@ -75,8 +85,13 @@ export function Dialog({
   className?: string;
   /** False while something runs that closing would interrupt. */
   dismissible?: boolean;
+  /** No header, body padding or footer: the children draw the whole panel. */
+  bare?: boolean;
+  /** The body has no padding and does not scroll: the children lay out and scroll themselves. */
+  flush?: boolean;
 }) {
   const panel = useRef<HTMLDivElement>(null);
+  const overlay = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const close = useRef(dismissible ? onClose : () => undefined);
   const submit = useRef(onSubmit);
@@ -131,15 +146,39 @@ export function Dialog({
     };
   }, [open]);
 
+  // `fixed` follows the layout viewport, which an on-screen keyboard does not shrink (iOS):
+  // the overlay ends where the visible viewport does, so a sheet sits above the keyboard.
+  useEffect(() => {
+    const visible = window.visualViewport;
+    const node = overlay.current;
+    if (!open || !visible || !node) return;
+    let last = '';
+    const sync = () => {
+      const bottom = `${Math.max(0, window.innerHeight - visible.height - visible.offsetTop)}px`;
+      if (bottom === last) return;
+      last = bottom;
+      node.style.bottom = bottom;
+    };
+    sync();
+    visible.addEventListener('resize', sync);
+    visible.addEventListener('scroll', sync);
+    return () => {
+      visible.removeEventListener('resize', sync);
+      visible.removeEventListener('scroll', sync);
+    };
+  }, [open]);
+
   if (!open || typeof document === 'undefined') return null;
 
   return createPortal(
     <div
+      ref={overlay}
       className={cn(
         'fixed inset-0 z-[9999] flex',
         side === 'right'
           ? 'items-stretch justify-end'
-          : 'items-center justify-center p-4 max-md:items-end max-md:p-0'
+          : 'items-center justify-center p-4 max-md:items-end max-md:p-0',
+        side !== 'right' && size === 'full' && 'phone:p-0'
       )}
     >
       <div
@@ -154,7 +193,7 @@ export function Dialog({
         aria-modal="true"
         data-state="open"
         aria-label={rest['aria-label'] ?? (typeof title === 'string' ? title : undefined)}
-        aria-labelledby={rest['aria-label'] || typeof title === 'string' ? undefined : titleId}
+        aria-labelledby={rest['aria-label'] || typeof title === 'string' || bare ? undefined : titleId}
         tabIndex={-1}
         className={cn(
           'relative z-10 flex max-h-full w-full flex-col border-border bg-background shadow-2xl outline-none',
@@ -172,37 +211,49 @@ export function Dialog({
           className
         )}
       >
-        <header className="flex items-start gap-3 px-5 pb-3 pt-5">
-          {icon ? (
-            <span className={cn('mt-0.5 shrink-0', tone === 'danger' ? 'text-destructive' : 'text-muted-foreground')}>
-              {icon}
-            </span>
-          ) : null}
-          <div className="min-w-0 flex-1">
-            <h2 id={titleId} className="text-base font-semibold text-foreground">{title}</h2>
-            {description ? <p className="mt-1 text-sm text-muted-foreground">{description}</p> : null}
-          </div>
-          <button
-            type="button"
-            aria-label="Close"
-            data-action="close"
-            disabled={!dismissible}
-            onClick={onClose}
-            className="touch-target -mr-1 -mt-1 inline-flex h-8 w-8 shrink-0 items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
-          >
-            <X size={16} />
-          </button>
-        </header>
-        {children ? (
-          <div data-dialog-body className="min-h-0 flex-1 space-y-3 overflow-auto px-5 pb-4 text-sm">
-            {children}
-          </div>
-        ) : null}
-        {footer ? (
-          <footer className="flex items-center justify-end gap-2 border-t border-border px-5 py-3 max-md:flex-wrap [&>:first-child:not(button)]:mr-auto">
-            {footer}
-          </footer>
-        ) : null}
+        {bare ? (
+          children
+        ) : (
+          <>
+            <header className="flex items-start gap-3 px-5 pb-3 pt-5">
+              {icon ? (
+                <span className={cn('mt-0.5 shrink-0', tone === 'danger' ? 'text-destructive' : 'text-muted-foreground')}>
+                  {icon}
+                </span>
+              ) : null}
+              <div className="min-w-0 flex-1">
+                <h2 id={titleId} className="text-base font-semibold text-foreground">{title}</h2>
+                {description ? <p className="mt-1 text-sm text-muted-foreground">{description}</p> : null}
+              </div>
+              <button
+                type="button"
+                aria-label="Close"
+                data-action="close"
+                disabled={!dismissible}
+                onClick={onClose}
+                className="touch-target -mr-1 -mt-1 inline-flex h-8 w-8 shrink-0 items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+              >
+                <X size={16} />
+              </button>
+            </header>
+            {children ? (
+              <div
+                data-dialog-body
+                className={cn(
+                  'min-h-0 flex-1 text-sm',
+                  flush ? 'flex flex-col overflow-hidden' : 'space-y-3 overflow-auto px-5 pb-4'
+                )}
+              >
+                {children}
+              </div>
+            ) : null}
+            {footer ? (
+              <footer className="flex items-center justify-end gap-2 border-t border-border px-5 py-3 max-md:flex-wrap [&>:first-child:not(button)]:mr-auto">
+                {footer}
+              </footer>
+            ) : null}
+          </>
+        )}
       </div>
     </div>,
     document.body

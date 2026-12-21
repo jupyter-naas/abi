@@ -1,5 +1,5 @@
 import type { LucideIcon } from 'lucide-react';
-import { User, Palette, Key, Bell, Laptop, KeyRound } from 'lucide-react';
+import { User, Palette, Key, Bell, Laptop, KeyRound, BarChart3 } from 'lucide-react';
 
 export type AccountSettingsNavItem = {
   href: string;
@@ -13,6 +13,7 @@ export const accountSettingsNav: AccountSettingsNavItem[] = [
   { href: '/account/profile', label: 'Profile', icon: User },
   { href: '/account/appearance', label: 'Appearance', icon: Palette },
   { href: '/account/api-keys', label: 'API Keys', icon: Key },
+  { href: '/account/usage', label: 'Usage', icon: BarChart3 },
   { href: '/account/notifications', label: 'Notifications', icon: Bell, feature: 'notifications' },
   { href: '/account/machines', label: 'Machines', icon: Laptop, feature: 'machines' },
   { href: '/account/logins', label: 'Logins', icon: KeyRound, feature: 'logins' },

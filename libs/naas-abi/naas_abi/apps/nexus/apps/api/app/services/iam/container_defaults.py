@@ -64,11 +64,12 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
     org_of,
     workspace_container,
 )
+from naas_abi.apps.nexus.apps.api.app.services.iam.ontologies_offer import has_every_file
 from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
+    SECTIONS,
     Item,
     Known,
     Offer,
-    in_offer_form,
     instances_only,
     offer_document,
     offer_of,
@@ -500,22 +501,45 @@ def platform_maps() -> Offer:
     )
 
 
+def not_held(offer: Offer, held: Offer, *, every_file: bool) -> Offer:
+    """``offer`` less what an allow-list holding ``held`` allows already: an item of a
+    module it holds whole, and an ontology file when it allows every one (``every_file``,
+    an organization's ``Ontologies`` statement). Written again, they would only fill it up
+    to ``policy.MAX_DOCUMENT_BYTES``."""
+    kept: dict[str, Any] = {
+        kind: frozenset(i for i in offer.items(kind) if not held.offers(kind, *i))
+        for kind in SECTIONS
+    }
+    if every_file:
+        kept["ontologies"] = frozenset()
+    return replace(offer, **kept)
+
+
 def widen_offer(iam: Any, policy_id: str | None, offer: Offer) -> bool:
     """Add ``offer`` to the allow-list ``policy_id`` (an "<O> access" or a
-    "<W> access" in offer form): never removes. A ceiling of an older version
-    (not in offer form) is left to the access migration. As ``api``; whether it
-    changed."""
+    "<W> access" that is an allow-list, ``feature_access.is_allow_list``: its access
+    levels and an organization's every-file statement set aside): never removes. A ceiling
+    of an older version (a wildcard) is left to the start's conversion (``access_model``
+    for a workspace's, ``organization_allow_lists`` for an organization's), which expands
+    the wildcard. As ``api``; whether it changed."""
+    from naas_abi.apps.nexus.apps.api.app.services.feature_access.service import (
+        is_allow_list,
+    )
+
     if not policy_id or offer.is_empty():
         return False
     try:
         policy = iam.get_policy(policy_id)
     except (IAMNotFoundError, ResourceNotFoundError):
         return False
-    if not in_offer_form(policy.document):
-        logger.info(f"{policy_id} ({policy.name}) is no allow-list yet: the access migration's")
+    if not is_allow_list(policy.document):
+        logger.info(
+            f"{policy_id} ({policy.name}) is no allow-list yet: it already allows everything, "
+            "until a start converts it"
+        )
         return False
     held = offer_of(policy.document)
-    wanted = held.merged(offer)
+    wanted = held.merged(not_held(offer, held, every_file=has_every_file(policy.document)))
     if wanted == held:
         return False
     iam.update_policy(

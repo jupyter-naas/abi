@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v6.2.1 (2026-12-21)
+
+### Bug Fixes
+
+- **nexus**: Convert an organization's older access into an allow-list at start
+  ([#2141](https://github.com/jupyter-naas/abi/pull/2141),
+  [`b35ad15`](https://github.com/jupyter-naas/abi/commit/b35ad15e06db526b884ba9ea4bf39bffddaf4b84))
+
+
 ## v6.2.0 (2026-12-17)
 
 ### Features

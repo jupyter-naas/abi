@@ -123,7 +123,7 @@ export function OrchestrationsSection({ collapsed, detailOnly }: { collapsed: bo
         title={`${job.name} · ${job.module_id} · ${status}`}
         data-orchestration={job.key}
         className={cn(
-          'flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-xs',
+          'flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-xs coarse:min-h-10',
           active ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground hover:bg-muted hover:text-foreground',
         )}
       >
@@ -131,7 +131,7 @@ export function OrchestrationsSection({ collapsed, detailOnly }: { collapsed: bo
         <span className="min-w-0 flex-1 truncate">{job.name}</span>
         {failed > 0 && (
           <span
-            className="shrink-0 rounded-full bg-destructive px-1.5 text-[10px] font-semibold leading-4 text-destructive-foreground"
+            className="shrink-0 rounded-full bg-destructive px-1.5 text-micro font-semibold leading-4 text-destructive-foreground"
             aria-label={`${failed} failed runs not seen`}
           >
             {failed}

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { BRAND_BOOT_STYLE_ID, BRAND_COLOR_BOOT, brandScopeOf, rememberBrandColors } from './brand-color-cache';
+import { BRAND_BOOT_STYLE_ID, BRAND_COLOR_BOOT, brandFromKept, brandScopeOf, keptBrandColors, rememberBrandColors } from './brand-color-cache';
 
 const boot = () => new Function(BRAND_COLOR_BOOT)();
 const sheet = () => document.getElementById(BRAND_BOOT_STYLE_ID)?.textContent ?? null;
@@ -77,5 +77,21 @@ describe('the brand colors kept for a hard refresh', () => {
     );
     boot();
     expect(sheet()).toBeNull();
+  });
+
+  it('reads the colors kept for a client-side return to that page', () => {
+    rememberBrandColors('/organizations/org-1/settings/general', {
+      '--color-primary': '#0057B8',
+      '--workspace-accent': '#0B1F3A',
+    });
+    expect(keptBrandColors('/organizations/org-1/settings/users')).toEqual({
+      '--color-primary': '#0057B8',
+      '--workspace-accent': '#0B1F3A',
+    });
+    expect(brandFromKept('/organizations/org-1/settings/general')).toEqual({
+      primary: '#0057B8',
+      accent: '#0B1F3A',
+    });
+    expect(brandFromKept('/organizations/org-2/settings/general')).toBeNull();
   });
 });

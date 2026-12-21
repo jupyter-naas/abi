@@ -40,6 +40,7 @@ from naas_abi.apps.nexus.apps.api.app.models import (
     WorkspaceModel,
 )
 from naas_abi.apps.nexus.apps.api.app.services.analytics.port import (
+    AccountUsageQueryPort,
     AnalyticsEventPort,
     AnalyticsQueryPort,
     AnalyticsScope,
@@ -448,6 +449,38 @@ def _per_slot(rows: Iterable[Any], window: PeriodWindow) -> tuple[int, ...]:
         if index is not None and int(index) in found:
             found[int(index)] = int(value or 0)
     return tuple(found[i] for i in range(len(window.slots)))
+
+
+class AccountUsageSecondaryAdapterPostgres(AccountUsageQueryPort):
+    def __init__(self, db: AsyncSession) -> None:
+        self.db = db
+
+    async def usage_page_views(
+        self, user_id: str, window: PeriodWindow, raw_since: datetime
+    ) -> list[tuple[str, int]]:
+        h = AnalyticsHourlyModel
+        e = AnalyticsEventModel
+        old = await self.db.execute(
+            select(h.page_path, func.sum(h.count))
+            .where(
+                h.user_id == user_id,
+                h.event_name == PAGE_VIEWED,
+                h.bucket_hour >= window.start,
+                h.bucket_hour < min(window.end, raw_since),
+            )
+            .group_by(h.page_path)
+        )
+        recent = await self.db.execute(
+            select(e.page_path, func.count())
+            .where(
+                e.user_id == user_id,
+                e.event_name == PAGE_VIEWED,
+                e.timestamp >= max(window.start, raw_since),
+                e.timestamp < window.end,
+            )
+            .group_by(e.page_path)
+        )
+        return [(path, int(count)) for path, count in [*old.all(), *recent.all()]]
 
 
 class AnalyticsSecondaryAdapterPostgresQueries(AnalyticsQueryPort):

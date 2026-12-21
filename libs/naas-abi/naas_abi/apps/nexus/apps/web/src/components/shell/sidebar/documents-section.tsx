@@ -31,7 +31,7 @@ export const DOCUMENTS_SECTION: OfficeSectionConfig<DocumentsSidebarView> = {
 };
 
 /** Documents sidebar: the file tree, or the open document's headings. */
-export function DocumentsSection(props: { collapsed: boolean; detailOnly?: boolean }) {
+export function DocumentsSection(props: { collapsed: boolean; detailOnly?: boolean; phoneList?: boolean }) {
   const outline = useDocumentsStore((s) => s.outline);
   const selectedIndex = useDocumentsStore((s) => s.selectedIndex);
   const setSelectedIndex = useDocumentsStore((s) => s.setSelectedIndex);

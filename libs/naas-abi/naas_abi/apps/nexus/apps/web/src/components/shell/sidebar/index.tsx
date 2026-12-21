@@ -21,7 +21,7 @@ import {
 import { isOfficeNestedPath } from './office-tree';
 import { getWorkspacePath } from './utils';
 import { panelFromPathChange } from '../home-route';
-import { dockShowsLabels } from '@/lib/shell-columns';
+import { DOCK_WIDTH_MIN, dockShowsLabels, TABLET_DOCK_ITEMS } from '@/lib/shell-columns';
 import { ColumnResizeHandle, useColumnResize } from '@/components/ui/split-pane';
 import { DockProfile } from './dock-profile';
 import { prefetchSectionPanel } from './section-panel';
@@ -31,6 +31,8 @@ import { RailBadgeMark, railLabel, useRailBadges } from './rail-badge';
 import { WorkspaceSwitcher } from '../workspace-switcher';
 import { useSettingsHref } from '@/hooks/use-avatar-settings-links';
 import { useFeatureEntryPath } from '@/hooks/use-feature-entry-path';
+import { readViewport } from '@/lib/use-viewport';
+import { isTabletShell, useIsTabletShell } from '../shell-panes';
 import { isNavFeatureOn, isNavFeaturePath, navEntries, navFeature, navHomePath, NAV_FEATURES, type NavFeature } from '../nav-registry';
 
 export function Sidebar() {
@@ -92,6 +94,8 @@ export function Sidebar() {
   const setSidebarNavOrder = useWorkspaceStore((s) => s.setSidebarNavOrder);
   const dockWidth = useWorkspaceStore((s) => s.dockWidth);
   const setDockWidth = useWorkspaceStore((s) => s.setDockWidth);
+  // A tablet's dock is compact (#2101): icons only, its width fixed, its lower items in More.
+  const tablet = useIsTabletShell();
 
   const fetchFiles = useFilesStore((s) => s.fetchFiles);
 
@@ -177,7 +181,14 @@ export function Sidebar() {
       urlSection: urlSection?.id ?? null,
       keepPanelClosed: ws.keepPanelClosedOnNextRoute,
       currentPanel: ws.activePanelSection,
+      lastPanel: ws.lastActivePanelSection,
     });
+    // Tablet (#2101): the column is a drawer, closed by any navigation the dock did not start
+    // (its click marked the path it left), and on a first load.
+    if (isTabletShell(readViewport()) && pendingSection?.from !== previousPath) {
+      if (ws.activePanelSection !== null) applyPanelFromRoute(null);
+      return;
+    }
     if (next === 'keep') return;
     // While the chat pane holds the column closed, the page's column waits for the pane.
     if (next !== null && ws.deferPanelToPane(next)) return;
@@ -206,6 +217,7 @@ export function Sidebar() {
     orderedSections.length,
     navMeasure?.item ?? 40,
     navMeasure?.padding ?? 24,
+    tablet ? TABLET_DOCK_ITEMS : undefined,
   );
   const visibleSections = dockLayout.scroll
     ? orderedSections
@@ -514,7 +526,7 @@ export function Sidebar() {
     };
   }, [moreOpen, overflowSections.length]);
 
-  const labeled = dockShowsLabels(dockWidth);
+  const labeled = !tablet && dockShowsLabels(dockWidth);
   const { isDragging: isResizing, handleDragStart } = useColumnResize(dockWidth, setDockWidth);
 
   useLayoutEffect(() => {
@@ -566,7 +578,7 @@ export function Sidebar() {
           'glass flex h-full flex-col border-r border-border/50 flex-shrink-0 select-none',
           !isResizing && 'transition-[width] duration-300',
         )}
-        style={{ width: dockWidth }}
+        style={{ width: tablet ? DOCK_WIDTH_MIN : dockWidth }}
         aria-label="Dock"
       >
       <WorkspaceSwitcher />
@@ -846,7 +858,9 @@ export function Sidebar() {
         document.body,
       )}
     </aside>
-      <ColumnResizeHandle onMouseDown={handleDragStart} label="Drag to resize dock" isActive={isResizing} />
+      {!tablet && (
+        <ColumnResizeHandle onMouseDown={handleDragStart} label="Drag to resize dock" isActive={isResizing} />
+      )}
     </>
   );
 }

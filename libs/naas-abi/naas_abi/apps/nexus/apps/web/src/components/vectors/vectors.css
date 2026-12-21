@@ -204,7 +204,7 @@
   padding: 6px 8px;
   background: color-mix(in srgb, var(--muted-foreground-hex) 6%, transparent);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   line-height: 16px;
   white-space: pre;
 }

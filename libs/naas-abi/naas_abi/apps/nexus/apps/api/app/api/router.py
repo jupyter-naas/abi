@@ -230,6 +230,7 @@ api_router.include_router(notifications_router, prefix="/notifications", tags=["
 api_router.include_router(transcribe.router, prefix="/transcribe", tags=["transcribe"])
 api_router.include_router(speech.router, prefix="/speech", tags=["speech"])
 api_router.include_router(analytics.router, prefix="/analytics", tags=["analytics"])
+api_router.include_router(analytics.usage_router, prefix="/auth", tags=["analytics"])
 # Analytics of an organization and of a workspace (their settings' Analytics section).
 api_router.include_router(
     analytics.organization_router, prefix="/organizations", tags=["analytics"]

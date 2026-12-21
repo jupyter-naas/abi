@@ -4,7 +4,7 @@
   display: flex;
   max-width: 16rem;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   min-height: 32px;
   min-width: 0;
   flex-shrink: 1;
@@ -66,7 +66,7 @@
   border: 1px solid var(--border-hex);
   border-radius: var(--org-border-radius, 0px);
   background: var(--background-hex);
-  padding: 8px 10px;
+  padding: var(--space-2) 10px;
   /* 16px minimum: iOS Safari zooms inputs below 16px */
   font-size: 16px;
   color: var(--foreground-hex);
@@ -161,7 +161,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   color: var(--muted-foreground-hex);
 }
 
@@ -186,7 +186,7 @@
 
 .chat-agent-selector-section-label {
   padding: var(--space-2) var(--space-2) var(--space-1);
-  font-size: 10px;
+  font-size: var(--font-size-micro);
   font-weight: var(--font-weight-semibold, 600);
   letter-spacing: 0.05em;
   text-transform: uppercase;
@@ -197,68 +197,6 @@
   padding: var(--space-4);
   font-size: var(--font-size-xs, 12px);
   color: var(--muted-foreground-hex);
-}
-
-/* Mobile bottom sheet */
-.chat-agent-selector-sheet-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 250;
-  border: none;
-  background: rgb(0 0 0 / 0.4);
-  cursor: pointer;
-}
-
-.chat-agent-selector-sheet {
-  position: fixed;
-  inset-inline: 0;
-  bottom: 0;
-  z-index: 251;
-  display: flex;
-  max-height: min(85vh, 560px);
-  flex-direction: column;
-  border-top: 1px solid var(--border-hex);
-  background: var(--background-hex);
-  box-shadow: 0 -4px 24px rgb(0 0 0 / 0.12);
-  padding-bottom: env(safe-area-inset-bottom, 0px);
-  animation: chat-agent-selector-sheet-in 0.2s ease-out;
-}
-
-@keyframes chat-agent-selector-sheet-in {
-  from {
-    transform: translateY(100%);
-  }
-  to {
-    transform: translateY(0);
-  }
-}
-
-.chat-agent-selector-sheet-header {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-4) var(--space-2);
-  border-bottom: 1px solid var(--border-hex);
-}
-
-.chat-agent-selector-sheet-header h2 {
-  margin: 0;
-  flex: 1;
-  font-size: var(--font-size-sm, 14px);
-  font-weight: var(--font-weight-semibold, 600);
-}
-
-.chat-agent-selector-sheet-close {
-  display: flex;
-  height: 32px;
-  width: 32px;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  border-radius: var(--org-border-radius, 0px);
-  background: transparent;
-  color: var(--muted-foreground-hex);
-  cursor: pointer;
 }
 
 /* Composer layout: textarea + one toolbar row (selector inline left).
@@ -277,7 +215,7 @@
   display: flex;
   flex-direction: column;
   gap: 0;
-  padding: 0 8px 6px;
+  padding: 0 var(--space-2) 6px;
 }
 
 .chat-composer-toolbar-row {
@@ -360,14 +298,14 @@
   border: 1px solid color-mix(in srgb, var(--border-hex) 50%, transparent);
   border-radius: var(--org-border-radius, 0px);
   background: var(--card-hex);
-  padding: 8px 12px;
+  padding: var(--space-2) var(--space-3);
 }
 
 /* Slides pane: shared Suggestions / Files drawer above the composer */
 .chat-slides-composer-chrome {
   display: flex;
   flex-direction: column;
-  padding: 0 0 8px;
+  padding: 0 0 var(--space-2);
 }
 
 .chat-slides-composer-drawer {
@@ -382,7 +320,7 @@
   min-width: 0;
   align-items: center;
   gap: 6px;
-  padding: 6px 8px;
+  padding: 6px var(--space-2);
   background: color-mix(in srgb, var(--muted-bg-hex) 88%, var(--card-hex));
 }
 
@@ -450,7 +388,7 @@
 
 .chat-slides-composer-empty {
   margin: 0;
-  padding: 10px 12px;
+  padding: 10px var(--space-3);
   font-size: 12px;
   color: var(--muted-foreground-hex);
 }
@@ -460,7 +398,7 @@
   max-height: 12rem;
   flex-direction: column;
   margin: 0;
-  padding: 4px 0;
+  padding: var(--space-1) 0;
   overflow: auto;
   list-style: none;
 }
@@ -470,7 +408,7 @@
   width: 100%;
   min-width: 0;
   align-items: flex-start;
-  gap: 8px;
+  gap: var(--space-2);
   padding: 7px 10px;
   border: none;
   background: transparent;
@@ -503,7 +441,7 @@ button.chat-slides-composer-row:hover {
 
 .chat-slides-composer-row-name {
   overflow: hidden;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   font-weight: 500;
   line-height: 1.3;
   color: var(--foreground-hex);
@@ -526,7 +464,7 @@ button.chat-slides-composer-row:hover {
 
 .chat-slides-composer-row-hint {
   overflow: hidden;
-  font-size: 10px;
+  font-size: var(--font-size-micro);
   line-height: 1.35;
   color: var(--muted-foreground-hex);
   text-overflow: ellipsis;
@@ -539,7 +477,7 @@ button.chat-slides-composer-row:hover {
   align-items: center;
   gap: 6px;
   margin: 0 0 6px;
-  padding: 6px 8px;
+  padding: 6px var(--space-2);
   border: 1px solid color-mix(in srgb, var(--border-hex) 50%, transparent);
   border-radius: var(--org-border-radius, 0px);
   background: color-mix(in srgb, var(--muted-bg-hex) 55%, transparent);
@@ -571,7 +509,7 @@ button.chat-slides-composer-row:hover {
   padding: 2px 5px;
   border: none;
   background: transparent;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   color: var(--muted-foreground-hex);
   cursor: pointer;
   text-align: left;
@@ -602,10 +540,10 @@ button.chat-slides-composer-row:hover {
    compact), above the composer box; the edge that hides more chips fades. */
 .chat-suggestion-chips {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
   overflow-x: auto;
   overscroll-behavior-x: contain;
-  padding: 0 12px 4px;
+  padding: 0 var(--space-3) var(--space-1);
 }
 
 .chat-suggestion-chip {
@@ -657,13 +595,33 @@ button.chat-slides-composer-row:hover {
   display: block;
 }
 
+/* The ring's percent, written where there is no hover tooltip (a touch screen). */
+.chat-context-usage-label {
+  display: none;
+}
+
+@media (hover: none) {
+  .chat-composer-action.chat-context-usage-trigger {
+    width: auto;
+    gap: var(--space-1);
+    padding: 0 6px;
+  }
+
+  .chat-context-usage-label {
+    display: inline;
+    font-size: var(--font-size-xs, 12px);
+    font-variant-numeric: tabular-nums;
+    color: var(--muted-foreground-hex);
+  }
+}
+
 .chat-context-usage-popover {
   position: absolute;
   z-index: 60;
   bottom: calc(100% + 8px);
   left: 0;
   width: min(240px, calc(100vw - 24px));
-  padding: 10px 12px;
+  padding: 10px var(--space-3);
   border: 1px solid var(--border-hex);
   border-radius: var(--org-border-radius, 0px);
   background: var(--card-hex);
@@ -674,7 +632,7 @@ button.chat-slides-composer-row:hover {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .chat-context-usage-popover-title {
@@ -706,7 +664,7 @@ button.chat-slides-composer-row:hover {
 .chat-context-usage-bar {
   display: flex;
   height: 4px;
-  margin-top: 8px;
+  margin-top: var(--space-2);
   overflow: hidden;
   border-radius: 999px;
   background: color-mix(in srgb, var(--muted-foreground-hex) 16%, transparent);
@@ -719,10 +677,10 @@ button.chat-slides-composer-row:hover {
 }
 
 .chat-context-usage-list {
-  margin-top: 8px;
+  margin-top: var(--space-2);
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
   padding: 0;
   list-style: none;
 }
@@ -731,7 +689,7 @@ button.chat-slides-composer-row:hover {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-2);
   font-size: 12px;
   color: var(--foreground-hex);
 }
@@ -758,8 +716,8 @@ button.chat-slides-composer-row:hover {
 }
 
 .chat-context-usage-footnote {
-  margin-top: 8px;
-  font-size: 11px;
+  margin-top: var(--space-2);
+  font-size: var(--font-size-caption);
   line-height: 1.3;
   color: var(--muted-foreground-hex);
 }
@@ -791,30 +749,57 @@ button.chat-slides-composer-row:hover {
   }
 }
 
+/* A phone held sideways (MEDIA.mobile's landscape half): the thread keeps most of the
+   390 px. In a conversation the suggestion chips step aside (a new chat keeps them), the
+   composer is tighter and grows to about three lines before it scrolls. */
+@media (max-height: 500px) and (pointer: coarse) {
+  .chat-composer-root {
+    padding-top: 0;
+    padding-bottom: max(4px, env(safe-area-inset-bottom, 0px));
+  }
+
+  .chat-composer-root.is-thread .chat-suggestion-chips {
+    display: none;
+  }
+
+  .chat-composer-root .chat-composer-field {
+    padding-top: 6px;
+    padding-bottom: 0;
+  }
+
+  .chat-composer-root .chat-composer-input {
+    max-height: 4.5rem;
+  }
+
+  .chat-composer-root .chat-composer-toolbar {
+    padding-bottom: 2px;
+  }
+}
+
 @media (max-width: 767px) {
   .chat-composer-root {
     padding-left: 0;
     padding-right: 0;
-    padding-top: 4px;
+    padding-top: var(--space-1);
   }
 
   .chat-composer-toolbar {
-    padding: 0 6px 4px;
+    padding: 0 6px var(--space-1);
   }
 }
 
 @media (min-width: 768px) {
   .chat-composer-toolbar {
-    padding: 0 12px 8px;
+    padding: 0 var(--space-3) var(--space-2);
   }
 
   .chat-composer-toolbar-row {
-    gap: 4px;
+    gap: var(--space-1);
   }
 
   .chat-composer-toolbar-start,
   .chat-composer-toolbar-end {
-    gap: 4px;
+    gap: var(--space-1);
   }
 
   .chat-composer-selector {
