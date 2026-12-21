@@ -13,6 +13,15 @@ import {
   refreshAfterMove,
   type MovePlan,
 } from './organization-move';
+import { testTranslator } from '@/i18n/testing';
+import type { Text } from '@/i18n/message';
+
+const t = testTranslator('en');
+/** A `Text` in English, as `useText()` shows it. */
+const text = (value: Text) => (typeof value === 'string' ? value : t(value.key as never, value.values as never));
+/** The sections as the confirmation shows them. */
+const shown = (sections: ReturnType<typeof planSections>) =>
+  sections.map((section) => ({ ...section, title: text(section.title), lines: section.lines.map(text) }));
 
 const ORGS = [
   { id: 'org-1', name: 'Acme', currentUserRole: 'admin' },
@@ -81,7 +90,7 @@ describe('moveTargets', () => {
 
 describe('planSections', () => {
   it('lists what is dropped, trimmed, detached, cancelled, kept and ended, without repeats', () => {
-    const sections = planSections(PLAN, 'Acme');
+    const sections = shown(planSections(PLAN, 'Acme'));
     expect(sections.map((s) => s.key)).toEqual(['dropped', 'trimmed', 'detached', 'invitations', 'kept', 'views']);
     expect(sections[0]).toEqual({
       key: 'dropped',
@@ -103,13 +112,15 @@ describe('planSections', () => {
 
 describe('losingLabel', () => {
   it('names a person the move takes out, with their role in the old organization', () => {
-    expect(losingLabel({ user_id: 'u-1', name: 'Ada', email: 'ada@example.org', role: 'admin' }, 'Acme')).toBe(
+    expect(text(losingLabel({ user_id: 'u-1', name: 'Ada', email: 'ada@example.org', role: 'admin' }, 'Acme'))).toBe(
       'Ada · ada@example.org (admin of Acme)'
     );
-    expect(losingLabel({ user_id: 'u-2', name: null, email: 'bo@example.org', role: 'owner' }, 'Acme')).toBe(
+    expect(text(losingLabel({ user_id: 'u-2', name: null, email: 'bo@example.org', role: 'owner' }, 'Acme'))).toBe(
       'bo@example.org (owner of Acme)'
     );
-    expect(losingLabel({ user_id: 'u-3', name: null, email: null, role: 'admin' }, 'Acme')).toBe('u-3 (admin of Acme)');
+    expect(text(losingLabel({ user_id: 'u-3', name: null, email: null, role: 'admin' }, 'Acme'))).toBe(
+      'u-3 (admin of Acme)'
+    );
   });
 });
 

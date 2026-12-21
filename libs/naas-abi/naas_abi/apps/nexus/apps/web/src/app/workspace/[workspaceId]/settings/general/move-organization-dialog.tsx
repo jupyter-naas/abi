@@ -1,6 +1,8 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useTranslations } from 'next-intl';
+import { useText, type Text } from '@/i18n/message';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog } from '@/components/ui/dialog';
@@ -39,11 +41,14 @@ export function MoveOrganizationDialog({
   onCancel: () => void;
   onMoved: (to: { id: string; label: string }) => Promise<void> | void;
 }) {
+  const t = useTranslations('settings.workspace.general.move');
+  const tc = useTranslations('common');
+  const text = useText();
   const [plan, setPlan] = useState<MovePlan | null>(null);
-  const [blocked, setBlocked] = useState<string | null>(null);
+  const [blocked, setBlocked] = useState<Text | null>(null);
   const [loading, setLoading] = useState(false);
   const [moving, setMoving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Text | null>(null);
   // The user ids of `losing` NOT kept: every one is kept until unticked.
   const [left, setLeft] = useState<Set<string>>(new Set());
   const targetId = to?.id;
@@ -110,47 +115,42 @@ export function MoveOrganizationDialog({
     <Dialog
       open={!!to}
       size="md"
-      title={`Move ${workspaceName} to ${to?.label ?? ''}`}
+      title={t('title', { workspace: workspaceName, organization: to?.label ?? '' })}
       onClose={moving ? () => undefined : onCancel}
       onSubmit={() => void confirm()}
       footer={
         <>
           <Button variant="ghost" onClick={onCancel} disabled={moving}>
-            Cancel
+            {tc('cancel')}
           </Button>
           <Button variant="primary" disabled={!ready} onClick={() => void confirm()} data-move-confirm="">
             {moving ? <Spinner size={14} /> : null}
-            Move workspace
+            {t('confirm')}
           </Button>
         </>
       }
     >
       <div className="space-y-3" data-move-plan="">
-        <p className="text-muted-foreground">
-          The workspace leaves {from.label} for {to?.label}. Its people, content and settings move with
-          it. What {from.label} gave it does not.
-        </p>
+        <p className="text-muted-foreground">{t('intro', { from: from.label, to: to?.label ?? '' })}</p>
         {loading ? (
           <p className="flex items-center gap-2 text-muted-foreground">
-            <Spinner size={14} /> Reading what the move changes…
+            <Spinner size={14} /> {t('reading')}
           </p>
         ) : null}
         {blocked ? (
           <div data-move-blocker="">
-            <Notice tone="error">{blocked}</Notice>
+            <Notice tone="error">{text(blocked)}</Notice>
           </div>
         ) : null}
         {!blocked && losing.length > 0 ? (
           <section data-move-losing="">
-            <h3 className="text-sm font-medium">Reach it through {from.label} only</h3>
-            <p className="text-sm text-muted-foreground">
-              Ticked, they stay as members of this workspace in {to?.label}. No mail is sent.
-            </p>
+            <h3 className="text-sm font-medium">{t('losingTitle', { organization: from.label })}</h3>
+            <p className="text-sm text-muted-foreground">{t('losingHint', { organization: to?.label ?? '' })}</p>
             <ul className="mt-1 space-y-1">
               {losing.map((person) => (
                 <li key={person.user_id}>
                   <Checkbox
-                    label={losingLabel(person, from.label)}
+                    label={text(losingLabel(person, from.label))}
                     checked={!left.has(person.user_id)}
                     disabled={moving}
                     onCheckedChange={(kept) => toggle(person.user_id, kept)}
@@ -162,14 +162,14 @@ export function MoveOrganizationDialog({
           </section>
         ) : null}
         {!blocked && plan && sections.length === 0 && losing.length === 0 ? (
-          <p data-move-nothing="">Nothing else changes.</p>
+          <p data-move-nothing="">{t('nothingElse')}</p>
         ) : null}
         {!blocked
           ? sections.map((section) => (
               <section key={section.key} data-move-section={section.key}>
-                <h3 className="text-sm font-medium">{section.title}</h3>
+                <h3 className="text-sm font-medium">{text(section.title)}</h3>
                 <ul className="list-disc pl-5 text-sm text-muted-foreground">
-                  {section.lines.map((line) => (
+                  {section.lines.map((line) => text(line)).map((line) => (
                     <li key={line}>{line}</li>
                   ))}
                 </ul>
@@ -178,7 +178,7 @@ export function MoveOrganizationDialog({
           : null}
         {error ? (
           <div data-move-error="">
-            <Notice tone="error">{error}</Notice>
+            <Notice tone="error">{text(error)}</Notice>
           </div>
         ) : null}
       </div>

@@ -37,5 +37,15 @@
     "text": "Failed to fetch branding",
     "file": "src/stores/organization.ts",
     "reason": "brandingError is a flag: the org sign-in page only tests it and shows its own message (auth namespace), never this text."
+  },
+  {
+    "text": "Wikipedia",
+    "file": "src/lib/search-scopes.ts",
+    "reason": "A web engine's brand name (WEB_ENGINES label), the same in every language."
+  },
+  {
+    "text": "DuckDuckGo",
+    "file": "src/lib/search-scopes.ts",
+    "reason": "A web engine's brand name (WEB_ENGINES label), the same in every language."
   }
 ]

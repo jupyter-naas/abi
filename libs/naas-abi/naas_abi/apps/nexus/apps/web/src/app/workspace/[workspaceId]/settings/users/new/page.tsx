@@ -2,6 +2,8 @@
 
 import { Suspense, useMemo } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
+import { useTranslations } from 'next-intl';
+import { useWorkspaceSettingsText } from '@/components/shell/settings-nav';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { WorkspaceCreateUserForm } from '@/components/people/workspace-create-user';
 import { AlertCircle } from 'lucide-react';
@@ -15,6 +17,8 @@ import { Loading } from '@/components/ui/spinner';
  * Opened from Add people's Create user, prefilled from `?email=` or `?name=`.
  */
 function WorkspaceCreateUser() {
+  const t = useTranslations('settings.workspace.users');
+  const pages = useWorkspaceSettingsText();
   const params = useParams();
   const router = useRouter();
   const search = useSearchParams();
@@ -23,12 +27,12 @@ function WorkspaceCreateUser() {
   const membersPath = `/workspace/${workspaceId}/settings/users`;
   const prefill = useMemo(() => createUserPrefill(search), [search]);
 
-  if (!workspace) return <Loading label="Loading workspace…" />;
+  if (!workspace) return <Loading label={t('loadingWorkspace')} />;
   // The API decides; a known role that may not add anyone is told so before typing.
   if (workspace.currentUserRole && !['owner', 'admin'].includes(workspace.currentUserRole)) {
     return (
       <Notice tone="error" icon={<AlertCircle size={14} />}>
-        Only workspace admins can add members.
+        {t('adminsOnly')}
       </Notice>
     );
   }
@@ -38,7 +42,7 @@ function WorkspaceCreateUser() {
       workspaceId={workspace.id}
       workspaceName={workspace.name}
       prefill={prefill}
-      back={{ href: membersPath, label: 'Users' }}
+      back={{ href: membersPath, label: pages.item('users') }}
       onCancel={() => router.push(membersPath)}
       onCreated={(created, warning) => {
         if (warning) {
@@ -56,8 +60,9 @@ function WorkspaceCreateUser() {
 }
 
 export default function WorkspaceCreateUserPage() {
+  const tc = useTranslations('common');
   return (
-    <Suspense fallback={<Loading label="Loading…" />}>
+    <Suspense fallback={<Loading label={tc('loading')} />}>
       <WorkspaceCreateUser />
     </Suspense>
   );

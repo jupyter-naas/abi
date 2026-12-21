@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
 import { LayoutGrid, Search } from 'lucide-react';
 import { ALL_VIEW_LIMIT } from '@/components/search/scope-views';
 import { TopicIcon } from '@/components/search/topic-icon';
@@ -25,6 +26,7 @@ import { getWorkspacePath } from './utils';
 export function SearchSection({ collapsed, detailOnly }: { collapsed: boolean; detailOnly?: boolean }) {
   const t = useTranslations('shell.sidebar.search');
   const tc = useTranslations('common');
+  const text = useText();
   const currentWorkspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
   const pathname = usePathname();
   const route = readSearchRoute(useSearchParams());
@@ -67,7 +69,7 @@ export function SearchSection({ collapsed, detailOnly }: { collapsed: boolean; d
         return (
           <div key={group.id} className="shell-sidebar-home-gutter mb-2 space-y-0.5">
             <div className="flex items-center justify-between px-2 py-1 text-xs font-medium text-muted-foreground">
-              <span>{group.label}</span>
+              <span>{text(group.label)}</span>
               {(group.id === 'web' ? webEngines.length : group.scopes.length) > 1 && (
                 <button type="button" className="text-micro hover:text-foreground"
                   onClick={() => {
@@ -95,13 +97,13 @@ export function SearchSection({ collapsed, detailOnly }: { collapsed: boolean; d
               return (
                 <div key={scope.id}>
                   <div className={rowClass(active === scope.id)}>
-                    <Link href={href(scope.id)} aria-current={active === scope.id ? 'page' : undefined} title={scope.description}
+                    <Link href={href(scope.id)} aria-current={active === scope.id ? 'page' : undefined} title={text(scope.description)}
                       className={cn('flex min-w-0 flex-1 items-center gap-2', !on && 'text-muted-foreground')}>
                       <TopicIcon name={scope.icon} className="flex-shrink-0" />
-                      <span className="flex-1 truncate">{scope.label}</span>
+                      <span className="flex-1 truncate">{text(scope.label)}</span>
                       {hits !== null && <span className="text-micro text-muted-foreground">{hits}</span>}
                     </Link>
-                    <ScopeSwitch label={scope.label} on={on} onChange={() => setScopeOn(scope.id, !on)} />
+                    <ScopeSwitch label={text(scope.label)} on={on} onChange={() => setScopeOn(scope.id, !on)} />
                   </div>
                 </div>
               );
