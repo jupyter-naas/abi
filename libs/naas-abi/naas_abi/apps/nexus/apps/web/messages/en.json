@@ -1384,6 +1384,39 @@
         "timedOut": "{format} export timed out",
         "failed": "{format} export failed",
         "failedWithDetail": "{format} export failed: {detail}"
+      },
+      "page": {
+        "reconnecting": "Reconnecting to existing runtime…",
+        "branchRaced": "{noun, select, document {Document branch sync raced; retry open or save. Abi can still edit via Forgejo.} workbook {Workbook branch sync raced; retry open or save. Abi can still edit via Forgejo.} other {Deck branch sync raced; retry open or save. Abi can still edit via Forgejo.}}",
+        "ensureFailed": "Runtime ensure failed ({status})",
+        "ensureUnavailable": "Runtime ensure unavailable",
+        "runtimePhase": "Runtime {phase}",
+        "sidecarNotReady": "Runtime up but sidecar not ready; Abi falls back to Forgejo",
+        "coderFallback": "Coder runtime unavailable; Abi can still edit via Forgejo",
+        "loadFailed": "{noun, select, document {Failed to load document} workbook {Failed to load workbook} other {Failed to load deck}}",
+        "refreshed": "{noun, select, workbook {{source, select, workspace {Workbook refreshed (workspace)} forgejo {Workbook refreshed (Forgejo snapshot)} other {Workbook refreshed}}} other {{source, select, workspace {Preview refreshed (workspace)} forgejo {Preview refreshed (Forgejo snapshot)} other {Preview refreshed}}}}",
+        "syncRaced": "{noun, select, document {Document sync raced on Forgejo; refresh to retry.} workbook {Workbook sync raced on Forgejo; refresh to retry.} other {Deck sync raced on Forgejo; refresh to retry.}}",
+        "discardTitle": "Discard your unsaved edits?",
+        "discardDescription": "Refresh loads the live workspace (Coder when ready; Forgejo snapshot otherwise) in place of your unsaved local edits.",
+        "updatedOnServer": "{noun, select, document {Document updated on server (unsaved local edits kept; use View → Refresh)} workbook {Workbook updated on server (unsaved local edits kept; use View → Refresh)} other {Deck updated on server (unsaved local edits kept; use View → Refresh)}}",
+        "saveFailed": "Save failed ({status})",
+        "saved": "{sha, select, none {Saved} other {Saved {sha}}}{newer, select, yes {; newer edits not saved yet} other {}}",
+        "copiedToMyFiles": "Copied to My Files: {path}",
+        "startedFromLive": "{format} started from live HTML (closest fit; fonts and wrap will differ from preview)",
+        "emptyExport": "{noun, select, document {Document is empty; nothing to export.} workbook {Workbook is empty; nothing to export.} other {Deck is empty; nothing to export.}}",
+        "downloadedHtml": "Downloaded self-contained HTML",
+        "replaceCodeTitle": "Replace your unsaved code edits?",
+        "replaceCodeDescription": "{noun, select, document {Unsaved code edits will be replaced by this page change.} other {Unsaved code edits will be replaced by this slide change.}}",
+        "unsaved": "Unsaved",
+        "coderUnavailable": "Coder runtime unavailable: {detail}",
+        "coderUnavailableDefault": "Abi will edit via Forgejo until Coder is back.",
+        "degraded": "{noun, select, document {Documents runtime degraded: {detail}} other {Sheets runtime degraded: {detail}}}",
+        "sidecarNotReadyDefault": "Sidecar not ready; Abi falls back to Forgejo."
+      },
+      "myFiles": {
+        "unavailable": "My Files is unavailable.",
+        "tooLarge": "{noun, select, document {Document is too large for My Files.} workbook {Workbook is too large for My Files.} other {Deck is too large for My Files.}}",
+        "copyFailed": "Could not copy to My Files."
       }
     },
     "templates": {
@@ -1420,6 +1453,20 @@
     "preview": {
       "title": "Documents preview",
       "loading": "Loading document…"
+    },
+    "page": {
+      "mutation": "{action, select, moved {Moved page} style {Applied paragraph style} pageBreak {Inserted page break} heading {Inserted heading} paragraph {Inserted paragraph} duplicated {Duplicated page} other {Deleted page}} ({index}/{count})",
+      "newHeading": "Heading",
+      "deleteConfirm": "Delete the selected page?",
+      "newDocument": "New document",
+      "pageSize": "A4 · 210 × 297 mm",
+      "agentWriting": "Abi is updating the document…"
+    },
+    "index": {
+      "badge": "{count, plural, one {# document} other {# documents}}{archived, plural, =0 {} one { · # archived} other { · # archived}}",
+      "description": "The documents of this workspace",
+      "new": "New document",
+      "loading": "Loading documents…"
     }
   },
   "sheets": {
@@ -1473,6 +1520,25 @@
       "addSheet": "Add sheet",
       "sheets": "Workbook sheets",
       "summary": "Sum: {sum} · Count: {count}"
+    },
+    "page": {
+      "mutation": "{action, select, moved {Moved sheet tab} inserted {Inserted sheet tab} duplicated {Duplicated sheet tab} other {Deleted sheet tab}} ({index}/{count})",
+      "deleteConfirm": "Delete the selected sheet tab?",
+      "saveBeforeExport": "Save your changes before exporting.",
+      "downloadedXlsx": "Downloaded Excel workbook with formulas preserved",
+      "saveBeforeChange": "Save your changes before changing sheets.",
+      "createFailed": "Could not create the workbook.",
+      "loading": "Loading workbook…",
+      "subtitle": "{count, plural, one {# sheet} other {# sheets}} · Changes save automatically",
+      "agentWriting": "SheetsAgent is updating the workbook…"
+    },
+    "index": {
+      "badge": "{count, plural, one {# workbook} other {# workbooks}}{archived, plural, =0 {} one { · # archived} other { · # archived}}",
+      "description": "The workbooks of this workspace",
+      "new": "New workbook",
+      "loading": "Loading sheets…",
+      "createFailed": "Could not create the workbook.",
+      "opening": "Opening Minimal Light…"
     }
   },
   "slides": {
@@ -1499,6 +1565,24 @@
     "preview": {
       "title": "Slides preview",
       "loading": "Loading slides…"
+    },
+    "page": {
+      "mutation": "{action, select, moved {Moved slide} inserted {Inserted slide} duplicated {Duplicated slide} other {Deleted slide}} ({index}/{count})",
+      "deleteConfirm": "Delete the selected slide?",
+      "newPresentation": "New presentation",
+      "subtitle": "HTML source · PPTX is a 1280x720 reconstruction (closest fit)",
+      "agentWriting": "Abi is updating the deck…",
+      "sidecarWarming": "Live edit sidecar warming; Preview uses saved HTML.",
+      "liveEditUnavailable": "Slides live-edit unavailable: {detail}",
+      "liveEditUnavailableDefault": "Preview still uses saved HTML.",
+      "liveEditDegraded": "Slides live-edit degraded: {detail}",
+      "liveEditDegradedDefault": "Sidecar not ready; Preview uses saved HTML."
+    },
+    "index": {
+      "badge": "{count, plural, one {# deck} other {# decks}}{archived, plural, =0 {} one { · # archived} other { · # archived}}",
+      "description": "The presentations of this workspace",
+      "new": "New deck",
+      "loading": "Loading decks…"
     }
   },
   "tasks": {},

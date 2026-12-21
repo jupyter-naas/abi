@@ -82,5 +82,20 @@
     "text": "A4 portrait",
     "file": "src/components/documents/documents-preview-fit.ts",
     "reason": "A CSS @page size value written into the print stylesheet, not words."
+  },
+  {
+    "text": "documents/ /document.html",
+    "file": "src/app/workspace/[workspaceId]/documents/[slug]/page.tsx",
+    "reason": "The document's file path in its git project, shown as the header's subtitle while it loads; a path, not words."
+  },
+  {
+    "text": "sheets/ /workbook.html",
+    "file": "src/app/workspace/[workspaceId]/sheets/[slug]/page.tsx",
+    "reason": "The workbook's file path in its git project, shown as the header's subtitle while it loads; a path, not words."
+  },
+  {
+    "text": "slides/ /deck.html",
+    "file": "src/app/workspace/[workspaceId]/slides/[slug]/page.tsx",
+    "reason": "The deck's file path in its git project, shown as the header's subtitle while it loads; a path, not words."
   }
 ]

@@ -1384,6 +1384,39 @@
         "timedOut": "L’export {format} a expiré",
         "failed": "L’export {format} a échoué",
         "failedWithDetail": "L’export {format} a échoué : {detail}"
+      },
+      "page": {
+        "reconnecting": "Reconnexion à l’environnement d’exécution existant…",
+        "branchRaced": "{noun, select, document {Conflit de synchronisation de la branche du document ; rouvrez-le ou enregistrez à nouveau. Abi peut toujours le modifier via Forgejo.} workbook {Conflit de synchronisation de la branche du classeur ; rouvrez-le ou enregistrez à nouveau. Abi peut toujours le modifier via Forgejo.} other {Conflit de synchronisation de la branche de la présentation ; rouvrez-la ou enregistrez à nouveau. Abi peut toujours la modifier via Forgejo.}}",
+        "ensureFailed": "Le démarrage de l’environnement d’exécution a échoué ({status})",
+        "ensureUnavailable": "Démarrage de l’environnement d’exécution indisponible",
+        "runtimePhase": "Environnement d’exécution : {phase}",
+        "sidecarNotReady": "Environnement d’exécution démarré mais sidecar pas prêt ; Abi passe par Forgejo",
+        "coderFallback": "Environnement Coder indisponible ; Abi peut toujours modifier via Forgejo",
+        "loadFailed": "{noun, select, document {Le document n’a pas pu être chargé} workbook {Le classeur n’a pas pu être chargé} other {La présentation n’a pas pu être chargée}}",
+        "refreshed": "{noun, select, workbook {{source, select, workspace {Classeur actualisé (espace de travail)} forgejo {Classeur actualisé (instantané Forgejo)} other {Classeur actualisé}}} other {{source, select, workspace {Aperçu actualisé (espace de travail)} forgejo {Aperçu actualisé (instantané Forgejo)} other {Aperçu actualisé}}}}",
+        "syncRaced": "{noun, select, document {Conflit de synchronisation du document sur Forgejo ; actualisez pour réessayer.} workbook {Conflit de synchronisation du classeur sur Forgejo ; actualisez pour réessayer.} other {Conflit de synchronisation de la présentation sur Forgejo ; actualisez pour réessayer.}}",
+        "discardTitle": "Abandonner vos modifications non enregistrées ?",
+        "discardDescription": "Actualiser charge l’espace de travail en direct (Coder s’il est prêt, sinon l’instantané Forgejo) à la place de vos modifications locales non enregistrées.",
+        "updatedOnServer": "{noun, select, document {Document mis à jour sur le serveur (modifications locales non enregistrées conservées ; utilisez Affichage → Actualiser)} workbook {Classeur mis à jour sur le serveur (modifications locales non enregistrées conservées ; utilisez Affichage → Actualiser)} other {Présentation mise à jour sur le serveur (modifications locales non enregistrées conservées ; utilisez Affichage → Actualiser)}}",
+        "saveFailed": "L’enregistrement a échoué ({status})",
+        "saved": "{sha, select, none {Enregistré} other {Enregistré {sha}}}{newer, select, yes { ; les modifications plus récentes ne sont pas encore enregistrées} other {}}",
+        "copiedToMyFiles": "Copié dans Mes fichiers : {path}",
+        "startedFromLive": "{format} lancé depuis le HTML en direct (rendu au plus proche ; polices et retours à la ligne différeront de l’aperçu)",
+        "emptyExport": "{noun, select, document {Le document est vide ; rien à exporter.} workbook {Le classeur est vide ; rien à exporter.} other {La présentation est vide ; rien à exporter.}}",
+        "downloadedHtml": "HTML autonome téléchargé",
+        "replaceCodeTitle": "Remplacer vos modifications de code non enregistrées ?",
+        "replaceCodeDescription": "{noun, select, document {Les modifications de code non enregistrées seront remplacées par ce changement de page.} other {Les modifications de code non enregistrées seront remplacées par ce changement de diapositive.}}",
+        "unsaved": "Non enregistré",
+        "coderUnavailable": "Environnement Coder indisponible : {detail}",
+        "coderUnavailableDefault": "Abi modifiera via Forgejo jusqu’au retour de Coder.",
+        "degraded": "{noun, select, document {Environnement de Documents dégradé : {detail}} other {Environnement de Feuilles de calcul dégradé : {detail}}}",
+        "sidecarNotReadyDefault": "Sidecar pas prêt ; Abi passe par Forgejo."
+      },
+      "myFiles": {
+        "unavailable": "Mes fichiers est indisponible.",
+        "tooLarge": "{noun, select, document {Le document est trop volumineux pour Mes fichiers.} workbook {Le classeur est trop volumineux pour Mes fichiers.} other {La présentation est trop volumineuse pour Mes fichiers.}}",
+        "copyFailed": "La copie dans Mes fichiers a échoué."
       }
     },
     "templates": {
@@ -1420,6 +1453,20 @@
     "preview": {
       "title": "Aperçu du document",
       "loading": "Chargement du document…"
+    },
+    "page": {
+      "mutation": "{action, select, moved {Page déplacée} style {Style de paragraphe appliqué} pageBreak {Saut de page inséré} heading {Titre inséré} paragraph {Paragraphe inséré} duplicated {Page dupliquée} other {Page supprimée}} ({index}/{count})",
+      "newHeading": "Titre",
+      "deleteConfirm": "Supprimer la page sélectionnée ?",
+      "newDocument": "Nouveau document",
+      "pageSize": "A4 · 210 × 297 mm",
+      "agentWriting": "Abi met à jour le document…"
+    },
+    "index": {
+      "badge": "{count, plural, one {# document} other {# documents}}{archived, plural, =0 {} one { · # archivé} other { · # archivés}}",
+      "description": "Les documents de cet espace de travail",
+      "new": "Nouveau document",
+      "loading": "Chargement des documents…"
     }
   },
   "sheets": {
@@ -1473,6 +1520,25 @@
       "addSheet": "Ajouter une feuille",
       "sheets": "Feuilles du classeur",
       "summary": "Somme : {sum} · Nombre : {count}"
+    },
+    "page": {
+      "mutation": "{action, select, moved {Onglet déplacé} inserted {Onglet inséré} duplicated {Onglet dupliqué} other {Onglet supprimé}} ({index}/{count})",
+      "deleteConfirm": "Supprimer l’onglet sélectionné ?",
+      "saveBeforeExport": "Enregistrez vos modifications avant d’exporter.",
+      "downloadedXlsx": "Classeur Excel téléchargé, formules conservées",
+      "saveBeforeChange": "Enregistrez vos modifications avant de changer de feuille.",
+      "createFailed": "Le classeur n’a pas pu être créé.",
+      "loading": "Chargement du classeur…",
+      "subtitle": "{count, plural, one {# feuille} other {# feuilles}} · Les modifications sont enregistrées automatiquement",
+      "agentWriting": "SheetsAgent met à jour le classeur…"
+    },
+    "index": {
+      "badge": "{count, plural, one {# classeur} other {# classeurs}}{archived, plural, =0 {} one { · # archivé} other { · # archivés}}",
+      "description": "Les classeurs de cet espace de travail",
+      "new": "Nouveau classeur",
+      "loading": "Chargement des feuilles de calcul…",
+      "createFailed": "Le classeur n’a pas pu être créé.",
+      "opening": "Ouverture de Minimal Light…"
     }
   },
   "slides": {
@@ -1499,6 +1565,24 @@
     "preview": {
       "title": "Aperçu de la présentation",
       "loading": "Chargement des diapositives…"
+    },
+    "page": {
+      "mutation": "{action, select, moved {Diapositive déplacée} inserted {Diapositive insérée} duplicated {Diapositive dupliquée} other {Diapositive supprimée}} ({index}/{count})",
+      "deleteConfirm": "Supprimer la diapositive sélectionnée ?",
+      "newPresentation": "Nouvelle présentation",
+      "subtitle": "Source HTML · le PPTX est une reconstruction en 1280x720 (rendu au plus proche)",
+      "agentWriting": "Abi met à jour la présentation…",
+      "sidecarWarming": "Le sidecar de modification en direct démarre ; l’aperçu utilise le HTML enregistré.",
+      "liveEditUnavailable": "Modification en direct des présentations indisponible : {detail}",
+      "liveEditUnavailableDefault": "L’aperçu utilise toujours le HTML enregistré.",
+      "liveEditDegraded": "Modification en direct des présentations dégradée : {detail}",
+      "liveEditDegradedDefault": "Sidecar pas prêt ; l’aperçu utilise le HTML enregistré."
+    },
+    "index": {
+      "badge": "{count, plural, one {# présentation} other {# présentations}}{archived, plural, =0 {} one { · # archivée} other { · # archivées}}",
+      "description": "Les présentations de cet espace de travail",
+      "new": "Nouvelle présentation",
+      "loading": "Chargement des présentations…"
     }
   },
   "tasks": {},
