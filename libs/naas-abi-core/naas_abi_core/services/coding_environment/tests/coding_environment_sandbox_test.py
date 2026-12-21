@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
 
@@ -47,8 +48,14 @@ VALUE = "sk-model-key-that-must-stay-hidden"
 class Events:
     def __init__(self) -> None:
         self.published: list = []
+        self.threads: dict[str, int] = {}
+        # Set to make each emit wait (a slow event store); None: at once.
+        self.hold: threading.Event | None = None
 
     def emit(self, event) -> None:
+        self.threads[type(event).__name__] = threading.get_ident()
+        if self.hold is not None:
+            self.hold.wait(10)
         self.published.append(event)
 
     def of(self, name: str) -> list:
@@ -570,6 +577,31 @@ def test_a_service_with_no_sandbox_adapter_holds_no_credential():
         )
     with pytest.raises(NotImplementedError):
         ce.use_mcp_endpoint("https://api.example.com/mcp")
+
+
+def test_the_event_of_a_process_is_written_off_the_event_loop(world):
+    """A slow event store never stops the loop: the open returns its process
+    while the emit waits, in a worker thread."""
+    alice = _owner(world, "alice", "Use")
+    env = _provision(world, alice)
+    world.events.hold = threading.Event()
+
+    async def run() -> tuple[int, bytes]:
+        with _for(world, alice):
+            process = await world.ce.open_process(
+                workspace_id=env, argv=["/bin/echo", "x"], tty=False
+            )
+        # The emit still waits, and the loop runs the process's stream.
+        output = await _output(process)
+        assert world.events.of("SandboxProcessOpened") == []
+        world.events.hold.set()
+        return threading.get_ident(), output
+
+    loop_thread, output = asyncio.run(run())
+    assert output.strip() == b"x"
+    (opened,) = world.events.of("SandboxProcessOpened")
+    assert opened.program == "echo"
+    assert world.events.threads["SandboxProcessOpened"] != loop_thread
 
 
 def test_a_process_and_each_credential_are_recorded_never_a_value_or_an_argument(

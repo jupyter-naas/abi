@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import re
 import threading
 import time
@@ -966,13 +967,17 @@ class CodingEnvironmentService(ServiceBase):
             rows=rows,
         )
         # The program and how many arguments: never the arguments or the env.
-        self.__publish_event(
-            SandboxProcessOpened(
-                workspace_id=workspace_id,
-                program=PurePosixPath(argv[0]).name if argv else None,
-                argument_count=max(len(argv) - 1, 0),
-                tty=tty,
-            )
+        event = SandboxProcessOpened(
+            workspace_id=workspace_id,
+            program=PurePosixPath(argv[0]).name if argv else None,
+            argument_count=max(len(argv) - 1, 0),
+            tty=tty,
+        )
+        # The emit writes the event store and broadcasts: in a worker thread, in
+        # this context, never on the event loop. Not awaited: a cancel of this
+        # call never loses the process it opened.
+        asyncio.get_running_loop().run_in_executor(
+            None, contextvars.copy_context().run, self.__publish_event, event
         )
         return process
 
