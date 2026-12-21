@@ -50,8 +50,6 @@
   "src/app/organizations/[orgId]/settings/workspaces/workspace-owner-select.tsx": 9,
   "src/app/organizations/[orgId]/settings/workspaces/workspaces.tsx": 32,
   "src/app/organizations/page.tsx": 7,
-  "src/app/settings/general/general-model.ts": 29,
-  "src/app/settings/general/general.tsx": 28,
   "src/app/settings/system/agents/agents-model.ts": 5,
   "src/app/settings/system/agents/agents.tsx": 41,
   "src/app/settings/system/data/browser.tsx": 28,
