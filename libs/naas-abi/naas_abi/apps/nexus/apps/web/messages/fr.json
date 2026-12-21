@@ -431,7 +431,7 @@
           "expandNode": "Développer {name}",
           "noMatchingClasses": "Aucune classe correspondante.",
           "searchLabel": "Rechercher des instances et des classes",
-          "searchPlaceholder": "Rechercher des instances et des classes…",
+          "searchPlaceholder": "Instances et classes…",
           "searchResults": "Résultats de recherche",
           "typeTwoCharacters": "Saisissez au moins deux caractères.",
           "noMatchingInstancesOrClasses": "Aucune instance ni classe correspondante dans les graphes sélectionnés.",
@@ -3200,7 +3200,7 @@
         "folderPlaceholder": "Recherche/PHASES"
       },
       "searchBar": {
-        "placeholder": "Rechercher dans le graphe — trouvez une classe ou une instance par son nom…",
+        "placeholder": "Rechercher une classe ou une instance…",
         "failed": "La recherche a échoué",
         "noMatches": "Aucun résultat"
       },
@@ -11105,7 +11105,7 @@
         "featuresPages": "les pages Fonctionnalités",
         "noMatch": "Aucune page ne correspond.",
         "search": "Rechercher dans les paramètres",
-        "searchPlaceholder": "Rechercher dans les paramètres…",
+        "searchPlaceholder": "Paramètres…",
         "resizeNav": "Faire glisser pour redimensionner la navigation des paramètres",
         "subgroupToggle": "{open, select, true {Replier} other {Déplier}} {label}"
       },
