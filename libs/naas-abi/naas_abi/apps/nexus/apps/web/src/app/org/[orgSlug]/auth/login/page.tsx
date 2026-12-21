@@ -3,7 +3,9 @@
 import { useState, useEffect } from 'react';
 import { useRouter, useParams } from 'next/navigation';
 import Link from 'next/link';
+import { useTranslations } from 'next-intl';
 import { Loader2, AlertCircle } from 'lucide-react';
+import { msg, useText, type Message } from '@/i18n/message';
 import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/stores/auth';
 import { getApiUrl } from '@/lib/config';
@@ -30,13 +32,17 @@ export default function OrgLoginPage() {
   const { routeLogin, signInWithProvider, isLoading, error, clearError, isAuthenticated, logout, user } =
     useAuthStore();
   const { fetchBranding, brandingLoading, brandingError } = useOrganizationStore();
+  const t = useTranslations('auth.login');
+  const to = useTranslations('auth.orgLogin');
+  const tc = useTranslations('common');
+  const text = useText();
 
   const [email, setEmail] = useState('');
   const [providers, setProviders] = useState<{ name: string; display_name: string }[]>([]);
   const [defaultProvider, setDefaultProvider] = useState<string | null>(null);
   const [providersLoaded, setProvidersLoaded] = useState(false);
   const [redirecting, setRedirecting] = useState(false);
-  const [fieldError, setFieldError] = useState<string | null>(null);
+  const [fieldError, setFieldError] = useState<Message | null>(null);
   const [mounted, setMounted] = useState(false);
   const [branding, setBranding] = useState<OrganizationBranding | null>(null);
   const [shouldCheckAuth, setShouldCheckAuth] = useState(true);
@@ -108,7 +114,7 @@ export default function OrgLoginPage() {
 
     const address = email.trim();
     if (!address) {
-      setFieldError('Email is required');
+      setFieldError(msg('auth.login.emailRequired'));
       return;
     }
     setFieldError(null);
@@ -116,7 +122,7 @@ export default function OrgLoginPage() {
     // The organization's verified domain routes to its provider, else the default.
     const provider = (await routeLogin(address)) ?? defaultProvider;
     if (!provider) {
-      setFieldError('Choose how to sign in with one of the providers below.');
+      setFieldError(msg('auth.login.chooseProvider'));
       return;
     }
     setRedirecting(true);
@@ -202,7 +208,7 @@ export default function OrgLoginPage() {
       {brandingError && (
         <div className="mb-4 flex items-center gap-2 rounded-lg bg-yellow-500/10 p-3 text-sm text-yellow-500">
           <AlertCircle size={16} />
-          <span>Organization &quot;{orgSlug}&quot; not found. Showing default login.</span>
+          <span>{to('notFound', { slug: orgSlug })}</span>
         </div>
       )}
 
@@ -211,10 +217,10 @@ export default function OrgLoginPage() {
         <div className="mb-4 flex flex-col gap-2 rounded-lg bg-orange-500/10 p-4 text-sm text-orange-500 border border-orange-500/20">
           <div className="flex items-center gap-2">
             <AlertCircle size={16} />
-            <span className="font-medium">You&apos;re logged in as {user?.email}</span>
+            <span className="font-medium">{to('signedInAs', { email: user?.email ?? '' })}</span>
           </div>
           <p className="text-xs">
-            This account doesn&apos;t have access to {branding?.name || orgSlug}. Please log out and sign in with an account that has access to this organization.
+            {to('noAccess', { organization: branding?.name || orgSlug })}
           </p>
           <button
             onClick={() => {
@@ -224,7 +230,7 @@ export default function OrgLoginPage() {
             }}
             className="mt-2 self-start rounded-md bg-orange-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-orange-600 transition-colors"
           >
-            Log out and try again
+            {to('logOutAndRetry')}
           </button>
         </div>
       )}
@@ -289,10 +295,10 @@ export default function OrgLoginPage() {
 
         <div className="mb-6 text-center">
           <h1 className="text-2xl font-bold" style={{ color: textColor || undefined }}>
-            Welcome
+            {to('welcome')}
           </h1>
           <p className="mt-2 text-sm" style={{ color: mutedTextColor || undefined }}>
-            Sign in to continue
+            {t('subtitle')}
           </p>
         </div>
 
@@ -307,7 +313,7 @@ export default function OrgLoginPage() {
         {providers.length === 0 ? (
           <div className="flex items-center gap-2 rounded-lg bg-destructive/10 p-3 text-sm text-destructive">
             <AlertCircle size={16} />
-            <span>No identity provider is configured. Ask an administrator to set one up.</span>
+            <span>{t('noProvider')}</span>
           </div>
         ) : (
         <form onSubmit={handleSubmit} className="space-y-4">
@@ -318,7 +324,7 @@ export default function OrgLoginPage() {
               className="text-sm font-medium"
               style={{ color: textColor || undefined }}
             >
-              Email
+              {tc('email')}
             </label>
             <input
               id="email"
@@ -328,7 +334,7 @@ export default function OrgLoginPage() {
                 setEmail(e.target.value);
                 if (fieldError) setFieldError(null);
               }}
-              placeholder="you@example.com"
+              placeholder={t('emailPlaceholder')}
               required
               disabled={isLoading || redirecting}
               className={cn(
@@ -342,7 +348,7 @@ export default function OrgLoginPage() {
               )}
               style={inputStyle}
             />
-            {fieldError && <p className="text-xs text-destructive">{fieldError}</p>}
+            {fieldError && <p className="text-xs text-destructive">{text(fieldError)}</p>}
           </div>
 
           {/* Submit Button */}
@@ -365,10 +371,10 @@ export default function OrgLoginPage() {
             {redirecting ? (
               <>
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                Redirecting...
+                {t('redirecting')}
               </>
             ) : (
-              'Continue'
+              tc('continue')
             )}
           </button>
         </form>
@@ -395,7 +401,7 @@ export default function OrgLoginPage() {
                 )}
                 style={{ borderRadius: buttonRadius || undefined, color: textColor || undefined }}
               >
-                Continue with {provider.display_name}
+                {t('continueWith', { provider: provider.display_name })}
               </button>
             ))}
           </div>
@@ -405,21 +411,25 @@ export default function OrgLoginPage() {
       {/* Footer -- controlled by org config */}
       {(branding?.showTermsFooter ?? true) && (
         <p className="mt-8 text-center text-caption" style={{ color: subtitleColor || 'var(--muted-foreground)' }}>
-          By signing in, you agree to our{' '}
-          <Link href="/terms" className="hover:underline">
-            Terms of Service
-          </Link>
-          {' '}and{' '}
-          <Link href="/privacy" className="hover:underline">
-            Privacy Policy
-          </Link>
+          {t.rich('terms', {
+            terms: (chunks) => (
+              <Link href="/terms" className="hover:underline">
+                {chunks}
+              </Link>
+            ),
+            privacy: (chunks) => (
+              <Link href="/privacy" className="hover:underline">
+                {chunks}
+              </Link>
+            ),
+          })}
         </p>
       )}
 
       {/* Powered by NEXUS */}
       {(branding?.showPoweredBy ?? true) && (
         <p className="mt-4 text-center text-caption" style={{ color: subtitleColor || 'rgba(255,255,255,0.3)' }}>
-          Powered by NEXUS
+          {t('poweredBy', { product: 'NEXUS' })}
         </p>
       )}
 

@@ -53,6 +53,7 @@ export function isLabel(value: string | null | undefined): boolean {
   if (/^[a-z0-9_.:\-/[\]@]+$/.test(t)) return false; // identifiers, keys, class names
   if (/^[A-Z0-9_]+$/.test(t)) return false; // CONSTANTS
   if (/^[a-z][a-zA-Z0-9]*$/.test(t)) return false; // camelCase
+  if (/^[a-z][a-zA-Z0-9]*(\.[a-zA-Z0-9_]+)+$/.test(t)) return false; // a catalog key (`shell.desktopOnly.use`)
   if (/^([a-z0-9:\-/[\].#%()!]+\s+)+[a-z0-9:\-/[\].#%()!]+$/.test(t) && /-|:/.test(t)) return false; // tailwind classes
   return true;
 }

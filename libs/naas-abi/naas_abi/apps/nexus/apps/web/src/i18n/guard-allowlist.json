@@ -1,1 +1,26 @@
-[]
+[
+  {
+    "text": "url( )",
+    "reason": "A CSS background-image value built from the branding's image URL, not words."
+  },
+  {
+    "text": "curl -H \"Authorization: Bearer abi_pk_your_api_key\" \\",
+    "file": "src/app/account/api-keys/api-keys.tsx",
+    "reason": "A shell command shown as code: the same in every language."
+  },
+  {
+    "text": "Tool",
+    "file": "src/stores/workspace.ts",
+    "reason": "The default of the API's step prefix, a protocol value ('Tool' | 'Agent' | 'Handoff to' | 'Routing to') compared by the chat, not a label; the chat translates it where it shows it (S2)."
+  },
+  {
+    "text": "Main production branch",
+    "file": "src/stores/workspace.ts",
+    "reason": "Record data of a workspace branch (WorkspaceBranch.description) that no page renders."
+  },
+  {
+    "text": "Main branch",
+    "file": "src/stores/workspace.ts",
+    "reason": "Record data of a workspace branch (WorkspaceBranch.description) that no page renders."
+  }
+]

@@ -10,6 +10,8 @@
  * says what it does not cover in `note`. Moving a feature to a server-side
  * index changes its provider only.
  */
+import { formatter, mediumDate } from '@/i18n/format';
+import { msg, translate, type Message } from '@/i18n/message';
 import { getApiUrl } from '@/lib/config';
 import { termViews } from '@/lib/ontology-navigation';
 import { rankItems, type ScopeHit, type ScopeResult, type SearchScope } from '@/lib/search-scopes';
@@ -29,6 +31,12 @@ type Provider = (q: string, ctx: ProviderContext) => Promise<ScopeResult>;
 const ws = (ctx: ProviderContext, path: string) => `/workspace/${encodeURIComponent(ctx.workspaceId)}${path}`;
 const href = (value: string): ScopeHit['action'] => ({ kind: 'href', href: value });
 
+// The results are texts in the page's language, made when the scope runs (the search pages show
+// `title`, `subtitle` and `note` as they are, and an error's `message`).
+const updated = (value: string | null | undefined): string | null =>
+  value ? translate(msg('shell.sidebar.search.providers.updated', { date: mediumDate(formatter(), value) })) : null;
+const untitledChat = () => translate(msg('shell.sidebar.search.providers.untitledChat'));
+
 // Lists that do not change while someone types, and that no feature store keeps: fetched
 // once a minute per workspace. The feature lists (Office, Datasets, Vectors) are read through
 // the resource cache instead (`lib/feature-list-cache.ts`), the same answer the pages show.
@@ -47,7 +55,7 @@ async function getJson<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 async function okJson<T>(response: Response): Promise<T> {
-  if (!response.ok) throw new Error(`Request failed (${response.status})`);
+  if (!response.ok) throw new Error(translate(msg('shell.sidebar.search.providers.requestFailed', { status: response.status })));
   return response.json() as Promise<T>;
 }
 
@@ -62,7 +70,7 @@ function officeProvider(kind: 'documents' | 'slides' | 'sheets'): Provider {
       hits: ranked.items.map(p => ({
         id: p.slug,
         title: p.title || p.slug,
-        subtitle: p.updated_at ? `Updated ${new Date(p.updated_at).toLocaleDateString()}` : null,
+        subtitle: updated(p.updated_at),
         action: href(ws(ctx, `/${kind}/${encodeURIComponent(p.slug)}`)),
       })),
     };
@@ -99,13 +107,13 @@ const PROVIDERS: Record<string, Provider> = {
       getJson<{ id: string; title: string; archived?: boolean; updated_at?: string | null }[]>(
         `/api/chat/conversations?workspace_id=${encodeURIComponent(ctx.workspaceId)}&limit=200`,
       ));
-    const ranked = rankItems(conversations.filter(c => !c.archived), q, c => [c.title || 'Untitled chat'], ctx.limit);
+    const ranked = rankItems(conversations.filter(c => !c.archived), q, c => [c.title || untitledChat()], ctx.limit);
     return {
       hasMore: ranked.hasMore,
       hits: ranked.items.map(c => ({
         id: c.id,
-        title: c.title || 'Untitled chat',
-        subtitle: c.updated_at ? `Updated ${new Date(c.updated_at).toLocaleDateString()}` : null,
+        title: c.title || untitledChat(),
+        subtitle: updated(c.updated_at),
         action: href(ws(ctx, `/chat/${encodeURIComponent(c.id)}`)),
       })),
     };
@@ -118,11 +126,11 @@ const PROVIDERS: Record<string, Provider> = {
     const files = data.files.slice(0, ctx.limit);
     return {
       hasMore: data.files.length > ctx.limit,
-      note: 'File names in the top folder of Workspace Files.',
+      note: translate(msg('shell.sidebar.search.providers.filesNote')),
       hits: files.map(f => ({
         id: f.path,
         title: f.name,
-        subtitle: f.type === 'folder' ? 'Folder' : f.path,
+        subtitle: f.type === 'folder' ? translate(msg('shell.sidebar.search.providers.folder')) : f.path,
         action: { kind: 'file', source: 'workspace-files', path: f.path, type: f.type === 'folder' ? 'folder' : 'file' },
       })),
     };
@@ -142,7 +150,7 @@ const PROVIDERS: Record<string, Provider> = {
       hits: ranked.items.map(d => ({
         id: `${d.namespace}.${d.name}`,
         title: d.name,
-        subtitle: `${d.namespace} · ${d.columns.length} columns`,
+        subtitle: translate(msg('shell.sidebar.search.providers.datasetSubtitle', { namespace: d.namespace, count: d.columns.length })),
         action: href(ws(ctx, `/datasets/${encodeURIComponent(d.namespace)}/${encodeURIComponent(d.name)}`)),
       })),
     };
@@ -158,7 +166,11 @@ const PROVIDERS: Record<string, Provider> = {
       hits: ranked.items.map(c => ({
         id: c.name,
         title: c.name,
-        subtitle: [`${c.vectors.toLocaleString('en-US')} vectors`, c.dimension ? `${c.dimension} dimensions` : null, c.distance]
+        subtitle: [
+          translate(msg('shell.sidebar.search.providers.vectors', { count: c.vectors })),
+          c.dimension ? translate(msg('shell.sidebar.search.providers.dimensions', { count: c.dimension })) : null,
+          c.distance,
+        ]
           .filter(Boolean)
           .join(' · '),
         action: href(ws(ctx, `/vectors/${encodeURIComponent(c.name)}`)),
@@ -171,13 +183,19 @@ const PROVIDERS: Record<string, Provider> = {
     if (store.workspaceId !== ctx.workspaceId) await store.load(ctx.workspaceId);
     const { terms } = useOntologyDictionaryStore.getState();
     const ranked = rankItems(terms, q, t => [t.name, t.id, (t.definitions || []).map(d => d.value).join(' ')], ctx.limit);
-    const kind: Record<string, string> = { entity: 'Class', relationship: 'Object property', attribute: 'Data property', annotation: 'Annotation', individual: 'Individual' };
+    const kind: Record<string, Message> = {
+      entity: msg('shell.sidebar.search.providers.kinds.entity'),
+      relationship: msg('shell.sidebar.search.providers.kinds.relationship'),
+      attribute: msg('shell.sidebar.search.providers.kinds.attribute'),
+      annotation: msg('shell.sidebar.search.providers.kinds.annotation'),
+      individual: msg('shell.sidebar.search.providers.kinds.individual'),
+    };
     return {
       hasMore: ranked.hasMore,
       hits: ranked.items.map(t => ({
         id: `${t.type}:${t.id}`,
         title: t.name,
-        subtitle: `${kind[t.type] || t.type} · ${t.id}`,
+        subtitle: `${kind[t.type] ? translate(kind[t.type]) : t.type} · ${t.id}`,
         snippet: t.definitions?.[0]?.value,
         action: href(ws(ctx, `/ontology?${new URLSearchParams({ browser: 'dictionary', view: termViews[t.type], term: t.id, termType: t.type })}`)),
       })),
@@ -185,7 +203,7 @@ const PROVIDERS: Record<string, Provider> = {
   },
 
   graph: async (q, ctx) => {
-    if (!q.trim()) return { hits: [], hasMore: false, note: 'Type to search labels in the workspace graphs.' };
+    if (!q.trim()) return { hits: [], hasMore: false, note: translate(msg('shell.sidebar.search.providers.graphNote')) };
     const data = await getJson<{ results: { id: string; title: string; snippet: string }[] }>('/api/search/private', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -252,10 +270,10 @@ async function topicProvider(scope: SearchScope, q: string, ctx: ProviderContext
 }
 
 async function webProvider(q: string, ctx: ProviderContext): Promise<ScopeResult> {
-  if (!q.trim()) return { hits: [], hasMore: false, note: 'Type to search the web.' };
+  if (!q.trim()) return { hits: [], hasMore: false, note: translate(msg('shell.sidebar.search.providers.webNote')) };
   const store = useSearchStore.getState();
   if (!store.sources.some(s => s.enabled && (store.allowedEngineIds ?? WEB_ENGINE_IDS).includes(s.id))) {
-    return { hits: [], hasMore: false, note: 'No web engine is switched on.' };
+    return { hits: [], hasMore: false, note: translate(msg('shell.sidebar.search.providers.noWebEngine')) };
   }
   if (store.query !== q) await store.search(q);
   const { results, sources } = useSearchStore.getState();
@@ -277,6 +295,6 @@ export function runScope(scope: SearchScope, q: string, ctx: ProviderContext): P
   if (scope.kind === 'topic') return topicProvider(scope, q, ctx);
   if (scope.kind === 'web') return webProvider(q, ctx);
   const provider = PROVIDERS[scope.id];
-  if (!provider) return Promise.resolve({ hits: [], hasMore: false, note: 'This feature cannot be searched yet.' });
+  if (!provider) return Promise.resolve({ hits: [], hasMore: false, note: translate(msg('shell.sidebar.search.providers.notSearchable')) });
   return provider(q, ctx);
 }

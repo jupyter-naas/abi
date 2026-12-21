@@ -101,6 +101,8 @@ describe('i18n guard: the audit rules', () => {
         }
       `),
     ).toEqual([]);
-    expect(['flex-1 min-w-0', 'nexus-language', 'NEXUS_API', 'camelCase', '/workspace'].filter(isLabel)).toEqual([]);
+    expect(
+      ['flex-1 min-w-0', 'nexus-language', 'NEXUS_API', 'camelCase', '/workspace', 'shell.desktopOnly.use'].filter(isLabel),
+    ).toEqual([]);
   });
 });

@@ -20,14 +20,26 @@ import {
   ServerCog,
   GraphStar,
 } from 'lucide-react';
+import { useMemo } from 'react';
+import { useTranslations } from 'next-intl';
 import { opensSection, type AccessSection } from '@/components/access/access-sections';
 import type { AccessView } from '@/lib/iam-admin/types';
 import type { ResourceKind, WorkspaceResources } from '@/lib/workspace-resources';
 import { VectorsIcon } from '@/components/vectors/vectors-icon';
 
+/** A page of the Workspace level: its name is `shell.settingsNav.items.<id>`. */
+export type WorkspaceSettingsPageId =
+  | 'general' | 'users' | 'groups' | 'analytics'
+  | 'policies' | 'features' | 'coreServices' | 'modules'
+  | 'agents' | 'apps' | 'datasets' | 'orchestrations' | 'files' | 'graphs' | 'maps' | 'models'
+  | 'ontologies' | 'search' | 'skills' | 'vectors';
+
+/** A group of the Workspace level: its heading is `shell.settingsNav.groups.<id>`. */
+export type WorkspaceSettingsGroupId = 'general' | 'access' | 'features';
+
 export type SettingsNavItem = {
+  id: WorkspaceSettingsPageId;
   href: string;
-  label: string;
   icon: LucideIcon;
   /** The Nexus feature the page manages: shown only when the caller holds it here. */
   feature?: string;
@@ -41,9 +53,39 @@ export type SettingsNavItem = {
 };
 
 export type SettingsNavGroup = {
-  label: string;
+  id: WorkspaceSettingsGroupId;
   items: SettingsNavItem[];
 };
+
+/** A group with its heading and its pages' names in the page's language (`labelSettingsGroups`). */
+export type LabeledSettingsNavGroup = Omit<SettingsNavGroup, 'items'> & {
+  label: string;
+  items: (SettingsNavItem & { label: string })[];
+};
+
+/** In a component: the names of the Workspace level's groups and pages. */
+export function useWorkspaceSettingsText() {
+  const t = useTranslations('shell.settingsNav');
+  return useMemo(
+    () => ({
+      group: (id: WorkspaceSettingsGroupId) => t(`groups.${id}`),
+      item: (id: WorkspaceSettingsPageId) => t(`items.${id}`),
+    }),
+    [t],
+  );
+}
+
+/** The groups with their names, for the settings column (`settingsLevels`). */
+export function labelSettingsGroups(
+  groups: SettingsNavGroup[],
+  text: ReturnType<typeof useWorkspaceSettingsText>,
+): LabeledSettingsNavGroup[] {
+  return groups.map((group) => ({
+    ...group,
+    label: text.group(group.id),
+    items: group.items.map((item) => ({ ...item, label: text.item(item.id) })),
+  }));
+}
 
 /**
  * The Workspace level of Settings (`settingsLevels`), and the default landing of
@@ -57,55 +99,55 @@ export type SettingsNavGroup = {
 // The Features group wears the sidebar's icons (`sidebar/index.tsx`) where the sidebar has the page.
 export const SETTINGS_GROUPS: SettingsNavGroup[] = [
   {
-    label: 'General',
+    id: 'general',
     items: [
-      { href: '/settings/general', label: 'General', icon: Globe }, // the Organization's and Platform's icon
-      { href: '/settings/users', label: 'Users', icon: Users },
+      { id: 'general', href: '/settings/general', icon: Globe }, // the Organization's and Platform's icon
+      { id: 'users', href: '/settings/users', icon: Users },
       // Groups of people sit with the people; still a page of Access for whoever IAM lets open it.
-      { href: '/settings/groups', label: 'Groups', icon: Group, needs: 'groups' },
-      { href: '/settings/analytics', label: 'Analytics', icon: BarChart3, needs: 'analytics' },
+      { id: 'groups', href: '/settings/groups', icon: Group, needs: 'groups' },
+      { id: 'analytics', href: '/settings/analytics', icon: BarChart3, needs: 'analytics' },
     ],
   },
   {
-    label: 'Access',
+    id: 'access',
     items: [
       // The policies first: the pages below edit one of them.
-      { href: '/settings/policies', label: 'Policies', icon: KeyRound, needs: 'policies' },
+      { id: 'policies', href: '/settings/policies', icon: KeyRound, needs: 'policies' },
       // The workspace's offer ("<W> access"): which features and which modules it offers; the
       // pages under Features then show what is offered.
-      { href: '/settings/features', label: 'Features', icon: SlidersHorizontal },
+      { id: 'features', href: '/settings/features', icon: SlidersHorizontal },
       // How far people go with each core service of the engine (graphs, files, vectors...).
-      { href: '/settings/core-services', label: 'Core Services', icon: ServerCog },
-      { href: '/settings/modules', label: 'Modules', icon: Package },
+      { id: 'coreServices', href: '/settings/core-services', icon: ServerCog },
+      { id: 'modules', href: '/settings/modules', icon: Package },
     ],
   },
   {
-    label: 'Features',
+    id: 'features',
     items: [
       // Agents the workspace builds itself (a model and a prompt) need no module.
-      { href: '/settings/agents', label: 'Agents', icon: Bot, feature: 'agents' },
-      { href: '/settings/apps', label: 'Apps', icon: LayoutGrid, feature: 'apps', kinds: ['apps'] },
+      { id: 'agents', href: '/settings/agents', icon: Bot, feature: 'agents' },
+      { id: 'apps', href: '/settings/apps', icon: LayoutGrid, feature: 'apps', kinds: ['apps'] },
       // The dataset namespaces the workspace uses (its offer closes the others).
-      { href: '/settings/datasets', label: 'Datasets', icon: Database, feature: 'datasets' },
+      { id: 'datasets', href: '/settings/datasets', icon: Database, feature: 'datasets' },
       // The jobs, workflows and pipelines it shows in Orchestrations, of the modules it offers.
       {
+        id: 'orchestrations',
         href: '/settings/orchestrations',
-        label: 'Orchestrations',
         icon: Network,
         feature: 'orchestrations',
         kinds: ['workflows', 'pipelines', 'jobs'],
       },
       // Every kind of files: shown even when Workspace Files is off, which is turned on here.
-      { href: '/settings/files', label: 'Files', icon: Files },
-      { href: '/settings/graphs', label: 'Graphs', icon: GraphStar, feature: 'graph' },
-      { href: '/settings/maps', label: 'Maps', icon: Map, feature: 'maps' },
+      { id: 'files', href: '/settings/files', icon: Files },
+      { id: 'graphs', href: '/settings/graphs', icon: GraphStar, feature: 'graph' },
+      { id: 'maps', href: '/settings/maps', icon: Map, feature: 'maps' },
       // The chat's models: gone with the chat (Access None).
-      { href: '/settings/models', label: 'Models', icon: Cpu, feature: 'chat' },
-      { href: '/settings/ontologies', label: 'Ontologies', icon: BrainCircuit, feature: 'ontology' },
-      { href: '/settings/search', label: 'Search', icon: Search, feature: 'search' },
-      { href: '/settings/skills', label: 'Skills', icon: Zap, feature: 'skills' },
+      { id: 'models', href: '/settings/models', icon: Cpu, feature: 'chat' },
+      { id: 'ontologies', href: '/settings/ontologies', icon: BrainCircuit, feature: 'ontology' },
+      { id: 'search', href: '/settings/search', icon: Search, feature: 'search' },
+      { id: 'skills', href: '/settings/skills', icon: Zap, feature: 'skills' },
       // The vector collections of no workspace it uses (its offer closes the others; its own stay).
-      { href: '/settings/vectors', label: 'Vectors', icon: VectorsIcon, feature: 'vectors' },
+      { id: 'vectors', href: '/settings/vectors', icon: VectorsIcon, feature: 'vectors' },
     ],
   },
 ];

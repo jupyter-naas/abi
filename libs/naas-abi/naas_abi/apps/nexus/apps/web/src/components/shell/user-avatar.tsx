@@ -1,5 +1,6 @@
 'use client';
 
+import { useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
 
 export type AvatarUser = {
@@ -20,7 +21,8 @@ export function UserAvatar({
   className?: string;
   alt?: string;
 }) {
-  const name = user?.name || 'User';
+  const tc = useTranslations('common');
+  const name = user?.name || tc('user');
   return (
     <span
       className={cn(
@@ -33,7 +35,7 @@ export function UserAvatar({
         // eslint-disable-next-line @next/next/no-img-element
         <img src={user.avatar} alt={alt ?? name} className="h-full w-full object-cover" />
       ) : (
-        <span className="text-xs font-medium">{name.charAt(0) || 'U'}</span>
+        <span className="text-xs font-medium">{name.charAt(0)}</span>
       )}
     </span>
   );

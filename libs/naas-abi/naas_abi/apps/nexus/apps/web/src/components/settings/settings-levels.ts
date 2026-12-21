@@ -6,7 +6,7 @@ import {
   type OrgSettingsNavItem,
 } from '@/app/organizations/[orgId]/settings/lib/nav';
 import { PLATFORM_SETTINGS_INDEX, type PlatformSettingsNavGroup } from '@/app/settings/lib/nav';
-import type { SettingsNavGroup } from '@/components/shell/settings-nav';
+import type { LabeledSettingsNavGroup } from '@/components/shell/settings-nav';
 import { settingsScopeFromPathname, type SettingsLevelId } from '@/lib/settings-scope-path';
 import {
   ACCOUNT_PAGE_DESCRIPTIONS,
@@ -40,7 +40,7 @@ export type SettingsOrganization = { id: string; name: string; items: OrgSetting
 export type SettingsLevelsInput = {
   account: AccountSettingsNavItem[];
   /** The current workspace and its groups the caller may open; null without one. */
-  workspace: { id: string; name?: string; groups: SettingsNavGroup[] } | null;
+  workspace: { id: string; name?: string; groups: LabeledSettingsNavGroup[] } | null;
   /** The organization of the page (or of the current workspace), and the other ones the caller opens. */
   organization: SettingsOrganization | null;
   otherOrganizations: { id: string; name: string }[];

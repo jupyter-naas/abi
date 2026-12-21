@@ -1,5 +1,5 @@
 import { createElement } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
+import { renderWithIntl as renderToStaticMarkup } from '@/i18n/testing';
 import { describe, expect, it, vi } from 'vitest';
 import type { FileView } from '@/lib/file-views';
 import { FilesViewPicker } from './files-view-picker';

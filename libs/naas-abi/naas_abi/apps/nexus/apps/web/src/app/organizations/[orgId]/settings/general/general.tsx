@@ -3,7 +3,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { BadgeCheck, Clock, Mail, MapPin, Save } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { BadgeCheck, Clock, Languages, Mail, MapPin, Save } from 'lucide-react';
+import { LANGUAGES } from '@/i18n/config';
 import { Card } from '@/components/ui/card';
 import { getApiUrl } from '@/lib/config';
 import { selectSession, useAuthStore } from '@/stores/auth';
@@ -24,6 +26,7 @@ import {
   type OrganizationIdentity,
 } from './identity';
 import { DEFAULT_TIMEZONE, timezoneChange, timezoneFrom, timezoneLabel, timezoneOptions } from './timezone';
+import { languageChange, languageFrom } from './language';
 import '@/app/account/profile/profile.css';
 import '../components/org-settings-components.css';
 import './general.css';
@@ -40,19 +43,21 @@ function usePersistedAuthReady(): boolean {
   return ready;
 }
 
-/** What the form edits: the identity and the timezone. */
-type GeneralFields = OrganizationIdentity & { timezone: string };
+/** What the form edits: the identity, the timezone and the default language ('' for none). */
+type GeneralFields = OrganizationIdentity & { timezone: string; language: string };
 
-const BLANK: GeneralFields = { ...identityFrom({}), timezone: DEFAULT_TIMEZONE };
+const BLANK: GeneralFields = { ...identityFrom({}), timezone: DEFAULT_TIMEZONE, language: '' };
 
 const generalFrom = (body: Record<string, unknown>): GeneralFields => ({
   ...identityFrom(body),
   timezone: timezoneFrom(body),
+  language: languageFrom(body),
 });
 
 const FIELD_LABELS: Record<string, string> = Object.fromEntries([
   ...[...ORGANIZATION_FIELDS, ...CONTACT_FIELDS, ...ADDRESS_FIELDS].map(({ field, label }) => [field, label]),
   ['timezone', 'Timezone'],
+  ['language', 'Language'],
 ]);
 
 /** What heads the page, as last read or saved (not the unsaved name): as Workspace › General. */
@@ -89,6 +94,7 @@ type DomainsState =
 export default function OrganizationGeneralPage() {
   const params = useParams();
   const orgId = params.orgId as string;
+  const tLanguage = useTranslations('settings.organization.general.language');
   const authReady = usePersistedAuthReady();
   const token = useAuthStore(selectSession);
 
@@ -155,7 +161,11 @@ export default function OrganizationGeneralPage() {
     };
   }, [authReady, orgId, token]);
 
-  const changes = { ...identityChanges(initial, values), ...timezoneChange(initial.timezone, timezone) };
+  const changes = {
+    ...identityChanges(initial, values),
+    ...timezoneChange(initial.timezone, timezone),
+    ...languageChange(initial.language, values.language),
+  };
   const dirty = Object.keys(changes).length > 0;
   // The browser's list with offsets, built once; the saved timezone is added if it lacks it.
   const timezoneLabels = useMemo(() => {
@@ -386,6 +396,36 @@ export default function OrganizationGeneralPage() {
             Analytics periods (Today, Yesterday, This week, This month) start at midnight in this timezone,
             for the organization and each of its workspaces.
           </p>
+        </div>
+      </Card>
+
+      {/* #2138: the language of the people of its workspaces who chose none (Account › Appearance). */}
+      <Card
+        title={
+          <span className="flex items-center gap-2">
+            <Languages size={16} className="text-muted-foreground" />
+            {tLanguage('title')}
+          </span>
+        }
+      >
+        <div className="org-settings-field">
+          <label className="org-settings-field-label" htmlFor="org-language">
+            {tLanguage('label')}
+          </label>
+          <select
+            id="org-language"
+            value={values.language}
+            onChange={(e) => draft.set({ language: e.target.value })}
+            className="org-settings-input"
+          >
+            <option value="">{tLanguage('platformDefault')}</option>
+            {LANGUAGES.map(({ code, name }) => (
+              <option key={code} value={code} lang={code}>
+                {name}
+              </option>
+            ))}
+          </select>
+          <p className="org-settings-field-hint">{tLanguage('hint')}</p>
         </div>
       </Card>
 

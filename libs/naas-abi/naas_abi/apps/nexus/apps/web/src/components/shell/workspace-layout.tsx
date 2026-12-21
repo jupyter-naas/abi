@@ -1,10 +1,12 @@
 'use client';
 
+import { writeOrganizationLanguage } from '@/i18n/locale-cookies';
 import { shellBrandColors } from './shell-brand';
 import { useEffect, useState } from 'react';
 import { rememberBrandColors } from '@/lib/brand-color-cache';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useTheme } from 'next-themes';
+import { useTranslations } from 'next-intl';
 import dynamic from 'next/dynamic';
 import { Sidebar } from './sidebar';
 import { SectionPanel } from './sidebar/section-panel';
@@ -14,7 +16,7 @@ import { MobileBottomNav } from './mobile/mobile-bottom-nav';
 import { MobileMoreSheet } from './mobile/mobile-more-sheet';
 import { MobileTopBar } from './mobile/mobile-top-bar';
 import { PHONE_BOTTOM_INSET, PHONE_SIDE_INSETS } from './mobile/safe-area';
-import { navFeature } from './nav-registry';
+import { navFeature, useNavText } from './nav-registry';
 import { ChatExportButton } from '@/components/chat/chat-export-button';
 import {
   isMobileChatThreadOpen,
@@ -40,7 +42,6 @@ import { ArchiveJobsWatcher } from '@/components/files/archive-jobs-watcher';
 import { ChatLauncher } from './chat-launcher';
 import { ShellDrawer } from './shell-drawer';
 import { closeShellPane, useShellPanes } from './shell-panes';
-import { SECTION_LABELS } from './sidebar/section-labels';
 
 const AIPane = dynamic(() => import('./ai-pane').then((m) => m.AIPane), { ssr: false });
 const ActivityPane = dynamic(() => import('./activity-pane').then((m) => m.ActivityPane), { ssr: false });
@@ -101,6 +102,8 @@ function hexToHSL(hex: string): string {
 }
 
 export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
+  const navText = useNavText();
+  const t = useTranslations('shell.layout');
   // Subscribe to reactive state to trigger re-render on workspace change
   const workspaces = useWorkspaceStore((state) => state.workspaces);
   const currentWorkspaceId = useWorkspaceStore((state) => state.currentWorkspaceId);
@@ -147,8 +150,11 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
       const branding = orgId ? await loadOrgBranding(orgId) : null;
       if (cancelled) return;
       setOrgBorderRadius(branding?.borderRadius ?? '0');
-      // A failed lookup leaves the current theme alone.
+      // A failed lookup leaves the current theme and language alone.
       if (!branding) return;
+      // The organization's language, inside this workspace only (D4 of #2138): LocaleSync renders
+      // the page in it again when it changes what the person sees.
+      writeOrganizationLanguage(window.location.pathname, branding.defaultLanguage ?? null);
       // Apply org theme ONLY if user hasn't explicitly overridden it
       const hasUserOverride = localStorage.getItem('nexus-theme-user-override') === 'true';
       // Default to light when org has no theme
@@ -314,13 +320,13 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
   const mobileDetailBack: { href: string; label: string } | null = !isMobile
     ? null
     : isFilesRoute && isFilesBrowse
-      ? { href: getWorkspacePath(currentWorkspaceId, '/files'), label: 'Back to files' }
+      ? { href: getWorkspacePath(currentWorkspaceId, '/files'), label: t('backToFiles') }
       : isMapsRoute && isMapsDataset
-        ? { href: getWorkspacePath(currentWorkspaceId, '/maps'), label: 'Back to maps' }
+        ? { href: getWorkspacePath(currentWorkspaceId, '/maps'), label: t('backToMaps') }
         : mobileOffice && officeRoute.isDetail
-          ? { href: getWorkspacePath(currentWorkspaceId, mobileOffice.href), label: `Back to ${mobileOffice.label.toLowerCase()}` }
+          ? { href: getWorkspacePath(currentWorkspaceId, mobileOffice.href), label: t('backToOffice', { kind: mobileOffice.id }) }
           : orchestrationsRoute.backHref
-            ? { href: orchestrationsRoute.backHref, label: 'Back to orchestrations' }
+            ? { href: orchestrationsRoute.backHref, label: t('backToOrchestrations') }
             : null;
   const showMobileDetail = showMobileChatThread || mobileDetailBack !== null;
 
@@ -358,12 +364,12 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
           variant={showMobileDetail ? 'detail' : 'top'}
           // List screens are shell-owned, so no page Header is mounted to name them.
           title={
-            showMobileChatList ? 'Chat'
-              : showMobileFilesList ? 'Files'
-                : showMobileMapsList ? 'Maps'
-                  : MobileOfficeSection ? mobileOffice?.label
+            showMobileChatList ? navText.label('chat')
+              : showMobileFilesList ? navText.label('files')
+                : showMobileMapsList ? navText.label('maps')
+                  : MobileOfficeSection && mobileOffice ? navText.label(mobileOffice.id)
                     // The page registers no title: its runs and jobs are named in it.
-                    : orchestrationsRoute.isOrchestrationsRoute ? 'Orchestrations'
+                    : orchestrationsRoute.isOrchestrationsRoute ? navText.label('orchestrations')
                       : undefined
           }
           // The page passes its actions to the desktop Header, but mobile chrome
@@ -470,7 +476,7 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
               <ShellDrawer
                 key={drawer}
                 side={drawer === 'column' ? 'left' : 'right'}
-                label={drawer === 'column' && column ? SECTION_LABELS[column] : drawer === 'ai' ? 'Abi' : 'Activity'}
+                label={drawer === 'column' && column ? navText.section(column) : drawer === 'ai' ? t('abiPane') : t('activityPane')}
                 onClose={() => closeShellPane(drawer)}
               >
                 {drawer === 'column' ? <SectionPanel /> : drawer === 'ai' ? <AIPane /> : <ActivityPane />}

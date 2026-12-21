@@ -7,6 +7,8 @@ import {
   BookOpen, FileCode, Folder,
 } from 'lucide-react';
 import { useRouter, useSearchParams, usePathname } from 'next/navigation';
+import { useTranslations } from 'next-intl';
+import { msg, UserError } from '@/i18n/message';
 import { OntologyDictionary } from './ontology-dictionary';
 import { cn } from '@/lib/utils';
 import { useOntologyStore } from '@/stores/ontology';
@@ -44,6 +46,7 @@ type ModuleSubmoduleGroup = {
 };
 
 export function OntologySection({ collapsed, detailOnly }: { collapsed: boolean; detailOnly?: boolean }) {
+  const t = useTranslations('shell.sidebar.ontology');
   const keyboard = useOntologyTreeKeyboard();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -55,7 +58,11 @@ export function OntologySection({ collapsed, detailOnly }: { collapsed: boolean;
   const [expandedOntologySubmodules, setExpandedOntologySubmodules] = useState<string[]>([]);
   const [loadingOntologyFiles, setLoadingOntologyFiles] = useState(false);
   const [filesWorkspaceId, setFilesWorkspaceId] = useState<string | null>(null);
-  const [filesError, setFilesError] = useState<string | null>(null);
+  // The files' read failed: said in the page's language where it shows.
+  const [filesFailed, setFilesFailed] = useState(false);
+  const filesError = filesFailed ? t('filesLoadFailed') : null;
+  // A file without a module groups under '' and shows as Unknown module.
+  const moduleLabel = (name: string) => name || t('unknownModule');
   const currentWorkspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
   const {
     graphRefreshTrigger,
@@ -122,9 +129,9 @@ export function OntologySection({ collapsed, detailOnly }: { collapsed: boolean;
     let cancelled = false;
     const fetchOntologyFiles = async () => {
       setLoadingOntologyFiles(true);
-      setFilesError(null);
+      setFilesFailed(false);
       try {
-        if (!currentWorkspaceId) throw new Error('Select a workspace before loading ontologies.');
+        if (!currentWorkspaceId) throw new UserError(msg('shell.sidebar.ontology.noWorkspace'));
         const files: OntologyFileApiItem[] = await fetchOntologyList(currentWorkspaceId, graphRefreshTrigger);
         const normalizedFiles: OntologyFile[] = files.reduce((acc: OntologyFile[], file: OntologyFileApiItem) => {
           if (typeof file?.name !== 'string' || typeof file?.path !== 'string') {
@@ -133,7 +140,7 @@ export function OntologySection({ collapsed, detailOnly }: { collapsed: boolean;
           acc.push({
             name: file.name,
             path: file.path,
-            moduleName: file.module_name || file.moduleName || 'Unknown module',
+            moduleName: file.module_name || file.moduleName || '',
             submoduleName: file.submodule_name || file.submoduleName || undefined,
             description: file.description || undefined,
           });
@@ -161,7 +168,7 @@ export function OntologySection({ collapsed, detailOnly }: { collapsed: boolean;
       } catch (error) {
         if (cancelled) return;
         setFilesWorkspaceId(currentWorkspaceId);
-        setFilesError('Could not load workspace files. Use View → Refresh to retry.');
+        setFilesFailed(true);
         console.error('Failed to fetch ontology files:', error);
         setOntologyFiles([]);
         setExpandedOntologyModules([]);
@@ -177,7 +184,7 @@ export function OntologySection({ collapsed, detailOnly }: { collapsed: boolean;
 
   useEffect(() => {
     if (pathname !== getWorkspacePath(currentWorkspaceId, '/ontology')) return;
-    if (filesWorkspaceId !== currentWorkspaceId || loadingOntologyFiles || filesError) return;
+    if (filesWorkspaceId !== currentWorkspaceId || loadingOntologyFiles || filesFailed) return;
     const route = new URLSearchParams(routeQuery);
     const selected = route.get('ontology');
     const valid = ontologyFiles.some(file => file.path === selected);
@@ -187,7 +194,7 @@ export function OntologySection({ collapsed, detailOnly }: { collapsed: boolean;
       route.set('ontology', ontologyFiles[0].path);
       router.replace(`?${route}`, { scroll: false });
     }
-  }, [currentWorkspaceId, dictionaryMode, filesError, filesWorkspaceId, loadingOntologyFiles, ontologyFiles, pathname, routeQuery, router, setSelectedOntologyPath]);
+  }, [currentWorkspaceId, dictionaryMode, filesFailed, filesWorkspaceId, loadingOntologyFiles, ontologyFiles, pathname, routeQuery, router, setSelectedOntologyPath]);
 
   function openFile(path: string) {
     const params = new URLSearchParams(routeQuery);
@@ -202,17 +209,17 @@ export function OntologySection({ collapsed, detailOnly }: { collapsed: boolean;
     <CollapsibleSection
       id="ontology"
       icon={<BrainCircuit size={18} />}
-      label="Ontology"
-      description="Define classes, relationships, and schemas"
+      label={t('title')}
+      description={t('description')}
       href={getWorkspacePath(currentWorkspaceId, '/ontology')}
       collapsed={collapsed}
       detailOnly={detailOnly}
     >
       <button type="button" className="shell-sidebar-home" aria-current={searchParams?.get('view') === 'overview' ? 'page' : undefined}
         onClick={() => router.push(getWorkspacePath(currentWorkspaceId, `/ontology?${dashboardRoute(routeQuery)}`), {scroll: false})}>
-        <LayoutGrid size={14} aria-hidden="true" /><span>Dashboard</span>
+        <LayoutGrid size={14} aria-hidden="true" /><span>{t('dashboard')}</span>
       </button>
-      {!dictionaryMode && <h2 className="px-2 pb-2 pt-2 text-[13px] font-medium">Files</h2>}
+      {!dictionaryMode && <h2 className="px-2 pb-2 pt-2 text-[13px] font-medium">{t('files')}</h2>}
       {ontologyTooltip && typeof document !== 'undefined' && createPortal(
         <div
           className="fixed z-[100] whitespace-nowrap rounded-md border border-border bg-popover px-3 py-2 text-sm shadow-lg animate-in fade-in-0 zoom-in-95 duration-100"
@@ -229,7 +236,7 @@ export function OntologySection({ collapsed, detailOnly }: { collapsed: boolean;
 
       {dictionaryMode ? <OntologyDictionary files={filesWorkspaceId === currentWorkspaceId ? ontologyFiles : []} filesLoading={loadingOntologyFiles || filesWorkspaceId !== currentWorkspaceId} filesError={filesWorkspaceId === currentWorkspaceId ? filesError : null} /> : <>
       {/* Ontologies by module */}
-      <nav {...keyboard} aria-label="Ontology files" className="space-y-0.5">
+      <nav {...keyboard} aria-label={t('filesTree')} className="space-y-0.5">
         {groupedByModuleAndSubmodule.map((group: ModuleSubmoduleGroup) => {
           const { moduleName, filesWithoutSubmodule, submodules } = group;
           const moduleExpanded = expandedOntologyModules.includes(moduleName);
@@ -247,7 +254,7 @@ export function OntologySection({ collapsed, detailOnly }: { collapsed: boolean;
                   size={10}
                   className={cn('flex-shrink-0 transition-transform', moduleExpanded && 'rotate-90')}
                 />
-                <Folder size={12} className="shrink-0" /><span className="flex-1 truncate">{moduleName}</span>
+                <Folder size={12} className="shrink-0" /><span className="flex-1 truncate">{moduleLabel(moduleName)}</span>
                 <span className="text-xs text-muted-foreground">
                   {filesWithoutSubmodule.length + submodules.reduce(
                     (acc: number, entry: [string, OntologyFile[]]) => acc + entry[1].length,
@@ -261,7 +268,7 @@ export function OntologySection({ collapsed, detailOnly }: { collapsed: boolean;
                     (() => {
                       const isSelected = selectedOntologyPath === ontologyFile.path;
                       const ontologyDescription = ontologyFile.description
-                        || `${ontologyFile.moduleName} - ${ontologyFile.path}`;
+                        || t('fileDescription', { module: moduleLabel(ontologyFile.moduleName), path: ontologyFile.path });
                       return (
                         <button
                           key={`${moduleName}:${ontologyFile.path}`}
@@ -312,7 +319,7 @@ export function OntologySection({ collapsed, detailOnly }: { collapsed: boolean;
                               (() => {
                                 const isSelected = selectedOntologyPath === ontologyFile.path;
                                 const ontologyDescription = ontologyFile.description
-                                  || `${ontologyFile.moduleName} / ${submoduleName} - ${ontologyFile.path}`;
+                                  || t('submoduleFileDescription', { module: moduleLabel(ontologyFile.moduleName), submodule: submoduleName, path: ontologyFile.path });
                                 return (
                                   <button
                                     key={`${submoduleKey}:${ontologyFile.path}`}
@@ -347,11 +354,11 @@ export function OntologySection({ collapsed, detailOnly }: { collapsed: boolean;
           );
         })}
         {!loadingOntologyFiles && !filesError && filesWorkspaceId === currentWorkspaceId && ontologyFiles.length === 0 && (
-          <p className="px-2 py-1 text-xs text-muted-foreground">No ontology files found</p>
+          <p className="px-2 py-1 text-xs text-muted-foreground">{t('noFiles')}</p>
         )}
         {filesError && <p role="alert" className="px-2 py-1 text-xs text-destructive">{filesError}</p>}
         {loadingOntologyFiles && (
-          <p className="px-2 py-1 text-xs text-muted-foreground">Loading ontologies...</p>
+          <p className="px-2 py-1 text-xs text-muted-foreground">{t('loadingOntologies')}</p>
         )}
       </nav>
 
@@ -359,7 +366,7 @@ export function OntologySection({ collapsed, detailOnly }: { collapsed: boolean;
       {referenceOntologies.length > 0 && (
         <div className="space-y-0.5 border-t border-border/50 pt-2 mt-2">
           <p className="px-2 py-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-            References ({referenceOntologies.length})
+            {t('references', { count: referenceOntologies.length })}
           </p>
           {referenceOntologies.map((ref) => {
             const isExpanded = expandedReferences.includes(ref.id);
@@ -376,7 +383,7 @@ export function OntologySection({ collapsed, detailOnly }: { collapsed: boolean;
                   <BookOpen size={12} className="flex-shrink-0 text-amber-500" />
                   <span className="flex-1 truncate font-medium">{ref.name}</span>
                   <span className="text-xs text-muted-foreground">
-                    {ref.classes.length}c / {ref.properties.length}p
+                    {t('referenceCounts', { classes: ref.classes.length, properties: ref.properties.length })}
                   </span>
                 </button>
                 {isExpanded && (
@@ -400,7 +407,7 @@ export function OntologySection({ collapsed, detailOnly }: { collapsed: boolean;
                     ))}
                     {ref.classes.length > 10 && (
                       <p className="px-2 py-0.5 text-xs text-muted-foreground">
-                        +{ref.classes.length - 10} more classes
+                        {t('moreClasses', { count: ref.classes.length - 10 })}
                       </p>
                     )}
                   </div>

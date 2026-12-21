@@ -26,12 +26,16 @@ export interface IntlTestOptions {
 export function IntlTestProvider({ locale = 'en', messages, children }: IntlTestOptions & { children?: ReactNode }) {
   const catalog = messages ?? (TEST_CATALOGS[locale] as AbstractIntlMessages);
   registerMessages(locale, catalog);
-  return createElement(NextIntlClientProvider, { locale, messages: catalog, timeZone: 'UTC', children });
+  return (
+    <NextIntlClientProvider locale={locale} messages={catalog} timeZone="UTC">
+      {children}
+    </NextIntlClientProvider>
+  );
 }
 
 /** An element wrapped in the test provider. */
 export function withIntl(element: ReactElement, options: IntlTestOptions = {}): ReactElement {
-  return createElement(IntlTestProvider, { ...options, children: element });
+  return createElement(IntlTestProvider, options, element);
 }
 
 /** Static markup of an element, rendered with the catalog (English by default). */

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { createPortal } from 'react-dom';
 import { MoreHorizontal } from 'lucide-react';
 import { useRouter, usePathname } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
 import { useFeatures } from '@/hooks/use-feature';
 import { useWorkspaceStore, type SidebarSection } from '@/stores/workspace';
@@ -27,15 +28,22 @@ import { DockProfile } from './dock-profile';
 import { prefetchSectionPanel } from './section-panel';
 import { createHoverIntent, prefetchSectionData } from '@/lib/feature-list-prefetch';
 import { awayFromDashboard, dashboardHref } from '@/lib/orchestrations-sidebar';
-import { RailBadgeMark, railLabel, useRailBadges } from './rail-badge';
+import { RailBadgeMark, useRailBadges, useRailLabel } from './rail-badge';
 import { WorkspaceSwitcher } from '../workspace-switcher';
 import { useSettingsHref } from '@/hooks/use-avatar-settings-links';
 import { useFeatureEntryPath } from '@/hooks/use-feature-entry-path';
 import { readViewport } from '@/lib/use-viewport';
 import { isTabletShell, useIsTabletShell } from '../shell-panes';
-import { isNavFeatureOn, isNavFeaturePath, navEntries, navFeature, navHomePath, NAV_FEATURES, type NavFeature } from '../nav-registry';
+import { isNavFeatureOn, isNavFeaturePath, navEntries, navFeature, navHomePath, NAV_FEATURES, useNavText, type NavFeature } from '../nav-registry';
+
+// CSS values (kept out of the JSX conditionals, which the i18n guard reads as text).
+const ITEM_TRANSITION = 'transform 160ms ease';
+const translateY = (px: number) => `translateY(${px}px)`;
 
 export function Sidebar() {
+  const navText = useNavText();
+  const t = useTranslations('shell.sidebar.dock');
+  const railLabel = useRailLabel();
   const [mounted, setMounted] = useState(false);
   const [draggingId, setDraggingId] = useState<SidebarSection | null>(null);
   const [pressedId, setPressedId] = useState<SidebarSection | null>(null);
@@ -552,17 +560,13 @@ export function Sidebar() {
 
   // Collapsed dock has no room for labels, so a hover flyout carries the
   // section title + description instead of relying on the native title tooltip.
-  const showHoverTip = (section: { id: string; label: string; description: string }, el: HTMLElement) => {
+  const showTip = (tip: { id: string; label: string; description: string }, el: HTMLElement) => {
     if (labeled || draggingId) return;
     const rect = el.getBoundingClientRect();
-    setHoverTip({
-      id: section.id,
-      label: section.label,
-      description: section.description,
-      top: rect.top + rect.height / 2,
-      left: rect.right + 10,
-    });
+    setHoverTip({ ...tip, top: rect.top + rect.height / 2, left: rect.right + 10 });
   };
+  const showHoverTip = (section: NavFeature, el: HTMLElement) =>
+    showTip({ id: section.id, label: navText.label(section.id), description: navText.description(section.id) }, el);
   const hideHoverTip = () => setHoverTip(null);
 
   const draggingSection = draggingId
@@ -579,7 +583,7 @@ export function Sidebar() {
           !isResizing && 'transition-[width] duration-300',
         )}
         style={{ width: tablet ? DOCK_WIDTH_MIN : dockWidth }}
-        aria-label="Dock"
+        aria-label={t('label')}
       >
       <WorkspaceSwitcher />
 
@@ -648,7 +652,7 @@ export function Sidebar() {
                 e.preventDefault();
                 if (e.detail === 0) handleSectionClick(section);
               }}
-              aria-label={railLabel(section.label, railBadges[section.id])}
+              aria-label={railLabel(navText.label(section.id), railBadges[section.id])}
               className={cn(
                 'relative flex flex-shrink-0 items-center rounded-lg touch-none outline-none focus-visible:ring-0',
                 'hover:bg-workspace-accent-10 hover:text-workspace-accent',
@@ -662,15 +666,15 @@ export function Sidebar() {
                   : isDragging
                     ? undefined
                     : shift
-                      ? `translateY(${shift}px)`
+                      ? translateY(shift)
                       : undefined,
-                transition: isDragging ? 'none' : 'transform 160ms ease',
+                transition: isDragging ? 'none' : ITEM_TRANSITION,
                 visibility: isDragging ? 'hidden' : 'visible',
                 zIndex: isPressed ? 1 : undefined,
               }}
             >
               <span className="flex-shrink-0 pointer-events-none"><section.icon size={18} /></span>
-              {labeled && <span className="truncate text-sm font-medium pointer-events-none">{section.label}</span>}
+              {labeled && <span className="truncate text-sm font-medium pointer-events-none">{navText.label(section.id)}</span>}
               <RailBadgeMark badge={railBadges[section.id]} labeled={labeled} />
             </a>
           );
@@ -681,7 +685,7 @@ export function Sidebar() {
             type="button"
             data-dock-more=""
             data-testid="dock-more"
-            aria-label={overflowSections.some((s) => railBadges[s.id]) ? 'More, something needs looking at' : 'More'}
+            aria-label={overflowSections.some((s) => railBadges[s.id]) ? t('moreNeedsLooking') : t('more')}
             aria-haspopup="menu"
             aria-expanded={moreOpen}
             onClick={() => {
@@ -693,8 +697,8 @@ export function Sidebar() {
               placeMoreMenu();
               setMoreOpen(true);
             }}
-            onPointerEnter={(e) => showHoverTip(
-              { id: 'dock-more', label: 'More', description: 'Sections that do not fit on the dock' },
+            onPointerEnter={(e) => showTip(
+              { id: 'dock-more', label: t('more'), description: t('moreDescription') },
               e.currentTarget,
             )}
             onPointerLeave={hideHoverTip}
@@ -708,7 +712,7 @@ export function Sidebar() {
             )}
           >
             <MoreHorizontal size={18} className="flex-shrink-0" />
-            {labeled && <span className="truncate text-sm font-medium">More</span>}
+            {labeled && <span className="truncate text-sm font-medium">{t('more')}</span>}
             {overflowSections.some((s) => railBadges[s.id]) && (
               <span
                 aria-hidden="true"
@@ -754,7 +758,7 @@ export function Sidebar() {
               onPointerLeave={hideHoverTip}
               onFocus={(e) => showHoverTip(section, e.currentTarget)}
               onBlur={hideHoverTip}
-              aria-label={section.label}
+              aria-label={navText.label(section.id)}
               className={cn(
                 'flex flex-shrink-0 items-center rounded-lg transition-all outline-none focus-visible:ring-0',
                 'hover:bg-workspace-accent-10 hover:text-workspace-accent',
@@ -763,7 +767,7 @@ export function Sidebar() {
               )}
             >
               <span className="flex-shrink-0"><section.icon size={18} /></span>
-              {labeled && <span className="truncate text-sm font-medium">{section.label}</span>}
+              {labeled && <span className="truncate text-sm font-medium">{navText.label(section.id)}</span>}
             </a>
           );
         })}
@@ -797,7 +801,7 @@ export function Sidebar() {
           }}
         >
           <span className="flex-shrink-0"><draggingSection.icon size={18} /></span>
-          {labeled && <span className="truncate text-sm font-medium">{draggingSection.label}</span>}
+          {labeled && <span className="truncate text-sm font-medium">{navText.label(draggingSection.id)}</span>}
         </div>,
         document.body,
       )}
@@ -806,7 +810,7 @@ export function Sidebar() {
         <div
           ref={moreMenuRef}
           role="menu"
-          aria-label="More sections"
+          aria-label={t('moreSections')}
           data-testid="dock-more-menu"
           className="fixed z-[500] w-56 overflow-y-auto border border-border bg-background py-1 shadow-lg"
           style={{ top: morePos.top, left: morePos.left, maxHeight: morePos.maxHeight }}
@@ -835,8 +839,8 @@ export function Sidebar() {
               >
                 <span className="flex-shrink-0"><section.icon size={18} /></span>
                 <span className="min-w-0">
-                  <span className="block truncate text-sm font-medium">{section.label}</span>
-                  <span className="block truncate text-xs text-muted-foreground">{section.description}</span>
+                  <span className="block truncate text-sm font-medium">{navText.label(section.id)}</span>
+                  <span className="block truncate text-xs text-muted-foreground">{navText.description(section.id)}</span>
                 </span>
                 <RailBadgeMark badge={railBadges[section.id]} labeled />
               </button>
@@ -859,7 +863,7 @@ export function Sidebar() {
       )}
     </aside>
       {!tablet && (
-        <ColumnResizeHandle onMouseDown={handleDragStart} label="Drag to resize dock" isActive={isResizing} />
+        <ColumnResizeHandle onMouseDown={handleDragStart} label={t('resize')} isActive={isResizing} />
       )}
     </>
   );

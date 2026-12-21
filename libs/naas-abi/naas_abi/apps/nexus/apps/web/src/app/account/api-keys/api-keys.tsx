@@ -1,7 +1,9 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { Plus } from 'lucide-react';
+import { msg, useText, type Message, type Text } from '@/i18n/message';
 import {
   ApiKey,
   ApiKeysError,
@@ -27,30 +29,34 @@ const EMPTY_FORM: CreateFormValues = {
   scopeText: '',
 };
 
-function messageOf(error: unknown, fallback: string): string {
-  return error instanceof ApiKeysError || error instanceof Error ? error.message : fallback;
+/** The API's words for a failure, else ours (a browser's network error speaks no one's language). */
+function messageOf(error: unknown, fallback: Message): Text {
+  return error instanceof ApiKeysError ? error.text : fallback;
 }
 
 export default function ApiKeysPage() {
+  const t = useTranslations('account.apiKeys');
+  const tc = useTranslations('common');
+  const text = useText();
   const [keys, setKeys] = useState<ApiKey[] | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<Text | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [form, setForm] = useState<CreateFormValues>(EMPTY_FORM);
   const [creating, setCreating] = useState(false);
-  const [createError, setCreateError] = useState<string | null>(null);
+  const [createError, setCreateError] = useState<Text | null>(null);
   // The key just made: its secret lives in memory until dismissed, never in storage.
   const [created, setCreated] = useState<CreatedApiKey | null>(null);
   const [copied, setCopied] = useState(false);
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const [revokingId, setRevokingId] = useState<string | null>(null);
-  const [revokeError, setRevokeError] = useState<string | null>(null);
+  const [revokeError, setRevokeError] = useState<Text | null>(null);
 
   const load = useCallback(async () => {
     setLoadError(null);
     try {
       setKeys(await listApiKeys());
     } catch (error) {
-      setLoadError(messageOf(error, 'Could not load your API keys.'));
+      setLoadError(messageOf(error, msg('account.apiKeys.errors.load')));
     }
   }, []);
 
@@ -83,7 +89,7 @@ export default function ApiKeysPage() {
       setForm(EMPTY_FORM);
       setKeys((current) => [result.key, ...(current ?? [])]);
     } catch (error) {
-      setCreateError(messageOf(error, 'Could not create the API key.'));
+      setCreateError(messageOf(error, msg('account.apiKeys.errors.create')));
     } finally {
       setCreating(false);
     }
@@ -108,7 +114,7 @@ export default function ApiKeysPage() {
       setKeys((current) => (current ?? []).map((key) => (key.id === id ? revoked : key)));
       setConfirmingId(null);
     } catch (error) {
-      setRevokeError(messageOf(error, 'Could not revoke the API key.'));
+      setRevokeError(messageOf(error, msg('account.apiKeys.errors.revoke')));
     } finally {
       setRevokingId(null);
     }
@@ -119,8 +125,8 @@ export default function ApiKeysPage() {
   return (
     <div className="account-api-keys-page">
       <AccountPageHeader
-        title="API Keys"
-        subtitle="Manage API keys for programmatic access to NEXUS"
+        title={t('title')}
+        subtitle={t('subtitle')}
         actions={
           <button
             onClick={() => {
@@ -128,11 +134,11 @@ export default function ApiKeysPage() {
               setShowCreate(true);
             }}
             disabled={atLimit}
-            title={atLimit ? `You can have ${MAX_ACTIVE_KEYS} active keys: revoke one first` : undefined}
+            title={atLimit ? t('atLimit', { max: MAX_ACTIVE_KEYS }) : undefined}
             className="account-api-keys-create-button"
           >
             <Plus size={16} />
-            Create Key
+            {t('createKey')}
           </button>
         }
       />
@@ -166,7 +172,7 @@ export default function ApiKeysPage() {
 
       {revokeError && (
         <p role="alert" className="account-api-keys-error">
-          {revokeError}
+          {text(revokeError)}
         </p>
       )}
 
@@ -174,15 +180,15 @@ export default function ApiKeysPage() {
         {loadError ? (
           <div className="account-api-keys-empty">
             <p role="alert" className="account-api-keys-error">
-              {loadError}
+              {text(loadError)}
             </p>
             <button onClick={() => void load()} className="account-api-keys-create-form-cancel">
-              Try again
+              {tc('tryAgain')}
             </button>
           </div>
         ) : keys === null ? (
           <div className="account-api-keys-empty" aria-busy="true">
-            <p className="account-api-keys-empty-text">Loading your API keys…</p>
+            <p className="account-api-keys-empty-text">{t('loading')}</p>
           </div>
         ) : (
           <ApiKeysTable
@@ -197,11 +203,9 @@ export default function ApiKeysPage() {
       </AccountSectionCard>
 
       <div className="account-api-keys-usage">
-        <h3 className="account-api-keys-usage-title">Using API Keys</h3>
+        <h3 className="account-api-keys-usage-title">{t('usage.title')}</h3>
         <p className="account-api-keys-usage-description">
-          Send a key as a bearer token on any API route except your account and the keys
-          themselves, or exchange it for a short-lived token at <code>/api/iam/token</code>. A key
-          expires (a year at most), can be revoked at any time, and never does more than you can.
+          {t.rich('usage.description', { path: '/api/iam/token', code: (chunks) => <code>{chunks}</code> })}
         </p>
         <code className="account-api-keys-usage-code">
           curl -H "Authorization: Bearer abi_pk_your_api_key" \<br />

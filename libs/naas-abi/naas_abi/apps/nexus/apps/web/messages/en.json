@@ -111,16 +111,925 @@
     "searchBox": {
       "placeholder": "Search…",
       "clearSearch": "Clear search"
+    },
+    "themeToggle": {
+      "label": "Theme",
+      "cycle": "Current theme: {theme}. Click to cycle.",
+      "themes": {
+        "light": "Light",
+        "dark": "Dark",
+        "system": "System"
+      }
+    },
+    "globalError": {
+      "title": "NEXUS Global Error",
+      "retry": "Try again"
     }
   },
   "shell": {
     "metadata": {
       "title": "ABI Nexus | naas.ai",
       "description": "The coordination platform where AI agents, knowledge, and humans connect into actionable intelligence."
+    },
+    "viewAs": {
+      "banner": "Viewing as <strong>{person}</strong> (read-only) in <strong>{workspace}</strong> · {minutes} min left{groups, select, missing { · without {provider} groups} other {}}",
+      "providerFallback": "identity provider",
+      "stop": "Stop",
+      "notifications": "Notifications",
+      "privateTitle": "Private to {name}",
+      "privateNote": "nothing of it is shown in a view.",
+      "privateNoteWhat": "{what}: nothing of it is shown in a view."
+    },
+    "sidebar": {
+      "office": {
+        "archived": "Archived",
+        "documents": {
+          "label": "Documents",
+          "description": "Documents in this workspace",
+          "searchLabel": "Search documents",
+          "searchPlaceholder": "Search documents…",
+          "treeView": "Documents",
+          "detailView": "Outline",
+          "detailLoading": "Loading sections…",
+          "detailEmpty": "Open a document to see its sections."
+        },
+        "sheets": {
+          "label": "Sheets",
+          "description": "Spreadsheets in this workspace",
+          "searchLabel": "Search sheets",
+          "searchPlaceholder": "Search sheets…",
+          "treeView": "Sheets",
+          "detailView": "Filmstrip",
+          "detailLoading": "Loading sheets…",
+          "detailEmpty": "Open a workbook to see sheet tabs."
+        },
+        "slides": {
+          "label": "Slides",
+          "description": "Presentations in this workspace",
+          "searchLabel": "Search slides",
+          "searchPlaceholder": "Search slides…",
+          "treeView": "Decks",
+          "detailView": "Filmstrip",
+          "detailLoading": "Loading slides…",
+          "detailEmpty": "Open a deck to see slides."
+        }
+      },
+      "code": {
+        "title": "Code",
+        "description": "Repositories, workspaces and reviews",
+        "allRepositories": "All repositories",
+        "newRepository": "New repository",
+        "repositories": "Repositories",
+        "noRepositories": "No repositories"
+      },
+      "graph": {
+        "title": "Knowledge Graph",
+        "description": "Explore instances and compose graph views"
+      },
+      "search": {
+        "title": "Search",
+        "description": "Search people, organizations and more",
+        "allTopics": "All topics",
+        "onCount": "{on}/{total} on",
+        "scopeSwitch": "Search {name}",
+        "scopeOnTitle": "Searched in All — click to leave {name} out",
+        "scopeOffTitle": "Left out of All — click to search {name}",
+        "picker": {
+          "filterNoun": "Filter {noun}",
+          "triggerLabel": "{name}: {label}",
+          "searchPlaceholder": "Search {noun}…",
+          "searchLabel": "Search {noun}",
+          "selectedGroup": "Selected {noun}",
+          "selected": "Selected",
+          "seeLess": "See less",
+          "seeMore": "See more ({count})",
+          "loading": "Loading {noun}…",
+          "noMatching": "No matching {noun}.",
+          "unavailable": "{count} selected {noun} unavailable.",
+          "unavailableReset": "{count} selected {noun} unavailable. Choose {all} to reset."
+        },
+        "providers": {
+          "requestFailed": "Request failed ({status})",
+          "updated": "Updated {date}",
+          "untitledChat": "Untitled chat",
+          "filesNote": "File names in the top folder of Workspace Files.",
+          "folder": "Folder",
+          "datasetSubtitle": "{namespace} · {count, plural, one {# column} other {# columns}}",
+          "vectors": "{count, plural, one {# vector} other {# vectors}}",
+          "dimensions": "{count, plural, one {# dimension} other {# dimensions}}",
+          "kinds": {
+            "entity": "Class",
+            "relationship": "Object property",
+            "attribute": "Data property",
+            "annotation": "Annotation",
+            "individual": "Individual"
+          },
+          "graphNote": "Type to search labels in the workspace graphs.",
+          "webNote": "Type to search the web.",
+          "noWebEngine": "No web engine is switched on.",
+          "notSearchable": "This feature cannot be searched yet."
+        }
+      },
+      "ontology": {
+        "title": "Ontology",
+        "description": "Define classes, relationships, and schemas",
+        "dashboard": "Dashboard",
+        "files": "Files",
+        "filesTree": "Ontology files",
+        "noFiles": "No ontology files found",
+        "loadingOntologies": "Loading ontologies...",
+        "references": "References ({count})",
+        "referenceCounts": "{classes}c / {properties}p",
+        "moreClasses": "+{count} more classes",
+        "unknownModule": "Unknown module",
+        "filesLoadFailed": "Could not load workspace files. Use View → Refresh to retry.",
+        "noWorkspace": "Select a workspace before loading ontologies.",
+        "fileDescription": "{module} - {path}",
+        "submoduleFileDescription": "{module} / {submodule} - {path}",
+        "filePicker": {
+          "all": "All ontologies",
+          "selected": "{count} ontologies selected",
+          "noun": "ontologies"
+        },
+        "systemPicker": {
+          "all": "All systems",
+          "selectedOne": "Selected system",
+          "selected": "{count} systems selected",
+          "noun": "systems",
+          "processes": "{count} processes"
+        },
+        "dictionary": {
+          "types": {
+            "entity": "Classes",
+            "relationship": "Object Properties",
+            "attribute": "Data Properties",
+            "annotation": "Annotation Properties",
+            "individual": "Individuals"
+          },
+          "allTypes": "All types",
+          "typesSelected": "{count} types selected",
+          "typesNoun": "types",
+          "referencedTitle": "Declared elsewhere; the selection points at it",
+          "referenced": "(referenced)",
+          "parent": "(parent)",
+          "collapseNode": "Collapse {name}",
+          "expandNode": "Expand {name}",
+          "referencedNodeTitle": "{name}\n{id}\nReferenced by the selection, declared in an import",
+          "parentOutside": "Parent declared outside this selection",
+          "noMatching": "No matching terms.",
+          "noClassesToGroup": "No classes to group.",
+          "searchSystem": "Search system elements",
+          "searchSystemPlaceholder": "Search system elements…",
+          "searchTerms": "Search types and definitions",
+          "searchTermsPlaceholder": "Search types and definitions…",
+          "clearFilters": "Clear all filters",
+          "viewLabel": "Sidebar view",
+          "layouts": {
+            "alphabetical": "A–Z",
+            "hierarchy": "Hierarchy",
+            "bfo": "BFO 7B",
+            "buckets": "7 buckets"
+          },
+          "loadingTerms": "Loading terms…",
+          "matchCount": "{matches} of {total} terms",
+          "noMatchingInFiles": "No matching terms in the selected files.",
+          "noDeclaredTerms": "No declared terms in the workspace ontology files.",
+          "incomplete": "Incomplete dictionary: {count} files could not be read.",
+          "treeLabel": "Ontology terms",
+          "bfoUnknown": "Unknown"
+        },
+        "entry": {
+          "notSpecified": "Not specified",
+          "loadingDictionary": "Loading the workspace dictionary…",
+          "selectTerm": "Select a term",
+          "termUnavailable": "This term is not available in the current selection.",
+          "selectTermHint": "Select a term from the sidebar to read its definition and see where it is defined.",
+          "someFilesUnreadable": "Some ontology files could not be read. See the sidebar for details.",
+          "refreshBucketFailed": "Could not refresh the BFO bucket.",
+          "parentLabel": "{type, select, entity {Subclass of} individual {Instance of} other {Subproperty of}}",
+          "dictionary": "Dictionary",
+          "imageDisabled": "Your workspace role cannot change this image",
+          "bfoField": "BFO 7 buckets",
+          "refreshBucket": "Clear the cached BFO bucket and resolve it again",
+          "termSection": "Term {name}",
+          "referencedBadge": "Referenced",
+          "saveUnavailable": "Saving this term is not available yet",
+          "definition": "Definition",
+          "definitionsAcross": "Definitions across source files",
+          "examples": "Examples",
+          "aliases": "Aliases",
+          "lastModifiedBy": "Last Modified by",
+          "lastModifiedAt": "Last Modified At",
+          "domain": "Domain",
+          "range": "Range",
+          "inverse": "Inverse",
+          "propertyCount": "{count} with a declared domain on this class or its parents.",
+          "property": "Property",
+          "declaredOn": "Declared on",
+          "constraint": "Constraint",
+          "filler": "Filler",
+          "statedIn": "Stated in",
+          "noProperties": "{kind, select, relationship {No object properties with a named domain on this class or its parents.} other {No data properties with a named domain on this class or its parents.}}",
+          "propertiesIncomplete": "Some workspace files could not be read. {kind, select, relationship {Object Properties} other {Data Properties}} may be incomplete.",
+          "restrictions": "Restrictions",
+          "restrictionsDescription": "owl:Restriction statements on this class or its parents.",
+          "thisClass": "This class",
+          "noRestrictions": "No restrictions on this class or its parents.",
+          "definedIn": "Defined in {count, plural, one {# source file} other {# source files}}"
+        }
+      },
+      "tree": {
+        "expandItem": "Expand {name}",
+        "collapseItem": "Collapse {name}",
+        "loading": "Loading"
+      },
+      "newItem": {
+        "noTemplates": "No templates loaded"
+      },
+      "rail": {
+        "failedRuns": "{count, plural, one {# failed run since you last looked} other {# failed runs since you last looked}}",
+        "failedRunsAtLeast": "{count}+ failed runs since you last looked",
+        "badgedLabel": "{label}, {badge}"
+      },
+      "panel": {
+        "loading": "Loading…",
+        "resizeColumn": "Drag to resize column"
+      },
+      "orchestrations": {
+        "label": "Orchestrations",
+        "description": "Jobs and workflows of the workspace's modules",
+        "dashboard": "Dashboard",
+        "running": "{count} running",
+        "neverRan": "Never ran",
+        "rowTitle": "{name} · {module} · {status}",
+        "unseenFailures": "{count, plural, one {# failed run not seen} other {# failed runs not seen}}",
+        "allModules": "All modules",
+        "allJobs": "All jobs",
+        "modulesNoun": "modules",
+        "typesNoun": "types",
+        "searchLabel": "Search orchestrations",
+        "searchPlaceholder": "Search orchestrations…",
+        "sidebarView": "Sidebar view",
+        "emptyShared": "No orchestration is shared with this workspace yet.",
+        "noMatches": "No matching orchestrations.",
+        "count": "{total, plural, one {# orchestration} other {# orchestrations}}",
+        "countOf": "{shown} of {total, plural, one {# orchestration} other {# orchestrations}}",
+        "layouts": {
+          "alphabetical": "A–Z",
+          "modules": "Modules",
+          "types": "Types"
+        },
+        "types": {
+          "automation": "Automations",
+          "event": "Events",
+          "manual": "Manual"
+        }
+      },
+      "marketplace": {
+        "label": "Marketplace",
+        "description": "Agents, apps, tools and more",
+        "types": {
+          "all": "All",
+          "agents": "Agents",
+          "applications": "Applications",
+          "tools": "Tools",
+          "ontologies": "Ontologies",
+          "workflows": "Workflows",
+          "pipelines": "Pipelines"
+        }
+      },
+      "tasks": {
+        "label": "Tasks",
+        "description": "Project tasks in weekly iterations",
+        "newTask": "New task",
+        "newTaskTitle": "New task in the Tasks tab you are on",
+        "dashboard": "Dashboard",
+        "justNow": "just now",
+        "formerMember": "Former member",
+        "memberYou": "{name} (you)",
+        "unassigned": "Unassigned",
+        "noPriority": "No priority",
+        "noLabel": "No label",
+        "anotherIteration": "Another iteration",
+        "anotherIterationInline": "another iteration",
+        "pickers": {
+          "assignees": {
+            "all": "All assignees",
+            "noun": "assignees",
+            "count": "{count, plural, one {# assignee} other {# assignees}}"
+          },
+          "priorities": {
+            "all": "All priorities",
+            "noun": "priorities",
+            "count": "{count, plural, one {# priority} other {# priorities}}"
+          },
+          "labels": {
+            "all": "All labels",
+            "noun": "labels",
+            "count": "{count, plural, one {# label} other {# labels}}"
+          }
+        },
+        "loadingActivity": "Loading activity…",
+        "noActivityMatches": "No activity matches.",
+        "noActivity": "No activity yet.",
+        "latestActivity": "Latest activity",
+        "someone": "Someone",
+        "loadingTasks": "Loading tasks…",
+        "noTaskMatches": "No task matches.",
+        "noTasks": "No tasks yet.",
+        "countNewestFirst": "{count, plural, one {# task} other {# tasks}}, newest first"
+      },
+      "apps": {
+        "label": "Apps",
+        "description": "Web apps from your installed modules",
+        "allApps": "All apps",
+        "about": "About",
+        "demoAccess": "Demo access",
+        "login": "Login",
+        "password": "Password",
+        "reveal": "show",
+        "conceal": "hide",
+        "meta": {
+          "module": "Module",
+          "maintainer": "Maintainer",
+          "author": "Author",
+          "tier": "Tier",
+          "version": "Version",
+          "license": "License",
+          "keywords": "Keywords",
+          "modulePath": "Module path"
+        },
+        "openInNewTab": "Open in new tab",
+        "appDetails": "App details",
+        "facets": {
+          "category": {
+            "all": "All categories",
+            "noun": "categories",
+            "count": "{count, plural, one {# category} other {# categories}}"
+          },
+          "module": {
+            "all": "All modules",
+            "noun": "modules",
+            "count": "{count, plural, one {# module} other {# modules}}"
+          }
+        },
+        "searchLabel": "Search apps",
+        "searchPlaceholder": "Search apps…",
+        "sidebarView": "Sidebar view",
+        "layouts": {
+          "alphabetical": "A–Z",
+          "modules": "Modules"
+        },
+        "noMatches": "No matching apps."
+      },
+      "workspaces": {
+        "search": "Search workspaces",
+        "noMatches": "No workspaces match",
+        "personal": "Personal",
+        "others": "Others",
+        "foldOrganization": "Fold {name}",
+        "openOrganization": "Open {name}",
+        "workspacesOf": "Workspaces of {name}"
+      },
+      "files": {
+        "recents": {
+          "title": "Recents",
+          "loadFailed": "Could not load recent files",
+          "empty": "No recent files",
+          "noMatches": "No matching recent files",
+          "seeMore": "See more",
+          "seeLess": "See less"
+        },
+        "label": "Files",
+        "description": "Workspace file storage",
+        "loadDirectoryFailed": "Could not load directory",
+        "renamePrompt": "Rename \"{name}\" to:",
+        "invalidName": "Invalid name",
+        "systemNameReadOnly": "Names starting with \".\" are system files, which are read-only.",
+        "nameRules": "Name cannot be empty and cannot contain path separators (/ or \\).",
+        "deleteTitle": "Delete \"{name}\"?",
+        "deleteFolderWarning": "This folder and all its contents will be permanently deleted.",
+        "deleteFileWarning": "This file will be permanently deleted.",
+        "searchLabel": "Search files explorer",
+        "searchPlaceholder": "Search files…",
+        "clearSearch": "Clear search",
+        "explorer": "Files explorer",
+        "starred": "Starred",
+        "noStarred": "No starred items yet",
+        "noMatchingStarred": "No matching starred items",
+        "removeFromStarred": "Remove from starred",
+        "noViewOpen": "No view of the files is open to you here.",
+        "itemOptions": "Item options",
+        "moreOptions": "More options",
+        "noMatchingItems": "No matching items",
+        "noItems": "No items"
+      },
+      "dock": {
+        "label": "Dock",
+        "more": "More",
+        "moreNeedsLooking": "More, something needs looking at",
+        "moreDescription": "Sections that do not fit on the dock",
+        "moreSections": "More sections",
+        "resize": "Drag to resize dock"
+      },
+      "activity": {
+        "loadFailed": "Activity could not be loaded ({status})"
+      }
+    },
+    "nav": {
+      "items": {
+        "chat": {
+          "label": "Chat",
+          "description": "Conversations with Abi and your team"
+        },
+        "apps": {
+          "label": "Apps",
+          "description": "Installed and available apps"
+        },
+        "files": {
+          "label": "Files",
+          "description": "Browse and manage workspace files"
+        },
+        "home": {
+          "label": "Home",
+          "description": "Workspace overview and shortcuts"
+        },
+        "search": {
+          "label": "Search",
+          "description": "Search people, organizations and more"
+        },
+        "documents": {
+          "label": "Documents",
+          "description": "Create and edit rich documents"
+        },
+        "slides": {
+          "label": "Slides",
+          "description": "Create and edit presentation decks"
+        },
+        "sheets": {
+          "label": "Sheets",
+          "description": "Spreadsheets with HTML source and XLSX export"
+        },
+        "maps": {
+          "label": "Maps",
+          "description": "Geographic and network presence maps"
+        },
+        "tasks": {
+          "label": "Tasks",
+          "description": "Project tasks in weekly iterations"
+        },
+        "orchestrations": {
+          "label": "Orchestrations",
+          "description": "Jobs and workflows: schedules, runs and failures"
+        },
+        "marketplace": {
+          "label": "Marketplace",
+          "description": "Discover and install new apps"
+        },
+        "ontology": {
+          "label": "Ontology",
+          "description": "Explore ontology classes and relations"
+        },
+        "graph": {
+          "label": "Knowledge Graph",
+          "description": "Browse the knowledge graph"
+        },
+        "datasets": {
+          "label": "Datasets",
+          "description": "Manage structured datasets"
+        },
+        "vectors": {
+          "label": "Vectors",
+          "description": "Vector collections: inspect and search embeddings"
+        },
+        "code": {
+          "label": "Code",
+          "description": "Code editor and repositories"
+        },
+        "settings": {
+          "label": "Settings",
+          "description": "Account, workspace, organization and platform settings"
+        },
+        "verticals": {
+          "label": "Verticals"
+        }
+      }
+    },
+    "desktopOnly": {
+      "use": "Open Nexus on a larger screen to use {target}",
+      "edit": "Open Nexus on a larger screen to edit {target}",
+      "copyLink": "Copy link",
+      "linkCopied": "Link copied",
+      "copyFailed": "The link could not be copied"
+    },
+    "mobile": {
+      "primaryNav": "Primary",
+      "newChat": "New chat",
+      "backToChats": "Back to chats"
+    },
+    "loading": {
+      "platformRetrying": "The platform is starting… retrying",
+      "workspaces": "Loading your workspaces…"
+    },
+    "layout": {
+      "asyncErrorTitle": "Async Error Caught",
+      "crashTitle": "NEXUS Crash Report",
+      "clearCacheAndSignIn": "Clear cache & login",
+      "backToFiles": "Back to files",
+      "backToMaps": "Back to maps",
+      "backToOffice": "{kind, select, documents {Back to documents} slides {Back to slides} sheets {Back to sheets} other {Back}}",
+      "backToOrchestrations": "Back to orchestrations",
+      "abiPane": "Abi",
+      "activityPane": "Activity"
+    },
+    "apiStatus": {
+      "labelConnected": "API: connected",
+      "labelUnreachable": "API: unreachable; click to open it in a new tab",
+      "labelChecking": "API: checking…",
+      "short": "API",
+      "shortOffline": "API offline",
+      "shortChecking": "API…",
+      "inFlightCount": "{count, number} in flight",
+      "detailsLabel": "API status details",
+      "title": "API status",
+      "stateConnected": "connected",
+      "stateUnreachable": "unreachable",
+      "stateChecking": "checking",
+      "url": "URL",
+      "inFlight": "In flight",
+      "shown": "({count, number} shown)",
+      "requests": "Requests this session",
+      "done": "({count, number} done)",
+      "sessionUptime": "Session uptime",
+      "lastHealthCheck": "Last health check",
+      "never": "never",
+      "justNow": "just now",
+      "offlineHint": "Click the indicator to open the API URL in a new tab.",
+      "uptime": {
+        "hoursMinutes": "{hours}h {minutes}m",
+        "minutesSeconds": "{minutes}m {seconds}s",
+        "seconds": "{seconds}s"
+      }
+    },
+    "statusFooter": {
+      "runtime": {
+        "ready": "ready",
+        "degraded": "degraded",
+        "unavailable": "unavailable",
+        "starting": "starting",
+        "running": "running",
+        "idle": "idle"
+      },
+      "dirty": {
+        "slidesBuffer": "Local buffer differs from last Save",
+        "openFiles": "Open files have unsaved changes",
+        "forgejoSnapshot": "Saved locally; preview is a Forgejo snapshot (sidecar not ready)",
+        "sidecar": "Saved; preview matches Coder workspace",
+        "none": "No unsaved local changes"
+      },
+      "repo": "Repo",
+      "repoTitle": "Forgejo / git repository",
+      "branch": "Branch",
+      "branchTitle": "Git branch for current coding or slides context",
+      "codeWorkspaceOpen": "Open Code workspace in Coder: {url}",
+      "codeWorkspaceTitle": "Code workspace (Coder runtime / engineering environment)",
+      "codeWorkspace": "Code workspace",
+      "openInCoder": "Open in Coder: {url}",
+      "unsavedChanges": "Unsaved changes"
+    },
+    "quickOpen": {
+      "newDocument": "New document",
+      "newPresentation": "New presentation",
+      "current": "Current",
+      "untitledChat": "Untitled chat",
+      "close": "Close quick open",
+      "openFor": "Open quick open for {workspace}",
+      "searchIn": "Search {workspace}",
+      "noMatches": "No matches",
+      "empty": "Nothing to jump to yet",
+      "groups": {
+        "navigate": "Navigate",
+        "workspace": "Workspaces",
+        "app": "Apps",
+        "chat": "Chats",
+        "file": "Files"
+      }
+    },
+    "workspace": {
+      "themePermissionDenied": "Permission denied",
+      "themeAdminsOnly": "Only workspace admins can change theme settings.",
+      "themeSaveFailed": "Failed to save theme changes",
+      "pleaseTryAgain": "Please try again.",
+      "noWorkspaceSelected": "No workspace selected"
+    },
+    "accountNav": {
+      "profile": "Profile",
+      "appearance": "Appearance",
+      "apiKeys": "API Keys",
+      "backToSettings": "Back to settings",
+      "backToWorkspace": "Back to workspace"
+    },
+    "accountMenu": {
+      "trigger": "Account menu",
+      "triggerNamed": "{name}, account menu",
+      "findWorkspace": "Find workspace",
+      "logOut": "Log out"
+    },
+    "activityPane": {
+      "title": "Activity",
+      "close": "Close activity",
+      "scope": "Activity scope",
+      "thisPage": "This page",
+      "thisWorkspace": "This workspace",
+      "loadFailed": "Activity could not be loaded",
+      "emptyTitle": "No changes yet",
+      "emptyPage": "Changes made to what this page shows appear here.",
+      "emptyWorkspace": "Changes made in this workspace appear here.",
+      "recentChanges": "Recent changes",
+      "someone": "Someone",
+      "row": "<strong>{actor}</strong> {action, select, created {created} updated {changed} deleted {deleted} run {ran} paused {paused} resumed {resumed} other {{action}}} {type, select, graph {a graph} ontology {the ontology} dataset {a table} slides {a deck} documents {a document} sheets {a workbook} task {a task} file {a file} app {an app} orchestration {an orchestration} other {{type}}} <resource>{label}</resource>"
+    },
+    "aiPane": {
+      "resize": "Drag to resize chat pane",
+      "openChats": "Open chats",
+      "newChat": "New chat",
+      "untitled": "Chat",
+      "close": "Close chat pane",
+      "closeTab": "Close tab",
+      "closeNamed": "Close {title}",
+      "history": "Chat history",
+      "moreActions": "More chat actions",
+      "recent": "Recent",
+      "noHistory": "No chat history yet",
+      "actions": "Chat actions",
+      "exportTranscript": "Export transcript",
+      "exportText": "Export as text"
+    },
+    "chatLauncher": {
+      "title": "Chat with Abi (⌘K)",
+      "open": "Open the Abi chat pane"
+    },
+    "contextPanel": {
+      "title": "Context",
+      "activeContext": "Active Context",
+      "noFiles": "No files attached",
+      "relatedEntities": "Related Entities",
+      "noEntities": "No entities linked",
+      "recentActivity": "Recent Activity",
+      "noActivity": "No recent activity"
+    },
+    "drawer": {
+      "closeNamed": "Close {name}"
+    },
+    "topnav": {
+      "showDock": "Show dock",
+      "closePanel": "Close panel",
+      "openPanel": "Open panel",
+      "activity": "Activity",
+      "toggleActivity": "Toggle activity panel",
+      "toggleChatShortcut": "Toggle Abi chat pane (⌘K)",
+      "toggleChat": "Toggle Abi chat pane"
+    },
+    "settingsNav": {
+      "groups": {
+        "general": "General",
+        "access": "Access",
+        "features": "Features"
+      },
+      "items": {
+        "general": "General",
+        "users": "Users",
+        "groups": "Groups",
+        "analytics": "Analytics",
+        "policies": "Policies",
+        "features": "Features",
+        "coreServices": "Core Services",
+        "modules": "Modules",
+        "agents": "Agents",
+        "apps": "Apps",
+        "datasets": "Datasets",
+        "orchestrations": "Orchestrations",
+        "files": "Files",
+        "graphs": "Graphs",
+        "maps": "Maps",
+        "models": "Models",
+        "ontologies": "Ontologies",
+        "search": "Search",
+        "skills": "Skills",
+        "vectors": "Vectors"
+      }
+    },
+    "orgPortal": {
+      "notFound": "Organization not found",
+      "loadFailed": "Failed to load workspaces",
+      "backToLogin": "Back to login",
+      "loading": "Loading workspaces..."
+    },
+    "noWorkspace": {
+      "checking": "Checking workspace access...",
+      "title": "No workspace yet",
+      "description": "You are signed in{email, select, other { as {email}} none {}}, but you are not a member of any workspace. Ask an organization admin to invite you, or create one below.",
+      "nameLabel": "Workspace name",
+      "namePlaceholder": "My workspace",
+      "slug": "Slug: {slug}",
+      "create": "Create workspace",
+      "nameRequired": "Enter a workspace name",
+      "createFailed": "Could not create workspace"
+    },
+    "files": {
+      "noViewOpen": "Open a view (My Files, Workspace Files…) first",
+      "noWorkspace": "No workspace selected",
+      "fetchFailed": "Failed to fetch files",
+      "fetchLabFailed": "Failed to fetch lab files",
+      "fetchFolderFailed": "Failed to fetch folder contents",
+      "createFileFailed": "Failed to create file",
+      "createFolderFailed": "Failed to create folder",
+      "deleteFailed": "Failed to delete file",
+      "renameFailed": "Failed to rename file",
+      "uploadFailed": "Failed to upload file",
+      "readFailed": "Failed to read file",
+      "saveFailed": "Failed to save file"
     }
   },
-  "auth": {},
-  "account": {},
+  "auth": {
+    "login": {
+      "subtitle": "Sign in to continue",
+      "emailPlaceholder": "you@example.com",
+      "emailRequired": "Email is required",
+      "emailInvalid": "Enter a valid email address",
+      "chooseProvider": "Choose how to sign in with one of the providers below.",
+      "noProvider": "No identity provider is configured. Ask an administrator to set one up.",
+      "redirecting": "Redirecting...",
+      "or": "or",
+      "continueWith": "Continue with {provider}",
+      "terms": "By signing in, you agree to our <terms>Terms of Service</terms> and <privacy>Privacy Policy</privacy>",
+      "poweredBy": "Powered by {product}",
+      "ssoErrors": {
+        "email_in_use": "This email already belongs to another account. Ask an administrator to link them.",
+        "suspended": "This account is suspended.",
+        "expired_request": "The sign-in expired. Please try again.",
+        "browser_mismatch": "The sign-in was started in another browser. Please try again here.",
+        "provider_unavailable": "The identity provider cannot be reached right now.",
+        "no_provider": "No identity provider is configured.",
+        "unknown_provider": "That identity provider is not configured.",
+        "token_rejected": "The identity provider’s sign-in could not be verified. Please try again.",
+        "sign_in_failed": "The sign-in failed. Please try again.",
+        "access_denied": "The sign-in was cancelled."
+      }
+    },
+    "orgLogin": {
+      "notFound": "Organization \"{slug}\" not found. Showing default login.",
+      "signedInAs": "You’re logged in as {email}",
+      "noAccess": "This account doesn’t have access to {organization}. Please log out and sign in with an account that has access to this organization.",
+      "logOutAndRetry": "Log out and try again",
+      "welcome": "Welcome",
+      "metadata": {
+        "title": "Sign In",
+        "description": "Sign in to your account"
+      }
+    }
+  },
+  "account": {
+    "apiKeys": {
+      "title": "API Keys",
+      "subtitle": "Manage API keys for programmatic access to NEXUS",
+      "createKey": "Create Key",
+      "atLimit": "You can have {max} active keys: revoke one first",
+      "loading": "Loading your API keys…",
+      "empty": "No API keys created yet",
+      "never": "Never",
+      "revokedOn": "Revoked {date}",
+      "columns": {
+        "key": "Key",
+        "access": "Access",
+        "lastUsed": "Last Used",
+        "expires": "Expires"
+      },
+      "status": {
+        "active": "Active",
+        "revoked": "Revoked",
+        "expired": "Expired"
+      },
+      "accessLabels": {
+        "full": "Full access",
+        "read": "Read only",
+        "custom": "Custom"
+      },
+      "create": {
+        "title": "Create New API Key",
+        "name": "Key name",
+        "namePlaceholder": "Key name (e.g., Production, CI/CD)",
+        "expiresAfter": "Expires after",
+        "expiresIn": "Expires in {days, select, 365 {1 year} other {{days} days}}",
+        "access": "Access",
+        "accessFull": "Full access (as you)",
+        "accessRead": "Read only (reads and lists)",
+        "accessCustom": "Custom (your own statements)",
+        "scopeHint": "Statements the key is limited to: a JSON array of <code>{shape}</code>. The key can never do more than you can."
+      },
+      "secret": {
+        "region": "New API key",
+        "title": "Copy your new key: “{name}”",
+        "warning": "This is the only time the key is shown. It is not stored: if you lose it, revoke it and create another.",
+        "copy": "Copy key",
+        "bearer": "Use it as a bearer token:",
+        "exchange": "Or exchange it for a short-lived access token:",
+        "done": "I have copied it"
+      },
+      "revoke": {
+        "confirm": "Revoke this key?",
+        "action": "Revoke",
+        "revoking": "Revoking…",
+        "keep": "Keep",
+        "label": "Revoke key {name}"
+      },
+      "usage": {
+        "title": "Using API Keys",
+        "description": "Send a key as a bearer token on any API route except your account and the keys themselves, or exchange it for a short-lived token at <code>{path}</code>. A key expires (a year at most), can be revoked at any time, and never does more than you can."
+      },
+      "errors": {
+        "tooMany": "You already have {max} active keys: revoke one first.",
+        "unavailable": "API keys are not available on this server.",
+        "load": "Could not load your API keys.",
+        "create": "Could not create the API key.",
+        "revoke": "Could not revoke the API key."
+      },
+      "scope": {
+        "invalidJson": "The statements are not valid JSON.",
+        "empty": "Give a JSON array with at least one statement.",
+        "notObject": "Statement {number} must be an object.",
+        "effect": "Statement {number}: effect must be \"Allow\" (a scope only narrows).",
+        "list": "Statement {number}: {field} must be a list of non-empty strings."
+      }
+    },
+    "profile": {
+      "subtitle": "Manage your personal information",
+      "save": "Save Changes",
+      "saved": "Saved!",
+      "unknownError": "Unknown error",
+      "saveFailed": "Failed to save profile",
+      "draft": {
+        "unsaved": "Unsaved changes.",
+        "conflicts": "Changed elsewhere since you began editing: {fields}. Saving keeps your version.",
+        "discard": "Discard changes"
+      },
+      "fields": {
+        "name": "Full Name",
+        "organization": "Organization",
+        "job_title": "Job title",
+        "bio": "Bio",
+        "linkedin_url": "LinkedIn profile",
+        "github_handle": "GitHub username"
+      },
+      "placeholders": {
+        "organization": "Your organization",
+        "jobTitle": "Your job title",
+        "linkedin": "https://www.linkedin.com/in/your-name",
+        "github": "your-github-username",
+        "bio": "Tell us about yourself..."
+      },
+      "emailHint": "Your identity provider manages your email address, so it can’t be changed here.",
+      "bioCount": "{count} / {max}",
+      "avatar": {
+        "upload": "Upload avatar",
+        "hint": "Click camera icon to upload avatar (max 2MB)",
+        "remove": "Remove picture",
+        "notImage": "Not an image",
+        "notImageDetail": "Upload a PNG, JPG, GIF or WEBP file.",
+        "tooLarge": "Image too large",
+        "tooLargeDetail": "The file must be under 2 MB.",
+        "uploadFailed": "Upload failed",
+        "uploadError": "Failed to upload avatar",
+        "removeFailed": "Remove failed",
+        "removeError": "Failed to remove avatar"
+      },
+      "deletionNote": "A platform administrator deletes accounts, from Settings › Users. Ask yours to delete this one."
+    },
+    "appearance": {
+      "title": "Appearance",
+      "subtitle": "Customize how NEXUS looks on your device",
+      "theme": {
+        "title": "Theme",
+        "description": "Select your preferred color scheme",
+        "hint": "Theme changes are applied immediately and saved to your account.",
+        "light": {
+          "label": "Light",
+          "description": "A bright theme for well-lit environments"
+        },
+        "dark": {
+          "label": "Dark",
+          "description": "A dark theme that reduces eye strain"
+        }
+      },
+      "language": {
+        "title": "Language",
+        "description": "Select the language of the interface",
+        "hint": "Language changes are applied immediately and saved to your account.",
+        "pseudo": "Pseudo-language (development)",
+        "saveFailed": "Could not save your language to your account"
+      }
+    }
+  },
   "chat": {},
   "home": {},
   "search": {},
@@ -142,7 +1051,16 @@
   "code": {},
   "settings": {
     "workspace": {},
-    "organization": {},
+    "organization": {
+      "general": {
+        "language": {
+          "title": "Language",
+          "label": "Default language",
+          "platformDefault": "The platform’s default",
+          "hint": "The language of Nexus in the organization’s workspaces for people who have not chosen one in Account › Appearance."
+        }
+      }
+    },
     "platform": {}
   },
   "admin": {},

@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { LogOut, Search, Settings, UserRound } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/stores/auth';
 import { useWorkspaceStore } from '@/stores/workspace';
@@ -69,10 +70,6 @@ export function workspaceRoleLine(name: string, role: string | undefined): strin
   return label ? `${name} · ${label}` : name;
 }
 
-function triggerLabel(name: string): string {
-  return name === 'User' ? 'Account menu' : `${name}, account menu`;
-}
-
 export function AccountMenu({
   labeled = false,
   placement = 'dock',
@@ -80,6 +77,8 @@ export function AccountMenu({
   labeled?: boolean;
   placement?: 'dock' | 'phone';
 }) {
+  const t = useTranslations('shell.accountMenu');
+  const tc = useTranslations('common');
   const router = useRouter();
   const [mounted, setMounted] = useState(false);
   const [open, setOpen] = useState(false);
@@ -95,7 +94,9 @@ export function AccountMenu({
   useWarmAvatarSettingsLinks();
 
   const displayUser = mounted ? user : null;
-  const name = displayUser?.name || 'User';
+  const name = displayUser?.name || tc('user');
+  // Its accessible name: the person's, once known.
+  const triggerLabel = displayUser?.name ? t('triggerNamed', { name: displayUser.name }) : t('trigger');
   const current = mounted ? workspaces.find((w) => w.id === currentWorkspaceId) ?? null : null;
   const scopeLine = current ? workspaceRoleLine(current.name, current.currentUserRole) : '';
 
@@ -138,7 +139,7 @@ export function AccountMenu({
         ref={btnRef}
         type="button"
         onClick={() => setOpen((value) => !value)}
-        aria-label={triggerLabel(name)}
+        aria-label={triggerLabel}
         aria-haspopup="menu"
         aria-expanded={open}
         title={placement === 'dock' && !labeled ? name : undefined}
@@ -168,7 +169,7 @@ export function AccountMenu({
         <div
           ref={menuRef}
           role="menu"
-          aria-label="Account"
+          aria-label={tc('account')}
           data-open={box.open}
           data-org-branded="true"
           className={cn(
@@ -206,7 +207,7 @@ export function AccountMenu({
             }}
           >
             <Search size={14} className="shrink-0 text-muted-foreground" />
-            Find workspace
+            {t('findWorkspace')}
           </button>
 
           <Link
@@ -217,7 +218,7 @@ export function AccountMenu({
             onClick={() => setOpen(false)}
           >
             <UserRound size={14} className="shrink-0 text-muted-foreground" />
-            Account
+            {tc('account')}
           </Link>
 
           {/* A phone has Account settings only (#2094, D3): the row above. */}
@@ -230,7 +231,7 @@ export function AccountMenu({
               onClick={() => setOpen(false)}
             >
               <Settings size={14} className="shrink-0 text-muted-foreground" />
-              Settings
+              {tc('settings')}
             </Link>
           )}
 
@@ -246,7 +247,7 @@ export function AccountMenu({
             }}
           >
             <LogOut size={14} className="shrink-0" />
-            Log out
+            {t('logOut')}
           </button>
         </div>,
         document.body,

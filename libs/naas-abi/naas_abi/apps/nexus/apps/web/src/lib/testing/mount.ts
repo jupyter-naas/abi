@@ -28,7 +28,7 @@ export async function mount<P extends object>(
   const host = document.createElement('div');
   document.body.append(host);
   const root: Root = createRoot(host);
-  await act(async () => root.render(createElement(IntlTestProvider, { ...intl, children: createElement(component, props) })));
+  await act(async () => root.render(createElement(IntlTestProvider, intl, createElement(component, props))));
   return {
     host,
     click: async (element) => {

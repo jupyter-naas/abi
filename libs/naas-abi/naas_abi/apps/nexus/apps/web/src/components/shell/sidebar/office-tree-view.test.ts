@@ -11,7 +11,7 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
+import { renderWithIntl as renderToStaticMarkup } from '@/i18n/testing';
 
 vi.mock('next/link', () => ({
   default: ({ children, ...props }: Record<string, unknown> & { children?: unknown }) =>

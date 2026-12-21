@@ -6,11 +6,12 @@ import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Notice } from '@/components/ui/notice';
 import { Header } from '@/components/shell/header';
+import { useText, type Message } from '@/i18n/message';
 import { copyPageLink, desktopOnlyMessage } from '@/components/shell/desktop-only-gate';
 import type { OfficeKind } from './office-kinds';
 
 /** What a phone says under a document, deck or workbook it can only read (D1, #2114). */
-export function officeReadHint(noun: OfficeKind['noun']): string {
+export function officeReadHint(noun: OfficeKind['noun']): Message {
   return desktopOnlyMessage(`this ${noun}`, 'edit');
 }
 
@@ -19,10 +20,11 @@ export function officeReadHint(noun: OfficeKind['noun']): string {
  * The desktop-only gate's empty state, words and action (`DesktopOnlyGate`).
  */
 export function OfficeReadFooter({ noun }: { noun: OfficeKind['noun'] }) {
+  const text = useText();
   return (
     <footer data-office-read-footer="">
       <EmptyState
-        title={officeReadHint(noun)}
+        title={text(officeReadHint(noun))}
         action={
           <Button variant="secondary" onClick={copyPageLink}>
             <Link2 size={16} aria-hidden="true" />
