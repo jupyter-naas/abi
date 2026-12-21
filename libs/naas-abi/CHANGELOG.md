@@ -121,6 +121,14 @@
 
 <!-- version list -->
 
+## v8.20.0 (2026-12-21)
+
+### Features
+
+- **nexus**: Badge pending module approvals in Platform Settings
+  ([`bd8f967`](https://github.com/jupyter-naas/abi/commit/bd8f967cc40ddd8c5d7503339bd537c42fe6ab23))
+
+
 ## v8.19.3 (2026-12-21)
 
 ### Bug Fixes
