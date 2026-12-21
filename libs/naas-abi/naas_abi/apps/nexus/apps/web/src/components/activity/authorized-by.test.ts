@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { testTranslator } from '@/i18n/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Result } from '@/app/settings/system/data/data-api';
 import type { PlatformEvent } from '@/app/settings/system/events/bfo-event-projection';
@@ -162,7 +163,7 @@ describe('the authorization model', () => {
   });
 
   it('words the decision and the statement', () => {
-    expect(decisionText({ decision: 'denied', outcome: 'not_found' })).toBe('Denied (hidden as not found)');
+    expect(testTranslator('en')(decisionText({ decision: 'denied', outcome: 'not_found' }).key as never)).toBe('Denied (hidden as not found)');
     expect(statementText({ statement_sid: null, statement_index: 3 })).toBe('#3');
     expect(statementText({ statement_sid: null, statement_index: null })).toBeNull();
     expect(policyHref('pol 1')).toBe('/settings/access/policies/pol%201');

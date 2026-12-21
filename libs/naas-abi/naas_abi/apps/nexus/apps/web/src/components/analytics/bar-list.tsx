@@ -1,5 +1,6 @@
 'use client';
 
+import { useFormatter, useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
 
 export interface BarItem {
@@ -20,14 +21,17 @@ interface BarListProps {
 
 export function BarList({
   items,
-  valueLabel = (v) => v.toLocaleString(),
+  valueLabel,
   className,
   onItemClick,
   activeKey,
-  emptyText = 'No data',
+  emptyText,
 }: BarListProps) {
+  const t = useTranslations('analytics.chart');
+  const format = useFormatter();
+  const value = valueLabel ?? ((v: number) => format.number(v));
   if (items.length === 0) {
-    return <p className="py-8 text-center text-sm text-muted-foreground">{emptyText}</p>;
+    return <p className="py-8 text-center text-sm text-muted-foreground">{emptyText ?? t('noData')}</p>;
   }
   const max = Math.max(1, ...items.map((i) => i.value));
 
@@ -64,7 +68,7 @@ export function BarList({
               )}
             </div>
             <span className={cn('text-sm tabular-nums', isActive ? 'text-primary font-semibold' : 'text-muted-foreground')}>
-              {valueLabel(item.value)}
+              {value(item.value)}
             </span>
           </li>
         );

@@ -13,6 +13,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Activity, List, ScrollText, Share2, Table2 } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { DataCard } from '@/components/data-card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -36,6 +37,7 @@ import {
   type EventKey,
   type EventRecord,
   type EventsDatabase,
+  type EventsText,
   type EventViewType,
 } from './activity-events-database';
 import {
@@ -61,11 +63,20 @@ export function oldestSeq(rows: PlatformEvent[]): number | null {
   return min;
 }
 
-const VIEW_TYPES: ViewTypeDef<EventViewType>[] = [
-  { type: 'table', label: 'Table', icon: Table2 },
-  { type: 'list', label: 'List', icon: List },
-  { type: 'graph', label: 'Graph', icon: Share2 },
-];
+const VIEW_TYPE_ICONS: Record<EventViewType, ViewTypeDef<EventViewType>['icon']> = { table: Table2, list: List, graph: Share2 };
+
+/** The Events database's words in the page's language (`activity.events.db`). */
+export function useEventsText(): EventsText {
+  const t = useTranslations('activity.events.db');
+  return useMemo(
+    () => ({
+      property: (key) => t(`properties.${key}`),
+      viewType: (type) => t(`viewTypes.${type}`),
+      view: (name) => t(`views.${name}`),
+    }),
+    [t],
+  );
+}
 
 /** The views that draw the events rather than list them. */
 const DRAWN_TYPES: EventViewType[] = ['graph'];
@@ -156,7 +167,14 @@ export function ActivityEvents({
   /** What the stream does, for the page's Live. */
   onLiveState: (state: LiveState) => void;
 }) {
-  const database = eventsDatabase(scope);
+  const t = useTranslations('activity.events');
+  const tc = useTranslations('common');
+  const text = useEventsText();
+  const database = useMemo(() => eventsDatabase(scope, text), [scope, text]);
+  const viewTypes = useMemo<ViewTypeDef<EventViewType>[]>(
+    () => (['table', 'list', 'graph'] as const).map((type) => ({ type, label: text.viewType(type), icon: VIEW_TYPE_ICONS[type] })),
+    [text],
+  );
   const { schema } = database;
   const views = useDatabaseViews(scope, database.views);
   const view = views.activeView;
@@ -303,16 +321,16 @@ export function ActivityEvents({
   const narrowed = hasFacets(facets) || Boolean(q);
 
   return (
-    <section className="activity-events-db" aria-label="Events" data-events="">
+    <section className="activity-events-db" aria-label={t('label')} data-events="">
       <ViewBar
         api={barApi}
         schema={schema}
-        viewTypes={VIEW_TYPES}
+        viewTypes={viewTypes}
         records={records}
         search={search}
         onSearchChange={setSearch}
         count={rows ? records.length : undefined}
-        countLabel={(n) => `${n.toLocaleString('en-US')} ${n === 1 ? database.noun : database.plural}${more ? ' loaded' : ''}`}
+        countLabel={(n) => t('count', { scope, count: n, loaded: more ? 'true' : 'false' })}
         defaultFilterProperty="actor"
         defaultGroupBy="service"
         drawnTypes={DRAWN_TYPES}
@@ -321,15 +339,15 @@ export function ActivityEvents({
         singleRow
         flush
       />
-      {failure ? <Notice tone="error">The event log cannot be read: {failure.reason}</Notice> : null}
+      {failure ? <Notice tone="error">{t('failed', { reason: failure.reason })}</Notice> : null}
       {rows === null || !views.hydrated ? (
-        <Loading label="Reading the event log…" />
+        <Loading label={t('reading')} />
       ) : rows.length === 0 ? (
         failure ? null : (
           <EmptyState
             icon={<ScrollText size={22} strokeWidth={1.5} />}
-            title={narrowed ? `No ${database.noun} matches` : database.empty.title}
-            description={narrowed ? 'Change the filters or the search.' : database.empty.description}
+            title={narrowed ? t('noMatch', { scope }) : t(`empty.${scope}.title`)}
+            description={narrowed ? t('noMatchDescription') : t(`empty.${scope}.description`)}
           />
         )
       ) : (
@@ -352,10 +370,10 @@ export function ActivityEvents({
                   facts={[
                     {
                       id: 'time',
-                      label: 'Time',
+                      label: text.property('time'),
                       value: <EventValue record={record} propertyKey="time" schema={schema} timeZone={timeZone} />,
                     },
-                    { id: 'actor', label: 'Actor', value: record.actor ?? '—' },
+                    { id: 'actor', label: text.property('actor'), value: record.actor ?? '—' },
                   ]}
                   onClick={() => onOpen(record.event)}
                 />
@@ -366,7 +384,7 @@ export function ActivityEvents({
                   className="activity-event-mark"
                   data-event={record.uri}
                   data-error={record.error ? '' : undefined}
-                  title={record.error ? 'An error' : undefined}
+                  title={record.error ? t('anError') : undefined}
                   aria-hidden="true"
                 />
               )}
@@ -375,7 +393,7 @@ export function ActivityEvents({
           {more ? (
             <div className="activity-more">
               <Button variant="secondary" size="sm" disabled={loadingOlder} onClick={() => void loadOlder()}>
-                {loadingOlder ? 'Loading…' : 'Load older'}
+                {loadingOlder ? tc('loading') : t('loadOlder')}
               </Button>
             </div>
           ) : null}
