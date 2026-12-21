@@ -3,12 +3,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
 import { ChevronRight, Search } from 'lucide-react';
 import { useOntologyDictionaryStore } from '@/stores/ontology-dictionary';
 import { useOntologyStore } from '@/stores/ontology';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { cn } from '@/lib/utils';
 import { groupClassesByBfoBucket, referencedClasses } from '@/lib/ontology-bfo-groups';
+import { bfoBucketTag } from '@/lib/bfo-buckets';
 import { buildDictionaryTree, dictionaryKindLabel, groupDictionaryTermsByKind, type DictionaryNode, type DictionaryTerm } from '@/lib/ontology-dictionary-tree';
 import { clearDictionarySidebarFilters, dictionaryFilters, dictionaryFiltersRoute, termRoute } from '@/lib/ontology-navigation';
 import { termPageRoute } from '@/lib/ontology-page';
@@ -32,6 +34,7 @@ export function OntologyDictionary({files, filesLoading, filesError}: {
   files: DictionaryFile[]; filesLoading: boolean; filesError: string | null;
 }) {
   const t = useTranslations('shell.sidebar.ontology.dictionary');
+  const text = useText();
   const tc = useTranslations('common');
   const keyboard = useOntologyTreeKeyboard();
   const router = useRouter();
@@ -132,7 +135,7 @@ export function OntologyDictionary({files, filesLoading, filesError}: {
       <OntologyTopicIcon subject={term} className="ontology-sidebar-topic-icon" />
       <span className="ontology-dictionary-term-name min-w-0 flex-1 truncate text-left">{term.name}</span>
       {term.referenced && <span className="ml-1 shrink-0 text-muted-foreground" title={t('referencedTitle')}>{t('referenced')}</span>}
-      <span className="sr-only">{dictionaryKindLabel(term.type)}</span>
+      <span className="sr-only">{text(dictionaryKindLabel(term.type))}</span>
     </button>;
   }
 
@@ -186,12 +189,12 @@ export function OntologyDictionary({files, filesLoading, filesError}: {
       const open = !closed.has(id) && grouped.length > 0;
       return <li key={id} data-ontology-tree-row>
         <button type="button" data-ontology-tree-item={id} data-ontology-tree-toggle aria-expanded={open} onClick={() => toggleNode(id)}
-          title={bucket.uri ? `${bucket.type}\n${bucket.uri}` : bucket.description}
+          title={bucket.uri ? `${text(bucket.name)}\n${bucket.uri}` : text(bucket.description)}
           disabled={!grouped.length}
           className={cn('ontology-dictionary-kind-toggle', !grouped.length && 'opacity-60')}>
           <ChevronRight size={10} className={cn('shrink-0 transition-transform', open && 'rotate-90', !grouped.length && 'invisible')} aria-hidden />
           <span className="h-2.5 w-2.5 shrink-0 rounded-full border" style={{ backgroundColor: bucket.color, borderColor: bucket.border }} />
-          <span className="min-w-0 truncate">{bucket.type === 'Unknown' ? t('bfoUnknown') : bucket.type === 'Entity' ? bucket.type : `${bucket.label} · ${bucket.type}`}</span>
+          <span className="min-w-0 truncate">{bfoBucketTag(bucket, text)}</span>
           <span className="ml-auto shrink-0 text-muted-foreground">{grouped.length}</span>
         </button>
         {open && <ul>{groupTree.map(node => renderNode(node, 0, [id], 8))}</ul>}

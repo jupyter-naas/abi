@@ -1,5 +1,6 @@
 'use client';
 
+import { useTranslations } from 'next-intl';
 import { OntologyTopicIcon } from '@/components/ontology/ontology-topic-icon';
 import { useGraphRequest } from '@/hooks/use-graph-request';
 import { EXPLORER_SIDEBAR_INSTANCE_LIMIT, explorerShowsGraphHint, instanceGraphsHint, mergeInstanceHits } from '@/lib/graph-explorer';
@@ -24,6 +25,8 @@ export function ExplorerClassInstances({
   workspaceGraphCount: number;
   onOpen: (instance: { uri: string; graph_uri: string; class_uri: string }) => void;
 }) {
+  const t = useTranslations('shell.sidebar.graph.explorer');
+  const tc = useTranslations('common');
   const request = useGraphRequest<{ items: ApiDiscoveryInstance[]; has_more: boolean }>(
     'explorer/instances',
     {
@@ -38,7 +41,7 @@ export function ExplorerClassInstances({
   if (request.loading) {
     return (
       <p className="graph-explorer-message" role="status">
-        Loading instances…
+        {t('loadingInstances')}
       </p>
     );
   }
@@ -47,7 +50,7 @@ export function ExplorerClassInstances({
       <p className="graph-explorer-message" role="alert">
         {request.error}{' '}
         <button type="button" onClick={request.retry}>
-          Retry
+          {tc('retry')}
         </button>
       </p>
     );
@@ -55,7 +58,7 @@ export function ExplorerClassInstances({
   // An instance in several graphs is one row, its graphs counted.
   const items = mergeInstanceHits((request.data?.items || []).map((item) => ({ ...item, graph_uri: item.graph_uri || graphs[0] || '' })));
   if (!items.length) {
-    return <p className="graph-explorer-message">No instances.</p>;
+    return <p className="graph-explorer-message">{t('noClassInstances')}</p>;
   }
   const showGraphHint = explorerShowsGraphHint(
     graphs,
@@ -87,7 +90,7 @@ export function ExplorerClassInstances({
                 <span>{item.label || item.uri.split(/[#/]/).pop() || item.uri}</span>
                 {showGraphHint || item.graph_uris.length > 1 ? (
                   <small className="graph-explorer-graph-hint" title={instanceGraphsHint(item.graph_uris, graphLabels).title} data-instance-graphs={item.graph_uris.length}>
-                    {instanceGraphsHint(item.graph_uris, graphLabels).text}
+                    {item.graph_uris.length > 1 ? t('graphCount', { count: item.graph_uris.length }) : instanceGraphsHint(item.graph_uris, graphLabels).text}
                   </small>
                 ) : null}
               </button>
@@ -98,7 +101,7 @@ export function ExplorerClassInstances({
       {request.data?.has_more && (
         <li>
           <p className="graph-explorer-message">
-            First {EXPLORER_SIDEBAR_INSTANCE_LIMIT} shown. Open the class to see all.
+            {t('firstShown', { count: EXPLORER_SIDEBAR_INSTANCE_LIMIT })}
           </p>
         </li>
       )}

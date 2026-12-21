@@ -2,7 +2,9 @@
 
 import { useMemo, useRef, useState, useEffect } from 'react'
 import { Check, ChevronDown, ChevronRight, CornerDownRight, GripVertical, Loader2, Plus, X } from 'lucide-react'
+import { useFormatter, useTranslations } from 'next-intl'
 import { cn } from '@/lib/utils'
+import type { Text } from '@/i18n/message'
 import { columnThroughPath, discoveredToColumn, expandedColumn } from '@/lib/graph-query/columns'
 import { MAX_DRILL_DEPTH, type ExploreAction, type ExploreState } from '@/lib/graph-query/explore-state'
 import { inversePathToAncestor } from '@/lib/graph-query/pipeline'
@@ -35,7 +37,7 @@ export interface BuilderPanelProps {
   classesLoading: boolean
   discovered: DiscoveredColumn[]
   discoveredLoading: boolean
-  discoveryError?: string | null
+  discoveryError?: Text | null
   onRetryDiscovery?: () => void
   /** Discover a target class's fields, for relation-expansion (2-hop columns). */
   loadFields: (classUri: string) => Promise<DiscoveredColumn[]>
@@ -54,6 +56,8 @@ export function BuilderPanel({
   onRetryDiscovery,
   loadFields,
 }: BuilderPanelProps) {
+  const t = useTranslations('graph.explore.builderPanel')
+  const tc = useTranslations('common')
   const hasGraph = state.graphUris.length > 0
   const rootClass = state.spine[0]?.classUri ?? ''
   const grainClass = state.classUris[0] ?? ''
@@ -108,7 +112,7 @@ export function BuilderPanel({
   return (
     <div className="flex flex-col gap-2 border-b bg-muted/30 px-4 py-3" data-testid="explore-builder">
       <div className="flex flex-wrap items-end gap-3">
-        <Field label="Graphs">
+        <Field label={t('graphs')}>
           <GraphMultiSelect
             graphs={graphs}
             loading={graphsLoading}
@@ -117,7 +121,7 @@ export function BuilderPanel({
           />
         </Field>
 
-        <Field label="Start from (class)">
+        <Field label={t('startFrom')}>
           <select
             value={rootClass}
             onChange={(e) => {
@@ -133,10 +137,10 @@ export function BuilderPanel({
             disabled={!hasGraph || classesLoading}
             className="min-w-[200px] rounded border bg-background px-2 py-1 text-xs outline-none focus:ring-1 focus:ring-primary"
           >
-            <option value="">{classesLoading ? 'Loading…' : 'Select a class'}</option>
+            <option value="">{classesLoading ? tc('loading') : t('selectClass')}</option>
             {sortedClasses.map((c) => (
               <option key={c.uri} value={c.uri}>
-                {c.label} ({c.count.toLocaleString()})
+                {t('classOption', { label: c.label, count: c.count })}
               </option>
             ))}
           </select>
@@ -145,7 +149,7 @@ export function BuilderPanel({
 
       {state.instanceUris.length > 0 && (
         <div className="flex flex-wrap items-center gap-1" data-testid="explore-instance-pins">
-          <span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">Pinned</span>
+          <span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">{t('pinned')}</span>
           {state.instanceUris.map((uri) => (
             <span
               key={uri}
@@ -158,7 +162,7 @@ export function BuilderPanel({
                   dispatch({ type: 'setInstances', instanceUris: state.instanceUris.filter((u) => u !== uri) })
                 }
                 className="text-muted-foreground hover:text-destructive"
-                title="Unpin this instance"
+                title={t('unpin')}
               >
                 <X size={11} />
               </button>
@@ -170,7 +174,7 @@ export function BuilderPanel({
       <Breadcrumb spine={state.spine} onDrillTo={(index) => dispatch({ type: 'drillTo', index })} />
 
       <div className="flex flex-col gap-1">
-        <span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">Columns</span>
+        <span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">{t('columns')}</span>
         <div className="flex flex-wrap items-center gap-1" data-testid="explore-columns">
           {state.columns.map((col, i) => (
             <span
@@ -216,7 +220,7 @@ export function BuilderPanel({
                 onClick={() => dispatch({ type: 'moveColumn', columnId: col.id, delta: -1 })}
                 disabled={i === 0}
                 className="text-muted-foreground hover:text-foreground disabled:opacity-30"
-                title="Move left"
+                title={t('moveLeft')}
               >
                 ‹
               </button>
@@ -224,7 +228,7 @@ export function BuilderPanel({
                 onClick={() => dispatch({ type: 'moveColumn', columnId: col.id, delta: 1 })}
                 disabled={i === state.columns.length - 1}
                 className="text-muted-foreground hover:text-foreground disabled:opacity-30"
-                title="Move right"
+                title={t('moveRight')}
               >
                 ›
               </button>
@@ -236,18 +240,18 @@ export function BuilderPanel({
                   }
                   data-testid={`explore-collapse-${col.id}`}
                   className="rounded border bg-muted/40 px-0.5 text-[10px] text-muted-foreground outline-none"
-                  title="How to show multiple related values in one row"
+                  title={t('collapseHint')}
                 >
-                  <option value="concat">all</option>
-                  <option value="first">first</option>
-                  <option value="count">count</option>
+                  <option value="concat">{t('collapse.concat')}</option>
+                  <option value="first">{t('collapse.first')}</option>
+                  <option value="count">{t('collapse.count')}</option>
                 </select>
               )}
               <button
                 onClick={() => dispatch({ type: 'removeColumn', columnId: col.id })}
                 data-testid={`explore-column-remove-${col.id}`}
                 className="text-muted-foreground hover:text-destructive"
-                title="Remove"
+                title={tc('remove')}
               >
                 <X size={11} />
               </button>
@@ -321,6 +325,8 @@ function GraphMultiSelect({
   selected: string[]
   onToggle: (uri: string) => void
 }) {
+  const t = useTranslations('graph.explore.builderPanel')
+  const tc = useTranslations('common')
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
 
@@ -334,12 +340,12 @@ function GraphMultiSelect({
 
   const allGraphs = useMemo(() => graphs.flatMap((p) => p.graphs), [graphs])
   const summary = loading && allGraphs.length === 0
-    ? 'Loading…'
+    ? tc('loading')
     : selected.length === 0
-      ? 'Select graphs'
+      ? t('selectGraphs')
       : selected.length === 1
         ? allGraphs.find((g) => g.uri === selected[0])?.label ?? compactUri(selected[0])
-        : `${selected.length} graphs`
+        : t('graphCount', { count: selected.length })
 
   return (
     <div ref={ref} className="relative">
@@ -355,7 +361,7 @@ function GraphMultiSelect({
       {open && (
         <div className="absolute left-0 top-full z-30 mt-1 max-h-72 w-72 overflow-y-auto rounded-md border bg-background py-1 shadow-lg">
           {allGraphs.length === 0 ? (
-            <p className="px-3 py-2 text-xs text-muted-foreground">No graphs</p>
+            <p className="px-3 py-2 text-xs text-muted-foreground">{t('noGraphs')}</p>
           ) : (
             graphs.map((pack) => (
               <div key={pack.role_label}>
@@ -404,7 +410,7 @@ function AddColumnMenu({
   ancestors,
   onAddAncestor,
 }: {
-  error?: string | null
+  error?: Text | null
   onRetry?: () => void
   available: DiscoveredColumn[]
   loading: boolean
@@ -415,6 +421,9 @@ function AddColumnMenu({
   ancestors: AncestorGroup[]
   onAddAncestor: (ancestor: AncestorGroup, field: DiscoveredColumn) => void
 }) {
+  const t = useTranslations('graph.explore.builderPanel')
+  const tc = useTranslations('common')
+  const format = useFormatter()
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState('')
   const [expanded, setExpanded] = useState<string | null>(null)
@@ -431,9 +440,9 @@ function AddColumnMenu({
   }, [])
 
   const filtered = useMemo(() => {
-    const t = search.trim().toLowerCase()
-    if (!t) return available
-    return available.filter((d) => d.label.toLowerCase().includes(t) || d.predicate_uri.toLowerCase().includes(t))
+    const needle = search.trim().toLowerCase()
+    if (!needle) return available
+    return available.filter((d) => d.label.toLowerCase().includes(needle) || d.predicate_uri.toLowerCase().includes(needle))
   }, [available, search])
 
   const close = () => {
@@ -468,7 +477,7 @@ function AddColumnMenu({
           disabled ? 'cursor-not-allowed opacity-40' : 'hover:bg-muted',
         )}
       >
-        <Plus size={11} /> Add column
+        <Plus size={11} /> {t('addColumn')}
         <ChevronDown size={11} />
       </button>
       {open && (
@@ -477,7 +486,7 @@ function AddColumnMenu({
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search columns…"
+              placeholder={t('searchColumns')}
               data-testid="explore-add-column-search"
               className="w-full rounded border bg-background px-2 py-1 text-xs outline-none focus:ring-1 focus:ring-primary"
               autoFocus
@@ -485,14 +494,14 @@ function AddColumnMenu({
           </div>
           <div className="max-h-72 overflow-y-auto py-1">
             {loading ? (
-              <p className="px-3 py-2 text-xs text-muted-foreground">Loading columns…</p>
+              <p className="px-3 py-2 text-xs text-muted-foreground">{t('loadingColumns')}</p>
             ) : error ? (
               <div className="composer-discovery-error" role="alert">
-                <span>Could not load columns.</span>
-                <button type="button" onClick={onRetry}>Retry</button>
+                <span>{t('columnsFailed')}</span>
+                <button type="button" onClick={onRetry}>{tc('retry')}</button>
               </div>
             ) : filtered.length === 0 ? (
-              <p className="px-3 py-2 text-xs text-muted-foreground">No more columns</p>
+              <p className="px-3 py-2 text-xs text-muted-foreground">{t('noMoreColumns')}</p>
             ) : (
               filtered.map((d) => {
                 const isRelation = d.kind === 'relation' && d.target_classes.length > 0
@@ -516,12 +525,12 @@ function AddColumnMenu({
                               d.kind === 'relation' ? 'bg-blue-500/15 text-blue-600' : 'bg-muted text-muted-foreground',
                             )}
                           >
-                            {d.kind === 'relation' ? 'rel' : d.datatype}
+                            {d.kind === 'relation' ? t('relBadge') : d.datatype}
                           </span>
                           <span className="max-w-[150px] truncate">{d.label}</span>
                         </span>
                         <span className="text-[10px] text-muted-foreground">
-                          {d.instance_count > 0 ? d.instance_count.toLocaleString() : d.source === 'ontology' ? '0' : ''}
+                          {d.instance_count > 0 ? format.number(d.instance_count) : d.source === 'ontology' ? format.number(0) : ''}
                         </span>
                       </button>
                       {isRelation && (
@@ -529,7 +538,7 @@ function AddColumnMenu({
                           onClick={() => toggleExpand(d.id, d.target_classes[0].uri)}
                           data-testid={`explore-expand-${d.id}`}
                           className="rounded p-0.5 text-muted-foreground hover:bg-muted-foreground/20"
-                          title={`Add a field from ${d.target_classes[0].label}`}
+                          title={t('addFieldFrom', { label: d.target_classes[0].label })}
                         >
                           {isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
                         </button>
@@ -539,10 +548,10 @@ function AddColumnMenu({
                       <div className="border-l-2 border-blue-500/20 bg-muted/30 py-0.5 pl-3" data-testid={`explore-fields-${d.id}`}>
                         {fieldsLoading === d.id ? (
                           <p className="flex items-center gap-1.5 px-3 py-1 text-[11px] text-muted-foreground">
-                            <Loader2 size={11} className="animate-spin" /> Loading {d.target_classes[0].label}…
+                            <Loader2 size={11} className="animate-spin" /> {t('loadingLabel', { label: d.target_classes[0].label })}
                           </p>
                         ) : (fields[d.id]?.length ?? 0) === 0 ? (
-                          <p className="px-3 py-1 text-[11px] text-muted-foreground">No fields</p>
+                          <p className="px-3 py-1 text-[11px] text-muted-foreground">{t('noFields')}</p>
                         ) : (
                           fields[d.id].map((f) => (
                             <button
@@ -556,11 +565,11 @@ function AddColumnMenu({
                             >
                               <span className="flex items-center gap-1.5">
                                 <span className="rounded bg-muted px-1 text-[9px] uppercase text-muted-foreground">
-                                  {f.kind === 'relation' ? 'rel' : f.datatype}
+                                  {f.kind === 'relation' ? t('relBadge') : f.datatype}
                                 </span>
                                 <span className="max-w-[160px] truncate">{f.label}</span>
                               </span>
-                              <span className="text-[10px] text-muted-foreground">{f.instance_count.toLocaleString()}</span>
+                              <span className="text-[10px] text-muted-foreground">{format.number(f.instance_count)}</span>
                             </button>
                           ))
                         )}
@@ -574,7 +583,7 @@ function AddColumnMenu({
             {ancestors.length > 0 && (
               <div className="mt-1 border-t pt-1">
                 <div className="px-3 py-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                  From earlier levels
+                  {t('earlierLevels')}
                 </div>
                 {ancestors.map((anc) => {
                   const key = `anc:${anc.index}`
@@ -593,10 +602,10 @@ function AddColumnMenu({
                         <div className="border-l-2 border-amber-500/20 bg-muted/30 py-0.5 pl-3">
                           {fieldsLoading === key ? (
                             <p className="flex items-center gap-1.5 px-3 py-1 text-[11px] text-muted-foreground">
-                              <Loader2 size={11} className="animate-spin" /> Loading {anc.label}…
+                              <Loader2 size={11} className="animate-spin" /> {t('loadingLabel', { label: anc.label })}
                             </p>
                           ) : (fields[key]?.length ?? 0) === 0 ? (
-                            <p className="px-3 py-1 text-[11px] text-muted-foreground">No fields</p>
+                            <p className="px-3 py-1 text-[11px] text-muted-foreground">{t('noFields')}</p>
                           ) : (
                             fields[key].map((f) => (
                               <button
@@ -610,11 +619,11 @@ function AddColumnMenu({
                               >
                                 <span className="flex items-center gap-1.5">
                                   <span className="rounded bg-muted px-1 text-[9px] uppercase text-muted-foreground">
-                                    {f.kind === 'relation' ? 'rel' : f.datatype}
+                                    {f.kind === 'relation' ? t('relBadge') : f.datatype}
                                   </span>
                                   <span className="max-w-[160px] truncate">{f.label}</span>
                                 </span>
-                                <span className="text-[10px] text-muted-foreground">{f.instance_count.toLocaleString()}</span>
+                                <span className="text-[10px] text-muted-foreground">{format.number(f.instance_count)}</span>
                               </button>
                             ))
                           )}
@@ -645,6 +654,8 @@ function FollowMenu({
   atMaxDepth: boolean
   onFollow: (dc: DiscoveredColumn, target: TargetClass) => void
 }) {
+  const t = useTranslations('graph.explore.builderPanel')
+  const format = useFormatter()
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
 
@@ -667,32 +678,32 @@ function FollowMenu({
           'flex items-center gap-1 rounded border border-dashed px-1.5 py-0.5 text-xs',
           blocked ? 'cursor-not-allowed opacity-40' : 'hover:bg-muted',
         )}
-        title={atMaxDepth ? 'Max drill depth reached' : 'Follow a relation — the rows become the related type'}
+        title={atMaxDepth ? t('maxDepth') : t('followHint')}
       >
-        <CornerDownRight size={11} /> Follow
+        <CornerDownRight size={11} /> {t('follow')}
         <ChevronDown size={11} />
       </button>
       {open && (
         <div className="absolute left-0 top-full z-30 mt-1 w-80 overflow-hidden rounded-md border bg-background shadow-lg">
           <div className="border-b px-3 py-1.5 text-[10px] uppercase tracking-wide text-muted-foreground">
-            Drill into a related type
+            {t('drillInto')}
           </div>
           <div className="max-h-64 overflow-y-auto py-1">
             {atMaxDepth ? (
               <p className="px-3 py-2 text-xs text-muted-foreground">
-                Max drill depth reached — remove a level to follow further.
+                {t('maxDepthHint')}
               </p>
             ) : loading ? (
-              <p className="px-3 py-2 text-xs text-muted-foreground">Loading relations…</p>
+              <p className="px-3 py-2 text-xs text-muted-foreground">{t('loadingRelations')}</p>
             ) : relations.length === 0 ? (
-              <p className="px-3 py-2 text-xs text-muted-foreground">No relations to follow from here</p>
+              <p className="px-3 py-2 text-xs text-muted-foreground">{t('noRelations')}</p>
             ) : (
               relations.flatMap((dc) =>
-                dc.target_classes.map((t) => (
+                dc.target_classes.map((target) => (
                   <button
-                    key={`${dc.predicate_uri}:${t.uri}`}
+                    key={`${dc.predicate_uri}:${target.uri}`}
                     onClick={() => {
-                      onFollow(dc, t)
+                      onFollow(dc, target)
                       setOpen(false)
                     }}
                     data-testid={`explore-follow-option-${dc.id}`}
@@ -701,9 +712,9 @@ function FollowMenu({
                     <span className="flex items-center gap-1.5">
                       <span className="text-muted-foreground">{dc.label}</span>
                       <CornerDownRight size={10} className="text-muted-foreground/60" />
-                      <span className="font-medium">{t.label}</span>
+                      <span className="font-medium">{target.label}</span>
                     </span>
-                    <span className="text-[10px] text-muted-foreground">{t.instance_count.toLocaleString()}</span>
+                    <span className="text-[10px] text-muted-foreground">{format.number(target.instance_count)}</span>
                   </button>
                 )),
               )

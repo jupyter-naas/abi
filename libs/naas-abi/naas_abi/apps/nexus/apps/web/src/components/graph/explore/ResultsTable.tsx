@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { useTranslations } from 'next-intl'
 import { ChevronDown, ChevronUp, ExternalLink, Filter, GripVertical, Loader2, PanelRight } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { isBlank, type ColumnFilterState } from '@/lib/graph-query/filters'
@@ -40,6 +41,8 @@ export function ResultsTable({
   onInspect,
   onOpenIndividual,
 }: ResultsTableProps) {
+  const t = useTranslations('graph.explore.resultsTable')
+  const tc = useTranslations('common')
   const [openFilter, setOpenFilter] = useState<{ id: string; left: number; top: number } | null>(null)
   // Right-click context menu. `cell` (when set) offers "filter by this value"; `uri` (the row
   // grain IRI, when set) offers the row actions. Either may be present independently.
@@ -182,7 +185,7 @@ export function ResultsTable({
                           sorted && 'text-foreground',
                         )}
                         data-testid={`column-sort-${col.id}`}
-                        title="Sort (drag the header to reorder)"
+                        title={t('sortHint')}
                       >
                         <GripVertical size={11} className="shrink-0 text-muted-foreground/40" />
                         <span className="truncate">{col.label || col.id}</span>
@@ -204,7 +207,7 @@ export function ResultsTable({
                         )}
                         data-testid={`column-filter-${col.id}`}
                         data-filter-trigger=""
-                        title="Filter"
+                        title={tc('filter')}
                       >
                         <Filter size={11} />
                       </button>
@@ -273,7 +276,7 @@ export function ResultsTable({
                             <button
                               onClick={() => onInspect(cell.uri!)}
                               className="max-w-full truncate font-mono text-[11px] text-workspace-accent hover:underline"
-                              title={`Inspect ${cell.uri}`}
+                              title={t('inspectUri', { uri: cell.uri })}
                             >
                               {cell.text}
                             </button>
@@ -296,7 +299,7 @@ export function ResultsTable({
                   className="px-3 py-8 text-center text-muted-foreground"
                   data-testid="explore-empty"
                 >
-                  No rows match the current filters.
+                  {t('empty')}
                 </td>
               </tr>
             )}
@@ -311,11 +314,10 @@ export function ResultsTable({
 
       <div className="flex shrink-0 items-center justify-between border-t px-3 py-1.5 text-xs text-muted-foreground">
         <span data-testid="explore-count">
-          {result.rows.length} of {result.count.total.toLocaleString()} rows
-          {result.count.status && result.count.status !== 'exact' ? ` (${result.count.status})` : ''}
+          {t('count', { shown: result.rows.length, total: result.count.total, status: result.count.status || 'exact' })}
         </span>
         <div className="flex items-center gap-2">
-          {result.page.offset_fallback && <span title="Sorted page uses offset paging">offset paging</span>}
+          {result.page.offset_fallback && <span title={t('offsetPagingHint')}>{t('offsetPaging')}</span>}
           {result.page.has_more && (
             <button
               onClick={onLoadMore}
@@ -324,7 +326,7 @@ export function ResultsTable({
               className="flex items-center gap-1 rounded border px-2 py-0.5 hover:bg-muted disabled:opacity-50"
             >
               {rowsLoadingMore && <Loader2 size={12} className="animate-spin" />}
-              Load more
+              {tc('loadMore')}
             </button>
           )}
         </div>
@@ -349,11 +351,11 @@ export function ResultsTable({
                 }}
                 className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent"
                 data-testid="explore-cell-menu-filter"
-                title={`Filter to rows where this column is "${menu.cell.label}"`}
+                title={t('filterToHint', { value: menu.cell.label })}
               >
                 <Filter size={12} className="shrink-0" />
                 <span className="truncate">
-                  Filter by <span className="font-medium">{menu.cell.label}</span>
+                  {t.rich('filterBy', { value: menu.cell.label, strong: (chunks) => <span className="font-medium">{chunks}</span> })}
                 </span>
               </button>
             )}
@@ -367,7 +369,7 @@ export function ResultsTable({
                 className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent"
                 data-testid="explore-row-menu-inspect"
               >
-                <PanelRight size={12} /> Inspect
+                <PanelRight size={12} /> {t('inspect')}
               </button>
             )}
             {menu.uri && onOpenIndividual && (
@@ -379,7 +381,7 @@ export function ResultsTable({
                 className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent"
                 data-testid="explore-row-menu-open"
               >
-                <ExternalLink size={12} /> Open in Instances view
+                <ExternalLink size={12} /> {t('openFull')}
               </button>
             )}
           </div>,

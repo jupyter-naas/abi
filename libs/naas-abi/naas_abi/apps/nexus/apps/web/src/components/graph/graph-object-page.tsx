@@ -2,6 +2,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
+import { useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
 import { ArrowLeft, RefreshCw } from 'lucide-react';
 import { GraphHeader } from './graph-header';
 import { IndividualDetailPanel, type InstanceDetail } from './instance-detail-editor';
@@ -16,12 +18,15 @@ import { explorerQuery } from '@/lib/graph-explorer';
 import './graph-object.css';
 
 export function GraphObjectPage({workspaceId, graphUri, instanceUri}: {workspaceId: string; graphUri: string; instanceUri: string}) {
+  const t = useTranslations('graph.graphObjectPage');
+  const tc = useTranslations('common');
+  const text = useText();
   const userId = useAuthStore(s => s.user?.id);
   const router = useRouter();
   const query = useSearchParams().toString();
   const view = instancePageView(query);
   const key = JSON.stringify([workspaceId, graphUri, userId]);
-  const [catalog, setCatalog] = useState<{key: string; graphs: ExplorerGraph[]; error: string | null} | null>(null);
+  const [catalog, setCatalog] = useState<{key: string; graphs: ExplorerGraph[]; error: boolean} | null>(null);
   const [attempt, setAttempt] = useState(0);
   const detail = useGraphRequest<InstanceDetail>('discovery/instance-detail', {
     workspace_id: workspaceId, graph_uri: graphUri, instance_uri: instanceUri,
@@ -30,11 +35,11 @@ export function GraphObjectPage({workspaceId, graphUri, instanceUri}: {workspace
     const controller = new AbortController();
     void authFetch(`${getApiUrl()}/api/graph/list?workspace_id=${encodeURIComponent(workspaceId)}`, {signal: controller.signal})
       .then(async response => {
-        if (!response.ok) throw new Error('Graph permissions could not be loaded.');
+        if (!response.ok) throw new Error(String(response.status));
         const packs = await response.json() as Array<{graphs: ExplorerGraph[]}>;
-        if (!controller.signal.aborted) setCatalog({key, graphs: packs.flatMap(pack => pack.graphs), error: null});
-      }).catch((error: unknown) => {
-        if (!controller.signal.aborted) setCatalog({key, graphs: [], error: error instanceof Error ? error.message : 'Graph permissions could not be loaded.'});
+        if (!controller.signal.aborted) setCatalog({key, graphs: packs.flatMap(pack => pack.graphs), error: false});
+      }).catch(() => {
+        if (!controller.signal.aborted) setCatalog({key, graphs: [], error: true});
       });
     return () => controller.abort();
   }, [workspaceId, key, attempt]);
@@ -64,25 +69,27 @@ export function GraphObjectPage({workspaceId, graphUri, instanceUri}: {workspace
   return <div className="graph-object-page" data-view={view}>
     <GraphHeader />
     <div className="graph-object-toolbar">
-      <Link href={back}><ArrowLeft size={14} />Instances</Link>
-      <span>{graph?.label || 'Instance'}{current && !current.error && graph ? ` · ${canWrite ? 'Editable' : 'Read-only'}` : ''}</span>
-      <button type="button" onClick={refresh} aria-label="Refresh instance"><RefreshCw size={14} /></button>
+      <Link href={back}><ArrowLeft size={14} />{t('instances')}</Link>
+      <span>{current && !current.error && graph
+        ? t('graphAccess', { graph: graph.label || t('instance'), access: canWrite ? 'editable' : 'readOnly' })
+        : graph?.label || t('instance')}</span>
+      <button type="button" onClick={refresh} aria-label={t('refresh')}><RefreshCw size={14} /></button>
     </div>
-    <nav className="graph-object-tabs" aria-label="Instance views">
-      {([['details', 'Details'], ['network', 'Network']] as const).map(([value, label]) =>
-        <button key={value} type="button" aria-current={view === value ? 'page' : undefined} onClick={() => openView(value)}>{label}</button>)}
+    <nav className="graph-object-tabs" aria-label={t('views')}>
+      {(['details', 'network'] as const).map(value =>
+        <button key={value} type="button" aria-current={view === value ? 'page' : undefined} onClick={() => openView(value)}>{t('view', { view: value })}</button>)}
     </nav>
     {view === 'network' ? <main className="graph-object-network">
-      {!graphUri ? <p className="graph-object-error" role="alert">Select a graph to open this instance.</p> : detail.error ? <p className="graph-object-error" role="alert">{detail.error} <button onClick={detail.retry}>Retry</button></p> : detail.loading || !detail.data ? <p className="graph-object-status" role="status">Loading network…</p> :
+      {!graphUri ? <p className="graph-object-error" role="alert">{t('selectGraph')}</p> : detail.error ? <p className="graph-object-error" role="alert">{text(detail.error)} <button onClick={detail.retry}>{tc('retry')}</button></p> : detail.loading || !detail.data ? <p className="graph-object-status" role="status">{t('loadingNetwork')}</p> :
         <InstanceDetailNetwork layout="page" uri={detail.data.uri} label={title} classLabel={detail.data.class_label}
           relations={detail.data.relations ?? []}
           workspaceId={workspaceId} graphUri={graphUri} />}
     </main> : <main className="graph-object-content">
-      {!graphUri ? <p className="graph-object-error" role="alert">Select a graph to open this instance.</p> : detail.error ? <p className="graph-object-error" role="alert">{detail.error} <button onClick={detail.retry}>Retry</button></p> : detail.loading || !detail.data ? <p className="graph-object-status" role="status">Loading instance…</p> : <>
-        {isSchema && <p className="graph-object-notice">This instance comes from the Schema graph. Its properties are managed in the source ontology and are read-only here.</p>}
-        {!isSchema && current && !canWrite && !current.error && <p className="graph-object-notice">This graph is read-only in this workspace.</p>}
-        {!current && <p className="graph-object-status" role="status">Checking edit access…</p>}
-        {current?.error && <p className="graph-object-error" role="alert">{current.error} <button onClick={refresh}>Retry</button></p>}
+      {!graphUri ? <p className="graph-object-error" role="alert">{t('selectGraph')}</p> : detail.error ? <p className="graph-object-error" role="alert">{text(detail.error)} <button onClick={detail.retry}>{tc('retry')}</button></p> : detail.loading || !detail.data ? <p className="graph-object-status" role="status">{t('loadingInstance')}</p> : <>
+        {isSchema && <p className="graph-object-notice">{t('schemaNotice')}</p>}
+        {!isSchema && current && !canWrite && !current.error && <p className="graph-object-notice">{t('readOnlyNotice')}</p>}
+        {!current && <p className="graph-object-status" role="status">{t('checkingAccess')}</p>}
+        {current?.error && <p className="graph-object-error" role="alert">{t('permissionsFailed')} <button onClick={refresh}>{tc('retry')}</button></p>}
         <IndividualDetailPanel key={`${key}:${instanceUri}`} workspaceId={workspaceId} graphUri={graphUri}
           readOnly={!canWrite} instance={{...detail.data, properties: {}}} detail={detail.data} loading={false}
           onPropertyDeleted={changed} onIndividualDeleted={() => {changed(); router.push(back);}} />

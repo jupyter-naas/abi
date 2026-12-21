@@ -1,3 +1,5 @@
+import type { Text } from '@/i18n/message';
+
 export type ExportFormat = 'ttl' | 'owl' | 'nt';
 export type ExportStatus = 'processing' | 'ready' | 'error';
 
@@ -15,7 +17,8 @@ export interface ExportRecord {
   format: ExportFormat;
   status: ExportStatus;
   createdAt: string;
-  error?: string;
+  /** Why the export failed: a catalog message (older records kept an English string). */
+  error?: Text;
   tripleCount?: number;
   /** @deprecated use individuals */
   namedIndividualCount?: number;

@@ -7,6 +7,7 @@ import { useWorkspaceStore } from './workspace';
 import { getApiUrl } from '@/lib/config';
 import { ontologyApiQuery } from '@/lib/ontology-query';
 import { authFetch } from './auth';
+import { msg, UserError, type Text } from '@/i18n/message';
 
 // Helper to get current workspace ID
 const getCurrentWorkspaceId = () => useWorkspaceStore.getState().currentWorkspaceId;
@@ -107,7 +108,8 @@ interface OntologyState {
   // User's items
   items: OntologyItem[];
   loading: boolean;
-  error: string | null;
+  /** What went wrong: a catalog message, or what the API said. */
+  error: Text | null;
   
   // Reference ontologies
   referenceOntologies: ReferenceOntology[];
@@ -125,7 +127,7 @@ interface OntologyState {
   // Actions
   setItems: (items: OntologyItem[]) => void;
   setLoading: (loading: boolean) => void;
-  setError: (error: string | null) => void;
+  setError: (error: Text | null) => void;
   setSelectedItem: (id: string | null) => void;
   setSelectedOntologyPath: (path: string | null) => void;
   toggleFolder: (id: string) => void;
@@ -268,10 +270,10 @@ export const useOntologyStore = create<OntologyState>()(
           ]);
 
           if (!classesResponse.ok) {
-            throw new Error(`Failed to fetch classes: ${classesResponse.status}`);
+            throw new UserError(msg('ontology.store.fetchClassesFailed', { status: classesResponse.status }));
           }
           if (!relationshipsResponse.ok) {
-            throw new Error(`Failed to fetch relationships: ${relationshipsResponse.status}`);
+            throw new UserError(msg('ontology.store.fetchRelationshipsFailed', { status: relationshipsResponse.status }));
           }
 
           const classesData = await classesResponse.json();
@@ -350,7 +352,7 @@ export const useOntologyStore = create<OntologyState>()(
           );
 
           if (!response.ok) {
-            throw new Error(`Failed to fetch ${view}: ${response.status}`);
+            throw new UserError(msg('ontology.store.fetchViewFailed', { view, status: response.status }));
           }
 
           const data = await response.json();
@@ -545,7 +547,7 @@ export const useOntologyStore = create<OntologyState>()(
           }
           
           // Fallback: read file directly if API fails
-          throw new Error('API not available');
+          throw new UserError(msg('ontology.store.apiUnavailable'));
         } catch (err) {
           console.error('Failed to import via API, trying direct file read:', err);
           
@@ -568,7 +570,7 @@ export const useOntologyStore = create<OntologyState>()(
             console.error('Failed to read file:', readErr);
           }
           
-          set({ loadingReference: false, error: 'Failed to import ontology' });
+          set({ loadingReference: false, error: msg('ontology.store.importFailed') });
           return null;
         }
       },
@@ -584,8 +586,9 @@ export const useOntologyStore = create<OntologyState>()(
           });
           if (!response.ok) {
             const payload = await response.json().catch(() => ({}));
-            const detail = typeof payload?.detail === 'string' ? payload.detail : 'Failed to import ontology';
-            throw new Error(detail);
+            // What the API says is shown as received; else the catalog's message.
+            if (typeof payload?.detail === 'string') throw new Error(payload.detail);
+            throw new UserError(msg('ontology.store.importFailed'));
           }
           const data = await response.json();
           set((state) => ({
@@ -602,7 +605,7 @@ export const useOntologyStore = create<OntologyState>()(
         } catch (err) {
           set({
             loadingReference: false,
-            error: err instanceof Error ? err.message : 'Failed to import ontology',
+            error: err instanceof UserError ? err.text : err instanceof Error ? err.message : msg('ontology.store.importFailed'),
           });
           throw err;
         }
