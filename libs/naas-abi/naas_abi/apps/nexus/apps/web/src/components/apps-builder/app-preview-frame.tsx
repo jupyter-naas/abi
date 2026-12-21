@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { ExternalLink, Laptop, Loader2, RefreshCw, Smartphone, Tablet } from 'lucide-react';
 import { APP_PREVIEW_MESSAGE_SOURCE, previewErrorFromMessage } from '@/lib/app-projects';
 import { cn } from '@/lib/utils';
@@ -27,6 +28,7 @@ type Props = {
  * injects reports runtime errors here with postMessage.
  */
 export function AppPreviewFrame({ src, version, title, onError, onLoadStart }: Props) {
+  const t = useTranslations('apps.editor.preview');
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const [device, setDevice] = useState<Device>('desktop');
   const [loading, setLoading] = useState(true);
@@ -74,15 +76,15 @@ export function AppPreviewFrame({ src, version, title, onError, onLoadStart }: P
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex items-center gap-1 border-b border-border px-2 py-1">
         <span className="mr-auto text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-          Preview
+          {t('title')}
         </span>
         {loading && src && <Loader2 size={12} className="mr-1 animate-spin text-muted-foreground" />}
-        {deviceBtn('desktop', Laptop, 'Desktop width')}
-        {deviceBtn('tablet', Tablet, 'Tablet width')}
-        {deviceBtn('phone', Smartphone, 'Phone width')}
+        {deviceBtn('desktop', Laptop, t('devices.desktop'))}
+        {deviceBtn('tablet', Tablet, t('devices.tablet'))}
+        {deviceBtn('phone', Smartphone, t('devices.phone'))}
         <button
           type="button"
-          title="Reload preview"
+          title={t('reload')}
           onClick={() => setLocalVersion((v) => v + 1)}
           className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
         >
@@ -93,7 +95,7 @@ export function AppPreviewFrame({ src, version, title, onError, onLoadStart }: P
             href={src}
             target="_blank"
             rel="noopener noreferrer"
-            title="Open preview in a new tab"
+            title={t('openInNewTab')}
             className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
           >
             <ExternalLink size={14} />
@@ -103,7 +105,7 @@ export function AppPreviewFrame({ src, version, title, onError, onLoadStart }: P
       <div className="relative min-h-0 flex-1 overflow-auto bg-muted/30">
         {!src ? (
           <div className="flex h-full items-center justify-center gap-2 text-xs text-muted-foreground">
-            <Loader2 size={14} className="animate-spin" /> Preparing preview…
+            <Loader2 size={14} className="animate-spin" /> {t('preparing')}
           </div>
         ) : (
           <div
@@ -114,7 +116,7 @@ export function AppPreviewFrame({ src, version, title, onError, onLoadStart }: P
               key={`${version}:${localVersion}:${src}`}
               ref={iframeRef}
               src={src}
-              title={`${title} preview`}
+              title={t('frameTitle', { title })}
               onLoad={() => setLoading(false)}
               className="h-full w-full border-0"
               sandbox="allow-scripts allow-forms allow-popups allow-modals allow-downloads"

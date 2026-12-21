@@ -3,17 +3,22 @@
  * runs and what runs next (`dashboardFigures`, the Overview's Up next), and how long until a
  * tick (`untilText`).
  */
+import { msg, type Text } from '@/i18n/message';
 import { FAILED, formatMs, health, triggerClass } from './jobs-model';
 import type { JobView } from './jobs-types';
 
 const UP_NEXT = 5;
 
 /** "in 4 min", "in 2 h 10 min", "due now": how long until `iso`. */
-export function untilText(iso: string | null, now: number): string {
+export function untilText(iso: string | null, now: number): Text {
   if (!iso) return '—';
   const ms = Date.parse(iso) - now;
   if (Number.isNaN(ms)) return '—';
-  return ms <= 0 ? 'due now' : `in ${formatMs(Math.max(ms, 60_000)).replace(/ \d+ s$/, '')}`;
+  return ms <= 0
+    ? msg('settings.platform.system.orchestrations.dueNow')
+    : msg('settings.platform.system.orchestrations.inDuration', {
+        duration: formatMs(Math.max(ms, 60_000)).replace(/ \d+ s$/, ''),
+      });
 }
 
 export interface DashboardFigures {

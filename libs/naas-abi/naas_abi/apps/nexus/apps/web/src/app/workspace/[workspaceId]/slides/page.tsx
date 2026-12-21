@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { Loader2, Plus } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { useNavText } from '@/components/shell/nav-registry';
 import { Button } from '@/components/ui/button';
 import { PageHeader } from '@/components/ui/page-header';
 import { Header } from '@/components/shell/header';
@@ -42,6 +44,9 @@ function withTemplateParts(rows: SlidesSeedTemplate[]): SlidesSeedTemplate[] {
 }
 
 export default function SlidesIndexPage() {
+  const t = useTranslations('slides.index');
+  const nav = useNavText();
+  const name = nav.label('slides');
   const params = useParams();
   const router = useRouter();
   const workspaceId = typeof params?.workspaceId === 'string' ? params.workspaceId : '';
@@ -79,9 +84,7 @@ export default function SlidesIndexPage() {
   );
   const { active, archived } = partitionSlidesProjects(projects);
   // The title's badge: what the database below holds.
-  const badge = `${active.length} ${active.length === 1 ? 'deck' : 'decks'}${
-    archived.length > 0 ? ` · ${archived.length} archived` : ''
-  }`;
+  const badge = t('badge', { count: active.length, archived: archived.length });
   const loadGen = useRef(0);
 
   const onCreateFromTemplate = useCallback(
@@ -202,7 +205,7 @@ export default function SlidesIndexPage() {
   return (
     <div className="flex h-full flex-col">
       <Header
-        title="Slides"
+        title={name}
         nav={
           <SlidesMenuBar
             onNewPresentation={() => setChooserOpen(true)}
@@ -230,7 +233,7 @@ export default function SlidesIndexPage() {
               target={open}
               projects={projects}
               templates={templates}
-              backLabel="Slides"
+              backLabel={name}
               creating={creating}
               onBack={() => setOpen(null)}
               onOpenItem={openInEditor}
@@ -239,20 +242,20 @@ export default function SlidesIndexPage() {
           ) : (
             <>
               <PageHeader
-                title="Slides"
-                description="The presentations of this workspace"
+                title={name}
+                description={t('description')}
                 badge={loading ? undefined : badge}
                 actions={
                   <Button size="sm" disabled={creating} onClick={() => setChooserOpen(true)}>
                     <Plus size={14} aria-hidden="true" />
-                    New deck
+                    {t('new')}
                   </Button>
                 }
               />
               {loading ? (
                 <div className="flex items-center justify-center py-20 text-sm text-muted-foreground">
                   <Loader2 size={16} className="mr-2 animate-spin" />
-                  Loading decks…
+                  {t('loading')}
                 </div>
               ) : (
                 <OfficeProjectsDatabase

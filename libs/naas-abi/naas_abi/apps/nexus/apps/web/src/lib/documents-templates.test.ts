@@ -1,4 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { msg, type Text } from '@/i18n/message';
+import { testTranslator } from '@/i18n/testing';
+
+const t = testTranslator('en');
+/** A label in English: a message of the catalog translated, a name as it is. */
+const en = (text: Text) => (typeof text === 'string' ? text : t(text.key as never, text.values as never));
 
 import { DEFAULT_DOCUMENTS_TEMPLATE_ID } from './create-documents-project';
 import {
@@ -18,23 +24,23 @@ import {
 
 describe('templateSectionLabel', () => {
   it('joins eyebrow and title', () => {
-    expect(templateSectionLabel({ eyebrow: 'Agenda', title: 'What we will cover' })).toBe(
+    expect(en(templateSectionLabel({ eyebrow: 'Agenda', title: 'What we will cover' }))).toBe(
       'Agenda: What we will cover',
     );
   });
 
   it('uses title when eyebrow matches', () => {
-    expect(templateSectionLabel({ eyebrow: 'Context', title: 'Context' })).toBe('Context');
+    expect(en(templateSectionLabel({ eyebrow: 'Context', title: 'Context' }))).toBe('Context');
   });
 
   it('falls back to untitled', () => {
-    expect(templateSectionLabel({ eyebrow: '', title: '' })).toBe('Untitled section');
+    expect(en(templateSectionLabel({ eyebrow: '', title: '' }))).toBe('Untitled section');
   });
 });
 
 describe('templateAssetLabel', () => {
   it('marks embedded assets', () => {
-    expect(templateAssetLabel({ name: 'hero', kind: 'embedded' })).toBe('hero (embedded)');
+    expect(en(templateAssetLabel({ name: 'hero', kind: 'embedded' }))).toBe('hero (embedded)');
   });
 });
 
@@ -119,7 +125,7 @@ describe('resolveDocumentsTemplateId', () => {
 describe('sectionsHomeTemplateCards', () => {
   it('pins Blank to the default seed even when the catalog is empty', () => {
     expect(sectionsHomeTemplateCards([])).toEqual([
-      { id: DEFAULT_DOCUMENTS_TEMPLATE_ID, label: 'Blank', blank: true },
+      { id: DEFAULT_DOCUMENTS_TEMPLATE_ID, label: msg('documents.office.templates.blank'), blank: true },
     ]);
     expect(SLIDES_HOME_BLANK_TEMPLATE_ID).toBe(DEFAULT_DOCUMENTS_TEMPLATE_ID);
   });
@@ -130,10 +136,10 @@ describe('sectionsHomeTemplateCards', () => {
       { id: DEFAULT_DOCUMENTS_TEMPLATE_ID, name: 'Article Light' },
       { id: 'acme/memo-v1', name: 'Memo' },
     ]);
-    expect(cards.map((card) => card.label)).toEqual(['Blank', 'Industry', 'Memo']);
+    expect(cards.map((card) => en(card.label))).toEqual(['Blank', 'Industry', 'Memo']);
     expect(cards[0]?.id).toBe(DEFAULT_DOCUMENTS_TEMPLATE_ID);
     expect(cards[1]?.id).toBe('acme/industry-v2');
-    expect(cards.every((card) => !card.label.includes('/'))).toBe(true);
+    expect(cards.every((card) => !en(card.label).includes('/'))).toBe(true);
   });
 
   it('does not invent a Blank card when ABI\'s seed is absent', () => {
@@ -141,7 +147,7 @@ describe('sectionsHomeTemplateCards', () => {
       { id: 'acme/industry-v2', name: 'Industry' },
       { id: 'acme/memo-v1', name: 'Memo' },
     ]);
-    expect(cards.map((card) => card.label)).toEqual(['Industry', 'Memo']);
+    expect(cards.map((card) => en(card.label))).toEqual(['Industry', 'Memo']);
   });
 });
 

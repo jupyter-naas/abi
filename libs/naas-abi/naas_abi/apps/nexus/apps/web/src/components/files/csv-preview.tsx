@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo } from 'react';
+import { useTranslations } from 'next-intl';
 import { parseDelimitedText } from './parse-delimited-text';
 
 type CsvPreviewProps = {
@@ -9,6 +10,7 @@ type CsvPreviewProps = {
 };
 
 export function CsvPreview({ content, fileName }: CsvPreviewProps) {
+  const t = useTranslations('files.preview');
   const table = useMemo(() => {
     const lower = (fileName || '').toLowerCase();
     const delimiter = lower.endsWith('.tsv') ? '\t' : undefined;
@@ -16,7 +18,7 @@ export function CsvPreview({ content, fileName }: CsvPreviewProps) {
   }, [content, fileName]);
 
   if (table.headers.length === 0 && table.rows.length === 0) {
-    return <div className="files-browse-preview-status">Empty file</div>;
+    return <div className="files-browse-preview-status">{t('emptyFile')}</div>;
   }
 
   return (
@@ -26,7 +28,7 @@ export function CsvPreview({ content, fileName }: CsvPreviewProps) {
           <thead>
             <tr>
               {table.headers.map((header, index) => (
-                <th key={`h-${index}`}>{header || `Column ${index + 1}`}</th>
+                <th key={`h-${index}`}>{header || t('column', { number: index + 1 })}</th>
               ))}
             </tr>
           </thead>
@@ -43,7 +45,7 @@ export function CsvPreview({ content, fileName }: CsvPreviewProps) {
       </div>
       {table.truncated && (
         <p className="files-browse-preview-csv-note">
-          Showing first {table.rows.length} of {table.totalRows} rows
+          {t('csvTruncated', { shown: table.rows.length, total: table.totalRows })}
         </p>
       )}
     </div>

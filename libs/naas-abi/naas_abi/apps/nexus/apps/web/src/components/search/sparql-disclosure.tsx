@@ -2,10 +2,13 @@
 
 import { useState } from 'react';
 import { Check, Code2, Copy } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
 
 /** "Show SPARQL": every block on the search page can show the query that filled it. */
-export function SparqlDisclosure({ sparql, label = 'SPARQL Query', className }: { sparql: string; label?: string; className?: string }) {
+export function SparqlDisclosure({ sparql, label, className }: { sparql: string; label?: string; className?: string }) {
+  const t = useTranslations('search.sparql');
+  const shown = label ?? t('query');
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   if (!sparql) return null;
@@ -17,7 +20,7 @@ export function SparqlDisclosure({ sparql, label = 'SPARQL Query', className }: 
         aria-expanded={open}
         className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
       >
-        <Code2 size={12} /> {open ? `Hide ${label}` : label}
+        <Code2 size={12} /> {open ? t('hide', { label: shown }) : shown}
       </button>
       {open && (
         <div className="relative mt-1">
@@ -25,7 +28,7 @@ export function SparqlDisclosure({ sparql, label = 'SPARQL Query', className }: 
             type="button"
             onClick={() => { void navigator.clipboard?.writeText(sparql.trim()); setCopied(true); setTimeout(() => setCopied(false), 1200); }}
             className="absolute right-2 top-2 rounded p-1 text-muted-foreground hover:bg-background hover:text-foreground"
-            aria-label="Copy SPARQL"
+            aria-label={t('copy')}
           >
             {copied ? <Check size={12} /> : <Copy size={12} />}
           </button>

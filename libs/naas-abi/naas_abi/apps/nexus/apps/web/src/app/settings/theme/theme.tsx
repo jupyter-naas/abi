@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
+import { useTranslations } from 'next-intl';
 import { FileText, Folder, Inbox, MoreHorizontal, Plus, RefreshCw, Trash2, Users } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -31,10 +32,11 @@ import { themeSections, type KitEntry } from './theme-model';
 
 /** One section of the page: what the entries are for, where they live, then the specimens. */
 function Specimen({ id, entries, children }: { id: string; entries: KitEntry[]; children: ReactNode }) {
+  const t = useTranslations('settings.platform.theme.kit');
   return (
     <Card
-      title={<span id={id}>{entries.map((e) => e.label).join(' · ')}</span>}
-      description={entries.map((e) => e.use).join(' ')}
+      title={<span id={id}>{entries.map((e) => t(`${e.module}.label`)).join(' · ')}</span>}
+      description={entries.map((e) => t(`${e.module}.use`)).join(' ')}
       actions={
         <span className="hidden gap-1 sm:flex">
           {entries.map((e) => (
@@ -53,11 +55,12 @@ function Specimen({ id, entries, children }: { id: string; entries: KitEntry[]; 
 
 /** A link with the Settings column's tip, after a short pause. */
 function HoverTipDemo() {
-  const tip = useHoverTip({ title: 'Agents', description: 'The agents you may use here, and those this workspace builds', delay: 300 });
+  const d = useTranslations('settings.platform.theme.demo');
+  const tip = useHoverTip({ title: d('tipTitle'), description: d('tipDescription'), delay: 300 });
   return (
     <>
       <button type="button" ref={tip.ref} {...tip.anchorProps} className="border border-border px-3 py-2 text-sm">
-        Hover me
+        {d('hoverMe')}
       </button>
       {tip.tip}
     </>
@@ -73,32 +76,47 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-const MENU_ITEMS: MenuEntry[] = [
-  { id: 'new', label: 'New file', shortcut: '⌘N' },
-  { id: 'open', label: 'Open…', shortcut: '⌘O' },
-  { id: 'sep', kind: 'separator' },
-  { id: 'heading', kind: 'heading', label: 'View' },
-  { id: 'grid', label: 'Grid', checked: true },
-  { id: 'list', label: 'List', checked: false },
-  { id: 'more', kind: 'submenu', label: 'Export', items: [{ id: 'csv', label: 'CSV' }, { id: 'xlsx', label: 'Excel' }] },
-  { id: 'spacing', kind: 'submenu', label: 'Spacing', value: 'Compact', items: [{ id: 'compact', label: 'Compact', checked: true }, { id: 'spacious', label: 'Spacious', checked: false }] },
-  { id: 'sep2', kind: 'separator' },
-  { id: 'pin', label: 'Pin (keeps the menu open)', keepOpen: true },
-  { id: 'archive', label: 'Archive', destructive: true },
-  { id: 'disabled', label: 'Not available', disabled: true, title: 'A disabled row still shows why on hover' },
-  { id: 'why', kind: 'note', label: 'A note says why the rows above are greyed.' },
-];
+type DemoText = (key: string) => string;
+
+/** The File menu of the demo, its words from the page's language. */
+function menuItems(d: DemoText): MenuEntry[] {
+  return [
+    { id: 'new', label: d('menu.newFile'), shortcut: '⌘N' },
+    { id: 'open', label: d('menu.open'), shortcut: '⌘O' },
+    { id: 'sep', kind: 'separator' },
+    { id: 'heading', kind: 'heading', label: d('menu.view') },
+    { id: 'grid', label: d('grid'), checked: true },
+    { id: 'list', label: d('list'), checked: false },
+    { id: 'more', kind: 'submenu', label: d('menu.export'), items: [{ id: 'csv', label: d('menu.csv') }, { id: 'xlsx', label: d('menu.excel') }] },
+    {
+      id: 'spacing',
+      kind: 'submenu',
+      label: d('menu.spacing'),
+      value: d('menu.compact'),
+      items: [
+        { id: 'compact', label: d('menu.compact'), checked: true },
+        { id: 'spacious', label: d('menu.spacious'), checked: false },
+      ],
+    },
+    { id: 'sep2', kind: 'separator' },
+    { id: 'pin', label: d('menu.pin'), keepOpen: true },
+    { id: 'archive', label: d('archive'), destructive: true },
+    { id: 'disabled', label: d('menu.notAvailable'), disabled: true, title: d('menu.disabledWhy') },
+    { id: 'why', kind: 'note', label: d('menu.note') },
+  ];
+}
 
 function SplitDemo() {
+  const d = useTranslations('settings.platform.theme.demo');
   const [width, setWidth] = useState(160);
   const { isDragging, handleDragStart } = useColumnResize(width, (next) => setWidth(Math.min(320, Math.max(96, next))));
   return (
     <div className="flex h-28 border border-border">
       <div style={{ width }} className="shrink-0 bg-muted/40 p-3 text-xs text-muted-foreground">
-        Left pane · {Math.round(width)}px
+        {d('leftPane', { width: Math.round(width) })}
       </div>
-      <ColumnResizeHandle onMouseDown={handleDragStart} label="Drag to resize" isActive={isDragging} />
-      <div className="flex-1 p-3 text-xs text-muted-foreground">Right pane</div>
+      <ColumnResizeHandle onMouseDown={handleDragStart} label={d('dragToResize')} isActive={isDragging} />
+      <div className="flex-1 p-3 text-xs text-muted-foreground">{d('rightPane')}</div>
     </div>
   );
 }
@@ -109,6 +127,11 @@ function SplitDemo() {
  * to `theme-model.ts`, then here.
  */
 export default function ThemePage() {
+  const t = useTranslations('settings.platform.theme');
+  const tk = useTranslations('settings.platform.theme.kit');
+  const d = useTranslations('settings.platform.theme.demo');
+  const tc = useTranslations('common');
+  const menu = useMemo(() => menuItems((key) => d(key as never)), [d]);
   const [search, setSearch] = useState('');
   const [tab, setTab] = useState<'all' | 'mine' | 'shared'>('all');
   const [segment, setSegment] = useState<'grid' | 'list'>('grid');
@@ -122,99 +145,99 @@ export default function ThemePage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Theme"
-        badge={`${themeSections().length} sections`}
-        description="The design kit every Nexus page is built from (components/ui). Use these; do not restyle them in a feature."
+        title={t('title')}
+        badge={t('sections', { count: themeSections().length })}
+        description={t('description')}
       />
 
-      <nav aria-label="Theme sections" className="flex flex-wrap gap-2 text-xs">
+      <nav aria-label={t('sectionsLabel')} className="flex flex-wrap gap-2 text-xs">
         {themeSections().map((s) => (
           <a key={s.id} href={`#${s.id}`} className="border border-border px-2 py-1 text-muted-foreground hover:bg-muted hover:text-foreground">
-            {s.entries[0].label}
+            {tk(`${s.entries[0].module}.label`)}
           </a>
         ))}
       </nav>
 
       <Specimen id="buttons" entries={sections.buttons}>
-        <Row label="md (header)">
-          <Button>Primary</Button>
-          <Button variant="secondary">Secondary</Button>
-          <Button variant="ghost">Ghost</Button>
-          <Button variant="destructive">Delete</Button>
-          <Button variant="destructive-ghost">Remove</Button>
-          <Button variant="link">Link</Button>
+        <Row label={d('rows.mdHeader')}>
+          <Button>{d('primary')}</Button>
+          <Button variant="secondary">{d('secondary')}</Button>
+          <Button variant="ghost">{d('ghost')}</Button>
+          <Button variant="destructive">{tc('delete')}</Button>
+          <Button variant="destructive-ghost">{tc('remove')}</Button>
+          <Button variant="link">{d('link')}</Button>
         </Row>
-        <Row label="sm (inline)">
-          <Button size="sm"><Plus size={14} /> Add</Button>
-          <Button size="sm" variant="secondary">Cancel</Button>
-          <Button size="sm" disabled>Disabled</Button>
-          <Button size="sm" disabled><Spinner size={14} /> Saving…</Button>
+        <Row label={d('rows.smInline')}>
+          <Button size="sm"><Plus size={14} /> {tc('add')}</Button>
+          <Button size="sm" variant="secondary">{tc('cancel')}</Button>
+          <Button size="sm" disabled>{tc('disabled')}</Button>
+          <Button size="sm" disabled><Spinner size={14} /> {tc('saving')}</Button>
         </Row>
-        <Row label="icon">
-          <Button size="icon" variant="ghost" aria-label="Refresh"><RefreshCw size={14} /></Button>
-          <Button size="icon" variant="secondary" aria-label="More"><MoreHorizontal size={14} /></Button>
-          <Button size="icon" variant="destructive-ghost" aria-label="Delete"><Trash2 size={14} /></Button>
+        <Row label={d('rows.icon')}>
+          <Button size="icon" variant="ghost" aria-label={tc('refresh')}><RefreshCw size={14} /></Button>
+          <Button size="icon" variant="secondary" aria-label={tc('more')}><MoreHorizontal size={14} /></Button>
+          <Button size="icon" variant="destructive-ghost" aria-label={tc('delete')}><Trash2 size={14} /></Button>
         </Row>
-        <Row label="copy">
-          <CopyButton value="usr_8f2c" label="Copy id" />
+        <Row label={d('rows.copy')}>
+          <CopyButton value="usr_8f2c" label={d('copyId')} />
         </Row>
       </Specimen>
 
       <Specimen id="badges" entries={sections.badges}>
-        <Row label="variants">
-          <Badge>Neutral</Badge>
-          <Badge variant="primary">Primary</Badge>
-          <Badge variant="success">Running</Badge>
-          <Badge variant="info">Queued</Badge>
-          <Badge variant="warning">Degraded</Badge>
-          <Badge variant="destructive">Failed</Badge>
-          <Badge variant="outline">Outline</Badge>
-          <Badge mono>usr_8f2c</Badge>
+        <Row label={d('rows.variants')}>
+          <Badge>{d('neutral')}</Badge>
+          <Badge variant="primary">{d('primary')}</Badge>
+          <Badge variant="success">{d('running')}</Badge>
+          <Badge variant="info">{d('queued')}</Badge>
+          <Badge variant="warning">{d('degraded')}</Badge>
+          <Badge variant="destructive">{d('failed')}</Badge>
+          <Badge variant="outline">{d('outline')}</Badge>
+          <Badge mono>{'usr_8f2c'}</Badge>
         </Row>
       </Specimen>
 
       <Specimen id="fields" entries={sections.fields}>
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Name" hint="Shown to every member." htmlFor="theme-name">
-            <Input id="theme-name" placeholder="Acme" />
+          <Field label={tc('name')} hint={d('nameHint')} htmlFor="theme-name">
+            <Input id="theme-name" placeholder={d('acme')} />
           </Field>
-          <Field label="Email" error="Enter an email address." htmlFor="theme-email">
+          <Field label={tc('email')} error={d('emailError')} htmlFor="theme-email">
             <Input id="theme-email" defaultValue="acme" aria-invalid className="border-destructive" />
           </Field>
-          <Field label="Role" htmlFor="theme-role">
+          <Field label={tc('role')} htmlFor="theme-role">
             <Select id="theme-role" defaultValue="member">
-              <option value="member">Member</option>
-              <option value="admin">Admin</option>
+              <option value="member">{d('member')}</option>
+              <option value="admin">{d('admin')}</option>
             </Select>
           </Field>
-          <Field label="Disabled" htmlFor="theme-disabled">
-            <Input id="theme-disabled" disabled defaultValue="Read-only" />
+          <Field label={tc('disabled')} htmlFor="theme-disabled">
+            <Input id="theme-disabled" disabled defaultValue={d('readOnly')} />
           </Field>
-          <Field label="Description" htmlFor="theme-description" className="sm:col-span-2">
-            <Textarea id="theme-description" rows={3} placeholder="What this workspace is for" />
+          <Field label={tc('description')} htmlFor="theme-description" className="sm:col-span-2">
+            <Textarea id="theme-description" rows={3} placeholder={d('descriptionPlaceholder')} />
           </Field>
-          <Checkbox label="Send a weekly digest" defaultChecked />
-          <Checkbox label="Some rows selected" indeterminate />
+          <Checkbox label={d('weeklyDigest')} defaultChecked />
+          <Checkbox label={d('someRowsSelected')} indeterminate />
         </div>
       </Specimen>
 
       <Specimen id="search" entries={sections.search}>
         <Row label="md">
-          <SearchBox value={search} onChange={setSearch} placeholder="Search people…" className="w-72" />
+          <SearchBox value={search} onChange={setSearch} placeholder={d('searchPeople')} className="w-72" />
         </Row>
         <Row label="sm">
-          <SearchBox value={search} onChange={setSearch} placeholder="Filter" size="sm" className="w-56" />
+          <SearchBox value={search} onChange={setSearch} placeholder={tc('filter')} size="sm" className="w-56" />
         </Row>
       </Specimen>
 
       <Specimen id="notices" entries={sections.notices}>
-        <Notice tone="success">Changes saved.</Notice>
-        <Notice tone="error">The workspace could not be loaded. Try again in a moment.</Notice>
-        <LoadError onRetry={() => toast({ tone: 'info', title: 'Read again' })}>Could not load the agents.</LoadError>
-        <Notice tone="warning">This key expires in 3 days.</Notice>
-        <Notice tone="info">Members see this page read-only.</Notice>
-        <Row label="status line">
-          <StatusLine>Read all graphs: on.</StatusLine>
+        <Notice tone="success">{d('noticeSuccess')}</Notice>
+        <Notice tone="error">{d('noticeError')}</Notice>
+        <LoadError onRetry={() => toast({ tone: 'info', title: d('readAgain') })}>{d('loadError')}</LoadError>
+        <Notice tone="warning">{d('noticeWarning')}</Notice>
+        <Notice tone="info">{d('noticeInfo')}</Notice>
+        <Row label={d('rows.statusLine')}>
+          <StatusLine>{d('statusLine')}</StatusLine>
         </Row>
       </Specimen>
 
@@ -223,75 +246,75 @@ export default function ThemePage() {
           <EmptyState
             framed
             icon={<Inbox size={22} />}
-            title="No API keys yet"
-            description="Create a key to call the API from a script."
-            action={<Button size="sm"><Plus size={14} /> Create key</Button>}
+            title={d('emptyKeysTitle')}
+            description={d('emptyKeysDescription')}
+            action={<Button size="sm"><Plus size={14} /> {d('createKey')}</Button>}
           />
-          <EmptyState icon={<Users size={22} />} title="No member matches “zed”" description="Clear the search to see everyone." />
+          <EmptyState icon={<Users size={22} />} title={d('noMemberMatches', { query: 'zed' })} description={d('clearSearch')} />
         </div>
       </Specimen>
 
       <Specimen id="loading" entries={sections.loading}>
-        <Row label="inline"><Spinner /> <Spinner size={12} /></Row>
-        <Loading label="Loading members…" className="border border-dashed border-border py-6" />
-        <Row label="progress">
+        <Row label={d('rows.inline')}><Spinner /> <Spinner size={12} /></Row>
+        <Loading label={d('loadingMembers')} className="border border-dashed border-border py-6" />
+        <Row label={d('rows.progress')}>
           <div className="flex w-64 flex-col gap-2">
-            <Progress value={1200} max={4800} label="Preparing archive" />
-            <Progress label="Waiting to start" />
+            <Progress value={1200} max={4800} label={d('preparingArchive')} />
+            <Progress label={d('waitingToStart')} />
           </div>
         </Row>
       </Specimen>
 
       <Specimen id="cards" entries={sections.cards}>
         <div className="grid gap-4 sm:grid-cols-3">
-          <KpiCard label="Members" value={42} hint="in 3 workspaces" icon={Users} trend={{ value: 12, label: 'vs last week' }} />
-          <KpiCard label="Failed runs" value={3} trend={{ value: -40 }} />
-          <Card title="Card" description="Padded body" actions={<Button size="sm" variant="secondary">Edit</Button>}>
-            <p className="text-sm text-muted-foreground">Body text.</p>
+          <KpiCard label={tc('members')} value={42} hint={d('inWorkspaces', { count: 3 })} icon={Users} trend={{ value: 12, label: d('vsLastWeek') }} />
+          <KpiCard label={d('failedRuns')} value={3} trend={{ value: -40 }} />
+          <Card title={d('card')} description={d('paddedBody')} actions={<Button size="sm" variant="secondary">{tc('edit')}</Button>}>
+            <p className="text-sm text-muted-foreground">{d('bodyText')}</p>
           </Card>
         </div>
       </Specimen>
 
       <Specimen id="page-header" entries={sections['page-header']}>
-        <PageHeader title="Members" badge="42" description="People who can open this workspace." actions={<Button><Plus size={14} /> Invite</Button>} />
-        <SettingsPageHeader title="In settings" description="SettingsPageHeader adds Reload left of the actions." actions={<Button>Save</Button>} />
+        <PageHeader title={tc('members')} badge="42" description={d('membersDescription')} actions={<Button><Plus size={14} /> {d('invite')}</Button>} />
+        <SettingsPageHeader title={d('inSettings')} description={d('settingsHeaderDescription')} actions={<Button>{tc('save')}</Button>} />
       </Specimen>
 
       <Specimen id="toolbar" entries={sections.toolbar}>
         <div className="border border-border">
           <Toolbar
-            label="Demo toolbar"
+            label={d('demoToolbar')}
             end={
               <>
-                <Button size="icon" variant="ghost" aria-label="Refresh"><RefreshCw size={14} /></Button>
-                <Button size="sm"><Plus size={14} /> New</Button>
+                <Button size="icon" variant="ghost" aria-label={tc('refresh')}><RefreshCw size={14} /></Button>
+                <Button size="sm"><Plus size={14} /> {tc('new')}</Button>
               </>
             }
           >
             <ToolbarGroup>
-              <SearchBox value={search} onChange={setSearch} size="sm" placeholder="Search files" className="w-48" />
+              <SearchBox value={search} onChange={setSearch} size="sm" placeholder={d('searchFiles')} className="w-48" />
             </ToolbarGroup>
             <ToolbarSeparator />
             <Tabs
-              label="Layout"
+              label={d('layout')}
               variant="segmented"
               value={segment}
               onChange={setSegment}
-              items={[{ id: 'grid', label: 'Grid' }, { id: 'list', label: 'List' }]}
+              items={[{ id: 'grid', label: d('grid') }, { id: 'list', label: d('list') }]}
             />
           </Toolbar>
           <table className={settingsTable.table}>
             <thead>
               <tr className={settingsTable.headRow}>
-                <th className={settingsTable.th}>Name</th>
-                <th className={settingsTable.th}>Status</th>
+                <th className={settingsTable.th}>{tc('name')}</th>
+                <th className={settingsTable.th}>{tc('status')}</th>
               </tr>
             </thead>
             <tbody>
               {['report.pdf', 'notes.md'].map((name) => (
                 <tr key={name} className={settingsTable.row}>
                   <td className={settingsTable.td}>{name}</td>
-                  <td className={settingsTable.td}><Badge variant="success">Synced</Badge></td>
+                  <td className={settingsTable.td}><Badge variant="success">{d('synced')}</Badge></td>
                 </tr>
               ))}
             </tbody>
@@ -301,36 +324,36 @@ export default function ThemePage() {
 
       <Specimen id="tabs" entries={sections.tabs}>
         <Tabs
-          label="Scope"
+          label={d('scope')}
           value={tab}
           onChange={setTab}
           items={[
-            { id: 'all', label: 'All', count: 12 },
-            { id: 'mine', label: 'Mine', count: 3 },
-            { id: 'shared', label: 'Shared with me' },
+            { id: 'all', label: tc('all'), count: 12 },
+            { id: 'mine', label: d('mine'), count: 3 },
+            { id: 'shared', label: d('sharedWithMe') },
           ]}
         />
       </Specimen>
 
       <Specimen id="menus" entries={sections.menus}>
-        <Row label="menu bar">
-          <MenuBar label="Demo menus" title="Files">
-            <Menu label="File" items={MENU_ITEMS} testId="theme-menu-file" itemTestIdPrefix="theme-menuitem-" />
-            <Menu label="Edit" items={[{ id: 'undo', label: 'Undo', shortcut: '⌘Z' }]} />
-            <Menu label="View" disabled title="Nothing to view" items={[]} />
+        <Row label={d('rows.menuBar')}>
+          <MenuBar label={d('demoMenus')} title={d('files')}>
+            <Menu label={d('menu.file')} items={menu} testId="theme-menu-file" itemTestIdPrefix="theme-menuitem-" />
+            <Menu label={tc('edit')} items={[{ id: 'undo', label: d('menu.undo'), shortcut: '⌘Z' }]} />
+            <Menu label={d('menu.view')} disabled title={d('menu.nothingToView')} items={[]} />
           </MenuBar>
         </Row>
-        <Row label="overflow">
+        <Row label={d('rows.overflow')}>
           <Menu
             align="end"
-            trigger={<Button size="icon" variant="ghost" aria-label="More actions"><MoreHorizontal size={14} /></Button>}
-            items={[{ id: 'rename', label: 'Rename' }, { id: 'archive', label: 'Archive', destructive: true }]}
+            trigger={<Button size="icon" variant="ghost" aria-label={tc('moreActions')}><MoreHorizontal size={14} /></Button>}
+            items={[{ id: 'rename', label: tc('rename') }, { id: 'archive', label: d('archive'), destructive: true }]}
           />
         </Row>
       </Specimen>
 
       <Specimen id="hover-tip" entries={sections['hover-tip']}>
-        <Row label="link">
+        <Row label={d('rows.link')}>
           <HoverTipDemo />
         </Row>
       </Specimen>
@@ -339,21 +362,21 @@ export default function ThemePage() {
         <ul className="w-64 list-none space-y-0.5 border border-border p-2">
           <li>
             <TreeRow
-              twisty={<TreeTwisty expanded={expanded} label="Toggle Projects" onToggle={() => setExpanded(!expanded)} />}
-              actions={<Button size="icon" variant="ghost" className="h-5 w-5" aria-label="More"><MoreHorizontal size={12} /></Button>}
+              twisty={<TreeTwisty expanded={expanded} label={d('toggleProjects')} onToggle={() => setExpanded(!expanded)} />}
+              actions={<Button size="icon" variant="ghost" className="h-5 w-5" aria-label={tc('more')}><MoreHorizontal size={12} /></Button>}
             >
-              <button type="button" className={treeRowClass()}><Folder size={11} /> <span className="truncate">Projects</span></button>
+              <button type="button" className={treeRowClass()}><Folder size={11} /> <span className="truncate">{d('projects')}</span></button>
             </TreeRow>
             {expanded ? (
               <ul className="ml-3 list-none space-y-0.5 p-0">
                 <li>
                   <TreeRow twisty={<TreeTwisty />}>
-                    <button type="button" className={treeRowClass({ active: true })}><FileText size={11} /> <span className="truncate">Roadmap (open)</span></button>
+                    <button type="button" className={treeRowClass({ active: true })}><FileText size={11} /> <span className="truncate">{d('roadmapOpen')}</span></button>
                   </TreeRow>
                 </li>
                 <li>
                   <TreeRow twisty={<TreeTwisty />}>
-                    <span className={treeRowClass({ inert: true })}><FileText size={11} /> <span className="truncate">project.json (inert)</span></span>
+                    <span className={treeRowClass({ inert: true })}><FileText size={11} /> <span className="truncate">{d('projectInert')}</span></span>
                   </TreeRow>
                 </li>
               </ul>
@@ -367,22 +390,22 @@ export default function ThemePage() {
       </Specimen>
 
       <Specimen id="dialogs" entries={sections.dialogs}>
-        <Row label="sizes">
+        <Row label={d('rows.sizes')}>
           {(['sm', 'md', 'lg', 'xl', 'full'] as DialogSize[]).map((size) => (
             <Button key={size} size="sm" variant="secondary" onClick={() => setDialog(size)}>
               {size}
             </Button>
           ))}
         </Row>
-        <Row label="confirm">
-          <Button size="sm" variant="secondary" onClick={() => void confirm({ title: 'Archive this page?', description: 'You can restore it from the archive.', confirmLabel: 'Archive', destructive: false })}>
-            Confirm
+        <Row label={d('rows.confirm')}>
+          <Button size="sm" variant="secondary" onClick={() => void confirm({ title: d('archiveConfirm'), description: d('archiveDetail'), confirmLabel: d('archive'), destructive: false })}>
+            {tc('confirm')}
           </Button>
-          <Button size="sm" variant="destructive" onClick={() => void confirm({ title: 'Delete workspace “acme”?', description: 'Its files, chats and agents are deleted. This cannot be undone.', confirmText: 'acme' })}>
-            Type to confirm
+          <Button size="sm" variant="destructive" onClick={() => void confirm({ title: d('deleteWorkspaceConfirm', { name: 'acme' }), description: d('deleteWorkspaceDetail'), confirmText: 'acme' })}>
+            {d('typeToConfirm')}
           </Button>
-          <Button size="sm" variant="secondary" onClick={() => void prompt({ title: 'Rename', defaultValue: 'Roadmap', confirmLabel: 'Rename' })}>
-            Prompt
+          <Button size="sm" variant="secondary" onClick={() => void prompt({ title: tc('rename'), defaultValue: d('roadmap'), confirmLabel: tc('rename') })}>
+            {d('prompt')}
           </Button>
         </Row>
         {confirmDialog}
@@ -390,47 +413,47 @@ export default function ThemePage() {
         <Dialog
           open={dialog !== null}
           size={dialog ?? 'md'}
-          title={`Dialog · ${dialog}`}
-          description="Header, scrolling body, footer."
+          title={d('dialogTitle', { size: dialog ?? '' })}
+          description={d('dialogDescription')}
           dismissible={!saving}
           onClose={() => setDialog(null)}
           onSubmit={() => setDialog(null)}
           footer={
             <>
-              <span className="text-xs text-muted-foreground">⌘↵ to save</span>
-              <Button variant="ghost" onClick={() => setDialog(null)} disabled={saving}>Cancel</Button>
+              <span className="text-xs text-muted-foreground">{d('submitShortcut')}</span>
+              <Button variant="ghost" onClick={() => setDialog(null)} disabled={saving}>{tc('cancel')}</Button>
               <Button variant="secondary" onClick={() => { setSaving(true); window.setTimeout(() => setSaving(false), 2000); }} disabled={saving}>
-                {saving ? 'Saving…' : 'Not dismissible for 2 s'}
+                {saving ? tc('saving') : d('notDismissible')}
               </Button>
-              <Button onClick={() => setDialog(null)} disabled={saving}>Save</Button>
+              <Button onClick={() => setDialog(null)} disabled={saving}>{tc('save')}</Button>
             </>
           }
         >
-          <Field label="Name" htmlFor="theme-dialog-name">
-            <Input id="theme-dialog-name" defaultValue="Roadmap" />
+          <Field label={tc('name')} htmlFor="theme-dialog-name">
+            <Input id="theme-dialog-name" defaultValue={d('roadmap')} />
           </Field>
         </Dialog>
       </Specimen>
 
       <Specimen id="toasts" entries={sections.toasts}>
-        <Row label="tones">
-          <Button size="sm" variant="secondary" onClick={() => toast.success('Saved', 'The workspace name is now “Acme”.')}>Success</Button>
-          <Button size="sm" variant="secondary" onClick={() => toast.error('Could not delete', 'The server answered 409: the key is in use.')}>Error</Button>
-          <Button size="sm" variant="secondary" onClick={() => toast({ title: 'Export started', detail: 'You will get a link by email.' })}>Info</Button>
+        <Row label={d('rows.tones')}>
+          <Button size="sm" variant="secondary" onClick={() => toast.success(tc('saved'), d('toastSavedDetail'))}>{d('success')}</Button>
+          <Button size="sm" variant="secondary" onClick={() => toast.error(d('toastDeleteFailed'), d('toastDeleteFailedDetail'))}>{tc('error')}</Button>
+          <Button size="sm" variant="secondary" onClick={() => toast({ title: d('toastExportStarted'), detail: d('toastExportDetail') })}>{d('info')}</Button>
           <Button
             size="sm"
             variant="secondary"
             onClick={() =>
               toast({
                 tone: 'success',
-                title: 'Archive reports.zip is ready (1.2 GB)',
-                detail: 'Available until 14:30 (24 h).',
+                title: d('toastArchiveReady'),
+                detail: d('toastArchiveDetail'),
                 duration: 0,
-                action: { label: 'Download', onClick: () => toast({ title: 'Downloading reports.zip' }) },
+                action: { label: tc('download'), onClick: () => toast({ title: d('toastDownloading') }) },
               })
             }
           >
-            With an action
+            {d('withAction')}
           </Button>
         </Row>
       </Specimen>

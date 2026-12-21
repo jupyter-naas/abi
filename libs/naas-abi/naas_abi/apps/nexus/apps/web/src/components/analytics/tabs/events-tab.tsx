@@ -1,5 +1,6 @@
 'use client';
 
+import { useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { authFetch } from '@/stores/auth';
 import {
@@ -26,6 +27,7 @@ import type { ActivityEvent, ScopedActivityResponse } from '../types';
  * read the same records.
  */
 export function EventsTab({ scope, filters, timeZone, granularity }: AnalyticsTabProps) {
+  const t = useTranslations('analytics.events');
   const [selection, setSelection] = useState<ActivitySelection>(DEFAULT_ACTIVITY_SELECTION);
   const extra = activityParams(selection);
   const { data, loading, error } = useAnalytics<ScopedActivityResponse>(scope, '/activity', filters, { extra });
@@ -56,14 +58,14 @@ export function EventsTab({ scope, filters, timeZone, granularity }: AnalyticsTa
     <div className="space-y-6">
       <ActivityFilterBar facets={data.facets} value={selection} onChange={setSelection} />
       <Card
-        title="Events over time"
-        subtitle={`${data.total.toLocaleString()} ${data.total === 1 ? 'event' : 'events'} matching the filters`}
+        title={t('overTime')}
+        subtitle={t('matching', { count: data.total })}
       >
-        <LineChart data={data.series} granularity={granularity} label="events" />
+        <LineChart data={data.series} granularity={granularity} unit="events" />
       </Card>
-      <Card title="Event stream" subtitle="Most recent events matching the filters">
+      <Card title={t('stream')} subtitle={t('streamHint')}>
         {events.length === 0 ? (
-          <EmptyBlock>No events in this period.</EmptyBlock>
+          <EmptyBlock>{t('empty')}</EmptyBlock>
         ) : (
           <>
             <ActivityFeedList events={events} timeZone={timeZone} showPeople />

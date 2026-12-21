@@ -8,6 +8,9 @@ import type { ResourceDetail, ResourceEntry } from '../data-types';
 import { Badge } from '@/components/ui/badge';
 import { CopyButton } from '@/components/ui/copy-button';
 import { TriplesView } from '../viewers/triples-view';
+import { useTranslations } from 'next-intl';
+import type { Text } from '@/i18n/message';
+import { dm, navLabel, noun } from '../data-text';
 import type { ServiceView } from './types';
 
 const SCHEMA_ROLE = 'schema';
@@ -34,11 +37,17 @@ function count(entry: ResourceEntry): number | null {
   return raw === undefined ? null : Number(raw);
 }
 
+function GraphBadge({ label, tone }: { label: 'schemaReadOnly' | 'empty'; tone?: 'info' }) {
+  const t = useTranslations('settings.platform.system.data.services.tripleStore');
+  return <Badge variant={tone}>{t(label)}</Badge>;
+}
+
 function TripleMeter({ entry }: { entry: ResourceEntry }) {
+  const t = useTranslations('settings.platform.system.data.services.tripleStore');
   const n = count(entry);
   if (n === null) return <span className="data-muted">—</span>;
   return (
-    <span className="data-triple-store-meter" title={`${formatCount(n)} triples`}>
+    <span className="data-triple-store-meter" title={t('triplesCount', { count: n })}>
       <span className="data-triple-store-meter-track" aria-hidden="true">
         <span className="data-triple-store-meter-fill" style={{ width: `${magnitude(n)}%` }} />
       </span>
@@ -75,13 +84,16 @@ function Ranked({
   of: number | undefined;
   prefixes: Record<string, string>;
 }) {
+  const t = useTranslations('settings.platform.system.data.services.tripleStore');
   if (!items.length) return null;
   const top = items[0][1] || 1;
   return (
     <section className="data-triple-store-ranked">
       <h4 className="data-section-title">
         <Icon size={12} aria-hidden="true" /> {title}
-        {of !== undefined && of > items.length && <span className="data-muted"> · top {items.length} of {formatCount(of)}</span>}
+        {of !== undefined && of > items.length && (
+          <span className="data-muted"> · {t('topOf', { shown: items.length, total: of })}</span>
+        )}
       </h4>
       <ol className="data-triple-store-ranked-list">
         {items.map(([iri, n]) => (
@@ -99,6 +111,7 @@ function Ranked({
 }
 
 export function GraphPreview({ detail }: { detail: ResourceDetail }) {
+  const t = useTranslations('settings.platform.system.data.services.tripleStore');
   const view = summary(detail);
   if (!view) return null;
   const prefixes = view.prefixes ?? {};
@@ -108,34 +121,34 @@ export function GraphPreview({ detail }: { detail: ResourceDetail }) {
     <div className="data-triple-store-preview">
       <dl className="data-triple-store-stats">
         <div>
-          <dt>Triples</dt>
+          <dt>{t('triples')}</dt>
           <dd>{formatCount(total)}</dd>
         </div>
         {view.predicate_count !== undefined && (
           <div>
-            <dt>Predicates</dt>
+            <dt>{t('predicates')}</dt>
             <dd>{formatCount(view.predicate_count)}</dd>
           </div>
         )}
         {view.class_count !== undefined && (
           <div>
-            <dt>Classes</dt>
+            <dt>{t('classes')}</dt>
             <dd>{formatCount(view.class_count)}</dd>
           </div>
         )}
         <div>
-          <dt>Prefixes</dt>
+          <dt>{t('prefixes')}</dt>
           <dd>{Object.keys(prefixes).length}</dd>
         </div>
       </dl>
       {total === 0 ? (
-        <p className="data-muted">This graph is empty. Edit it to add triples in Turtle.</p>
+        <p className="data-muted">{t('emptyGraph')}</p>
       ) : (
         <>
           <div className="data-triple-store-rankings">
-            <Ranked title="Classes" icon={Shapes} items={view.classes ?? []} of={view.class_count} prefixes={prefixes} />
+            <Ranked title={t('classes')} icon={Shapes} items={view.classes ?? []} of={view.class_count} prefixes={prefixes} />
             <Ranked
-              title="Predicates"
+              title={t('predicates')}
               icon={Waypoints}
               items={view.predicates ?? []}
               of={view.predicate_count}
@@ -146,9 +159,9 @@ export function GraphPreview({ detail }: { detail: ResourceDetail }) {
         </>
       )}
       <div className="data-triple-store-query">
-        <span className="data-muted">Query it with SPARQL</span>
+        <span className="data-muted">{t('queryWithSparql')}</span>
         <code className="data-mono">{`GRAPH <${detail.entry.id}>`}</code>
-        <CopyButton value={sparql} label="Copy a SPARQL query" />
+        <CopyButton value={sparql} label={t('copySparql')} />
       </div>
     </div>
   );
@@ -166,11 +179,11 @@ ex:thing a ex:Thing ;
 
 export const tripleStoreView: ServiceView = {
   name: 'triple_store',
-  label: 'Knowledge graph',
-  description: 'Named RDF graphs: ontologies, schema and instance data.',
+  label: navLabel('knowledgeGraph'),
+  description: dm('services.tripleStore.description'),
   icon: GraphStar,
-  noun: { one: 'graph', many: 'graphs' },
-  nounFor: () => ({ one: 'graph', many: 'graphs' }),
+  noun: noun('graph'),
+  nounFor: () => noun('graph'),
   entryIcon: (entry) => (entry.attributes.role === SCHEMA_ROLE ? BookOpen : GraphStar),
   summary: (entry) => {
     const { base } = graphParts(entry.id);
@@ -178,26 +191,30 @@ export const tripleStoreView: ServiceView = {
   },
   badges: (entry) => (
     <>
-      {entry.attributes.role === SCHEMA_ROLE && <Badge variant="info">Schema · read-only</Badge>}
-      {count(entry) === 0 && <Badge>Empty</Badge>}
+      {entry.attributes.role === SCHEMA_ROLE && <GraphBadge tone="info" label="schemaReadOnly" />}
+      {count(entry) === 0 && <GraphBadge label="empty" />}
     </>
   ),
   level: () => ({
-    columns: [{ id: 'triples', label: 'Triples', width: '168px', align: 'end', render: (e) => <TripleMeter entry={e} /> }],
-    emptyTitle: 'No named graphs',
-    emptyText: 'Create one from Turtle, or let a module load its ontologies.',
+    columns: [
+      { id: 'triples', label: dm('services.tripleStore.triples'), width: '168px', align: 'end', render: (e) => <TripleMeter entry={e} /> },
+    ],
+    emptyTitle: dm('services.tripleStore.emptyTitle'),
+    emptyText: dm('services.tripleStore.emptyText'),
   }),
   facts: (detail) => {
     const view = summary(detail);
-    const facts: { label: string; value: React.ReactNode }[] = [];
+    const facts: { label: Text; value: React.ReactNode }[] = [];
     const total = view?.total ?? count(detail.entry);
-    if (total !== null && total !== undefined) facts.push({ label: 'Triples', value: formatCount(total) });
-    if (view?.predicate_count !== undefined) facts.push({ label: 'Predicates', value: formatCount(view.predicate_count) });
-    if (view?.class_count !== undefined) facts.push({ label: 'Classes', value: formatCount(view.class_count) });
+    if (total !== null && total !== undefined) facts.push({ label: dm('services.tripleStore.triples'), value: formatCount(total) });
+    if (view?.predicate_count !== undefined) {
+      facts.push({ label: dm('services.tripleStore.predicates'), value: formatCount(view.predicate_count) });
+    }
+    if (view?.class_count !== undefined) facts.push({ label: dm('services.tripleStore.classes'), value: formatCount(view.class_count) });
     return facts;
   },
   preview: (detail) => (summary(detail) ? <GraphPreview detail={detail} /> : null),
-  createLabel: 'New graph',
+  createLabel: dm('services.tripleStore.create'),
   inspectorWidth: 620,
   editor: {
     language: () => 'turtle',
@@ -206,10 +223,10 @@ export const tripleStoreView: ServiceView = {
     validateName: (name) =>
       IRI.test(name.trim())
         ? null
-        : 'A graph name is an absolute IRI, e.g. http://ontology.naas.ai/graph/my-graph (no spaces, <, >, quotes or braces).',
+        : dm('services.tripleStore.invalidName', { example: 'http://ontology.naas.ai/graph/my-graph' }),
   },
-  deleteWarning: (entry) =>
-    `Drops the graph and every triple in it${
-      count(entry) ? ` (${formatCount(count(entry) ?? 0)})` : ''
-    }. Anything querying it, agents included, sees nothing afterwards.`,
+  deleteWarning: (entry) => {
+    const n = count(entry);
+    return n ? dm('services.tripleStore.deleteWarningCount', { count: n }) : dm('services.tripleStore.deleteWarning');
+  },
 };

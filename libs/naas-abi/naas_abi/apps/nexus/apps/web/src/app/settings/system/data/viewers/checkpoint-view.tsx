@@ -18,6 +18,7 @@ import {
   Wrench,
   type LucideIcon,
 } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { absoluteTime, formatCount } from '../data-model';
 import type { CheckpointMessage, CheckpointView as Checkpoint, CheckpointWrite } from '../data-types';
 import { Badge } from '@/components/ui/badge';
@@ -27,19 +28,9 @@ import { RelativeTime, type Tone } from '../data-ui';
 import { CopyButton } from '@/components/ui/copy-button';
 import { JsonTree } from './json-tree';
 
-const ROLES: Record<string, { label: string; icon: LucideIcon }> = {
-  human: { label: 'User', icon: User },
-  ai: { label: 'Assistant', icon: Bot },
-  tool: { label: 'Tool', icon: Wrench },
-  system: { label: 'System', icon: Settings2 },
-};
+const ROLE_ICONS: Record<string, LucideIcon> = { human: User, ai: Bot, tool: Wrench, system: Settings2 };
 
-const SOURCES: Record<string, { tone: Tone; hint: string }> = {
-  input: { tone: 'info', hint: 'Saved when the input arrived, before any step ran' },
-  loop: { tone: 'neutral', hint: 'Saved after a step of the graph' },
-  update: { tone: 'warning', hint: 'Saved by a manual state update' },
-  fork: { tone: 'warning', hint: 'Copied from another checkpoint' },
-};
+const SOURCE_TONES: Record<string, Tone> = { input: 'info', loop: 'neutral', update: 'warning', fork: 'warning' };
 
 // Characters shown before "Show all"; system prompts are folded shorter.
 const CLAMP = 700;
@@ -51,6 +42,8 @@ export function brief(value: unknown, limit = 90): string {
 }
 
 function Text({ text, clamp }: { text: string; clamp: number }) {
+  const t = useTranslations('settings.platform.system.data.viewers.checkpoint');
+  const tc = useTranslations('common');
   const [open, setOpen] = useState(false);
   if (!text) return null;
   const long = text.length > clamp;
@@ -59,7 +52,7 @@ function Text({ text, clamp }: { text: string; clamp: number }) {
       <p className="ckpt-text-body">{open || !long ? text : `${text.slice(0, clamp)}…`}</p>
       {long && (
         <button type="button" className="data-text-button" onClick={() => setOpen(!open)}>
-          {open ? 'Show less' : `Show all ${formatCount(text.length)} characters`}
+          {open ? tc('showLess') : t('showAll', { count: text.length })}
         </button>
       )}
     </div>
@@ -73,7 +66,7 @@ function ToolCall({ call }: { call: NonNullable<CheckpointMessage['tool_calls']>
       <button type="button" className="ckpt-call-head" aria-expanded={open} onClick={() => setOpen(!open)}>
         {open ? <ChevronDown size={12} aria-hidden="true" /> : <ChevronRight size={12} aria-hidden="true" />}
         <Wrench size={12} aria-hidden="true" />
-        <span className="ckpt-call-name">{call.name ?? 'tool'}</span>
+        <span className="ckpt-call-name">{call.name ?? <ToolWord />}</span>
         <span className="ckpt-call-args data-mono">{brief(call.args)}</span>
       </button>
       {open && (
@@ -86,29 +79,39 @@ function ToolCall({ call }: { call: NonNullable<CheckpointMessage['tool_calls']>
   );
 }
 
+function ToolWord() {
+  const t = useTranslations('settings.platform.system.data.viewers.checkpoint');
+  return <>{t('tool')}</>;
+}
+
 function Message({ message }: { message: CheckpointMessage }) {
-  const role = ROLES[message.role] ?? { label: message.role, icon: MessageSquare };
-  const Icon = role.icon;
+  const t = useTranslations('settings.platform.system.data.viewers.checkpoint');
+  const known = Object.hasOwn(ROLE_ICONS, message.role);
+  const Icon = known ? ROLE_ICONS[message.role] : MessageSquare;
   const usage = message.usage;
   return (
     <li className={`ckpt-message ckpt-message-${message.role}`}>
       <div className="ckpt-message-head">
         <Icon size={13} aria-hidden="true" />
         <span className="ckpt-message-role">
-          {message.role === 'tool' && message.name ? `Tool · ${message.name}` : role.label}
+          {message.role === 'tool' && message.name
+            ? t('toolNamed', { name: message.name })
+            : known
+              ? t('role', { role: message.role })
+              : message.role}
         </span>
         {message.model && <Badge mono>{message.model}</Badge>}
-        {message.status === 'error' && <Badge variant="destructive">error</Badge>}
+        {message.status === 'error' && <Badge variant="destructive">{t('error')}</Badge>}
         <span className="data-spacer" />
         {usage && (usage.input_tokens !== undefined || usage.output_tokens !== undefined) && (
-          <span className="ckpt-usage" title="Tokens in → out">
-            {formatCount(usage.input_tokens ?? 0)} → {formatCount(usage.output_tokens ?? 0)} tokens
+          <span className="ckpt-usage" title={t('tokensTitle')}>
+            {t('tokens', { input: usage.input_tokens ?? 0, output: usage.output_tokens ?? 0 })}
           </span>
         )}
       </div>
       <Text text={message.content} clamp={message.role === 'system' ? CLAMP_SYSTEM : CLAMP} />
       {message.truncated !== undefined && (
-        <p className="ckpt-note">Cut at 20,000 of {formatCount(message.truncated)} characters.</p>
+        <p className="ckpt-note">{t('cut', { limit: 20_000, count: message.truncated })}</p>
       )}
       {message.tool_calls?.map((call, i) => <ToolCall key={call.id ?? i} call={call} />)}
     </li>
@@ -120,6 +123,7 @@ function isMessage(value: unknown): value is CheckpointMessage {
 }
 
 function Write({ write }: { write: CheckpointWrite }) {
+  const t = useTranslations('settings.platform.system.data.viewers.checkpoint');
   const value = write.value;
   const messages = Array.isArray(value) && value.every(isMessage) ? (value as CheckpointMessage[]) : isMessage(value) ? [value] : null;
   return (
@@ -137,7 +141,7 @@ function Write({ write }: { write: CheckpointWrite }) {
           ))}
         </ol>
       ) : value === null || value === undefined ? (
-        <p className="ckpt-note">No value (a signal for the next step).</p>
+        <p className="ckpt-note">{t('noValue')}</p>
       ) : (
         <JsonTree value={value} depth={1} toolbar={false} />
       )}
@@ -148,102 +152,106 @@ function Write({ write }: { write: CheckpointWrite }) {
 type Tab = 'conversation' | 'state' | 'writes' | 'metadata';
 
 export function CheckpointView({ view, onOpen }: { view: Checkpoint; onOpen?: (id: string) => void }) {
+  const t = useTranslations('settings.platform.system.data.viewers.checkpoint');
   const [tab, setTab] = useState<Tab>('conversation');
   const messages = view.messages ?? [];
   const channels = view.channels ?? {};
   const writes = view.writes ?? [];
   const tokens = messages.reduce((n, m) => n + (m.usage?.total_tokens ?? 0), 0);
-  const source = view.source ? SOURCES[view.source] : undefined;
-  const tabs: { id: Tab; label: string; count?: number }[] = [
-    { id: 'conversation', label: 'Conversation', count: messages.length },
-    { id: 'state', label: 'State', count: Object.keys(channels).length },
-    { id: 'writes', label: 'Pending writes', count: writes.length },
-    { id: 'metadata', label: 'Metadata' },
+  const knownSource = !!view.source && Object.hasOwn(SOURCE_TONES, view.source);
+  const tabs: { id: Tab; count?: number }[] = [
+    { id: 'conversation', count: messages.length },
+    { id: 'state', count: Object.keys(channels).length },
+    { id: 'writes', count: writes.length },
+    { id: 'metadata' },
   ];
   return (
     <div className="ckpt">
       <dl className="ckpt-facts">
         <div>
-          <dt>Step</dt>
+          <dt>{t('step')}</dt>
           <dd>
             {view.step ?? '—'}
             {view.source && (
-              <Badge variant={source?.tone ?? 'neutral'} title={source?.hint}>
+              <Badge
+                variant={knownSource ? SOURCE_TONES[view.source] : 'neutral'}
+                title={knownSource ? t('sourceHint', { source: view.source }) : undefined}
+              >
                 {view.source}
               </Badge>
             )}
           </dd>
         </div>
         <div>
-          <dt>Saved</dt>
+          <dt>{t('saved')}</dt>
           <dd title={view.created_at ? absoluteTime(view.created_at) : undefined}>
             <RelativeTime iso={view.created_at} />
           </dd>
         </div>
         <div>
-          <dt>Messages</dt>
+          <dt>{t('messages')}</dt>
           <dd>{formatCount(messages.length)}</dd>
         </div>
         {tokens > 0 && (
           <div>
-            <dt>Tokens</dt>
+            <dt>{t('tokensLabel')}</dt>
             <dd>{formatCount(tokens)}</dd>
           </div>
         )}
       </dl>
       <dl className="ckpt-ids">
         <div>
-          <dt>Agent</dt>
+          <dt>{t('agent')}</dt>
           <dd>
             <code className="data-mono">{view.agent_id ?? '—'}</code>
           </dd>
         </div>
         <div>
-          <dt>Thread</dt>
+          <dt>{t('thread')}</dt>
           <dd>
             <code className="data-mono ckpt-id" title={view.thread_id ?? undefined}>
               {view.thread_id ?? '—'}
             </code>
-            {view.thread_id && <CopyButton value={view.thread_id} label="Copy thread id" />}
+            {view.thread_id && <CopyButton value={view.thread_id} label={t('copyThread')} />}
           </dd>
         </div>
         {view.checkpoint_ns && (
           <div>
-            <dt>Namespace</dt>
+            <dt>{t('namespace')}</dt>
             <dd>
               <code className="data-mono">{view.checkpoint_ns}</code>
             </dd>
           </div>
         )}
         <div>
-          <dt>Checkpoint</dt>
+          <dt>{t('checkpoint')}</dt>
           <dd>
             <code className="data-mono ckpt-id">{view.checkpoint_id ?? '—'}</code>
-            {view.checkpoint_id && <CopyButton value={view.checkpoint_id} label="Copy checkpoint id" />}
+            {view.checkpoint_id && <CopyButton value={view.checkpoint_id} label={t('copyCheckpoint')} />}
           </dd>
         </div>
         <div>
-          <dt>Previous</dt>
+          <dt>{t('previous')}</dt>
           <dd>
             {view.parent_entry && onOpen ? (
               <button type="button" className="data-link ckpt-previous" onClick={() => onOpen(view.parent_entry as string)}>
-                <ArrowLeft size={12} aria-hidden="true" /> The step before
+                <ArrowLeft size={12} aria-hidden="true" /> {t('stepBefore')}
               </button>
             ) : view.parent_id ? (
               <code className="data-mono ckpt-id">{view.parent_id}</code>
             ) : (
-              <span className="data-muted">First step of the thread</span>
+              <span className="data-muted">{t('firstStep')}</span>
             )}
           </dd>
         </div>
       </dl>
       <Tabs
         variant="segmented"
-        label="Checkpoint views"
+        label={t('views')}
         className="ckpt-tabs w-fit"
         value={tab}
         onChange={setTab}
-        items={tabs.map((t) => ({ id: t.id, label: t.label, count: t.count || undefined }))}
+        items={tabs.map((item) => ({ id: item.id, label: t(`tabs.${item.id}`), count: item.count || undefined }))}
       />
       {tab === 'conversation' &&
         (messages.length ? (
@@ -253,13 +261,17 @@ export function CheckpointView({ view, onOpen }: { view: Checkpoint; onOpen?: (i
             ))}
           </ol>
         ) : (
-          <EmptyState icon={<MessageSquare size={22} strokeWidth={1.5} />} title="No messages at this step" description="The state has no message list yet; the Input step of a thread is often empty." />
+          <EmptyState
+            icon={<MessageSquare size={22} strokeWidth={1.5} />}
+            title={t('noMessagesTitle')}
+            description={t('noMessagesText')}
+          />
         ))}
       {tab === 'state' &&
         (Object.keys(channels).length ? (
           <JsonTree value={channels} depth={2} />
         ) : (
-          <EmptyState icon={<Inbox size={22} strokeWidth={1.5} />} title="No other state" description="Everything this agent keeps is in the conversation." />
+          <EmptyState icon={<Inbox size={22} strokeWidth={1.5} />} title={t('noStateTitle')} description={t('noStateText')} />
         ))}
       {tab === 'writes' &&
         (writes.length ? (
@@ -269,7 +281,7 @@ export function CheckpointView({ view, onOpen }: { view: Checkpoint; onOpen?: (i
             ))}
           </ol>
         ) : (
-          <EmptyState icon={<Inbox size={22} strokeWidth={1.5} />} title="No pending writes" description="Writes are what the next step produced before LangGraph saved the following checkpoint." />
+          <EmptyState icon={<Inbox size={22} strokeWidth={1.5} />} title={t('noWritesTitle')} description={t('noWritesText')} />
         ))}
       {tab === 'metadata' && <JsonTree value={view.metadata ?? {}} depth={2} />}
     </div>

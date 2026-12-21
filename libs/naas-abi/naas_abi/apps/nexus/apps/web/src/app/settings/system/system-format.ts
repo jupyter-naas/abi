@@ -1,49 +1,50 @@
-/** Number, size and time formatting for the System app. */
+/** Number, size and time formatting for the System app, in the page's language. */
+import { formatter, type Formatter } from '@/i18n/format';
+import { msg, type Message, type Text } from '@/i18n/message';
 
 const BYTE_UNITS = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
 
-function trim(value: number): string {
-  return Number.isInteger(value) ? String(value) : value.toFixed(1).replace(/\.0$/, '');
-}
-
-export function formatBytes(bytes: number): string {
+export function formatBytes(bytes: number, format: Formatter = formatter()): string {
   let value = Math.max(0, bytes);
   let unit = 0;
   while (value >= 1024 && unit < BYTE_UNITS.length - 1) {
     value /= 1024;
     unit += 1;
   }
-  return `${trim(unit === 0 ? value : Math.round(value * 10) / 10)} ${BYTE_UNITS[unit]}`;
+  return `${format.number(value, { maximumFractionDigits: unit === 0 ? 0 : 1 })} ${BYTE_UNITS[unit]}`;
 }
 
-export function formatCount(count: number): string {
-  if (count >= 1_000_000) return `${trim(Math.round(count / 100_000) / 10)}M`;
-  if (count >= 10_000) return `${trim(Math.round(count / 100) / 10)}k`;
-  return String(count);
+/** "999", "12.3K", "2.5M" ("12,3 k" in French). */
+export function formatCount(count: number, format: Formatter = formatter()): string {
+  if (count < 10_000) return format.number(count);
+  return format.number(count, { notation: 'compact', maximumFractionDigits: 1 });
 }
 
-export function formatMs(ms: number): string {
+export function formatMs(ms: number, format: Formatter = formatter()): string {
   if (!ms) return '–';
-  if (ms >= 1000) return `${trim(Math.round(ms / 100) / 10)} s`;
-  return `${Math.round(ms * 100) / 100} ms`;
+  if (ms >= 1000) return `${format.number(ms / 1000, { maximumFractionDigits: 1 })} s`;
+  return `${format.number(ms, { maximumFractionDigits: 2 })} ms`;
 }
 
-/** ``expiresAt`` and ``now`` in seconds since the epoch. */
-export function formatExpiry(expiresAt: number, now: number = Date.now() / 1000): string {
+/** ``expiresAt`` and ``now`` in seconds since the epoch: "in 2m 10s", "expired". */
+export function formatExpiry(expiresAt: number, now: number = Date.now() / 1000): Message {
   const left = Math.round(expiresAt - now);
-  if (left <= 0) return 'expired';
+  if (left <= 0) return msg('settings.platform.system.format.expired');
   const minutes = Math.floor(left / 60);
   const seconds = left % 60;
-  return minutes ? `in ${minutes}m ${seconds}s` : `in ${seconds}s`;
+  return minutes
+    ? msg('settings.platform.system.format.expiresInMinutes', { minutes, seconds })
+    : msg('settings.platform.system.format.expiresInSeconds', { seconds });
 }
 
-const SOURCE_LABELS: Record<string, string> = {
-  engine: 'Engine',
-  nats: 'NATS services',
-  discovery: 'Discovery',
-  nats_monitor: 'NATS monitoring',
+const SOURCE_LABELS: Record<string, Message> = {
+  engine: msg('settings.platform.system.sources.engine'),
+  nats: msg('settings.platform.system.sources.nats'),
+  discovery: msg('settings.platform.system.sources.discovery'),
+  nats_monitor: msg('settings.platform.system.sources.nats_monitor'),
 };
 
-export function sourceLabel(source: string): string {
+/** A source's name; one the web app does not know is shown by its API name. */
+export function sourceLabel(source: string): Text {
   return SOURCE_LABELS[source] ?? source;
 }

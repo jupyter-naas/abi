@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { Loader2, Plus } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { useNavText } from '@/components/shell/nav-registry';
 import { Button } from '@/components/ui/button';
 import { PageHeader } from '@/components/ui/page-header';
 import { Header } from '@/components/shell/header';
@@ -45,6 +47,9 @@ function withTemplateParts(rows: DocumentsSeedTemplate[]): DocumentsSeedTemplate
 }
 
 export default function SectionsIndexPage() {
+  const t = useTranslations('documents.index');
+  const nav = useNavText();
+  const name = nav.label('documents');
   const params = useParams();
   const router = useRouter();
   const workspaceId = typeof params?.workspaceId === 'string' ? params.workspaceId : '';
@@ -82,9 +87,7 @@ export default function SectionsIndexPage() {
   );
   const { active, archived } = partitionDocumentsProjects(projects);
   // The title's badge: what the database below holds.
-  const badge = `${active.length} ${active.length === 1 ? 'document' : 'documents'}${
-    archived.length > 0 ? ` · ${archived.length} archived` : ''
-  }`;
+  const badge = t('badge', { count: active.length, archived: archived.length });
   const loadGen = useRef(0);
 
   const onCreateFromTemplate = useCallback(
@@ -211,7 +214,7 @@ export default function SectionsIndexPage() {
   return (
     <div className="flex h-full flex-col">
       <Header
-        title="Documents"
+        title={name}
         nav={
           <DocumentsMenuBar
             onNewPresentation={() => setChooserOpen(true)}
@@ -239,7 +242,7 @@ export default function SectionsIndexPage() {
               target={open}
               projects={projects}
               templates={templates}
-              backLabel="Documents"
+              backLabel={name}
               creating={creating}
               onBack={() => setOpen(null)}
               onOpenItem={openInEditor}
@@ -248,20 +251,20 @@ export default function SectionsIndexPage() {
           ) : (
             <>
               <PageHeader
-                title="Documents"
-                description="The documents of this workspace"
+                title={name}
+                description={t('description')}
                 badge={loading ? undefined : badge}
                 actions={
                   <Button size="sm" disabled={creating} onClick={() => setChooserOpen(true)}>
                     <Plus size={14} aria-hidden="true" />
-                    New document
+                    {t('new')}
                   </Button>
                 }
               />
               {loading ? (
                 <div className="flex items-center justify-center py-20 text-sm text-muted-foreground">
                   <Loader2 size={16} className="mr-2 animate-spin" />
-                  Loading documents…
+                  {t('loading')}
                 </div>
               ) : (
                 <OfficeProjectsDatabase

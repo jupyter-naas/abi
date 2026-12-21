@@ -5,6 +5,8 @@
  * rate, p95, actors), its timeline by status class, then "Last requests | Most active actors".
  */
 import { AlertTriangle, ArrowLeftRight, Timer, Users } from 'lucide-react';
+import { useFormatter, useTranslations } from 'next-intl';
+import { useText, type Text } from '@/i18n/message';
 import { EmptyState } from '@/components/ui/empty-state';
 import { KpiCard } from '@/components/ui/kpi-card';
 import { Notice } from '@/components/ui/notice';
@@ -30,8 +32,9 @@ export function RequestsFrameBar({
   offset: number;
   onFrame: (patch: { window?: FrameWindow; offset?: number }) => void;
 }) {
+  const t = useTranslations('requests.overview');
   return (
-    <div className="activity-frame-bar" role="toolbar" aria-label="Requests frame">
+    <div className="activity-frame-bar" role="toolbar" aria-label={t('frame')}>
       <FrameControls
         window={window}
         onWindow={(next) => onFrame({ window: next, offset: 0 })}
@@ -42,18 +45,23 @@ export function RequestsFrameBar({
   );
 }
 
-export function RequestsKpis({ summary, period }: { summary: RequestsSummary; period: string }) {
+export function RequestsKpis({ summary, period: periodText }: { summary: RequestsSummary; period: Text }) {
+  const t = useTranslations('requests.kpis');
+  const tActivity = useTranslations('activity.kpis');
+  const text = useText();
+  const format = useFormatter();
+  const period = text(periodText);
   return (
-    <section className="activity-kpis requests-kpis" aria-label="Figures">
-      <KpiCard label="Requests" value={summary.total.toLocaleString('en-US')} icon={ArrowLeftRight} hint={`Served ${period}`} />
+    <section className="activity-kpis requests-kpis" aria-label={tActivity('label')}>
+      <KpiCard label={t('requests')} value={format.number(summary.total)} icon={ArrowLeftRight} hint={t('requestsHint', { period })} />
       <KpiCard
-        label="Error rate"
-        value={formatRate(summary.error_rate)}
+        label={t('errorRate')}
+        value={formatRate(format, summary.error_rate)}
         icon={AlertTriangle}
-        hint={`${summary.errors.toLocaleString('en-US')} server errors (5xx), ${summary.client_errors.toLocaleString('en-US')} refused or not found (4xx)`}
+        hint={t('errorRateHint', { errors: summary.errors, clientErrors: summary.client_errors })}
       />
-      <KpiCard label="p95" value={formatDuration(summary.p95_ms)} icon={Timer} hint={`95 % of the requests ${period} took less`} />
-      <KpiCard label="Actors" value={summary.actors.toLocaleString('en-US')} icon={Users} hint={`Users and services that called ${period}`} />
+      <KpiCard label={t('p95')} value={formatDuration(format, summary.p95_ms)} icon={Timer} hint={t('p95Hint', { period })} />
+      <KpiCard label={t('actors')} value={format.number(summary.actors)} icon={Users} hint={t('actorsHint', { period })} />
     </section>
   );
 }
@@ -67,9 +75,10 @@ export function LastRequests({
   timeZone?: string;
   onOpen: (row: RequestRow) => void;
 }) {
+  const t = useTranslations('requests.overview');
   return (
     <div className="activity-list" data-last-requests="">
-      <h3 className="activity-list-title">Last requests</h3>
+      <h3 className="activity-list-title">{t('lastRequests')}</h3>
       {rows === null ? (
         <Loading />
       ) : rows.length ? (
@@ -87,7 +96,7 @@ export function LastRequests({
           ))}
         </ul>
       ) : (
-        <p className="activity-list-meta">No request in this frame.</p>
+        <p className="activity-list-meta">{t('noRequest')}</p>
       )}
     </div>
   );
@@ -102,10 +111,12 @@ export function ActiveRequestActors({
   timeZone?: string;
   onOpen: (actor: string) => void;
 }) {
+  const t = useTranslations('requests.overview');
+  const tActivity = useTranslations('activity.overview');
   const actors = summary.top_actors.slice(0, TOP_ACTORS);
   return (
     <div className="activity-list" data-active-actors="">
-      <h3 className="activity-list-title">Most active actors</h3>
+      <h3 className="activity-list-title">{tActivity('activeActors')}</h3>
       {actors.length ? (
         <ul>
           {actors.map((actor) => (
@@ -114,15 +125,15 @@ export function ActiveRequestActors({
                 {actorLabel(actor)}
               </button>
               <span className="activity-list-meta">
-                {actor.count.toLocaleString('en-US')} {actor.count === 1 ? 'request' : 'requests'}
-                {actor.errors ? ` · ${actor.errors.toLocaleString('en-US')} failed` : ''}
+                {t('actorRequests', { count: actor.count })}
+                {actor.errors ? ` · ${t('actorFailed', { count: actor.errors })}` : ''}
               </span>
               <span className="activity-list-end">{absoluteTime(actor.last_at, timeZone)}</span>
             </li>
           ))}
         </ul>
       ) : (
-        <p className="activity-list-meta">No request in this frame.</p>
+        <p className="activity-list-meta">{t('noRequest')}</p>
       )}
     </div>
   );
@@ -149,32 +160,32 @@ export function RequestsOverview({
   onOpenRequest: (row: RequestRow) => void;
   onOpenActor: (actor: string) => void;
 }) {
+  const t = useTranslations('requests.overview');
+  const tActivity = useTranslations('activity.overview');
+  const text = useText();
   const period = framePeriod(window, offset);
   return (
     <div className="space-y-4" data-overview="">
       <RequestsFrameBar window={window} offset={offset} onFrame={onFrame} />
       {failure ? (
-        <Notice tone="error">The request log cannot be read: {failure.reason}</Notice>
+        <Notice tone="error">{t('failed', { reason: failure.reason })}</Notice>
       ) : summary === null ? (
-        <Loading label="Reading the frame…" />
+        <Loading label={tActivity('reading')} />
       ) : (
         <>
           {summary.truncated ? (
-            <Notice tone="warning">
-              This frame holds more requests than one summary reads: the figures are of its first{' '}
-              {summary.total.toLocaleString('en-US')}. Pick a shorter frame.
-            </Notice>
+            <Notice tone="warning">{t('truncated', { count: summary.total })}</Notice>
           ) : null}
           <RequestsKpis summary={summary} period={period} />
           {summary.total === 0 ? (
-            <EmptyState framed title={`No request ${period}`} description="Pick another frame." />
+            <EmptyState framed title={t('emptyTitle', { period: text(period) })} description={t('emptyDescription')} />
           ) : (
             <ActivityTimeline
               summary={requestsTimeline(summary)}
               timeZone={timeZone}
-              label="Timeline by status"
-              legend="Status classes"
-              unit={['request', 'requests']}
+              label={t('timeline')}
+              legend={t('legend')}
+              count={(n) => t('actorRequests', { count: n })}
             />
           )}
           <div className="activity-columns">

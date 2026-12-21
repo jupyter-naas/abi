@@ -15,8 +15,10 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { useText, type Text } from '@/i18n/message';
 import type { Failure, Result } from './data-api';
-import { absoluteTime, detectLanguage, formatBytes, formatCount } from './data-model';
+import { absoluteTime, detectLanguage, formatBytes } from './data-model';
 import type { AuditEntry, ResourceDetail } from './data-types';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -42,19 +44,7 @@ export function readableId(id: string): string {
   }
 }
 
-const TABS: { id: Tab; label: string }[] = [
-  { id: 'preview', label: 'Preview' },
-  { id: 'raw', label: 'Raw' },
-  { id: 'details', label: 'Details' },
-  { id: 'history', label: 'History' },
-];
-
-const VERBS: Record<string, string> = {
-  create: 'created',
-  replace: 'replaced',
-  delete: 'deleted',
-  reveal: 'revealed',
-};
+const TABS: readonly Tab[] = ['preview', 'raw', 'details', 'history'];
 
 /** One line per change: a ``requested`` record merged with its outcome. */
 export function groupHistory(entries: AuditEntry[]): (AuditEntry & { outcome: string })[] {
@@ -81,6 +71,7 @@ export function groupHistory(entries: AuditEntry[]): (AuditEntry & { outcome: st
 }
 
 function HistoryTab({ load }: { load: () => Promise<Result<{ entries: AuditEntry[] }>> }) {
+  const t = useTranslations('settings.platform.system.data.inspector');
   const [entries, setEntries] = useState<AuditEntry[] | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
   useEffect(() => {
@@ -101,8 +92,8 @@ function HistoryTab({ load }: { load: () => Promise<Result<{ entries: AuditEntry
     return (
       <EmptyState
         icon={<HistoryIcon size={22} strokeWidth={1.5} />}
-        title="No changes from the System app"
-        description="Changes and reveals made here are recorded in the audit log and listed here."
+        title={t('noHistory')}
+        description={t('noHistoryText')}
       />
     );
   }
@@ -113,9 +104,13 @@ function HistoryTab({ load }: { load: () => Promise<Result<{ entries: AuditEntry
           <Avatar name={e.actor || e.actor_id} />
           <div className="data-history-body">
             <p className="data-history-line">
-              <strong>{e.actor || e.actor_id}</strong> {VERBS[e.operation] ?? e.operation} it
-              {e.outcome === 'failed' && <StatusPill tone="destructive" label="failed" />}
-              {e.outcome === 'unknown' && <StatusPill tone="warning" label="no outcome recorded" />}
+              {t.rich('historyLine', {
+                name: e.actor || e.actor_id,
+                operation: e.operation,
+                actor: (chunks) => <strong>{chunks}</strong>,
+              })}
+              {e.outcome === 'failed' && <StatusPill tone="destructive" label={t('failed')} />}
+              {e.outcome === 'unknown' && <StatusPill tone="warning" label={t('noOutcome')} />}
             </p>
             <p className="data-history-meta">
               <RelativeTime iso={e.at} />
@@ -129,17 +124,18 @@ function HistoryTab({ load }: { load: () => Promise<Result<{ entries: AuditEntry
 }
 
 function RawTab({ detail }: { detail: ResourceDetail }) {
+  const t = useTranslations('settings.platform.system.data.inspector');
   const content = detail.content;
-  if (!content) return <EmptyState icon={<FileText size={22} strokeWidth={1.5} />} title="No value" />;
+  if (!content) return <EmptyState icon={<FileText size={22} strokeWidth={1.5} />} title={t('noValue')} />;
   if (content.encoding === 'masked') {
-    return <EmptyState icon={<Lock size={22} strokeWidth={1.5} />} title="Value hidden" description="Reveal it to see the raw value." />;
+    return <EmptyState icon={<Lock size={22} strokeWidth={1.5} />} title={t('valueHidden')} description={t('valueHiddenText')} />;
   }
   if (content.encoding === 'binary') {
     return (
       <EmptyState
         icon={<FileText size={22} strokeWidth={1.5} />}
-        title="Binary content"
-        description={`${formatBytes(content.size)}. Download it, or open Preview for a hex dump.`}
+        title={t('binary')}
+        description={t('binaryText', { size: formatBytes(content.size) })}
       />
     );
   }
@@ -162,44 +158,47 @@ function RawTab({ detail }: { detail: ResourceDetail }) {
 }
 
 function DetailsTab({ detail }: { detail: ResourceDetail }) {
+  const t = useTranslations('settings.platform.system.data.inspector');
+  const tc = useTranslations('common');
   const e = detail.entry;
   const attributes = Object.entries(e.attributes).filter(([k]) => k !== 'summary');
   return (
     <dl className="data-fields">
-      <Property label="Id">
+      <Property label={t('id')}>
         <span className="data-field-copy">
           <code className="data-mono">{e.id}</code>
-          <CopyButton value={e.id} label="Copy id" />
+          <CopyButton value={e.id} label={t('copyId')} />
         </span>
       </Property>
-      <Property label="Name">{e.name}</Property>
-      <Property label="Kind">{e.kind === 'container' ? 'Container' : 'Item'}</Property>
-      {e.size !== null && <Property label="Size">{`${formatBytes(e.size)} (${formatCount(e.size)} bytes)`}</Property>}
-      {e.modified && <Property label="Modified">{absoluteTime(e.modified)}</Property>}
+      <Property label={tc('name')}>{e.name}</Property>
+      <Property label={t('kind')}>{t('kindValue', { kind: e.kind })}</Property>
+      {e.size !== null && (
+        <Property label={tc('size')}>{t('sizeValue', { size: formatBytes(e.size), bytes: e.size })}</Property>
+      )}
+      {e.modified && <Property label={t('modified')}>{absoluteTime(e.modified)}</Property>}
       {attributes.map(([key, value]) => (
         <Property key={key} label={key.replace(/_/g, ' ')}>
           <span className="data-field-copy">
             <span className="data-mono">{value}</span>
-            <CopyButton value={value} label={`Copy ${key}`} />
+            <CopyButton value={value} label={t('copyKey', { key })} />
           </span>
         </Property>
       ))}
-      <Property label="Actions">{e.actions.length ? e.actions.join(', ') : 'none'}</Property>
+      <Property label={tc('actions')}>{e.actions.length ? e.actions.join(', ') : t('noActions')}</Property>
     </dl>
   );
 }
 
 function RevealBar({ until, onHide }: { until: number; onHide: () => void }) {
+  const t = useTranslations('settings.platform.system.data.inspector');
   const now = useNow(250);
   const left = Math.max(0, Math.ceil((until - now) / 1000));
   return (
     <div className="data-reveal-bar" role="status">
       <Eye size={14} aria-hidden="true" />
-      <span>
-        Visible for <strong>{left} s</strong> · recorded in the audit log
-      </span>
+      <span>{t.rich('visibleFor', { seconds: left, strong: (chunks) => <strong>{chunks}</strong> })}</span>
       <button type="button" className="data-text-button" onClick={onHide}>
-        Hide now
+        {t('hideNow')}
       </button>
     </div>
   );
@@ -240,17 +239,21 @@ export function Inspector({
   loadHistory: () => Promise<Result<{ entries: AuditEntry[] }>>;
   previewContext: PreviewContext;
 }) {
+  const t = useTranslations('settings.platform.system.data.inspector');
+  const tc = useTranslations('common');
+  const text = useText();
   const [tab, setTab] = useState<Tab>('preview');
   const entryId = detail?.entry.id;
   useEffect(() => setTab('preview'), [entryId]);
   const facts = useMemo(() => {
     if (!detail) return [];
     if (view.facts) return view.facts(detail);
-    const out: { label: string; value: React.ReactNode }[] = [];
-    if (detail.entry.size !== null) out.push({ label: 'Size', value: formatBytes(detail.entry.size) });
-    if (detail.entry.modified) out.push({ label: 'Modified', value: <RelativeTime iso={detail.entry.modified} /> });
+    const out: { label: Text; value: React.ReactNode }[] = [];
+    if (detail.entry.size !== null) out.push({ label: tc('size'), value: formatBytes(detail.entry.size) });
+    if (detail.entry.modified) out.push({ label: t('modified'), value: <RelativeTime iso={detail.entry.modified} /> });
     return out;
-  }, [detail, view]);
+  }, [detail, view, t, tc]);
+  const noun = text(view.noun.one);
 
   const startResize = (event: React.PointerEvent) => {
     event.preventDefault();
@@ -271,12 +274,12 @@ export function Inspector({
   const custom = detail && tab === 'preview' ? view.preview?.(detail, previewContext) : null;
 
   return (
-    <aside className="data-inspector" style={{ width }} aria-label="Selected entry">
+    <aside className="data-inspector" style={{ width }} aria-label={t('selectedEntry')}>
       <div
         className="data-inspector-handle"
         role="separator"
         aria-orientation="vertical"
-        aria-label="Resize"
+        aria-label={t('resize')}
         tabIndex={0}
         onPointerDown={startResize}
         onKeyDown={(e) => {
@@ -290,13 +293,13 @@ export function Inspector({
         <div className="data-inspector-loading">
           <div className="data-inspector-top">
             <span className="data-spacer" />
-            <Button variant="ghost" size="icon" aria-label="Close" onClick={onClose}>
+            <Button variant="ghost" size="icon" aria-label={tc('close')} onClick={onClose}>
               <X size={16} aria-hidden="true" />
             </Button>
           </div>
           <EmptyState
             icon={<AlertTriangle size={22} strokeWidth={1.5} />}
-            title={failure.status === 404 ? 'Not found' : 'Could not open it'}
+            title={failure.status === 404 ? t('notFound') : t('openFailed')}
             description={failure.reason}
           />
         </div>
@@ -309,41 +312,47 @@ export function Inspector({
               </span>
               <div className="data-inspector-heading">
                 <h3 className="data-inspector-title" title={detail.entry.name}>
-                  {view.title?.(detail.entry) ?? detail.entry.name}
+                  {text(view.title?.(detail.entry)) || detail.entry.name}
                 </h3>
                 {detail.entry.id !== detail.entry.name ? (
                   <div className="data-inspector-id">
                     <code className="data-mono" title={detail.entry.id}>
                       {readableId(detail.entry.id)}
                     </code>
-                    <CopyButton value={detail.entry.id} label="Copy id" />
+                    <CopyButton value={detail.entry.id} label={t('copyId')} />
                   </div>
                 ) : (
                   <div className="data-inspector-id">
-                    <span className="data-muted">{view.noun.one.replace(/^\w/, (c) => c.toUpperCase())}</span>
-                    <CopyButton value={detail.entry.id} label="Copy name" />
+                    <span className="data-muted">{noun.charAt(0).toLocaleUpperCase() + noun.slice(1)}</span>
+                    <CopyButton value={detail.entry.id} label={t('copyName')} />
                   </div>
                 )}
               </div>
-              <Hint label="Close" shortcut="Esc">
-                <Button variant="ghost" size="icon" aria-label="Close" onClick={onClose}>
+              <Hint label={tc('close')} shortcut="Esc">
+                <Button variant="ghost" size="icon" aria-label={tc('close')} onClick={onClose}>
                   <X size={16} aria-hidden="true" />
                 </Button>
               </Hint>
             </div>
             {(facts.length > 0 || view.badges || readOnly) && (
               <div className="data-inspector-facts">
-                {readOnly && <Badge>Read-only</Badge>}
+                {readOnly && <Badge>{t('readOnly')}</Badge>}
                 {view.badges?.(detail.entry)}
-                {facts.map((f) => (
-                  <span key={f.label} className="data-fact">
-                    <span className="data-fact-label">{f.label}</span>
+                {facts.map((f, i) => (
+                  <span key={i} className="data-fact">
+                    <span className="data-fact-label">{text(f.label)}</span>
                     <span className="data-fact-value">{f.value}</span>
                   </span>
                 ))}
               </div>
             )}
-            <Tabs items={TABS} value={tab} onChange={setTab} label="Views" className="data-inspector-tabs border-b-0" />
+            <Tabs
+              items={TABS.map((id) => ({ id, label: t(`tabs.${id}`) }))}
+              value={tab}
+              onChange={setTab}
+              label={t('views')}
+              className="data-inspector-tabs border-b-0"
+            />
           </header>
           {revealedUntil !== null && <RevealBar until={revealedUntil} onHide={onHide} />}
           <div className={`data-inspector-body data-inspector-body-${tab}`}>
@@ -357,34 +366,34 @@ export function Inspector({
               {actions.includes('reveal') &&
                 (revealedUntil !== null ? (
                   <Button variant="secondary" size="sm" onClick={onHide}>
-                    <EyeOff size={14} aria-hidden="true" /> Hide
+                    <EyeOff size={14} aria-hidden="true" /> {tc('hide')}
                   </Button>
                 ) : (
-                  <Hint label="Show the value for a while; recorded in the audit log">
+                  <Hint label={t('revealHint')}>
                     <Button variant="secondary" size="sm" onClick={onReveal} disabled={revealing}>
-                      <Eye size={14} aria-hidden="true" /> {revealing ? 'Revealing…' : 'Reveal'}
+                      <Eye size={14} aria-hidden="true" /> {revealing ? t('revealing') : t('reveal')}
                     </Button>
                   </Hint>
                 ))}
               {actions.includes('download') && (
-                <Hint label="Download" shortcut="D">
+                <Hint label={tc('download')} shortcut="D">
                   <Button variant="secondary" size="sm" onClick={onDownload}>
-                    <Download size={14} aria-hidden="true" /> Download
+                    <Download size={14} aria-hidden="true" /> {tc('download')}
                   </Button>
                 </Hint>
               )}
               {actions.includes('write') && (
-                <Hint label="Edit the value" shortcut="E">
+                <Hint label={t('editValue')} shortcut="E">
                   <Button variant="secondary" size="sm" onClick={onEdit}>
-                    <Pencil size={14} aria-hidden="true" /> Edit
+                    <Pencil size={14} aria-hidden="true" /> {tc('edit')}
                   </Button>
                 </Hint>
               )}
               <span className="data-spacer" />
               {actions.includes('delete') && (
-                <Hint label="Delete" shortcut="⌘⌫">
+                <Hint label={t('deleteVerb', { verb: view.deleteVerb ?? 'delete' })} shortcut="⌘⌫">
                   <Button variant="destructive-ghost" size="sm" onClick={onDelete}>
-                    <Trash2 size={14} aria-hidden="true" /> {view.deleteLabel ?? 'Delete'}
+                    <Trash2 size={14} aria-hidden="true" /> {t('deleteVerb', { verb: view.deleteVerb ?? 'delete' })}
                   </Button>
                 </Hint>
               )}

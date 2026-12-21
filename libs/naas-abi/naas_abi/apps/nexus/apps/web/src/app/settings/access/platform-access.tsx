@@ -3,26 +3,28 @@
 import { useCallback, useMemo, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { RefreshCw } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { AccessPage, type AccessHrefs } from '@/components/access/access-page';
 import { AccessHeaderSlot } from '@/components/access/access-list';
 import { pageFocus, platformAccessPath, platformPersonPath } from '@/components/access/access-paths';
 import { PLATFORM_ACCESS_SCOPE } from '@/components/access/access-scope';
-import { accessSection, type AccessSection } from '@/components/access/access-sections';
+import type { AccessSection } from '@/components/access/access-sections';
 import { usePlatformSettingsAccess } from '@/hooks/use-platform-settings-access';
 import { OrgSettingsPageHeader } from '@/app/organizations/[orgId]/settings/components/org-settings-page-header';
 import '@/app/organizations/[orgId]/settings/components/org-settings-components.css';
-import { holds, USERS_ITEM } from '../lib/nav';
+import { ACCESS_ITEMS, holds, USERS_ITEM } from '../lib/nav';
+import { usePlatformSettingsNavText } from '../lib/nav-text';
 
 const SCOPES = [PLATFORM_ACCESS_SCOPE];
 
-/** What each page of Access is for, under its title. */
-export const ACCESS_SUBTITLES: Record<AccessSection, string> = {
-  policies: 'Every policy, built-in roles included, and who holds each at which level',
-  groups: 'Groups of people, what each holds, and the sign-in claims that fill them',
-  'service-accounts': 'The accounts modules and scripts act as, with their policies and keys',
-  approvals: 'What each module asks to do, approved or narrowed before it runs',
-  simulator: 'Ask IAM whether someone may do something, and which statement decides',
-};
+/** What each page of Access is for, under its title: a key of `settings.platform.access.subtitles`. */
+const ACCESS_SUBTITLE_KEYS = {
+  policies: 'policies',
+  groups: 'groups',
+  'service-accounts': 'serviceAccounts',
+  approvals: 'approvals',
+  simulator: 'simulator',
+} as const satisfies Record<AccessSection, string>;
 
 /**
  * A page of Platform › Access: the shared Access UI at platform scope. A policy's or a group's
@@ -31,9 +33,14 @@ export const ACCESS_SUBTITLES: Record<AccessSection, string> = {
  * another tab.
  */
 export function PlatformAccess({ section }: { section: AccessSection }) {
+  const t = useTranslations('settings.platform.access');
+  const tc = useTranslations('common');
+  const navText = usePlatformSettingsNavText();
   const router = useRouter();
   const pathname = usePathname();
   const { actions } = usePlatformSettingsAccess();
+  // The page's name: the column's (the same words at every level).
+  const sectionItem = ACCESS_ITEMS.find((item) => item.id === `access-${section}`);
   const [nonce, setNonce] = useState(0);
   // The page's own action (Create …) goes after Refresh, as on Platform › Users.
   const [headerSlot, setHeaderSlot] = useState<HTMLElement | null>(null);
@@ -53,9 +60,9 @@ export function PlatformAccess({ section }: { section: AccessSection }) {
     <div className="access-settings-page">
       {!alone && (
       <OrgSettingsPageHeader
-        title={accessSection(section).label}
+        title={sectionItem ? navText.item(sectionItem.labelKey) : section}
         badge={badge ?? undefined}
-        subtitle={ACCESS_SUBTITLES[section]}
+        subtitle={t(`subtitles.${ACCESS_SUBTITLE_KEYS[section]}`)}
         actions={
           <>
             <button
@@ -63,8 +70,8 @@ export function PlatformAccess({ section }: { section: AccessSection }) {
               className="org-settings-users-secondary-button"
               data-action="refresh"
               onClick={() => setNonce((n) => n + 1)}
-              title="Refresh"
-              aria-label="Refresh"
+              title={tc('refresh')}
+              aria-label={tc('refresh')}
             >
               <RefreshCw size={16} />
             </button>

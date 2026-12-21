@@ -1,4 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { msg, type Text } from '@/i18n/message';
+import { testTranslator } from '@/i18n/testing';
+
+const t = testTranslator('en');
+/** A label in English: a message of the catalog translated, a name as it is. */
+const en = (text: Text) => (typeof text === 'string' ? text : t(text.key as never, text.values as never));
 
 import { DEFAULT_SLIDES_TEMPLATE_ID } from './create-slides-project';
 import {
@@ -17,23 +23,23 @@ import {
 
 describe('templateSlideLabel', () => {
   it('joins eyebrow and title', () => {
-    expect(templateSlideLabel({ eyebrow: 'Agenda', title: 'What we will cover' })).toBe(
+    expect(en(templateSlideLabel({ eyebrow: 'Agenda', title: 'What we will cover' }))).toBe(
       'Agenda: What we will cover',
     );
   });
 
   it('uses title when eyebrow matches', () => {
-    expect(templateSlideLabel({ eyebrow: 'Context', title: 'Context' })).toBe('Context');
+    expect(en(templateSlideLabel({ eyebrow: 'Context', title: 'Context' }))).toBe('Context');
   });
 
   it('falls back to untitled', () => {
-    expect(templateSlideLabel({ eyebrow: '', title: '' })).toBe('Untitled slide');
+    expect(en(templateSlideLabel({ eyebrow: '', title: '' }))).toBe('Untitled slide');
   });
 });
 
 describe('templateAssetLabel', () => {
   it('marks embedded assets', () => {
-    expect(templateAssetLabel({ name: 'hero', kind: 'embedded' })).toBe('hero (embedded)');
+    expect(en(templateAssetLabel({ name: 'hero', kind: 'embedded' }))).toBe('hero (embedded)');
   });
 });
 
@@ -89,7 +95,7 @@ describe('templateNamespaceLabel', () => {
 describe('slidesHomeTemplateCards', () => {
   it('pins Blank to the default seed even when the catalog is empty', () => {
     expect(slidesHomeTemplateCards([])).toEqual([
-      { id: DEFAULT_SLIDES_TEMPLATE_ID, label: 'Blank', blank: true },
+      { id: DEFAULT_SLIDES_TEMPLATE_ID, label: msg('documents.office.templates.blank'), blank: true },
     ]);
     expect(SLIDES_HOME_BLANK_TEMPLATE_ID).toBe(DEFAULT_SLIDES_TEMPLATE_ID);
   });
@@ -100,14 +106,14 @@ describe('slidesHomeTemplateCards', () => {
       { id: 'abi/minimal-light-v1', name: 'Minimal Light' },
       { id: 'abi/pitch-dark-v1', name: 'Pitch Dark' },
     ]);
-    expect(cards.map((card) => card.label)).toEqual([
+    expect(cards.map((card) => en(card.label))).toEqual([
       'Blank',
       'Industry',
       'Pitch Dark',
     ]);
     expect(cards[0]?.id).toBe('abi/minimal-light-v1');
     expect(cards[1]?.id).toBe('acme/industry-v2');
-    expect(cards.every((card) => !card.label.includes('/'))).toBe(true);
+    expect(cards.every((card) => !en(card.label).includes('/'))).toBe(true);
   });
 });
 

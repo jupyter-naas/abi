@@ -3,18 +3,22 @@
  * cookie and CSRF), like every other `/api/organizations/...` and `/api/workspaces/...`
  * read of the settings pages.
  */
+import { msg, type Text } from '@/i18n/message';
 import { analyticsUrl, type AnalyticsScope } from './scope';
 import type { AnalyticsAccess } from './types';
 
 export type Fetcher = (url: string, init?: RequestInit) => Promise<Response>;
 
-/** A refused or failed read, with its HTTP status (403: no right, 404: out of scope). */
+/** A refused or failed read, with its HTTP status (403: no right, 404: out of scope), and what
+ *  the page shows of it: the API's detail as received, else a message of the catalog. */
 export class AnalyticsHttpError extends Error {
   readonly status: number;
-  constructor(status: number, message: string) {
-    super(message);
+  readonly text: Text;
+  constructor(status: number, text: Text) {
+    super(typeof text === 'string' ? text : text.key);
     this.name = 'AnalyticsHttpError';
     this.status = status;
+    this.text = text;
   }
 }
 
@@ -29,7 +33,7 @@ export async function readAnalyticsJson<T>(response: Response): Promise<T> {
     }
     throw new AnalyticsHttpError(
       response.status,
-      detail ? `${detail} (${response.status})` : `Request failed (${response.status})`
+      detail ? `${detail} (${response.status})` : msg('analytics.requestFailed', { status: response.status })
     );
   }
   return (await response.json()) as T;

@@ -1,6 +1,7 @@
 'use client';
 
 import { Archive, ArchiveRestore, Edit2, MoreVertical } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
 import { Menu, type MenuEntry } from '@/components/ui/menu';
 import { cn } from '@/lib/utils';
@@ -14,22 +15,34 @@ import type { OfficeKind } from './office-kinds';
  * card that owns it. The kit menu portals and flips, so a gallery card's
  * `overflow-hidden` or the status footer never clips it.
  */
+/** The menu's words, translated by the caller: Rename, Archive, Restore. */
+export type OfficeProjectMenuLabels = { rename: string; archive: string; restore: string };
+
 export function officeProjectMenuItems({
   onRename,
   onArchive,
   archived = false,
+  labels,
 }: {
   onRename: () => void;
   onArchive: () => void;
   /** An archived project: the toggle reads Restore. */
   archived?: boolean;
+  labels: OfficeProjectMenuLabels;
 }): MenuEntry[] {
   return [
-    { id: 'rename', label: 'Rename', icon: <Edit2 size={12} />, onSelect: onRename },
+    { id: 'rename', label: labels.rename, icon: <Edit2 size={12} />, onSelect: onRename },
     archived
-      ? { id: 'archive', label: 'Restore', icon: <ArchiveRestore size={12} />, onSelect: onArchive }
-      : { id: 'archive', label: 'Archive', icon: <Archive size={12} />, onSelect: onArchive },
+      ? { id: 'archive', label: labels.restore, icon: <ArchiveRestore size={12} />, onSelect: onArchive }
+      : { id: 'archive', label: labels.archive, icon: <Archive size={12} />, onSelect: onArchive },
   ];
+}
+
+/** The menu's words in the page's language. */
+export function useOfficeProjectMenuLabels(): OfficeProjectMenuLabels {
+  const t = useTranslations('documents.office.menu');
+  const tc = useTranslations('common');
+  return { rename: tc('rename'), archive: t('archive'), restore: t('restore') };
 }
 
 export function OfficeProjectMenu({
@@ -49,6 +62,8 @@ export function OfficeProjectMenu({
   onArchive: () => void;
   triggerClassName?: string;
 }) {
+  const labels = useOfficeProjectMenuLabels();
+  const tc = useTranslations('common');
   return (
     <div className="flex shrink-0" data-testid={`${kind.id}-project-menu`}>
       <Menu
@@ -56,12 +71,12 @@ export function OfficeProjectMenu({
         onOpenChange={onOpenChange}
         align="end"
         contentTestId={`${kind.id}-project-menu-panel`}
-        items={officeProjectMenuItems({ onRename, onArchive, archived })}
+        items={officeProjectMenuItems({ onRename, onArchive, archived, labels })}
         trigger={
           <Button
             variant="ghost"
             size="icon"
-            aria-label="More actions"
+            aria-label={tc('moreActions')}
             className={cn('h-5 w-5 rounded', triggerClassName)}
             onClick={(event) => {
               // The ⋯ sits beside a link: never let the click reach it.

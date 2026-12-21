@@ -5,6 +5,8 @@
  * schedule and next ticks, its health and what runs now, its configuration, and its runs.
  */
 import { AlertTriangle, ChevronRight, Clock, Hand, Radio, type LucideIcon } from 'lucide-react';
+import { useFormatter, useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
 import { Card as KitCard } from '@/components/ui/card';
 import { Notice } from '@/components/ui/notice';
 import { RelativeTime } from '../data/data-ui';
@@ -45,6 +47,9 @@ export function JobDetail({
   selectedRun: string | null;
   onOpenRun: (run: RunSummary) => void;
 }) {
+  const t = useTranslations('settings.platform.system.orchestrations.detail');
+  const text = useText();
+  const format = useFormatter();
   const h = health(job.recent);
   const tz = useTimeZone();
   return (
@@ -53,11 +58,11 @@ export function JobDetail({
         <Notice tone="error" icon={<AlertTriangle size={14} aria-hidden="true" />}>
           <div className="flex items-start gap-2">
             <span className="job-last-failure">
-              Last run {statusLabel(job.last_run.status).toLowerCase()} <RelativeTime iso={job.last_run.started_at} />
+              {t('lastRun', { status: text(statusLabel(job.last_run.status)).toLowerCase() })} <RelativeTime iso={job.last_run.started_at} />
               {job.last_run.error && <code className="data-mono">{job.last_run.error}</code>}
             </span>
             <button type="button" className="data-text-button" onClick={() => job.last_run && onOpenRun(job.last_run)}>
-              Open the run
+              {t('openRun')}
             </button>
           </div>
         </Notice>
@@ -65,44 +70,43 @@ export function JobDetail({
 
       {job.paused && job.pause?.automatic && (
         <p className="job-last-skipped" data-auto-paused="">
-          Paused automatically after {autoPauseReason(job.pause, tz)}. A test run every few hours resumes it once it
-          succeeds.
+          {t('autoPaused', { reason: text(autoPauseReason(job.pause, tz)) })}
         </p>
       )}
 
       {job.last_skipped && (
         <p className="job-last-skipped">
-          Last had nothing to do <RelativeTime iso={job.last_skipped.finished_at ?? job.last_skipped.started_at} />
+          {t('lastSkipped')} <RelativeTime iso={job.last_skipped.finished_at ?? job.last_skipped.started_at} />
           {job.last_skipped.skip_reason && <>: {job.last_skipped.skip_reason}</>}
         </p>
       )}
 
       <div className="job-cards">
-        <Card title="Schedule">
+        <Card title={t('schedule')}>
           {job.triggers.length ? (
             <ul className="job-triggers">
-              {job.triggers.map((t, i) => {
-                const Icon = KIND_ICONS[t.kind] ?? Clock;
+              {job.triggers.map((trigger, i) => {
+                const Icon = KIND_ICONS[trigger.kind] ?? Clock;
                 return (
                   <li key={i} className="job-trigger">
                     <Icon size={14} aria-hidden="true" className="job-trigger-icon" />
                     <div className="job-trigger-body">
-                      <p className="job-trigger-summary">{t.summary}</p>
+                      <p className="job-trigger-summary">{trigger.summary}</p>
                       <p className="job-trigger-spec">
-                        <code className="data-mono">{t.spec}</code>
-                        {t.time_zone && <span className="data-muted"> · {t.time_zone}</span>}
+                        <code className="data-mono">{trigger.spec}</code>
+                        {trigger.time_zone && <span className="data-muted"> · {trigger.time_zone}</span>}
                       </p>
-                      {t.input && (
-                        <p className="job-trigger-input" title="Each tick starts the run with this input">
-                          <span className="data-muted">input </span>
-                          <code className="data-mono">{JSON.stringify(t.input)}</code>
+                      {trigger.input && (
+                        <p className="job-trigger-input" title={t('tickInput')}>
+                          <span className="data-muted">{t('input')} </span>
+                          <code className="data-mono">{JSON.stringify(trigger.input)}</code>
                         </p>
                       )}
                     </div>
-                    {t.kind !== 'event' && (
+                    {trigger.kind !== 'event' && (
                       <span className="job-trigger-next">
-                        <span className="data-muted">next</span>
-                        <Countdown iso={t.next_at} />
+                        <span className="data-muted">{t('next')}</span>
+                        <Countdown iso={trigger.next_at} />
                       </span>
                     )}
                   </li>
@@ -111,29 +115,29 @@ export function JobDetail({
             </ul>
           ) : (
             <p className="job-card-empty">
-              <Hand size={14} aria-hidden="true" /> No trigger: runs only when started (Run now, the SDK, or another job).
+              <Hand size={14} aria-hidden="true" /> {t('noTrigger')}
             </p>
           )}
         </Card>
-        <Card title="Health">
+        <Card title={t('health')}>
           <div className="job-health">
             <span className={`job-health-rate${h.rate !== null && h.rate < 0.8 ? ' job-health-bad' : ''}`}>
-              {h.rate === null ? '—' : `${Math.round(h.rate * 100)}%`}
+              {h.rate === null ? '—' : format.number(h.rate, { style: 'percent', maximumFractionDigits: 0 })}
             </span>
             <span className="data-muted">
-              {h.total ? `success over the last ${h.total} finished` : 'no finished run yet'}
+              {h.total ? t('successOver', { count: h.total }) : t('noFinished')}
             </span>
           </div>
           <RunStrip runs={job.recent} onOpen={onOpenRun} />
           <dl className="job-stats">
-            <Stat label="Failures" value={h.failed} />
-            <Stat label="Avg duration" value={formatMs(h.averageMs)} />
-            <Stat label="Running" value={job.running} />
-            <Stat label="Queued" value={job.queued ?? '—'} />
+            <Stat label={t('failures')} value={h.failed} />
+            <Stat label={t('avgDuration')} value={formatMs(h.averageMs)} />
+            <Stat label={t('running')} value={job.running} />
+            <Stat label={t('queued')} value={job.queued ?? '—'} />
             <Stat
-              label="Picked up"
+              label={t('pickedUp')}
               value={job.in_flight ?? '—'}
-              title="Triggers a host took and has not finished or acknowledged yet"
+              title={t('pickedUpTitle')}
             />
           </dl>
         </Card>
@@ -142,41 +146,41 @@ export function JobDetail({
       <details className="job-config">
         <summary>
           <ChevronRight size={14} aria-hidden="true" className="job-config-chevron" />
-          Configuration
+          {t('configuration')}
         </summary>
         <dl className="job-stats">
-          <Stat label="Runs at once" value={job.max_concurrency} />
-          <Stat label="Attempts" value={job.max_attempts} />
-          <Stat label="Timeout" value={job.timeout_seconds ? formatMs(job.timeout_seconds * 1000) : 'none'} />
+          <Stat label={t('runsAtOnce')} value={job.max_concurrency} />
+          <Stat label={t('attempts')} value={job.max_attempts} />
+          <Stat label={t('timeout')} value={job.timeout_seconds ? formatMs(job.timeout_seconds * 1000) : t('none')} />
           <Stat
-            label="Runs on"
-            value={job.location === 'remote' ? `remote · ${job.instances} instance${job.instances === 1 ? '' : 's'}` : 'engine'}
+            label={t('runsOn')}
+            value={job.location === 'remote' ? t('remote', { count: job.instances }) : t('engine')}
           />
         </dl>
       </details>
 
       {isWorkflow(job) && (
         <div className="job-cards job-schemas">
-          <Card title="Input schema">
+          <Card title={t('inputSchema')}>
             {job.input_schema ? (
               <JsonTree value={job.input_schema} depth={1} toolbar={false} />
             ) : (
-              <p className="job-card-empty">Declares none: the input is any JSON object.</p>
+              <p className="job-card-empty">{t('inputNone')}</p>
             )}
           </Card>
-          <Card title="Output schema">
+          <Card title={t('outputSchema')}>
             {job.output_schema ? (
               <JsonTree value={job.output_schema} depth={1} toolbar={false} />
             ) : (
-              <p className="job-card-empty">Declares none.</p>
+              <p className="job-card-empty">{t('outputNone')}</p>
             )}
           </Card>
         </div>
       )}
 
-      <section className="job-runs" aria-label="Runs">
+      <section className="job-runs" aria-label={t('runs')}>
         <div className="job-runs-head">
-          <h3 className="job-card-title">Runs</h3>
+          <h3 className="job-card-title">{t('runs')}</h3>
         </div>
         <RunsTable runs={runs} selected={selectedRun} showJob={false} onOpen={onOpenRun} />
       </section>

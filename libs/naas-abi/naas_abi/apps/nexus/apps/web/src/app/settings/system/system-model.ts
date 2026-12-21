@@ -1,3 +1,4 @@
+import type { Text } from '@/i18n/message';
 import { sourceLabel } from './system-format';
 import type {
   JobSummary,
@@ -43,7 +44,7 @@ export function groupRemoteModules(instances: RemoteModuleInstance[]): RemoteMod
 
 export function unavailableSources(
   sources: Record<string, SourceStatus>,
-): { source: string; label: string; reason: string }[] {
+): { source: string; label: Text; reason: string }[] {
   return Object.entries(sources)
     .filter(([, status]) => !status.available)
     .map(([source, status]) => ({ source, label: sourceLabel(source), reason: status.reason }));

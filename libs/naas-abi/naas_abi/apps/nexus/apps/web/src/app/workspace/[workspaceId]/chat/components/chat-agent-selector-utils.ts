@@ -108,16 +108,16 @@ export function modelOptionHints(modelId: string, label: string) {
     thinking: hay.includes('thinking') || hay.includes('opus') || hay.includes('sonnet'),
     fast: hay.includes('fast'),
     effort: hay.includes('extra high')
-      ? 'Extra High'
+      ? 'extra-high'
       : hay.includes('high')
-        ? 'High'
+        ? 'high'
         : hay.includes('medium')
-          ? 'Medium'
+          ? 'medium'
           : hay.includes('low')
-            ? 'Low'
+            ? 'low'
             : hay.includes('max')
-              ? 'Max'
-              : null as string | null,
+              ? 'max'
+              : null as 'extra-high' | 'high' | 'medium' | 'low' | 'max' | null,
   };
 }
 
@@ -132,6 +132,7 @@ export function agentTriggerLabel({
   inConversation,
   agentName,
   modelLabel,
+  labels,
 }: {
   isPane: boolean;
   autoMode: boolean;
@@ -139,9 +140,11 @@ export function agentTriggerLabel({
   agentName: string | undefined;
   /** Set when the agent offers several models. */
   modelLabel?: string | null;
+  /** "Auto" and the word for an unnamed agent, in the page's language. */
+  labels: { auto: string; agent: string };
 }): string {
-  const name = agentName ?? 'Agent';
+  const name = agentName ?? labels.agent;
   if (isPane) return name;
-  if (autoMode && !inConversation) return 'Auto';
+  if (autoMode && !inConversation) return labels.auto;
   return modelLabel && !autoMode ? `${name} · ${modelLabel}` : name;
 }

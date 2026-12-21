@@ -29,16 +29,17 @@ export const ACTIVITY_PATH = SECTION_PATHS.activity;
 export const INFRASTRUCTURE_LAYERS_PATH = `${SYSTEM_PATH}/layers`;
 export const INFRASTRUCTURE_DIAGRAMS_PATH = `${SYSTEM_PATH}/diagrams`;
 
-export const SYSTEM_VIEWS: { id: SystemView; label: string; description: string }[] = [
-  { id: 'overview', label: 'Overview', description: 'Health of the kernel services, modules and the NATS network' },
-  { id: 'services', label: 'Services', description: 'Kernel services and their adapters' },
-  { id: 'modules', label: 'Modules', description: 'Engine and remote modules, their leases and readiness' },
-  { id: 'agents', label: 'Agents', description: 'Agents of the engine and of remote modules' },
-  { id: 'orchestrations', label: 'Orchestrations', description: 'Jobs and workflows of the modules: their schedules, runs and failures' },
-  { id: 'nats', label: 'NATS', description: 'The broker, its connections and JetStream' },
-  { id: 'traces', label: 'Traces', description: 'Search traces and read their spans, or follow calls live' },
-  { id: 'events', label: 'Activity', description: 'What happened on the platform: the event log, its figures and its types' },
-  { id: 'requests', label: 'Requests', description: 'Who called the API: every request, its status and duration, by actor' },
+/** The views, in order; each one's title and description are `settings.platform.system.views.<id>`. */
+export const SYSTEM_VIEWS: { id: SystemView }[] = [
+  { id: 'overview' },
+  { id: 'services' },
+  { id: 'modules' },
+  { id: 'agents' },
+  { id: 'orchestrations' },
+  { id: 'nats' },
+  { id: 'traces' },
+  { id: 'events' },
+  { id: 'requests' },
 ];
 
 /** The views served under `/settings/activity`: what happened, and who called. */
@@ -54,10 +55,8 @@ export const OBSERVABILITY_VIEWS: readonly SystemView[] = ['events', 'requests',
 /** The modes of the Traces page, in `?view=`: Search (the default, no parameter) and Live. */
 export type TracesMode = 'search' | 'live';
 
-export const TRACES_MODES: { id: TracesMode; label: string }[] = [
-  { id: 'search', label: 'Search' },
-  { id: 'live', label: 'Live' },
-];
+/** Named by `settings.platform.system.tracesModes.<id>`. */
+export const TRACES_MODES: { id: TracesMode }[] = [{ id: 'search' }, { id: 'live' }];
 
 /** The mode a `?view=` value names; anything else is Search. */
 export function tracesModeOf(value: string | null | undefined): TracesMode {

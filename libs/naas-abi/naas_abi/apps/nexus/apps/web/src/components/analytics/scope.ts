@@ -28,11 +28,12 @@ export interface AnalyticsFilters {
   includeAdmins?: boolean;
 }
 
-export const ANALYTICS_PERIODS: { id: AnalyticsPeriod; label: string }[] = [
-  { id: 'today', label: 'Today' },
-  { id: 'yesterday', label: 'Yesterday' },
-  { id: 'this_week', label: 'This week' },
-  { id: 'this_month', label: 'This month' },
+/** The periods, in order; their names are `analytics.periods.<id>` in the catalog. */
+export const ANALYTICS_PERIODS: { id: AnalyticsPeriod }[] = [
+  { id: 'today' },
+  { id: 'yesterday' },
+  { id: 'this_week' },
+  { id: 'this_month' },
 ];
 
 export const DEFAULT_PERIOD: AnalyticsPeriod = 'today';

@@ -4,12 +4,12 @@ import {
   ONTOLOGY_SPACING,
   type OntologySpacingValue,
 } from '@/lib/ontology-spacing';
+import { useTranslations } from 'next-intl';
 import { Menu, MenuBar, type MenuEntry } from '@/components/ui/menu';
+import { useNavText } from '@/components/shell/nav-registry';
 
 export type FilesViewMode = 'list' | 'grid';
 
-/** The spacings' names (`ONTOLOGY_SPACING` holds ids since #2151; Files translates its menu in S2). */
-const SPACING_LABELS: Record<OntologySpacingValue, string> = { compact: 'Compact', comfortable: 'Comfortable', spacious: 'Spacious' };
 
 export type FilesMenuBarProps = {
   /** All Views is open: its folders are the views, nothing can be created or uploaded there. */
@@ -60,40 +60,45 @@ export function FilesMenuBar({
   showSystemFiles,
   onShowSystemFilesChange,
 }: FilesMenuBarProps) {
+  const t = useTranslations('files.menu');
+  const tc = useTranslations('common');
+  const nav = useNavText();
+  // The spacings' names (`ONTOLOGY_SPACING` holds ids since #2151): `files.menu.spacingOptions.<id>`.
+  const spacingLabel = (value: OntologySpacingValue) => t(`spacingOptions.${value}`);
   const locked = isViewsRoot || isSystemFolder;
   const fileItems: MenuEntry[] = [
-    { id: 'new-file', label: 'New File', disabled: locked, onSelect: onNewFile },
-    { id: 'new-folder', label: 'New Folder', disabled: locked, onSelect: onNewFolder },
+    { id: 'new-file', label: t('newFile'), disabled: locked, onSelect: onNewFile },
+    { id: 'new-folder', label: t('newFolder'), disabled: locked, onSelect: onNewFolder },
     { id: 'sep-upload', kind: 'separator' },
-    { id: 'upload', label: 'Upload…', disabled: locked, onSelect: onUpload },
+    { id: 'upload', label: t('upload'), disabled: locked, onSelect: onUpload },
     { id: 'sep-refresh', kind: 'separator' },
-    { id: 'refresh', label: loading ? 'Refreshing…' : 'Refresh', disabled: loading, onSelect: onRefresh },
+    { id: 'refresh', label: loading ? t('refreshing') : tc('refresh'), disabled: loading, onSelect: onRefresh },
     ...(showMyDownloads && onOpenMyDownloads
       ? ([
           { id: 'sep-downloads', kind: 'separator' },
-          { id: 'my-downloads', label: 'My downloads…', onSelect: onOpenMyDownloads },
+          { id: 'my-downloads', label: t('myDownloads'), onSelect: onOpenMyDownloads },
         ] satisfies MenuEntry[])
       : []),
     ...(showDriveSettings
       ? ([
           { id: 'sep-drive', kind: 'separator' },
-          { id: 'drive-settings', label: 'Drive settings…', onSelect: onOpenDriveSettings },
+          { id: 'drive-settings', label: t('driveSettings'), onSelect: onOpenDriveSettings },
         ] satisfies MenuEntry[])
       : []),
   ];
   const viewItems: MenuEntry[] = [
-    { id: 'layout', kind: 'heading', label: 'Layout' },
-    { id: 'list', label: 'List', checked: viewMode === 'list', onSelect: () => onViewModeChange('list') },
-    { id: 'grid', label: 'Grid', checked: viewMode === 'grid', onSelect: () => onViewModeChange('grid') },
+    { id: 'layout', kind: 'heading', label: t('layout') },
+    { id: 'list', label: t('list'), checked: viewMode === 'list', onSelect: () => onViewModeChange('list') },
+    { id: 'grid', label: t('grid'), checked: viewMode === 'grid', onSelect: () => onViewModeChange('grid') },
     { id: 'sep-spacing', kind: 'separator' },
     {
       id: 'spacing',
       kind: 'submenu',
-      label: 'Spacing',
-      value: SPACING_LABELS[spacing] ?? SPACING_LABELS.compact,
+      label: t('spacing'),
+      value: spacingLabel(ONTOLOGY_SPACING.some((option) => option.value === spacing) ? spacing : 'compact'),
       items: ONTOLOGY_SPACING.map((option) => ({
         id: `spacing-${option.value}`,
-        label: SPACING_LABELS[option.value],
+        label: spacingLabel(option.value),
         checked: option.value === spacing,
         onSelect: () => onSpacingChange(option.value),
       })),
@@ -101,17 +106,17 @@ export function FilesMenuBar({
     { id: 'sep-system', kind: 'separator' },
     {
       id: 'show-system-files',
-      label: 'Show system files',
+      label: t('showSystemFiles'),
       checked: showSystemFiles,
-      title: 'Files and folders whose name starts with "." — always read-only',
+      title: t('showSystemFilesHint'),
       onSelect: () => onShowSystemFilesChange(!showSystemFiles),
     },
   ];
 
   return (
-    <MenuBar label="Files menus" title="Files" testId="files-menu-bar">
-      <Menu label="File" testId="files-menu-file" itemTestIdPrefix="files-menuitem-" items={fileItems} />
-      <Menu label="View" testId="files-menu-view" itemTestIdPrefix="files-menuitem-" items={viewItems} />
+    <MenuBar label={t('menus')} title={nav.label('files')} testId="files-menu-bar">
+      <Menu label={t('file')} testId="files-menu-file" itemTestIdPrefix="files-menuitem-" items={fileItems} />
+      <Menu label={t('view')} testId="files-menu-view" itemTestIdPrefix="files-menuitem-" items={viewItems} />
     </MenuBar>
   );
 }

@@ -1,6 +1,7 @@
 'use client';
 
 import { useLayoutEffect, useRef, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
@@ -12,7 +13,7 @@ export function MarkdownEditor({
   value,
   onChange,
   onBlur,
-  placeholder = 'Write something, or use Markdown…',
+  placeholder,
   maxLength,
   ariaLabel,
 }: {
@@ -23,6 +24,8 @@ export function MarkdownEditor({
   maxLength?: number;
   ariaLabel?: string;
 }) {
+  const t = useTranslations('tasks.markdown');
+  placeholder ??= t('placeholder');
   const [editing, setEditing] = useState(false);
   const ref = useRef<HTMLTextAreaElement>(null);
 
@@ -60,7 +63,7 @@ export function MarkdownEditor({
           }}
         />
         <p className="tasks-markdown-hint">
-          Markdown: # Heading · **bold** · *italic* · - list · - [ ] to-do · `code` · [link](url)
+          {t('syntaxHint')}
         </p>
       </div>
     );

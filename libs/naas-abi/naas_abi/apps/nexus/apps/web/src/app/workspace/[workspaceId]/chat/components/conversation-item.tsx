@@ -2,6 +2,8 @@
 
 import React, { useState } from 'react';
 import { MessageSquare, Pin, MoreVertical, Archive, Edit2, Trash2 } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { UNTITLED_CONVERSATION_TITLE } from '@/stores/workspace';
 import './chat-components.css';
 
 export type ConversationItemProps = {
@@ -37,7 +39,11 @@ export const ConversationItem = React.memo(function ConversationItem({
   onCancelRename,
   mobilePanel = false,
 }: ConversationItemProps) {
+  const t = useTranslations('chat.list');
+  const tc = useTranslations('common');
   const iconSize = mobilePanel ? 14 : 12;
+  // A new conversation's stored title is a marker; the list says it in the page's language.
+  const shownTitle = title === UNTITLED_CONVERSATION_TITLE ? t('untitled') : title;
   const [showMenu, setShowMenu] = useState(false);
   const [editValue, setEditValue] = useState(title);
 
@@ -80,7 +86,7 @@ export const ConversationItem = React.memo(function ConversationItem({
       >
         {pinned && <Pin size={iconSize} className="chat-list-row-pin" />}
         <MessageSquare size={iconSize} className="chat-list-row-icon" />
-        <span className="chat-list-row-title">{title}</span>
+        <span className="chat-list-row-title">{shownTitle}</span>
         <div
           className="chat-list-row-menu-trigger touch-target"
           onClick={(e) => {
@@ -88,6 +94,7 @@ export const ConversationItem = React.memo(function ConversationItem({
             setShowMenu(!showMenu);
           }}
           role="presentation"
+          title={tc('moreActions')}
         >
           <MoreVertical size={12} />
         </div>
@@ -107,7 +114,7 @@ export const ConversationItem = React.memo(function ConversationItem({
               className="chat-context-menu-item"
             >
               <Pin size={12} />
-              {pinned ? 'Unpin' : 'Pin'}
+              {pinned ? t('unpin') : t('pin')}
             </button>
             <button
               type="button"
@@ -119,7 +126,7 @@ export const ConversationItem = React.memo(function ConversationItem({
               className="chat-context-menu-item"
             >
               <Edit2 size={12} />
-              Rename
+              {tc('rename')}
             </button>
             <button
               type="button"
@@ -131,7 +138,7 @@ export const ConversationItem = React.memo(function ConversationItem({
               className="chat-context-menu-item"
             >
               <Archive size={12} />
-              Archive
+              {t('archive')}
             </button>
             <div className="chat-context-menu-divider" />
             <button
@@ -144,7 +151,7 @@ export const ConversationItem = React.memo(function ConversationItem({
               className="chat-context-menu-item is-destructive"
             >
               <Trash2 size={12} />
-              Delete
+              {tc('delete')}
             </button>
           </div>
         </>

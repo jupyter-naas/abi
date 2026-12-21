@@ -6,6 +6,7 @@
  */
 
 import { create } from 'zustand';
+import { errorText, msg, UserError, type Text } from '@/i18n/message';
 import { authFetch } from './auth';
 
 import { getApiUrl } from '@/lib/config';
@@ -26,7 +27,8 @@ export interface Secret {
 interface SecretsState {
   secrets: Secret[];
   isLoading: boolean;
-  error: string | null;
+  /** What failed: the API's `detail` as it said it, else a message of the catalog. */
+  error: Text | null;
   
   // Actions
   fetchSecrets: (workspaceId: string) => Promise<void>;
@@ -40,6 +42,13 @@ interface SecretsState {
   exportToEnv: () => string;
 }
 
+/** The API's `detail` (an `Error` this store threw with it), a `UserError`'s message, else the fallback. */
+function apiOr(error: unknown, fallback: ReturnType<typeof msg>): Text {
+  if (error instanceof UserError) return error.text;
+  if (error instanceof Error && error.name === 'Error' && error.message) return error.message;
+  return fallback;
+}
+
 export const useSecretsStore = create<SecretsState>()(
   (set, get) => ({
     secrets: [],
@@ -51,14 +60,14 @@ export const useSecretsStore = create<SecretsState>()(
       try {
         const response = await authFetch(`${getApiBase()}/api/secrets/${workspaceId}`);
         if (!response.ok) {
-          throw new Error('Failed to fetch secrets');
+          throw new UserError(msg('chat.secrets.fetchFailed'));
         }
         const data = await response.json();
         set({ secrets: data, isLoading: false });
       } catch (error) {
         set({ 
           isLoading: false, 
-          error: error instanceof Error ? error.message : 'Failed to fetch secrets' 
+          error: errorText(error, msg('chat.secrets.fetchFailed')),
         });
       }
     },
@@ -79,7 +88,8 @@ export const useSecretsStore = create<SecretsState>()(
         
         if (!response.ok) {
           const data = await response.json();
-          throw new Error(data.detail || 'Failed to create secret');
+          if (data.detail) throw new Error(String(data.detail));
+          throw new UserError(msg('chat.secrets.createFailed'));
         }
         
         const newSecret = await response.json();
@@ -88,7 +98,7 @@ export const useSecretsStore = create<SecretsState>()(
         }));
         return newSecret.id;
       } catch (error) {
-        set({ error: error instanceof Error ? error.message : 'Failed to create secret' });
+        set({ error: apiOr(error, msg('chat.secrets.createFailed')) });
         return null;
       }
     },
@@ -101,7 +111,7 @@ export const useSecretsStore = create<SecretsState>()(
           body: JSON.stringify(updates),
         });
         
-        if (!response.ok) throw new Error('Failed to update secret');
+        if (!response.ok) throw new UserError(msg('chat.secrets.updateFailed'));
         
         const updated = await response.json();
         set((state) => ({
@@ -110,7 +120,7 @@ export const useSecretsStore = create<SecretsState>()(
           ),
         }));
       } catch (error) {
-        set({ error: error instanceof Error ? error.message : 'Failed to update secret' });
+        set({ error: errorText(error, msg('chat.secrets.updateFailed')) });
       }
     },
 
@@ -120,13 +130,13 @@ export const useSecretsStore = create<SecretsState>()(
           method: 'DELETE',
         });
         
-        if (!response.ok) throw new Error('Failed to delete secret');
+        if (!response.ok) throw new UserError(msg('chat.secrets.deleteFailed'));
         
         set((state) => ({
           secrets: state.secrets.filter((s) => s.id !== id),
         }));
       } catch (error) {
-        set({ error: error instanceof Error ? error.message : 'Failed to delete secret' });
+        set({ error: errorText(error, msg('chat.secrets.deleteFailed')) });
       }
     },
 
@@ -145,7 +155,7 @@ export const useSecretsStore = create<SecretsState>()(
           }),
         });
         
-        if (!response.ok) throw new Error('Failed to import secrets');
+        if (!response.ok) throw new UserError(msg('chat.secrets.importFailed'));
         
         const result = await response.json();
         
@@ -154,7 +164,7 @@ export const useSecretsStore = create<SecretsState>()(
         
         return result;
       } catch (error) {
-        set({ error: error instanceof Error ? error.message : 'Failed to import secrets' });
+        set({ error: errorText(error, msg('chat.secrets.importFailed')) });
         return { imported: 0, updated: 0 };
       }
     },

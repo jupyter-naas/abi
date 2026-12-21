@@ -3,6 +3,8 @@
 /** The launch form of a workflow: one input per field of its input schema (the logic is schema-form.ts). */
 import { useId } from 'react';
 import { Plus, X } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
 import { Button } from '@/components/ui/button';
 import { Input, Select } from '@/components/ui/input';
 import {
@@ -46,6 +48,7 @@ function Control({
   label: string;
   props: FormProps;
 }) {
+  const t = useTranslations('settings.platform.system.orchestrations.fields');
   const id = useId();
   const { state, onState } = props;
   const className = invalid ? 'border-destructive' : undefined;
@@ -72,7 +75,7 @@ function Control({
         value={value === undefined ? '' : String(value)}
         onChange={(e) => onState(edit(state, path, e.target.value === '' ? undefined : e.target.value === 'true'))}
       >
-        <option value="">Not set</option>
+        <option value="">{t('notSet')}</option>
         <option value="true">true</option>
         <option value="false">false</option>
       </Select>
@@ -88,10 +91,10 @@ function Control({
         value={value === undefined ? '' : optionText(value as Scalar)}
         onChange={(e) => onState(edit(state, path, pickOption(field.options, e.target.value)))}
       >
-        {!field.required && <option value="">Not set</option>}
+        {!field.required && <option value="">{t('notSet')}</option>}
         {field.required && value === undefined && (
           <option value="" disabled>
-            Choose…
+            {t('choose')}
           </option>
         )}
         {field.options.map((o) => (
@@ -133,6 +136,8 @@ function Control({
 }
 
 function ListInput({ field, path, props }: { field: FormField; path: Path; props: FormProps }) {
+  const t = useTranslations('settings.platform.system.orchestrations.fields');
+  const text = useText();
   const item = field.item as FormField;
   const { state, onState, issues } = props;
   const items = (getIn(state.values, path) as unknown[] | undefined) ?? [];
@@ -152,12 +157,12 @@ function ListInput({ field, path, props }: { field: FormField; path: Path; props
                 label={`${field.label} ${i + 1}`}
                 props={props}
               />
-              {problem && <p className="data-field-error">{problem.message}</p>}
+              {problem && <p className="data-field-error">{text(problem.message)}</p>}
             </div>
             <Button
               variant="ghost"
               size="icon"
-              aria-label={`Remove ${field.label} ${i + 1}`}
+              aria-label={t('remove', { name: `${field.label} ${i + 1}` })}
               onClick={() => onState(clearDrafts(edit(state, at, undefined), path))}
             >
               <X size={14} aria-hidden="true" />
@@ -171,13 +176,14 @@ function ListInput({ field, path, props }: { field: FormField; path: Path; props
         className="sf-add"
         onClick={() => onState(clearDrafts(edit(state, path, [...items, item.kind === 'boolean' ? false : item.kind === 'enum' ? item.options[0] : item.kind === 'string' ? '' : null]), path))}
       >
-        <Plus size={13} aria-hidden="true" /> Add {field.label.toLowerCase()}
+        <Plus size={13} aria-hidden="true" /> {t('add', { name: field.label.toLowerCase() })}
       </Button>
     </div>
   );
 }
 
 function Fields({ fields, parent, props }: { fields: FormField[]; parent: Path; props: FormProps }) {
+  const text = useText();
   return (
     <>
       {fields.map((field) => {
@@ -194,7 +200,7 @@ function Fields({ fields, parent, props }: { fields: FormField[]; parent: Path; 
               </legend>
               {field.description && <p className="sf-help">{field.description}</p>}
               <Fields fields={field.fields} parent={path} props={props} />
-              {problem && <p className="data-field-error">{problem.message}</p>}
+              {problem && <p className="data-field-error">{text(problem.message)}</p>}
             </fieldset>
           );
         }
@@ -211,7 +217,7 @@ function Fields({ fields, parent, props }: { fields: FormField[]; parent: Path; 
               <Control field={field} path={path} value={value} invalid={Boolean(problem)} label={field.label} props={props} />
             )}
             {field.description && <p className="sf-help">{field.description}</p>}
-            {problem && <p className="data-field-error">{problem.message}</p>}
+            {problem && <p className="data-field-error">{text(problem.message)}</p>}
           </div>
         );
       })}
@@ -220,8 +226,9 @@ function Fields({ fields, parent, props }: { fields: FormField[]; parent: Path; 
 }
 
 export function SchemaForm({ fields, ...props }: { fields: FormField[] } & FormProps) {
+  const t = useTranslations('settings.platform.system.orchestrations.fields');
   return (
-    <div className="sf" role="group" aria-label="Input">
+    <div className="sf" role="group" aria-label={t('input')}>
       <Fields fields={fields} parent={[]} props={props} />
     </div>
   );

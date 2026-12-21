@@ -13,6 +13,7 @@ import { ArrowLeftRight, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Notice } from '@/components/ui/notice';
+import { useFormatter, useTranslations } from 'next-intl';
 import { SearchBox } from '@/components/ui/search-box';
 import { Loading } from '@/components/ui/spinner';
 import { settingsTable } from '@/components/settings/settings-ui';
@@ -65,6 +66,9 @@ export function RequestsTable({
   /** What the stream does, for the page's Live. */
   onLiveState: (state: LiveState) => void;
 }) {
+  const t = useTranslations('requests.table');
+  const tc = useTranslations('common');
+  const format = useFormatter();
   const [rows, setRows] = useState<RequestRow[] | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
   const [next, setNext] = useState<string | null>(null);
@@ -135,17 +139,17 @@ export function RequestsTable({
   useEffect(() => onLiveState(liveState), [liveState, onLiveState]);
 
   return (
-    <section className="activity-requests-db" aria-label="Requests" data-requests="">
-      <div className="activity-requests-bar" role="toolbar" aria-label="Requests toolbar">
+    <section className="activity-requests-db" aria-label={t('label')} data-requests="">
+      <div className="activity-requests-bar" role="toolbar" aria-label={t('toolbar')}>
         <SearchBox
           value={search}
           onChange={setSearch}
-          placeholder="Search method, path, status, actor…"
-          label="Search requests"
+          placeholder={t('searchPlaceholder')}
+          label={t('searchLabel')}
           className="max-w-sm flex-1"
         />
         {actor ? (
-          <Button variant="secondary" size="sm" aria-label={`Every actor (now ${actor})`} title={actor} onClick={() => onFilters({ actor: '' })}>
+          <Button variant="secondary" size="sm" aria-label={t('everyActor', { actor })} title={actor} onClick={() => onFilters({ actor: '' })}>
             {actor} <X size={13} aria-hidden="true" />
           </Button>
         ) : null}
@@ -156,15 +160,15 @@ export function RequestsTable({
           onOffset={(next_) => onFrame({ offset: next_ })}
         />
       </div>
-      {failure ? <Notice tone="error">The request log cannot be read: {failure.reason}</Notice> : null}
+      {failure ? <Notice tone="error">{t('failed', { reason: failure.reason })}</Notice> : null}
       {rows === null ? (
-        <Loading label="Reading the request log…" />
+        <Loading label={t('reading')} />
       ) : rows.length === 0 ? (
         failure ? null : (
           <EmptyState
             icon={<ArrowLeftRight size={22} strokeWidth={1.5} />}
-            title={actor || q ? 'No request matches' : 'No request in this frame'}
-            description={actor || q ? 'Change the actor or the search.' : 'Pick another frame.'}
+            title={actor || q ? t('noMatch') : t('emptyTitle')}
+            description={actor || q ? t('noMatchDescription') : t('emptyDescription')}
           />
         )
       ) : (
@@ -173,12 +177,12 @@ export function RequestsTable({
             <table className={settingsTable.table}>
               <thead>
                 <tr className={settingsTable.headRow}>
-                  <th className={settingsTable.th}>Time</th>
-                  <th className={settingsTable.th}>Method</th>
-                  <th className={settingsTable.th}>Path</th>
-                  <th className={settingsTable.th}>Status</th>
-                  <th className={cn(settingsTable.th, 'text-right')}>Duration</th>
-                  <th className={settingsTable.th}>Actor</th>
+                  <th className={settingsTable.th}>{t('columns.time')}</th>
+                  <th className={settingsTable.th}>{t('columns.method')}</th>
+                  <th className={settingsTable.th}>{t('columns.path')}</th>
+                  <th className={settingsTable.th}>{tc('status')}</th>
+                  <th className={cn(settingsTable.th, 'text-right')}>{t('columns.duration')}</th>
+                  <th className={settingsTable.th}>{t('columns.actor')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -207,7 +211,7 @@ export function RequestsTable({
                     <td className={settingsTable.td}>
                       <StatusCode status={row.status ?? undefined} />
                     </td>
-                    <td className={cn(settingsTable.td, 'text-right tabular-nums text-xs')}>{formatDuration(row.duration_ms)}</td>
+                    <td className={cn(settingsTable.td, 'text-right tabular-nums text-xs')}>{formatDuration(format, row.duration_ms)}</td>
                     <td className={cn(settingsTable.td, 'text-xs')} title={row.actor}>
                       {actorLabel(row)}
                     </td>
@@ -219,7 +223,7 @@ export function RequestsTable({
           {next ? (
             <div className="activity-more">
               <Button variant="secondary" size="sm" disabled={loadingOlder} onClick={() => void loadOlder()}>
-                {loadingOlder ? 'Loading…' : 'Load older'}
+                {loadingOlder ? tc('loading') : t('loadOlder')}
               </Button>
             </div>
           ) : null}

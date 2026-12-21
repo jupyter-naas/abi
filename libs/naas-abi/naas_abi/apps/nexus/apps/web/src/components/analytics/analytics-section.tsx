@@ -3,6 +3,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { BarChart3 } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
 import { useAnalyticsAccess } from '@/hooks/use-analytics-access';
 import { UserFilter, WorkspaceFilter } from './filters';
@@ -47,6 +48,8 @@ const DIRECTORY_FILTERS: AnalyticsFilters = { period: DEFAULT_PERIOD, userId: AL
  * organization's or the workspace's settings layout, it wears their theme (tokens only).
  */
 export function AnalyticsSection({ scope }: { scope: AnalyticsScope }) {
+  const t = useTranslations('analytics.section');
+  const tTabs = useTranslations('analytics.tabs');
   const { status: accessStatus, access } = useAnalyticsAccess(scope, { refresh: true });
   const canRead = access?.can_read === true;
   // The charts start with the access read. A refusal replaces them once that read answers.
@@ -84,15 +87,13 @@ export function AnalyticsSection({ scope }: { scope: AnalyticsScope }) {
     setTab('overview');
   }, []);
 
-  if (accessStatus === 'error' && !access) return <ErrorBlock message="The analytics access could not be read." />;
+  if (accessStatus === 'error' && !access) return <ErrorBlock message={t('accessFailed')} />;
   if (refused) {
     return (
       <EmptyState framed
         icon={<BarChart3 size={40} className="opacity-40" />}
-        title="You cannot read these analytics"
-        description={`Your role and policies do not let you read this ${
-          scope.kind === 'organization' ? "organization's" : "workspace's"
-        } analytics. Its owners and admins can.`}
+        title={t('refusedTitle')}
+        description={t('refusedDescription', { scope: scope.kind })}
       />
     );
   }
@@ -136,27 +137,27 @@ export function AnalyticsSection({ scope }: { scope: AnalyticsScope }) {
                 userId: checked ? f.userId : ALL,
               }))
             }
-            label="Include admins"
-            title="Count the platform admins' visits too (platform admins only)"
+            label={t('includeAdmins')}
+            title={t('includeAdminsTitle')}
           />
         )}
       </div>
 
-      <nav aria-label="Analytics views" className="flex flex-wrap items-center gap-1 border-b border-border">
-        {tabs.map((t) => (
+      <nav aria-label={t('views')} className="flex flex-wrap items-center gap-1 border-b border-border">
+        {tabs.map((item) => (
           <button
-            key={t.key}
+            key={item.key}
             type="button"
-            aria-current={activeTab === t.key ? 'page' : undefined}
-            onClick={() => setTab(t.key)}
+            aria-current={activeTab === item.key ? 'page' : undefined}
+            onClick={() => setTab(item.key)}
             className={cn(
               '-mb-px border-b-2 px-3 py-2 text-sm font-medium transition-colors',
-              activeTab === t.key
+              activeTab === item.key
                 ? 'border-primary text-foreground'
                 : 'border-transparent text-muted-foreground hover:text-foreground'
             )}
           >
-            {t.label}
+            {tTabs(item.key)}
           </button>
         ))}
       </nav>

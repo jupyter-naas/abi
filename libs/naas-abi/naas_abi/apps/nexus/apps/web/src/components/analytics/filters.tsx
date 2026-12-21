@@ -1,5 +1,6 @@
 'use client';
 
+import { useTranslations } from 'next-intl';
 import { useId, useMemo, useState, type ReactNode } from 'react';
 import { ChevronDown, Layers, Search, Users, X, type LucideIcon } from 'lucide-react';
 import { useDismiss } from '@/hooks/use-dismiss';
@@ -46,6 +47,7 @@ export function SearchableFilter({
   searchPlaceholder: string;
   clearLabel: string;
 }) {
+  const t = useTranslations('analytics.filters');
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const { ref, triggerRef } = useDismiss(open, setOpen);
@@ -99,7 +101,7 @@ export function SearchableFilter({
         <div
           id={panelId}
           role="dialog"
-          aria-label={`Filter: ${allLabel}`}
+          aria-label={t('dialog', { label: allLabel })}
           className="absolute left-0 top-full z-50 mt-1.5 w-72 border border-border bg-popover p-1.5 text-popover-foreground shadow-lg"
         >
           <div className="relative">
@@ -119,7 +121,7 @@ export function SearchableFilter({
               <span className="text-xs text-muted-foreground">{options.length}</span>
             </button>
             <div className="my-1 border-t border-border/50" />
-            {filtered.length === 0 && <p className="px-2.5 py-2 text-sm text-muted-foreground">No matches.</p>}
+            {filtered.length === 0 && <p className="px-2.5 py-2 text-sm text-muted-foreground">{t('noMatches')}</p>}
             {filtered.map((o) => (
               <button key={o.id} type="button" onClick={() => pick(o.id)} className={optionClass(value === o.id)}>
                 {o.leading}
@@ -143,6 +145,7 @@ export function UserFilter({
   onChange: (userId: string) => void;
   users: UsersDirectoryEntry[];
 }) {
+  const t = useTranslations('analytics.filters');
   const options = useMemo(
     () => users.map((u) => ({ id: u.user_id, label: u.user_email, leading: <Avatar email={u.user_email} /> })),
     [users]
@@ -153,9 +156,9 @@ export function UserFilter({
       onChange={onChange}
       options={options}
       icon={Users}
-      allLabel="All users"
-      searchPlaceholder="Search by email…"
-      clearLabel="Clear the user filter"
+      allLabel={t('allUsers')}
+      searchPlaceholder={t('searchUsers')}
+      clearLabel={t('clearUser')}
     />
   );
 }
@@ -170,6 +173,7 @@ export function WorkspaceFilter({
   onChange: (workspaceId: string) => void;
   workspaces: WorkspacesDirectoryEntry[];
 }) {
+  const t = useTranslations('analytics.filters');
   const options = useMemo(
     () => workspaces.map((w) => ({ id: w.workspace_id, label: w.workspace_name })),
     [workspaces]
@@ -180,9 +184,9 @@ export function WorkspaceFilter({
       onChange={onChange}
       options={options}
       icon={Layers}
-      allLabel="All workspaces"
-      searchPlaceholder="Search workspaces…"
-      clearLabel="Clear the workspace filter"
+      allLabel={t('allWorkspaces')}
+      searchPlaceholder={t('searchWorkspaces')}
+      clearLabel={t('clearWorkspace')}
     />
   );
 }

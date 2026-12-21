@@ -5,6 +5,7 @@ import { mount, type Mounted } from '../../system-render';
 import type { ResourceDetail, ResourceEntry } from '../data-types';
 import { sourceControlView } from './source-control';
 import { MarkdownView, parseMarkdown, safeHref } from './source-control-markdown';
+import { en } from '../data-text.testkit';
 
 let mounted: Mounted | null = null;
 afterEach(async () => {
@@ -60,8 +61,8 @@ describe('source control view', () => {
     expect(host.textContent).toContain('private');
     expect(host.textContent).toContain('main');
     expect(host.textContent).toContain('The website');
-    expect(sourceControlView.nounFor!(repo, 1).one).toBe('repository');
-    expect(sourceControlView.deleteWarning!(repo)).toContain('whole history');
+    expect(en(sourceControlView.nounFor!(repo, 1).one)).toBe('repository');
+    expect(en(sourceControlView.deleteWarning!(repo))).toContain('whole history');
   });
 
   it('previews markdown files rendered and leaves code to the generic preview', async () => {
@@ -73,7 +74,7 @@ describe('source control view', () => {
 
     expect(host.querySelector('.data-md h3')?.textContent).toBe('Hello');
     expect(sourceControlView.preview!(file('app.py', 'print(1)'), {})).toBeNull();
-    expect(sourceControlView.editor!.validateName!('../x')).not.toBeNull();
+    expect(en(sourceControlView.editor!.validateName!('../x'))).not.toBeNull();
     expect(sourceControlView.editor!.validateName!('docs/notes.md')).toBeNull();
   });
 });

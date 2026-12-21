@@ -1,6 +1,7 @@
 'use client';
 
 import { create } from 'zustand';
+import { msg, UserError, type Text } from '@/i18n/message';
 import {
   FEATURE_LIST_TTL_MS,
   defineWorkspaceList,
@@ -14,6 +15,7 @@ import {
   DEFAULT_TASKS_SETTINGS,
   NO_FILTERS,
   tasksAnswer,
+  tasksErrorText,
   tasksApi,
   tasksReadUrls,
   tasksRequest,
@@ -50,7 +52,8 @@ interface TasksState {
   feed: TaskActivity[];
   /** False until the workspace's first load finishes. */
   loaded: boolean;
-  error: string | null;
+  /** What went wrong last: our message, or the API's `detail` as received. */
+  error: Text | null;
   /** Assignee, priority and label filters; empty lists filter nothing. */
   filters: TasksFilters;
 
@@ -163,12 +166,12 @@ export function prefetchTasks(workspaceId: string): void {
 export const useTasksStore = create<TasksState>()((set, get) => {
   const workspace = (): string => {
     const id = get().workspaceId;
-    if (!id) throw new Error('No workspace selected');
+    if (!id) throw new UserError(msg('tasks.errors.noWorkspace'));
     return id;
   };
 
   const fail = (e: unknown): never => {
-    set({ error: (e as Error).message });
+    set({ error: tasksErrorText(e) });
     throw e;
   };
 
@@ -238,7 +241,7 @@ export const useTasksStore = create<TasksState>()((set, get) => {
           if (get().workspaceId !== workspaceId) return;
           set({ settings, iterations: [...all].sort(byStart), members, tasks, feed, loaded: true, error: null });
         } catch (e) {
-          if (get().workspaceId === workspaceId) set({ error: (e as Error).message, loaded: true });
+          if (get().workspaceId === workspaceId) set({ error: tasksErrorText(e), loaded: true });
         } finally {
           if (inflight?.workspaceId === workspaceId) inflight = null;
         }

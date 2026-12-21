@@ -1,11 +1,13 @@
 'use client';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { architecture } from './architecture-model';
 import { describeDependency, graphPositions, graphRoute, GRAPH_COLUMN, DIAGRAM_LAYERS } from './graph-model';
 import { LinkTooltip, type LinkHover } from './link-tooltip';
 import { useInfrastructure } from './infrastructure-store';
 
 export default function ArchitectureGraph() {
+  const t = useTranslations('settings.platform.system.infrastructure');
   const { componentId, layerId, command, select } = useInfrastructure();
   const nodes = useMemo(graphPositions, []);
   const positions = useMemo(() => new Map(nodes.map(n => [n.id, n])), [nodes]);
@@ -41,7 +43,7 @@ export default function ArchitectureGraph() {
     return () => element.removeEventListener('wheel', wheel);
   }, [bounds]);
   return <div className="infrastructure-graph" ref={root}>
-    <svg ref={svg} viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`} aria-label="ABI architecture diagram" onPointerDown={e => { if (e.button !== 0) return; down.current = { x: e.clientX, y: e.clientY, view, moved: false }; }} onPointerMove={e => {
+    <svg ref={svg} viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`} aria-label={t('diagramLabel')} onPointerDown={e => { if (e.button !== 0) return; down.current = { x: e.clientX, y: e.clientY, view, moved: false }; }} onPointerMove={e => {
       const d = down.current; if (!d || !e.buttons) return;
       if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < 4 && !d.moved) return;
       d.moved = true; e.currentTarget.setPointerCapture(e.pointerId); setHover(null);
@@ -71,8 +73,8 @@ export default function ArchitectureGraph() {
       {architecture.components.map(c => {
         const p = positions.get(c.id)!; const layer = architecture.layers.find(l => l.id === c.layer)!;
         const active = componentId ? connected.has(c.id) : !layerId || layerId === c.layer;
-        return <g key={c.id} transform={`translate(${p.x},${p.y})`} className={`infrastructure-graph-node ${active ? 'is-relevant' : ''} ${componentId === c.id ? 'is-selected' : ''}`} role="button" tabIndex={0} aria-label={`${c.label}, ${layer.label}, ${c.files} files`} onClick={() => { if (!down.current?.moved) select(c.layer, c.id); down.current = null; }} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(c.layer, c.id); } }}>
-          <title>{c.label} · {layer.label}</title><rect x="-110" y="-24" width="220" height="48" rx="4" /><rect x="-110" y="-24" width="4" height="48" style={{ fill: layer.color, stroke: 'none' }} /><text x="-96" y="-2">{c.label.length > 27 ? `${c.label.slice(0, 26)}…` : c.label}</text><text className="infrastructure-graph-node-detail" x="-96" y="13">{c.files} files</text>
+        return <g key={c.id} transform={`translate(${p.x},${p.y})`} className={`infrastructure-graph-node ${active ? 'is-relevant' : ''} ${componentId === c.id ? 'is-selected' : ''}`} role="button" tabIndex={0} aria-label={t('nodeLabel', { component: c.label, layer: layer.label, files: c.files })} onClick={() => { if (!down.current?.moved) select(c.layer, c.id); down.current = null; }} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(c.layer, c.id); } }}>
+          <title>{c.label} · {layer.label}</title><rect x="-110" y="-24" width="220" height="48" rx="4" /><rect x="-110" y="-24" width="4" height="48" style={{ fill: layer.color, stroke: 'none' }} /><text x="-96" y="-2">{c.label.length > 27 ? `${c.label.slice(0, 26)}…` : c.label}</text><text className="infrastructure-graph-node-detail" x="-96" y="13">{t('files', { count: c.files })}</text>
         </g>;
       })}
     </svg><LinkTooltip hover={hover} />

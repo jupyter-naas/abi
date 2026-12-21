@@ -2,6 +2,7 @@
 
 import { Check, ChevronDown, ChevronRight } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
 import { Dialog } from '@/components/ui/dialog';
 import { useDismiss } from '@/hooks/use-dismiss';
@@ -57,6 +58,7 @@ export function ChatAgentSelector({
 }: {
   source?: ChatAgentSelectorSource;
 } = {}) {
+  const t = useTranslations('chat.agentSelector');
   const [mounted, setMounted] = useState(false);
   const [open, setOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -177,6 +179,7 @@ export function ChatAgentSelector({
     inConversation,
     agentName: activeAgent?.name,
     modelLabel: activeAgent && selectableModels(activeAgent).length > 1 ? activeModelLabel : null,
+    labels: { auto: t('auto'), agent: t('agent') },
   });
 
   if (!mounted || !activeAgent) {
@@ -255,7 +258,7 @@ export function ChatAgentSelector({
         <input
           type="search"
           className="chat-agent-selector-search"
-          placeholder="Search agents..."
+          placeholder={t('search')}
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
           onClick={(e) => e.stopPropagation()}
@@ -263,35 +266,35 @@ export function ChatAgentSelector({
           enterKeyHint="search"
         />
       </div>
-      <AutoToggle label="Auto" on={autoMode} onToggle={handleAutoToggle} />
+      <AutoToggle label={t('auto')} on={autoMode} onToggle={handleAutoToggle} />
       <div className="chat-agent-selector-scroll">
         {defaultAgents.length > 0 && (
           <>
-            <div className="chat-agent-selector-section-label">Agents</div>
+            <div className="chat-agent-selector-section-label">{t('agents')}</div>
             {defaultAgents.map((agent) => renderAgentRow(agent))}
           </>
         )}
         {customAgents.length > 0 && (
           <>
-            <div className="chat-agent-selector-section-label">Custom</div>
+            <div className="chat-agent-selector-section-label">{t('custom')}</div>
             {customAgents.map((agent) => renderAgentRow(agent))}
           </>
         )}
         {filteredAgents.length === 0 && (
-          <p className="chat-agent-selector-empty">No matches for &ldquo;{searchQuery}&rdquo;</p>
+          <p className="chat-agent-selector-empty">{t('noMatches', { query: searchQuery })}</p>
         )}
       </div>
     </>
   );
 
   const desktopPopover = open && !isMobile && (
-    <div className="chat-agent-selector-popover" role="dialog" aria-label="Agent picker">
+    <div className="chat-agent-selector-popover" role="dialog" aria-label={t('picker')}>
       {agentListPanel}
     </div>
   );
 
   const mobileSheet = open && isMobile && (
-    <Dialog title="Agents" flush onClose={closePicker}>
+    <Dialog title={t('agents')} flush onClose={closePicker}>
       {agentListPanel}
     </Dialog>
   );
@@ -307,7 +310,7 @@ export function ChatAgentSelector({
           isPane
             ? activeAgent.name
             : autoMode && !inConversation
-              ? 'Auto: workspace default agent'
+              ? t('autoHint')
               : triggerLabel
         }
       >

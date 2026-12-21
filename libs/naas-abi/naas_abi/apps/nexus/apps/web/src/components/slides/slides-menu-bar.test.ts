@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
+import { renderWithIntl as renderToStaticMarkup } from '@/i18n/testing';
 import {
   buildSlidesEditMenu,
   buildSlidesInsertMenu,
@@ -8,9 +8,16 @@ import {
   SlidesMenuBar,
 } from './slides-menu-bar';
 
+
+/** The words the menu bar hands its builders, in English. */
+const editLabels = { undo: 'Undo', redo: 'Redo', duplicate: 'Duplicate Slide', delete: 'Delete Slide', manualEdit: 'Manual edit' };
+const LAYOUT_NAMES = { content: 'Content', cover: 'Cover', 'section-divider': 'Section' } as const;
+const insertLabels = { newSlide: 'New Slide', duplicate: 'Duplicate Slide', layout: (layout: keyof typeof LAYOUT_NAMES) => LAYOUT_NAMES[layout] };
+
 describe('buildSlidesEditMenu', () => {
   it('keeps Undo/Redo disabled and groups Duplicate / Delete Slide', () => {
     const items = buildSlidesEditMenu({
+      labels: editLabels,
       canDuplicate: true,
       canDelete: true,
       mod: '⌘',
@@ -39,6 +46,7 @@ describe('buildSlidesEditMenu', () => {
   it('checks Manual edit when on and toggles on click', () => {
     const onManualEditChange = vi.fn();
     const on = buildSlidesEditMenu({
+      labels: editLabels,
       canDuplicate: true,
       canDelete: true,
       mod: '⌘',
@@ -55,6 +63,7 @@ describe('buildSlidesEditMenu', () => {
     expect(onManualEditChange).toHaveBeenCalledWith(false);
 
     const off = buildSlidesEditMenu({
+      labels: editLabels,
       canDuplicate: true,
       canDelete: true,
       mod: '⌘',
@@ -70,6 +79,7 @@ describe('buildSlidesEditMenu', () => {
 
   it('disables Delete Slide on the last slide', () => {
     const items = buildSlidesEditMenu({
+      labels: editLabels,
       canDuplicate: true,
       canDelete: false,
       mod: 'Ctrl+',
@@ -84,6 +94,7 @@ describe('buildSlidesInsertMenu', () => {
   it('offers New Slide layouts then Duplicate Slide', () => {
     const onInsert = vi.fn();
     const items = buildSlidesInsertMenu({
+      labels: insertLabels,
       canInsert: true,
       canDuplicate: true,
       onInsert,

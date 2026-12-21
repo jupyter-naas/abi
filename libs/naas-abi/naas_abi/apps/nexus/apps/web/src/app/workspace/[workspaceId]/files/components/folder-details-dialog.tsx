@@ -2,6 +2,9 @@
 
 import { useState } from 'react';
 import { Folder } from 'lucide-react';
+import { useFormatter, useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
+import { parseDate, type Formatter } from '@/i18n/format';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Notice } from '@/components/ui/notice';
@@ -15,11 +18,10 @@ import {
 } from '../lib/folder-stats';
 import { useFolderStatsEntry } from './folder-size';
 
-function countedAt(iso: string | undefined): string | null {
-  if (!iso) return null;
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return null;
-  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+function countedAt(format: Formatter, iso: string | undefined): string | null {
+  const date = parseDate(iso);
+  if (!date) return null;
+  return format.dateTime(date, { hour: '2-digit', minute: '2-digit' });
 }
 
 /**
@@ -41,7 +43,11 @@ export function FolderDetailsDialog({
   const entry = useFolderStatsEntry(context, folder.path, cache);
   const [busy, setBusy] = useState(false);
   const view = folderDetailsView(entry);
-  const at = countedAt(entry?.stats?.computed_at);
+  const t = useTranslations('files.folderDetails');
+  const tc = useTranslations('common');
+  const text = useText();
+  const format = useFormatter();
+  const at = countedAt(format, entry?.stats?.computed_at);
 
   const calculate = async () => {
     setBusy(true);
@@ -54,8 +60,8 @@ export function FolderDetailsDialog({
 
   return (
     <Dialog
-      title={folder.name || 'Folder'}
-      description="Folder details"
+      title={folder.name || t('folder')}
+      description={t('title')}
       icon={<Folder size={18} />}
       onClose={onClose}
       data-testid="folder-details-dialog"
@@ -69,32 +75,32 @@ export function FolderDetailsDialog({
               data-testid="folder-details-calculate"
             >
               {busy ? <Spinner size={14} /> : null}
-              {view.action}
+              {t('calculate')}
             </Button>
           ) : null}
           <Button variant="primary" onClick={onClose}>
-            Close
+            {tc('close')}
           </Button>
         </>
       }
     >
       <dl className="files-folder-details">
-        <dt>Location</dt>
+        <dt>{t('location')}</dt>
         <dd title={folder.path}>{folder.path || '/'}</dd>
-        <dt>Size</dt>
-        <dd data-testid="folder-details-size">{busy && !entry ? 'Calculating…' : view.size}</dd>
-        <dt>Files</dt>
-        <dd data-testid="folder-details-files">{view.files}</dd>
+        <dt>{tc('size')}</dt>
+        <dd data-testid="folder-details-size">{busy && !entry ? t('calculating') : text(view.size)}</dd>
+        <dt>{t('files')}</dt>
+        <dd data-testid="folder-details-files">{text(view.files)}</dd>
         {at ? (
           <>
-            <dt>Counted</dt>
-            <dd>at {at}</dd>
+            <dt>{t('counted')}</dt>
+            <dd>{t('countedAt', { time: at })}</dd>
           </>
         ) : null}
       </dl>
       {view.error ? (
         <Notice tone="error" className="mt-3">
-          {view.error}
+          {text(view.error)}
         </Notice>
       ) : null}
     </Dialog>

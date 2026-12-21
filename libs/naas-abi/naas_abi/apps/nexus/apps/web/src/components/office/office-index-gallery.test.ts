@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
+import { renderWithIntl as renderToStaticMarkup } from '@/i18n/testing';
 import type { OfficeCoverFit } from './office-cover-thumb';
 import { DOCUMENTS_KIND, OFFICE_KINDS, SHEETS_KIND, SLIDES_KIND, type OfficeKind } from './office-kinds';
 import { OfficeIndexCard, OfficeIndexGallery, OfficeTemplateCards, OfficeTemplateStrip } from './office-index-gallery';
