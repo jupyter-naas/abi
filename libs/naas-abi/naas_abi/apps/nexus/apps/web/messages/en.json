@@ -4871,6 +4871,21 @@
       "columns": {
         "properties": "Properties"
       }
+    },
+    "create": {
+      "nameRequired": "A name is required.",
+      "nameStartsWithLetter": "The name must start with a letter.",
+      "namePascalCase": "Use letters and digits only, in PascalCase (e.g. SalesPipeline).",
+      "nameReserved": "\"{name}\" is reserved: choose another name.",
+      "nameTaken": "An ontology with this name exists already.",
+      "nameInvalid": "This name cannot be used.",
+      "mayNotCreate": "You may not create ontologies in this workspace.",
+      "targetRefused": "You may not give this ontology to one of the targets.",
+      "targetInvalid": "One of the targets cannot be given this ontology.",
+      "failedStatus": "Failed to create the ontology ({status}).",
+      "menuOpenFirst": "Open an ontology created in this workspace to add classes and properties.",
+      "menuModuleReadOnly": "Module ontologies are read-only: create an ontology to add classes and properties.",
+      "menuReadOnlyHere": "This ontology is read-only here: its own workspace changes it."
     }
   },
   "maps": {

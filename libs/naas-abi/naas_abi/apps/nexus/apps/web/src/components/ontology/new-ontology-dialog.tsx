@@ -9,6 +9,7 @@
 import { useId, useState } from 'react';
 import { Loader2, Plus } from 'lucide-react';
 import { useTranslations } from 'next-intl';
+import { errorText, msg, useText } from '@/i18n/message';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Field } from '@/components/ui/field';
@@ -42,6 +43,7 @@ export function NewOntologyDialog({
 }) {
   const t = useTranslations('ontology.newOntologyDialog');
   const tc = useTranslations('common');
+  const text = useText();
   const ids = useId();
   const [label, setLabel] = useState('');
   const [name, setName] = useState('');
@@ -56,7 +58,7 @@ export function NewOntologyDialog({
   const { options, loading } = useAccessOptions(workspaceId, 'ontologies');
 
   const shownName = nameTouched ? name : suggestOntologyName(label);
-  const localError = shownName ? ontologyNameError(shownName) : null;
+  const localError = shownName ? text(ontologyNameError(shownName)) : null;
   const canSubmit = Boolean(label.trim() && shownName && !localError && !saving);
 
   const submit = async () => {
@@ -83,14 +85,15 @@ export function NewOntologyDialog({
       if (!res.ok) {
         const payload = await res.json().catch(() => ({}));
         const said = createErrorOf(res.status, payload?.detail, targets.length > 0);
-        if (said.field === 'name') setNameError(said.message);
-        else if (said.field === 'access') setAccessError(said.message);
-        else setFormError(said.message);
+        const shown = text(said.message);
+        if (said.field === 'name') setNameError(shown);
+        else if (said.field === 'access') setAccessError(shown);
+        else setFormError(shown);
         return;
       }
       onCreated((await res.json()) as CreatedOntology);
     } catch (error) {
-      setFormError(error instanceof Error ? error.message : t('failed'));
+      setFormError(text(errorText(error, msg('ontology.newOntologyDialog.failed'))));
     } finally {
       setSaving(false);
     }

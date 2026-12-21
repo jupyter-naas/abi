@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { authFetch } from '@/stores/auth';
 import { getApiUrl } from '@/lib/config';
@@ -38,6 +39,7 @@ export function OntologyMenuBar() {
   const tViews = useTranslations('ontology.views');
   const tSpacing = useTranslations('ontology.spacing');
   const tc = useTranslations('common');
+  const text = useText();
   const router = useRouter();
   const searchParams = useSearchParams();
   const spacing = ontologySpacing(searchParams?.toString() || '');
@@ -84,7 +86,7 @@ export function OntologyMenuBar() {
   const fileItems: MenuEntry[] = [
     { id: 'new-class', label: t('newClass'), disabled: !terms.enabled, onSelect: () => setNewTerm('class') },
     { id: 'new-property', label: t('newObjectProperty'), disabled: !terms.enabled, onSelect: () => setNewTerm('property') },
-    ...(terms.enabled ? [] : [{ id: 'no-create', kind: 'note' as const, label: terms.note }]),
+    ...(terms.enabled ? [] : [{ id: 'no-create', kind: 'note' as const, label: text(terms.note) }]),
     { id: 'sep-io', kind: 'separator' },
     { id: 'import', label: t('importOntology'), onSelect: () => filePage('import') },
     { id: 'export', label: t('exportOntology'), onSelect: () => filePage('export') },

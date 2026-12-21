@@ -4871,6 +4871,21 @@
       "columns": {
         "properties": "Propriétés"
       }
+    },
+    "create": {
+      "nameRequired": "Un nom est obligatoire.",
+      "nameStartsWithLetter": "Le nom doit commencer par une lettre.",
+      "namePascalCase": "Utilisez uniquement des lettres et des chiffres, en PascalCase (par ex. SalesPipeline).",
+      "nameReserved": "« {name} » est réservé : choisissez un autre nom.",
+      "nameTaken": "Une ontologie portant ce nom existe déjà.",
+      "nameInvalid": "Ce nom ne peut pas être utilisé.",
+      "mayNotCreate": "Vous ne pouvez pas créer d’ontologies dans cet espace de travail.",
+      "targetRefused": "Vous ne pouvez pas donner cette ontologie à l’une des cibles.",
+      "targetInvalid": "L’une des cibles ne peut pas recevoir cette ontologie.",
+      "failedStatus": "Échec de la création de l’ontologie ({status}).",
+      "menuOpenFirst": "Ouvrez une ontologie créée dans cet espace de travail pour ajouter des classes et des propriétés.",
+      "menuModuleReadOnly": "Les ontologies de module sont en lecture seule : créez une ontologie pour ajouter des classes et des propriétés.",
+      "menuReadOnlyHere": "Cette ontologie est en lecture seule ici : seul son espace de travail la modifie."
     }
   },
   "maps": {
