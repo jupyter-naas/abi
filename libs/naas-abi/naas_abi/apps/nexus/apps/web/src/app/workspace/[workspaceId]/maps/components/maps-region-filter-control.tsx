@@ -58,7 +58,6 @@ export function MapsRegionFilterControl({
     if (!open) setDraft('');
   }, [open]);
 
-
   function isChecked(region: string): boolean {
     if (selected.mode === 'all') return true;
     if (selected.mode === 'none') return false;

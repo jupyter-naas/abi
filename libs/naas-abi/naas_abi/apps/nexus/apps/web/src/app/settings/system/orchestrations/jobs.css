@@ -1491,14 +1491,25 @@ button.jobs-strip-cell:hover {
   }
 
   /* The frame bar on two lines: which runs, then the window and its arrows. The switches fill
-     their line (`fill`), so nothing drops onto a line of its own; their tabs keep narrow sides
-     so five windows fit beside the arrows. */
+     their line, so nothing drops onto a line of its own; their tabs keep narrow sides so five
+     windows fit beside the arrows. CSS, not the kit's `fill`: a phone gets it on the first paint. */
+  .orch-frame-bar > [role='tablist'],
   .orch-frame-controls {
     width: 100%;
+  }
+
+  .orch-frame-controls {
     flex-wrap: nowrap;
   }
 
+  .orch-frame-controls > [role='tablist'] {
+    flex: 1;
+  }
+
   .orch-frame-bar [role='tab'] {
+    flex: 1 1 0;
+    justify-content: center;
+    min-width: 0;
     padding-inline: var(--space-1);
   }
 

@@ -82,14 +82,14 @@ describe('Dialog', () => {
     const panel = document.querySelector('[role="dialog"]') as HTMLElement;
     expect(panel.parentElement?.className).toContain('max-md:items-end');
     expect(panel.className).toContain('max-md:max-w-none');
-    expect(panel.className).toContain('max-md:max-h-[90dvh]');
+    expect(panel.className).toContain('max-md:max-h-[min(90dvh,100%)]');
     expect(panel.className).toContain('max-w-md');
     await mounted.unmount();
 
     mounted = await mount(() => createElement(Dialog, { title: 'Editor', size: 'full', onClose: () => undefined }), {});
     const full = document.querySelector('[role="dialog"]') as HTMLElement;
     expect(full.className).toContain('phone:h-[100dvh]');
-    expect(full.className).not.toContain('max-md:max-h-[90dvh]');
+    expect(full.className).not.toContain('max-md:max-h-[min(90dvh,100%)]');
     expect(full.className).not.toContain('100vh');
   });
 

@@ -67,7 +67,6 @@ export function MapsCountryFilterControl({
     if (!open) setDraft('');
   }, [open]);
 
-
   function isChecked(country: string): boolean {
     if (selected.mode === 'all') return true;
     if (selected.mode === 'none') return false;

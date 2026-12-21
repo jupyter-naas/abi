@@ -8,7 +8,6 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Tabs } from '@/components/ui/tabs';
-import { useViewport } from '@/lib/use-viewport';
 import { absoluteTime } from '../data/data-model';
 import { Hint } from '../data/data-ui';
 import { TYPE_FILTERS, formatMs, runDuration, statusLabel, type TypeFilter } from './jobs-model';
@@ -46,13 +45,10 @@ export function RunsFrameBar({
   offset: number;
   onOffset: (offset: number) => void;
 }) {
-  // A phone: the bar takes two lines, each switch the width of its line (jobs.css).
-  const fill = useViewport().size === 'phone';
   return (
     <div className="orch-frame-bar" role="toolbar" aria-label="Runs frame">
       <Tabs
         variant="segmented"
-        fill={fill}
         label="Runs kind"
         value={kind}
         onChange={onKind}
@@ -61,7 +57,6 @@ export function RunsFrameBar({
       <span className="orch-frame-controls">
         <Tabs
           variant="segmented"
-          fill={fill}
           label="Timeline window"
           value={window}
           onChange={onWindow}

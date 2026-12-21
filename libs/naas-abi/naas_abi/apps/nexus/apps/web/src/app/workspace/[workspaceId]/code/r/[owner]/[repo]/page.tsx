@@ -6,11 +6,9 @@ import { useParams } from 'next/navigation';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
-  Check,
   ChevronDown,
   ChevronRight,
   Code,
-  Copy,
   File as FileIcon,
   Folder,
   GitBranch,
@@ -19,6 +17,7 @@ import {
   Loader2,
   UploadCloud,
 } from 'lucide-react';
+import { CopyButton } from '@/components/ui/copy-button';
 import { Dialog } from '@/components/ui/dialog';
 import { authFetch } from '@/stores/auth';
 import { readCodeRepos } from '@/lib/code-repos';
@@ -87,7 +86,6 @@ export default function RepoCodePage() {
   const [gitToken, setGitToken] = useState<{ username: string; token: string } | null>(null);
   const [tokenBusy, setTokenBusy] = useState(false);
   const [tokenErr, setTokenErr] = useState<string | null>(null);
-  const [copiedKey, setCopiedKey] = useState('');
 
   // Resolve branches + clone url + default ref once.
   useEffect(() => {
@@ -255,16 +253,6 @@ export default function RepoCodePage() {
         )
       : '';
 
-  const copyField = async (key: string, value: string) => {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopiedKey(key);
-      window.setTimeout(() => setCopiedKey(''), 1500);
-    } catch {
-      /* ignore */
-    }
-  };
-
   const generateToken = async () => {
     setTokenBusy(true);
     setTokenErr(null);
@@ -342,7 +330,6 @@ export default function RepoCodePage() {
           <Dialog
             open={cloneOpen}
             title="Clone over HTTPS"
-            aria-label="Clone repository"
             onClose={() => setCloneOpen(false)}
             description={
               isPrivate ? (
@@ -360,19 +347,12 @@ export default function RepoCodePage() {
             <div className="space-y-3 text-xs">
               {/* Plain URL — works, but git will prompt for the credentials above. */}
               <div>
-                <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                <div className="mb-1 text-caption font-medium uppercase tracking-wide text-muted-foreground">
                   Clone command
                 </div>
                 <div className="flex items-start gap-2 rounded-md border border-border bg-muted/30 p-2">
                   <code className="min-w-0 flex-1 break-all font-mono">{gitClone(cloneUrl)}</code>
-                  <button
-                    onClick={() => copyField('plain', gitClone(cloneUrl))}
-                    title="Copy"
-                    aria-label="Copy clone command"
-                    className="flex-shrink-0 text-muted-foreground hover:text-workspace-accent"
-                  >
-                    {copiedKey === 'plain' ? <Check size={13} /> : <Copy size={13} />}
-                  </button>
+                  <CopyButton value={gitClone(cloneUrl)} label="Copy clone command" className="-my-1 shrink-0" />
                 </div>
               </div>
 
@@ -399,7 +379,7 @@ export default function RepoCodePage() {
               ) : (
                 <div className="space-y-2">
                   <div>
-                    <div className="mb-1 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-workspace-accent">
+                    <div className="mb-1 flex items-center gap-1.5 text-caption font-medium uppercase tracking-wide text-workspace-accent">
                       <KeyRound size={11} />
                       Ready to paste — token embedded
                     </div>
@@ -407,14 +387,11 @@ export default function RepoCodePage() {
                       <code className="min-w-0 flex-1 break-all font-mono">
                         {gitClone(authedUrl)}
                       </code>
-                      <button
-                        onClick={() => copyField('authed', gitClone(authedUrl))}
-                        title="Copy"
-                        aria-label="Copy clone command with token"
-                        className="flex-shrink-0 text-muted-foreground hover:text-workspace-accent"
-                      >
-                        {copiedKey === 'authed' ? <Check size={13} /> : <Copy size={13} />}
-                      </button>
+                      <CopyButton
+                        value={gitClone(authedUrl)}
+                        label="Copy clone command with token"
+                        className="-my-1 shrink-0"
+                      />
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-muted-foreground">
@@ -422,18 +399,13 @@ export default function RepoCodePage() {
                       username{' '}
                       <span className="font-mono text-foreground">{gitToken.username}</span>
                     </span>
-                    <button
-                      onClick={() => copyField('token', gitToken.token)}
-                      title="Copy token"
-                      aria-label="Copy access token"
-                      className="inline-flex items-center gap-1 hover:text-workspace-accent"
-                    >
+                    <span className="inline-flex items-center gap-1">
                       token{' '}
                       <span className="font-mono text-foreground">
                         {gitToken.token.slice(0, 6)}…
                       </span>
-                      {copiedKey === 'token' ? <Check size={12} /> : <Copy size={12} />}
-                    </button>
+                      <CopyButton value={gitToken.token} label="Copy access token" className="-my-1" />
+                    </span>
                   </div>
                   <p className="text-amber-600 dark:text-amber-500">
                     Save this token now — it won’t be shown again.

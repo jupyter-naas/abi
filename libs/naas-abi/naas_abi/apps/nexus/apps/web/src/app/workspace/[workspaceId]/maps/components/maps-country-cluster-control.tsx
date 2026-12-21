@@ -28,7 +28,6 @@ export function MapsCountryClusterControl({
   const { ref: rootRef } = useDismiss<HTMLSpanElement>(open, setOpen);
   const panelId = useId();
 
-
   if (!visible) return null;
   const on = groupBy !== 'off';
 

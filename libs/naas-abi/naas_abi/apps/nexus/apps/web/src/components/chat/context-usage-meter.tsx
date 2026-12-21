@@ -40,7 +40,6 @@ export function ContextUsageMeter({ snapshot }: { snapshot: ContextUsageSnapshot
   const windowLabel = formatCompactTokens(snapshot.windowTokens);
   const percentLabel = formatUsagePercent(snapshot.percent);
 
-
   return (
     <div className="relative shrink-0" ref={rootRef}>
       <button
