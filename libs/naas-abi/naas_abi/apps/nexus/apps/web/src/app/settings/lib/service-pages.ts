@@ -4,6 +4,7 @@
  * what is connected (Resources), what is stored (Data). No React here:
  * src/middleware.ts imports it through the redirects.
  */
+import type { CatalogMessages } from '@/i18n/messages';
 import { safeDecode } from './page-helpers';
 
 export type ServicePageSection = 'system' | 'activity' | 'resources' | 'data';
@@ -14,8 +15,8 @@ export interface ServicePage {
   section: ServicePageSection;
   /** The last segment of the page's path. */
   slug: string;
-  /** Its sidebar label: the service view's label. */
-  label: string;
+  /** Its sidebar name, a key of `settings.platform.nav.items`: the service view's name. */
+  labelKey: keyof CatalogMessages['settings']['platform']['nav']['items'];
 }
 
 export const SECTION_PATHS: Record<ServicePageSection, string> = {
@@ -26,25 +27,25 @@ export const SECTION_PATHS: Record<ServicePageSection, string> = {
 };
 
 export const SERVICE_PAGES: readonly ServicePage[] = [
-  { service: 'discovery', section: 'system', slug: 'discovery', label: 'Discovery' },
-  { service: 'bus', section: 'system', slug: 'bus', label: 'Bus' },
-  { service: 'model_registry', section: 'resources', slug: 'models', label: 'Models' },
-  { service: 'secret', section: 'resources', slug: 'secrets', label: 'Secrets' },
-  { service: 'email', section: 'resources', slug: 'email', label: 'Email' },
-  { service: 'source_control', section: 'resources', slug: 'source-control', label: 'Source control' },
+  { service: 'discovery', section: 'system', slug: 'discovery', labelKey: 'discovery' },
+  { service: 'bus', section: 'system', slug: 'bus', labelKey: 'bus' },
+  { service: 'model_registry', section: 'resources', slug: 'models', labelKey: 'models' },
+  { service: 'secret', section: 'resources', slug: 'secrets', labelKey: 'secrets' },
+  { service: 'email', section: 'resources', slug: 'email', labelKey: 'email' },
+  { service: 'source_control', section: 'resources', slug: 'source-control', labelKey: 'sourceControl' },
   {
     service: 'coding_environment',
     section: 'resources',
     slug: 'coding-environments',
-    label: 'Coding environments',
+    labelKey: 'codingEnvironments',
   },
-  { service: 'triple_store', section: 'data', slug: 'knowledge-graph', label: 'Knowledge graph' },
-  { service: 'vector_store', section: 'data', slug: 'vector-store', label: 'Vector store' },
-  { service: 'document', section: 'data', slug: 'documents', label: 'Documents' },
-  { service: 'dataset', section: 'data', slug: 'datasets', label: 'Datasets' },
-  { service: 'object_storage', section: 'data', slug: 'object-storage', label: 'Object storage' },
-  { service: 'keyvalue', section: 'data', slug: 'key-value', label: 'Key-value' },
-  { service: 'cache', section: 'data', slug: 'cache', label: 'Cache' },
+  { service: 'triple_store', section: 'data', slug: 'knowledge-graph', labelKey: 'knowledgeGraph' },
+  { service: 'vector_store', section: 'data', slug: 'vector-store', labelKey: 'vectorStore' },
+  { service: 'document', section: 'data', slug: 'documents', labelKey: 'documents' },
+  { service: 'dataset', section: 'data', slug: 'datasets', labelKey: 'datasets' },
+  { service: 'object_storage', section: 'data', slug: 'object-storage', labelKey: 'objectStorage' },
+  { service: 'keyvalue', section: 'data', slug: 'key-value', labelKey: 'keyValue' },
+  { service: 'cache', section: 'data', slug: 'cache', labelKey: 'cache' },
 ];
 
 /**

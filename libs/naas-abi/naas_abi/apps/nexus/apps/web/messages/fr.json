@@ -1062,7 +1062,76 @@
         }
       }
     },
-    "platform": {}
+    "platform": {
+      "system": {
+        "data": {}
+      },
+      "title": "Paramètres de la plateforme",
+      "forbidden": {
+        "checkFailedTitle": "Votre accès n’a pas pu être vérifié",
+        "checkFailedBody": "Le service des permissions n’a pas répondu. Réessayez dans un instant.",
+        "noAccessTitle": "Vous n’avez pas accès à cette page",
+        "noAccessBody": "La plateforme affiche ce que vos permissions vous permettent d’ouvrir. Demandez l’accès à un administrateur de la plateforme."
+      },
+      "jobsBadgeTitle": "{more, select, true {{count}+ exécutions en échec} other {{count, plural, one {# exécution en échec} other {# exécutions en échec}}}} depuis votre dernière visite",
+      "nav": {
+        "groups": {
+          "access": "Accès",
+          "features": "Fonctionnalités",
+          "system": "Système",
+          "observability": "Observabilité",
+          "resources": "Ressources",
+          "data": "Données"
+        },
+        "items": {
+          "general": "Général",
+          "theme": "Thème",
+          "organizations": "Organisations",
+          "users": "Utilisateurs",
+          "groups": "Groupes",
+          "policies": "Stratégies",
+          "features": "Fonctionnalités",
+          "coreServices": "Services principaux",
+          "modules": "Modules",
+          "serviceAccounts": "Comptes de service",
+          "approvals": "Approbations des modules",
+          "simulator": "Simulateur",
+          "models": "Modèles",
+          "agents": "Agents",
+          "apps": "Applications",
+          "datasets": "Jeux de données",
+          "files": "Fichiers",
+          "ontologies": "Ontologies",
+          "orchestrations": "Orchestrations",
+          "search": "Recherche",
+          "vectors": "Vecteurs",
+          "overview": "Vue d’ensemble",
+          "services": "Services",
+          "discovery": "Découverte",
+          "nats": "NATS",
+          "bus": "Bus",
+          "layers": "Couches",
+          "diagrams": "Diagrammes",
+          "traces": "Traces",
+          "activity": "Activité",
+          "requests": "Requêtes",
+          "workflows": "Workflows",
+          "drives": "Lecteurs",
+          "tables": "Tables Nexus",
+          "secrets": "Secrets",
+          "email": "E-mail",
+          "sourceControl": "Gestion de versions",
+          "codingEnvironments": "Environnements de code",
+          "knowledgeGraph": "Graphe de connaissances",
+          "vectorStore": "Base vectorielle",
+          "documents": "Documents",
+          "objectStorage": "Stockage d’objets",
+          "keyValue": "Clé-valeur",
+          "cache": "Cache",
+          "unknownService": "Service"
+        }
+      }
+    }
   },
   "admin": {},
   "access": {},

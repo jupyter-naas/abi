@@ -3,6 +3,7 @@
 /** What super admins changed or revealed lately, across services. */
 import { useEffect, useState } from 'react';
 import { History, type LucideIcon } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import type { DataApi, Failure } from './data-api';
 import type { AuditEntry } from './data-types';
 import { Dialog } from '@/components/ui/dialog';
@@ -16,9 +17,12 @@ import { SERVICE_PAGES } from '../../lib/service-pages';
 import { genericView } from './services/registry';
 
 /** A service's name and icon as the sidebar draws them, without loading its view. */
-function serviceIdentity(service: string): { label: string; icon: LucideIcon } {
+function serviceIdentity(
+  service: string,
+  name: (key: (typeof SERVICE_PAGES)[number]['labelKey']) => string
+): { label: string; icon: LucideIcon } {
   const page = SERVICE_PAGES.find((p) => p.service === service);
-  if (page && Object.hasOwn(SERVICE_ICONS, service)) return { label: page.label, icon: SERVICE_ICONS[service] };
+  if (page && Object.hasOwn(SERVICE_ICONS, service)) return { label: name(page.labelKey), icon: SERVICE_ICONS[service] };
   const generic = genericView(service);
   return { label: generic.label, icon: generic.icon };
 }
@@ -34,6 +38,7 @@ export function RecentChanges({
   onOpen: (service: string, id: string | null) => void;
   onClose: () => void;
 }) {
+  const tNav = useTranslations('settings.platform.nav.items');
   const [entries, setEntries] = useState<AuditEntry[] | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
   useEffect(() => {
@@ -62,7 +67,7 @@ export function RecentChanges({
       {grouped && grouped.length > 0 && (
         <ol className="data-history data-history-wide">
           {grouped.map((e, i) => {
-            const view = serviceIdentity(e.service);
+            const view = serviceIdentity(e.service, tNav);
             const Icon = view.icon;
             return (
               <HistoryItem

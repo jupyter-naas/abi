@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { loadServiceView, loadedServiceView, SERVICE_VIEW_NAMES } from '../system/data/services/registry';
+import { testTranslator } from '@/i18n/testing';
 import { SERVICE_ICONS } from './nav';
+
+const t = testTranslator('en');
 import { SERVICE_HOMES, SERVICE_PAGES, serviceForPage, servicePagePath, servicePagesIn } from './service-pages';
 
 // What GET /api/sysadmin/resources lists (services/sysadmin/factory.py build_resource_admin).
@@ -38,7 +41,7 @@ describe('service pages', () => {
       const view = views[index];
       expect(view.name).toBe(page.service);
       expect(loadedServiceView(page.service)).toBe(view);
-      expect([page.service, page.label]).toEqual([page.service, view.label]);
+      expect([page.service, t(`settings.platform.nav.items.${page.labelKey}`)]).toEqual([page.service, view.label]);
       expect(SERVICE_ICONS[page.service]).toBe(view.icon);
     }
   });

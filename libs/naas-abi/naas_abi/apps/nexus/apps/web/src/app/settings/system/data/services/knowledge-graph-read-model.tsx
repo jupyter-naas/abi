@@ -10,6 +10,7 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import { DatabaseZap, RefreshCw } from 'lucide-react';
+import { useFormatter } from 'next-intl';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
@@ -32,6 +33,7 @@ export function readModelSummary(view: ReadModelView): string {
 }
 
 export function KnowledgeGraphReadModel() {
+  const format = useFormatter();
   const [view, setView] = useState<ReadModelView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -111,7 +113,7 @@ export function KnowledgeGraphReadModel() {
       ) : null}
       {last ? (
         <p className="text-sm text-muted-foreground" data-testid="read-model-last" title={last.finished_at}>
-          Last rebuilt here {computedAgo(last.finished_at) ?? last.finished_at}: {formatCount(last.counted)} counted,{' '}
+          Last rebuilt here {computedAgo(format, last.finished_at) ?? last.finished_at}: {formatCount(last.counted)} counted,{' '}
           {formatCount(last.removed)} removed
           {last.failed.length ? `, ${last.failed.length} failed` : ''}.
         </p>

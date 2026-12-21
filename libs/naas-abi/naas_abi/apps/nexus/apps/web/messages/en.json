@@ -1062,7 +1062,76 @@
         }
       }
     },
-    "platform": {}
+    "platform": {
+      "system": {
+        "data": {}
+      },
+      "title": "Platform settings",
+      "forbidden": {
+        "checkFailedTitle": "Your access could not be checked",
+        "checkFailedBody": "The permission service did not answer. Try again in a moment.",
+        "noAccessTitle": "You do not have access to this page",
+        "noAccessBody": "The platform shows what your permissions let you open. Ask a platform administrator for access."
+      },
+      "jobsBadgeTitle": "{more, select, true {{count}+ failed runs} other {{count, plural, one {# failed run} other {# failed runs}}}} since you last looked",
+      "nav": {
+        "groups": {
+          "access": "Access",
+          "features": "Features",
+          "system": "System",
+          "observability": "Observability",
+          "resources": "Resources",
+          "data": "Data"
+        },
+        "items": {
+          "general": "General",
+          "theme": "Theme",
+          "organizations": "Organizations",
+          "users": "Users",
+          "groups": "Groups",
+          "policies": "Policies",
+          "features": "Features",
+          "coreServices": "Core Services",
+          "modules": "Modules",
+          "serviceAccounts": "Service accounts",
+          "approvals": "Module approvals",
+          "simulator": "Simulator",
+          "models": "Models",
+          "agents": "Agents",
+          "apps": "Apps",
+          "datasets": "Datasets",
+          "files": "Files",
+          "ontologies": "Ontologies",
+          "orchestrations": "Orchestrations",
+          "search": "Search",
+          "vectors": "Vectors",
+          "overview": "Overview",
+          "services": "Services",
+          "discovery": "Discovery",
+          "nats": "NATS",
+          "bus": "Bus",
+          "layers": "Layers",
+          "diagrams": "Diagrams",
+          "traces": "Traces",
+          "activity": "Activity",
+          "requests": "Requests",
+          "workflows": "Workflows",
+          "drives": "Drives",
+          "tables": "Nexus tables",
+          "secrets": "Secrets",
+          "email": "Email",
+          "sourceControl": "Source control",
+          "codingEnvironments": "Coding environments",
+          "knowledgeGraph": "Knowledge graph",
+          "vectorStore": "Vector store",
+          "documents": "Documents",
+          "objectStorage": "Object storage",
+          "keyValue": "Key-value",
+          "cache": "Cache",
+          "unknownService": "Service"
+        }
+      }
+    }
   },
   "admin": {},
   "access": {},
