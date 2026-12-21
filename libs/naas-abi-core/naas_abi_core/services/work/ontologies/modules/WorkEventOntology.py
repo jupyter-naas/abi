@@ -4,7 +4,8 @@ authorizes, the operation named in ``operation``. A person's own operations
 record it through ``WorkService._record``; a coordinator's writes for its
 person (``CheckedTaskAgents``) record it as ``coordinator_<write>``, and a
 run's agent's writes on its own task (``WorkService.agent_task``) as
-``agent_<operation>``.
+``agent_<operation>``. A coordinator's settled proposal's writes record it as
+``proposal_<write>`` (``OrganisationProposalTasks``).
 
 Ids only: no event holds a title, a description, a note's or a message's
 text, a file's content, a tool's arguments or a secret."""
@@ -363,6 +364,8 @@ OPERATION_EVENTS: dict[str, type[_WorkEvent]] = {
     "coordinator_new_task": WorkTaskCreated,
     "coordinator_subtask": WorkTaskCreated,
     "agent_create_task": WorkTaskCreated,
+    "proposal_file": WorkTaskCreated,
+    "proposal_subtask": WorkTaskCreated,
     "agent_add_subtask": WorkTaskCreated,
     "agent_split": WorkTaskCreated,
     "update_task": WorkTaskUpdated,
@@ -381,6 +384,7 @@ OPERATION_EVENTS: dict[str, type[_WorkEvent]] = {
     "add_note": WorkNoteAdded,
     "coordinator_note": WorkNoteAdded,
     "agent_note": WorkNoteAdded,
+    "proposal_note": WorkNoteAdded,
     "agent_note_to": WorkNoteAdded,
     "agent_note_at": WorkNoteAdded,
     "add_file": WorkTaskFileChanged,

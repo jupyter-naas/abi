@@ -2,6 +2,7 @@
 gives its last ones, and never stops the others'."""
 
 from dataclasses import dataclass
+from datetime import UTC
 
 import pytest
 
@@ -297,3 +298,102 @@ async def test_each_checked_write_of_a_coordinator_is_audited_by_its_ids(monkeyp
         ("coordinator_unlink", {"task": 44, "other": 44}),
     ]
     assert "secret" not in repr(audited)
+
+
+class ProposalBoard:
+    """The board's side of a settled proposal: what it wrote."""
+
+    def __init__(self) -> None:
+        self.wrote: list[str] = []
+
+    async def file(self, proposal, author, note):
+        self.wrote.append("file")
+        return 46, "Incoming"
+
+    async def subtask(self, proposal, parent_id, note):
+        self.wrote.append("subtask")
+        return 47
+
+    async def note(self, task_id, author, body):
+        self.wrote.append("note")
+
+
+async def test_each_write_of_a_settled_proposal_is_audited_by_its_ids(monkeypatch):
+    """A coordinator's settled proposal records `proposal_<write>` with its ids and the person whose agent proposed
+    it: never the proposal's title, description or the note's text."""
+    from datetime import datetime
+
+    from naas_abi_core.services.work.coordinators.domain.proposal_models import (
+        Proposal,
+    )
+
+    board = ProposalBoard()
+    monkeypatch.setattr(organisation_adapters, "_joined", lambda *a: board)
+    audited: list[tuple[str, dict]] = []
+
+    def audit(operation, ids):
+        audited.append((operation, ids))
+
+    tasks = organisation_adapters.OrganisationProposalTasks(
+        TaskScope(),
+        audit=audit,  # type: ignore[arg-type]
+    )
+    proposal = Proposal(
+        id=3,
+        project_id=7,
+        origin_id=44,
+        by="s-44",
+        title="A secret title",
+        description="A secret body",
+        at=datetime(2026, 1, 1, tzinfo=UTC),
+        person="usr_mia",
+    )
+    assert await tasks.file(proposal, "coordinator", "A secret note") == (
+        46,
+        "Incoming",
+    )
+    assert await tasks.subtask(proposal, 44, "A secret note") == 47
+    await tasks.note(44, "coordinator", "A secret note")
+    # A task that is gone: refused, nothing written, nothing audited.
+    with pytest.raises(organisation_adapters.ProposalRefused):
+        await tasks.note(99, "coordinator", "A secret note")
+    assert board.wrote == ["file", "subtask", "note"]
+    assert audited == [
+        (
+            "proposal_file",
+            {"project": 7, "task": 46, "proposal": 3, "person": "usr_mia"},
+        ),
+        (
+            "proposal_subtask",
+            {"project": 7, "task": 47, "other": 44, "proposal": 3, "person": "usr_mia"},
+        ),
+        ("proposal_note", {"task": 44}),
+    ]
+    assert "secret" not in repr(audited)
+
+
+def test_the_events_of_a_settled_proposal_are_those_of_its_actions():
+    from naas_abi_core.services.work.ontologies.modules.WorkEventOntology import (
+        OPERATION_EVENTS,
+        work_event,
+    )
+
+    for write, event in (
+        ("proposal_file", "WorkTaskCreated"),
+        ("proposal_subtask", "WorkTaskCreated"),
+        ("proposal_note", "WorkNoteAdded"),
+    ):
+        assert OPERATION_EVENTS[write].__name__ == event
+    made = work_event(
+        "proposal_file",
+        {
+            "workspace": "w",
+            "project": 7,
+            "task": 46,
+            "proposal": 3,
+            "person": "usr_mia",
+        },
+        "usr_mia",
+    )
+    assert made is not None
+    assert (made.task_id, made.proposal_id, made.person) == ("46", "3", "usr_mia")
