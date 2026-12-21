@@ -653,6 +653,8 @@ def test_a_revoked_git_token_is_recorded_by_its_name() -> None:
     minted = adapter.mint_revocable_git_token(user_id="alice")
 
     svc.revoke_git_token(name=minted.name, user_id="alice")
+    # Gone already: nothing is revoked, nothing is recorded.
+    svc.revoke_git_token(name=minted.name, user_id="alice")
 
     (revoked,) = [e for e in events.published if isinstance(e, GitTokenRevoked)]
     assert (revoked.username, revoked.token_name) == ("alice", minted.name)

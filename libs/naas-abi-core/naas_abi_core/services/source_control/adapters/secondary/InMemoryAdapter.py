@@ -726,8 +726,8 @@ class InMemoryAdapter(ISourceControlAdapter):
 
     def revoke_git_token(
         self, *, user_id: str, name: str, external_id: str | None = None
-    ) -> None:
-        self._git_tokens.get(user_id, {}).pop(name, None)
+    ) -> bool:
+        return self._git_tokens.get(user_id, {}).pop(name, None) is not None
 
     def git_token_names(self, user_id: str) -> list[str]:
         """The names of the user's tokens that are not revoked (for tests)."""

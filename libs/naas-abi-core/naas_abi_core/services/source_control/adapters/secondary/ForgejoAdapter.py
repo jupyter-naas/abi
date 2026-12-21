@@ -1529,7 +1529,7 @@ class ForgejoAdapter(ISourceControlAdapter):
 
     def revoke_git_token(
         self, *, user_id: str, name: str, external_id: str | None = None
-    ) -> None:
+    ) -> bool:
         # The same endpoint family as the mint: BASIC auth as the user. A token
         # that is gone already answers 404, which is not an error here.
         password = self._user_password(user_id, external_id)
@@ -1540,7 +1540,8 @@ class ForgejoAdapter(ISourceControlAdapter):
                 basic_auth=(user_id, password),
             )
         except RepoNotFoundError:
-            return
+            return False
+        return True
 
     def _user_password(self, user_id: str, external_id: str | None) -> str:
         """A throwaway password of the forge user, set by the admin, for one

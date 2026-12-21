@@ -628,9 +628,10 @@ class ISourceControlAdapter(ABC):
     @abstractmethod
     def revoke_git_token(
         self, *, user_id: str, name: str, external_id: str | None = None
-    ) -> None:
+    ) -> bool | None:
         """Revoke the git token ``name`` of the forge user ``user_id``. A token
-        that is gone already is not an error."""
+        that is gone already is not an error: False then. None: the adapter
+        cannot tell (a client of the owner, which records it)."""
         raise NotImplementedError()
 
     @abstractmethod
