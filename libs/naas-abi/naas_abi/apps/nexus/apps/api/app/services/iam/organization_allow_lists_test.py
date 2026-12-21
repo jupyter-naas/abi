@@ -188,6 +188,50 @@ def test_a_module_denied_in_part_the_deployment_does_not_list_stops_the_conversi
     assert offer_of(done.document).agents == {("remote.hr", "Leave")}
 
 
+ORG_WITHOUT_JOBS = [
+    {
+        "sid": "Modules",
+        "effect": "Allow",
+        "actions": ["module:*"],
+        "resources": [
+            f"${{scope}}/module:{t}/*" for t in module_scopes.TYPES if t != module_scopes.JOB
+        ],
+    },
+    WILDCARDS[1],
+]
+
+
+def test_what_its_workspaces_offer_of_a_module_type_it_had_no_wildcard_for_is_allowed():
+    """bob dev: the older ceiling had no wildcard for jobs, its workspaces offer some (their
+    offers widened, the organization left as it was): the organization's bound refused them.
+    Converted, it allows them; a job no workspace offers stays out."""
+    document = {
+        "version": POLICY_VERSION,
+        "statements": [*ORG_WITHOUT_JOBS, *offer_statements(Offer.of(features=["chat"]))],
+    }
+    universe = UNIVERSE.merged(Universe(jobs=frozenset({("acme.etl", "Load")})))
+    offered = Offer.of(jobs=[("acme.ops", "*")])
+    done = organization_allow_lists.convert(
+        document, universe=universe, features=ENABLED, offered=offered
+    )
+    assert done is not None and is_allow_list(done.document)
+    assert offer_of(done.document).jobs == {("acme.ops", "*")}
+    assert done.added["jobs"] == ["acme.ops/*"]
+    # Without what its workspaces offer, no job: the type had no wildcard.
+    alone = organization_allow_lists.convert(document, universe=universe, features=ENABLED)
+    assert alone is not None and offer_of(alone.document).jobs == frozenset()
+
+
+def test_what_it_denied_stays_out_though_a_workspace_offers_it():
+    offered = Offer.of(agents=[("acme.sales", "Pricing"), ("acme.sales", "Helper")])
+    done = organization_allow_lists.convert(
+        _older(TURNED_OFF), universe=UNIVERSE, features=ENABLED, offered=offered
+    )
+    assert done is not None
+    agents = offer_of(done.document).agents
+    assert ("acme.sales", "Helper") in agents and ("acme.sales", "Pricing") not in agents
+
+
 # -- at start -------------------------------------------------------------------------
 
 
