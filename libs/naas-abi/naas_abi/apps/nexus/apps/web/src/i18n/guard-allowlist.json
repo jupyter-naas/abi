@@ -22,5 +22,20 @@
     "text": "Main branch",
     "file": "src/stores/workspace.ts",
     "reason": "Record data of a workspace branch (WorkspaceBranch.description) that no page renders."
+  },
+  {
+    "text": "halyard-text, Arial, sans-serif",
+    "file": "src/app/organizations/[orgId]/settings/branding/org-branding-settings.tsx",
+    "reason": "An example CSS font-family value in a placeholder: font names, the same in every language."
+  },
+  {
+    "text": "2.5rem 3rem 3rem",
+    "file": "src/app/organizations/[orgId]/settings/branding/org-branding-settings.tsx",
+    "reason": "An example CSS padding value in a placeholder, not words."
+  },
+  {
+    "text": "Failed to fetch branding",
+    "file": "src/stores/organization.ts",
+    "reason": "brandingError is a flag: the org sign-in page only tests it and shows its own message (auth namespace), never this text."
   }
 ]

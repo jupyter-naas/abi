@@ -11,23 +11,23 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Plus, Search } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
 import { OTHERS_GROUP } from '@/lib/workspace-picker';
 import '@/components/shell/sidebar/search-picker.css';
-
-const NO_GROUP_LABEL = `${OTHERS_GROUP} (no group)`;
 
 type GroupRow =
   | { kind: 'none' }
   | { kind: 'existing'; name: string }
   | { kind: 'create'; name: string };
 
-function buildRows(query: string, existingGroups: string[]): GroupRow[] {
+/** `noGroupLabel`: the name of the row for no group, in the page's language. */
+function buildRows(query: string, existingGroups: string[], noGroupLabel: string): GroupRow[] {
   const q = query.trim().toLowerCase();
   const rows: GroupRow[] = [];
   if (
     !q ||
-    NO_GROUP_LABEL.toLowerCase().includes(q) ||
+    noGroupLabel.toLowerCase().includes(q) ||
     OTHERS_GROUP.toLowerCase().includes(q)
   ) {
     rows.push({ kind: 'none' });
@@ -74,6 +74,8 @@ export function WorkspaceGroupSelect({
   existingGroups: string[];
   disabled?: boolean;
 }) {
+  const t = useTranslations('settings.organization.workspaces.groupSelect');
+  const NO_GROUP_LABEL = t('noGroup', { others: OTHERS_GROUP });
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
@@ -90,7 +92,7 @@ export function WorkspaceGroupSelect({
   const searchRef = useRef<HTMLInputElement>(null);
   const listId = useId();
 
-  const rows = useMemo(() => buildRows(query, existingGroups), [query, existingGroups]);
+  const rows = useMemo(() => buildRows(query, existingGroups, NO_GROUP_LABEL), [query, existingGroups, NO_GROUP_LABEL]);
   const optionCount = rows.length;
   const active = optionCount ? Math.min(activeIndex, optionCount - 1) : 0;
 
@@ -193,7 +195,7 @@ export function WorkspaceGroupSelect({
         // The field style of the form's text inputs (Name...): same text size, height and border.
         className="account-profile-field-input flex items-center justify-between gap-2 text-left disabled:cursor-default"
         data-group-trigger=""
-        aria-label={`Workspace group: ${triggerLabel}`}
+        aria-label={t('triggerLabel', { group: triggerLabel })}
         aria-expanded={open}
         aria-haspopup="listbox"
         aria-controls={open ? listId : undefined}
@@ -236,10 +238,10 @@ export function WorkspaceGroupSelect({
                     pick(active);
                   }
                 }}
-                placeholder="Search or create group…"
+                placeholder={t('searchPlaceholder')}
                 className="min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none focus-visible:ring-0 placeholder:text-muted-foreground"
                 role="combobox"
-                aria-label="Search workspace groups"
+                aria-label={t('searchLabel')}
                 aria-autocomplete="list"
                 aria-expanded={open}
                 aria-controls={listId}
@@ -247,7 +249,7 @@ export function WorkspaceGroupSelect({
               />
             </div>
             <div className="min-h-0 overflow-y-auto">
-              <div id={listId} role="listbox" aria-label="Workspace group">
+              <div id={listId} role="listbox" aria-label={t('listLabel')}>
                 {rows.map((row, index) => {
                   const checked = isRowSelected(row, value);
                   const label =
@@ -255,7 +257,7 @@ export function WorkspaceGroupSelect({
                       ? NO_GROUP_LABEL
                       : row.kind === 'existing'
                         ? row.name
-                        : `Create “${row.name}”`;
+                        : t('create', { name: row.name });
                   return (
                     <button
                       key={rowKey(row, index)}
@@ -286,7 +288,7 @@ export function WorkspaceGroupSelect({
               </div>
               {!rows.length && (
                 <p role="status" className="px-3 py-4 text-sm text-muted-foreground">
-                  Type a name to create a new group.
+                  {t('hint')}
                 </p>
               )}
             </div>

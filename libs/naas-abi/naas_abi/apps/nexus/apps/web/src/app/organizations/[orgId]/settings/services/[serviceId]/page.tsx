@@ -4,6 +4,7 @@ import { useMemo } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { ArrowLeft, ExternalLink } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { useSuperadminAccess } from '@/hooks/use-superadmin-access';
 import { DOCKER_SERVICES, buildServiceUrl, resolveServiceHost } from '@/lib/docker-services';
 import { buttonVariants } from '@/components/ui/button';
@@ -12,6 +13,7 @@ import { ServicesForbidden } from '../services-forbidden';
 
 export default function ServiceDetailPage() {
   const params = useParams();
+  const t = useTranslations('settings.organization.services');
   const serviceId = typeof params?.serviceId === 'string' ? params.serviceId : '';
   const servicesPath = orgSettingsSectionPath(params?.orgId as string, 'services');
   const service = useMemo(() => DOCKER_SERVICES.find((s) => s.id === serviceId), [serviceId]);
@@ -21,7 +23,7 @@ export default function ServiceDetailPage() {
   if (authState === 'checking') {
     return (
       <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
-        Checking access...
+        {t('checkingAccess')}
       </div>
     );
   }
@@ -32,9 +34,9 @@ export default function ServiceDetailPage() {
     return (
       <div className="space-y-3 p-6">
         <Link href={servicesPath} className={buttonVariants({ variant: 'secondary' })}>
-          <ArrowLeft size={16} /> All services
+          <ArrowLeft size={16} /> {t('allServices')}
         </Link>
-        <p className="text-sm text-muted-foreground">Service not found.</p>
+        <p className="text-sm text-muted-foreground">{t('notFound')}</p>
       </div>
     );
   }
@@ -47,13 +49,13 @@ export default function ServiceDetailPage() {
       <header className="flex flex-shrink-0 items-center justify-between gap-4 border-b border-border px-6 py-4">
         <div className="flex min-w-0 items-center gap-3">
           <Link href={servicesPath} className={buttonVariants({ variant: 'secondary' })}>
-            <ArrowLeft size={16} /> All services
+            <ArrowLeft size={16} /> {t('allServices')}
           </Link>
           <div className="min-w-0">
             <h2 className="text-lg font-semibold">{service.label}</h2>
             <p className="truncate text-xs text-muted-foreground">
               {service.description}
-              {embeddable ? `, embedded from ${url}` : ''}
+              {embeddable ? t('embeddedFrom', { url }) : ''}
             </p>
           </div>
         </div>
@@ -65,7 +67,7 @@ export default function ServiceDetailPage() {
             className={buttonVariants({ variant: 'secondary' })}
           >
             <ExternalLink size={14} />
-            Open in new tab
+            {t('openInNewTab')}
           </a>
         </div>
       </header>
@@ -74,10 +76,11 @@ export default function ServiceDetailPage() {
         {!embeddable ? (
           <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center">
             <p className="max-w-md text-sm text-muted-foreground">
-              <span className="font-medium text-foreground">{service.label}</span> can&apos;t be
-              embedded here, it refuses to load inside a frame (
-              <code className=" bg-muted px-1 py-0.5">X-Frame-Options: DENY</code>). Open
-              it in a new tab instead.
+              {t.rich('notEmbeddable', {
+                name: service.label,
+                strong: (chunks) => <span className="font-medium text-foreground">{chunks}</span>,
+                code: (chunks) => <code className=" bg-muted px-1 py-0.5">{chunks}</code>,
+              })}
             </p>
           </div>
         ) : (

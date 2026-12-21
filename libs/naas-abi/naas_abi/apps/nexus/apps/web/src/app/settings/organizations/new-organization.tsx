@@ -9,12 +9,10 @@ import { OrgSettingsSectionCard } from '@/app/organizations/[orgId]/settings/com
 import { Notice } from '@/components/ui/notice';
 import { Card } from '@/components/ui/card';
 import {
-  ADDRESS_FIELDS,
-  CONTACT_FIELDS,
-  ORGANIZATION_FIELDS,
   identityCreateFields,
   identityFrom,
   normalizeWebsite,
+  useIdentityFields,
   type IdentityFieldSpec,
   type OrganizationIdentity,
 } from '@/app/organizations/[orgId]/settings/general/identity';
@@ -42,6 +40,7 @@ export function NewOrganization({
   fetcher?: Fetcher;
   navigate: (href: string) => void;
 }) {
+  const { organization: ORGANIZATION_FIELDS, contact: CONTACT_FIELDS, address: ADDRESS_FIELDS } = useIdentityFields();
   const [values, setValues] = useState<OrganizationIdentity>(() => identityFrom({}));
   const [slug, setSlug] = useState('');
   const [slugEdited, setSlugEdited] = useState(false);

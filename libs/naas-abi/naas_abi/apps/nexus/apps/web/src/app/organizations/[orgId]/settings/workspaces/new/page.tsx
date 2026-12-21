@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import { Brush, Camera, Check, Palette, Save, Trash2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Field } from '@/components/ui/field';
@@ -67,6 +68,8 @@ export default function OrgCreateWorkspacePage() {
   const params = useParams();
   const router = useRouter();
   const orgId = params.orgId as string;
+  const t = useTranslations('settings.organization.workspaceNew');
+  const tc = useTranslations('common');
   const listHref = orgSettingsSectionPath(orgId, 'workspaces');
   const currentUserId = useAuthStore((state) => state.user?.id);
 
@@ -161,11 +164,11 @@ export default function OrgCreateWorkspacePage() {
     event.target.value = '';
     if (!file) return;
     if (!LOGO_TYPES.includes(file.type)) {
-      setError('Please choose a PNG, JPG, GIF, WEBP or SVG image.');
+      setError(t('logo.invalidType'));
       return;
     }
     if (file.size > LOGO_MAX_BYTES) {
-      setError('The logo must be less than 5MB.');
+      setError(t('logo.tooLarge'));
       return;
     }
     setError('');
@@ -198,7 +201,7 @@ export default function OrgCreateWorkspacePage() {
         ),
       });
       if (!res.ok) {
-        const detail = await readApiError(res, `Failed to create the workspace (HTTP ${res.status}).`);
+        const detail = await readApiError(res, t('failedStatus', { status: res.status }));
         const aboutAdmin = adminRefusal(res.status, detail);
         if (aboutAdmin) {
           setAdminError(aboutAdmin);
@@ -216,17 +219,15 @@ export default function OrgCreateWorkspacePage() {
           body: form,
         });
         if (!upload.ok) {
-          throw new Error(
-            `Workspace created, but the logo could not be uploaded: ${await readApiError(
-              upload,
-              `HTTP ${upload.status}`
-            )}. Upload it from the workspace settings.`
-          );
+          const reason = await readApiError(upload, `HTTP ${upload.status}`);
+          setError(t('logo.uploadFailed', { reason }));
+          setCreating(false);
+          return;
         }
       }
       router.push(listHref);
     } catch (err) {
-      setError(err instanceof Error && err.message ? err.message : 'Failed to create the workspace');
+      setError(err instanceof Error && err.message ? err.message : t('failed'));
       setCreating(false);
     }
   };
@@ -237,8 +238,8 @@ export default function OrgCreateWorkspacePage() {
   return (
     <div className="workspace-general org-create-workspace space-y-6">
       <AccountPageHeader
-        title="Create workspace"
-        subtitle="Add a workspace to this organization. Pick its workspace admin (you, by default) and optional instances; org admins reach every workspace."
+        title={t('title')}
+        subtitle={t('subtitle')}
         actions={
           <div className="org-create-workspace-actions">
             <button
@@ -248,7 +249,7 @@ export default function OrgCreateWorkspacePage() {
               className="org-settings-users-secondary-button"
               data-action="cancel"
             >
-              Cancel
+              {tc('cancel')}
             </button>
             <button
               type="button"
@@ -258,7 +259,7 @@ export default function OrgCreateWorkspacePage() {
               data-action="create"
             >
               <Save size={16} />
-              {creating ? 'Creating...' : 'Create workspace'}
+              {creating ? t('creating') : t('create')}
             </button>
           </div>
         }
@@ -295,18 +296,17 @@ export default function OrgCreateWorkspacePage() {
             onClick={() => fileInputRef.current?.click()}
             disabled={creating}
             className="account-profile-avatar-upload-button"
-            title="Choose a logo"
-            aria-label="Choose a logo"
+            title={t('logo.choose')}
+            aria-label={t('logo.choose')}
           >
             <Camera size={16} />
           </button>
         </div>
         <div className="min-w-0">
-          <h3 className="account-profile-avatar-info-name">{trimmedName || 'New workspace'}</h3>
+          <h3 className="account-profile-avatar-info-name">{trimmedName || t('placeholderName')}</h3>
           <p className="account-profile-avatar-info-email">/{effectiveSlug || 'slug'}</p>
           <p className="account-profile-avatar-info-hint">
-            Logo: PNG, JPG, GIF, WEBP or SVG, max 5MB, uploaded when the workspace is created.
-            Without a logo, the first letter of the name is shown.
+            {t('logo.hint')}
           </p>
           {logoFile && (
             <button
@@ -315,7 +315,7 @@ export default function OrgCreateWorkspacePage() {
               className="mt-1 flex items-center gap-1.5 px-3 py-2 text-sm text-red-500 transition-colors hover:bg-red-500/10"
             >
               <Trash2 size={14} />
-              Remove logo
+              {t('logo.remove')}
             </button>
           )}
         </div>
@@ -326,14 +326,14 @@ export default function OrgCreateWorkspacePage() {
           {/* As Workspace › General: Name and Slug side by side, then Workspace Group. */}
           <div className="account-profile-field">
             <label className="account-profile-field-label" htmlFor="create-workspace-name">
-              Name
+              {tc('name')}
             </label>
             <input
               id="create-workspace-name"
               type="text"
               value={name}
               onChange={(event) => setName(event.target.value)}
-              placeholder="Name"
+              placeholder={tc('name')}
               maxLength={200}
               disabled={creating}
               className="account-profile-field-input"
@@ -342,7 +342,7 @@ export default function OrgCreateWorkspacePage() {
           </div>
           <div className="account-profile-field">
             <label className="account-profile-field-label" htmlFor="create-workspace-slug">
-              Slug
+              {t('slug')}
             </label>
             <input
               id="create-workspace-slug"
@@ -359,14 +359,13 @@ export default function OrgCreateWorkspacePage() {
             />
             {effectiveSlug && !slugValid && (
               <span className="account-profile-field-label org-create-workspace-hint">
-                Lowercase letters, digits and dashes; at least two characters, no dash at either
-                end.
+                {t('slugInvalid')}
               </span>
             )}
           </div>
           <div className="account-profile-field">
             <label className="account-profile-field-label" htmlFor="create-workspace-group">
-              Workspace Group
+              {t('group')}
             </label>
             <WorkspaceGroupSelect
               id="create-workspace-group"
@@ -377,7 +376,7 @@ export default function OrgCreateWorkspacePage() {
             />
           </div>
           <div className="account-profile-field" data-field="workspace-admin">
-            <label className="account-profile-field-label">Workspace admin</label>
+            <label className="account-profile-field-label">{t('admin')}</label>
             <WorkspaceOwnerSelect
               orgId={orgId}
               value={adminId}
@@ -398,7 +397,7 @@ export default function OrgCreateWorkspacePage() {
         <div className="account-profile-field">
           <div className="account-profile-bio-header">
             <label className="account-profile-field-label" htmlFor="create-workspace-description">
-              Description
+              {tc('description')}
             </label>
             <span className="account-profile-bio-count">
               {description.length} / {DESCRIPTION_MAX_LENGTH}
@@ -408,7 +407,7 @@ export default function OrgCreateWorkspacePage() {
             id="create-workspace-description"
             value={description}
             onChange={(event) => setDescription(event.target.value.slice(0, DESCRIPTION_MAX_LENGTH))}
-            placeholder="What is this workspace for?"
+            placeholder={t('descriptionPlaceholder')}
             rows={4}
             maxLength={DESCRIPTION_MAX_LENGTH}
             disabled={creating}
@@ -428,12 +427,12 @@ export default function OrgCreateWorkspacePage() {
         title={
           <span className="flex items-center gap-2">
             <Palette size={16} className="text-muted-foreground" />
-            Colors
+            {t('colors.title')}
           </span>
         }
       >
         <div className="space-y-6">
-          <Field label="Primary Color" hint={`Current: ${primaryColor}`}>
+          <Field label={t('colors.primary')} hint={t('colors.current', { color: primaryColor })}>
             <div className="flex flex-wrap gap-3">
               {PRESET_COLORS.map((color) => (
                 <button
@@ -457,7 +456,7 @@ export default function OrgCreateWorkspacePage() {
                   value={primaryColor}
                   onChange={(e) => setPrimaryColor(e.target.value)}
                   className="absolute inset-0 h-10 w-10 cursor-pointer opacity-0"
-                  title="Custom color"
+                  title={t('colors.custom')}
                 />
                 <div
                   className={cn(
@@ -476,7 +475,7 @@ export default function OrgCreateWorkspacePage() {
             </div>
           </Field>
 
-          <Field label="Accent Color" hint={`Current: ${accentColor || 'Not set'}`}>
+          <Field label={t('colors.accent')} hint={t('colors.current', { color: accentColor || t('colors.notSet') })}>
             <div className="flex flex-wrap gap-3">
               {ACCENT_PRESET_COLORS.map((color) => (
                 <button
