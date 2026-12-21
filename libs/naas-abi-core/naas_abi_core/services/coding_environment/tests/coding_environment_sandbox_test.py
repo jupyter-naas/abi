@@ -636,6 +636,8 @@ def test_a_process_and_each_credential_are_recorded_never_a_value_or_an_argument
             workspace_id=env, provider=own.provider, value="a-new-session-key"
         )
         world.ce.revoke_credential(workspace_id=env, provider=own.provider)
+        # Done again: nothing was there, nothing is recorded.
+        world.ce.revoke_credential(workspace_id=env, provider=own.provider)
 
     (opened,) = world.events.of("SandboxProcessOpened")
     assert (opened.workspace_id, opened.program, opened.argument_count) == (

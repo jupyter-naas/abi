@@ -1279,14 +1279,15 @@ class OpenShellAdapter(ISandboxAdapter):
             f"value ({env_var})"
         )
 
-    def revoke_credential(self, *, workspace_id: str, provider: str) -> None:
+    def revoke_credential(self, *, workspace_id: str, provider: str) -> bool:
         try:
             workspace, sandbox = self._parse(workspace_id)
             self._grant(workspace, sandbox, provider)
         except WorkspaceNotFoundError:
-            return  # gone already, with its sandbox or before
+            return False  # gone already, with its sandbox or before
         self._detach(workspace, sandbox, provider)
         self._delete_providers(workspace, [provider])
+        return True
 
     def credential_grants(self, *, workspace_id: str) -> list[CredentialGrant]:
         try:

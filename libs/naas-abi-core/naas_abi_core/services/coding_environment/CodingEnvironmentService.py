@@ -1131,10 +1131,11 @@ class CodingEnvironmentService(ServiceBase):
         ``GrantSecret``. Safe to repeat. In process only."""
         adapter = self._sandbox_adapter()
         self._check("GrantSecret", workspace_id)
-        adapter.revoke_credential(workspace_id=workspace_id, provider=provider)
-        self.__publish_event(
-            CredentialRevoked(workspace_id=workspace_id, provider=provider)
-        )
+        if adapter.revoke_credential(workspace_id=workspace_id, provider=provider):
+            # Not there (revoked already, or its sandbox gone): nothing changed.
+            self.__publish_event(
+                CredentialRevoked(workspace_id=workspace_id, provider=provider)
+            )
 
     def credential_grants(self, *, workspace_id: str) -> list[CredentialGrant]:
         """The credentials granted to the sandbox (``grant_secret``,
