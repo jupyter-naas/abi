@@ -1,5 +1,6 @@
 'use client';
 
+import { useFormatter, useTranslations } from 'next-intl';
 import { Brush, Check } from 'lucide-react';
 import { MIN_ACCENT_CONTRAST, accentProblem } from '@/lib/accent-contrast';
 import { cn } from '@/lib/utils';
@@ -40,6 +41,7 @@ export function ColorChoices({
   /** An accent: say when the color is too light to read on white, and offer a darker one. */
   accent?: boolean;
 }) {
+  const t = useTranslations('settings.workspace.shared.colorChoices');
   const isCustom = !choices.some((c) => same(c.value, value));
   const problem = accent ? accentProblem(value) : null;
   return (
@@ -76,8 +78,8 @@ export function ColorChoices({
             onChange={(e) => onChange(e.target.value)}
             disabled={disabled}
             className="absolute inset-0 h-10 w-10 cursor-pointer opacity-0 disabled:cursor-not-allowed"
-            title="Custom color"
-            aria-label="Custom color"
+            title={t('custom')}
+            aria-label={t('custom')}
           />
           <div
             className={cn(
@@ -112,10 +114,16 @@ export function AccentTooLight({
   onUse: (color: string) => void;
   disabled?: boolean;
 }) {
+  const t = useTranslations('settings.workspace.shared.colorChoices');
+  const format = useFormatter();
   return (
     <p role="alert" data-accent-too-light={color} className="flex flex-wrap items-center gap-2 text-xs text-destructive">
       <span>
-        {color} is too light to read: {ratio.toFixed(2)}:1 on white, {MIN_ACCENT_CONTRAST}:1 is needed.
+        {t('tooLight', {
+          color,
+          ratio: format.number(ratio, { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+          min: format.number(MIN_ACCENT_CONTRAST),
+        })}
       </span>
       <button
         type="button"
@@ -125,7 +133,7 @@ export function AccentTooLight({
         className="inline-flex items-center gap-1.5 border border-border px-2 py-0.5 text-foreground hover:bg-muted disabled:cursor-not-allowed"
       >
         <span className="h-3 w-3" style={{ backgroundColor: suggestion }} />
-        Use {suggestion}
+        {t('use', { color: suggestion })}
       </button>
     </p>
   );

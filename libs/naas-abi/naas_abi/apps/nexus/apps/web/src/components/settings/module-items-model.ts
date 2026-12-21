@@ -41,7 +41,8 @@ export type CatalogListing = CatalogModule & { items: { name: string; label: str
 export const moduleItemKey = (item: Pick<ModuleItem, 'kind' | 'module' | 'name'>) =>
   draftKey(item.kind, item.module, item.name);
 
-/** What the Enabled column says of an item. */
+/** What the Enabled column says of an item, in English: a page on the catalog passes its own
+ *  words (`moduleItemCellValues`), the pages not yet on it read this. */
 export const enabledLabel = (item: Pick<ModuleItem, 'offered'> | null): 'Enabled' | 'Disabled' =>
   !item || item.offered ? 'Enabled' : 'Disabled';
 

@@ -3,6 +3,8 @@
 import { Suspense, useEffect, useState } from 'react';
 import { Search } from 'lucide-react';
 import { usePathname } from 'next/navigation';
+import { useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
 import { activeSettingsHref, type SettingsLevel } from './settings-levels';
 import { SettingsLayoutNav } from './settings-layout-nav';
 import { SettingsNavItem } from './settings-shell';
@@ -27,6 +29,9 @@ export function SettingsLevelsNav({
   /** By link: a count that wants attention (System › Jobs: its failed runs). */
   badges?: Record<string, SettingsLinkBadge>;
 }) {
+  const t = useTranslations('access.kit.levels');
+  const tc = useTranslations('common');
+  const text = useText();
   const pathname = usePathname() ?? '';
   const active = level ? activeSettingsHref([level], pathname) : null;
   // A workspace's column: the policy its Features and Access pages set (`?policy=`), picked atop
@@ -73,15 +78,15 @@ export function SettingsLevelsNav({
       );
       if (searching && links.length === 0) return [];
       return [
-        <div key={group.label ?? index} className="settings-level-group">
-          {group.label && <h2 className="settings-level-group-title">{group.label}</h2>}
+        <div key={group.id ?? index} className="settings-level-group">
+          {group.label && <h2 className="settings-level-group-title">{text(group.label)}</h2>}
           <ul className="settings-layout-nav-list">
             {links.map((link) =>
               features && isAccessFeaturesLink(link.href)
                 ? item(link, policy, {
                     open: searching ? featureLinks.length > 0 : subgroupOpen,
                     onToggle: () => setSubgroupOpen(!subgroupOpen),
-                    label: 'the Features pages',
+                    label: t('featuresPages'),
                     children: (
                       <div data-features-subgroup="">
                         <ul className="settings-layout-nav-list">{featureLinks.map((sub) => item(sub, policy))}</ul>
@@ -94,19 +99,19 @@ export function SettingsLevelsNav({
         </div>,
       ];
     });
-    return drawn.length > 0 ? drawn : <p className="settings-nav-search-empty">No page matches.</p>;
+    return drawn.length > 0 ? drawn : <p className="settings-nav-search-empty">{t('noMatch')}</p>;
   };
 
   return (
-    <SettingsLayoutNav title={level?.label ?? 'Settings'} resizable={!mobileList}>
+    <SettingsLayoutNav title={level ? text(level.label) : tc('settings')} resizable={!mobileList}>
       {(level?.id === 'workspace' || level?.id === 'organization') && <SettingsScopeSwitcher />}
       {level && (
         <label className="settings-nav-search" data-settings-search="">
           <Search size={14} aria-hidden="true" className="settings-nav-search-icon" />
           <input
             type="search"
-            aria-label="Search settings"
-            placeholder="Search settings…"
+            aria-label={t('search')}
+            placeholder={t('searchPlaceholder')}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {

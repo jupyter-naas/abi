@@ -31,11 +31,6 @@ export type AccessLevels = Record<AccessTargetKind, readonly AccessLevel[]>;
 
 export const DEFAULT_LEVELS: AccessLevels = { workspace: ['read', 'write'], organization: ['read'] };
 
-export const ACCESS_LEVEL_LABELS: Record<AccessLevel, string> = {
-  read: 'Read',
-  write: 'Read and edit',
-};
-
 type ApiTargets = {
   workspace?: { id?: string; name?: string } | null;
   workspaces?: { id?: string; name?: string; organization_name?: string | null }[] | null;

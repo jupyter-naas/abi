@@ -7,11 +7,13 @@ import { ArrowLeft, ExternalLink } from 'lucide-react';
 import { useSuperadminAccess } from '@/hooks/use-superadmin-access';
 import { DOCKER_SERVICES, buildServiceUrl, resolveServiceHost } from '@/lib/docker-services';
 import { buttonVariants } from '@/components/ui/button';
+import { useText } from '@/i18n/message';
 import { orgSettingsSectionPath } from '../../lib/nav';
 import { ServicesForbidden } from '../services-forbidden';
 
 export default function ServiceDetailPage() {
   const params = useParams();
+  const text = useText();
   const serviceId = typeof params?.serviceId === 'string' ? params.serviceId : '';
   const servicesPath = orgSettingsSectionPath(params?.orgId as string, 'services');
   const service = useMemo(() => DOCKER_SERVICES.find((s) => s.id === serviceId), [serviceId]);
@@ -52,7 +54,7 @@ export default function ServiceDetailPage() {
           <div className="min-w-0">
             <h2 className="text-lg font-semibold">{service.label}</h2>
             <p className="truncate text-xs text-muted-foreground">
-              {service.description}
+              {text(service.description)}
               {embeddable ? `, embedded from ${url}` : ''}
             </p>
           </div>

@@ -22,5 +22,70 @@
     "text": "Main branch",
     "file": "src/stores/workspace.ts",
     "reason": "Record data of a workspace branch (WorkspaceBranch.description) that no page renders."
+  },
+  {
+    "text": "Dagster",
+    "file": "src/lib/docker-services.ts",
+    "reason": "The product's own name (a docker-compose service with a web UI): the same in every language."
+  },
+  {
+    "text": "Fuseki",
+    "file": "src/lib/docker-services.ts",
+    "reason": "The product's own name (a docker-compose service with a web UI): the same in every language."
+  },
+  {
+    "text": "Qdrant",
+    "file": "src/lib/docker-services.ts",
+    "reason": "The product's own name (a docker-compose service with a web UI): the same in every language."
+  },
+  {
+    "text": "MinIO",
+    "file": "src/lib/docker-services.ts",
+    "reason": "The product's own name (a docker-compose service with a web UI): the same in every language."
+  },
+  {
+    "text": "RabbitMQ",
+    "file": "src/lib/docker-services.ts",
+    "reason": "The product's own name (a docker-compose service with a web UI): the same in every language."
+  },
+  {
+    "text": "Redis Commander",
+    "file": "src/lib/docker-services.ts",
+    "reason": "The product's own name (a docker-compose service with a web UI): the same in every language."
+  },
+  {
+    "text": "Streamlit",
+    "file": "src/lib/docker-services.ts",
+    "reason": "The product's own name (a docker-compose service with a web UI): the same in every language."
+  },
+  {
+    "text": "Forgejo",
+    "file": "src/lib/docker-services.ts",
+    "reason": "The product's own name (a docker-compose service with a web UI): the same in every language."
+  },
+  {
+    "text": "Coder",
+    "file": "src/lib/docker-services.ts",
+    "reason": "The product's own name (a docker-compose service with a web UI): the same in every language."
+  },
+  {
+    "text": "YasGUI",
+    "file": "src/lib/docker-services.ts",
+    "reason": "The product's own name (a docker-compose service with a web UI): the same in every language."
+  },
+  {
+    "text": "Excel (.xlsx)",
+    "file": "src/components/settings/users-table/users-table-actions.tsx",
+    "reason": "An export format: a product name and its file extension, the same in every language."
+  },
+  {
+    "text": "Failed to fetch servers",
+    "file": "src/stores/servers.ts",
+    "reason": "An internal error the store logs or rethrows; the Servers panel catches it and shows its own message (settings.workspace.shared.servers), never this one."
+  },
+  {
+    "text": "No workspace selected",
+    "file": "src/stores/servers.ts",
+    "reason": "An internal error the store logs or rethrows; the Servers panel catches it and shows its own message (settings.workspace.shared.servers), never this one."
   }
 ]
