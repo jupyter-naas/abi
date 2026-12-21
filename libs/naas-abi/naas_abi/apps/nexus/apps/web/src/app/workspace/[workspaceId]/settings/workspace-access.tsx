@@ -13,7 +13,7 @@ import {
   type ContainerAccessPage,
 } from '@/components/access/access-paths';
 import { workspaceAccessScope } from '@/components/access/access-scope';
-import { accessSection } from '@/components/access/access-sections';
+import { useAccessSectionLabel } from '@/components/access/access-sections';
 import '@/components/access/access-base.css';
 import '@/components/access/access.css';
 import { ViewAsControl } from '@/components/access/people/view-as-control';
@@ -62,6 +62,7 @@ function RefreshButton({ onClick }: { onClick: () => void }) {
  * under Members.
  */
 export function WorkspaceAccess({ section }: { section: ContainerAccessPage }) {
+  const sectionLabel = useAccessSectionLabel();
   const t = useTranslations('settings.workspace.workspaceAccess');
   const tc = useTranslations('common');
   const router = useRouter();
@@ -88,7 +89,7 @@ export function WorkspaceAccess({ section }: { section: ContainerAccessPage }) {
     <div className="access-settings-page">
       {!alone && (
       <SettingsPageHeader
-        title={accessSection(section).label}
+        title={sectionLabel(section)}
         badge={badge ?? undefined}
         description={t(`subtitles.${section}`)}
         actions={

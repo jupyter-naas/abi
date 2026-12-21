@@ -1,5 +1,6 @@
 'use client';
 
+import { useTranslations } from 'next-intl';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { IamAdminError, type IamAdminApi } from '@/lib/iam-admin/api';
@@ -7,11 +8,11 @@ import type { AttachablePolicy, AttachmentView, PrincipalKind } from '@/lib/iam-
 import type { AccessDirectory } from '../access-directory';
 import { AccessHeaderAction, AccessHeaderSlotContext } from '../access-list';
 import type { AccessNavigation } from '../access-props';
-import type { AccessScope } from '../access-scope';
+import { useScopeLabel, type AccessScope } from '../access-scope';
 import { offeredTo, type PrincipalChoice } from '../attachments/attach-form';
 import { principalLabel } from '../attachments/attachments-model';
 import { ConfirmDetach } from '../holdings/confirm-detach';
-import { byLevel, levelLabel } from '../holdings/holdings-model';
+import { byLevel, useLevelText } from '../holdings/holdings-model';
 import '../attachments/attachments.css';
 import '../holdings/holdings.css';
 import { isRoleCompanion, principalKindOf, roleOfPolicy } from '../roles/role-change';
@@ -61,6 +62,8 @@ export function PolicyAttachments({
    *  workspace's ceiling, not a grant: shown read-only, nothing detached or attached here. */
   boundOf?: string | null;
 }) {
+  const t = useTranslations('access.policies.attachments');
+  const levelLabel = useLevelText();
   const [items, setItems] = useState<AttachmentView[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
@@ -105,16 +108,14 @@ export function PolicyAttachments({
   return (
     <AccessHeaderSlotContext.Provider value={actionsSlot}>
     <Card
-      title="Held by"
-      description="Who holds it, at every level you may list."
+      title={t('title')}
+      description={t('description')}
       actions={<span ref={setActionsSlot} className="access-instance-actions-slot" data-held-actions="" />}
     >
-    <div className="access-policy-attachments" role="region" aria-label="Who holds it" data-held-by="">
+    <div className="access-policy-attachments" role="region" aria-label={t('region')} data-held-by="">
       {boundOf && (
         <p className="access-policy-muted" data-held-bound="">
-          Everyone in {boundOf} reaches what is offered here: this is the workspace&apos;s offer, changed in the
-          workspace&apos;s settings (Features, Files, Agents, Apps, Workflows, Models, Search, Graphs, Maps,
-          Ontologies). Read-only.
+          {t('bound', { name: boundOf })}
         </p>
       )}
       {error && (
@@ -123,15 +124,15 @@ export function PolicyAttachments({
         </p>
       )}
       {rows.length === 0 ? (
-        <p className="access-holding-empty">Attached nowhere you may list.</p>
+        <p className="access-holding-empty">{t('none')}</p>
       ) : (
         <div className="access-table-wrap">
           <table className="access-table access-holding-table">
             <thead>
               <tr>
-                <th>Who</th>
-                <th title="Where it applies">Scope</th>
-                <th aria-label="Actions" />
+                <th>{t('columns.who')}</th>
+                <th title={t('columns.scopeHint')}>{t('columns.scope')}</th>
+                <th aria-label={t('columns.actions')} />
               </tr>
             </thead>
             <tbody>
@@ -152,13 +153,13 @@ export function PolicyAttachments({
                       ) : (
                         who
                       )}
-                      {kind !== 'user' && <span className="access-holding-badge">{kind.replace('_', ' ')}</span>}
+                      {kind !== 'user' && <span className="access-holding-badge">{t('kind', { kind })}</span>}
                     </td>
                     <td title={a.scope ?? ''}>{level}</td>
                     <td className="access-holding-actions">
                       {!membership(kind) && actionsAt(a.scope)['iam:DetachPolicy'] && (
                         <ConfirmDetach
-                          label={`Detach from ${who} at ${level}`}
+                          label={t('detachFrom', { name: who, level })}
                           confirming={confirming === a.id}
                           onAsk={() => setConfirming(a.id)}
                           onKeep={() => setConfirming(null)}
@@ -238,6 +239,8 @@ function AttachToPrincipal({
   nonce: number;
   onAttached: () => void;
 }) {
+  const t = useTranslations('access.policies.attachments');
+  const scopeLabel = useScopeLabel();
   const [policy, setPolicy] = useState<AttachablePolicy | null | undefined>(undefined);
   const [choices, setChoices] = useState<PrincipalChoice[]>([]);
   const [open, setOpen] = useState(false);
@@ -272,7 +275,7 @@ function AttachToPrincipal({
   const attach = async (candidate: AttachCandidate) => {
     await api.attach({ policy_id: policyId, principal_id: candidate.id, scope: scope.value });
     setOpen(false);
-    setNotice(`Attached to ${candidate.label} at ${scope.label}.`);
+    setNotice(t('attached', { name: candidate.label, where: scopeLabel(scope) }));
     onAttached();
   };
 
@@ -289,7 +292,7 @@ function AttachToPrincipal({
           }}
         >
           <Plus size={16} />
-          Attach
+          {t('attach')}
         </button>
       </AccessHeaderAction>
       {notice && (
@@ -299,8 +302,8 @@ function AttachToPrincipal({
       )}
       <AttachDialog
         open={open}
-        title={roleOfPolicy(policyId) ? 'Attach this role' : 'Attach this policy'}
-        where={scope.label}
+        title={roleOfPolicy(policyId) ? t('attachRole') : t('attachPolicy')}
+        where={scopeLabel(scope)}
         candidates={offered}
         typed={typed}
         onClose={() => setOpen(false)}

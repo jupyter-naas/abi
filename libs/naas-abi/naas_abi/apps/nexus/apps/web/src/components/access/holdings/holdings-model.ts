@@ -4,10 +4,12 @@
  * same for each of their groups, `GET /principals/{id}/groups`). The person's page, the
  * group's page and a policy's attachments share these rows' words.
  */
+import { useCallback } from 'react';
+import { msg, useText, type Text } from '@/i18n/message';
 import type { AttachmentView, PrincipalView } from '@/lib/iam-admin/types';
 import { PLATFORM, parseScope } from '../access-scope';
 import { principalLabel } from '../attachments/attachments-model';
-import { ownerLabel } from '../policies/policy-owners';
+import { ownerText } from '../policies/policy-owners';
 import { isRoleCompanion, principalKindOf, roleOfPolicy, type BuiltInRole, type RoleTarget } from '../roles/role-change';
 
 export type HoldingRow = {
@@ -28,7 +30,7 @@ export type HoldingRow = {
 export type GroupHoldings = { group: PrincipalView; attachments: AttachmentView[] };
 
 /**
- * Where an attachment is, in words: as the Owner column names a container (``ownerLabel``,
+ * Where an attachment is, in words: as the Owner column names a container (``ownerText``,
  * from ``names``, as the viewer may list them), a scope below one as that container "and all
  * below it", an unscoped attachment as everywhere.
  */
@@ -36,14 +38,20 @@ export type GroupHoldings = { group: PrincipalView; attachments: AttachmentView[
  *  belongs. */
 export const MY_WORKSPACES_SCOPE = '${my workspaces}';
 
-export function levelLabel(scope: string | null | undefined, names: Record<string, string> = {}): string {
-  if (scope === null || scope === undefined) return 'Everywhere';
-  if (scope === MY_WORKSPACES_SCOPE) return 'Each workspace they belong to';
+export function levelText(scope: string | null | undefined, names: Record<string, string> = {}): Text {
+  if (scope === null || scope === undefined) return msg('access.scope.everywhere');
+  if (scope === MY_WORKSPACES_SCOPE) return msg('access.scope.myWorkspaces');
   const parsed = parseScope(scope);
   if (!parsed) return scope;
-  if (!parsed.below) return ownerLabel(scope, names);
+  if (!parsed.below) return ownerText(scope, names);
   const container = scope.slice(0, -'/*'.length);
-  return `${ownerLabel(container || PLATFORM, names)}, and all below it`;
+  return ownerText(container || PLATFORM, names, true);
+}
+
+/** Where an attachment is, in the page's language (``levelText``). */
+export function useLevelText(): (scope: string | null | undefined, names?: Record<string, string>) => string {
+  const text = useText();
+  return useCallback((scope: string | null | undefined, names: Record<string, string> = {}) => text(levelText(scope, names)), [text]);
 }
 
 /** The membership a role at ``scope`` is: an organization's or a workspace's; none for a role

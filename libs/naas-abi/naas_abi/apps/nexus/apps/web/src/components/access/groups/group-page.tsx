@@ -12,7 +12,7 @@ import { GROUP_KIND_LABELS, groupKind } from '@/lib/access-model/levels';
 import type { AccessViewProps } from '../access-props';
 import { PLATFORM, ownerOf } from '../access-scope';
 import { offeredTo } from '../attachments/attach-form';
-import { holdingRows, levelLabel, scopesOf } from '../holdings/holdings-model';
+import { holdingRows, scopesOf, useLevelText } from '../holdings/holdings-model';
 import { HoldingsTable } from '../holdings/holdings-table';
 import { ConfirmDetach } from '../holdings/confirm-detach';
 import { InstanceHeader } from '../instance-header';
@@ -68,6 +68,7 @@ export function GroupPage({
   onCreated?: (id: string) => void;
 }) {
   const t = useTranslations('access.groups.page');
+  const levelLabel = useLevelText();
   const tg = useTranslations('access.groups');
   const tc = useTranslations('common');
   const isNew = groupId === null;
@@ -514,7 +515,7 @@ export function GroupPage({
                           </button>
                         ) : (
                           <ConfirmDetach
-                            verb={tc('remove')}
+                            verb="remove"
                             label={t('members.removeNamed', { name: m.label })}
                             confirming={confirming === m.id}
                             onAsk={() => setConfirming(m.id)}

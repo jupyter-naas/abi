@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { useTranslations } from 'next-intl';
 import type { AttachmentView } from '@/lib/iam-admin/types';
 import { actionsKey, ownerHref } from '../policies/policy-owners';
 import {
@@ -11,9 +12,9 @@ import {
   type RoleTarget,
   useRoleLabel,
 } from '../roles/role-change';
-import { PLATFORM_ACCESS_LABEL } from '../builtins';
+import { usePlatformAccessLabel } from '../builtins';
 import { ConfirmDetach } from './confirm-detach';
-import { levelLabel, roleTargetOf, type HoldingRow } from './holdings-model';
+import { roleTargetOf, useLevelText, type HoldingRow } from './holdings-model';
 import './holdings.css';
 
 export type RoleRules = {
@@ -51,6 +52,9 @@ type Props = {
 export function HoldingsTable({ rows, names, actionsAt, here, onDetach, onOpenGroup, roles, empty, readOnly = false }: Props) {
   const [confirming, setConfirming] = useState<string | null>(null);
   const roleLabel = useRoleLabel();
+  const levelLabel = useLevelText();
+  const platformAccess = usePlatformAccessLabel();
+  const t = useTranslations('access.holdings');
   if (rows.length === 0) return <p className="access-holding-empty">{empty}</p>;
 
   const opens = (owner: string | null | undefined) =>
@@ -61,16 +65,16 @@ export function HoldingsTable({ rows, names, actionsAt, here, onDetach, onOpenGr
       <table className="access-table access-holding-table">
         <thead>
           <tr>
-            <th>Role or policy</th>
-            <th title="Where it applies">Scope</th>
-            <th>Through</th>
-            <th aria-label="Actions" />
+            <th>{t('columns.policy')}</th>
+            <th title={t('columns.scopeHint')}>{t('columns.scope')}</th>
+            <th>{t('columns.through')}</th>
+            <th aria-label={t('columns.actions')} />
           </tr>
         </thead>
         <tbody>
           {rows.map(({ attachment: a, via, role, companion, broughtBy }) => {
             // "Platform member" and "Platform viewer" read as what they are: automatic.
-            const name = companion ? PLATFORM_ACCESS_LABEL : (a.policy_name ?? a.policy_id);
+            const name = companion ? platformAccess : (a.policy_name ?? a.policy_id);
             const level = levelLabel(a.scope, names);
             const owner = a.policy_owner_scope;
             // An owner that could not be read (null) names nowhere to link to.
@@ -94,7 +98,7 @@ export function HoldingsTable({ rows, names, actionsAt, here, onDetach, onOpenGr
                 <td>
                   {role ? (
                     <span data-role={role}>
-                      {roleLabel(role)} <span className="access-holding-badge">role</span>
+                      {roleLabel(role)} <span className="access-holding-badge">{t('roleBadge')}</span>
                     </span>
                   ) : href ? (
                     <a className="access-holding-link" href={href}>
@@ -119,20 +123,22 @@ export function HoldingsTable({ rows, names, actionsAt, here, onDetach, onOpenGr
                     // Why they hold it: the roles it comes with, each at its level.
                     <span data-brought-by="">
                       {broughtBy.length
-                        ? `Comes with ${broughtBy
-                            .map((b) => `${roleLabel(roleOfPolicy(b.policy_id)!)} at ${levelLabel(b.scope, names)}`)
-                            .join(', ')}`
-                        : 'Comes with a role at a workspace'}
+                        ? t('comesWith', {
+                            roles: broughtBy
+                              .map((b) => t('roleAt', { role: roleLabel(roleOfPolicy(b.policy_id)!), level: levelLabel(b.scope, names) }))
+                              .join(', '),
+                          })
+                        : t('comesWithRole')}
                     </span>
                   ) : (
-                    'Direct'
+                    t('direct')
                   )}
                 </td>
                 <td className="access-holding-actions">
                   {changeable && target && role && memberId ? (
                     <select
                       className="access-input"
-                      aria-label={`Role at ${level}`}
+                      aria-label={t('roleAtLevel', { level })}
                       value={role}
                       onChange={(e) => roles!.change(target, memberId, e.target.value as BuiltInRole)}
                     >
@@ -145,7 +151,7 @@ export function HoldingsTable({ rows, names, actionsAt, here, onDetach, onOpenGr
                     </select>
                   ) : detachable ? (
                     <ConfirmDetach
-                      label={`Detach ${name} at ${level}`}
+                      label={t('detachAt', { name, level })}
                       confirming={confirming === a.id}
                       onAsk={() => setConfirming(a.id)}
                       onKeep={() => setConfirming(null)}

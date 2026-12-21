@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, CornerDownRight, Pencil, Plus, Trash2 } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { IamAdminError } from '@/lib/iam-admin/api';
 import type { AttachmentView, PolicyView } from '@/lib/iam-admin/types';
 import type { AccessViewProps } from '../access-props';
@@ -55,6 +56,13 @@ export function managedMark(policy: Pick<PolicyView, 'id' | 'managed'>): string 
   return 'managed';
 }
 
+/** A policy's kind as the Kind column says it: its managed mark, else custom
+ *  (`access.policies.kind`). */
+function kindOf(policy: Pick<PolicyView, 'id' | 'managed'>): 'builtin' | 'module' | 'managed' | 'custom' {
+  const mark = managedMark(policy);
+  return mark === 'built-in' ? 'builtin' : mark === 'module' || mark === 'managed' ? mark : 'custom';
+}
+
 /** The workspace a policy is "<W> access" of: its owner is a workspace's container and its name
  *  "<label> access" (`container_defaults`); the offer editor checks the id against `/offer`. */
 export function offerWorkspaceOf(policy: Pick<PolicyView, 'name' | 'owner_scope'>): string | null {
@@ -96,6 +104,9 @@ type Props = AccessViewProps & {
  * the policies sees the policies held here and who holds each.
  */
 export function PoliciesView({ api, can, scope, directory, nonce = 0, open, focus = null, onFocus }: Props) {
+  const t = useTranslations('access.policies');
+  const tc = useTranslations('common');
+  const kindLabel = (policy: PolicyView) => t('kind', { kind: kindOf(policy) });
   const lists = can('iam:ListPolicies');
   const holdsOnly = !lists && can('iam:ListAttachments');
   const [policies, setPolicies] = useState<PolicyView[] | null>(lists ? null : []);
@@ -250,21 +261,21 @@ export function PoliciesView({ api, can, scope, directory, nonce = 0, open, focu
 
   const ownerLabel = (policy: PolicyView) => owners[policy.owner_scope ?? PLATFORM]?.label ?? '';
   const columns: ListColumn<PolicyView>[] = [
-    { id: 'name', label: 'Policy', sortBy: (p) => p.name.toLowerCase(), values: (p) => [p.name] },
-    { id: 'owner', label: 'Owner', sortBy: ownerLabel, values: (p) => [ownerLabel(p)] },
+    { id: 'name', label: t('columns.policy'), sortBy: (p) => p.name.toLowerCase(), values: (p) => [p.name] },
+    { id: 'owner', label: tc('owner'), sortBy: ownerLabel, values: (p) => [ownerLabel(p)] },
     {
       id: 'kind',
-      label: 'Kind',
-      sortBy: (p) => managedMark(p) ?? 'custom',
-      values: (p) => [managedMark(p) ?? 'custom'],
+      label: t('columns.kind'),
+      sortBy: kindLabel,
+      values: (p) => [kindLabel(p)],
     },
     {
       id: 'statements',
-      label: 'Statements',
+      label: t('columns.statements'),
       sortBy: (p) => p.document.statements.length,
       values: (p) => [String(p.document.statements.length)],
     },
-    { id: 'revision', label: 'Revision', sortBy: (p) => p.revision, values: (p) => [String(p.revision)] },
+    { id: 'revision', label: t('columns.revision'), sortBy: (p) => p.revision, values: (p) => [String(p.revision)] },
   ];
   // A workspace lists its own policies only: the organization's and the platform's (the
   // built-in roles among them) are attached from "+ Attach" and open from their links, but
@@ -280,11 +291,11 @@ export function PoliciesView({ api, can, scope, directory, nonce = 0, open, focu
   );
   const list = useListControls(listedHere, { searchText: (p) => [p.name, p.id, ownerLabel(p)], columns });
   const heldColumns: ListColumn<Held>[] = [
-    { id: 'name', label: 'Policy', sortBy: (h) => h.name.toLowerCase(), values: (h) => [h.name] },
-    { id: 'holders', label: 'Held by', sortBy: (h) => h.holders, values: (h) => [String(h.holders)] },
+    { id: 'name', label: t('columns.policy'), sortBy: (h) => h.name.toLowerCase(), values: (h) => [h.name] },
+    { id: 'holders', label: t('columns.heldBy'), sortBy: (h) => h.holders, values: (h) => [String(h.holders)] },
   ];
   const heldList = useListControls(held, { searchText: (h) => [h.name, h.id], columns: heldColumns });
-  useAccessBadge(lists ? listedHere?.length ?? null : holdsOnly ? held?.length ?? null : null, 'policy', 'policies', !!next);
+  useAccessBadge(lists ? listedHere?.length ?? null : holdsOnly ? held?.length ?? null : null, 'policy', !!next);
   // Searched, filtered or sorted, a flat list of what matches; else the tree. A page of it.
   const rows = useMemo(
     () =>
@@ -314,13 +325,13 @@ export function PoliciesView({ api, can, scope, directory, nonce = 0, open, focu
     return (
       <div className="access-policy-page access-instance-page" data-policy-page={selection.kind === 'new' ? NEW_POLICY : selection.kind === 'policy' ? selection.policy.id : selection.id}>
         <button type="button" className="access-policy-back" onClick={() => select(null)}>
-          <ArrowLeft size={14} /> Policies
+          <ArrowLeft size={14} /> {t('back')}
         </button>
         {error && <p className="access-policy-error" role="alert">{error}</p>}
         {selection.kind === 'held' ? (
           <HeldPolicySection name={selection.name} id={selection.id}>
             <p className="access-policy-muted" data-policy-unread="">
-              {selection.note ?? 'You may list who holds this policy here, not read what it allows.'}
+              {selection.note ?? t('heldOnly')}
             </p>
             <PolicyAttachments api={api} policyId={selection.id} here={here} can={can} open={open} nonce={nonce} scope={scope} directory={directory} />
           </HeldPolicySection>
@@ -328,12 +339,9 @@ export function PoliciesView({ api, can, scope, directory, nonce = 0, open, focu
           <>
           {selection.kind === 'policy' && levelPolicyOf(selection.policy) && (
             <section className="access-policy-level" data-level-summary={levelPolicyOf(selection.policy)!.level}>
-              <h3 className="access-policy-title">What {selection.policy.name} grants</h3>
+              <h3 className="access-policy-title">{t('levelGrants', { name: selection.policy.name })}</h3>
               <p className="access-policy-muted">{levelPolicyOf(selection.policy)!.summary}</p>
-              <p className="access-policy-muted">
-                A generic level policy, written once and held by its level group: it applies only in the workspaces
-                each person belongs to. Read-only.
-              </p>
+              <p className="access-policy-muted">{t('levelNote')}</p>
             </section>
           )}
           <PolicyEditor
@@ -370,11 +378,11 @@ export function PoliciesView({ api, can, scope, directory, nonce = 0, open, focu
 
   // The list waits for its first page; a policy's page (above) does not.
   if (error && (policies === null || held === null)) return <p className="access-policy-error" role="alert">{error}</p>;
-  if (policies === null || held === null) return <p className="access-empty">Loading…</p>;
+  if (policies === null || held === null) return <p className="access-empty">{tc('loading')}</p>;
 
   const nameCell = (policy: PolicyView, depth: number) => (
     <span className="access-policy-tree" style={{ paddingLeft: `${depth * 1.25}rem` }}>
-      {depth > 0 && <CornerDownRight size={12} className="access-policy-tree-mark" aria-label="Sub-policy" />}
+      {depth > 0 && <CornerDownRight size={12} className="access-policy-tree-mark" aria-label={t('subPolicy')} />}
       <NameCell
         name={policy.name}
         badge={
@@ -383,9 +391,9 @@ export function PoliciesView({ api, can, scope, directory, nonce = 0, open, focu
               <span
                 className="platform-users-badge access-policy-badge"
                 data-managed={managedMark(policy)}
-                title="Managed: IAM writes this policy, read-only"
+                title={t('managedHint')}
               >
-                {managedMark(policy)}
+                {t('kind', { kind: kindOf(policy) })}
               </span>
             )}
             {levelPolicyOf(policy) && (
@@ -394,25 +402,25 @@ export function PoliciesView({ api, can, scope, directory, nonce = 0, open, focu
                 data-level-policy={levelPolicyOf(policy)!.level}
                 title={levelPolicyOf(policy)!.summary}
               >
-                level
+                {t('levelBadge')}
               </span>
             )}
             {offerWorkspaceOf(policy) && (
               <span
                 className="platform-users-badge access-policy-badge"
                 data-workspace-offer=""
-                title="What the workspace offers: edited with toggles on its page"
+                title={t('offerHint')}
               >
-                workspace offer
+                {t('offerBadge')}
               </span>
             )}
             {policy.managed_from === 'general' && (
               <span
                 className="platform-users-badge access-policy-badge"
                 data-managed-from="general"
-                title="Set from Workspace settings › General › Features. Changed here, General shows it read-only."
+                title={t('fromGeneralHint')}
               >
-                managed from General
+                {t('fromGeneralBadge')}
               </span>
             )}
           </>
@@ -438,7 +446,7 @@ export function PoliciesView({ api, can, scope, directory, nonce = 0, open, focu
             onClick={() => select({ kind: 'new' })}
           >
             <Plus size={16} />
-            Create policy
+            {t('create')}
           </button>
         </AccessHeaderAction>
       )}
@@ -451,26 +459,25 @@ export function PoliciesView({ api, can, scope, directory, nonce = 0, open, focu
         <ListSearch
           value={controls.search}
           onChange={controls.setSearch}
-          placeholder="Search name, id, owner…"
-          label="Search policies"
+          placeholder={t('searchPlaceholder')}
+          label={t('searchLabel')}
           shown={lists ? list.visible.length : heldList.visible.length}
           total={lists ? policies.length : held.length}
-          noun="policy"
-          plural="policies"
+          kind="policy"
           filtered={controls.filtered}
           onClear={controls.clear}
         />
       )}
       {lists && next && (
         <p className="org-settings-users-filter-meta" data-field="policies-loading">
-          Loading policies: {policies.length} so far; a search or filter sees those read.
+          {t('loadingMore', { count: policies.length })}
         </p>
       )}
 
       {lists ? (
         <>
         <div className="org-settings-users-table-wrap">
-          <table className="org-settings-users-table" aria-label="Policies">
+          <table className="org-settings-users-table" aria-label={t('tableLabel')}>
             <ListHead columns={columns} controls={list} />
             <tbody>
               {paged.pageRows.map(({ policy, depth }) => (
@@ -478,7 +485,7 @@ export function PoliciesView({ api, can, scope, directory, nonce = 0, open, focu
                   key={policy.id}
                   data-policy={policy.id}
                   data-depth={depth}
-                  title="Open the policy"
+                  title={t('openRow')}
                   {...rowOpener(() => select({ kind: 'policy', policy }))}
                 >
                   <td>{nameCell(policy, depth)}</td>
@@ -491,22 +498,22 @@ export function PoliciesView({ api, can, scope, directory, nonce = 0, open, focu
                       ownerOfPolicy(policy)?.label
                     )}
                   </td>
-                  <td>{managedMark(policy) ?? 'custom'}</td>
+                  <td>{kindLabel(policy)}</td>
                   <td>{policy.document.statements.length}</td>
                   <td>{policy.revision}</td>
                   <RowActions>
                       {confirming === policy.id ? (
                         <span className="access-policy-confirm">
-                          Delete {policy.name}?{' '}
+                          {t('deleteAsk', { name: policy.name })}{' '}
                           <button
                             type="button"
                             className="platform-users-button platform-users-button-danger"
                             onClick={() => void remove(policy)}
                           >
-                            Confirm delete
+                            {t('confirmDelete')}
                           </button>
                           <button type="button" className="platform-users-button" onClick={() => setConfirming(null)}>
-                            Keep
+                            {t('keep')}
                           </button>
                         </span>
                       ) : (
@@ -515,8 +522,8 @@ export function PoliciesView({ api, can, scope, directory, nonce = 0, open, focu
                             type="button"
                             className="org-settings-users-edit"
                             data-action="open"
-                            title={mayUpdate(policy) ? 'Edit' : 'Open'}
-                            aria-label={`Open ${policy.name}`}
+                            title={mayUpdate(policy) ? tc('edit') : tc('open')}
+                            aria-label={t('openNamed', { name: policy.name })}
                             onClick={() => select({ kind: 'policy', policy })}
                           >
                             <Pencil size={16} />
@@ -525,8 +532,8 @@ export function PoliciesView({ api, can, scope, directory, nonce = 0, open, focu
                             <button
                               type="button"
                               className="org-settings-users-remove"
-                              title="Delete"
-                              aria-label={`Delete ${policy.name}`}
+                              title={tc('delete')}
+                              aria-label={t('deleteNamed', { name: policy.name })}
                               onClick={() => setConfirming(policy.id)}
                             >
                               <Trash2 size={16} />
@@ -540,7 +547,7 @@ export function PoliciesView({ api, can, scope, directory, nonce = 0, open, focu
               {rows.length === 0 && (
                 <tr>
                   <td colSpan={6} className="org-settings-users-no-match">
-                    {list.filtered ? 'No policies match the current search and filters.' : 'No policies.'}
+                    {list.filtered ? t('noMatch') : t('empty')}
                   </td>
                 </tr>
               )}
@@ -552,7 +559,7 @@ export function PoliciesView({ api, can, scope, directory, nonce = 0, open, focu
       ) : holdsOnly ? (
         <>
         <div className="org-settings-users-table-wrap">
-          <table className="org-settings-users-table" aria-label="Policies held here">
+          <table className="org-settings-users-table" aria-label={t('heldTable')}>
             <ListHead columns={heldColumns} controls={heldList} actions={false} />
             <tbody>
               {heldPaged.pageRows.map((h) => (
@@ -560,7 +567,7 @@ export function PoliciesView({ api, can, scope, directory, nonce = 0, open, focu
                   key={h.id}
                   data-policy={h.id}
                   data-held-by={h.holders}
-                  title="Open who holds it"
+                  title={t('openHeld')}
                   {...rowOpener(() => void openPolicy(h.id))}
                 >
                   <td>
@@ -572,7 +579,7 @@ export function PoliciesView({ api, can, scope, directory, nonce = 0, open, focu
               {heldList.visible.length === 0 && (
                 <tr>
                   <td colSpan={2} className="org-settings-users-no-match">
-                    {heldList.filtered ? 'No policies match the current search and filters.' : 'No policy is held here.'}
+                    {heldList.filtered ? t('noMatch') : t('noneHeld')}
                   </td>
                 </tr>
               )}
@@ -582,7 +589,7 @@ export function PoliciesView({ api, can, scope, directory, nonce = 0, open, focu
         <TablePager total={heldList.visible.length} paged={heldPaged} />
         </>
       ) : (
-        <p className="access-policy-muted">You may create policies here, not list them.</p>
+        <p className="access-policy-muted">{t('createOnly')}</p>
       )}
     </div>
   );
@@ -591,10 +598,11 @@ export function PoliciesView({ api, can, scope, directory, nonce = 0, open, focu
 /** A policy the caller may list the holders of, not read: its title, its actions ("+ Attach") at
  *  its right, as on an editable policy's page. */
 function HeldPolicySection({ name, id, children }: { name: string; id: string; children: ReactNode }) {
+  const t = useTranslations('access.policies');
   const [actions, setActions] = useState<HTMLElement | null>(null);
   return (
     <AccessHeaderSlotContext.Provider value={actions}>
-      <section className="access-policy-editor" aria-label={`Policy ${name}`}>
+      <section className="access-policy-editor" aria-label={t('sectionLabel', { name })}>
         <InstanceHeader name={name} id={id} actionsRef={setActions} />
         {children}
       </section>

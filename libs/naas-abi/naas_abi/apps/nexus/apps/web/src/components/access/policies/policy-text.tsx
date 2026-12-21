@@ -1,5 +1,6 @@
 'use client';
 
+import { useTranslations } from 'next-intl';
 import type { TextFormat } from './policy-editor-model';
 
 /** The policy as text, JSON or YAML: what IAM reads when it is saved. */
@@ -16,13 +17,14 @@ export function PolicyText({
   onFormat: (format: TextFormat) => void;
   readOnly?: boolean;
 }) {
+  const t = useTranslations('access.policies.text');
   return (
     <div className="access-policy-text">
       <label className="access-policy-field">
-        <span>Format</span>
+        <span>{t('format')}</span>
         <select
           className="access-policy-input"
-          aria-label="Text format"
+          aria-label={t('formatLabel')}
           value={format}
           disabled={readOnly}
           onChange={(event) => onFormat(event.target.value as TextFormat)}
@@ -33,7 +35,7 @@ export function PolicyText({
       </label>
       <textarea
         className="access-policy-textarea"
-        aria-label="Policy document"
+        aria-label={t('document')}
         spellCheck={false}
         rows={18}
         value={text}

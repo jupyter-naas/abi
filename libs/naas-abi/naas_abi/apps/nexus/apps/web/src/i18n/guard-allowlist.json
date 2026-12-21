@@ -112,5 +112,75 @@
     "text": "No workspace selected",
     "file": "src/stores/servers.ts",
     "reason": "An internal error the store logs or rethrows; the Servers panel catches it and shows its own message (settings.workspace.shared.servers), never this one."
+  },
+  {
+    "text": "A named graph.",
+    "file": "src/components/access/access-fixtures.ts",
+    "reason": "Catalog data of the Roles & permissions test fixtures (a fake IAM catalog the tests read), never rendered by the app."
+  },
+  {
+    "text": "List graphs.",
+    "file": "src/components/access/access-fixtures.ts",
+    "reason": "Catalog data of the Roles & permissions test fixtures (a fake IAM catalog the tests read), never rendered by the app."
+  },
+  {
+    "text": "Run a SPARQL query.",
+    "file": "src/components/access/access-fixtures.ts",
+    "reason": "Catalog data of the Roles & permissions test fixtures (a fake IAM catalog the tests read), never rendered by the app."
+  },
+  {
+    "text": "Insert triples.",
+    "file": "src/components/access/access-fixtures.ts",
+    "reason": "Catalog data of the Roles & permissions test fixtures (a fake IAM catalog the tests read), never rendered by the app."
+  },
+  {
+    "text": "Drop a graph.",
+    "file": "src/components/access/access-fixtures.ts",
+    "reason": "Catalog data of the Roles & permissions test fixtures (a fake IAM catalog the tests read), never rendered by the app."
+  },
+  {
+    "text": "A policy.",
+    "file": "src/components/access/access-fixtures.ts",
+    "reason": "Catalog data of the Roles & permissions test fixtures (a fake IAM catalog the tests read), never rendered by the app."
+  },
+  {
+    "text": "A key.",
+    "file": "src/components/access/access-fixtures.ts",
+    "reason": "Catalog data of the Roles & permissions test fixtures (a fake IAM catalog the tests read), never rendered by the app."
+  },
+  {
+    "text": "Read a policy.",
+    "file": "src/components/access/access-fixtures.ts",
+    "reason": "Catalog data of the Roles & permissions test fixtures (a fake IAM catalog the tests read), never rendered by the app."
+  },
+  {
+    "text": "List keys.",
+    "file": "src/components/access/access-fixtures.ts",
+    "reason": "Catalog data of the Roles & permissions test fixtures (a fake IAM catalog the tests read), never rendered by the app."
+  },
+  {
+    "text": "An organization.",
+    "file": "src/components/access/access-fixtures.ts",
+    "reason": "Catalog data of the Roles & permissions test fixtures (a fake IAM catalog the tests read), never rendered by the app."
+  },
+  {
+    "text": "A workspace.",
+    "file": "src/components/access/access-fixtures.ts",
+    "reason": "Catalog data of the Roles & permissions test fixtures (a fake IAM catalog the tests read), never rendered by the app."
+  },
+  {
+    "text": "Create a workspace.",
+    "file": "src/components/access/access-fixtures.ts",
+    "reason": "Catalog data of the Roles & permissions test fixtures (a fake IAM catalog the tests read), never rendered by the app."
+  },
+  {
+    "text": "Reads graphs",
+    "file": "src/components/access/access-fixtures.ts",
+    "reason": "Catalog data of the Roles & permissions test fixtures (a fake IAM catalog the tests read), never rendered by the app."
+  },
+  {
+    "text": "unexpected api.",
+    "file": "src/components/access/service-fixtures.ts",
+    "reason": "The message of an error a test fixture throws when a test calls an API it did not set up: read by developers in a failing test, never shown by the app."
   }
 ]

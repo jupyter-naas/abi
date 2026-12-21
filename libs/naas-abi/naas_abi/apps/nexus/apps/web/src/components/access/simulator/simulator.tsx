@@ -2,6 +2,8 @@
 
 import { useEffect, useId, useMemo, useState } from 'react';
 import { CheckCircle2, XCircle } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
 import type { CatalogsView, PrincipalView, Simulation } from '@/lib/iam-admin/types';
 import { principalLabel } from '../attachments/attachments-model';
 import type { PlatformViewProps } from '../access-props';
@@ -15,6 +17,8 @@ import { headline, reasonText, simulatorPrefill, statementFacts } from './simula
  *  statement that decided it. An address may fill the form (`?principal=&action=&resource=`,
  *  Activity's "Authorized by", #1869): the question is asked when the person submits it. */
 export function SimulatorView({ api }: PlatformViewProps) {
+  const t = useTranslations('access.simulator');
+  const text = useText();
   const [principals, setPrincipals] = useState<PrincipalView[]>([]);
   const [catalogs, setCatalogs] = useState<CatalogsView | null>(null);
   const [principalId, setPrincipalId] = useState('');
@@ -79,47 +83,47 @@ export function SimulatorView({ api }: PlatformViewProps) {
     <div className="access-sim">
       <form
         className="access-sim-form"
-        aria-label="Access simulator"
+        aria-label={t('formAria')}
         onSubmit={(event) => {
           event.preventDefault();
           if (ready) void run();
         }}
       >
         <label className="access-policy-field">
-          <span>Can this principal…</span>
+          <span>{t('askPrincipal')}</span>
           <input
             type="text"
             className="access-policy-input"
-            aria-label="Principal"
+            aria-label={t('principal')}
             list={listId}
             autoComplete="off"
-            placeholder="User or service account id"
+            placeholder={t('principalPlaceholder')}
             value={principalId}
             onChange={(event) => setPrincipalId(event.target.value)}
           />
           <datalist id={listId}>
             {principals.map((p) => (
               <option key={p.id} value={p.id}>
-                {principalLabel(p, p.id)} ({p.kind.replace('_', ' ')})
+                {t('principalOption', { name: principalLabel(p, p.id), kind: p.kind })}
               </option>
             ))}
           </datalist>
         </label>
         <div className="access-policy-field">
-          <span>…do this action…</span>
+          <span>{t('askAction')}</span>
           <SuggestInput
-            label="Action"
+            label={t('action')}
             value={action}
             onChange={setAction}
             suggestions={actionSuggestions}
             onPick={(s) => setAction(s.value)}
-            placeholder="service:Action, e.g. triple_store:Query"
+            placeholder={t('actionPlaceholder')}
           />
         </div>
         <div className="access-policy-field">
-          <span>…on this resource?</span>
+          <span>{t('askResource')}</span>
           <SuggestInput
-            label="Resource"
+            label={t('resource')}
             value={resource}
             onChange={setResource}
             suggestions={resourceSuggestions}
@@ -128,7 +132,7 @@ export function SimulatorView({ api }: PlatformViewProps) {
           />
         </div>
         <button type="submit" className="access-policy-button access-policy-button-primary" disabled={!ready || running}>
-          {running ? 'Asking IAM…' : 'Simulate'}
+          {running ? t('asking') : t('simulate')}
         </button>
       </form>
 
@@ -141,24 +145,30 @@ export function SimulatorView({ api }: PlatformViewProps) {
       {result && (
         <section
           className={result.allowed ? 'access-sim-result access-sim-allowed' : 'access-sim-result access-sim-denied'}
-          aria-label="Decision"
+          aria-label={t('decision')}
         >
           <h3 className="access-sim-headline">
-            {result.allowed ? <CheckCircle2 size={18} /> : <XCircle size={18} />} {headline(result)}
+            {result.allowed ? <CheckCircle2 size={18} /> : <XCircle size={18} />} {text(headline(result))}
           </h3>
           <p className="access-sim-sentence">
-            <strong>{principalLabel(result.principal, result.principal.id)}</strong>{' '}
-            {result.allowed ? 'may' : 'may not'} <code>{result.action}</code> on <code>{result.resource}</code>.
+            {t.rich('sentence', {
+              allowed: result.allowed ? 'yes' : 'no',
+              name: principalLabel(result.principal, result.principal.id),
+              action: result.action,
+              resource: result.resource,
+              strong: (chunks) => <strong>{chunks}</strong>,
+              code: (chunks) => <code>{chunks}</code>,
+            })}
           </p>
-          <p className="access-sim-reason">{reasonText(result.reason)}</p>
+          <p className="access-sim-reason">{text(reasonText(result.reason))}</p>
           {result.statement ? (
-            <div className="access-sim-statement" aria-label="Deciding statement">
-              <h4 className="access-sim-subtitle">Deciding statement</h4>
+            <div className="access-sim-statement" aria-label={t('decidingStatement')}>
+              <h4 className="access-sim-subtitle">{t('decidingStatement')}</h4>
               <dl className="access-sim-facts">
                 {statementFacts(result.statement).map((fact) => (
-                  <div key={fact.label}>
-                    <dt>{fact.label}</dt>
-                    <dd>{fact.value}</dd>
+                  <div key={fact.label.key}>
+                    <dt>{text(fact.label)}</dt>
+                    <dd>{text(fact.value)}</dd>
                   </div>
                 ))}
               </dl>
@@ -167,7 +177,7 @@ export function SimulatorView({ api }: PlatformViewProps) {
               )}
             </div>
           ) : (
-            <p className="access-policy-muted">No statement decided this: nothing names it.</p>
+            <p className="access-policy-muted">{t('noStatement')}</p>
           )}
         </section>
       )}

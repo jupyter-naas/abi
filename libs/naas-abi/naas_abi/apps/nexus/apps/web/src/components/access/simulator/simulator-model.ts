@@ -1,62 +1,52 @@
+import { msg, type Message, type Text } from '@/i18n/message';
 import type { DecidingStatement, Simulation } from '@/lib/iam-admin/types';
 import { scopeLabel } from '../attachments/attachments-model';
 import { platformAccessPath } from '../access-paths';
 
-/** IAM's reason for a decision, in a sentence. */
-export function reasonText(reason: string): string {
-  switch (reason) {
-    case 'allow':
-      return 'A statement allows it and no Deny excludes it.';
-    case 'explicit_deny':
-      return 'A Deny statement matches: an explicit Deny always wins.';
-    case 'implicit_deny':
-      return 'No statement allows it: everything is denied unless a policy allows it.';
-    case 'suspended':
-      return 'The principal is suspended or deleted: it is denied everything.';
-    case 'sealed':
-      return 'The resource is sealed: only its owner opens it, whatever the policies say.';
-    default:
-      return reason;
-  }
+const REASONS: Record<string, 'allow' | 'explicitDeny' | 'implicitDeny' | 'suspended' | 'sealed'> = {
+  allow: 'allow',
+  explicit_deny: 'explicitDeny',
+  implicit_deny: 'implicitDeny',
+  suspended: 'suspended',
+  sealed: 'sealed',
+};
+
+/** IAM's reason for a decision, in a sentence; a reason this page does not know, as IAM says it. */
+export function reasonText(reason: string): Text {
+  const key = REASONS[reason];
+  return key ? msg(`access.simulator.reason.${key}`) : reason;
 }
 
-export function headline(simulation: Pick<Simulation, 'allowed'>): string {
-  return simulation.allowed ? 'Allowed' : 'Denied';
+export function headline(simulation: Pick<Simulation, 'allowed'>): Message {
+  return msg(simulation.allowed ? 'access.simulator.allowed' : 'access.simulator.denied');
 }
 
 /** Whose statement decided: a call can be the principal's own, its user's, or a token's. */
-export function sideText(side: DecidingStatement['side']): string {
-  switch (side) {
-    case 'actor':
-      return 'the principal itself';
-    case 'user':
-      return 'the user it acts for';
-    case 'token':
-      return 'the scope of its token';
-  }
+export function sideText(side: DecidingStatement['side']): Message {
+  return msg(`access.simulator.side.${side}`);
 }
 
-export type Fact = { label: string; value: string };
+export type Fact = { label: Message; value: Text };
 
 /** What to show of the deciding statement, in reading order; empty fields are left out. */
 export function statementFacts(statement: DecidingStatement): Fact[] {
   const facts: Fact[] = [
-    { label: 'Effect', value: statement.effect },
-    { label: 'Held by', value: sideText(statement.side) },
+    { label: msg('access.simulator.facts.effect'), value: statement.effect },
+    { label: msg('access.simulator.facts.heldBy'), value: sideText(statement.side) },
     {
-      label: 'Policy',
+      label: msg('access.simulator.facts.policy'),
       value: statement.policy_name
         ? `${statement.policy_name} (${statement.policy_id})`
-        : (statement.policy_id ?? 'the token'),
+        : (statement.policy_id ?? msg('access.simulator.theToken')),
     },
     {
-      label: 'Statement',
+      label: msg('access.simulator.facts.statement'),
       value: `#${statement.statement_index + 1}${statement.sid ? ` (${statement.sid})` : ''}`,
     },
   ];
-  if (statement.attachment_id) facts.push({ label: 'Attachment', value: statement.attachment_id });
-  if (statement.scope) facts.push({ label: 'Attached at', value: scopeLabel(statement.scope) });
-  if (statement.via_group) facts.push({ label: 'Through group', value: statement.via_group });
+  if (statement.attachment_id) facts.push({ label: msg('access.simulator.facts.attachment'), value: statement.attachment_id });
+  if (statement.scope) facts.push({ label: msg('access.simulator.facts.attachedAt'), value: scopeLabel(statement.scope) });
+  if (statement.via_group) facts.push({ label: msg('access.simulator.facts.throughGroup'), value: statement.via_group });
   return facts;
 }
 

@@ -26,9 +26,9 @@ import {
 import { TablePager, usePagedRows } from '@/components/settings/users-table/table-pager';
 import { PLATFORM, ownedHere, ownerOf } from '../access-scope';
 import { AttachForm } from '../attachments/attach-form';
-import { holdingRows, levelLabel, scopesOf } from '../holdings/holdings-model';
+import { holdingRows, scopesOf } from '../holdings/holdings-model';
 import { HoldingsTable } from '../holdings/holdings-table';
-import { ownerLabel, useActionsAt, useContainerNames } from '../policies/policy-owners';
+import { useActionsAt, useContainerNames, useOwnerLabel } from '../policies/policy-owners';
 import { GROUP_KIND_LABELS, groupKind, groupRank } from '@/lib/access-model/levels';
 import '../people/people.css';
 import './groups.css';
@@ -65,6 +65,7 @@ export function GroupsView({
   onFocus,
 }: Props) {
   const t = useTranslations('access.groups');
+  const ownerLabel = useOwnerLabel();
   const tc = useTranslations('common');
   const [groups, setGroups] = useState<PrincipalView[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -227,7 +228,7 @@ export function GroupsView({
         label={t('searchLabel')}
         shown={list.visible.length}
         total={groups.length}
-        noun="group"
+        kind="group"
         filtered={list.filtered}
         onClear={list.clear}
       />

@@ -92,7 +92,7 @@ export function ServiceAccountsView({ api, can, nonce }: PlatformViewProps) {
     columns,
     initialSort: 'name',
   });
-  useAccessBadge(accounts?.length ?? null, 'service account');
+  useAccessBadge(accounts?.length ?? null, 'serviceAccount');
   const paged = usePagedRows(list.visible, list.pageKey);
 
   if (accounts === null) {
@@ -157,7 +157,7 @@ export function ServiceAccountsView({ api, can, nonce }: PlatformViewProps) {
         label={t('searchLabel')}
         shown={list.visible.length}
         total={accounts.length}
-        noun="service account"
+        kind="serviceAccount"
         filtered={list.filtered}
         onClear={list.clear}
       />

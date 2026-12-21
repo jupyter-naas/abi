@@ -10,6 +10,9 @@
  * under it) and `abi:` the platform.
  */
 
+import { useMemo } from 'react';
+import { useTranslations } from 'next-intl';
+
 export type AccessLevel = 'platform' | 'organization' | 'workspace';
 
 export type AccessScope = {
@@ -19,6 +22,8 @@ export type AccessScope = {
   value: string | null;
   organizationId: string | null;
   workspaceId: string | null;
+  /** What the page calls it ("Workspace: Alpha"); empty: the level's name in the page's
+   *  language (`useScopeLabel`), as the Access page fills it in. */
   label: string;
 };
 
@@ -84,10 +89,10 @@ export const PLATFORM_ACCESS_SCOPE: AccessScope = {
   value: null,
   organizationId: null,
   workspaceId: null,
-  label: 'Platform',
+  label: '',
 };
 
-export function organizationAccessScope(organizationId: string, label = 'Organization'): AccessScope {
+export function organizationAccessScope(organizationId: string, label = ''): AccessScope {
   return {
     level: 'organization',
     value: organizationContainer(organizationId),
@@ -100,7 +105,7 @@ export function organizationAccessScope(organizationId: string, label = 'Organiz
 export function workspaceAccessScope(
   organizationId: string | null,
   workspaceId: string,
-  label = 'Workspace',
+  label = '',
 ): AccessScope {
   return {
     level: 'workspace',
@@ -121,4 +126,10 @@ export function ownerOf(scope: AccessScope): string {
  *  attached here, never edited). A record without an owner is the platform's. */
 export function ownedHere(scope: AccessScope, ownerScope: string | null | undefined): boolean {
   return (ownerScope ?? PLATFORM) === ownerOf(scope);
+}
+
+/** A scope's name in the page's language: its own label, else its level's ("Platform"). */
+export function useScopeLabel(): (scope: AccessScope) => string {
+  const t = useTranslations('access.scope');
+  return useMemo(() => (scope: AccessScope) => scope.label || t(scope.level), [t]);
 }

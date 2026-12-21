@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { X } from 'lucide-react';
 import { useTranslations } from 'next-intl';
+import { translate, UserError } from '@/i18n/message';
 import type { AttachmentView, PrincipalView } from '@/lib/iam-admin/types';
 import { useAuthStore } from '@/stores/auth';
 import { SearchBox } from '@/components/ui/search-box';
@@ -17,7 +18,7 @@ import {
   type RoleTarget,
   useRoleLabel,
 } from '../roles/role-change';
-import { PLATFORM_ACCESS_LABEL } from '../builtins';
+import { usePlatformAccessLabel } from '../builtins';
 import { principalLabel } from '../attachments/attachments-model';
 import { groupHolders, peopleAt, type PersonRow } from './people-model';
 import './people.css';
@@ -60,6 +61,7 @@ export function PeopleView({
   searchDelayMs = 250,
 }: Props) {
   const t = useTranslations('access.people');
+  const platformAccess = usePlatformAccessLabel();
   const tc = useTranslations('common');
   const roleLabel = useRoleLabel();
   const selfId = useAuthStore((s) => s.user?.id ?? null);
@@ -102,7 +104,7 @@ export function PeopleView({
       const [found, people] = await Promise.all([
         api.listAttachments(scope.value ? { scope: scope.value } : {}),
         directory.members(scope).catch((e: unknown) => {
-          missing.push(t('membersFailed', { error: message(e) }));
+          missing.push(t('membersFailed', { error: e instanceof UserError ? translate(e.text) : message(e) }));
           return [] as ScopeMember[];
         }),
       ]);
@@ -253,7 +255,7 @@ export function PeopleView({
                         data-with-role=""
                         title={t('withRoleTitle')}
                       >
-                        {t('withRole', { name: PLATFORM_ACCESS_LABEL })}
+                        {t('withRole', { name: platformAccess })}
                       </p>
                     )}
                   </td>
