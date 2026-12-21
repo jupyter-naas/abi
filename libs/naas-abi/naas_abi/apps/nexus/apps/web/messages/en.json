@@ -124,6 +124,44 @@
     "globalError": {
       "title": "NEXUS Global Error",
       "retry": "Try again"
+    },
+    "columnFilter": {
+      "searchValues": "Search values…",
+      "loadFailed": "Could not load values",
+      "noValues": "No values",
+      "empty": "empty",
+      "match": "Match",
+      "matchAll": "all (AND)",
+      "matchAny": "any (OR)",
+      "removeCondition": "Remove condition",
+      "value": "Value…",
+      "from": "From",
+      "to": "To",
+      "addCondition": "Add condition",
+      "operators": {
+        "eq": "equals",
+        "neq": "not equals",
+        "contains": "contains",
+        "notContains": "does not contain",
+        "startsWith": "starts with",
+        "endsWith": "ends with",
+        "lt": "less than",
+        "lte": "at most",
+        "gt": "greater than",
+        "gte": "at least",
+        "between": "between",
+        "in": "is any of",
+        "notIn": "is none of",
+        "isEmpty": "is empty",
+        "isNotEmpty": "is not empty",
+        "is": "is",
+        "isNot": "is not",
+        "hasRelation": "has relation"
+      }
+    },
+    "imageUpload": {
+      "failed": "Could not upload the image.",
+      "unreadable": "The uploaded image could not be read."
     }
   },
   "shell": {
@@ -184,7 +222,71 @@
       },
       "graph": {
         "title": "Knowledge Graph",
-        "description": "Explore instances and compose graph views"
+        "description": "Explore instances and compose graph views",
+        "request": {
+          "unavailable": "This graph selection is unavailable. Choose All Graphs to reset.",
+          "failed": "Could not load graph data. Please try again."
+        },
+        "search": {
+          "failed": "Search could not load. Please try again.",
+          "failedShort": "Search could not load."
+        },
+        "listing": {
+          "failed": "The instances could not load."
+        },
+        "explorer": {
+          "countingInstances": "Counting instances…",
+          "instances": "{count, plural, one {# instance} other {# instances}}",
+          "instancesOf": "{selected, number} of {count, plural, one {# instance} other {# instances}}",
+          "graphCount": "{count, plural, one {# graph} other {# graphs}}",
+          "classCount": "{count, plural, one {# class} other {# classes}}",
+          "allGraphs": "All Graphs",
+          "allClasses": "All Classes",
+          "allGraphsHome": "All graphs",
+          "graphsNoun": "graphs",
+          "classesNoun": "classes",
+          "collapseNode": "Collapse {name}",
+          "expandNode": "Expand {name}",
+          "noMatchingClasses": "No matching classes.",
+          "searchLabel": "Search instances and classes",
+          "searchPlaceholder": "Search instances and classes…",
+          "clearSearch": "Clear search",
+          "clearFilters": "Clear all filters",
+          "searchResults": "Search results",
+          "typeTwoCharacters": "Type at least two characters.",
+          "searching": "Searching…",
+          "noMatchingInstancesOrClasses": "No matching instances or classes in the selected graphs.",
+          "listLayout": "Class list layout",
+          "layouts": {
+            "az": "A-Z",
+            "hierarchy": "Hierarchy",
+            "bfo": "BFO 7B"
+          },
+          "loadingClasses": "Loading classes…",
+          "countWithPending": "{count} · counting {pending, plural, one {# more graph} other {# more graphs}}…",
+          "classesAndInstances": "Classes and instances",
+          "instancesAz": "Instances A-Z",
+          "loadingInstances": "Loading instances…",
+          "showMoreInstances": "Show more instances",
+          "noInstances": "No instances in the selected graphs.",
+          "noClassInstances": "No instances.",
+          "firstShown": "First {count, number} shown. Open the class to see all."
+        },
+        "composer": {
+          "loadFailed": "Could not load saved views.",
+          "deleteTitle": "Delete view “{name}”?",
+          "deleteDescription": "This removes the saved view and its query. This action cannot be undone.",
+          "deleteConfirm": "Delete View",
+          "deleteFailed": "Could not delete the saved view.",
+          "searchLabel": "Search saved views",
+          "searchPlaceholder": "Search views…",
+          "views": "Views",
+          "newView": "New Composer view",
+          "loading": "Loading views…",
+          "noMatching": "No matching views.",
+          "empty": "No saved views yet.",
+          "deleteLabel": "Delete {name}"
+        }
       },
       "search": {
         "title": "Search",
@@ -336,7 +438,54 @@
           "thisClass": "This class",
           "noRestrictions": "No restrictions on this class or its parents.",
           "definedIn": "Defined in {count, plural, one {# source file} other {# source files}}",
-          "backTo": "{view, select, classes {Classes} relations {Object Properties} attributes {Data Properties} annotations {Annotations} individuals {Individuals} other {Dictionary}}"
+          "backTo": "{view, select, classes {Classes} relations {Object Properties} attributes {Data Properties} annotations {Annotations} individuals {Individuals} other {Dictionary}}",
+          "termNetwork": {
+            "referencedTerm": "Referenced term",
+            "inherited": "{label} · inherited",
+            "inheritsProperty": "inherits property",
+            "hasDomain": "has domain",
+            "loading": "Loading network…",
+            "showsProperty": "This object property and the classes its restrictions join, placed in the BFO 7 buckets.",
+            "showsClass": "This class and the classes its restrictions point to, placed in the BFO 7 buckets.",
+            "label": "Network for {name}",
+            "title": "Network",
+            "classes": "{count, plural, one {# class} other {# classes}}",
+            "restrictions": "{count, plural, one {# restriction} other {# restrictions}}",
+            "zone": "Zone",
+            "explore": "Explore network",
+            "empty": "No restrictions to display.",
+            "flowLabel": "Ontology network",
+            "inspector": {
+              "ledgerEntry": "Ledger entry",
+              "label": "{name} inspector",
+              "bucketKind": "{bucket} · {kind}",
+              "close": "Close inspector",
+              "definition": "Definition",
+              "inProcess": "In process",
+              "ontologyTerm": "Ontology term",
+              "ledgerConnections": "Ledger connections",
+              "connections": "Connections in this view",
+              "inspect": "Inspect {name}",
+              "sources": "{count, plural, one {Source} other {Sources}}",
+              "focus": "Focus node",
+              "openFullPage": "Open full page",
+              "openProcessPage": "Open process page",
+              "explore": "Explore connections"
+            }
+          },
+          "usedIn": {
+            "title": "Used in",
+            "note": "References in ontology definitions.",
+            "groups": {
+              "processes": "Processes",
+              "others": "Other definitions"
+            },
+            "classRestriction": "Class restriction",
+            "empty": "No incoming references found in the loaded ontology declarations.",
+            "showFewer": "Show fewer",
+            "showAll": "Show all references",
+            "notConnected": "Question mappings and execution evidence are not connected yet."
+          }
         },
         "kinds": {
           "entity": "Class",
@@ -394,6 +543,34 @@
             "question": "Unknown",
             "description": "Unclassified or unresolved bucket"
           }
+        },
+        "dictionaryStore": {
+          "refreshFailed": "Could not refresh the BFO bucket ({status}).",
+          "loadFailedStatus": "Could not load the workspace dictionary ({status}).",
+          "invalidResponse": "The dictionary response is invalid.",
+          "metadataUnavailable": "Ontology metadata is unavailable. Refresh after the API has updated.",
+          "loadFailed": "Could not load the workspace dictionary."
+        },
+        "icons": {
+          "loadFailed": "Could not load the workspace icons.",
+          "invalidResponse": "The workspace icons could not be read.",
+          "saveFailed": "Could not save the icon. Please try again."
+        },
+        "systemTree": {
+          "collapse": "Collapse {name}",
+          "expand": "Expand {name}",
+          "openNode": "{action}: {name}",
+          "label": "System by BFO bucket",
+          "heading": "BFO 7 buckets",
+          "noGraph": "No system graph to explore.",
+          "noMatching": "No matching elements.",
+          "bucketTitle": "{name} · {description}",
+          "emptyBucketTitle": "{name} · {description}\nNo elements in this graph."
+        },
+        "inventory": {
+          "fetchFailed": "Failed to fetch ontology files: {status}",
+          "unreadable": "The ontology list could not be read.",
+          "loadFailed": "Could not load the workspace ontologies."
         }
       },
       "tree": {
@@ -908,6 +1085,14 @@
       "uploadFailed": "Failed to upload file",
       "readFailed": "Failed to read file",
       "saveFailed": "Failed to save file"
+    },
+    "graphExport": {
+      "ready": "Export ready",
+      "readyIndividuals": "{graph} ({format}) — {count, plural, one {# individual} other {# individuals}} ready to download",
+      "readyDetail": "{graph} ({format}) — Export ready to download",
+      "failed": "Export failed",
+      "failedStatus": "Export failed ({status})",
+      "failedDetail": "{graph}: {reason}"
     }
   },
   "auth": {
@@ -1102,8 +1287,1102 @@
   "orchestrations": {},
   "verticals": {},
   "help": {},
-  "graph": {},
-  "ontology": {},
+  "graph": {
+    "explore": {
+      "composer": {
+        "title": "Explore Graph"
+      },
+      "breadcrumb": {
+        "showing": "Showing",
+        "currentRows": "Current rows",
+        "goBackTo": "Go back to {label}",
+        "filterCount": "{count, plural, one {# filter} other {# filters}}"
+      },
+      "saveViewDialog": {
+        "title": "Save view",
+        "namePlaceholder": "e.g. Solitude × Sport extractions",
+        "descriptionHint": "Optional — what question does this view answer?",
+        "descriptionPlaceholder": "e.g. Which extractions link a Solitude disposition to a Sport process?",
+        "folder": "Folder",
+        "folderHint": "Optional, e.g. Research/PHASES",
+        "folderPlaceholder": "Research/PHASES"
+      },
+      "searchBar": {
+        "placeholder": "Search the graph — find a class or an instance by name…",
+        "failed": "Search failed",
+        "searching": "Searching…",
+        "noMatches": "No matches",
+        "classes": "Classes",
+        "instances": "Instances",
+        "instanceCount": "{count, plural, one {# instance} other {# instances}}"
+      },
+      "instanceDrawer": {
+        "resize": "Drag to resize",
+        "instance": "Instance",
+        "notFound": "No detail found for this instance in the selected graph(s).",
+        "properties": "Properties",
+        "openFull": "Open in Instances view",
+        "relations": "Relations",
+        "inspect": "Inspect {uri}",
+        "outgoing": "→ Outgoing relations ({count, number})",
+        "incoming": "← Incoming relations ({count, number})",
+        "none": "None."
+      },
+      "resultsTable": {
+        "sortHint": "Sort (drag the header to reorder)",
+        "inspectUri": "Inspect {uri}",
+        "empty": "No rows match the current filters.",
+        "count": "{shown, number} of {total, plural, one {# row} other {# rows}}{status, select, exact {} cached { (cached)} other { ({status})}}",
+        "offsetPagingHint": "Sorted page uses offset paging",
+        "offsetPaging": "offset paging",
+        "filterToHint": "Filter to rows where this column is \"{value}\"",
+        "filterBy": "Filter by <strong>{value}</strong>",
+        "inspect": "Inspect",
+        "openFull": "Open in Instances view"
+      },
+      "builderPanel": {
+        "graphs": "Graphs",
+        "startFrom": "Start from (class)",
+        "selectClass": "Select a class",
+        "classOption": "{label} ({count, number})",
+        "pinned": "Pinned",
+        "unpin": "Unpin this instance",
+        "columns": "Columns",
+        "moveLeft": "Move left",
+        "moveRight": "Move right",
+        "collapseHint": "How to show multiple related values in one row",
+        "collapse": {
+          "concat": "all",
+          "first": "first",
+          "count": "count"
+        },
+        "selectGraphs": "Select graphs",
+        "graphCount": "{count, plural, one {# graph} other {# graphs}}",
+        "noGraphs": "No graphs",
+        "addColumn": "Add column",
+        "searchColumns": "Search columns…",
+        "loadingColumns": "Loading columns…",
+        "columnsFailed": "Could not load columns.",
+        "noMoreColumns": "No more columns",
+        "relBadge": "rel",
+        "addFieldFrom": "Add a field from {label}",
+        "loadingLabel": "Loading {label}…",
+        "noFields": "No fields",
+        "earlierLevels": "From earlier levels",
+        "maxDepth": "Max drill depth reached",
+        "followHint": "Follow a relation — the rows become the related type",
+        "follow": "Follow",
+        "drillInto": "Drill into a related type",
+        "maxDepthHint": "Max drill depth reached — remove a level to follow further.",
+        "loadingRelations": "Loading relations…",
+        "noRelations": "No relations to follow from here"
+      },
+      "useExplore": {
+        "columnsFailed": "Could not load columns. Please retry.",
+        "queryFailed": "Query failed"
+      },
+      "workbench": {
+        "instanceNotFound": "This instance was not found in the selected graphs.",
+        "openFailed": "Could not open this instance.",
+        "labelColumn": "Label",
+        "selectGraphFirst": "Select a graph first.",
+        "saveFailed": "Could not save view",
+        "saveDescriptionFailed": "Could not save description",
+        "updateFailed": "Could not update view",
+        "nothingToExport": "Nothing to export.",
+        "exportFailed": "Could not export CSV.",
+        "title": "Composer",
+        "total": "{mode, select, aggregate {{count, plural, one {# group} other {# groups}}} other {{count, plural, one {# row} other {# rows}}}}",
+        "runningQuery": "Running query…",
+        "loadingColumns": "Loading columns…",
+        "unsavedHint": "This view has unsaved changes",
+        "savedHint": "Viewing a saved view",
+        "modified": "Modified",
+        "moreActions": "More composer actions",
+        "clearFiltersHint": "Remove all column filters",
+        "clearFilters": "Clear filters",
+        "resetHint": "Start over (clear graph, columns and filters)",
+        "sparqlHint": "Show the SPARQL the backend executed",
+        "exportHint": "Export the full result set (all rows) as a CSV file",
+        "exportCsv": "Export CSV",
+        "alwaysRefreshHint": "Bypass the server result cache and always re-run the query (slower, always fresh). Results are otherwise cached for a few minutes.",
+        "alwaysRefresh": "Always refresh",
+        "updateHint": "Save changes to this view",
+        "noChanges": "No unsaved changes",
+        "updateView": "Update view",
+        "saveAsHint": "Save as a new view",
+        "saveAs": "Save as",
+        "saveView": "Save view",
+        "descriptionPlaceholder": "What question does this view answer?",
+        "noDescription": "No description yet.",
+        "editDescription": "Edit description",
+        "columnsFailed": "Columns could not be loaded: {reason}",
+        "retryColumns": "Retry columns",
+        "executedSparql": "Executed SPARQL",
+        "running": "Running…",
+        "resultsFailed": "Results could not be loaded. Use Refresh to try again.",
+        "pickGraphAndClass": "Pick a graph and a class to start exploring.",
+        "addColumnHint": "Add a column to see results.",
+        "buildingQuery": "Building query…"
+      }
+    },
+    "exploration": {
+      "modes": {
+        "explore": {
+          "label": "Explore",
+          "description": "Build a subgraph of real instances step by step, from a class, an instance or a page of the graph: open an instance to add its neighbours, keep or hide categories and relation types in the filters."
+        },
+        "clusters": {
+          "label": "Clusters",
+          "description": "See the structure of the graph without its instances: its classes grouped by BFO category (or one cluster per class), sized by their instances and linked by the relations counted between them."
+        },
+        "paths": {
+          "label": "Paths",
+          "description": "Find how two instances are connected: the chains of relations that lead from one to the other."
+        },
+        "timeline": {
+          "label": "Timeline",
+          "description": "Place the instances of the graph in time, from the dates they carry."
+        }
+      },
+      "layouts": {
+        "force": {
+          "label": "Force",
+          "title": "Positions follow the links: linked instances pull together"
+        },
+        "radial": {
+          "label": "Radial",
+          "title": "Rings of hops around the focused instance"
+        },
+        "zones": {
+          "label": "BFO zones",
+          "title": "Each instance in the zone of its BFO category"
+        }
+      },
+      "notice": "{left, number} more instances were left out: the canvas holds {budget, number}. Hide or reset to explore further."
+    },
+    "explorerPage": {
+      "tabs": {
+        "overview": "Overview",
+        "individuals": "Instances",
+        "details": "Details"
+      },
+      "counts": {
+        "outgoing": "{count, plural, one {# outgoing} other {# outgoing}}",
+        "incoming": "{count, plural, one {# incoming} other {# incoming}}",
+        "properties": "{count, plural, one {# property} other {# properties}}"
+      }
+    },
+    "explorerStore": {
+      "catalogFailed": "Could not load Explorer.",
+      "listFailedStatus": "Failed to load graphs ({status})",
+      "listFailed": "Could not load graphs."
+    },
+    "exploreMode": {
+      "loadingNetwork": "Loading network…",
+      "loading": {
+        "seed": "Loading the seed…",
+        "neighbours": "Loading neighbours…",
+        "category": "Loading the category…"
+      },
+      "errors": {
+        "network": "Could not load the network.",
+        "neighbours": "Could not load the neighbours.",
+        "category": "Could not load the category."
+      },
+      "allHidden": "Every instance is hidden or filtered out.",
+      "nothingToExplore": "Nothing to explore in this graph yet.",
+      "canvasLabel": "Explore canvas",
+      "count": "{instances, plural, one {# instance} other {# instances}} · {relations, plural, one {# relation} other {# relations}}",
+      "filters": "Filters",
+      "inspector": "Inspector",
+      "selectToInspect": "Select an instance to inspect it",
+      "resetTitle": "Start again from the seed",
+      "resetLabel": "Reset the canvas",
+      "fullScreen": "Full screen",
+      "filtersPanel": "Exploration filters",
+      "closeFilters": "Close the filters",
+      "resetFiltersTitle": "Show every category, class, relationship and hidden instance again",
+      "resetFilters": "Reset all filters",
+      "instances": "Instances",
+      "clickToSelect": "Click an instance on the canvas to select it.",
+      "clearInstances": "Clear all instances",
+      "scope": "Scope",
+      "currentGraph": "Current graph",
+      "scopesLater": "Connected knowledge and Workspace scopes come with #2029",
+      "connectedKnowledge": "Connected knowledge",
+      "bfoCategories": "BFO categories",
+      "absentBucket": "{total, number} in the graph: tick to draw some",
+      "noneDrawn": "None drawn yet.",
+      "classes": "Classes",
+      "noClass": "No class",
+      "showFewer": "Show fewer",
+      "showAll": "Show all {count, number}",
+      "relationships": "Relationships",
+      "noRelation": "No relation drawn.",
+      "display": "Display",
+      "relations": "Relations",
+      "predicatesLeftOut": "Left out above {count, number} relations",
+      "predicateLabels": "Predicate labels",
+      "zones": "Zones",
+      "pinned": "Pinned",
+      "hidden": "Hidden",
+      "showHidden": "Show the {count, number} hidden",
+      "layout": "Layout",
+      "explore": "Explore",
+      "relationsTruncated": "Some relations of the seed were left out (200 at most): expand an instance to page through its own.",
+      "legend": "Legend",
+      "legendNote": "Double click an instance to load its neighbours.",
+      "selectedInstance": "Selected instance",
+      "openPageOf": "Open the page of {name}",
+      "openPage": "Open its page",
+      "closeInspector": "Close the inspector",
+      "neighbours": "Neighbours",
+      "pin": "Pin",
+      "centre": "Centre",
+      "manyNeighbours": "{total, number} neighbours: load them group by group, {page, number} at a time.",
+      "load": "Load",
+      "findInstance": "Find an instance",
+      "instancesFound": "Instances found",
+      "searching": "Searching…",
+      "noMatch": "No instance matches."
+    },
+    "facetHead": {
+      "deselectAll": "Deselect all"
+    },
+    "flowCanvas": {
+      "pinned": "Pinned",
+      "neighboursLoaded": "Neighbours loaded"
+    },
+    "logo": {
+      "failed": "The logo could not be read or saved.",
+      "alt": "{name} logo",
+      "description": "Saved in this graph's logo (a URL) or logo_path (a file path).",
+      "disabled": "Your role in this graph cannot change its logo"
+    },
+    "recount": {
+      "failed": "Could not recount this graph. Please try again.",
+      "title": "Count this graph again: its triples, individuals, classes and relationships",
+      "label": "Recount"
+    },
+    "export": {
+      "title": "Export Graph",
+      "intro": "Pick a graph and a serialization format, then prepare a download.",
+      "graph": "Graph",
+      "noGraph": "No graph selected",
+      "individuals": "Individuals",
+      "individualsHint": "Unique OWL NamedIndividuals in this graph",
+      "relations": "Relations",
+      "relationsHint": "Object property links between individuals",
+      "properties": "Properties",
+      "propertiesHint": "Literal data values attached to individuals",
+      "format": "Format",
+      "formats": {
+        "ttl": "Human-readable RDF syntax. Compact and widely supported.",
+        "owl": "Web Ontology Language. Best for ontology tooling.",
+        "nt": "Simple line-based format. Easy to parse programmatically."
+      },
+      "exporting": "Exporting…",
+      "exportAs": "Export as {extension}",
+      "backgroundNote": "Exports are prepared in the background. Download them from the history table below. Files remain available for 7 days.",
+      "history": "Export History",
+      "processing": "Processing",
+      "ready": "Ready",
+      "downloadTitle": "Download {graph} ({format})",
+      "downloadFailed": "Download failed",
+      "loadGraphsFailed": "Failed to load graphs",
+      "loadGraphsFailedStatus": "Failed to load graphs ({status})"
+    },
+    "import": {
+      "title": "Import Graph",
+      "intro": "Upload a Turtle, OWL or N-Triples file to import named individuals into a graph.",
+      "processing": "Processing",
+      "parseErrorStatus": "Parse error ({status})",
+      "analyzeFailed": "Failed to analyze file",
+      "unsupported": "Unsupported format. Accepted: {formats}",
+      "nameRequired": "Graph name is required",
+      "createFailedStatus": "Failed to create graph ({status})",
+      "noGraphSelected": "No graph selected",
+      "importFailedStatus": "Import failed ({status})",
+      "importFailed": "Import failed",
+      "complete": "Import complete",
+      "completeDetail": "{count, plural, one {# triple} other {# triples}} imported into \"{graph}\"",
+      "dropTitle": "Drop your RDF file here",
+      "dropHint": "or click to browse — {formats}",
+      "removeFile": "Remove file",
+      "parseError": "File parse error",
+      "classes": "Classes",
+      "individuals": "Individuals",
+      "totalTriples": "Total Triples",
+      "objectProperties": "Object Properties",
+      "destination": "Graph destination",
+      "createNew": "Create new graph",
+      "graphName": "Graph name *",
+      "graphNamePlaceholder": "e.g., Customer Graph",
+      "importExisting": "Import into existing graph",
+      "loadingGraphs": "Loading graphs…",
+      "noGraphs": "No graphs available in this workspace.",
+      "importing": "Importing…",
+      "history": "Import History",
+      "file": "File",
+      "graph": "Graph",
+      "triples": "Triples"
+    },
+    "createGraph": {
+      "rolePlaceholder": "Search or create role...",
+      "adminRole": "Admin role cannot be assigned",
+      "noMatchingRole": "No matching role",
+      "createRole": "Create <name>“{role}”</name>",
+      "loadForEditFailed": "Failed to load graph for editing",
+      "updateFailedStatus": "Failed to update graph ({status})",
+      "createFailedStatus": "Failed to create graph ({status})",
+      "updateFailed": "Failed to update graph",
+      "createFailed": "Failed to create graph",
+      "updatedToast": "Graph updated",
+      "createdToast": "Graph created",
+      "toastName": "\"{name}\"",
+      "newTitle": "New Graph",
+      "editTitle": "Edit Graph",
+      "editIntro": "Update this graph’s label, role and description.",
+      "newIntro": "Create a new named graph in the triple store.",
+      "updatedSuccess": "Graph \"{name}\" updated successfully.",
+      "createdSuccess": "Graph \"{name}\" created successfully.",
+      "roleLine": "Role: {role}",
+      "backToNetwork": "Back to Network",
+      "createAnother": "Create another",
+      "openInExplore": "Open in Explore",
+      "label": "Label *",
+      "labelPlaceholder": "e.g., Customer Knowledge Graph",
+      "role": "Role *",
+      "loadingRoles": "Loading roles...",
+      "existingInRole": "Existing graphs in this role",
+      "noGraphsInRole": "No graphs currently use the \"{role}\" role.",
+      "optional": "(optional)",
+      "descriptionPlaceholder": "Short description of this graph...",
+      "accessNoun": "graph",
+      "saveChanges": "Save Changes",
+      "createGraph": "Create Graph"
+    },
+    "sparqlQueryPreview": {
+      "title": "SPARQL Query Preview",
+      "collapseAllSteps": "Collapse all steps",
+      "expandAllSteps": "Expand all steps",
+      "collapseAll": "Collapse all",
+      "expandAll": "Expand all",
+      "copyFullQueryTitle": "Copy full CONSTRUCT query to clipboard",
+      "copyFullQuery": "Copy full query",
+      "empty": "No steps recorded yet. Use Search, Class filter, or select instances to start building a query pipeline.",
+      "fullQuery": "Full CONSTRUCT query",
+      "stepCount": "{count, plural, one {# step} other {# steps}}",
+      "removeStep": "Remove step",
+      "steps": {
+        "search": "Search",
+        "class_filter": "Class filter",
+        "property_filter": "Property filter",
+        "instance_select": "Instance select",
+        "relation_select": "Relation select",
+        "exclusion": "Exclusion",
+        "default_properties": "Default properties",
+        "property_projection": "Property projection"
+      }
+    },
+    "checkboxFilter": {
+      "selected": "{count, plural, other {# selected}}",
+      "filterPlaceholder": "Filter...",
+      "visibleSelected": "{selected} / {total}",
+      "noOptions": "No options"
+    },
+    "detailNetwork": {
+      "label": "Network",
+      "open": "Open Network",
+      "closeRelationship": "Close relationship",
+      "noConnections": "No connections to show in this network.",
+      "noRestrictions": "No restrictions to display.",
+      "searchTerms": "Search terms…"
+    },
+    "instanceNetworkCanvas": {
+      "loading": "Loading network…",
+      "searchInstances": "Search instances…",
+      "searchLabel": "Search this network",
+      "clearSearch": "Clear search",
+      "showing": "Showing {shown} of {total}"
+    },
+    "graphMenuBar": {
+      "confirmTitle": "{action, select, clear {Clear graph “{name}”?} other {Delete graph “{name}”?}}",
+      "confirmDescription": "{action, select, clear {Remove all triples from this graph. The graph will remain. This cannot be undone.} other {Remove this graph and all its triples. This cannot be undone.}}",
+      "confirmLabel": "{action, select, clear {Clear Graph} other {Delete Graph}}",
+      "failed": "{action, select, refresh {Refresh failed. Please try again.} clear {Could not clear the graph. Please try again.} other {Could not delete the graph. Please try again.}}",
+      "menusLabel": "Knowledge Graph menus",
+      "title": "Knowledge Graph",
+      "file": {
+        "label": "File",
+        "createGraph": "Create New Graph",
+        "createInstance": "Create New Instance",
+        "import": "Import Triples…",
+        "export": "Export Triples…",
+        "edit": "Edit Graph…",
+        "clear": "Clear Graph…",
+        "delete": "Delete Graph…"
+      },
+      "view": {
+        "label": "View",
+        "mode": "{mode, select, explorer {Explorer} other {Composer}}",
+        "openNetwork": "Open Network",
+        "manageInstances": "Manage Instances",
+        "refreshing": "Refreshing…"
+      }
+    },
+    "graphObjectPage": {
+      "instances": "Instances",
+      "instance": "Instance",
+      "graphAccess": "{graph} · {access, select, editable {Editable} other {Read-only}}",
+      "refresh": "Refresh instance",
+      "views": "Instance views",
+      "view": "{view, select, details {Details} other {Network}}",
+      "selectGraph": "Select a graph to open this instance.",
+      "loadingNetwork": "Loading network…",
+      "loadingInstance": "Loading instance…",
+      "schemaNotice": "This instance comes from the Schema graph. Its properties are managed in the source ontology and are read-only here.",
+      "readOnlyNotice": "This graph is read-only in this workspace.",
+      "checkingAccess": "Checking edit access…",
+      "permissionsFailed": "Graph permissions could not be loaded."
+    },
+    "individualsTable": {
+      "columns": {
+        "graph": "Graph",
+        "uri": "URI",
+        "label": "Label",
+        "class": "Class",
+        "bucket": "Bucket",
+        "outgoing": "Outgoing object properties (domain)",
+        "incoming": "Incoming object properties (range)",
+        "properties": "Properties"
+      },
+      "removeTitle": "{count, plural, one {Remove # instance?} other {Remove # instances?}}",
+      "removeDescription": "{count, plural, one {This will permanently remove # instance and all their triples from the graph. This action cannot be undone.} other {This will permanently remove # instances and all their triples from the graph. This action cannot be undone.}}",
+      "removeConfirm": "{count, plural, one {Remove # instance} other {Remove # instances}}",
+      "count": "{count, plural, one {# instance} other {# instances}}",
+      "countSelected": "{count, plural, one {# instance selected} other {# instances selected}}",
+      "removing": "Removing…",
+      "removeSelected": "Remove {count} selected",
+      "selectAll": "Select all instances",
+      "selectOne": "Select {name}"
+    },
+    "columnResizeHandle": {
+      "label": "Resize {column} column",
+      "hint": "Drag to resize · Double-click to fit content"
+    },
+    "instanceInspector": {
+      "label": "Instance details",
+      "close": "Close inspector",
+      "graph": "Graph",
+      "loading": "Loading details…",
+      "properties": "Properties",
+      "noProperties": "No properties recorded.",
+      "relationships": "Relationships",
+      "direction": "Relationship direction",
+      "role": "{role, select, domain {Outgoing} other {Incoming}}",
+      "noRelationships": "{role, select, domain {No outgoing relationships recorded.} other {No incoming relationships recorded.}}",
+      "identifiers": "Identifiers",
+      "class": "Class",
+      "openPage": "Open page",
+      "openFullPage": "Open full page"
+    },
+    "visNetwork": {
+      "ledgerConnection": "Source ledger connection",
+      "bfoBuckets": "BFO 7 Buckets"
+    },
+    "relationPickers": {
+      "selectTarget": "Search and select target",
+      "searchTargets": "Search target instances...",
+      "searching": "Searching...",
+      "noMatches": "No matching instances"
+    },
+    "individualsBrowser": {
+      "title": "Instances",
+      "graphsFailedStatus": "Failed to load graphs ({status})",
+      "graphsFailed": "Failed to load graphs",
+      "searchFailedStatus": "Search failed ({status})",
+      "searchFailed": "Search failed",
+      "noGraphsInWorkspace": "No graphs available in this workspace.",
+      "selectAllVisible": "Select all visible instances",
+      "selected": "{count, plural, other {# selected}}",
+      "searchPlaceholder": "Search instances — press Enter",
+      "clearSearch": "Clear search",
+      "graph": "Graph",
+      "noGraphs": "No graphs available.",
+      "buckets": "Buckets",
+      "noBuckets": "No buckets available.",
+      "classes": "Classes",
+      "noClasses": "No classes found.",
+      "selectClass": "Select a class",
+      "emptyHint": "Type a search and press Enter, or select one or more classes (use Select all) to display results.",
+      "noInstances": "No instances found.",
+      "selectHint": "Select an instance from the left panel to view its data and object properties, or create a new instance.",
+      "newInstance": "New Instance"
+    }
+  },
+  "ontology": {
+    "dashboard": {
+      "kinds": {
+        "ontology": "Ontology",
+        "entity": "Class",
+        "relationship": "Object Property",
+        "attribute": "Data Property",
+        "annotation": "Annotation Property",
+        "individual": "Individuals",
+        "restriction": "OWL Restriction"
+      }
+    },
+    "spacing": {
+      "compact": "Compact",
+      "comfortable": "Comfortable",
+      "spacious": "Spacious"
+    },
+    "model": {
+      "number": "{value, number}",
+      "percent": "{value, number, percent}",
+      "ontologiesBadge": "{count, plural, one {# ontology} other {# ontologies}}",
+      "source": "{source, select, workspace {Workspace} other {Module}}",
+      "ontologyColumns": {
+        "name": "Ontology",
+        "module": "Module",
+        "source": "Source",
+        "description": "Description",
+        "types": "Types",
+        "classes": "Classes",
+        "properties": "Properties",
+        "individuals": "Individuals",
+        "coverage": "Coverage",
+        "imports": "Imports"
+      },
+      "appliedFilter": "{property} {operator} {value}",
+      "appliedFilterNoValue": "{property} {operator}",
+      "viewTypes": {
+        "gallery": "Gallery",
+        "table": "Table",
+        "list": "List",
+        "network": "Network"
+      },
+      "bucketsView": "BFO 7 Buckets",
+      "figures": {
+        "entity": "Classes",
+        "relationship": "Object Properties",
+        "attribute": "Data Properties",
+        "annotation": "Annotation Properties",
+        "restriction": "Restrictions"
+      },
+      "metadataDefinitions": {
+        "label": "rdfs:label provides a human-readable name for a resource (class, property, individual, or ontology).",
+        "definition": "skos:definition states the meaning of a concept, in prose or another literal.",
+        "example": "skos:example gives an example of how a concept is used or instantiated."
+      },
+      "returnTo": "{view, select, overview {Overview} types {Network} network {BFO 7 Buckets} terms {Terms} details {Details} other {All Ontologies}}",
+      "termColumns": {
+        "name": "Name",
+        "type": "Type",
+        "definition": "Definition",
+        "iri": "IRI",
+        "subClassOf": "Subclass of",
+        "instanceOf": "Instance of",
+        "bucket": "BFO bucket",
+        "domain": "Domain",
+        "range": "Range",
+        "inverse": "Inverse",
+        "examples": "Examples",
+        "property": "Property",
+        "constraint": "Constraint",
+        "target": "Target"
+      }
+    },
+    "views": {
+      "classes": "Classes",
+      "relations": "Object Properties",
+      "attributes": "Data Properties",
+      "annotations": "Annotations",
+      "individuals": "Individuals",
+      "network": "Network",
+      "overview": "Dashboard",
+      "details": "Details",
+      "system": "System"
+    },
+    "menu": {
+      "label": "Ontology menus",
+      "title": "Ontology",
+      "file": "File",
+      "view": "View",
+      "newClass": "New Class",
+      "newObjectProperty": "New Object Property",
+      "importOntology": "Import Ontology…",
+      "exportOntology": "Export Ontology…",
+      "sidebar": "Sidebar",
+      "files": "Files",
+      "dictionary": "Dictionary",
+      "connectors": "Connectors",
+      "rightAngles": "Right angles",
+      "curves": "Curves",
+      "spacing": "Spacing",
+      "refreshing": "Refreshing…",
+      "refreshFailedStatus": "Refresh failed ({status}).",
+      "refreshFailed": "Refresh failed. Try again."
+    },
+    "overview": {
+      "loading": "Loading ontologies…",
+      "unreadFiles": "{count, plural, one {# ontology file could not be read.} other {# ontology files could not be read.}} Counts reflect the loaded data.",
+      "label": "Ontologies",
+      "title": "Ontology",
+      "description": "The workspace’s vocabulary: open an ontology to explore its types",
+      "newOntology": "New ontology",
+      "figures": "Ontology figures",
+      "emptyHint": "No ontology is offered to this workspace yet: an administrator gives them in Settings › Ontologies."
+    },
+    "owl": {
+      "ontologies": {
+        "label": "Ontologies",
+        "definition": "Information in OWL is gathered into ontologies, which can then be stored as documents in the World Wide Web. An OWL document consists of optional ontology headers plus any number of class axioms, property axioms, and facts about individuals."
+      },
+      "classes": {
+        "label": "Classes",
+        "definition": "Classes provide an abstraction mechanism for grouping resources with similar characteristics. Every OWL class is associated with a set of individuals, called the class extension. The individuals in the class extension are called the instances of the class."
+      },
+      "objectProperties": {
+        "label": "Object Properties",
+        "definition": "Object properties link individuals to individuals."
+      },
+      "dataProperties": {
+        "label": "Data Properties",
+        "definition": "Datatype properties link individuals to data values."
+      },
+      "annotationProperties": {
+        "label": "Annotation Properties",
+        "definition": "Annotation properties annotate classes, properties, individuals and ontology headers. They carry no logical meaning."
+      },
+      "restrictions": {
+        "label": "Restrictions",
+        "definition": "A property restriction is a special kind of class description: the class of all individuals that satisfy the restriction (owl:allValuesFrom, owl:someValuesFrom, owl:hasValue, cardinality)."
+      }
+    },
+    "detail": {
+      "tabs": {
+        "overview": "Overview",
+        "types": "Network",
+        "terms": "Terms",
+        "details": "Details"
+      },
+      "allOntologies": "All Ontologies",
+      "close": "Close ontology",
+      "tabsLabel": "Ontology views",
+      "notInSelection": "This ontology is not in the workspace or in the sidebar’s selection.",
+      "kpis": "Ontology KPIs",
+      "restrictionsTitle": "Distinct owl:Restriction statements made in this ontology. Open them on Terms.",
+      "figureTitle": "Filter the sidebar and open Terms for {kind}",
+      "openNetwork": "Open Network for {kind}",
+      "saveUnavailable": "Saving this ontology is not available yet",
+      "unreadable": "This ontology could not be read.",
+      "noClassesToDraw": "No classes to draw.",
+      "noRestrictions": "This ontology states no restrictions.",
+      "noTypesOfKind": "No types of the picked kind in this ontology.",
+      "noTypes": "No types are declared in this ontology.",
+      "section": "Ontology {name}"
+    },
+    "page": {
+      "loadingGraph": "Loading graph...",
+      "created": "Ontology created",
+      "createdName": "\"{name}\"",
+      "graphFailed": "Could not load the ontology graph.",
+      "title": "Ontology",
+      "ontologies": "Ontologies",
+      "views": "Ontology views",
+      "connectionsAcross": "Connections across workspace ontology files",
+      "allFiles": "All workspace ontology files",
+      "fileImports": " · File imports",
+      "loadingConnections": "Loading term connections…",
+      "partialConnections": "Some workspace files could not be read. Connections may be incomplete.",
+      "termUnavailable": "This term is not available in this workspace.",
+      "searchTerms": "Search terms and definitions",
+      "searchTermsPlaceholder": "Search terms…",
+      "referencedTitle": "Declared elsewhere; a restriction in this file points at it",
+      "referenced": "(referenced)",
+      "noMatchingTerms": "No matching terms in this scope.",
+      "editingUnavailable": "Ontology file editing is not available in this view.",
+      "browseClasses": "Browse classes",
+      "network": {
+        "noComment": "No comment",
+        "noDefinition": "No definition",
+        "searchOntologies": "Search ontologies...",
+        "searchClasses": "Search classes...",
+        "clearSearch": "Clear search",
+        "hideHierarchy": "Hide SubclassOf hierarchy",
+        "showHierarchy": "Show full SubclassOf hierarchy (rdfs:subClassOf)",
+        "subclassOf": "SubclassOf",
+        "subclassOfLevels": "SubclassOf ({count, number})",
+        "hideTopLevel": "Hide top level (−1)",
+        "showTopLevel": "Show one more top level (+1)",
+        "topDown": "Top-down hierarchy (entity on top)",
+        "leftRight": "Left-to-right hierarchy (entity on left)",
+        "restrictionsTitle": "Toggle OWL Restrictions (owl:Restriction)",
+        "restrictions": "Restrictions",
+        "propertiesTitle": "Toggle Object Properties (rdfs:domain / rdfs:range)",
+        "properties": "Object Properties",
+        "legendTitle": "Show or hide the BFO 7 buckets legend and its filters",
+        "legend": "BFO legend",
+        "showing": "Showing {shown, number} of {total, number} {kind, select, ontologies {ontologies} other {classes}}",
+        "focused": " (focused)",
+        "hidden": " · {count, plural, other {# hidden}}",
+        "loading": "Loading ontology graph...",
+        "noOntologies": "No ontologies found for this selection.",
+        "noClasses": "No classes found for this ontology.",
+        "inspector": "Inspector",
+        "closeInspector": "Close inspector",
+        "type": "Type",
+        "ontology": "Ontology",
+        "class": "Class",
+        "uriRef": "URIRef",
+        "comment": "Comment",
+        "definition": "Definition",
+        "versionInfo": "Version Info",
+        "subclassOfField": "Subclass Of",
+        "notAvailable": "N/A",
+        "none": "None",
+        "sourcePath": "Source Path",
+        "bfoBucket": "BFO Bucket",
+        "level": "Level",
+        "nodeHidden": "This node is hidden by the current search or BFO filters",
+        "showAllTitle": "Show all nodes matching the current filters",
+        "focusTitle": "Show only this node (same relation toggles and filters)",
+        "showAll": "Show all nodes",
+        "focus": "Focus",
+        "dependency": "Dependency",
+        "relation": "Relation",
+        "kind": "Kind",
+        "importer": "Importer",
+        "from": "From",
+        "imported": "Imported Ontology",
+        "to": "To",
+        "description": "Description"
+      }
+    },
+    "details": {
+      "notSpecified": "Not specified",
+      "namedGraphFile": "None: a named graph ({name}.ttl to download)",
+      "section": "Ontology {name}",
+      "iri": "IRI",
+      "file": "File",
+      "module": "Module",
+      "source": "Source",
+      "imports": "Imports",
+      "license": "License",
+      "contributors": "Contributors",
+      "lastModifiedBy": "Last Modified by",
+      "lastModifiedAt": "Last Modified At"
+    },
+    "metadataCoverage": {
+      "label": "Metadata coverage",
+      "averageTitle": "Average across all declared types in this ontology",
+      "barLabel": "{metadata} on {kind}"
+    },
+    "systemView": {
+      "inspect": "Inspect",
+      "loading": "Loading systems…",
+      "system": "System",
+      "systemGone": "This system is no longer available in this selection.",
+      "noSelectedSystems": "No selected systems are available in this workspace.",
+      "noSystems": "No system overview is declared in the workspace ontologies.",
+      "showSystems": "Show available systems",
+      "label": "System view",
+      "systems": "Systems",
+      "systemCount": "{count, plural, one {# system} other {# systems}}",
+      "subsystemCount": "{count, plural, one {# subsystem} other {# subsystems}}",
+      "processCount": "{count, plural, one {# process} other {# processes}}",
+      "scope": "{level, select, process {This process and the ledger groupings it carries.} subsystem {This subsystem and the processes it groups.} system {This system, its subsystems and the processes each one groups.} other {The systems the workspace ontologies declare, each with its subsystems and processes.}}",
+      "subsystem": "Subsystem",
+      "allSubsystems": "All subsystems",
+      "process": "Process",
+      "allProcesses": "All processes",
+      "partial": "Some workspace files could not be read. This overview may be incomplete.",
+      "selectionUnavailable": "This selection is not available in the current file filter.",
+      "showProcesses": "Show available processes",
+      "noProcesses": "No processes in the selected files. Change the ontology checkboxes in the sidebar.",
+      "explore": "{level, select, process {Explore process} subsystem {Explore subsystem} other {All subsystems}}"
+    },
+    "termNetwork": {
+      "relations": {
+        "hierarchy": "subclass links",
+        "restrictions": "restrictions",
+        "properties": "object properties"
+      },
+      "showsProcess": "The ledger groupings of this process and the source connections between them.",
+      "shows": "{subject, select, relationship {This object property} other {This class}} and the terms its {relations} connect it to{placement, select, bfo {, placed in the BFO 7 buckets} network {, laid out as a network} TD {, top to bottom} other {, left to right}}.",
+      "showsNothing": "Turn on Restrictions or Object properties to draw its connections.",
+      "processBuckets": "Process buckets",
+      "inspect": "Inspect",
+      "label": "Network for {name}",
+      "inspectTerm": "Inspect {name}",
+      "elements": "{count, plural, one {# element} other {# elements}}",
+      "terms": "{count, plural, one {# term} other {# terms}}",
+      "relationCount": "{count, plural, one {# relation} other {# relations}}",
+      "presentation": "Process presentation",
+      "process": "Process",
+      "ontology": "Ontology",
+      "layout": "Layout",
+      "layouts": {
+        "bfo": "BFO 7 buckets",
+        "network": "Network",
+        "TD": "Top to bottom",
+        "LR": "Left to right"
+      },
+      "graph": "Graph",
+      "zoneTitle": "A zone and its title for each BFO bucket: Who, What, When, Where, Why, How it is, How we know",
+      "zone": "Zone",
+      "topLevelTitle": "The top-level zones and their titles: Occurrents and Continuants",
+      "topLevel": "Top level",
+      "hierarchyTitle": "The class hierarchy and ancestors",
+      "subclassOf": "SubclassOf",
+      "hierarchy": "Hierarchy",
+      "restrictionsTitle": "Restrictions declared on this term and its ancestors",
+      "restrictions": "Restrictions",
+      "propertiesTitle": "Object property domains and ranges",
+      "properties": "Object properties",
+      "legendTitle": "Show or hide the BFO 7 buckets legend and its filters",
+      "legend": "BFO legend",
+      "viewOntology": "View ontology",
+      "exploreConnections": "Explore connections",
+      "domainRangeDeclaration": " · Domain / range declaration",
+      "ledgerTitle": "Original ledger groupings. Ontology shows formal BFO types and relationships.",
+      "ledger": "Ledger overview",
+      "clearSelection": "Clear selection",
+      "selectHint": "Select a node to inspect",
+      "resetFilters": "Reset filters"
+    },
+    "fileNetwork": {
+      "referencedTerm": "Referenced term",
+      "superclasses": "{count, plural, one {# superclass} other {# superclasses}}",
+      "loading": "Loading network…",
+      "slicesFailed": "Could not load the process files.",
+      "label": "Ontology network",
+      "graph": "Graph",
+      "zone": "Zone",
+      "restrictions": "Restrictions",
+      "objectProperties": "Object properties",
+      "filterByProcess": "Filter by process file",
+      "processes": "Processes",
+      "loadingProcesses": "Loading process files…",
+      "count": "{classes, plural, one {# class} other {# classes}} · {relations, plural, one {# relation} other {# relations}}",
+      "empty": "No classes or restrictions to draw.",
+      "explore": "Explore network"
+    },
+    "hierarchyQuality": {
+      "gaps": {
+        "label": "Label",
+        "definition": "Definition",
+        "example": "Example",
+        "bfoBucket": "BFO 7B"
+      },
+      "stat": "{count} ({pct})",
+      "barLabel": "{name}: {stat} of classes. Show details",
+      "detailCount": "{count, plural, one {# class} other {# classes}} in this file{searching, select, yes { · {matches, plural, one {# match} other {# matches}}} other {}}{more, select, yes { · {listed} listed} other {}}",
+      "noClasses": "No classes in this bucket for this ontology file.",
+      "searchPlaceholder": "Search the classes…",
+      "searchLabel": "Search the classes of {name}",
+      "noMatch": "No class matches “{query}”.",
+      "classesOf": "Classes of {name}",
+      "subclassOf": "Subclass of: {chain}",
+      "label": "Quality and BFO distribution",
+      "bfoHeading": "BFO 7 buckets",
+      "openNetwork": "Open Network",
+      "gapsHeading": "To complete",
+      "gapsNote": "Missing an rdfs:label, a skos:definition, a skos:example, or a BFO bucket (classes).",
+      "complete": "Every declared type in this file is complete.",
+      "quickAccess": "Quick access",
+      "gapFilter": "{label} ({count})",
+      "noTermMatches": "No term matches the selected filters."
+    },
+    "processGraph": {
+      "ledgerEntry": "Ledger entry",
+      "ledgerDefinition": "{bucket} in the source process ledger.",
+      "buckets": {
+        "what": {
+          "question": "What",
+          "description": "The selected process"
+        },
+        "who": {
+          "question": "Who",
+          "description": "Actors and systems"
+        },
+        "where": {
+          "question": "Where",
+          "description": "Places and settings"
+        },
+        "when": {
+          "question": "When",
+          "description": "Triggers and cadence"
+        },
+        "howItIs": {
+          "question": "How it is",
+          "description": "Status and indicators"
+        },
+        "why": {
+          "question": "Why",
+          "description": "Objectives and intended outcomes"
+        },
+        "howWeKnow": {
+          "question": "How we know",
+          "description": "Records and evidence"
+        }
+      }
+    },
+    "iconLibrary": {
+      "loadFailed": "Could not load the icon library.",
+      "invalidLibrary": "The icon library could not be read.",
+      "iconUnavailable": "This icon is not available in the library.",
+      "iconsLoadFailed": "Could not load these icons.",
+      "invalidIcons": "These icons could not be read."
+    },
+    "store": {
+      "fetchClassesFailed": "Failed to fetch classes: {status}",
+      "fetchRelationshipsFailed": "Failed to fetch relationships: {status}",
+      "fetchViewFailed": "Failed to fetch {view}: {status}",
+      "apiUnavailable": "API not available",
+      "importFailed": "Failed to import ontology"
+    },
+    "iconPicker": {
+      "libraryFailed": "Could not load the icon library. Try again.",
+      "saveFailed": "Could not save the icon.",
+      "iconsFailed": "Could not load these icons.",
+      "changeFor": "Change icon for {name}",
+      "roleCannotChange": "Your workspace role cannot change this icon",
+      "change": "Change icon",
+      "description": "Material Symbols Light · shared with this workspace",
+      "close": "Close icon picker",
+      "searchPlaceholder": "Search icons…",
+      "searchLabel": "Search icons",
+      "count": "{count, plural, one {# icon} other {# icons}}",
+      "suggested": "Suggested icons",
+      "loadingWorkspace": "Loading workspace icons…",
+      "choices": "Icon choices",
+      "noMatch": "No icons match “{query}”.",
+      "loadingLibrary": "Loading library…",
+      "browse": "Browse full library",
+      "loadMore": "Load more ({shown} of {total})",
+      "reset": "Reset to suggested"
+    },
+    "newTermDialog": {
+      "failedStatus": "Failed to add the {kind, select, class {class} other {object property}} ({status}).",
+      "failed": "Failed to add the {kind, select, class {class} other {object property}}.",
+      "added": "{kind, select, class {Class added} other {Object property added}}",
+      "addedName": "\"{name}\"",
+      "title": "{kind, select, class {New class} other {New object property}}",
+      "savedInto": "Saved into {name}.",
+      "add": "Add {kind, select, class {class} other {object property}}",
+      "label": "Label",
+      "iriEnds": "IRI ends with /{local}",
+      "startWithLetter": "Start with a letter.",
+      "definition": "Definition",
+      "optionalHint": "Optional."
+    },
+    "newOntologyDialog": {
+      "failed": "Failed to create the ontology.",
+      "title": "New ontology",
+      "description": "An ontology of this workspace: add classes and properties to it, download it as Turtle.",
+      "create": "Create ontology",
+      "label": "Label",
+      "labelPlaceholder": "e.g. Sales pipeline",
+      "nameHint": "PascalCase, the last part of its IRI. Suggested from the label.",
+      "namePlaceholder": "SalesPipeline",
+      "optionalHint": "Optional."
+    },
+    "createdOntologyActions": {
+      "driveFailedStatus": "Could not save to the drive ({status})",
+      "downloadFailedStatus": "Could not download the ontology ({status})",
+      "savedToDrive": "Saved to drive",
+      "driveFailed": "Could not save to the drive",
+      "downloadFailed": "Could not download the ontology",
+      "saveToDrive": "Save to drive",
+      "download": "Download .ttl"
+    },
+    "ontologiesDatabase": {
+      "views": {
+        "gallery": "Gallery",
+        "table": "Table"
+      },
+      "seeLess": "See less",
+      "seeMore": "See more",
+      "couldNotLoad": "Could not load",
+      "open": "Open {name}",
+      "appliedFilters": "Applied filters",
+      "clearFilter": "Clear {label}",
+      "count": "{count, plural, one {# ontology} other {# ontologies}}",
+      "filterByModule": "Filter by module",
+      "noMatch": "No ontology matches this view. Change the search, the filters or the sidebar.",
+      "empty": "No ontology is available in this workspace."
+    },
+    "ontologyTermsDatabase": {
+      "views": {
+        "gallery": "Gallery",
+        "table": "Table",
+        "list": "List",
+        "network": "Network"
+      },
+      "factTitle": "{label}: {value}",
+      "terms": "Terms",
+      "count": "{noun, select, class {{count, plural, one {# class} other {# classes}}} restriction {{count, plural, one {# restriction} other {# restrictions}}} other {{count, plural, one {# type} other {# types}}}}",
+      "graph": "Graph",
+      "zone": "Zone",
+      "restrictions": "Restrictions",
+      "objectProperties": "Object properties",
+      "noClassesToDraw": "No classes to draw.",
+      "noMatch": "No {noun, select, class {class} restriction {restriction} other {type}} matches this view. Change the search or the filters.",
+      "showMore": "Show more {noun, select, class {classes} restriction {restrictions} other {types}} ({shown} of {total})"
+    },
+    "exportPage": {
+      "loadFailedStatus": "Failed to load ontologies ({status})",
+      "unknownModule": "Unknown module",
+      "loadFailed": "Failed to load ontologies",
+      "statsFailedStatus": "Failed to load ontology stats ({status})",
+      "exportFailedStatus": "Failed to export ontology ({status})",
+      "exportFailed": "Export failed",
+      "title": "Export Ontology",
+      "intro": "Pick an ontology and download it as a Turtle (.ttl) file.",
+      "ontology": "Ontology",
+      "noneSelected": "No ontology selected",
+      "classes": "Classes",
+      "classesHint": "OWL classes defined in this ontology",
+      "objectProperties": "Object Properties",
+      "objectPropertiesHint": "Relationships between classes",
+      "dataProperties": "Data Properties",
+      "dataPropertiesHint": "Literal data attributes on classes",
+      "exporting": "Exporting…",
+      "exportTtl": "Export as .ttl",
+      "note": "Exports the ontology definition file as-is. The download starts immediately."
+    },
+    "importPage": {
+      "status": {
+        "processing": "Processing",
+        "error": "Error",
+        "done": "Done"
+      },
+      "unsupported": "Unsupported format. Accepted: {formats}",
+      "importFailedFallback": "Failed to import ontology",
+      "complete": "Import complete",
+      "completeDetail": "\"{name}\" imported — {classes, plural, one {# class} other {# classes}}, {properties, plural, one {# property} other {# properties}}",
+      "failed": "Import failed",
+      "title": "Import Ontology",
+      "intro": "Upload a Turtle, OWL or RDF file to register it as a reference ontology.",
+      "drop": "Drop your ontology file here",
+      "browse": "or click to browse — {formats}",
+      "removeFile": "Remove file",
+      "classes": "Classes",
+      "objectProperties": "Object Properties",
+      "importing": "Importing…",
+      "history": "Import History",
+      "columns": {
+        "file": "File",
+        "ontology": "Ontology",
+        "classes": "Classes",
+        "properties": "Properties"
+      }
+    }
+  },
   "maps": {},
   "datasets": {},
   "vectors": {},

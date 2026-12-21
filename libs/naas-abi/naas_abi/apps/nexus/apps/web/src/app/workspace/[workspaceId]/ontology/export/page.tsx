@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useParams } from 'next/navigation';
+import { useFormatter, useTranslations } from 'next-intl';
 import { OntologyMenuBar } from '@/components/ontology/ontology-menu-bar';
 import { Header } from '@/components/shell/header';
 import {
@@ -51,6 +52,9 @@ interface ModuleGroup {
 }
 
 export default function OntologyExportPage() {
+  const t = useTranslations('ontology.exportPage');
+  const tc = useTranslations('common');
+  const format = useFormatter();
   const params = useParams();
   const workspaceId = params.workspaceId as string;
   const { selectedOntologyPath } = useOntologyStore();
@@ -69,7 +73,7 @@ export default function OntologyExportPage() {
     setFilesError(null);
     try {
       const res = await authFetch(`${getApiUrl()}/api/ontology/ontologies${ontologyApiQuery()}`);
-      if (!res.ok) throw new Error(`Failed to load ontologies (${res.status})`);
+      if (!res.ok) throw new Error(t('loadFailedStatus', { status: res.status }));
       const data = (await res.json()) as { items?: OntologyFileApiItem[] };
       const items = Array.isArray(data.items) ? data.items : [];
       const normalized: OntologyFile[] = items
@@ -78,19 +82,19 @@ export default function OntologyExportPage() {
         .map((f) => ({
           name: f.name,
           path: f.path,
-          moduleName: f.module_name || 'Unknown module',
+          moduleName: f.module_name || t('unknownModule'),
         }))
         .sort((a, b) =>
           a.moduleName.localeCompare(b.moduleName, undefined, { sensitivity: 'base' })
           || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
       setFiles(normalized);
     } catch (err) {
-      setFilesError(err instanceof Error ? err.message : 'Failed to load ontologies');
+      setFilesError(err instanceof Error ? err.message : t('loadFailed'));
       setFiles([]);
     } finally {
       setFilesLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     void loadFiles();
@@ -133,7 +137,7 @@ export default function OntologyExportPage() {
         const res = await authFetch(
           `${getApiUrl()}/api/ontology/overview/stats${ontologyApiQuery({ ontology_path: activePath })}`,
         );
-        if (!res.ok) throw new Error(`Failed to load ontology stats (${res.status})`);
+        if (!res.ok) throw new Error(t('statsFailedStatus', { status: res.status }));
         const data = (await res.json()) as OntologyStats;
         if (!cancelled) setStats(data);
       } catch {
@@ -145,7 +149,7 @@ export default function OntologyExportPage() {
     return () => {
       cancelled = true;
     };
-  }, [activePath]);
+  }, [activePath, t]);
 
   const handleExport = useCallback(async () => {
     if (!activePath || exporting) return;
@@ -158,7 +162,7 @@ export default function OntologyExportPage() {
         {},
         { timeoutMs: LONG_READ_TIMEOUT_MS },
       );
-      if (!res.ok) throw new Error(`Failed to export ontology (${res.status})`);
+      if (!res.ok) throw new Error(t('exportFailedStatus', { status: res.status }));
 
       const contentDisposition = res.headers.get('content-disposition') || '';
       const filenameMatch = contentDisposition.match(/filename="?([^"]+)"?/i);
@@ -174,15 +178,15 @@ export default function OntologyExportPage() {
       link.remove();
       URL.revokeObjectURL(url);
     } catch (err) {
-      setExportError(err instanceof Error ? err.message : 'Export failed');
+      setExportError(err instanceof Error ? err.message : t('exportFailed'));
     } finally {
       setExporting(false);
     }
-  }, [activePath, exporting]);
+  }, [activePath, exporting, t]);
 
   return (
     <div className="flex h-full flex-col">
-      <Header title="Export Ontology" nav={<OntologyMenuBar />} />
+      <Header title={t('title')} nav={<OntologyMenuBar />} />
       <div className="flex flex-1 overflow-hidden">
         <div className="flex flex-1 flex-col overflow-hidden">
           <div className="flex-1 overflow-y-auto px-6 py-6">
@@ -200,7 +204,7 @@ export default function OntologyExportPage() {
                     className="mx-auto flex items-center gap-2 rounded-md border px-3 py-1.5 text-sm hover:bg-muted"
                   >
                     <RefreshCw size={14} />
-                    Retry
+                    {tc('retry')}
                   </button>
                 </div>
               </div>
@@ -208,15 +212,15 @@ export default function OntologyExportPage() {
               <div className="mx-auto max-w-5xl space-y-10">
                 <div className="space-y-8">
                   <div>
-                    <h2 className="text-base font-semibold">Export Ontology</h2>
+                    <h2 className="text-base font-semibold">{t('title')}</h2>
                     <p className="mt-1 text-sm text-muted-foreground">
-                      Pick an ontology and download it as a Turtle (.ttl) file.
+                      {t('intro')}
                     </p>
                   </div>
 
                   <div className="space-y-2">
                     <label htmlFor="export-ontology" className="text-xs font-medium text-muted-foreground">
-                      Ontology
+                      {t('ontology')}
                     </label>
                     {files.length > 0 ? (
                       <select
@@ -236,7 +240,7 @@ export default function OntologyExportPage() {
                         ))}
                       </select>
                     ) : (
-                      <p className="text-sm text-muted-foreground">No ontology selected</p>
+                      <p className="text-sm text-muted-foreground">{t('noneSelected')}</p>
                     )}
                   </div>
 
@@ -249,21 +253,21 @@ export default function OntologyExportPage() {
                       ) : stats ? (
                         <>
                           <KpiCard
-                            label="Classes"
-                            value={stats.classes.toLocaleString()}
-                            hint="OWL classes defined in this ontology"
+                            label={t('classes')}
+                            value={format.number(stats.classes)}
+                            hint={t('classesHint')}
                             icon={Box}
                           />
                           <KpiCard
-                            label="Object Properties"
-                            value={stats.object_properties.toLocaleString()}
-                            hint="Relationships between classes"
+                            label={t('objectProperties')}
+                            value={format.number(stats.object_properties)}
+                            hint={t('objectPropertiesHint')}
                             icon={Link2}
                           />
                           <KpiCard
-                            label="Data Properties"
-                            value={stats.data_properties.toLocaleString()}
-                            hint="Literal data attributes on classes"
+                            label={t('dataProperties')}
+                            value={format.number(stats.data_properties)}
+                            hint={t('dataPropertiesHint')}
                             icon={Tag}
                           />
                         </>
@@ -284,18 +288,18 @@ export default function OntologyExportPage() {
                       {exporting ? (
                         <>
                           <Loader2 size={14} className="animate-spin" />
-                          Exporting…
+                          {t('exporting')}
                         </>
                       ) : (
                         <>
                           <Download size={14} />
-                          Export as .ttl
+                          {t('exportTtl')}
                         </>
                       )}
                     </button>
 
                     <p className="text-xs text-muted-foreground">
-                      Exports the ontology definition file as-is. The download starts immediately.
+                      {t('note')}
                     </p>
                   </div>
 

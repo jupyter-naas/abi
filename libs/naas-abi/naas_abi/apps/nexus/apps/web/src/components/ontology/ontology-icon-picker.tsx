@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { Check, Loader2, Search, X } from 'lucide-react';
+import { useFormatter, useTranslations } from 'next-intl';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { useOntologyIconsStore } from '@/stores/ontology-icons';
 import { ontologyTopicIcon, type OntologyTopicSubject } from '@/lib/ontology-topic-icon';
@@ -19,6 +20,9 @@ export function OntologyIconPicker({ subject, className = '' }: { subject: Ontol
 }
 
 function IconPickerSession({ subject, className, workspaceId }: { subject: OntologyTopicSubject; className: string; workspaceId: string }) {
+  const t = useTranslations('ontology.iconPicker');
+  const tc = useTranslations('common');
+  const format = useFormatter();
   const store = useOntologyIconsStore();
   const target = iconTarget(subject)!;
   const key = iconTargetKey(target);
@@ -30,8 +34,9 @@ function IconPickerSession({ subject, className, workspaceId }: { subject: Ontol
   const [catalog, setCatalog] = useState<string[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  // What went wrong, as shown: the API's message, or the picker's own in the page's language.
   const [error, setError] = useState<string | null>(null);
-  const [assetError, setAssetError] = useState<string | null>(null);
+  const [assetError, setAssetError] = useState(false);
   const [limit, setLimit] = useState(PAGE_SIZE);
   const [retry, setRetry] = useState(0);
   const [, renderPaths] = useState(0);
@@ -54,14 +59,14 @@ function IconPickerSession({ subject, className, workspaceId }: { subject: Ontol
   useEffect(() => {
     if (!open) return;
     let active = true;
-    setAssetError(null);
-    void loadIconPaths(names).then(() => { if (active) renderPaths(value => value + 1); }).catch(() => { if (active) setAssetError('Could not load these icons.'); });
+    setAssetError(false);
+    void loadIconPaths(names).then(() => { if (active) renderPaths(value => value + 1); }).catch(() => { if (active) setAssetError(true); });
     return () => { active = false; };
   }, [open, names, retry]);
   async function browseLibrary() {
     setLoading(true); setError(null);
     try { const data = await loadIconCatalog(); setCatalog(data.names); }
-    catch { setError('Could not load the icon library. Try again.'); }
+    catch { setError(t('libraryFailed')); }
     finally { setLoading(false); }
   }
   async function save(name: string | null) {
@@ -69,7 +74,7 @@ function IconPickerSession({ subject, className, workspaceId }: { subject: Ontol
     try {
       await store.save(workspaceId, target, name ? ICON_PREFIX + name : null);
       setOpen(false);
-    } catch (failure) { setError(failure instanceof Error ? failure.message : 'Could not save the icon.'); }
+    } catch (failure) { setError(failure instanceof Error ? failure.message : t('saveFailed')); }
     finally { setSaving(false); }
   }
   function moveInGrid(event: KeyboardEvent<HTMLDivElement>) {
@@ -87,32 +92,32 @@ function IconPickerSession({ subject, className, workspaceId }: { subject: Ontol
       setOpen(value);
       if (value) { setError(null); if (!ready || store.error) void store.load(workspaceId, true); }
     }}>
-      <Dialog.Trigger asChild><button ref={trigger} type="button" className="ontology-icon-trigger" disabled={disabled} aria-label={`Change icon for ${subject.name}`} title={disabled ? 'Your workspace role cannot change this icon' : 'Change icon'}>
-        <OntologyTopicIcon subject={subject} /><span className="ontology-icon-trigger-hint">Change icon</span>
+      <Dialog.Trigger asChild><button ref={trigger} type="button" className="ontology-icon-trigger" disabled={disabled} aria-label={t('changeFor', { name: subject.name })} title={disabled ? t('roleCannotChange') : t('change')}>
+        <OntologyTopicIcon subject={subject} /><span className="ontology-icon-trigger-hint">{t('change')}</span>
       </button></Dialog.Trigger>
       <Dialog.Portal><Dialog.Overlay className="ontology-icon-picker-overlay" /><Dialog.Content className="ontology-icon-picker" style={position} onOpenAutoFocus={event => { event.preventDefault(); search.current?.focus(); }} onEscapeKeyDown={event => { if (saving) event.preventDefault(); }}>
-        <header><div><Dialog.Title>Change icon</Dialog.Title><Dialog.Description>Material Symbols Light · shared with this workspace</Dialog.Description></div><Dialog.Close className="ontology-icon-picker-close" disabled={saving} aria-label="Close icon picker"><X size={15} /></Dialog.Close></header>
-        <label className="ontology-icon-picker-search"><Search size={15} /><input ref={search} value={query} placeholder="Search icons…" aria-label="Search icons" onChange={event => {
+        <header><div><Dialog.Title>{t('change')}</Dialog.Title><Dialog.Description>{t('description')}</Dialog.Description></div><Dialog.Close className="ontology-icon-picker-close" disabled={saving} aria-label={t('close')}><X size={15} /></Dialog.Close></header>
+        <label className="ontology-icon-picker-search"><Search size={15} /><input ref={search} value={query} placeholder={t('searchPlaceholder')} aria-label={t('searchLabel')} onChange={event => {
           setQuery(event.target.value); setLimit(PAGE_SIZE); if (!catalog && !loading && event.target.value.trim()) void browseLibrary();
         }} onKeyDown={event => { if (event.key === 'ArrowDown') { event.preventDefault(); grid.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus(); } }} /></label>
-        <div className="ontology-icon-picker-results-label"><span>{catalog ? `${results.length.toLocaleString()} icons` : 'Suggested icons'}</span>{loading && <Loader2 size={13} className="animate-spin" />}</div>
+        <div className="ontology-icon-picker-results-label"><span>{catalog ? t('count', { count: results.length }) : t('suggested')}</span>{loading && <Loader2 size={13} className="animate-spin" />}</div>
         <div ref={body} className="ontology-icon-picker-body">
-          {(!ready || store.loading) && <p role="status">Loading workspace icons…</p>}
-          {store.error && <p role="alert">{store.error} <button type="button" onClick={() => void store.load(workspaceId, true)}>Retry</button></p>}
+          {(!ready || store.loading) && <p role="status">{t('loadingWorkspace')}</p>}
+          {store.error && <p role="alert">{store.error} <button type="button" onClick={() => void store.load(workspaceId, true)}>{tc('retry')}</button></p>}
           {error && <p role="alert">{error}</p>}
-          {assetError && <p role="alert">{assetError} <button type="button" onClick={() => setRetry(value => value + 1)}>Retry</button></p>}
-          <div ref={grid} className="ontology-icon-picker-grid" aria-label="Icon choices" onKeyDown={moveInGrid}>
+          {assetError && <p role="alert">{t('iconsFailed')} <button type="button" onClick={() => setRetry(value => value + 1)}>{tc('retry')}</button></p>}
+          <div ref={grid} className="ontology-icon-picker-grid" aria-label={t('choices')} onKeyDown={moveInGrid}>
             {names.map(name => { const paths = cachedIconPaths(name); return <button key={name} type="button" aria-label={iconLabel(name)} title={iconLabel(name)} aria-pressed={name === chosen}
               disabled={saving || !ready || !store.canEdit || !!store.error || !paths} onClick={() => void save(name)}>
               {paths ? <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">{paths.map((path, index) => <path key={index} d={path} />)}</svg> : <span className="ontology-icon-picker-placeholder" />}
               {name === chosen && <Check size={10} className="ontology-icon-picker-check" />}
             </button>; })}
           </div>
-          {!names.length && !loading && <p>No icons match “{query}”.</p>}
-          {!catalog && <button type="button" className="ontology-icon-picker-more" disabled={loading} onClick={() => void browseLibrary()}>{loading ? 'Loading library…' : 'Browse full library'}</button>}
-          {catalog && results.length > limit && <button type="button" className="ontology-icon-picker-more" onClick={() => setLimit(value => value + PAGE_SIZE)}>Load more ({Math.min(limit, results.length)} of {results.length.toLocaleString()})</button>}
+          {!names.length && !loading && <p>{t('noMatch', { query })}</p>}
+          {!catalog && <button type="button" className="ontology-icon-picker-more" disabled={loading} onClick={() => void browseLibrary()}>{loading ? t('loadingLibrary') : t('browse')}</button>}
+          {catalog && results.length > limit && <button type="button" className="ontology-icon-picker-more" onClick={() => setLimit(value => value + PAGE_SIZE)}>{t('loadMore', { shown: format.number(Math.min(limit, results.length)), total: format.number(results.length) })}</button>}
         </div>
-        <footer><button type="button" disabled={saving || !override || !ready || !store.canEdit || !!store.error} onClick={() => void save(null)}>Reset to suggested</button>{saving && <span role="status">Saving…</span>}</footer>
+        <footer><button type="button" disabled={saving || !override || !ready || !store.canEdit || !!store.error} onClick={() => void save(null)}>{t('reset')}</button>{saving && <span role="status">{tc('saving')}</span>}</footer>
       </Dialog.Content></Dialog.Portal>
     </Dialog.Root>
   </div>;
