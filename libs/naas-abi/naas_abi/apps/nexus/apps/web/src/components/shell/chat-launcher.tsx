@@ -31,9 +31,9 @@ export function showsChatLauncher(params: { isMobile: boolean; paneOpen: boolean
   return getFeatureForWorkspacePath(params.pathname || '') !== 'chat';
 }
 
-/** Elsewhere, over a page's white surface: white in light mode, light in dark mode too. */
+/** On feature pages, follow the workspace theme like the other page controls. */
 const PAGE_BUTTON_CLASS =
-  'border border-border bg-white text-neutral-900 shadow-lg transition-colors hover:bg-neutral-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary/60 dark:border-transparent dark:bg-white/85 dark:hover:bg-white';
+  'border border-border bg-card text-card-foreground shadow-lg transition-colors hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary/60';
 
 const INTERACTIVE = 'button, a, input, select, textarea, [role="button"]';
 
@@ -59,7 +59,8 @@ function cornerTaken(button: HTMLElement): boolean {
  * Abi pane, as TopNav's pane toggle (and ⌘K) does, so that chatting is seen at a glance.
  * Hidden while the pane is open, on the Chat pages (they are the chat) and on a phone
  * (its bottom bar has Chat). It moves up when the page has something clickable in that
- * corner (a table's pagination); on Home it stays in the corner, beside Add widgets.
+ * corner (a table's pagination); on Home it stays in the corner, beside Add widgets, and
+ * the desk keeps widgets off the cells under both (`data-desk-corner`).
  */
 export function ChatLauncher() {
   const isMobile = useIsMobile();
@@ -101,6 +102,7 @@ export function ChatLauncher() {
       title="Chat with Abi (⌘K)"
       aria-label="Open the Abi chat pane"
       data-testid="chat-launcher"
+      data-desk-corner={onHome || undefined}
       style={{ right: CORNER_GAP, bottom: raised ? RAISED_BOTTOM : CORNER_GAP, width: SIZE, height: SIZE }}
       className={cn('absolute z-40 flex items-center justify-center', onHome ? CORNER_BUTTON_CLASS : PAGE_BUTTON_CLASS)}
     >

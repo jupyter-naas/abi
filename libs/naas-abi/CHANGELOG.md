@@ -121,6 +121,47 @@
 
 <!-- version list -->
 
+## v8.16.2 (2026-12-21)
+
+### Bug Fixes
+
+- **nexus**: Theme the floating chat launcher on feature pages (#2134)
+  ([#2135](https://github.com/jupyter-naas/abi/pull/2135),
+  [`6b5a8af`](https://github.com/jupyter-naas/abi/commit/6b5a8afe649dd0ca54e35a0f54cee06f759c5267))
+
+
+## v8.16.1 (2026-12-21)
+
+### Bug Fixes
+
+- **nexus**: Keep dragged Home widgets inside the desk
+  ([#2118](https://github.com/jupyter-naas/abi/pull/2118),
+  [`4e5f104`](https://github.com/jupyter-naas/abi/commit/4e5f104f02f58ce5d764b3b5b6605a62edd1f836))
+
+- **nexus**: Keep Home widgets off the cells under the corner buttons
+  ([#2118](https://github.com/jupyter-naas/abi/pull/2118),
+  [`4e5f104`](https://github.com/jupyter-naas/abi/commit/4e5f104f02f58ce5d764b3b5b6605a62edd1f836))
+
+- **nexus**: Stretch the Home desk cells so the last column reaches the right edge
+  ([#2118](https://github.com/jupyter-naas/abi/pull/2118),
+  [`4e5f104`](https://github.com/jupyter-naas/abi/commit/4e5f104f02f58ce5d764b3b5b6605a62edd1f836))
+
+
+## v8.16.0 (2026-12-20)
+
+### Features
+
+- **nexus**: Trace in-process IAM gateway calls
+  ([#2127](https://github.com/jupyter-naas/abi/pull/2127),
+  [`5206d38`](https://github.com/jupyter-naas/abi/commit/5206d3800e2148ecbcc47779b2a9e7d07a3d4050))
+
+### Performance Improvements
+
+- **iam**: Bound repeated matching and scope restriction in grantable
+  ([#2127](https://github.com/jupyter-naas/abi/pull/2127),
+  [`5206d38`](https://github.com/jupyter-naas/abi/commit/5206d3800e2148ecbcc47779b2a9e7d07a3d4050))
+
+
 ## v8.15.0 (2026-12-19)
 
 ### Bug Fixes
