@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest';
-import { natsServer } from './system-fixtures';
+import { natsServer } from './system-fixtures.testkit';
 import { mount, type Mounted } from './system-render';
 import { SystemOverview } from './system-overview';
 import type { Overview } from './system-types';
