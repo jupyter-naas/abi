@@ -161,6 +161,8 @@ def test_each_change_of_a_login_is_recorded_never_its_token_or_name(tmp_path):
     with as_user(w.alice):
         logins.rename_login(first.id, "Renamed plan")
         logins.replace_token(first.id, fake_token("y"))
+        logins.replace_token(first.id, fake_token("z"), name="Renamed plan")
+        logins.replace_token(first.id, fake_token("w"), name="Other plan")
         logins.set_order(CLAUDE_CODE_TOKEN, [second.id, first.id])
         logins.remove_login(second.id)
     created = w.events.of(LoginCreated)
@@ -173,12 +175,23 @@ def test_each_change_of_a_login_is_recorded_never_its_token_or_name(tmp_path):
     assert [(e.login_id, e.change) for e in updated] == [
         (first.id, "name"),
         (first.id, "token"),
+        (first.id, "token"),  # the same name: only the token changed
+        (first.id, "token,name"),
         (None, "order"),
     ]
     (deleted,) = w.events.of(LoginDeleted)
     assert (deleted.user, deleted.login_id) == (w.alice.id, second.id)
     recorded = repr(w.events.emitted)
-    for value in (fake_token(), fake_token("y"), "Personal", "Second", "Renamed"):
+    for value in (
+        fake_token(),
+        fake_token("y"),
+        fake_token("z"),
+        fake_token("w"),
+        "Personal",
+        "Second",
+        "Renamed",
+        "Other",
+    ):
         assert value not in recorded
 
 
