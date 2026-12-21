@@ -1,3 +1,4 @@
+import { msg, UserError } from '@/i18n/message';
 import { getApiUrl } from '@/lib/config';
 import { getAuthHeader, hasSession } from '@/stores/auth';
 import { fetchFeed as aisPins } from '../components/maps-ais';
@@ -48,7 +49,7 @@ const BUILTIN_FETCHERS: Record<string, Fetcher> = {
 };
 
 function authHeader(): HeadersInit {
-  if (!hasSession()) throw new Error('Not authenticated');
+  if (!hasSession()) throw new UserError(msg('maps.errors.notAuthenticated'));
   return getAuthHeader();
 }
 
@@ -60,7 +61,7 @@ export function layoutPinSource(
   if (entry.kind === 'imported') {
     return async () => {
       const layer = getImportedMapLayer(workspaceId, entry.id);
-      if (!layer) throw new Error(`Imported layer ${entry.id} not found in this browser`);
+      if (!layer) throw new UserError(msg('maps.errors.importedLayerNotFound'));
       return normalizeFeedLoad(layer.featureCollection);
     };
   }

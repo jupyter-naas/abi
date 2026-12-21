@@ -1,4 +1,4 @@
-import { mapsPinResponse, mapsUpstreamGet } from '../_lib';
+import { mapsPinResponse, mapsText, mapsUpstreamGet, type MapsTextKey } from '../_lib';
 import { mapsRoute } from '../_guard';
 
 export const runtime = 'nodejs';
@@ -6,7 +6,7 @@ export const dynamic = 'force-dynamic';
 
 type NewsRegion = {
   id: string;
-  label: string;
+  labelKey: MapsTextKey;
   lat: number;
   lng: number;
   keys: string[];
@@ -14,21 +14,21 @@ type NewsRegion = {
 
 /** Light keyword → region geocode for RSS map pins (Maps-owned, not WSR). */
 const NEWS_REGIONS: NewsRegion[] = [
-  { id: 'us', label: 'United States', lat: 38.9, lng: -77.0, keys: ['united states', 'washington', 'white house', 'u.s.', 'usa'] },
-  { id: 'ukraine', label: 'Ukraine', lat: 50.45, lng: 30.52, keys: ['ukraine', 'kyiv', 'kiev', 'zelensky'] },
-  { id: 'russia', label: 'Russia', lat: 55.75, lng: 37.62, keys: ['russia', 'moscow', 'kremlin', 'putin'] },
-  { id: 'israel', label: 'Israel / Gaza', lat: 31.5, lng: 34.75, keys: ['israel', 'israeli', 'gaza', 'hamas', 'tel aviv', 'jerusalem'] },
-  { id: 'iran', label: 'Iran', lat: 35.7, lng: 51.4, keys: ['iran', 'iranian', 'tehran', 'irgc'] },
-  { id: 'lebanon', label: 'Lebanon', lat: 33.89, lng: 35.5, keys: ['lebanon', 'beirut', 'hezbollah'] },
-  { id: 'syria', label: 'Syria', lat: 33.51, lng: 36.29, keys: ['syria', 'damascus'] },
-  { id: 'iraq', label: 'Iraq', lat: 33.34, lng: 44.39, keys: ['iraq', 'baghdad'] },
-  { id: 'china', label: 'China / Taiwan', lat: 31.2, lng: 121.5, keys: ['china', 'chinese', 'beijing', 'taiwan', 'taiwanese'] },
-  { id: 'korea', label: 'Korean Peninsula', lat: 37.57, lng: 126.98, keys: ['north korea', 'south korea', 'seoul', 'pyongyang', 'kim jong'] },
-  { id: 'india', label: 'India', lat: 28.61, lng: 77.21, keys: ['india', 'indian', 'delhi', 'mumbai'] },
-  { id: 'africa', label: 'Africa', lat: 6.5, lng: 3.4, keys: ['africa', 'sudan', 'sahel', 'nigeria', 'ethiopia', 'congo'] },
-  { id: 'eu', label: 'Europe', lat: 50.11, lng: 8.68, keys: ['europe', 'eu ', 'nato', 'brussels', 'france', 'germany', 'uk ', 'britain'] },
-  { id: 'latam', label: 'Latin America', lat: -15.8, lng: -47.9, keys: ['brazil', 'mexico', 'venezuela', 'argentina', 'latin america'] },
-  { id: 'me', label: 'Middle East', lat: 29.3, lng: 47.5, keys: ['middle east', 'saudi', 'yemen', 'qatar', 'persian gulf', 'hormuz'] },
+  { id: 'us', labelKey: 'api.regions.unitedStates', lat: 38.9, lng: -77.0, keys: ['united states', 'washington', 'white house', 'u.s.', 'usa'] },
+  { id: 'ukraine', labelKey: 'api.regions.ukraine', lat: 50.45, lng: 30.52, keys: ['ukraine', 'kyiv', 'kiev', 'zelensky'] },
+  { id: 'russia', labelKey: 'api.regions.russia', lat: 55.75, lng: 37.62, keys: ['russia', 'moscow', 'kremlin', 'putin'] },
+  { id: 'israel', labelKey: 'api.regions.israelGaza', lat: 31.5, lng: 34.75, keys: ['israel', 'israeli', 'gaza', 'hamas', 'tel aviv', 'jerusalem'] },
+  { id: 'iran', labelKey: 'api.regions.iran', lat: 35.7, lng: 51.4, keys: ['iran', 'iranian', 'tehran', 'irgc'] },
+  { id: 'lebanon', labelKey: 'api.regions.lebanon', lat: 33.89, lng: 35.5, keys: ['lebanon', 'beirut', 'hezbollah'] },
+  { id: 'syria', labelKey: 'api.regions.syria', lat: 33.51, lng: 36.29, keys: ['syria', 'damascus'] },
+  { id: 'iraq', labelKey: 'api.regions.iraq', lat: 33.34, lng: 44.39, keys: ['iraq', 'baghdad'] },
+  { id: 'china', labelKey: 'api.regions.chinaTaiwan', lat: 31.2, lng: 121.5, keys: ['china', 'chinese', 'beijing', 'taiwan', 'taiwanese'] },
+  { id: 'korea', labelKey: 'api.regions.koreanPeninsula', lat: 37.57, lng: 126.98, keys: ['north korea', 'south korea', 'seoul', 'pyongyang', 'kim jong'] },
+  { id: 'india', labelKey: 'api.regions.india', lat: 28.61, lng: 77.21, keys: ['india', 'indian', 'delhi', 'mumbai'] },
+  { id: 'africa', labelKey: 'api.regions.africa', lat: 6.5, lng: 3.4, keys: ['africa', 'sudan', 'sahel', 'nigeria', 'ethiopia', 'congo'] },
+  { id: 'eu', labelKey: 'api.regions.europe', lat: 50.11, lng: 8.68, keys: ['europe', 'eu ', 'nato', 'brussels', 'france', 'germany', 'uk ', 'britain'] },
+  { id: 'latam', labelKey: 'api.regions.latinAmerica', lat: -15.8, lng: -47.9, keys: ['brazil', 'mexico', 'venezuela', 'argentina', 'latin america'] },
+  { id: 'me', labelKey: 'api.regions.middleEast', lat: 29.3, lng: 47.5, keys: ['middle east', 'saudi', 'yemen', 'qatar', 'persian gulf', 'hormuz'] },
 ];
 
 const FEEDS: Array<{ url: string; source: string }> = [
@@ -105,6 +105,7 @@ async function parseFeed(
 
 /** RSS proxy → region-geocoded news pins for the Maps canvas. */
 async function handle() {
+  const t = await mapsText();
   try {
     const batches = await Promise.all(
       FEEDS.map((f) => parseFeed(f.url, f.source)),
@@ -123,7 +124,7 @@ async function handle() {
         lat: item.region.lat + jitterLat,
         lng: item.region.lng + jitterLng,
         label: item.title.slice(0, 120),
-        detail: `${item.source} · ${item.region.label}`,
+        detail: `${item.source} · ${t(item.region.labelKey)}`,
         color: '#0f766e',
         size: 8,
         href: item.url || undefined,
@@ -138,7 +139,7 @@ async function handle() {
     return mapsPinResponse(
       [],
       {
-        error: err instanceof Error ? err.message : 'News fetch failed',
+        error: err instanceof Error ? err.message : t('api.errors.newsFailed'),
         empty: true,
       },
       { status: 502 },

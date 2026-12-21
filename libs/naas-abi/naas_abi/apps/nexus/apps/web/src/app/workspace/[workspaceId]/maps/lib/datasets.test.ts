@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { testTranslator } from '@/i18n/testing';
 import {
   getMapsDataset,
   getMapsDatasetsByGroup,
@@ -7,6 +8,7 @@ import {
   mapsCustomFeedUrl,
   MAPS_DATASETS,
   MAPS_PUBLIC_FEEDS,
+  mapsDatasets,
 } from './datasets';
 import { CONFLICT_SITES } from './conflict-sites';
 
@@ -52,7 +54,18 @@ describe('MAPS_DATASETS taxonomy', () => {
 
 describe('getMapsDataset', () => {
   it('returns a built-in dataset', () => {
-    expect(getMapsDataset('iss')?.title).toBe('ISS');
+    expect(getMapsDataset('iss')?.group).toBe('SIGINT');
+  });
+
+  it('reads every title and description from the catalog', () => {
+    const en = testTranslator('en');
+    const datasets = mapsDatasets((message) => en(message.key as never, message.values as never));
+    expect(datasets.find((d) => d.id === 'iss')?.title).toBe('ISS');
+    expect(datasets.find((d) => d.id === 'openaq')?.title).toBe('Air Quality');
+    for (const dataset of datasets) {
+      expect(dataset.title).not.toMatch(/^shell\./);
+      expect(dataset.description).not.toMatch(/^shell\./);
+    }
   });
 });
 

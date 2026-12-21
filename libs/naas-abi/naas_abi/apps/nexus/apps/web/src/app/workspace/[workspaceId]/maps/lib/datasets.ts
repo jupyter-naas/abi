@@ -1,3 +1,5 @@
+import { msg, type Message } from '@/i18n/message';
+
 export type MapsBuiltinDatasetId =
   | 'earthquakes'
   | 'wildfires'
@@ -35,6 +37,11 @@ export interface MapsDataset {
   layerLogoUrl?: string;
 }
 
+/** A built-in layer: its texts are in the catalog (`mapsDatasetTitle`, `mapsDatasetDescription`). */
+export interface MapsBuiltinDataset extends Omit<MapsDataset, 'id' | 'title' | 'description'> {
+  id: MapsBuiltinDatasetId;
+}
+
 /**
  * Built-in Maps data layers. The basemap is separate (see maps-basemaps.ts).
  *
@@ -46,143 +53,122 @@ export interface MapsDataset {
  * Do not import from naas_abi_marketplace/.../wsr. Prefer Maps API routes under
  * /api/maps/ for CORS / User-Agent proxies.
  */
-const MAPS_BUILTIN_DATASETS: MapsDataset[] = [
+const MAPS_BUILTIN_DATASETS: readonly MapsBuiltinDataset[] = [
   {
     id: 'earthquakes',
-    title: 'Earthquakes',
-    description: 'USGS GeoJSON feed (M≥2.5, past day). Free public layer.',
     group: 'Environment',
     icon: 'Activity',
     order: 2,
   },
   {
     id: 'wildfires',
-    title: 'Wildfires',
-    description:
-      'EONET named open wildfires (7d). Optional FIRMS VIIRS 24h WMS when FIRMS_MAP_KEY is set.',
     group: 'Environment',
     icon: 'Flame',
     order: 3,
   },
   {
     id: 'temperature',
-    title: 'Temperature',
-    description:
-      'Current 2m air temperature city samples via Open-Meteo (free, no API key).',
     group: 'Environment',
     icon: 'Thermometer',
     order: 8,
   },
   {
     id: 'gdacs',
-    title: 'GDACS',
-    description:
-      'UN GDACS multi-hazard events (quakes, storms, floods, volcanoes, drought, wildfire).',
     group: 'Environment',
     icon: 'AlertTriangle',
     order: 1,
   },
   {
     id: 'eonet-all',
-    title: 'EONET Events',
-    description:
-      'NASA EONET open natural events (all categories, last 30 days). Wildfires stay as a dedicated layer.',
     group: 'Environment',
     icon: 'Sparkles',
     order: 7,
   },
   {
     id: 'openaq',
-    title: 'Air Quality',
-    description:
-      'OpenAQ when OPENAQ_API_KEY is set; Open-Meteo PM2.5 city samples otherwise.',
     group: 'Environment',
     icon: 'Wind',
     order: 9,
   },
   {
     id: 'nws-alerts',
-    title: 'NWS Alerts',
-    description:
-      'US NWS active weather alerts (centroid pins). Proxied with a Maps User-Agent.',
     group: 'Environment',
     icon: 'Bell',
     order: 6,
   },
   {
     id: 'tropical-storms',
-    title: 'Tropical Storms',
-    description: 'NHC active tropical cyclones (CurrentStorms GeoJSON-compatible).',
     group: 'Environment',
     icon: 'CloudLightning',
     order: 5,
   },
   {
     id: 'volcanoes',
-    title: 'Volcanoes',
-    description: 'NASA EONET open volcano events (last 90 days).',
     group: 'Environment',
     icon: 'Mountain',
     order: 4,
   },
   {
     id: 'flights',
-    title: 'Flights',
-    description:
-      'Live aircraft: viewport query via adsb.lol, global sample via airplanes.live.',
     group: 'SIGINT',
     icon: 'Plane',
     order: 1,
   },
   {
     id: 'conflict',
-    title: 'Conflict Sites',
-    description:
-      'Curated static OSINT conflict pins (Maps-owned list under maps/lib).',
     group: 'Situation',
     icon: 'Crosshair',
     order: 1,
   },
   {
     id: 'gulf-strikes',
-    title: 'Gulf Strikes',
-    description:
-      'Live Gulf / Iran / Israel strike headlines from RSS, geocoded to theater sites via /api/maps/gulf-strikes.',
     group: 'Situation',
     icon: 'Rocket',
     order: 2,
   },
   {
     id: 'news',
-    title: 'News',
-    description:
-      'World RSS headlines (BBC / Al Jazeera / Reuters) mapped to light region geocodes.',
     group: 'Situation',
     icon: 'Newspaper',
     order: 3,
   },
   {
     id: 'ais',
-    title: 'AIS Vessels',
-    description:
-      'Live ships via AISStream when AISSTREAM_API_KEY is set on nexus-web. Honest empty state without a key.',
     group: 'SIGINT',
     icon: 'Ship',
     order: 2,
   },
   {
     id: 'iss',
-    title: 'ISS',
-    description:
-      'International Space Station current position (open-notify). Thin CelesTrak substitute.',
     group: 'SIGINT',
     icon: 'Satellite',
     order: 3,
   },
 ];
 
-/** Built-in feeds drawn by this app; layer records come from `/api/maps/catalog`. */
-export const MAPS_DATASETS: MapsDataset[] = MAPS_BUILTIN_DATASETS;
+/**
+ * Built-in feeds drawn by this app; layer records come from `/api/maps/catalog`.
+ * Their title and description are messages of the catalog (`mapsDatasetTitle`),
+ * read by the sidebar and by search on every page (`shell.sidebar.maps.layers`).
+ */
+export const MAPS_DATASETS: readonly MapsBuiltinDataset[] = MAPS_BUILTIN_DATASETS;
+
+export function mapsDatasetTitle(id: MapsBuiltinDatasetId): Message {
+  return msg(`shell.sidebar.maps.layers.${id}.title`);
+}
+
+export function mapsDatasetDescription(id: MapsBuiltinDatasetId): Message {
+  return msg(`shell.sidebar.maps.layers.${id}.description`);
+}
+
+/** The built-in layers with their title and description in the page's language. */
+export function mapsDatasets(text: (message: Message) => string): MapsDataset[] {
+  return MAPS_BUILTIN_DATASETS.map((dataset) => ({
+    ...dataset,
+    title: text(mapsDatasetTitle(dataset.id)),
+    description: text(mapsDatasetDescription(dataset.id)),
+  }));
+}
 
 /**
  * Public feed URLs and Maps-owned API proxies.
@@ -217,19 +203,19 @@ export function mapsCustomFeedUrl(datasetId: string, workspaceId: string): strin
   return `/api/maps/custom/${encodeURIComponent(datasetId)}?${query.toString()}`;
 }
 
-export function getMapsDatasetsByGroup(group: string): MapsDataset[] {
+export function getMapsDatasetsByGroup(group: string): MapsBuiltinDataset[] {
   const key = group.trim().toLowerCase();
   return MAPS_DATASETS.filter((d) => d.group.toLowerCase() === key).sort(
     (a, b) => a.order - b.order,
   );
 }
 
-export function getMapsDataset(id: string | null | undefined): MapsDataset | null {
+export function getMapsDataset(id: string | null | undefined): MapsBuiltinDataset | null {
   if (!id) return null;
   return MAPS_DATASETS.find((d) => d.id === id) ?? null;
 }
 
-export function isMapsDatasetId(id: string): id is MapsDatasetId {
+export function isMapsDatasetId(id: string): id is MapsBuiltinDatasetId {
   return MAPS_DATASETS.some((d) => d.id === id);
 }
 

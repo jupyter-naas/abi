@@ -3,13 +3,17 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams, usePathname, useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import { Code, GitBranch, GitPullRequest, Lock, MonitorPlay, Play, Unlock } from 'lucide-react';
 import { readCodeRepos } from '@/lib/code-repos';
 import { ToolbarItems } from '@/components/ui/toolbar';
 import { cn } from '@/lib/utils';
 import { useCodeStore } from '@/stores/code';
 
+type RepoTab = 'code' | 'workspaces' | 'branches' | 'pulls' | 'actions';
+
 export default function RepoLayout({ children }: { children: React.ReactNode }) {
+  const t = useTranslations('code.repo');
   const params = useParams();
   const pathname = usePathname();
   const router = useRouter();
@@ -43,12 +47,12 @@ export default function RepoLayout({ children }: { children: React.ReactNode }) 
     })();
   }, [workspaceId, repoId]);
 
-  const tabs = [
-    { key: '', label: 'Code', icon: Code },
-    { key: '/workspaces', label: 'Workspaces', icon: MonitorPlay },
-    { key: '/branches', label: 'Branches', icon: GitBranch },
-    { key: '/pulls', label: 'Pull requests', icon: GitPullRequest },
-    { key: '/actions', label: 'Actions', icon: Play },
+  const tabs: { id: RepoTab; key: string; icon: typeof Code }[] = [
+    { id: 'code', key: '', icon: Code },
+    { id: 'workspaces', key: '/workspaces', icon: MonitorPlay },
+    { id: 'branches', key: '/branches', icon: GitBranch },
+    { id: 'pulls', key: '/pulls', icon: GitPullRequest },
+    { id: 'actions', key: '/actions', icon: Play },
   ];
 
   return (
@@ -59,28 +63,29 @@ export default function RepoLayout({ children }: { children: React.ReactNode }) 
             href={`/workspace/${workspaceId}/code/repos`}
             className="text-sm text-muted-foreground hover:underline"
           >
-            Repositories
+            {t('repositories')}
           </Link>
           <span className="text-muted-foreground">/</span>
           <span className="text-sm font-semibold">{repoId}</span>
           {meta && (
             <span className="flex items-center gap-1 rounded-full border border-border px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
               {meta.private ? <Lock size={9} /> : <Unlock size={9} />}
-              {meta.private ? 'Private' : 'Public'}
+              {meta.private ? t('private') : t('public')}
             </span>
           )}
         </div>
         {/* The tabs that do not fit fold into ⋯; the open one always stays. */}
         <nav className="-mb-px">
           <ToolbarItems
-            label="More tabs"
+            label={t('moreTabs')}
             className="gap-1"
-            items={tabs.map((t) => {
-              const href = `${repoBase}${t.key}`;
-              const active = t.key === '' ? pathname === repoBase : pathname.startsWith(href);
-              const Icon = t.icon;
+            items={tabs.map((tab) => {
+              const href = `${repoBase}${tab.key}`;
+              const active = tab.key === '' ? pathname === repoBase : pathname.startsWith(href);
+              const Icon = tab.icon;
+              const label = t(`tabs.${tab.id}`);
               return {
-                id: t.label,
+                id: tab.id,
                 node: (
                   <Link
                     href={href}
@@ -92,12 +97,12 @@ export default function RepoLayout({ children }: { children: React.ReactNode }) 
                     )}
                   >
                     <Icon size={15} />
-                    {t.label}
+                    {label}
                   </Link>
                 ),
                 menu: active
                   ? undefined
-                  : [{ id: t.label, label: t.label, icon: <Icon size={14} />, onSelect: () => router.push(href) }],
+                  : [{ id: tab.id, label, icon: <Icon size={14} />, onSelect: () => router.push(href) }],
               };
             })}
           />

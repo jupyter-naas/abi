@@ -9,6 +9,8 @@
  */
 import { useCallback, useEffect } from 'react';
 import { Plus } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { useNavText } from '@/components/shell/nav-registry';
 import { Button } from '@/components/ui/button';
 import { usePathname, useRouter } from 'next/navigation';
 import { Header } from '@/components/shell/header';
@@ -58,12 +60,15 @@ export default function DatasetsCatalog() {
   const canWrite = useCanWriteDatasets();
   const openWrite = useDatasetWrites((s) => s.open);
 
+  const t = useTranslations('datasets.page');
+  const nav = useNavText();
+
   if (isMobile) return null;
 
   return (
     <div className="datasets-root">
       <div className="datasets-header-gap">
-        <Header title="Datasets" nav={<DatasetsMenuBar />} />
+        <Header title={nav.label('datasets')} nav={<DatasetsMenuBar />} />
       </div>
       <div className="datasets-body">
         <DatasetsDropZone namespace={namespace}>
@@ -80,7 +85,7 @@ export default function DatasetsCatalog() {
               canWrite ? (
                 <Button size="sm" onClick={() => openWrite({ kind: 'create', namespace: namespace ?? '' })}>
                   <Plus size={14} aria-hidden="true" />
-                  New table
+                  {t('newTable')}
                 </Button>
               ) : undefined
             }

@@ -2,7 +2,8 @@
 
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import { createWorkspaceDatasetsApi, type DatasetsApi } from '@/components/datasets/datasets-api';
+import { createWorkspaceDatasetsApi, datasetsErrorText, type DatasetsApi } from '@/components/datasets/datasets-api';
+import { msg, type Text } from '@/i18n/message';
 import type { DatasetInfo, DatasetQueryResult } from '@/components/datasets/datasets-types';
 import {
   FEATURE_LIST_TTL_MS,
@@ -73,7 +74,7 @@ interface DatasetsState {
   refreshing: boolean;
   /** A list of the workspace is shown (empty or not). */
   loaded: boolean;
-  error: string | null;
+  error: Text | null;
   /** The workspace the datasets (and the filters) belong to. */
   workspaceId: string | null;
   /** The namespaces folded in the sidebar: every other one is open (new ones too). */
@@ -179,7 +180,7 @@ export const useDatasetsStore = create<DatasetsState>()(
                 set({
                   loading: false,
                   refreshing: false,
-                  error: error instanceof Error ? error.message : 'Failed to load datasets',
+                  error: datasetsErrorText(error, msg('datasets.page.loadFailed')),
                 });
               return;
             }

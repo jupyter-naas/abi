@@ -3,6 +3,9 @@
 import {useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode} from 'react';
 import type {Map as LeafletMap, Marker} from 'leaflet';
 import {ExternalLink, Loader2, ArrowLeft, X} from 'lucide-react';
+import { useFormatter, useTranslations } from 'next-intl';
+import type { Formatter } from '@/i18n/format';
+import { msg, UserError, useText, type Text } from '@/i18n/message';
 import { useMapsStore } from '@/stores/maps';
 import {
   basemapLabel,
@@ -124,20 +127,33 @@ function viewFromMap(map: LeafletMap): MapsFeedView {
   });
 }
 
-function metaLine(meta: MapsFeedMeta | null, now: number): string {
+function metaLine(meta: MapsFeedMeta | null, now: number, format: Formatter, staleLabel: string): string {
   if (!meta) return '';
   const parts: string[] = [];
   if (meta.attribution || meta.source) parts.push(meta.attribution || meta.source || '');
   if (meta.coverage) parts.push(meta.coverage);
   if (meta.observedAt) {
-    const age = formatMapsFeedAge(meta.observedAt, now);
+    const age = formatMapsFeedAge(format, meta.observedAt, now);
     if (age) parts.push(age);
   }
-  if (meta.stale) parts.push('stale');
+  if (meta.stale) parts.push(staleLabel);
   return parts.filter(Boolean).join(' · ');
 }
 
-export function MapsFeedCanvas({title, loadingLabel, readyMeta, emptyTitle='No data', emptyBody='This feed returned no mappable points right now.', sourceHref, sourceLabel='Source', fetchPins, fitMaxZoom=5, legend, legendLayerIds, legendStatuses, feedLegendsByLayerId, legendLayerId, refreshMs, inspectable=false, workspaceId='', viewportBound=false, basemapId, basemapDefs: basemapDefsProp, basemapPickerDefs, emptyOverlay=true, pointSearch=true, layerTitleForPin, onMapReady}: MapsFeedCanvasProps) {
+/** What a failed load shows: ours (`UserError`), else what the feed or the API said, else a generic line. */
+function loadErrorText(err: unknown): Text {
+  if (err instanceof UserError) return err.text;
+  if (err instanceof Error && err.message) return err.message;
+  return msg('maps.feedCanvas.loadFailed');
+}
+
+export function MapsFeedCanvas({title, loadingLabel, readyMeta, emptyTitle: emptyTitleProp, emptyBody: emptyBodyProp, sourceHref, sourceLabel: sourceLabelProp, fetchPins, fitMaxZoom=5, legend, legendLayerIds, legendStatuses, feedLegendsByLayerId, legendLayerId, refreshMs, inspectable=false, workspaceId='', viewportBound=false, basemapId, basemapDefs: basemapDefsProp, basemapPickerDefs, emptyOverlay=true, pointSearch=true, layerTitleForPin, onMapReady}: MapsFeedCanvasProps) {
+  const t = useTranslations('maps.feedCanvas');
+  const text = useText();
+  const format = useFormatter();
+  const emptyTitle = emptyTitleProp ?? t('emptyTitle');
+  const emptyBody = emptyBodyProp ?? t('emptyBody');
+  const sourceLabel = sourceLabelProp ?? t('source');
   const mapLayers = useMapLayers();
   const workspaceBasemaps = useWorkspaceBasemaps(workspaceId || mapLayers.workspaceId);
   const basemapDefs = basemapDefsProp ?? workspaceBasemaps.allDefs;
@@ -210,7 +226,7 @@ export function MapsFeedCanvas({title, loadingLabel, readyMeta, emptyTitle='No d
   const basemapHandleRef = useRef<MapsBasemapHandle | null>(null);
   const markersRef = useRef<Marker[]>([]);
   const [status,setStatus] = useState<MapsFeedStatus>('loading');
-  const [error,setError] = useState<string|null>(null);
+  const [error,setError] = useState<Text|null>(null);
   const [pins,setPins] = useState<MapsPinMarker[]>([]);
   const [coveragePins,setCoveragePins] = useState<MapsPinMarker[]>([]);
   const [view,setView] = useState<'addresses'|'coverage'>('addresses');
@@ -313,7 +329,7 @@ export function MapsFeedCanvas({title, loadingLabel, readyMeta, emptyTitle='No d
     },
     [activeRegionOverlay, pins, countryCenters],
   );
-  const freshness = metaLine(feedMeta, Date.now());
+  const freshness = metaLine(feedMeta, Date.now(), format, t('stale'));
 
   function rememberView() {
     const map = mapRef.current;
@@ -470,7 +486,7 @@ export function MapsFeedCanvas({title, loadingLabel, readyMeta, emptyTitle='No d
       active?.abort();
       const controller = new AbortController();
       active = controller;
-      const timeout = setTimeout(() => controller.abort(new Error('Map feed request timed out.')), 25000);
+      const timeout = setTimeout(() => controller.abort(new UserError(msg('maps.feedCanvas.timedOut'))), 25000);
       try {
         const map = await mapReady;
         if (!map || cancelled || active !== controller) return;
@@ -516,12 +532,12 @@ export function MapsFeedCanvas({title, loadingLabel, readyMeta, emptyTitle='No d
         setSelected(null);
         setFeedMeta(null);
         setEmptyDetail(null);
-        setError(err instanceof Error ? err.message : 'Failed to load feed');
+        setError(loadErrorText(err));
         setStatus('error');
         if (legendLayerId) {
           setFeedLegendStatuses({
             [legendLayerId]: {
-              error: err instanceof Error ? err.message : 'Failed to load feed',
+              error: loadErrorText(err),
             },
           });
         }
@@ -647,19 +663,21 @@ export function MapsFeedCanvas({title, loadingLabel, readyMeta, emptyTitle='No d
 
   const overlayTitle =
     status === 'error'
-      ? 'Feed unavailable'
+      ? t('unavailable')
       : viewportBound && !feedMeta?.needsKey
-        ? 'No data in this view'
+        ? t('emptyInView')
         : emptyTitle;
-  const overlayBody = status==='error' ? error : (emptyDetail || emptyBody);
+  const overlayBody = status==='error' ? text(error) : (emptyDetail || emptyBody);
+  const readyLine = (count: number) =>
+    count !== pins.length ? t('readyOfTotal', { meta: readyMeta(count), total: pins.length }) : readyMeta(count);
 
   const feedMetaLine =
     status === 'ready'
       ? view === 'coverage'
-        ? `${visiblePins.length} cities · ${new Set(visiblePins.map((p) => p.country)).size} countries`
-        : `${readyMeta(visiblePins.length)}${visiblePins.length !== pins.length ? ` of ${pins.length}` : ''}${freshness ? ` · ${freshness}` : ''}`
+        ? t('coverageLine', { cities: visiblePins.length, countries: new Set(visiblePins.map((p) => p.country)).size })
+        : [readyLine(visiblePins.length), freshness].filter(Boolean).join(' · ')
       : status === 'empty'
-        ? `${overlayTitle}${freshness ? ` · ${freshness}` : ''}`
+        ? [overlayTitle, freshness].filter(Boolean).join(' · ')
         : null;
 
   const viewMetaLine =
@@ -670,52 +688,52 @@ export function MapsFeedCanvas({title, loadingLabel, readyMeta, emptyTitle='No d
           lng: camera?.lng ?? MAPS_DEFAULT_CAMERA.lng,
           basemapLabel: basemapLabel(basemap, basemapDefs),
           radiusNm: viewRadiusNm ?? undefined,
-        })
+        }, text)
       : null;
 
   const recordListOnly = !selected && !group && view !== 'coverage';
-  const recordPanel = <section id={panelId} className={`maps-record-panel${recordListOnly ? ' maps-record-panel--list' : ''}`} aria-label="Map locations and evidence" onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); closePanel(); } }}>
+  const recordPanel = <section id={panelId} className={`maps-record-panel${recordListOnly ? ' maps-record-panel--list' : ''}`} aria-label={t('panelLabel')} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); closePanel(); } }}>
     {!recordListOnly ? (
       <div className="maps-record-header">
         {selected ? (
           group || inspectable
-            ? <button className="maps-record-back" onClick={deselectPin}><ArrowLeft size={14}/>{group ? group.label : view==='coverage'?'All cities':'All locations'}</button>
+            ? <button className="maps-record-back" onClick={deselectPin}><ArrowLeft size={14}/>{group ? group.label : view==='coverage'?t('allCities'):t('allLocations')}</button>
             : <span/>
         ) : group ? (
           <h2>{group.label}</h2>
         ) : (
-          <h2>{coverageCountry || 'Cities'}</h2>
+          <h2>{coverageCountry || t('cities')}</h2>
         )}
-        <button type="button" className="maps-record-close" aria-label="Close location panel" onClick={closePanel}><X size={16}/></button>
+        <button type="button" className="maps-record-close" aria-label={t('closePanel')} onClick={closePanel}><X size={16}/></button>
       </div>
     ) : null}
     {selected ? <>
       <MapsRecordMedia pin={selected} />
       {selected.precision && <p className="maps-record-precision">{selected.precision}</p>}
       {selected.detail && <p className="maps-record-detail">{selected.detail}</p>}
-      {selected.observedAt && <p>Observed: <time>{selected.observedAt}</time></p>}
-      {selected.entityUri && selected.graphUri && <a className="maps-btn maps-record-kg" href={graphObjectHref(workspaceId,selected.graphUri,selected.entityUri)}>Open in Knowledge Graph <ExternalLink size={14}/></a>}
+      {selected.observedAt && <p>{t.rich('observed', { when: selected.observedAt, time: (chunks) => <time>{chunks}</time> })}</p>}
+      {selected.entityUri && selected.graphUri && <a className="maps-btn maps-record-kg" href={graphObjectHref(workspaceId,selected.graphUri,selected.entityUri)}>{t('openInGraph')} <ExternalLink size={14}/></a>}
       {selected.memberIds && <>
-        <h3>Addresses ({selected.memberIds.length})</h3>
-        <div className="maps-record-list maps-coverage-addresses">{pins.filter(pin=>selected.memberIds?.includes(pin.id)).map(pin=><button key={pin.id} onClick={()=>showAddress(pin)}><strong>{pin.detail?.split('\n')[0] || pin.label}</strong><span>View address</span></button>)}</div>
-        {!selected.memberIds.length && <p>No street address is linked to this city yet.</p>}
+        <h3>{t('addressesCount', { count: selected.memberIds.length })}</h3>
+        <div className="maps-record-list maps-coverage-addresses">{pins.filter(pin=>selected.memberIds?.includes(pin.id)).map(pin=><button key={pin.id} onClick={()=>showAddress(pin)}><strong>{pin.detail?.split('\n')[0] || pin.label}</strong><span>{t('viewAddress')}</span></button>)}</div>
+        {!selected.memberIds.length && <p>{t('noStreetAddress')}</p>}
       </>}
       {selected.relationships?.length ? <>
-        <h3>Relationships</h3>
+        <h3>{t('relationships')}</h3>
         <dl>{selected.relationships.map((r,i)=><div key={i}><dt>{r.label}</dt><dd>{r.entityUri && selected.graphUri ? <a href={graphObjectHref(workspaceId,selected.graphUri,r.entityUri)}>{r.value}</a>:r.value}</dd></div>)}</dl>
       </> : null}
       {selected.sources?.length ? <>
-        <h3>Evidence</h3><ul className="maps-record-sources">{selected.sources.map(s=><li key={s.url}><a href={s.url} target="_blank" rel="noreferrer">{s.title}<ExternalLink size={12}/></a></li>)}</ul>
+        <h3>{t('evidence')}</h3><ul className="maps-record-sources">{selected.sources.map(s=><li key={s.url}><a href={s.url} target="_blank" rel="noreferrer">{s.title}<ExternalLink size={12}/></a></li>)}</ul>
       </> : null}
     </> : group ? <>
       <div className="maps-record-group">
-        {(group.clusterLayers ?? []).map(layer => <span key={layer.layerId} className="maps-record-group__badge"><span className="maps-record-group__swatch" style={{background: layer.color}} aria-hidden/>{layer.title ?? 'Locations'}<strong>{layer.count}</strong></span>)}
+        {(group.clusterLayers ?? []).map(layer => <span key={layer.layerId} className="maps-record-group__badge"><span className="maps-record-group__swatch" style={{background: layer.color}} aria-hidden/>{layer.title ?? t('locations')}<strong>{layer.count}</strong></span>)}
       </div>
       <div className="maps-record-list">{groupMembers.map(p=><button key={p.id} onClick={()=>selectPin(p)}><strong>{p.label}</strong><span>{(groupBy === 'feed' ? p.feedTitle : undefined) ?? layerTitleForPin?.(p) ?? p.country}</span></button>)}</div>
-      {!groupMembers.length && <p>No locations in this group.</p>}
+      {!groupMembers.length && <p>{t('noLocationsInGroup')}</p>}
     </> : <>
-      <div className="maps-record-list">{visiblePins.map(p=><button key={p.id} onClick={()=>selectPin(p)}><strong>{p.label}</strong><span>{p.memberIds ? `${p.memberIds.length} address${p.memberIds.length===1?'':'es'}` : p.country}</span></button>)}</div>
-      {status==='ready' && !visiblePins.length && <p>No locations match these filters.</p>}
+      <div className="maps-record-list">{visiblePins.map(p=><button key={p.id} onClick={()=>selectPin(p)}><strong>{p.label}</strong><span>{p.memberIds ? t('addressCount', { count: p.memberIds.length }) : p.country}</span></button>)}</div>
+      {status==='ready' && !visiblePins.length && <p>{t('noLocationsMatch')}</p>}
     </>}
   </section>;
 
@@ -725,12 +743,12 @@ export function MapsFeedCanvas({title, loadingLabel, readyMeta, emptyTitle='No d
       {status==='loading' && <span className="maps-status maps-status--row"><Loader2 size={14} className="animate-spin"/>{loadingLabel}</span>}
       {feedMetaLine ? <span className="maps-canvas__toolbar-meta">{feedMetaLine}</span> : null}
       {viewMetaLine ? <span className="maps-canvas__toolbar-view">{viewMetaLine}</span> : null}
-      {status==='error' && <span className="maps-status maps-status--error">{error}</span>}
-      {inspectable && coveragePins.length > 0 && <div className="maps-view-switch" role="group" aria-label="Map view">
-        <button type="button" aria-pressed={view==='addresses'} onClick={()=>switchView('addresses')}>Addresses</button>
-        <button type="button" aria-pressed={view==='coverage'} onClick={()=>switchView('coverage')}>City coverage</button>
+      {status==='error' && <span className="maps-status maps-status--error">{text(error)}</span>}
+      {inspectable && coveragePins.length > 0 && <div className="maps-view-switch" role="group" aria-label={t('viewLabel')}>
+        <button type="button" aria-pressed={view==='addresses'} onClick={()=>switchView('addresses')}>{t('addresses')}</button>
+        <button type="button" aria-pressed={view==='coverage'} onClick={()=>switchView('coverage')}>{t('cityCoverage')}</button>
       </div>}
-      {inspectable && (isCountryFilterActive(countryFilter) || isRegionFilterActive(regionFilter) || search) && <button type="button" className="maps-coverage-reset" aria-label="Clear map filters" onClick={()=>{setCountryFilter(mapsCountryFilterAll());setRegionFilter(mapsRegionFilterAll());setCoverageCountry('');setSearch('');deselectPin();}}>Show all<X size={12}/></button>}
+      {inspectable && (isCountryFilterActive(countryFilter) || isRegionFilterActive(regionFilter) || search) && <button type="button" className="maps-coverage-reset" aria-label={t('clearFilters')} onClick={()=>{setCountryFilter(mapsCountryFilterAll());setRegionFilter(mapsRegionFilterAll());setCoverageCountry('');setSearch('');deselectPin();}}>{t('showAll')}<X size={12}/></button>}
       <div className="maps-canvas__toolbar-actions">
         <MapsCountryClusterControl
           groupBy={groupBy}
@@ -776,7 +794,7 @@ export function MapsFeedCanvas({title, loadingLabel, readyMeta, emptyTitle='No d
             query={search}
             onQueryChange={inspectable ? setSearch : undefined}
             liveEdit={inspectable && locationsListMode}
-            placeholder="Search locations…"
+            placeholder={t('searchLocations')}
             onSearchSubmit={() => {
               setSelected(null);
               setGroup(null);

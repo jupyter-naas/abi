@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, type Mounted } from '@/lib/testing/mount';
 import { VectorsApiError, createPlatformVectorsApi, createWorkspaceVectorsApi, type VectorsApi } from './vectors-api';
 import { platformPlacementLabel } from './vectors-model';
-import { NOT_SET, VectorCollectionPage, collectionTab, type VectorCollectionPageProps } from './vector-collection-page';
+import { VectorCollectionPage, collectionTab, type VectorCollectionPageProps } from './vector-collection-page';
 import type { SearchRun } from './vector-search';
 import type { EmbeddingModelOption, VectorCollection, VectorDocument, VectorPage } from './vectors-types';
 
@@ -212,7 +212,7 @@ describe('VectorCollectionPage', () => {
     const select = m.host.querySelector('[data-field="embedding-model"]') as HTMLSelectElement;
     expect(select.value).toBe('acme-embed');
     // A recorded model of an empty collection may be cleared: "No model" is offered first.
-    expect(select.options[0].textContent).toBe(NOT_SET);
+    expect(select.options[0].textContent).toBe('No model');
     expect(m.host.querySelector('[data-model-locked]')).toBeNull();
     await m.select(select, '');
     await m.click(m.host.querySelector('[data-action="set-model"]'));
@@ -244,7 +244,7 @@ describe('VectorCollectionPage', () => {
     expect(m.host.querySelector('[data-model-correcting]')?.textContent).toContain('left as they are');
     const select = m.host.querySelector('[data-field="embedding-model"]') as HTMLSelectElement;
     // "No model" first: a correction may clear it.
-    expect(select.options[0].textContent).toBe(NOT_SET);
+    expect(select.options[0].textContent).toBe('No model');
     expect(select.value).toBe('acme-embed');
     await m.select(select, 'acme-any');
     await m.click(m.host.querySelector('[data-action="set-model"]'));

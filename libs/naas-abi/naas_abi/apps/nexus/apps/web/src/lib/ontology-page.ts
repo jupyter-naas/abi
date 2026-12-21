@@ -11,7 +11,7 @@
  */
 import { useMemo } from 'react';
 import { msg, useText, type Message, type Text } from '@/i18n/message';
-import { createSchema, type DatabaseSchema, FILTER_OPERATOR_LABELS, operatorNeedsValue, type Filter, type PropertyDef, type ViewConfig } from '@/components/database-view/model';
+import { createSchema, type DatabaseSchema, operatorNeedsValue, type Filter, type PropertyDef, type ViewConfig } from '@/components/database-view/model';
 import type { DatabaseViewsOptions } from '@/components/database-view/use-database-views';
 import { BFO_BUCKET_BY_URI } from './bfo-buckets';
 import {
@@ -212,7 +212,7 @@ export function appliedOntologyFilters(filters: Filter<OntologyKey>[]): Filter<O
 /** "Module is BFO". BFO and CCO keep the name the quick button shows. */
 export function appliedFilterLabel(filter: Filter<OntologyKey>, schema: DatabaseSchema<OntologyRecord, OntologyKey>, text: TextOf): string {
   const property = schema.propertyByKey[filter.property].label;
-  const operator = FILTER_OPERATOR_LABELS[filter.operator];
+  const operator = text(msg(`ui.databaseView.operators.${filter.operator}`));
   if (!operatorNeedsValue(filter.operator)) return text(msg('ontology.model.appliedFilterNoValue', { property, operator }));
   const raw = filter.value.trim();
   const value = filter.property === 'module' && (raw.toLowerCase() === 'bfo' || raw.toLowerCase() === 'cco') ? raw.toUpperCase() : raw;

@@ -162,6 +162,54 @@
     "imageUpload": {
       "failed": "Could not upload the image.",
       "unreadable": "The uploaded image could not be read."
+    },
+    "databaseView": {
+      "viewOptions": "View options",
+      "layout": "Layout",
+      "duplicate": "Duplicate",
+      "deleteView": "Delete view",
+      "addView": "Add a view",
+      "newView": "New view",
+      "copyName": "{name} copy",
+      "removeFilter": "Remove filter",
+      "selectValue": "Select a value…",
+      "valuePlaceholder": "Value…",
+      "locked": "{name} is not available on this view",
+      "filters": "Filters",
+      "noFilters": "No filters. Rows are shown as they come.",
+      "addFilter": "Add filter",
+      "clearAll": "Clear all",
+      "sortBy": "Sort by",
+      "ascending": "Ascending",
+      "descending": "Descending",
+      "resetTo": "Reset to {property}",
+      "group": "Group",
+      "groupBy": "Group by",
+      "alwaysGrouped": "A board is always grouped.",
+      "properties": "Properties",
+      "shown": "Shown",
+      "onlyTitleShown": "Only the {property} is shown.",
+      "moveUp": "Move up",
+      "moveDown": "Move down",
+      "hideProperty": "Hide property",
+      "hidden": "Hidden",
+      "showProperty": "Show property",
+      "moreViewOptions": "More view options",
+      "operators": {
+        "is": "is",
+        "is_not": "is not",
+        "contains": "contains",
+        "not_contains": "does not contain",
+        "is_empty": "is empty",
+        "is_not_empty": "is not empty"
+      },
+      "emptyGroup": "No {property}",
+      "previousMonth": "Previous month",
+      "nextMonth": "Next month",
+      "undated": "No {property} ({count})"
+    },
+    "codeEditor": {
+      "loading": "Loading editor…"
     }
   },
   "shell": {
@@ -769,6 +817,149 @@
       },
       "activity": {
         "loadFailed": "Activity could not be loaded ({status})"
+      },
+      "maps": {
+        "title": "Maps",
+        "description": "Data layers on the map",
+        "activeLayers": "Active layers",
+        "onCount": "{on}/{total} on",
+        "noMatch": "No layers match these filters.",
+        "dataPoints": "{count, plural, one {# data point} other {# data points}}",
+        "layerSwitch": {
+          "on": "On the map — click to leave {label} out",
+          "off": "Not on the map — click to add {label}",
+          "label": "Show {label} on the map"
+        },
+        "feed": {
+          "hideLayers": "{title}: hide its layers",
+          "showLayers": "{title}: show its layers",
+          "layersOn": "{title}: {on} of {count, plural, one {# layer} other {# layers}} on",
+          "allLayers": "all layers of {title}"
+        },
+        "filter": {
+          "feedCount": "{count, plural, one {# feed} other {# feeds}}",
+          "feedDetail": "{group} · {count, plural, one {# layer} other {# layers}}",
+          "groups": {
+            "noun": "groups",
+            "all": "All groups",
+            "selected": "{count, plural, one {# group selected} other {# groups selected}}"
+          },
+          "feeds": {
+            "noun": "feeds",
+            "all": "All feeds",
+            "selected": "{count, plural, one {# feed selected} other {# feeds selected}}"
+          }
+        },
+        "groups": {
+          "public": "Public",
+          "environment": "Environment",
+          "sigint": "SIGINT",
+          "situation": "Situation",
+          "organizationsFacilities": "Organizations Facilities",
+          "custom": "Custom"
+        },
+        "kindDescription": {
+          "stored": "Stored layer",
+          "feed": "Feed layer",
+          "workspace": "Workspace layer (SPARQL)",
+          "imported": "Imported GeoJSON (this browser)"
+        },
+        "errors": {
+          "loadLayers": "Could not load map layers",
+          "loadGraphLayers": "Unable to load graph map layers"
+        },
+        "layers": {
+          "earthquakes": {
+            "title": "Earthquakes",
+            "description": "USGS GeoJSON feed (M≥2.5, past day). Free public layer."
+          },
+          "wildfires": {
+            "title": "Wildfires",
+            "description": "EONET named open wildfires (7d). Optional FIRMS VIIRS 24h WMS when FIRMS_MAP_KEY is set."
+          },
+          "temperature": {
+            "title": "Temperature",
+            "description": "Current 2m air temperature city samples via Open-Meteo (free, no API key)."
+          },
+          "gdacs": {
+            "title": "GDACS",
+            "description": "UN GDACS multi-hazard events (quakes, storms, floods, volcanoes, drought, wildfire)."
+          },
+          "eonet-all": {
+            "title": "EONET Events",
+            "description": "NASA EONET open natural events (all categories, last 30 days). Wildfires stay as a dedicated layer."
+          },
+          "openaq": {
+            "title": "Air Quality",
+            "description": "OpenAQ when OPENAQ_API_KEY is set; Open-Meteo PM2.5 city samples otherwise."
+          },
+          "nws-alerts": {
+            "title": "NWS Alerts",
+            "description": "US NWS active weather alerts (centroid pins). Proxied with a Maps User-Agent."
+          },
+          "tropical-storms": {
+            "title": "Tropical Storms",
+            "description": "NHC active tropical cyclones (CurrentStorms GeoJSON-compatible)."
+          },
+          "volcanoes": {
+            "title": "Volcanoes",
+            "description": "NASA EONET open volcano events (last 90 days)."
+          },
+          "flights": {
+            "title": "Flights",
+            "description": "Live aircraft: viewport query via adsb.lol, global sample via airplanes.live."
+          },
+          "conflict": {
+            "title": "Conflict Sites",
+            "description": "Curated static OSINT conflict pins (Maps-owned list under maps/lib)."
+          },
+          "gulf-strikes": {
+            "title": "Gulf Strikes",
+            "description": "Live Gulf / Iran / Israel strike headlines from RSS, geocoded to theater sites via /api/maps/gulf-strikes."
+          },
+          "news": {
+            "title": "News",
+            "description": "World RSS headlines (BBC / Al Jazeera / Reuters) mapped to light region geocodes."
+          },
+          "ais": {
+            "title": "AIS Vessels",
+            "description": "Live ships via AISStream when AISSTREAM_API_KEY is set on nexus-web. Honest empty state without a key."
+          },
+          "iss": {
+            "title": "ISS",
+            "description": "International Space Station current position (open-notify). Thin CelesTrak substitute."
+          }
+        }
+      },
+      "vectors": {
+        "noModel": "No model",
+        "allModels": "All models",
+        "allDimensions": "All dimensions",
+        "loading": "Loading collections…",
+        "empty": "No collections yet",
+        "noMatch": "No collection matches",
+        "vectors": "Vectors",
+        "allCollections": "All collections",
+        "modelsNoun": "models",
+        "dimensionsNoun": "dimensions",
+        "searchLabel": "Search collections",
+        "searchPlaceholder": "Search collections…",
+        "loadFailed": "Could not load the collections"
+      },
+      "datasets": {
+        "allNamespaces": "All namespaces",
+        "namespacesSelected": "{count, plural, one {# namespace selected} other {# namespaces selected}}",
+        "loading": "Loading tables…",
+        "empty": "No datasets yet",
+        "noMatch": "No table matches",
+        "fold": "Fold {namespace}",
+        "unfold": "Open {namespace}",
+        "all": "All datasets",
+        "tables": "{count, plural, one {# table} other {# tables}}",
+        "namespacesNoun": "namespaces",
+        "search": "Search tables",
+        "searchPlaceholder": "Search tables…",
+        "description": "SQL tables published by modules"
       }
     },
     "nav": {
@@ -4799,10 +4990,1414 @@
       }
     }
   },
-  "maps": {},
-  "datasets": {},
-  "vectors": {},
-  "code": {},
+  "maps": {
+    "legend": {
+      "label": "Map legend",
+      "noneOn": "None on — use the sidebar switches to add data.",
+      "error": "error",
+      "feedLayersOn": "{title}: {count, plural, one {# layer} other {# layers}} on"
+    },
+    "toolbar": {
+      "coord": "{value, number, ::.00}°{hemisphere, select, N {N} S {S} E {E} other {W}}",
+      "center": "{lat}, {lng}",
+      "zoom": "Zoom {zoom}",
+      "radius": "~{radius} nm view"
+    },
+    "feedCanvas": {
+      "emptyTitle": "No data",
+      "emptyBody": "This feed returned no mappable points right now.",
+      "source": "Source",
+      "stale": "stale",
+      "loadFailed": "Failed to load feed",
+      "timedOut": "Map feed request timed out.",
+      "unavailable": "Feed unavailable",
+      "emptyInView": "No data in this view",
+      "readyOfTotal": "{meta} of {total}",
+      "coverageLine": "{cities, plural, one {# city} other {# cities}} · {countries, plural, one {# country} other {# countries}}",
+      "panelLabel": "Map locations and evidence",
+      "allCities": "All cities",
+      "allLocations": "All locations",
+      "cities": "Cities",
+      "closePanel": "Close location panel",
+      "observed": "Observed: <time>{when}</time>",
+      "openInGraph": "Open in Knowledge Graph",
+      "addressesCount": "Addresses ({count})",
+      "viewAddress": "View address",
+      "noStreetAddress": "No street address is linked to this city yet.",
+      "relationships": "Relationships",
+      "evidence": "Evidence",
+      "locations": "Locations",
+      "noLocationsInGroup": "No locations in this group.",
+      "addressCount": "{count, plural, one {# address} other {# addresses}}",
+      "noLocationsMatch": "No locations match these filters.",
+      "viewLabel": "Map view",
+      "addresses": "Addresses",
+      "cityCoverage": "City coverage",
+      "clearFilters": "Clear map filters",
+      "showAll": "Show all",
+      "searchLocations": "Search locations…"
+    },
+    "places": {
+      "reykjavik": "Reykjavik",
+      "oslo": "Oslo",
+      "stockholm": "Stockholm",
+      "moscow": "Moscow",
+      "berlin": "Berlin",
+      "london": "London",
+      "paris": "Paris",
+      "rome": "Rome",
+      "madrid": "Madrid",
+      "athens": "Athens",
+      "cairo": "Cairo",
+      "casablanca": "Casablanca",
+      "lagos": "Lagos",
+      "nairobi": "Nairobi",
+      "johannesburg": "Johannesburg",
+      "riyadh": "Riyadh",
+      "dubai": "Dubai",
+      "delhi": "Delhi",
+      "mumbai": "Mumbai",
+      "bangkok": "Bangkok",
+      "singapore": "Singapore",
+      "jakarta": "Jakarta",
+      "tokyo": "Tokyo",
+      "seoul": "Seoul",
+      "beijing": "Beijing",
+      "shanghai": "Shanghai",
+      "sydney": "Sydney",
+      "melbourne": "Melbourne",
+      "wellington": "Wellington",
+      "honolulu": "Honolulu",
+      "anchorage": "Anchorage",
+      "vancouver": "Vancouver",
+      "seattle": "Seattle",
+      "sanFrancisco": "San Francisco",
+      "losAngeles": "Los Angeles",
+      "lasVegas": "Las Vegas",
+      "denver": "Denver",
+      "chicago": "Chicago",
+      "houston": "Houston",
+      "miami": "Miami",
+      "newYork": "New York",
+      "montreal": "Montreal",
+      "mexicoCity": "Mexico City",
+      "sanJoseCr": "San Jose CR",
+      "bogota": "Bogota",
+      "lima": "Lima",
+      "saoPaulo": "Sao Paulo",
+      "buenosAires": "Buenos Aires",
+      "santiago": "Santiago",
+      "edinburgh": "Edinburgh",
+      "dublin": "Dublin",
+      "kyiv": "Kyiv",
+      "istanbul": "Istanbul",
+      "tehran": "Tehran",
+      "islamabad": "Islamabad",
+      "dhaka": "Dhaka",
+      "manila": "Manila",
+      "denpasar": "Denpasar",
+      "brasilia": "Brasilia",
+      "fairbanks": "Fairbanks"
+    },
+    "temperature": {
+      "pinDetail": "Open-Meteo 2m air temperature",
+      "pinLabel": "{place} · {temp, number, ::.0} °C",
+      "loading": "Loading Open-Meteo…",
+      "readyMeta": "{count, plural, one {# city sample} other {# city samples}} · current 2m air temp · Open-Meteo (no key)"
+    },
+    "importedLayer": {
+      "empty": "Paste GeoJSON or choose a .geojson / .json file.",
+      "invalidJson": "Invalid JSON. Check commas, quotes, and brackets.",
+      "notObject": "Expected a GeoJSON object.",
+      "noPoints": "No Point features found. Nexus map layers need Point geometry ([lng, lat]).",
+      "unsupported": "Use a FeatureCollection, a single Feature, or legacy `{legacy}`.",
+      "slugRequired": "Layer slug is required.",
+      "slugFormat": "Lowercase letters, digits and dashes only (max 48, must start with a letter or digit)."
+    },
+    "layerEditor": {
+      "slugFormat": "Lowercase letters, digits and dashes, starting with a letter or digit (max 48).",
+      "slugTaken": "This slug is already used by another layer.",
+      "readFileFailed": "Could not read the file.",
+      "runFailed": "Could not run the query",
+      "titleRequired": "Title is required.",
+      "groupTooLong": "Group name is too long (max {max}).",
+      "feedPathPrefix": "Feed path must start with /api/.",
+      "queryRequired": "SPARQL query is required.",
+      "adminOnlySave": "Only workspace owners and admins can save workspace layers.",
+      "saveFailed": "Could not save the layer",
+      "sourceLabel": "Layer data source",
+      "sparqlAdminOnly": "SPARQL layers require workspace admin",
+      "feedTabHint": "A feed from a Nexus API path (pins or GeoJSON); add layers for its feature types",
+      "feedAdminOnly": "Feeds require workspace admin",
+      "apiFeed": "API feed",
+      "adminOnlyEdit": "Workspace layers and layer feeds can only be created or edited by workspace owners and admins.",
+      "title": "Title",
+      "titlePlaceholder": "Sites, offices, assets…",
+      "slug": "Layer slug",
+      "slugHint": "Derived from the title; used in the map URL and layer list. You can edit it before saving.",
+      "group": "Layer group",
+      "groupHint": "Pick a group in use or type a new one. Layers with the same group are listed together.",
+      "colour": "Colour",
+      "icon": "Icon",
+      "defaultBasemap": "Default basemap",
+      "defaultBasemapHint": "Used when this layer is the only one active on the map (no OpenStreetMap tiles required).",
+      "template": "Template",
+      "importFile": "Import file",
+      "geoJsonPlaceholder": "Paste a FeatureCollection or {legacy}…",
+      "featuresReady": "{count, plural, one {# point feature ready} other {# point features ready}}",
+      "geoJsonBrowserOnly": "GeoJSON layers are stored in this browser only. Use SPARQL for a layer shared with the workspace.",
+      "feedPath": "Feed path",
+      "feedPathHint": "A path on this Nexus API returning GeoJSON or {legacy}, called with the member’s token.",
+      "logoUrl": "Logo URL",
+      "countLabel": "Count label",
+      "membersChoice": "Member’s choice",
+      "feedBasemapHint": "Used when this layer is the only one on the map.",
+      "graphs": "Graphs",
+      "graphsHint": "Limit the query to specific graphs, or leave none selected to search every graph this workspace can read.",
+      "loadingGraphs": "Loading graphs…",
+      "noGraphs": "This workspace cannot read any graph yet.",
+      "query": "SPARQL query",
+      "run": "Run",
+      "pinCount": "{count, plural, one {# pin} other {# pins}}",
+      "queryHint": "SELECT must project ?label ?lat ?lng. Optional: ?uri ?detail ?graph.",
+      "save": "Save layer",
+      "unnamedPoint": "Point"
+    },
+    "basemapsSettings": {
+      "defaultFailed": "Could not change the default basemap",
+      "toggleFailed": "Could not change the basemap",
+      "deleteFailed": "Could not delete the basemap",
+      "deleteTitle": "Delete “{title}”?",
+      "deleteDescription": "The basemap is removed from the map type picker for every member of this workspace.",
+      "title": "Basemaps",
+      "description": "Background map styles in the map type control, shared by every member of the workspace. Built-in and deployment basemaps can be renamed, restyled or hidden; custom ones can also be deleted.",
+      "new": "New basemap",
+      "adminOnly": "Only workspace owners and admins can change basemaps.",
+      "shownAll": "{total, plural, one {# basemap} other {# basemaps}} shown in the map type picker.",
+      "shownSome": "{shown} of {total, plural, one {# basemap} other {# basemaps}} shown in the map type picker.",
+      "opensOn": "Maps open on <strong>{title}</strong>{source, select, workspace {, the workspace default} other {, the deployment default}}, unless a member picks another basemap in this workspace.",
+      "defaultIdle": "The workspace default “{title}” is hidden or no longer available.",
+      "resetHint": "Open maps on the deployment default basemap",
+      "reset": "Reset to deployment default",
+      "columns": {
+        "column": "Column",
+        "style": "Style",
+        "access": "Access",
+        "default": "Default"
+      },
+      "seeded": "seeded",
+      "shared": "shared",
+      "category": {
+        "standard": "Standard",
+        "organization": "Organization",
+        "custom": "Custom"
+      },
+      "renderer": {
+        "tile": "Tiles",
+        "countries": "Countries",
+        "geojson": "GeoJSON"
+      },
+      "enabledLabel": "{title} enabled in the map type picker",
+      "workspaceDefault": "Workspace default",
+      "deploymentDefault": "Deployment default",
+      "makeDefaultLabel": "Make {title} the workspace default",
+      "makeDefault": "Make default",
+      "editLabel": "Edit {title}",
+      "deleteLabel": "Delete {title}",
+      "systemNoDelete": "Provided by the deployment: hide it, or narrow its Access, instead of deleting it"
+    },
+    "newBasemap": {
+      "templates": {
+        "countries": {
+          "label": "Countries (theme colors)",
+          "hint": "Natural Earth country borders in the workspace theme, no street tiles."
+        },
+        "palette": {
+          "label": "Countries (custom palette)",
+          "hint": "Natural Earth countries with your own fill, border and ocean colors (light mode)."
+        },
+        "geojson": {
+          "label": "Custom GeoJSON",
+          "hint": "Upload polygon boundaries (e.g. regions); no OSM underneath."
+        },
+        "tile": {
+          "label": "Tile server",
+          "hint": "An https:// XYZ tile template with {placeholders} (and optional {optional})."
+        }
+      },
+      "notFeatureCollection": "Expected a GeoJSON FeatureCollection.",
+      "invalidGeoJson": "Invalid GeoJSON JSON.",
+      "previewType": "Preview must be PNG, JPEG, WebP or SVG.",
+      "previewSize": "Preview must be under {size}.",
+      "titleRequired": "Title is required.",
+      "saveFailed": "Could not save the basemap",
+      "editTitle": "Edit basemap",
+      "newTitle": "New basemap",
+      "description": "Saved for every member of this workspace. Id: <code>{id}</code>",
+      "saveChanges": "Save changes",
+      "save": "Save basemap",
+      "namePlaceholder": "EMEA footprint",
+      "column": "Picker column",
+      "order": "Order",
+      "style": "Style",
+      "palette": {
+        "fill": "Land",
+        "stroke": "Borders",
+        "background": "Ocean"
+      },
+      "tileUrl": "Tile URL",
+      "attribution": "Attribution",
+      "preview": "Preview image",
+      "previewReplace": "Preview image (replace)",
+      "previewHint": "PNG, JPEG, WebP or SVG, square, up to {size}."
+    },
+    "feedLayer": {
+      "pickFeed": "Pick a feed.",
+      "idFormat": "Id must be lowercase letters, digits and dashes (max 48).",
+      "idTaken": "Id “{id}” is already used.",
+      "noFeeds": "Create a feed first: a layer draws from a feed.",
+      "title": "Title",
+      "titlePlaceholder": "Solar",
+      "feed": "Feed",
+      "feedLocked": "A layer stays on its feed",
+      "id": "Id",
+      "idHint": "Used in map links (?layer=…).",
+      "order": "Order",
+      "orderHint": "Position under the feed in the sidebar.",
+      "types": "Feature types",
+      "typesHint": "The feed’s features this layer shows (their <code>{field}</code>). None ticked: every feature.",
+      "sparqlNoTypes": "SPARQL feeds have no feature types: this layer shows every pin.",
+      "reading": "Reading the feed…",
+      "readFailed": "Could not read the feed: {error}",
+      "noTypes": "This feed has no feature types.",
+      "color": "Color",
+      "colorHint": "Pins and Group by country.",
+      "icon": "Icon",
+      "useFeedLogo": "Use the feed’s logo",
+      "create": "Create layer",
+      "save": "Save layer"
+    },
+    "presence": {
+      "mobileApprox": "Mobile (approximate)",
+      "thisIPhone": "This iPhone",
+      "thisMobile": "This device (mobile)",
+      "thisDevice": "This device",
+      "laptop": "Laptop / This device",
+      "iphoneApprox": "iPhone (approximate)",
+      "noGeolocation": "Geolocation is not available in this browser.",
+      "denied": "Location permission denied. GCP pin still shown.",
+      "unavailable": "Location unavailable. GCP pin still shown.",
+      "awaiting": "This device (awaiting location)",
+      "title": "Here",
+      "meta": "Presence primer · {count, plural, one {# pin} other {# pins}}",
+      "locate": "Locate me",
+      "requesting": "Requesting location…",
+      "legend": "Map legend",
+      "pins": "Pins",
+      "map": {
+        "label": "Presence map"
+      }
+    },
+    "errors": {
+      "requestFailed": "Request failed ({status})",
+      "notAuthenticated": "Not authenticated",
+      "importedLayerNotFound": "Imported layer not found in this browser",
+      "noLocations": "Map feed did not return locations",
+      "countryCentersUnavailable": "Country centers unavailable",
+      "countryBordersUnavailable": "Country borders unavailable",
+      "countryBordersInvalid": "Invalid country borders",
+      "notAvailable": "Not available",
+      "loadFailed": "Failed to load"
+    },
+    "access": {
+      "loadFailed": "Could not load map access",
+      "saveFailed": "Could not change access",
+      "sharedFrom": "Shared from {name}",
+      "deploymentLocked": "Deployment item: a platform admin sets where it is available",
+      "chooseHint": "Choose the workspaces that can use it",
+      "modalTitle": "Access: {title}",
+      "deploymentDescription": "Deployment item. Choose every workspace, or only some of them. Members can still hide it in their own workspace.",
+      "ownedDescription": "Owned by this workspace. Share it read-only with other workspaces you administer. Members can still hide it in their own workspace.",
+      "save": "Save access",
+      "scope": {
+        "all": "All workspaces",
+        "allAdminsOnly": "All workspaces (platform admins only)",
+        "only": "Only these workspaces",
+        "plus": "This workspace, plus",
+        "none": "No workspace",
+        "noneHint": "(kept, but not available anywhere)"
+      },
+      "noOtherWorkspaces": "You do not administer other workspaces.",
+      "ownerTag": "(owner)",
+      "thisWorkspaceTag": "(this workspace)",
+      "alsoKept": "Also kept: {count, plural, one {# workspace} other {# workspaces}} you do not administer.",
+      "summary": {
+        "all": "All workspaces",
+        "thisOnly": "This workspace only",
+        "sharedWith": "Shared with {name}",
+        "sharedWithCount": "Shared with {count} workspaces",
+        "none": "No workspace",
+        "count": "{count} workspaces"
+      }
+    },
+    "conflict": {
+      "sites": {
+        "natanz": {
+          "name": "Natanz Enrichment Complex",
+          "country": "Iran",
+          "description": "Primary uranium enrichment facility. Underground centrifuge halls. IAEA monitored."
+        },
+        "fordow": {
+          "name": "Fordow Fuel Enrichment Plant",
+          "country": "Iran",
+          "description": "Deep underground enrichment site near Qom. Highly hardened, 80m below rock."
+        },
+        "isfahan": {
+          "name": "Isfahan Nuclear Technology Centre",
+          "country": "Iran",
+          "description": "Uranium conversion facility (UCF). Produces UF6 feed for centrifuges."
+        },
+        "arak": {
+          "name": "Arak Heavy Water Reactor",
+          "country": "Iran",
+          "description": "IR-40 heavy water reactor site. Modified under JCPOA. Plutonium production capability."
+        },
+        "bushehr": {
+          "name": "Bushehr Nuclear Power Plant",
+          "country": "Iran",
+          "description": "Russian-built civilian nuclear power station on the Persian Gulf coast."
+        },
+        "tehran": {
+          "name": "Tehran, Iranian Capital",
+          "country": "Iran",
+          "description": "Seat of the Supreme Leader and IRGC command. IRGC HQ located in NE Tehran."
+        },
+        "irgc-aerospace": {
+          "name": "IRGC Aerospace Force HQ",
+          "country": "Iran",
+          "description": "Commands Iranian ballistic missile and drone programs. Shaheed / Shahed UAVs."
+        },
+        "tel-aviv": {
+          "name": "Tel Aviv / IDF HQ",
+          "country": "Israel",
+          "description": "Israeli military HQ (Kirya). Financial and population center. Iron Dome batteries active."
+        },
+        "dimona": {
+          "name": "Negev Nuclear Research Centre (Dimona)",
+          "country": "Israel",
+          "description": "Undeclared Israeli nuclear weapons research facility. Not under IAEA safeguards."
+        },
+        "nevatim": {
+          "name": "Nevatim Air Base",
+          "country": "Israel",
+          "description": "Home of IAF F-35I Adir squadrons. Primary long-range strike platform."
+        },
+        "ramat-david": {
+          "name": "Ramat David Air Base",
+          "country": "Israel",
+          "description": "Northern IAF base. F-16I squadrons. Key role in northern theater operations."
+        },
+        "haifa": {
+          "name": "Haifa, Naval Base & Industry",
+          "country": "Israel",
+          "description": "Israeli Navy HQ. Rafael Advanced Defense Systems nearby. Critical port infrastructure."
+        },
+        "udeid": {
+          "name": "Al Udeid Air Base (Qatar)",
+          "country": "Qatar (US CENTCOM)",
+          "description": "Largest US air base in Middle East. CENTCOM forward HQ. B-52, KC-135 operations."
+        },
+        "dhafra": {
+          "name": "Al Dhafra Air Base (UAE)",
+          "country": "UAE (US Air Force)",
+          "description": "F-35A, U-2 reconnaissance, KC-10 tankers. Key ISR and strike enabler."
+        },
+        "ali-al-salem": {
+          "name": "Ali Al Salem Air Base (Kuwait)",
+          "country": "Kuwait (US)",
+          "description": "US Army and Air Force hub near Iraq border. Critical logistics node."
+        },
+        "carrier-strike": {
+          "name": "Persian Gulf, Carrier Strike Group AO",
+          "country": "US Navy",
+          "description": "Approximate operating area for CSG. Strait of Hormuz chokepoint. Iranian IRGC fast-boat threat."
+        },
+        "hormuz": {
+          "name": "Strait of Hormuz",
+          "country": "International Waters",
+          "description": "~20% of global oil transit. Iranian mining threat. IRGC naval patrol zone."
+        },
+        "beirut": {
+          "name": "Beirut, Hezbollah Presence",
+          "country": "Lebanon",
+          "description": "Hezbollah political and military HQ in southern suburbs (Dahiyeh). Active front."
+        },
+        "damascus": {
+          "name": "Damascus, Syrian Regime Axis",
+          "country": "Syria",
+          "description": "IRGC and Hezbollah logistics corridor. Repeated IAF interdiction strikes."
+        },
+        "baghdad": {
+          "name": "Baghdad, Iraqi PMF Militia",
+          "country": "Iraq",
+          "description": "Iran-aligned Popular Mobilization Forces (PMF) HQ. Proxy activity against US interests."
+        }
+      },
+      "detail": "{severity, select, critical {critical} high {high} other {medium}} · {country} · {type, select, nuclear {nuclear} capital {capital} base {base} naval {naval} other {zone}}",
+      "loading": "Loading conflict pins…",
+      "readyMeta": "{count, plural, one {# curated OSINT site} other {# curated OSINT sites}} · Maps static list",
+      "emptyTitle": "No conflict sites",
+      "emptyBody": "The Maps conflict pin list is empty."
+    },
+    "api": {
+      "errors": {
+        "naturalEarthUnavailable": "Natural Earth unavailable",
+        "layerLookupFailed": "Layer lookup failed",
+        "feedFailed": "{title} feed failed",
+        "firmsFailed": "FIRMS upstream failed",
+        "flightsFailed": "Flights fetch failed",
+        "gdacsFailed": "GDACS fetch failed",
+        "gulfStrikesFailed": "Gulf strikes fetch failed",
+        "issFailed": "ISS fetch failed",
+        "newsFailed": "News fetch failed",
+        "nhcFailed": "NHC fetch failed",
+        "nwsFailed": "NWS fetch failed",
+        "placePhotoFailed": "Place photo failed"
+      },
+      "firms": {
+        "wmsAvailable": "FIRMS WMS overlay available.",
+        "keyUnset": "FIRMS_MAP_KEY unset; Wildfires canvas uses EONET named incidents only."
+      },
+      "flights": {
+        "coverageViewport": "{radius}nm around map center",
+        "coverageSample": "global sample",
+        "emptyView": "No aircraft in this view. Zoom or pan to a busier area.",
+        "emptySample": "No aircraft in the Maps sample regions."
+      },
+      "openaq": {
+        "fallbackFailed": "OpenAQ empty or failed; showing Open-Meteo PM2.5 city samples.",
+        "fallbackNoKey": "OPENAQ_API_KEY unset; showing Open-Meteo PM2.5 city samples.",
+        "station": "OpenAQ station",
+        "unknownCountry": "Unknown"
+      },
+      "regions": {
+        "natanz": "Natanz",
+        "fordow": "Fordow",
+        "isfahan": "Isfahan",
+        "bushehr": "Bushehr",
+        "bandarAbbas": "Bandar Abbas",
+        "shiraz": "Shiraz",
+        "tabriz": "Tabriz",
+        "khargIsland": "Kharg Island",
+        "hormuz": "Strait of Hormuz",
+        "telAviv": "Tel Aviv",
+        "haifa": "Haifa",
+        "jerusalem": "Jerusalem",
+        "dimona": "Dimona",
+        "nevatim": "Nevatim",
+        "abuDhabi": "Abu Dhabi",
+        "alDhafra": "Al Dhafra",
+        "jebelAli": "Jebel Ali",
+        "doha": "Doha / Al Udeid",
+        "kuwait": "Kuwait",
+        "bahrain": "Bahrain",
+        "jeddah": "Jeddah / Red Sea",
+        "yemen": "Yemen / Houthi",
+        "beirut": "Beirut",
+        "damascus": "Damascus",
+        "baghdad": "Baghdad",
+        "amman": "Amman",
+        "muscat": "Muscat / Oman",
+        "persianGulf": "Persian Gulf",
+        "iran": "Iran",
+        "israel": "Israel",
+        "uae": "UAE",
+        "unitedStates": "United States",
+        "ukraine": "Ukraine",
+        "russia": "Russia",
+        "israelGaza": "Israel / Gaza",
+        "lebanon": "Lebanon",
+        "syria": "Syria",
+        "iraq": "Iraq",
+        "chinaTaiwan": "China / Taiwan",
+        "koreanPeninsula": "Korean Peninsula",
+        "india": "India",
+        "africa": "Africa",
+        "europe": "Europe",
+        "latinAmerica": "Latin America",
+        "middleEast": "Middle East"
+      }
+    },
+    "feeds": {
+      "ais": {
+        "title": "AIS Vessels",
+        "loading": "Checking AIS source…",
+        "ready": "{count, plural, one {# vessel} other {# vessels}}",
+        "emptyTitle": "AIS not configured",
+        "emptyBody": "No free keyless AIS feed is configured. This layer is reserved for a licensed source."
+      },
+      "eonetAll": {
+        "title": "EONET Events",
+        "loading": "Loading NASA EONET…",
+        "ready": "{count, plural, one {# open event} other {# open events}} (30d) · NASA EONET",
+        "emptyTitle": "No open EONET events",
+        "emptyBody": "NASA EONET returned no open events for the last 30 days."
+      },
+      "flights": {
+        "title": "Flights",
+        "loading": "Loading aircraft…",
+        "ready": "{count, plural, one {# aircraft} other {# aircraft}}",
+        "emptyTitle": "No aircraft in view",
+        "emptyBody": "Zoom in over a busy region to load live aircraft, or wait for the global sample."
+      },
+      "news": {
+        "title": "News",
+        "loading": "Loading world news…",
+        "ready": "{count, plural, one {# headline} other {# headlines}} · BBC / Al Jazeera / Reuters",
+        "emptyTitle": "No geocoded headlines",
+        "emptyBody": "RSS feeds returned no region-matched headlines right now."
+      },
+      "nwsAlerts": {
+        "title": "NWS Alerts",
+        "loading": "Loading NWS alerts…",
+        "ready": "{count, plural, one {# active alert} other {# active alerts}} (centroids) · NWS",
+        "emptyTitle": "No active NWS alerts",
+        "emptyBody": "api.weather.gov returned no active alerts with geometry."
+      },
+      "tropicalStorms": {
+        "title": "Tropical Storms",
+        "loading": "Loading NHC storms…",
+        "ready": "{count, plural, one {# active cyclone} other {# active cyclones}} · NHC",
+        "emptyTitle": "No active tropical storms",
+        "emptyBody": "NHC CurrentStorms reports no active named cyclones right now."
+      },
+      "volcanoes": {
+        "title": "Volcanoes",
+        "loading": "Loading volcano events…",
+        "ready": "{count, plural, one {# open volcano event} other {# open volcano events}} (90d) · NASA EONET",
+        "emptyTitle": "No open volcano events",
+        "emptyBody": "NASA EONET has no open volcano events in the last 90 days."
+      },
+      "gulfStrikes": {
+        "title": "Gulf Strikes",
+        "loading": "Loading Gulf strike headlines…",
+        "ready": "{count, plural, one {# strike report} other {# strike reports}} · BBC / Al Jazeera / Reuters (theater filter)",
+        "emptyTitle": "No strike headlines right now",
+        "emptyBody": "RSS feeds returned no Gulf / Iran / Israel strike-matched headlines. Conflict Sites still shows curated infrastructure pins."
+      },
+      "openaq": {
+        "title": "Air Quality",
+        "loading": "Loading air quality…",
+        "ready": "{count, plural, one {# PM2.5 sample} other {# PM2.5 samples}} · OpenAQ / Open-Meteo",
+        "emptyTitle": "No air quality samples",
+        "emptyBody": "OpenAQ v3 requires a free API key. Set OPENAQ_API_KEY on the Nexus web host."
+      },
+      "gdacs": {
+        "title": "GDACS",
+        "loading": "Loading GDACS hazards…",
+        "ready": "{count, plural, one {# multi-hazard event} other {# multi-hazard events}} · GDACS",
+        "emptyTitle": "No GDACS events",
+        "emptyBody": "The GDACS MAP feed returned no active events."
+      },
+      "iss": {
+        "title": "ISS",
+        "loading": "Locating ISS…",
+        "ready": "International Space Station · open-notify",
+        "emptyTitle": "ISS position unavailable",
+        "emptyBody": "open-notify did not return a current ISS position."
+      },
+      "earthquakes": {
+        "title": "Earthquakes",
+        "loading": "Loading USGS…",
+        "ready": "{count, plural, one {# event} other {# events}} (M≥2.5, past day) · USGS"
+      },
+      "graph": {
+        "loading": "Loading graph locations…",
+        "ready": "{count, plural, one {# location} other {# locations}}",
+        "emptyBody": "No mappable records were found in this graph snapshot."
+      },
+      "layout": {
+        "loading": "Running the layout query…",
+        "ready": "{count, plural, one {# location} other {# locations}} · workspace layout",
+        "emptyBody": "The layout's query returned no rows with a valid ?lat and ?lng."
+      },
+      "wildfires": {
+        "readyFirms": "VIIRS 24h hotspots (FIRMS) · {count, plural, one {# named incident} other {# named incidents}} (EONET, 7d)",
+        "readyNoFirms": "{count, plural, one {# named incident} other {# named incidents}} (EONET, 7d) · FIRMS WMS off (no MAP_KEY)",
+        "title": "Wildfires",
+        "loading": "Loading EONET…"
+      }
+    },
+    "accessMode": {
+      "readFailed": "Could not read the Maps access",
+      "saveFailed": "Could not save",
+      "title": "Access",
+      "description": "Whether this workspace is given every feed and basemap of the deployment, the ones it adds later too, or only those it uses now, by name. Naming narrows the workspace; giving every one back is the platform admin's.",
+      "named": "Only those used now, by name",
+      "layout": {
+        "legend": "Feeds",
+        "every": "Every feed, the ones added later too",
+        "summaryEvery": "Every feed of the deployment, the ones added later too",
+        "summaryNamed": "{used} of {total} feeds of the deployment, by name: one added later is not given"
+      },
+      "basemap": {
+        "legend": "Basemaps",
+        "every": "Every basemap, the ones added later too",
+        "summaryEvery": "Every basemap of the deployment, the ones added later too",
+        "summaryNamed": "{used} of {total} basemaps of the deployment, by name: one added later is not given"
+      }
+    },
+    "allLayers": {
+      "title": "Active layers",
+      "loadingMap": "Loading map layers…",
+      "basemapOnly": "Basemap only",
+      "loadingCount": "{count, plural, one {Loading # layer…} other {Loading # layers…}}",
+      "ready": "{points, plural, one {# point} other {# points}} from {layers, plural, one {# layer} other {# layers}}",
+      "noLayerTitle": "No layer switched on",
+      "noPointsTitle": "No points right now",
+      "noLayerBody": "Switch layers on in the sidebar to overlay data.",
+      "noPointsBody": "The layers switched on returned no mappable points."
+    },
+    "coverage": {
+      "title": "City coverage",
+      "countries": "Countries with listed offices",
+      "summary": "Country shading summarizes listed city presence.",
+      "shadingUnavailable": "Country shading unavailable. City markers remain available.",
+      "loadingBoundaries": "Loading country boundaries…",
+      "countryLabel": "{country} · {count, plural, one {# city} other {# cities}}"
+    },
+    "basemapControl": {
+      "mapType": "Map type",
+      "basemap": "Basemap",
+      "close": "Close basemap types",
+      "change": "Basemap: {name}. Change map type"
+    },
+    "groupControl": {
+      "title": "Group",
+      "current": "Group: {value}",
+      "default": "default",
+      "feed": {
+        "label": "Layers feed",
+        "hint": "One count per feed (each site once)"
+      },
+      "layer": {
+        "label": "Layers",
+        "hint": "One count per layer"
+      },
+      "off": {
+        "label": "Off",
+        "hint": "Every location, no grouping"
+      }
+    },
+    "countryFilter": {
+      "all": "All countries",
+      "none": "No countries",
+      "some": "{count, plural, one {# country} other {# countries}}",
+      "filterBy": "Filter by country",
+      "searchPlaceholder": "Search countries…",
+      "searchLabel": "Search countries",
+      "deselectAll": "Deselect all",
+      "noMatch": "No country matches"
+    },
+    "regionFilter": {
+      "all": "All regions",
+      "none": "No regions",
+      "some": "{count, plural, one {# region} other {# regions}}",
+      "filterBy": "Filter by region",
+      "searchPlaceholder": "Search regions…",
+      "searchLabel": "Search regions",
+      "deselectAll": "Deselect all",
+      "noMatch": "No region matches"
+    },
+    "pointSearch": {
+      "placeholder": "Search points…",
+      "results": "Search results",
+      "noMatch": "No points match “{query}”",
+      "searchLocations": "Search locations",
+      "searchPoints": "Search map points",
+      "clear": "Clear search"
+    },
+    "recordMedia": {
+      "seePhotos": "See photos",
+      "reviews": "{count, plural, one {# review} other {# reviews}}",
+      "website": "Website",
+      "directions": "Directions",
+      "streetView": "Street View",
+      "searchImages": "Search images",
+      "call": "Call",
+      "address": "Address",
+      "phone": "Phone",
+      "cited": "Cited",
+      "citedSource": "Cited photo source"
+    },
+    "menu": {
+      "needsWorkspace": "Open Maps inside a workspace",
+      "newLayer": "New layer",
+      "newBasemap": "New basemap",
+      "geojsonLayers": "GeoJSON layers",
+      "menus": "Maps menus",
+      "file": "File"
+    },
+    "locate": {
+      "goTo": "Go to your location",
+      "hintDefault": "Go to your current location on the map.",
+      "hintUnavailable": "Location is not available in this browser.",
+      "hintDenied": "Location access is blocked. Allow location for this site in your browser settings, then reload.",
+      "hintFailed": "Your location could not be used. Check browser permissions and try again.",
+      "you": "Your location"
+    },
+    "geojsonDebug": {
+      "title": "GeoJSON layers",
+      "description": "Last fetch per active layer, stored in this browser (<code>nexus-maps-layer-geojson-debug</code>).",
+      "downloadAll": "Download all",
+      "waiting": "Waiting for layer feeds… Snapshots save after each successful load.",
+      "saved": "saved {at}",
+      "fetched": "fetched {at}"
+    },
+    "library": {
+      "intro": "Switch data layers on in Public (and Custom when configured). Choose the basemap from the control on the map (top-right)."
+    },
+    "newLayer": {
+      "title": "New layer",
+      "description": "Import GeoJSON (this browser) or define a SPARQL query over workspace graphs (shared with all members).",
+      "create": "Create layer"
+    },
+    "mapView": {
+      "basemap": "Basemap",
+      "map": "Map",
+      "activeLayers": "{count, plural, one {# active layer} other {# active layers}}"
+    },
+    "feedLegends": {
+      "earthquakes": "M≥2.5 · past 24h · size ∝ magnitude",
+      "cold": "Cold (≤ 0)",
+      "mild": "Mild (10-18)",
+      "warm": "Warm (26-32)",
+      "hot": "Hot (> 32)",
+      "firms": "NASA FIRMS VIIRS active fires (last 24h)",
+      "eonet": "EONET named open wildfires (last 7 days)",
+      "critical": "Critical",
+      "high": "High",
+      "medium": "Medium",
+      "elevated": "Elevated"
+    }
+  },
+  "datasets": {
+    "format": {
+      "justNow": "just now",
+      "rows": "{count, plural, one {# row} other {# rows}}",
+      "columns": "{count, plural, one {# col} other {# cols}}",
+      "tables": "{count, plural, one {# table} other {# tables}}",
+      "namespaces": "{count, plural, one {# namespace} other {# namespaces}}",
+      "updated": "updated {when}",
+      "quoted": "''{query}''",
+      "moreChips": "+{count} more"
+    },
+    "dashboard": {
+      "descriptionWorkspace": "SQL tables published by modules",
+      "descriptionPlatform": "Tables in the dataset warehouse, by namespace",
+      "loadingTables": "Loading tables…",
+      "noTablesIn": "No tables in {namespace}",
+      "noDatasets": "No datasets yet",
+      "noReadableTable": "This namespace has no table you can read.",
+      "emptyHint": "Modules such as Clockify, Gmail, Calendar and GitHub publish tables here after their ingest jobs run.",
+      "noMatch": "No table matches",
+      "noMatchHint": "Change the namespaces or the search in the sidebar.",
+      "clearFilters": "Clear filters",
+      "tablesOf": "Tables of {namespace}",
+      "namespaces": "Namespaces",
+      "namespaceDescription": "The tables of {namespace}",
+      "filtered": "Filtered:"
+    },
+    "cards": {
+      "open": "Open {name}",
+      "primaryKey": "Primary key",
+      "partitionedBy": "Partitioned by",
+      "updatedAt": "Updated {date}"
+    },
+    "namespaces": {
+      "columns": {
+        "name": "Namespace",
+        "freshness": "Freshness",
+        "module": "Module",
+        "summary": "Description",
+        "tables": "Tables",
+        "count": "Table count",
+        "rows": "Rows",
+        "volume": "Volume",
+        "updated": "Updated"
+      },
+      "views": {
+        "gallery": "Gallery",
+        "table": "Table",
+        "list": "List"
+      },
+      "noMatch": "No namespace matches this view. Change the search or the filters."
+    },
+    "api": {
+      "requestFailed": "Request failed",
+      "notATable": "Not a table",
+      "sqlInWorkspace": "Free SQL runs in a workspace: open Datasets there.",
+      "historyInWorkspace": "The history of a table shows in a workspace.",
+      "noAppend": "Platform replaces a table's rows; it can't append."
+    },
+    "history": {
+      "loadFailed": "Failed to load the history",
+      "loading": "Loading the history…",
+      "emptyTitle": "No history yet",
+      "emptyHint": "No snapshot changed this table.",
+      "snapshots": "Snapshots",
+      "snapshot": "Snapshot {id}",
+      "latest": "Latest",
+      "viewing": "Viewing",
+      "viewSnapshot": "View data as of this snapshot",
+      "tab": "History"
+    },
+    "stats": {
+      "label": "Table figures",
+      "rows": "Rows",
+      "notCounted": "Not counted",
+      "columns": "Columns",
+      "key": "Key",
+      "noPrimaryKey": "No primary key",
+      "updated": "Updated",
+      "notKnown": "Not known",
+      "volume": "Volume",
+      "notMeasured": "Not measured",
+      "volumeNote": "Rows held in the catalog before their first flush aren't counted"
+    },
+    "lineage": {
+      "manual": "Manual",
+      "moduleBadgeHint": "Published by {module}: its jobs in Orchestrations",
+      "workflow": "Workflow",
+      "scheduledJob": "Scheduled job",
+      "job": "Job",
+      "paused": "Paused",
+      "neverRan": "Never ran",
+      "next": "Next {date}",
+      "loading": "Loading the jobs…",
+      "unavailableTitle": "Orchestrations isn't available here",
+      "unavailableHint": "The jobs that publish datasets can't be read on this page.",
+      "noModuleTitle": "No module publishes this namespace",
+      "noModuleHint": "No module with jobs matches its name.",
+      "publishedBy": "Published by <module></module>",
+      "openInOrchestrations": "Open in Orchestrations",
+      "note": "Jobs of the module that owns this namespace. They may write other tables too.",
+      "noJobs": "<module></module> has no jobs",
+      "jobs": "Jobs",
+      "tab": "Lineage",
+      "loadFailed": "Failed to load the jobs"
+    },
+    "schema": {
+      "columns": "Columns",
+      "primaryKeyHint": "Primary key (advisory, used to match upserts)",
+      "keyMarker": "key",
+      "partitionHint": "Partition column",
+      "partitionMarker": "partition",
+      "partitionBy": "by {transform}",
+      "column": "Column",
+      "type": "Type",
+      "primaryKey": "Primary key",
+      "partition": "Partition",
+      "yes": "Yes",
+      "no": "No",
+      "noun": "columns"
+    },
+    "sql": {
+      "copy": "Copy SQL",
+      "failed": "The query failed",
+      "platformNotice": "Free SQL runs in a workspace: open Datasets there. Copy the query to run it elsewhere.",
+      "running": "Running…",
+      "run": "Run",
+      "runsInReadOnly": "Runs in <code>{namespace}</code>, read only · ⌘↵ or Ctrl↵",
+      "runsIn": "Runs in <code>{namespace}</code>",
+      "truncated": "The first {count, number} rows only. Add a LIMIT or a WHERE to see the rest.",
+      "noColumns": "The query returned no columns."
+    },
+    "table": {
+      "loadFailed": "Failed to load the table",
+      "rowsFailed": "Failed to load the rows",
+      "notFound": "Table not found",
+      "notFoundHint": "{table} does not exist, or you can't read it.",
+      "backTo": "Back to {namespace}",
+      "tabs": {
+        "schema": "Schema",
+        "data": "Table"
+      },
+      "asOfSnapshot": "The table as of snapshot {id}.",
+      "backToLatest": "Back to the latest",
+      "loadingRows": "Loading rows…",
+      "noRows": "No rows yet",
+      "empty": "The table is empty.",
+      "loadingSchema": "Loading the schema…",
+      "noColumns": "No columns",
+      "views": "Table views"
+    },
+    "freshness": {
+      "staleCount": "{count, plural, one {# stale} other {# stale}}",
+      "fresh": "Fresh",
+      "stale": "Stale",
+      "scheduleNote": "Its module's jobs run every {interval} at most",
+      "staleHint": "Not changed for over 2 runs of its schedule.",
+      "freshHint": "Changed within 2 runs of its schedule.",
+      "namespaceStaleHint": "Tables not changed for over 2 runs of their schedule",
+      "namespaceFreshHint": "Every table changed within 2 runs of its schedule"
+    },
+    "grid": {
+      "someRows": "{shown, number} of {total, plural, one {# row} other {# rows}}",
+      "rows": "{count, plural, one {# row} other {# rows}}",
+      "row": "Row",
+      "sheetName": "Data",
+      "rowsLabel": "Rows",
+      "noun": "rows"
+    },
+    "csv": {
+      "noHeader": "Start with a header row naming the columns, e.g. id,name.",
+      "emptyColumn": "The header row has an empty column name.",
+      "duplicateColumn": "The column \"{column}\" appears twice in the header.",
+      "badColumn": "The column \"{column}\" must start with a letter, then letters, digits or \"_\".",
+      "nameMissing": "Name the {what, select, namespace {namespace} other {table}}.",
+      "badName": "Letters, digits and \"_\", starting with a letter."
+    },
+    "writes": {
+      "deleteMessage": "Drops {name} and its {count, plural, one {# row} other {# rows}}. Jobs and queries reading it fail afterwards.",
+      "deleteMessageAll": "Drops {name} and all its rows. Jobs and queries reading it fail afterwards.",
+      "tooLarge": "The CSV is over {megabytes} MB: split it into smaller uploads.",
+      "nameTaken": "{namespace} already has a table named {name}.",
+      "csvHint": "A header row first. Lines starting with # are skipped.",
+      "chooseFile": "Choose a CSV file…",
+      "newTitle": "New table",
+      "newDescription": "Each CSV column becomes a text column.",
+      "create": "Create table",
+      "namespace": "Namespace",
+      "uploadTitle": "Upload CSV to {name}",
+      "uploadDescription": "Header columns must be the table's. Cells are converted to the column types; an empty cell is empty.",
+      "replaceRows": "Replace rows",
+      "addRows": "Add rows",
+      "existingRows": "Rows already there",
+      "modeAppend": "Keep them: add the CSV rows after them",
+      "modeReplace": "Replace them with the CSV rows",
+      "deleteTitle": "Delete table",
+      "created": "Table created",
+      "replaced": "Rows replaced",
+      "added": "Rows added",
+      "deleted": "Table deleted"
+    },
+    "menu": {
+      "newTable": "New table…",
+      "uploadCsv": "Upload CSV…",
+      "deleteTable": "Delete table…",
+      "refreshing": "Refreshing…",
+      "menus": "Datasets menus",
+      "file": "File"
+    },
+    "drop": {
+      "notATable": "Not a table CSV",
+      "notATableHint": "Drop a CSV named after a table, e.g. orders.csv.",
+      "hint": "Drop a CSV named after a table to create it or add rows"
+    },
+    "page": {
+      "newTable": "New table",
+      "loadFailed": "Failed to load datasets"
+    }
+  },
+  "vectors": {
+    "placement": {
+      "platform": "Platform",
+      "thisWorkspace": "This workspace",
+      "workspace": "Workspace {id}"
+    },
+    "model": {
+      "dimensions": "{count, plural, one {# dimension} other {# dimensions}}",
+      "noModel": "No model",
+      "statusOn": "Semantic search embeds the query with it",
+      "statusOff": "No model: semantic search is off",
+      "locked": "It holds {count, plural, one {# vector} other {# vectors}} embedded with {model}: its model cannot change. Re-embed into a new collection.",
+      "anyDimension": "any dimension",
+      "dims": "{count, number} dims",
+      "defaultOption": "{label} (default)"
+    },
+    "search": {
+      "errors": {
+        "filterLine": "Write each filter as metadata key = value: \"{line}\" is not one.",
+        "topK": "Top k is a whole number from 1 to {max}.",
+        "keywordEmpty": "Type the words to look for.",
+        "textEmpty": "Type the text to search for.",
+        "minScore": "The minimum score is a number, such as 0.5.",
+        "textUnavailable": "This collection has no embedding model: set one on the Info tab to search it by meaning.",
+        "keywordUnavailable": "The vector store cannot search this collection by keyword.",
+        "failed": "The search failed."
+      },
+      "fullTextHint": "The full text of the indexed document",
+      "columns": {
+        "score": "Score",
+        "title": "Title",
+        "metadata": "Metadata",
+        "metadataHinted": "Metadata ({hint})"
+      },
+      "noMatchTitle": "No match",
+      "noMatchDescription": "No vector of the collection matches this query.",
+      "results": "Search results",
+      "resultsNoun": "results",
+      "less": "Less",
+      "more": "More",
+      "modes": {
+        "semantic": "Semantic",
+        "keyword": "Keyword"
+      },
+      "mode": "Search mode",
+      "keywords": "Keywords",
+      "text": "Text",
+      "keywordsPlaceholder": "python acme",
+      "textPlaceholder": "Someone who led data projects",
+      "topK": "Top k",
+      "minScore": "Min score",
+      "keywordHint": "Every word, in any case, in the text fields.",
+      "semanticHint": "Embedded with the collection's model, then ranked by its distance.",
+      "options": "Metadata fields and filters",
+      "fields": "Text fields",
+      "fieldsHint": "Metadata keys, comma separated; text when empty.",
+      "filters": "Exact filters",
+      "filtersHint": "One a line: metadata key = value."
+    },
+    "newCollection": {
+      "title": "New collection",
+      "descriptionWorkspace": "An empty collection of vectors, placed in this workspace.",
+      "descriptionPlatform": "An empty collection of vectors, placed in no workspace.",
+      "nameHint": "Letters, digits, _ . ~ and -.",
+      "model": "Embedding model",
+      "modelHint": "A text search embeds the query with it.",
+      "noModelHint": "No model: searched by vector or id only, until one is set on Info.",
+      "dimension": "Dimension",
+      "dimensionFromModel": "The model's: every vector it writes has this length.",
+      "dimensionHint": "The length of every vector, as the embedding model writes them (384, 1536…).",
+      "distance": "Distance",
+      "errors": {
+        "failed": "Could not create the collection.",
+        "nameRequired": "Give the collection a name.",
+        "nameInvalid": "Letters, digits, _ . ~ and -, starting with a letter, a digit or _.",
+        "nameTaken": "A collection named {name} already exists.",
+        "dimensionRequired": "Give the dimension of its vectors.",
+        "dimensionRange": "A whole number from 1 to {max, number}."
+      }
+    },
+    "collections": {
+      "columns": {
+        "name": "Collection",
+        "model": "Model",
+        "placement": "Placement",
+        "distance": "Distance",
+        "dimension": "Dimension",
+        "vectors": "Vectors"
+      },
+      "views": {
+        "gallery": "Gallery",
+        "table": "Table",
+        "list": "List"
+      },
+      "open": "Open {name}",
+      "count": "{count, plural, one {# collection} other {# collections}}",
+      "noMatch": "No collection matches this view. Change the search or the filters."
+    },
+    "dashboard": {
+      "loading": "Loading collections…",
+      "emptyTitle": "No vector collections yet",
+      "emptyWorkspace": "Files indexed in a conversation, and the collections created here, show up here.",
+      "emptyPlatform": "The vector store holds no collection.",
+      "title": "Vectors",
+      "description": {
+        "workspace": "Vector collections: embeddings to inspect and search",
+        "platform": "Every collection of the vector store"
+      },
+      "badge": "{count, plural, one {# collection} other {# collections}}"
+    },
+    "table": {
+      "id": "ID",
+      "sheetName": "Vectors",
+      "deleteFailed": "Could not delete the vectors.",
+      "loadedOf": "{loaded, number} of {count, number} vectors loaded",
+      "count": "{count, plural, one {# vector} other {# vectors}}",
+      "columns": "Columns: metadata keys",
+      "columnsHinted": "Columns: metadata keys ({hint})",
+      "deleteSelected": "Delete {count, plural, one {# vector} other {# vectors}}",
+      "label": "Vectors",
+      "noun": "vector",
+      "nounPlural": "vectors",
+      "loadMore": "Load more vectors",
+      "deleteTitle": "Delete {count, plural, one {# vector} other {# vectors}}?",
+      "deleteDescription": "They leave the collection for good: searches stop finding them."
+    },
+    "collection": {
+      "backLabel": "Vectors",
+      "subtitle": "{placement} · vector collection",
+      "notFoundTitle": "Collection not found",
+      "notFoundDescription": "{name} does not exist, or it is not shown here.",
+      "backTo": "Back to {label}",
+      "tabs": {
+        "search": "Search",
+        "table": "Table",
+        "info": "Info"
+      },
+      "loadingVectors": "Loading vectors…",
+      "emptyTitle": "No vectors yet",
+      "emptyDescription": "The collection is empty.",
+      "loading": "Loading the collection…",
+      "info": {
+        "placement": "Placement",
+        "model": "Embedding model",
+        "platformModel": "A platform collection: a platform admin sets its model in <link>Platform Settings › Vectors</link>.",
+        "workspaceModel": "The owners and admins of the workspace it is placed in set its model.",
+        "distance": "Distance",
+        "dimension": "Dimension",
+        "vectors": "Vectors"
+      },
+      "dropWarning": "Deleting the collection drops every vector in it, wherever it is used.",
+      "drop": "Delete collection",
+      "figures": "Collection figures",
+      "metadataFields": "Metadata fields",
+      "metadataFieldsHint": "Metadata keys of the first page",
+      "metadataFieldsHintHinted": "Metadata keys of the first page ({hint})",
+      "views": "Collection views",
+      "dropTitle": "Delete {name}?",
+      "dropDescription": "The collection and every vector in it are dropped for good.",
+      "errors": {
+        "readVectors": "Could not read the vectors.",
+        "readMore": "Could not read more vectors.",
+        "readModels": "Could not read the embedding models.",
+        "setModel": "Could not set the model.",
+        "read": "Could not read the collection.",
+        "drop": "Could not delete the collection."
+      },
+      "model": {
+        "adminCanCorrect": "A platform admin can correct a wrong model in Platform Settings › Vectors.",
+        "correct": "Correct the model",
+        "correctWarning": "Only to fix a wrong record: its {count, number} vectors are left as they are. Semantic search embeds queries with the model you choose: if their vectors were not made with it, results are wrong.",
+        "required": "This collection has no embedding model: semantic search is off. Choose the model its vectors were made with.",
+        "label": "Embedding model",
+        "correctSave": "Correct model",
+        "set": "Set model",
+        "noneOfDimension": "No model of the registry has {dimension} dimensions."
+      }
+    },
+    "page": {
+      "title": "Vectors",
+      "newCollection": "New collection",
+      "created": "{name} created",
+      "deleted": "{name} deleted"
+    }
+  },
+  "code": {
+    "redirecting": "Redirecting…",
+    "layout": {
+      "refresh": "Refresh Code view"
+    },
+    "errors": {
+      "failed": "Failed ({status})",
+      "requestFailed": "Request failed ({status})"
+    },
+    "repos": {
+      "title": "Repositories",
+      "find": "Find a repository…",
+      "empty": "No repositories. <link>Create one</link>.",
+      "private": "Private",
+      "public": "Public",
+      "emptyBadge": "empty",
+      "updated": "Updated {when}",
+      "loadFailed": "Failed to load repositories ({status})"
+    },
+    "new": {
+      "title": "Create a new repository",
+      "name": "Repository name",
+      "nameInvalid": "Use only letters, numbers, and . _ -",
+      "visibility": "Visibility",
+      "visibilities": {
+        "private": {
+          "label": "Private",
+          "description": "Only you and collaborators can see it."
+        },
+        "public": {
+          "label": "Public",
+          "description": "Anyone in this Forgejo can see it."
+        }
+      },
+      "readme": "Initialize with a README",
+      "readmeHint": "Leave unchecked to create an empty repo and push your existing code to it.",
+      "create": "Create repository"
+    },
+    "repo": {
+      "repositories": "Repositories",
+      "private": "Private",
+      "public": "Public",
+      "moreTabs": "More tabs",
+      "tabs": {
+        "code": "Code",
+        "workspaces": "Workspaces",
+        "branches": "Branches",
+        "pulls": "Pull requests",
+        "actions": "Actions"
+      },
+      "emptyTitle": "This repository is empty",
+      "emptyDescription": "Push your code to get started — the Branches tab has the clone URL, a generated token, and ready-to-paste commands.",
+      "setUp": "Set up & push",
+      "binary": "Binary file not shown.",
+      "emptyDirectory": "Empty directory.",
+      "clone": {
+        "button": "Clone",
+        "title": "Clone over HTTPS",
+        "private": "This is a private repository. When git asks for credentials, use your <strong>username</strong> below and a <strong>personal access token</strong> as the password — not your login password.",
+        "public": "This repository is public — clone it anonymously, no credentials needed.",
+        "command": "Clone command",
+        "copyCommand": "Copy clone command",
+        "generateToken": "Generate access token",
+        "generateHint": "Creates a personal access token and gives you a ready-to-paste command with it embedded — no prompt. The token is shown only once.",
+        "ready": "Ready to paste — token embedded",
+        "copyCommandWithToken": "Copy clone command with token",
+        "username": "username",
+        "token": "token",
+        "copyToken": "Copy access token",
+        "saveToken": "Save this token now — it won’t be shown again.",
+        "tokenStored": "This command stores the token in the clone’s <code>.git/config</code> and your shell history — use it on a trusted machine, or run the plain command above and paste the token when prompted."
+      }
+    },
+    "branches": {
+      "deleteTitle": "Delete branch \"{name}\"?",
+      "deleteDescription": "This cannot be undone.",
+      "setup": {
+        "title": "Quick setup — this repository is empty",
+        "description": "Generate an access token first (it gets embedded in the commands), then push code from your machine.",
+        "generateToken": "Generate access token",
+        "generateHint": "Generate a token first — it grants you push access and gets embedded in the ready-to-paste commands below.",
+        "generated": "Access token generated — copy it now, it won't be shown again.",
+        "credentials": "user <code>{username}</code> · token <code>{token}</code>",
+        "remote": "Remote (token embedded — copy & paste)",
+        "pushExisting": "…push an existing repository from the command line",
+        "createNew": "…or create a new repository on the command line",
+        "noCommits": "<code>src refspec main does not match any</code> means your folder has no commits yet — use the second block.",
+        "selfSigned": "The git config line trusts the local self-signed certificate for this host."
+      },
+      "newBranch": "New branch",
+      "from": "From",
+      "all": "All branches",
+      "empty": "No branches.",
+      "protected": "protected",
+      "newWorkspace": "New workspace",
+      "newPullRequest": "New PR",
+      "delete": "Delete {name}",
+      "notDeletable": "Protected / default branch"
+    },
+    "commits": {
+      "count": "{count, plural, one {# commit} other {# commits}}",
+      "empty": "No commits on this branch yet.",
+      "copySha": "Copy commit SHA"
+    },
+    "actions": {
+      "title": "Workflow runs",
+      "empty": "No workflow runs yet.",
+      "emptyHint": "Add a workflow under <path>.forgejo/workflows/</path> and push to trigger CI.",
+      "openLogs": "Open run logs in Forgejo"
+    },
+    "pulls": {
+      "moreActions": "More pull request actions",
+      "filters": {
+        "open": "Open",
+        "closed": "Closed",
+        "all": "All"
+      },
+      "filterCount": "{filter, select, open {Open} closed {Closed} other {All}} ({count})",
+      "new": "New pull request",
+      "sourceBranch": "source branch…",
+      "title": "Title",
+      "body": "Describe your changes (optional)",
+      "create": "Create pull request",
+      "empty": "{filter, select, open {No open pull requests.} closed {No closed pull requests.} other {No pull requests.}}"
+    },
+    "pr": {
+      "loading": "Loading pull request…",
+      "notFound": "Pull request not found.",
+      "back": "Back to pull requests",
+      "pullRequests": "Pull requests",
+      "openInForgejo": "Open in Forgejo",
+      "wantsToMerge": "wants to merge {count, plural, =0 {into} one {# commit into} other {# commits into}}",
+      "from": "from",
+      "tabs": {
+        "conversation": "Conversation",
+        "commits": "Commits",
+        "files": "Files changed"
+      },
+      "opened": "opened this pull request",
+      "noDescription": "No description provided.",
+      "merged": "This pull request was merged.",
+      "commentPlaceholder": "Leave a comment",
+      "comment": "Comment",
+      "noCommits": "No commits.",
+      "filesChanged": "{count, plural, one {# file} other {# files}} changed",
+      "review": {
+        "open": "Review changes",
+        "events": {
+          "comment": "Comment",
+          "approved": "Approve",
+          "changes_requested": "Request changes"
+        },
+        "summary": "Review summary (optional)",
+        "submit": "Submit review"
+      },
+      "commented": "commented {when}",
+      "reviewed": "{state, select, approved {approved these changes} changes_requested {requested changes} comment {commented} other {reviewed}} {when}",
+      "mergeBox": {
+        "checks": "{count, plural, one {# check} other {# checks}}{state, select, failing { · {failing, number} failing} pending { · {pending, number} pending} other { passed}}",
+        "noConflicts": "This branch has no conflicts",
+        "checksFailing": "Checks are not passing",
+        "conflicts": "Cannot be merged automatically",
+        "approvals": "{count, plural, one {# approval} other {# approvals}}",
+        "methods": {
+          "merge": "Create a merge commit",
+          "squash": "Squash and merge",
+          "rebase": "Rebase and merge"
+        },
+        "merge": "Merge pull request"
+      },
+      "state": {
+        "merged": "Merged",
+        "closed": "Closed",
+        "open": "Open"
+      },
+      "diff": {
+        "noChanges": "No file changes.",
+        "noInlineDiff": "Binary file or no inline diff available."
+      }
+    },
+    "workspaces": {
+      "phase": "{phase, select, pending {pending} starting {starting} running {running} stopping {stopping} stopped {stopped} failed {failed} error {error} deleting {deleting} other {{phase}}}",
+      "private": "Coding environments",
+      "back": "Workspaces",
+      "resume": "Resume",
+      "pause": "Pause",
+      "previewHint": "Open your running dev server in a new tab",
+      "editor": "Coding workspace editor",
+      "sandboxReady": "Local sandbox is ready",
+      "sandboxHint": "There is no embedded VS Code in local dev. Browse and edit files under <strong>Code → Repos</strong>, or ask Abi in chat to change the checkout via the OpenCode harness.",
+      "openRepository": "Open repository",
+      "goToRepositories": "Go to repositories",
+      "failed": "The workspace failed to start. Try deleting and recreating it.",
+      "paused": "Workspace paused. Resume it to start editing.",
+      "preparing": "Preparing your workspace… this can take a minute on first start.",
+      "waitingLogs": "Waiting for logs…",
+      "yours": "Your coding workspaces",
+      "empty": "No workspaces yet. Create your first one below.",
+      "delete": "Delete {name}",
+      "new": {
+        "title": "New coding workspace",
+        "description": "Spin up an isolated browser IDE on a branch of the monorepo. You can pause and resume it later.",
+        "randomName": "Suggest a random name",
+        "template": "Template",
+        "noTemplates": "No templates available",
+        "sourceBranch": "Source branch",
+        "newBranch": "New branch (optional)",
+        "branchOff": "branch off {branch}",
+        "branchHint": "Leave empty to work directly on <code>{branch}</code>.",
+        "create": "Create workspace"
+      }
+    }
+  },
   "settings": {
     "workspace": {
       "layout": {

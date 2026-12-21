@@ -1,5 +1,7 @@
 'use client';
 
+import { useTranslations } from 'next-intl';
+
 import { MAPS_PUBLIC_FEEDS } from '../lib/datasets';
 import { fetchMapsFeedPins } from '../lib/maps-feed';
 import { MapsFeedCanvas } from './maps-feed-canvas';
@@ -10,13 +12,14 @@ export async function fetchPins(signal: AbortSignal) {
 }
 
 export function MapsIss() {
+  const t = useTranslations('maps.feeds.iss');
   return (
     <MapsFeedCanvas
-      title="ISS"
-      loadingLabel="Locating ISS…"
-      readyMeta={() => 'International Space Station · open-notify'}
-      emptyTitle="ISS position unavailable"
-      emptyBody="open-notify did not return a current ISS position."
+      title={t('title')}
+      loadingLabel={t('loading')}
+      readyMeta={() => t('ready')}
+      emptyTitle={t('emptyTitle')}
+      emptyBody={t('emptyBody')}
       sourceHref="http://open-notify.org/Open-Notify-API/ISS-Location-Now/"
       sourceLabel="open-notify"
       fetchPins={fetchPins}

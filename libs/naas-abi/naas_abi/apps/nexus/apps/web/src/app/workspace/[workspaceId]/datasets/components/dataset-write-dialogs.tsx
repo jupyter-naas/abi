@@ -9,6 +9,8 @@
  */
 import { useId, useMemo, useState, type ChangeEvent } from 'react';
 import { useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
+import { msg, useText, type Text } from '@/i18n/message';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { ConfirmDialog } from '@/components/ui/dialogs';
@@ -17,7 +19,7 @@ import { Input, Select, Textarea } from '@/components/ui/input';
 import { Notice } from '@/components/ui/notice';
 import { Spinner } from '@/components/ui/spinner';
 import { toast } from '@/components/ui/toast';
-import type { DatasetsApi, UploadMode } from '@/components/datasets/datasets-api';
+import { datasetsErrorText, type DatasetsApi, type UploadMode } from '@/components/datasets/datasets-api';
 import { datasetsApiFor, useDatasetsStore } from '@/stores/datasets';
 import { useWorkspaceStore } from '@/stores/workspace';
 import {
@@ -31,8 +33,8 @@ import { datasetsNamespacePath, datasetsTablePath } from '../lib/datasets-route'
 
 const TEMPLATE = 'id,name\n1,First row\n';
 
-function message(error: unknown): string {
-  return error instanceof Error ? error.message : 'Something went wrong';
+function message(error: unknown): Text {
+  return datasetsErrorText(error, msg('common.somethingWentWrong'));
 }
 
 /** A CSV field: paste it, or pick a file (read into the field). */
@@ -43,8 +45,10 @@ function CsvField({
 }: {
   value: string;
   onChange: (text: string, fileName?: string) => void;
-  error?: string | null;
+  error?: Text | null;
 }) {
+  const t = useTranslations('datasets.writes');
+  const text = useText();
   const id = useId();
   const pick = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -55,8 +59,8 @@ function CsvField({
     <Field
       label="CSV"
       htmlFor={id}
-      error={error}
-      hint="A header row first. Lines starting with # are skipped."
+      error={error ? text(error) : null}
+      hint={t('csvHint')}
     >
       <Textarea
         id={id}
@@ -69,7 +73,7 @@ function CsvField({
       />
       <label className="inline-flex cursor-pointer items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
         <input type="file" accept=".csv,text/csv" className="sr-only" onChange={pick} data-testid="dataset-csv-file" />
-        Choose a CSV file…
+        {t('chooseFile')}
       </label>
     </Field>
   );
@@ -86,6 +90,9 @@ function NewTableDialog({
   onDone: (namespace: string, name: string) => void;
   onClose: () => void;
 }) {
+  const t = useTranslations('datasets.writes');
+  const tc = useTranslations('common');
+  const text = useText();
   const tables = useDatasetsStore((s) => s.datasets);
   const namespaces = useMemo(() => [...new Set(tables.map((t) => t.namespace))].sort(), [tables]);
   const [namespace, setNamespace] = useState(dialog.namespace);
@@ -93,7 +100,7 @@ function NewTableDialog({
   const [csv, setCsv] = useState(dialog.csv ?? TEMPLATE);
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Text | null>(null);
   const ids = { namespace: useId(), name: useId(), list: useId() };
   const problems = newTableProblems({ namespace, name, csv }, tables);
   const blocked = Object.keys(problems).length > 0;
@@ -114,8 +121,8 @@ function NewTableDialog({
 
   return (
     <Dialog
-      title="New table"
-      description="Each CSV column becomes a text column."
+      title={t('newTitle')}
+      description={t('newDescription')}
       size="lg"
       onClose={onClose}
       onSubmit={() => void submit()}
@@ -124,17 +131,17 @@ function NewTableDialog({
       footer={
         <>
           <Button variant="ghost" onClick={onClose} disabled={busy}>
-            Cancel
+            {tc('cancel')}
           </Button>
           <Button onClick={() => void submit()} disabled={busy || (tried && blocked)}>
             {busy ? <Spinner size={14} /> : null}
-            Create table
+            {t('create')}
           </Button>
         </>
       }
     >
       <div className="grid grid-cols-2 gap-3">
-        <Field label="Namespace" htmlFor={ids.namespace} error={tried ? problems.namespace : null}>
+        <Field label={t('namespace')} htmlFor={ids.namespace} error={tried && problems.namespace ? text(problems.namespace) : null}>
           <Input
             id={ids.namespace}
             list={ids.list}
@@ -149,7 +156,7 @@ function NewTableDialog({
             ))}
           </datalist>
         </Field>
-        <Field label="Name" htmlFor={ids.name} error={tried ? problems.name : null}>
+        <Field label={tc('name')} htmlFor={ids.name} error={tried && problems.name ? text(problems.name) : null}>
           <Input
             id={ids.name}
             value={name}
@@ -168,7 +175,7 @@ function NewTableDialog({
           if (base && !name.trim()) setName(base);
         }}
       />
-      {error ? <Notice tone="error">{error}</Notice> : null}
+      {error ? <Notice tone="error">{text(error)}</Notice> : null}
     </Dialog>
   );
 }
@@ -184,11 +191,14 @@ function UploadCsvDialog({
   onDone: (mode: UploadMode) => void;
   onClose: () => void;
 }) {
+  const t = useTranslations('datasets.writes');
+  const tc = useTranslations('common');
+  const text = useText();
   const [csv, setCsv] = useState(dialog.csv ?? '');
   const [mode, setMode] = useState<UploadMode>('append');
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Text | null>(null);
   const modeId = useId();
   const problem = uploadProblem(csv);
 
@@ -208,8 +218,8 @@ function UploadCsvDialog({
 
   return (
     <Dialog
-      title={`Upload CSV to ${dialog.name}`}
-      description="Header columns must be the table's. Cells are converted to the column types; an empty cell is empty."
+      title={t('uploadTitle', { name: dialog.name })}
+      description={t('uploadDescription')}
       size="lg"
       onClose={onClose}
       onSubmit={() => void submit()}
@@ -218,7 +228,7 @@ function UploadCsvDialog({
       footer={
         <>
           <Button variant="ghost" onClick={onClose} disabled={busy}>
-            Cancel
+            {tc('cancel')}
           </Button>
           <Button
             variant={mode === 'replace' ? 'destructive' : 'primary'}
@@ -226,19 +236,19 @@ function UploadCsvDialog({
             disabled={busy || (tried && problem !== null)}
           >
             {busy ? <Spinner size={14} /> : null}
-            {mode === 'replace' ? 'Replace rows' : 'Add rows'}
+            {mode === 'replace' ? t('replaceRows') : t('addRows')}
           </Button>
         </>
       }
     >
-      <Field label="Rows already there" htmlFor={modeId}>
+      <Field label={t('existingRows')} htmlFor={modeId}>
         <Select id={modeId} value={mode} onChange={(e) => setMode(e.target.value as UploadMode)}>
-          <option value="append">Keep them: add the CSV rows after them</option>
-          <option value="replace">Replace them with the CSV rows</option>
+          <option value="append">{t('modeAppend')}</option>
+          <option value="replace">{t('modeReplace')}</option>
         </Select>
       </Field>
       <CsvField value={csv} error={tried ? problem : null} onChange={(text) => setCsv(text)} />
-      {error ? <Notice tone="error">{error}</Notice> : null}
+      {error ? <Notice tone="error">{text(error)}</Notice> : null}
     </Dialog>
   );
 }
@@ -257,8 +267,10 @@ function DeleteTableDialog({
   const rows = useDatasetsStore(
     (s) => s.datasets.find((t) => t.namespace === dialog.namespace && t.name === dialog.name)?.rows,
   );
+  const t = useTranslations('datasets.writes');
+  const text = useText();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Text | null>(null);
   const confirm = async () => {
     setBusy(true);
     setError(null);
@@ -273,11 +285,11 @@ function DeleteTableDialog({
   return (
     <ConfirmDialog
       open
-      title="Delete table"
-      description={deleteTableMessage(dialog.name, rows)}
-      confirmLabel="Delete table"
+      title={t('deleteTitle')}
+      description={text(deleteTableMessage(dialog.name, rows))}
+      confirmLabel={t('deleteTitle')}
       busy={busy}
-      error={error}
+      error={error ? text(error) : null}
       onConfirm={() => void confirm()}
       onCancel={busy ? () => undefined : onClose}
     />
@@ -308,7 +320,7 @@ export function DatasetWriteDialogs() {
         onClose={close}
         onDone={(namespace, name) => {
           done();
-          toast.success('Table created', `${namespace}.${name}`);
+          toast.success(msg('datasets.writes.created'), `${namespace}.${name}`);
           router.push(datasetsTablePath(workspaceId, namespace, name));
         }}
       />
@@ -323,7 +335,7 @@ export function DatasetWriteDialogs() {
         onDone={(mode) => {
           done();
           bump();
-          toast.success(mode === 'replace' ? 'Rows replaced' : 'Rows added', `${dialog.namespace}.${dialog.name}`);
+          toast.success(msg(mode === 'replace' ? 'datasets.writes.replaced' : 'datasets.writes.added'), `${dialog.namespace}.${dialog.name}`);
         }}
       />
     );
@@ -335,7 +347,7 @@ export function DatasetWriteDialogs() {
       onClose={close}
       onDone={() => {
         done();
-        toast.success('Table deleted', `${dialog.namespace}.${dialog.name}`);
+        toast.success(msg('datasets.writes.deleted'), `${dialog.namespace}.${dialog.name}`);
         router.push(datasetsNamespacePath(workspaceId, dialog.namespace));
       }}
     />

@@ -162,7 +162,7 @@ describe('groupRecords', () => {
   it('splits by a property, alphabetically, with the empty bucket last', () => {
     const groups = groupRecords(records, 'module');
     expect(groups.map((g) => g.key)).toEqual(['intel', 'wsr', '__empty__']);
-    expect(groups[2].label).toBe('No module');
+    expect(groups[2].emptyOf).toBe('Module');
     expect(names(groups[2].records)).toEqual(['Docs']);
   });
 

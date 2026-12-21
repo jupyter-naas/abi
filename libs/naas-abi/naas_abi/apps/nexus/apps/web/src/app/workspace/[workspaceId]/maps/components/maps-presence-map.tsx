@@ -1,5 +1,6 @@
 'use client';
 
+import { useTranslations } from 'next-intl';
 import { useEffect, useRef } from 'react';
 import type { Map as LeafletMap, Marker } from 'leaflet';
 import { attachMapsZoomControl, guardMapsLeafletZoomTeardown, observeMapsLeafletSize } from '../lib/leaflet-map';
@@ -25,6 +26,7 @@ function pinColor(kind: PresencePin['kind']): string {
 }
 
 export function MapsPresenceMap({ pins }: MapsPresenceMapProps) {
+  const t = useTranslations('maps.presence.map');
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<LeafletMap | null>(null);
   const markersRef = useRef<Marker[]>([]);
@@ -105,5 +107,5 @@ export function MapsPresenceMap({ pins }: MapsPresenceMapProps) {
     };
   }, []);
 
-  return <div ref={containerRef} className="maps-leaflet" aria-label="Presence map" />;
+  return <div ref={containerRef} className="maps-leaflet" aria-label={t('label')} />;
 }

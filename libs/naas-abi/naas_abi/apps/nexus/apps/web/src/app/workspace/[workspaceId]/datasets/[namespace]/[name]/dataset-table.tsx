@@ -8,6 +8,7 @@
 import { useEffect, useMemo } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { Header } from '@/components/shell/header';
+import { useNavText } from '@/components/shell/nav-registry';
 import { DatasetTablePage, type DatasetTablePageProps } from '@/components/datasets/dataset-table-page';
 import { useHistoryTab } from '@/components/datasets/dataset-history';
 import { useNamespaceJobs } from '@/components/datasets/use-namespace-jobs';
@@ -27,6 +28,7 @@ function param(value: string | string[] | undefined): string {
 export default function DatasetTable() {
   const params = useParams();
   const router = useRouter();
+  const nav = useNavText();
   const namespace = param(params?.namespace);
   const name = param(params?.name);
   const workspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
@@ -51,7 +53,7 @@ export default function DatasetTable() {
   return (
     <div className="datasets-root">
       <div className="datasets-header-gap">
-        <Header title="Datasets" subtitle={`${namespace}.${name}`} nav={<DatasetsMenuBar />} />
+        <Header title={nav.label('datasets')} subtitle={`${namespace}.${name}`} nav={<DatasetsMenuBar />} />
       </div>
       <div className="datasets-body">
         {api && namespace && name ? (

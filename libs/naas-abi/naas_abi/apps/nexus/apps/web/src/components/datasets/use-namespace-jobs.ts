@@ -9,6 +9,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { authFetch } from '@/stores/auth';
+import { msg, type Text } from '@/i18n/message';
 import type { Fetch } from '@/app/settings/system/data/data-api';
 import { JOBS_API, createJobsApi, workspaceJobsApi, type JobsApi } from '@/app/settings/system/orchestrations/jobs-api';
 import type { JobView } from '@/app/settings/system/orchestrations/jobs-types';
@@ -37,7 +38,7 @@ export interface NamespaceJobs {
   jobs: JobView[] | null;
   loading: boolean;
   /** Why the jobs can't be read; the pages show no freshness then. */
-  error: string | null;
+  error: Text | null;
   /** The module that publishes `namespace`, its jobs and their schedule intervals. */
   lineageFor: (namespace: string) => NamespaceLineage;
 }
@@ -49,7 +50,7 @@ export function useNamespaceJobs({ scope, workspaceId = null, api: injected, now
   );
   const [jobs, setJobs] = useState<JobView[] | null>(null);
   const [loading, setLoading] = useState(Boolean(api));
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Text | null>(null);
   const [readAt, setReadAt] = useState(() => fixedNow ?? Date.now());
 
   useEffect(() => {
@@ -74,7 +75,7 @@ export function useNamespaceJobs({ scope, workspaceId = null, api: injected, now
         setReadAt(fixedNow ?? Date.now());
       })
       .catch((failure: unknown) => {
-        if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : 'Failed to load the jobs');
+        if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : msg('datasets.lineage.loadFailed'));
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);

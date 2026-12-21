@@ -84,7 +84,7 @@ describe('task schema', () => {
 
   it('groups the backlog by priority from urgent to low, unset last', () => {
     const groups = schema.groupRecords(tasks, 'priority').filter((g) => g.records.length > 0);
-    expect(groups.map((g) => g.label)).toEqual(['Urgent', 'Low', 'No priority']);
+    expect(groups.map((g) => g.emptyOf ?? g.label)).toEqual(['Urgent', 'Low', 'Priority']);
   });
 
   it('searches titles and resolved names', () => {

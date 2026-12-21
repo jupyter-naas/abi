@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { MapsLayerEditorForm } from './maps-layer-editor-form';
@@ -22,6 +23,8 @@ export function MapsNewLayerModal({
   canEdit: boolean;
   onCreated: (layerId: string) => void;
 }) {
+  const t = useTranslations('maps.newLayer');
+  const tc = useTranslations('common');
   const [formKey, setFormKey] = useState(0);
 
   useEffect(() => {
@@ -33,18 +36,18 @@ export function MapsNewLayerModal({
   return (
     <Dialog
       size="xl"
-      title="New layer"
-      description="Import GeoJSON (this browser) or define a SPARQL query over workspace graphs (shared with all members)."
+      title={t('title')}
+      description={t('description')}
       onClose={onClose}
       onSubmit={() => document.querySelector<HTMLFormElement>('#maps-new-layer-form')?.requestSubmit()}
       data-testid="maps-new-layer-modal"
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>
-            Cancel
+            {tc('cancel')}
           </Button>
           <Button type="submit" form="maps-new-layer-form" data-testid="maps-new-layer-submit">
-            Create layer
+            {t('create')}
           </Button>
         </>
       }

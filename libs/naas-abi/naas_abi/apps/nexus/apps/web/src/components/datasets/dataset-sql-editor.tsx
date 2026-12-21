@@ -6,17 +6,21 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, Play } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { msg, useText, type Text } from '@/i18n/message';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
 import { Spinner } from '@/components/ui/spinner';
 import { DataGrid } from './data-grid';
-import type { DatasetsApi } from './datasets-api';
+import { datasetsErrorText, type DatasetsApi } from './datasets-api';
 import { defaultSql, resultGrid } from './dataset-table-model';
 import type { DatasetColumn, DatasetQueryResult } from './datasets-types';
 import './dataset-table.css';
 
 /** A copy button: "Copy SQL", then "Copied" for a moment. */
 function CopySql({ value }: { value: string }) {
+  const t = useTranslations('datasets.sql');
+  const tc = useTranslations('common');
   const [done, setDone] = useState(false);
   useEffect(() => {
     if (!done) return;
@@ -31,7 +35,7 @@ function CopySql({ value }: { value: string }) {
       onClick={() => void navigator.clipboard?.writeText(value).then(() => setDone(true))}
     >
       {done ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
-      {done ? 'Copied' : 'Copy SQL'}
+      {done ? tc('copied') : t('copy')}
     </Button>
   );
 }
@@ -51,11 +55,13 @@ export function DatasetSqlEditor({
   /** Time travel: the query reads the namespace as of this snapshot. */
   snapshotId?: number | null;
 }) {
+  const t = useTranslations('datasets.sql');
+  const text = useText();
   const canRun = api.scope === 'workspace';
   const [sql, setSql] = useState(() => defaultSql(name));
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<DatasetQueryResult | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Text | null>(null);
   // The last run wins: an older answer arriving late is dropped.
   const runs = useRef(0);
 
@@ -78,7 +84,7 @@ export function DatasetSqlEditor({
     } catch (failure) {
       if (id === runs.current) {
         setResult(null);
-        setError(failure instanceof Error ? failure.message : 'The query failed');
+        setError(datasetsErrorText(failure, msg('datasets.sql.failed')));
       }
     } finally {
       if (id === runs.current) setRunning(false);
@@ -90,7 +96,7 @@ export function DatasetSqlEditor({
   return (
     <div className="dataset-table-panel">
       {canRun ? null : (
-        <Notice>Free SQL runs in a workspace: open Datasets there. Copy the query to run it elsewhere.</Notice>
+        <Notice>{t('platformNotice')}</Notice>
       )}
       <textarea
         className="dataset-table-sql"
@@ -111,33 +117,25 @@ export function DatasetSqlEditor({
         {canRun ? (
           <Button size="sm" onClick={() => void run()} disabled={running || !sql.trim()}>
             {running ? <Spinner size={14} /> : <Play size={14} aria-hidden="true" />}
-            {running ? 'Running…' : 'Run'}
+            {running ? t('running') : t('run')}
           </Button>
         ) : null}
         <CopySql value={sql} />
         <span className="dataset-table-hint">
-          {canRun ? (
-            <>
-              Runs in <code>{namespace}</code>, read only · ⌘↵ or Ctrl↵
-            </>
-          ) : (
-            <>
-              Runs in <code>{namespace}</code>
-            </>
-          )}
+          {t.rich(canRun ? 'runsInReadOnly' : 'runsIn', { namespace, code: (chunks) => <code>{chunks}</code> })}
         </span>
       </div>
-      {error ? <Notice tone="error">{error}</Notice> : null}
+      {error ? <Notice tone="error">{text(error)}</Notice> : null}
       {result?.truncated ? (
         <Notice tone="warning">
-          The first {result.rows.length.toLocaleString('en-US')} rows only. Add a LIMIT or a WHERE to see the rest.
+          {t('truncated', { count: result.rows.length })}
         </Notice>
       ) : null}
       {grid ? (
         grid.columns.length > 0 ? (
           <DataGrid columns={grid.columns} rows={grid.rows} />
         ) : (
-          <p className="text-sm text-muted-foreground">The query returned no columns.</p>
+          <p className="text-sm text-muted-foreground">{t('noColumns')}</p>
         )
       ) : null}
     </div>
