@@ -5,7 +5,11 @@
  * export), the ones needing attention first. The page holds the table state
  * (`useJobsTable`): its toolbar searches it.
  */
+import { useMemo } from 'react';
 import { CalendarClock, ListTree, Play, Square, Workflow } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { formatter } from '@/i18n/format';
+import { useText, type Text } from '@/i18n/message';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -40,26 +44,32 @@ import { useTimeZone } from './time-zone';
 
 export type JobColumn = 'name' | 'module' | 'kind' | 'type' | 'recent' | 'last' | 'next' | 'status';
 
-// Module and Status are not columns (the search still finds a module; Stop says it runs).
-export const JOB_COLUMNS: SettingsColumn<JobColumn>[] = [
-  { id: 'name', label: 'Orchestration' },
-  { id: 'kind', label: 'Kind' },
-  { id: 'type', label: 'Schedules/Sensors' },
-  { id: 'recent', label: 'Recent runs', sortable: false, className: 'jobs-th-plain' },
-  { id: 'last', label: 'Last run' },
-  { id: 'next', label: 'Next run' },
+// Module and Status are not columns (the search still finds a module; Stop says it runs). Each is
+// named by `settings.platform.system.orchestrations.table.columns.<id>`.
+export const JOB_COLUMNS: Omit<SettingsColumn<JobColumn>, 'label'>[] = [
+  { id: 'name' },
+  { id: 'kind' },
+  { id: 'type' },
+  { id: 'recent', sortable: false, className: 'jobs-th-plain' },
+  { id: 'last' },
+  { id: 'next' },
 ];
 
-/** "Dec 1, 13:20": a date and time short enough for a table cell (the full one on hover). */
+/** "Dec 1, 13:20": a date and time short enough for a table cell (the full one on hover), in the page's language. */
 export function shortTime(at: number, timeZone?: string): string {
-  return new Date(at).toLocaleString(undefined, {
+  return formatter().dateTime(new Date(at), {
     month: 'short',
     day: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
-    hour12: false,
+    hourCycle: 'h23',
     timeZone,
   });
+}
+
+/** A day, as a column filters it. */
+function day(at: number): string {
+  return formatter().dateTime(new Date(at), { year: 'numeric', month: 'numeric', day: 'numeric' });
 }
 
 /** When an automation ticks next, in ms; null for any other job, or a paused one. */
@@ -75,35 +85,55 @@ export function lastRunAt(job: Pick<JobView, 'last_run'>): number | null {
   return Number.isNaN(at) ? null : at;
 }
 
-/** What a job is doing now, as the Status column says and filters it. */
-export function jobState(job: JobView): string {
-  if (job.running > 0) return 'Running';
-  if ((job.queued ?? 0) > 0) return 'Queued';
-  if (job.last_run && FAILED.includes(job.last_run.status)) return 'Last run failed';
-  return 'Idle';
+export type JobState = 'running' | 'queued' | 'failed' | 'idle';
+
+/** What a job is doing now, as the Status column says and filters it
+ *  (`settings.platform.system.orchestrations.table.state.<state>`). */
+export function jobState(job: JobView): JobState {
+  if (job.running > 0) return 'running';
+  if ((job.queued ?? 0) > 0) return 'queued';
+  if (job.last_run && FAILED.includes(job.last_run.status)) return 'failed';
+  return 'idle';
 }
 
-export function jobCellValues(job: JobView, column: JobColumn): string[] {
+/** The words the table's cells, filters and export say, in the page's language (`useJobsTableText`). */
+export interface JobsTableText {
+  text: (value: Text) => string;
+  state: (state: JobState) => string;
+  none: string;
+  never: string;
+}
+
+export function useJobsTableText(): JobsTableText {
+  const t = useTranslations('settings.platform.system.orchestrations.table');
+  const text = useText();
+  return useMemo(
+    () => ({ text, state: (state: JobState) => t(`state.${state}`), none: t('none'), never: t('never') }),
+    [t, text],
+  );
+}
+
+export function jobCellValues(job: JobView, column: JobColumn, words: JobsTableText): string[] {
   switch (column) {
     case 'name':
       return [job.name];
     case 'module':
       return [moduleLabel(job.module_id)];
     case 'kind':
-      return [KIND_LABELS[jobKind(job)]];
+      return [words.text(KIND_LABELS[jobKind(job)])];
     case 'type':
       // Each schedule (cron, every) and sensor (event) it has, filtered one by one.
-      return job.triggers.length ? job.triggers.map((t) => t.summary) : ['None'];
+      return job.triggers.length ? job.triggers.map((t) => t.summary) : [words.none];
     case 'status':
-      return [jobState(job)];
+      return [words.state(jobState(job))];
     case 'next': {
       const at = nextRunAt(job);
-      return [at === null ? 'None' : new Date(at).toLocaleDateString()];
+      return [at === null ? words.none : day(at)];
     }
     case 'last': {
       // Filtered by day (the cell shows the time too).
       const at = lastRunAt(job);
-      return [at === null ? 'Never' : new Date(at).toLocaleDateString()];
+      return [at === null ? words.never : day(at)];
     }
     default:
       return [];
@@ -112,42 +142,48 @@ export function jobCellValues(job: JobView, column: JobColumn): string[] {
 
 const jobSearchTexts = (job: JobView) => [job.name, job.module_id, job.description];
 
-function jobSortValue(job: JobView, column: JobColumn): string | number {
+function jobSortValue(job: JobView, column: JobColumn, words: JobsTableText): string | number {
   // Status sorts as "needs attention first" (failing, running, then by next tick).
   if (column === 'status') return attentionValue(job);
   // Never run sorts as the oldest.
   if (column === 'last') return lastRunAt(job) ?? 0;
   // None ticking sorts after every tick.
   if (column === 'next') return nextRunAt(job) ?? Number.MAX_SAFE_INTEGER;
-  return jobCellValues(job, column).join(', ');
+  return jobCellValues(job, column, words).join(', ');
 }
 
 export function useJobsTable(jobs: JobView[]): SettingsTable<JobView, JobColumn> {
+  const t = useTranslations('settings.platform.system.orchestrations.table');
+  const words = useJobsTableText();
+  const columns = useMemo(() => JOB_COLUMNS.map((c) => ({ ...c, label: t(`columns.${c.id}`) })), [t]);
+  const cellValues = useMemo(() => (job: JobView, column: JobColumn) => jobCellValues(job, column, words), [words]);
+  const sortValue = useMemo(() => (job: JobView, column: JobColumn) => jobSortValue(job, column, words), [words]);
   return useSettingsTable({
     rows: jobs,
-    columns: JOB_COLUMNS,
-    cellValues: jobCellValues,
+    columns,
+    cellValues,
     searchTexts: jobSearchTexts,
-    sortValue: jobSortValue,
+    sortValue,
     // The most recently run first.
     initialSort: 'last',
     initialSortDir: 'desc',
   });
 }
 
-export const JOB_EXPORT_HEADERS = ['Orchestration', 'Module', 'Kind', 'Type', 'Schedule', 'Next run', 'Status', 'Last run', 'Last run status'];
+/** The export's columns, named by `settings.platform.system.orchestrations.table.export.<id>`. */
+export const JOB_EXPORT_COLUMNS = ['name', 'module', 'kind', 'type', 'schedule', 'next', 'status', 'last', 'lastStatus'] as const;
 
-export function jobExportRow(job: JobView, tz?: string): string[] {
+export function jobExportRow(job: JobView, words: JobsTableText, tz?: string): string[] {
   return [
     job.name,
     job.module_id,
-    KIND_LABELS[jobKind(job)],
-    TYPE_LABELS[triggerClass(job)],
+    words.text(KIND_LABELS[jobKind(job)]),
+    words.text(TYPE_LABELS[triggerClass(job)]),
     job.triggers.map((t) => t.summary).join('; '),
     job.next_at ? absoluteTime(job.next_at, tz) : '',
-    jobState(job),
+    words.state(jobState(job)),
     job.last_run ? absoluteTime(job.last_run.started_at ?? job.last_run.fired_at, tz) : '',
-    job.last_run ? statusLabel(job.last_run.status) : '',
+    job.last_run ? words.text(statusLabel(job.last_run.status)) : '',
   ];
 }
 
@@ -177,16 +213,18 @@ function TriggersCell({ job }: { job: JobView }) {
 /** An automation's schedule: on (it ticks) or paused, for the whole platform. Paused because its
  *  runs kept failing, it says so and why; a test run resumes it once it succeeds. */
 function ScheduleSwitch({ job, disabled, onChange }: { job: JobView; disabled: boolean; onChange: () => void }) {
+  const t = useTranslations('settings.platform.system.orchestrations.table');
+  const text = useText();
   const tz = useTimeZone();
   const on = !job.paused;
   const automatic = !on && !!job.pause?.automatic;
-  const label = on ? `Pause ${job.name}'s schedule` : `Resume ${job.name}'s schedule`;
-  const hint = disabled ? (on ? 'Active: a platform admin pauses it' : 'Paused: a platform admin resumes it') : label;
+  const label = on ? t('pauseSchedule', { name: job.name }) : t('resumeSchedule', { name: job.name });
+  const hint = disabled ? (on ? t('activeAdmin') : t('pausedAdmin')) : label;
   return (
     <Hint
       label={
         automatic && job.pause
-          ? `${autoPauseReason(job.pause, tz)}. A test run every few hours resumes it once it succeeds. ${hint}`
+          ? t('autoPaused', { reason: text(autoPauseReason(job.pause, tz)), hint })
           : hint
       }
     >
@@ -206,10 +244,10 @@ function ScheduleSwitch({ job, disabled, onChange }: { job: JobView; disabled: b
         </button>
         {automatic ? (
           <span className="jobs-switch-label" data-auto-paused="">
-            <StatusPill tone="warning" label={pauseLabel(job) ?? 'Paused'} />
+            <StatusPill tone="warning" label={text(pauseLabel(job)) || t('paused')} />
           </span>
         ) : (
-          <span className={on ? 'jobs-switch-label' : 'jobs-switch-label data-muted'}>{on ? 'Active' : 'Paused'}</span>
+          <span className={on ? 'jobs-switch-label' : 'jobs-switch-label data-muted'}>{on ? t('active') : t('paused')}</span>
         )}
       </span>
     </Hint>
@@ -267,6 +305,8 @@ export function JobsTable({
   /** Stop its run in progress (Run turns into Stop while it runs). */
   onStop?: (run: RunSummary) => void;
 }) {
+  const t = useTranslations('settings.platform.system.orchestrations.table');
+  const text = useText();
   const tz = useTimeZone();
   const scroll = useScrollEdges<HTMLDivElement>(total > 0);
   if (!total) {
@@ -274,8 +314,8 @@ export function JobsTable({
       <EmptyState
         framed
         icon={<Workflow size={22} strokeWidth={1.5} />}
-        title="No orchestrations yet"
-        description="Modules declare jobs with JobDescriptor or the @job decorator, and workflows with @workflow; they show up here with their schedules and runs."
+        title={t('empty')}
+        description={t('emptyDescription')}
       />
     );
   }
@@ -283,18 +323,18 @@ export function JobsTable({
   return (
     <div className="space-y-4">
       <div ref={scroll.ref} className="org-settings-users-table-wrap scroll-fade scroll-fade-end" {...scroll.fadeProps}>
-        <table className="org-settings-users-table jobs-table" aria-label="Orchestrations">
+        <table className="org-settings-users-table jobs-table" aria-label={t('label')}>
           <SettingsTableHead
             table={table}
             trailing={
               <>
-                <th className="jobs-th-plain">Schedule</th>
-                <th className="jobs-th-plain text-right">Run</th>
+                <th className="jobs-th-plain">{t('schedule')}</th>
+                <th className="jobs-th-plain text-right">{t('run')}</th>
               </>
             }
           />
           <tbody>
-            {table.shown.length === 0 && <SettingsTableNoMatch colSpan={JOB_COLUMNS.length + 2} noun="orchestrations" />}
+            {table.shown.length === 0 && <SettingsTableNoMatch colSpan={JOB_COLUMNS.length + 2} noun={t('noun')} />}
             {table.paged.pageRows.map((job) => (
               <tr key={job.key} data-job={job.key} className="jobs-row group" onClick={() => onSelect(job)}>
                 <td className="jobs-name-cell">
@@ -321,10 +361,10 @@ export function JobsTable({
                 </td>
                 <td>
                   <span className="flex flex-wrap items-center gap-1">
-                    <Badge>{KIND_LABELS[jobKind(job)]}</Badge>
+                    <Badge>{text(KIND_LABELS[jobKind(job)])}</Badge>
                     {job.location === 'remote' && (
-                      <Badge variant="info" title={`${job.instances} live instance(s)`}>
-                        remote{job.instances > 1 ? ` ×${job.instances}` : ''}
+                      <Badge variant="info" title={t('instances', { count: job.instances })}>
+                        {t('remote', { count: job.instances })}
                       </Badge>
                     )}
                   </span>
@@ -337,7 +377,7 @@ export function JobsTable({
                 </td>
                 <td className="jobs-last-run" title={lastRunAt(job) === null ? undefined : absoluteTime(job.last_run?.started_at ?? job.last_run?.fired_at, tz)}>
                   {lastRunAt(job) === null ? (
-                    <span className="data-muted">Never</span>
+                    <span className="data-muted">{t('never')}</span>
                   ) : (
                     shortTime(lastRunAt(job)!, tz)
                   )}
@@ -362,17 +402,17 @@ export function JobsTable({
                       variant="destructive"
                       size="sm"
                       onClick={() => onStop(activeRun(job)!)}
-                      aria-label={`Stop ${job.name}`}
+                      aria-label={t('stopLabel', { name: job.name })}
                       data-stop={job.key}
                     >
-                      <Square size={12} aria-hidden="true" /> Stop
+                      <Square size={12} aria-hidden="true" /> {t('stop')}
                     </Button>
                   ) : runnable(job) ? (
-                    <Button variant="secondary" size="sm" onClick={() => onRun(job)} aria-label={`Run ${job.name} now`}>
-                      <Play size={13} aria-hidden="true" /> Run
+                    <Button variant="secondary" size="sm" onClick={() => onRun(job)} aria-label={t('runLabel', { name: job.name })}>
+                      <Play size={13} aria-hidden="true" /> {t('run')}
                     </Button>
                   ) : (
-                    <span className="data-muted" title="You may not start it here">—</span>
+                    <span className="data-muted" title={t('mayNotRun')}>—</span>
                   )}
                 </td>
               </tr>

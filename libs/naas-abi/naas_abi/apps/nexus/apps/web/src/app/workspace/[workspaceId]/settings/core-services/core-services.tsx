@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AlertCircle } from 'lucide-react';
 import { ownerHref } from '@/components/access/policies/policy-owners';
-import { ActionEmitsChips, EMITS_NOTE, useActionEmits } from '@/components/activity/action-emits-ui';
+import { ActionEmitsChips, EmitsNote, useActionEmits } from '@/components/activity/action-emits-ui';
 import type { ActionEmitsApi } from '@/components/activity/action-emits';
 import { AccessLevelChoice } from '@/components/settings/access-level-choice';
 import { BulkAccessBar, SelectAllCell, SelectRowCell, useRowSelection } from '@/components/settings/bulk-access';
@@ -264,7 +264,7 @@ export function CoreServices({
                         mode={state.mode}
                         disabled={!editable || saving}
                         emits={emits ? (action) => <ActionEmitsChips action={action} index={emits} /> : undefined}
-                        emitsNote={EMITS_NOTE}
+                        emitsNote={<EmitsNote />}
                         onChange={(level) => void change(row, level)}
                       />
                     </td>

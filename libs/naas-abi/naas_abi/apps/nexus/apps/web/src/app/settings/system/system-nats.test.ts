@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest';
-import { jetstream, natsConnections, natsServer } from './system-fixtures';
+import { jetstream, natsConnections, natsServer } from './system-fixtures.testkit';
 import { mount, type Mounted } from './system-render';
 import { SystemNats } from './system-nats';
 

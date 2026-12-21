@@ -15,14 +15,14 @@ export type AccessSection = AccessPage;
  * (service accounts, approvals, the simulator) false at an org or a workspace. The audit is
  * Activity's Administration filter (`/settings/activity?view=events&scope=admin`, #1862).
  */
-export const ACCESS_SECTIONS: { id: AccessSection; label: string; needs: string[] }[] = [
+export const ACCESS_SECTIONS: { id: AccessSection; needs: string[] }[] = [
   // Groups first: a person's access is the groups they are in (their workspaces, their level);
   // the policies are what each group holds.
-  { id: 'groups', label: 'Groups', needs: ['iam:ListGroups'] },
-  { id: 'policies', label: 'Policies', needs: ['iam:ListPolicies', 'iam:CreatePolicy', 'iam:ListAttachments'] },
-  { id: 'service-accounts', label: 'Service accounts', needs: ['iam:ListPrincipals'] },
-  { id: 'approvals', label: 'Module approvals', needs: ['iam:ListManifests'] },
-  { id: 'simulator', label: 'Simulator', needs: ['iam:Explain'] },
+  { id: 'groups', needs: ['iam:ListGroups'] },
+  { id: 'policies', needs: ['iam:ListPolicies', 'iam:CreatePolicy', 'iam:ListAttachments'] },
+  { id: 'service-accounts', needs: ['iam:ListPrincipals'] },
+  { id: 'approvals', needs: ['iam:ListManifests'] },
+  { id: 'simulator', needs: ['iam:Explain'] },
 ];
 
 const SECTION_KEYS: Record<AccessSection, 'groups' | 'policies' | 'serviceAccounts' | 'approvals' | 'simulator'> = {
@@ -33,9 +33,7 @@ const SECTION_KEYS: Record<AccessSection, 'groups' | 'policies' | 'serviceAccoun
   simulator: 'simulator',
 };
 
-/** A page's name in the page's language (`access.sections`): page titles and the Access page.
- *  ``label`` above stays for the platform settings menu (`app/settings/lib/nav.ts`) until it
- *  reads this. */
+/** A page's name in the page's language (`access.sections`): page titles and the Access page. */
 export function useAccessSectionLabel(): (id: AccessSection) => string {
   const t = useTranslations('access.sections');
   return useMemo(() => (id: AccessSection) => t(SECTION_KEYS[id]), [t]);

@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { accountSettingsNav } from '@/app/account/lib/nav';
 import { testTranslator } from '@/i18n/testing';
 import { orgSettingsNavForRole, type OrgSettingsSlug } from '@/app/organizations/[orgId]/settings/lib/nav';
-import { visiblePlatformSettingsGroups } from '@/app/settings/lib/nav';
+import { visiblePlatformSettingsGroups as visibleGroups, type PlatformActions } from '@/app/settings/lib/nav';
+import { EN_PLATFORM_NAV_TEXT } from '@/app/settings/lib/nav.testkit';
+
+// The Platform column's names in English, as a page under the English catalog shows them.
+const visiblePlatformSettingsGroups = (actions: PlatformActions) => visibleGroups(actions, EN_PLATFORM_NAV_TEXT);
 import { labelSettingsGroups, SETTINGS_GROUPS } from '@/components/shell/settings-nav';
 import type { Text } from '@/i18n/message';
 import {

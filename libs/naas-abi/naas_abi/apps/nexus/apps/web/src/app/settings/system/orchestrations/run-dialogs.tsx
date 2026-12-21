@@ -3,6 +3,8 @@
 /** Starting a run (with an optional payload) and cancelling one. */
 import { useMemo, useState } from 'react';
 import { AlertTriangle, Play } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { msg, useText, type Message } from '@/i18n/message';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { ConfirmDialog } from '@/components/ui/dialogs';
@@ -25,13 +27,13 @@ import {
 } from './schema-form';
 
 /** The payload must be a JSON object; an error message, or ``null``. */
-export function payloadError(text: string): string | null {
+export function payloadError(text: string): Message | null {
   if (!text.trim()) return null;
   try {
     const value = JSON.parse(text) as unknown;
-    return value !== null && typeof value === 'object' && !Array.isArray(value) ? null : 'The payload must be a JSON object.';
+    return value !== null && typeof value === 'object' && !Array.isArray(value) ? null : msg('settings.platform.system.orchestrations.dialogs.notObject');
   } catch {
-    return 'Not valid JSON.';
+    return msg('settings.platform.system.orchestrations.dialogs.notJson');
   }
 }
 
@@ -41,14 +43,16 @@ const pretty = (value: unknown) =>
   value && typeof value === 'object' && Object.keys(value as object).length ? JSON.stringify(value, null, 2) : '{}';
 
 /** A pointer as the field it names: "/window/days" is "window.days"; "" is the input itself. */
-const where = (path: string) => (path ? path.slice(1).split('/').join('.') : 'input');
+const where = (path: string, input: string) => (path ? path.slice(1).split('/').join('.') : input);
 
 function IssueList({ issues }: { issues: Issue[] }) {
+  const t = useTranslations('settings.platform.system.orchestrations.dialogs');
+  const text = useText();
   return (
-    <ul className="sf-issues" aria-label="Problems with the input">
+    <ul className="sf-issues" aria-label={t('problems')}>
       {issues.map((issue, i) => (
         <li key={i} className="data-field-error">
-          <code className="data-mono">{where(issue.path)}</code> {issue.message}
+          <code className="data-mono">{where(issue.path, t('inputPath'))}</code> {text(issue.message)}
         </li>
       ))}
     </ul>
@@ -81,6 +85,9 @@ export function TriggerDialog({
   onSubmit: (payload: Record<string, unknown>) => Promise<Failure | null>;
   onClose: () => void;
 }) {
+  const t = useTranslations('settings.platform.system.orchestrations.dialogs');
+  const tc = useTranslations('common');
+  const tText = useText();
   const fields = useMemo(() => buildForm(schema), [schema]);
   const [mode, setMode] = useState<'form' | 'json'>(fields ? 'form' : 'json');
   const [form, setForm] = useState<FormState>(() => ({ values: initialValues(fields ?? [], initialPayload), drafts: {} }));
@@ -104,7 +111,7 @@ export function TriggerDialog({
       setText(pretty(toPayload(fields, form.values)));
     } else {
       const error = payloadError(text);
-      if (error) return setSwitchError(`${error} Fix the JSON before going back to the form.`);
+      if (error) return setSwitchError(t('fixJson', { error: tText(error) }));
       setForm({ values: initialValues(fields, parseObject(text)), drafts: {} });
     }
     setMode(next);
@@ -132,7 +139,7 @@ export function TriggerDialog({
   const shown = attempted ? (refused.length && !issues.length ? refused : issues) : [];
   return (
     <Dialog
-      title={rerun ? `Run ${job} again` : `Run ${job} now`}
+      title={rerun ? t('runAgain', { job }) : t('runNow', { job })}
       description={<span className="data-mono">{moduleId}</span>}
       icon={<Play size={18} />}
       size="lg"
@@ -141,45 +148,43 @@ export function TriggerDialog({
       footer={
         <>
           <span className="data-modal-hint">
-            Recorded in the audit log · <Kbd>⌘</Kbd>
+            {t('audit')} <Kbd>⌘</Kbd>
             <Kbd>↵</Kbd>
           </span>
           <Button variant="secondary" onClick={onClose}>
-            Cancel
+            {tc('cancel')}
           </Button>
           <Button disabled={Boolean(syntax) || busy} onClick={submit}>
-            {busy ? <Spinner size={14} /> : <Play size={14} aria-hidden="true" />} {busy ? 'Starting…' : 'Run'}
+            {busy ? <Spinner size={14} /> : <Play size={14} aria-hidden="true" />} {busy ? t('starting') : t('run')}
           </Button>
         </>
       }
     >
       {workflow ? (
         <p className="text-muted-foreground">
-          Starts a durable run of this workflow. The input is checked against its input schema first; if a host stops
-          mid-run, the retry resumes after the steps that finished.
+          {t('workflowIntro')}
         </p>
       ) : (
         <p className="text-muted-foreground">
-          Publishes one trigger for this job. A host picks it up like a schedule tick; it counts against the job&apos;s
-          concurrency and retries like any run. The payload reaches the handler as <code className="data-mono">ctx.payload</code>.
+          {t.rich('jobIntro', { code: (chunks) => <code className="data-mono">{chunks}</code> })}
         </p>
       )}
       {fields && (
         <Tabs
           variant="segmented"
-          label="Input editor"
+          label={t('editor')}
           className="w-fit"
           value={mode}
           onChange={switchTo}
           items={[
-            { id: 'form', label: 'Form' },
-            { id: 'json', label: 'JSON' },
+            { id: 'form', label: t('form') },
+            { id: 'json', label: t('json') },
           ]}
         />
       )}
       {schema && !fields && (
         <Notice tone="info">
-          This input schema has no generated form (it uses shapes a form cannot show). Edit the JSON: it is checked against the schema before it is sent.
+          {t('noForm')}
         </Notice>
       )}
       {mode === 'form' && fields ? (
@@ -201,7 +206,7 @@ export function TriggerDialog({
         </div>
       )}
       {switchError && <p className="data-field-error">{switchError}</p>}
-      {syntax && <p className="data-field-error">{syntax}</p>}
+      {syntax && <p className="data-field-error">{tText(syntax)}</p>}
       {mode === 'json' && shown.length > 0 && <IssueList issues={shown} />}
       {failure && (
         <Notice tone="error" icon={<AlertTriangle size={14} aria-hidden="true" />}>
@@ -221,6 +226,7 @@ export function CancelDialog({
   onConfirm: () => Promise<Failure | null>;
   onClose: () => void;
 }) {
+  const t = useTranslations('settings.platform.system.orchestrations.dialogs');
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<Failure | null>(null);
   const submit = async () => {
@@ -232,18 +238,16 @@ export function CancelDialog({
   return (
     <ConfirmDialog
       open
-      title={`Cancel ${run.job}?`}
-      confirmLabel={busy ? 'Cancelling…' : 'Cancel run'}
-      cancelLabel="Keep running"
+      title={t('cancelTitle', { job: run.job })}
+      confirmLabel={busy ? t('cancelling') : t('cancelRun')}
+      cancelLabel={t('keepRunning')}
       busy={busy}
       error={failure?.reason}
       onConfirm={submit}
       onCancel={onClose}
     >
       <p className="text-muted-foreground">
-        <code className="data-mono">{run.run_id}</code>: cancelling is cooperative. The host sets{' '}
-        <code className="data-mono">ctx.cancelled</code> and the job stops at its next check. Sync jobs are interrupted
-        after the grace period; work already done is not rolled back. Recorded in the audit log.
+        {t.rich('cancelBody', { run: run.run_id, code: (chunks) => <code className="data-mono">{chunks}</code> })}
       </p>
     </ConfirmDialog>
   );

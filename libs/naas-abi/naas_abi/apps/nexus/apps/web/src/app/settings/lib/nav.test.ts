@@ -11,13 +11,19 @@ import {
   ORGANIZATIONS_ITEM,
   parsePlatformSettingsRoute,
   platformFeaturePage,
-  platformSettingsGroups,
+  platformSettingsGroups as platformGroupDefs,
   platformSettingsItemFor,
   ACCESS_ITEMS,
   USERS_ITEM,
-  visiblePlatformSettingsGroups,
+  visiblePlatformSettingsGroups as visibleGroups,
+  labelPlatformSettingsGroups,
   type PlatformActions,
 } from './nav';
+import { EN_PLATFORM_NAV_TEXT } from './nav.testkit';
+
+// The column's names in English, as a page under the English catalog shows them.
+const visiblePlatformSettingsGroups = (actions: PlatformActions | null) => visibleGroups(actions, EN_PLATFORM_NAV_TEXT);
+const platformSettingsGroups = labelPlatformSettingsGroups(platformGroupDefs, EN_PLATFORM_NAV_TEXT);
 
 // As GET /api/iam/admin/access answers them (services/iam_admin ACCESS_ACTIONS + ReadSystem).
 const IAM_ACTIONS = [
@@ -143,7 +149,7 @@ describe('platformSettingsGroups', () => {
     expect(all.every((item) => item.icon)).toBe(true);
     // The Features pages take a workspace's icons (the same feature, the same icon at every
     // level), some also a store's or Access › Models': every other page has one of its own.
-    const own = all.filter((item) => !FEATURE_DETAIL_ITEMS.includes(item));
+    const own = all.filter((item) => !FEATURE_DETAIL_ITEMS.some((feature) => feature.id === item.id));
     expect(new Set(own.map((item) => item.icon)).size).toBe(own.length);
     const icon = (id: string) => FEATURE_DETAIL_ITEMS.find((item) => item.id === id)?.icon;
     expect([icon('features-agents'), icon('features-apps'), icon('features-orchestrations')]).toEqual([

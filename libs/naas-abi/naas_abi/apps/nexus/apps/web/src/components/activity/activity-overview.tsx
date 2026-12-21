@@ -8,6 +8,8 @@
  */
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { AlertTriangle, ChevronLeft, ChevronRight, Shapes, Users } from 'lucide-react';
+import { useFormatter, useTranslations } from 'next-intl';
+import { useText, type Text } from '@/i18n/message';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Select } from '@/components/ui/input';
@@ -54,26 +56,27 @@ export function FrameControls({
   offset: number;
   onOffset: (offset: number) => void;
 }) {
+  const t = useTranslations('activity.frame');
   return (
     <span className="activity-frame-controls">
       <Tabs
         variant="segmented"
-        label="Frame"
+        label={t('label')}
         value={window}
         onChange={onWindow}
-        items={FRAME_WINDOWS.map((w) => ({ id: w.id, label: w.label }))}
+        items={FRAME_WINDOWS.map((w) => ({ id: w.id, label: t('window', { hours: Number(w.id) }) }))}
       />
-      <Button variant="secondary" size="icon" aria-label="Back one window" title="Back one window" onClick={() => onOffset(offset + 1)}>
+      <Button variant="secondary" size="icon" aria-label={t('back')} title={t('back')} onClick={() => onOffset(offset + 1)}>
         <ChevronLeft size={15} aria-hidden="true" />
       </Button>
       <Button variant="secondary" size="sm" aria-pressed={offset === 0} disabled={offset === 0} onClick={() => onOffset(0)}>
-        Now
+        {t('now')}
       </Button>
       <Button
         variant="secondary"
         size="icon"
-        aria-label="Forward one window"
-        title="Forward one window"
+        aria-label={t('forward')}
+        title={t('forward')}
         disabled={offset === 0}
         onClick={() => onOffset(Math.max(0, offset - 1))}
       >
@@ -103,18 +106,19 @@ export function FrameBar({
   /** Live / Paused, for a frame that ends now. */
   live?: ReactNode;
 }) {
+  const t = useTranslations('activity.frame');
   return (
-    <div className="activity-frame-bar" role="toolbar" aria-label="Activity frame">
+    <div className="activity-frame-bar" role="toolbar" aria-label={t('bar')}>
       <Select
-        aria-label="Event type"
+        aria-label={t('type')}
         className="activity-type-select"
         value={type}
         onChange={(event) => onType(event.target.value)}
       >
-        <option value="">All event types</option>
-        {types.map((t) => (
-          <option key={t.uri} value={t.uri}>
-            {t.label}
+        <option value="">{t('allTypes')}</option>
+        {types.map((row) => (
+          <option key={row.uri} value={row.uri}>
+            {row.label}
           </option>
         ))}
       </Select>
@@ -124,16 +128,20 @@ export function FrameBar({
   );
 }
 
-export function ActivityKpis({ summary, period }: { summary: EventSummary; period: string }) {
+export function ActivityKpis({ summary, period: periodText }: { summary: EventSummary; period: Text }) {
+  const t = useTranslations('activity.kpis');
+  const text = useText();
+  const format = useFormatter();
+  const period = text(periodText);
   return (
-    <section className="activity-kpis" aria-label="Figures">
-      <KpiCard label="Events" value={summary.total.toLocaleString('en-US')} icon={Shapes} hint={`Recorded ${period}`} />
-      <KpiCard label="Actors" value={summary.actors.toLocaleString('en-US')} icon={Users} hint={`Users events happened for ${period}`} />
+    <section className="activity-kpis" aria-label={t('label')}>
+      <KpiCard label={t('events')} value={format.number(summary.total)} icon={Shapes} hint={t('eventsHint', { period })} />
+      <KpiCard label={t('actors')} value={format.number(summary.actors)} icon={Users} hint={t('actorsHint', { period })} />
       <KpiCard
-        label="Errors"
-        value={summary.errors.toLocaleString('en-US')}
+        label={t('errors')}
+        value={format.number(summary.errors)}
         icon={AlertTriangle}
-        hint={summary.errors ? `Error events ${period}` : `No error event ${period}`}
+        hint={summary.errors ? t('errorsHint', { period }) : t('noErrorsHint', { period })}
       />
     </section>
   );
@@ -142,28 +150,31 @@ export function ActivityKpis({ summary, period }: { summary: EventSummary; perio
 export function ActivityTimeline({
   summary,
   timeZone,
-  label = 'Timeline by service',
-  legend = 'Services',
-  unit = ['event', 'events'],
+  label,
+  legend,
+  count,
 }: {
   summary: TimelineSource;
   timeZone?: string;
-  /** What the timeline stacks, for its label and its legend's. */
+  /** What the timeline stacks, for its label and its legend's (default: by service). */
   label?: string;
   legend?: string;
-  /** What it counts: singular, plural. */
-  unit?: [string, string];
+  /** What a bar counts, "12 events" (default: events). */
+  count?: (count: number) => string;
 }) {
+  const t = useTranslations('activity.timeline');
+  const format = useFormatter();
+  const counted = count ?? ((n: number) => t('events', { count: n }));
   const services = timelineServices(summary);
   const bars = timelineBars(summary);
   return (
-    <section className="activity-timeline" aria-label={label}>
+    <section className="activity-timeline" aria-label={label ?? t('label')}>
       <div className="activity-timeline-bars" data-timeline="">
         {bars.map((bar) => (
           <div
             key={bar.at}
             className="activity-timeline-bar"
-            title={`${absoluteTime(bar.at, timeZone)}: ${bar.total} ${bar.total === 1 ? unit[0] : unit[1]}`}
+            title={t('barTitle', { at: absoluteTime(bar.at, timeZone), count: counted(bar.total) })}
           >
             <div className="activity-timeline-stack" style={{ height: `${bar.height}%` }}>
               {bar.segments.map((segment) => (
@@ -186,7 +197,7 @@ export function ActivityTimeline({
         <span>{absoluteTime(summary.until, timeZone)}</span>
       </div>
       {services.length > 0 ? (
-        <ul className="activity-legend" aria-label={legend}>
+        <ul className="activity-legend" aria-label={legend ?? t('legend')}>
           {summary.services.map((s) => (
             <li key={s.service}>
               <span
@@ -194,7 +205,7 @@ export function ActivityTimeline({
                 aria-hidden="true"
                 style={{ backgroundColor: `var(--activity-series-${seriesIndex(services, s.service)})` }}
               />
-              {s.service} · {s.count.toLocaleString('en-US')}
+              {s.service} · {format.number(s.count)}
             </li>
           ))}
         </ul>
@@ -212,9 +223,10 @@ export function LastEvents({
   timeZone?: string;
   onOpen: (event: PlatformEvent) => void;
 }) {
+  const t = useTranslations('activity.overview');
   return (
     <div className="activity-list" data-last-events="">
-      <h3 className="activity-list-title">Last events</h3>
+      <h3 className="activity-list-title">{t('lastEvents')}</h3>
       {events === null ? (
         <Loading />
       ) : events.length ? (
@@ -230,7 +242,7 @@ export function LastEvents({
           ))}
         </ul>
       ) : (
-        <p className="activity-list-meta">No event in this frame.</p>
+        <p className="activity-list-meta">{t('noEvent')}</p>
       )}
     </div>
   );
@@ -245,9 +257,10 @@ export function ActiveActors({
   timeZone?: string;
   onOpen: (actor: string) => void;
 }) {
+  const t = useTranslations('activity.overview');
   return (
     <div className="activity-list" data-active-actors="">
-      <h3 className="activity-list-title">Most active actors</h3>
+      <h3 className="activity-list-title">{t('activeActors')}</h3>
       {summary.top_actors.length ? (
         <ul>
           {summary.top_actors.map((actor) => (
@@ -256,14 +269,14 @@ export function ActiveActors({
                 {actor.name ?? actor.actor}
               </button>
               <span className="activity-list-meta">
-                {actor.count.toLocaleString('en-US')} {actor.count === 1 ? 'event' : 'events'}
+                {t('actorEvents', { count: actor.count })}
               </span>
               <span className="activity-list-end">{absoluteTime(actor.last_at, timeZone)}</span>
             </li>
           ))}
         </ul>
       ) : (
-        <p className="activity-list-meta">No event of this frame names a user.</p>
+        <p className="activity-list-meta">{t('noActor')}</p>
       )}
     </div>
   );
@@ -295,6 +308,8 @@ export function ActivityOverview({
   /** What the stream does, for the page's Live. */
   onLiveState: (state: LiveState) => void;
 }) {
+  const t = useTranslations('activity.overview');
+  const text = useText();
   const [summary, setSummary] = useState<EventSummary | null>(null);
   const [last, setLast] = useState<PlatformEvent[] | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
@@ -357,20 +372,17 @@ export function ActivityOverview({
         onOffset={(next) => onLocation({ offset: next })}
       />
       {failure ? (
-        <Notice tone="error">The event log cannot be read: {failure.reason}</Notice>
+        <Notice tone="error">{t('logFailed', { reason: failure.reason })}</Notice>
       ) : summary === null ? (
-        <Loading label="Reading the frame…" />
+        <Loading label={t('reading')} />
       ) : (
         <>
           {summary.truncated ? (
-            <Notice tone="warning">
-              This frame holds more events than one summary reads: the figures are of its first{' '}
-              {summary.total.toLocaleString('en-US')}. Pick a shorter frame or a type.
-            </Notice>
+            <Notice tone="warning">{t('truncated', { count: summary.total })}</Notice>
           ) : null}
           <ActivityKpis summary={summary} period={period} />
           {summary.total === 0 ? (
-            <EmptyState framed title={`No event ${period}`} description="Pick another frame, or every event type." />
+            <EmptyState framed title={t('emptyTitle', { period: text(period) })} description={t('emptyDescription')} />
           ) : (
             <ActivityTimeline summary={summary} timeZone={timeZone} />
           )}

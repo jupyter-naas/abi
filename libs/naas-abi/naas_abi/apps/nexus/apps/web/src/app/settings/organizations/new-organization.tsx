@@ -3,6 +3,8 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
+import { useTranslations } from 'next-intl';
+import { useText, type Text } from '@/i18n/message';
 import { AlertCircle, Mail, MapPin, Package, Plus } from 'lucide-react';
 import { OrgSettingsPageHeader } from '@/app/organizations/[orgId]/settings/components/org-settings-page-header';
 import { OrgSettingsSectionCard } from '@/app/organizations/[orgId]/settings/components/org-settings-section-card';
@@ -45,7 +47,10 @@ export function NewOrganization({
   const [slug, setSlug] = useState('');
   const [slugEdited, setSlugEdited] = useState(false);
   const [creating, setCreating] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const t = useTranslations('settings.platform.organizations.new');
+  const tc = useTranslations('common');
+  const text = useText();
+  const [error, setError] = useState<Text | null>(null);
   // The organizations whose offer it may copy: those the caller lists (the API refuses
   // one whose access the caller may not read).
   const [sources, setSources] = useState<PlatformOrganization[]>([]);
@@ -125,16 +130,16 @@ export function NewOrganization({
       }}
     >
       <OrgSettingsPageHeader
-        title="New organization"
-        subtitle="Its name and general information; branding, members and workspaces follow in its settings"
+        title={t('title')}
+        subtitle={t('subtitle')}
         actions={
           <span className="platform-orgs-new-actions">
             <Link href={PLATFORM_ORGANIZATIONS_PATH} className="org-settings-users-secondary-button" data-action="cancel">
-              Cancel
+              {tc('cancel')}
             </Link>
             <button type="submit" className="org-settings-primary-button" data-action="create" disabled={!ready}>
               <Plus size={16} />
-              {creating ? 'Creating…' : 'Create organization'}
+              {creating ? tc('creating') : t('create')}
             </button>
           </span>
         }
@@ -142,7 +147,7 @@ export function NewOrganization({
 
       {error && (
         <Notice tone="error" icon={<AlertCircle size={14} />}>
-          <span role="alert">{error}</span>
+          <span role="alert">{text(error)}</span>
         </Notice>
       )}
 
@@ -154,7 +159,7 @@ export function NewOrganization({
             {renderField(ORGANIZATION_FIELDS[0])}
             <div className="org-settings-field">
               <label className="org-settings-field-label" htmlFor="new-org-slug">
-                Slug *
+                {t('slug')}
               </label>
               <input
                 id="new-org-slug"
@@ -171,9 +176,7 @@ export function NewOrganization({
                 className="org-settings-input org-settings-general-mono"
               />
               <p className="org-settings-field-hint platform-orgs-slug-hint">
-                {slug && !slugValid
-                  ? 'Lowercase letters, digits and dashes, starting and ending with a letter or digit.'
-                  : 'Names the organization in its sign-in address. It cannot be reused.'}
+                {slug && !slugValid ? t('slugInvalid') : t('slugHint')}
               </p>
             </div>
           </div>
@@ -185,13 +188,13 @@ export function NewOrganization({
         title={
           <span className="flex items-center gap-2">
             <Package size={16} className="text-muted-foreground" />
-            Offer
+            {t('offer')}
           </span>
         }
       >
         <div className="org-settings-field">
           <label className="org-settings-field-label" htmlFor="new-org-offer_from">
-            Starts with the offer of
+            {t('offerFrom')}
           </label>
           <select
             id="new-org-offer_from"
@@ -200,7 +203,7 @@ export function NewOrganization({
             onChange={(event) => setOfferFrom(event.target.value)}
             className="org-settings-input"
           >
-            <option value="">Platform default for new organizations</option>
+            <option value="">{t('platformDefault')}</option>
             {sources.map((organization) => (
               <option key={organization.id} value={organization.id}>
                 {organization.name}
@@ -208,8 +211,7 @@ export function NewOrganization({
             ))}
           </select>
           <p className="org-settings-field-hint">
-            A copy, made once: changing the source later changes nothing here. Its admins then
-            narrow or widen it in Access.
+            {t('offerHint')}
           </p>
         </div>
       </Card>
@@ -218,7 +220,7 @@ export function NewOrganization({
         title={
           <span className="flex items-center gap-2">
             <Mail size={16} className="text-muted-foreground" />
-            Contact
+            {t('contact')}
           </span>
         }
       >
@@ -229,7 +231,7 @@ export function NewOrganization({
         title={
           <span className="flex items-center gap-2">
             <MapPin size={16} className="text-muted-foreground" />
-            Address
+            {t('address')}
           </span>
         }
       >

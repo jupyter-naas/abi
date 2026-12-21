@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { run } from './jobs-fixtures';
+import { run } from './jobs-fixtures.testkit';
 import { frameFigures, lastRuns } from './jobs-overview';
 
 describe('the Overview', () => {

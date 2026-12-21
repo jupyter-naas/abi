@@ -2,15 +2,18 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { AlertCircle, Archive, RefreshCw } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { useText, type Text } from '@/i18n/message';
 import { OrgSettingsPageHeader } from '@/app/organizations/[orgId]/settings/components/org-settings-page-header';
 import { listDrives, type Fetcher } from './drives-api';
-import { driveCount, driveStatusLabel, type PlatformDrive } from './drives-model';
+import type { PlatformDrive } from './drives-model';
 import '../users/users.css';
 import './drives.css';
 
-const COLUMNS = ['Name', 'Type', 'Provider', 'Location', 'Status'];
+const COLUMNS = ['name', 'type', 'provider', 'location', 'status'] as const;
 
 function DriveRow({ drive }: { drive: PlatformDrive }) {
+  const t = useTranslations('settings.platform.drives');
   return (
     <tr data-drive={drive.id}>
       <td>
@@ -44,7 +47,7 @@ function DriveRow({ drive }: { drive: PlatformDrive }) {
       </td>
       <td>
         <span className={`platform-drives-status is-${drive.status}`} data-field="status">
-          {driveStatusLabel(drive.status)}
+          {t(`status.${drive.status}`)}
         </span>
       </td>
     </tr>
@@ -57,7 +60,10 @@ function DriveRow({ drive }: { drive: PlatformDrive }) {
  */
 export function PlatformDrives({ fetcher }: { fetcher?: Fetcher }) {
   const [drives, setDrives] = useState<PlatformDrive[] | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const t = useTranslations('settings.platform.drives');
+  const tc = useTranslations('common');
+  const text = useText();
+  const [loadError, setLoadError] = useState<Text | null>(null);
   const [loading, setLoading] = useState(true);
   const [reloads, setReloads] = useState(0);
 
@@ -86,9 +92,9 @@ export function PlatformDrives({ fetcher }: { fetcher?: Fetcher }) {
     <div className="org-settings-users-page platform-users-page platform-drives-page">
       <div className="org-settings-users-main">
         <OrgSettingsPageHeader
-          title="Drives"
-          badge={drives ? driveCount(drives.length) : undefined}
-          subtitle="Where the platform stores files, as its configuration sets them, and whether each storage answers"
+          title={t('title')}
+          badge={drives ? t('count', { count: drives.length }) : undefined}
+          subtitle={t('subtitle')}
           actions={
             <button
               type="button"
@@ -96,8 +102,8 @@ export function PlatformDrives({ fetcher }: { fetcher?: Fetcher }) {
               data-action="refresh"
               onClick={reload}
               disabled={loading}
-              title="Refresh"
-              aria-label="Refresh"
+              title={tc('refresh')}
+              aria-label={tc('refresh')}
             >
               <RefreshCw size={16} />
             </button>
@@ -107,19 +113,19 @@ export function PlatformDrives({ fetcher }: { fetcher?: Fetcher }) {
         {loadError && (
           <div className="org-settings-users-alert" role="alert">
             <AlertCircle size={16} />
-            <span>{loadError}</span>
+            <span>{text(loadError)}</span>
           </div>
         )}
 
         <div className="org-settings-users-table-wrap">
           {drives === null && !loadError ? (
-            <div className="org-settings-loading">Loading drives…</div>
+            <div className="org-settings-loading">{t('loading')}</div>
           ) : drives !== null && drives.length === 0 ? (
             <div className="org-settings-empty">
               <div className="org-settings-empty-icon">
                 <Archive size={24} />
               </div>
-              <p className="org-settings-empty-title">No drives configured</p>
+              <p className="org-settings-empty-title">{t('empty')}</p>
             </div>
           ) : drives !== null ? (
             <table className="org-settings-users-table">
@@ -128,7 +134,7 @@ export function PlatformDrives({ fetcher }: { fetcher?: Fetcher }) {
                   {COLUMNS.map((column) => (
                     <th key={column}>
                       <div className="org-settings-users-th">
-                        <span>{column}</span>
+                        <span>{t(`columns.${column}`)}</span>
                       </div>
                     </th>
                   ))}
@@ -144,9 +150,7 @@ export function PlatformDrives({ fetcher }: { fetcher?: Fetcher }) {
         </div>
 
         <p className="org-settings-footnote">
-          Drives are set in the platform&apos;s configuration (<code>services.object_storage</code>). Who
-          opens which folder of a drive is decided by roles and policies. The status is one small read
-          against the storage, made when the page opens.
+          {t.rich('footnote', { code: (chunks) => <code>{chunks}</code> })}
         </p>
       </div>
     </div>

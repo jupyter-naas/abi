@@ -135,7 +135,7 @@ describe('Requests page', () => {
     const frame = vi.mocked(api.summary).mock.calls[0][0];
     expect(Date.parse(frame.until) - Date.parse(frame.since)).toBe(24 * 3_600_000);
     // Error rate, p95, then the timeline by status class and the two lists.
-    expect(text()).toContain('33 %');
+    expect(text()).toContain('33%');
     expect(text()).toContain('1.4 s');
     expect(document.querySelector('[aria-label="Timeline by status"]')).not.toBeNull();
     expect(document.querySelector('[data-last-requests]')?.textContent).toContain('/api/things/3');
@@ -285,7 +285,7 @@ describe('Requests page', () => {
     await live.send({ type: 'events', events: [fresh], dropped: 0 });
 
     expect(kpis()).toContain('Requests4');
-    expect(kpis()).toContain('50 %');
+    expect(kpis()).toContain('50%');
     expect(document.querySelector('[data-last-requests]')?.textContent).toContain('/api/fresh');
     expect(api.summary).toHaveBeenCalledTimes(1);
   });

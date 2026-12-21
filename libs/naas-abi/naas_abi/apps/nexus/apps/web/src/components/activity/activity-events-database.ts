@@ -59,7 +59,8 @@ export function changeOutcome(event: PlatformEvent): string | null {
   const phase = text(event.phase);
   if (!phase || !PHASES.includes(phase)) return null;
   const error = text(event.error_type);
-  return phase === 'failed' && error ? `failed (${error})` : phase;
+  // The API's words: its phase, and the error type of a failure.
+  return phase === 'failed' && error ? `${phase} (${error})` : phase;
 }
 
 /** An event as a row. Its type is named as the API names it (`labels`: "Other change" for an
@@ -91,37 +92,66 @@ export function eventRecord(event: PlatformEvent, labels?: ReadonlyMap<string, s
 
 const present = (value: string | null): string[] => (value ? [value] : []);
 
-const PROPERTIES: PropertyDef<EventRecord, EventKey>[] = [
-  { key: 'type', label: 'Type', type: 'title', values: (r) => [r.type] },
-  { key: 'time', label: 'Time', type: 'date', values: (r) => present(r.time), sortValue: (r) => r.time ?? '' },
-  { key: 'service', label: 'Service', type: 'select', values: (r) => [r.service] },
-  { key: 'actor', label: 'Actor', type: 'select', values: (r) => present(r.actor) },
-  { key: 'workspace', label: 'Workspace', type: 'select', values: (r) => present(r.workspace) },
-  {
-    key: 'seq',
-    label: 'Seq',
-    type: 'text',
-    values: (r) => (r.seq === null ? [] : [String(r.seq)]),
-    sortValue: (r) => (r.seq === null ? '' : String(r.seq).padStart(16, '0')),
-  },
-];
+/** The default views' names (`activity.events.db.views` in the catalog). */
+export type EventDefaultView = 'events' | 'changes' | 'byService' | 'byActor';
 
-export const EVENTS_SCHEMA = createSchema<EventRecord, EventKey>(PROPERTIES);
+/** The database's words in the page's language: its properties, view layouts and default views. */
+export interface EventsText {
+  property: (key: EventKey) => string;
+  viewType: (type: EventViewType) => string;
+  view: (name: EventDefaultView) => string;
+}
 
-const ADMIN_PROPERTIES: PropertyDef<EventRecord, EventKey>[] = [
-  ...PROPERTIES,
-  { key: 'operation', label: 'Operation', type: 'select', values: (r) => present(r.operation) },
-  { key: 'target', label: 'Changed service', type: 'select', values: (r) => present(r.target) },
-  { key: 'resource', label: 'Resource', type: 'text', values: (r) => present(r.resource) },
-  { key: 'outcome', label: 'Outcome', type: 'select', values: (r) => present(r.outcome) },
-];
+function properties(text: Pick<EventsText, 'property'>): PropertyDef<EventRecord, EventKey>[] {
+  const label = text.property;
+  return [
+    { key: 'type', label: label('type'), type: 'title', values: (r) => [r.type] },
+    { key: 'time', label: label('time'), type: 'date', values: (r) => present(r.time), sortValue: (r) => r.time ?? '' },
+    { key: 'service', label: label('service'), type: 'select', values: (r) => [r.service] },
+    { key: 'actor', label: label('actor'), type: 'select', values: (r) => present(r.actor) },
+    { key: 'workspace', label: label('workspace'), type: 'select', values: (r) => present(r.workspace) },
+    {
+      key: 'seq',
+      label: label('seq'),
+      type: 'text',
+      values: (r) => (r.seq === null ? [] : [String(r.seq)]),
+      sortValue: (r) => (r.seq === null ? '' : String(r.seq).padStart(16, '0')),
+    },
+  ];
+}
 
-export const ADMIN_EVENTS_SCHEMA = createSchema<EventRecord, EventKey>(ADMIN_PROPERTIES);
+function adminProperties(text: Pick<EventsText, 'property'>): PropertyDef<EventRecord, EventKey>[] {
+  const label = text.property;
+  return [
+    ...properties(text),
+    { key: 'operation', label: label('operation'), type: 'select', values: (r) => present(r.operation) },
+    { key: 'target', label: label('target'), type: 'select', values: (r) => present(r.target) },
+    { key: 'resource', label: label('resource'), type: 'text', values: (r) => present(r.resource) },
+    { key: 'outcome', label: label('outcome'), type: 'select', values: (r) => present(r.outcome) },
+  ];
+}
+
+export function eventsSchema(text: Pick<EventsText, 'property'>): DatabaseSchema<EventRecord, EventKey> {
+  return createSchema<EventRecord, EventKey>(properties(text));
+}
+
+export function adminEventsSchema(text: Pick<EventsText, 'property'>): DatabaseSchema<EventRecord, EventKey> {
+  return createSchema<EventRecord, EventKey>(adminProperties(text));
+}
+
+/** Sorting and grouping need no names: the schema `eventGroups` falls back on. */
+const SORTING_SCHEMA = eventsSchema({ property: (key) => key });
+const EVENT_KEYS = properties({ property: (key) => key }).map((p) => p.key);
+const ADMIN_EVENT_KEYS = adminProperties({ property: (key) => key }).map((p) => p.key);
 
 /** The properties the server filters on. */
 export const EVENT_FILTER_KEYS: EventKey[] = ['type', 'service', 'actor', 'workspace'];
 
-const VIEW_TYPE_LABELS: Record<EventViewType, string> = { table: 'Table', list: 'List', graph: 'Graph' };
+const VIEW_TYPES: EventViewType[] = ['table', 'list', 'graph'];
+
+function viewTypeLabels(text: EventsText): Record<EventViewType, string> {
+  return Object.fromEntries(VIEW_TYPES.map((type) => [type, text.viewType(type)])) as Record<EventViewType, string>;
+}
 
 const DEFAULT_VISIBLE: Record<EventViewType, EventKey[]> = {
   table: ['time', 'service', 'actor', 'workspace', 'seq'],
@@ -129,40 +159,42 @@ const DEFAULT_VISIBLE: Record<EventViewType, EventKey[]> = {
   graph: [],
 };
 
-/** A set saved before the Graph was a view (version 1, #1920) gains one, once: the version
- *  saved with it then keeps a Graph view the person removed from coming back. */
-function upgradeEventViews(
-  views: ViewConfig<EventKey, EventViewType>[],
-  from: number,
-): (ViewConfig<EventKey, EventViewType> | Omit<ViewConfig<EventKey, EventViewType>, 'id'>)[] {
-  if (from >= 2 || views.some((view) => view.type === 'graph')) return views;
-  return [...views, EVENT_VIEWS.createView('graph', VIEW_TYPE_LABELS.graph)];
-}
+/** The storage key of both scopes' views (`useDatabaseViews` keys them by scope); it keeps its
+ *  `v1`: the sets saved under it carry their own version. */
+export const EVENT_VIEWS_STORAGE = 'nexus.activity.events.views.v1';
 
-export const EVENT_VIEWS: DatabaseViewsOptions<EventKey, EventViewType> = {
-  // The key keeps its `v1`: the sets saved under it carry their own version.
-  storagePrefix: 'nexus.activity.events.views.v1',
-  version: 2,
-  upgrade: upgradeEventViews,
-  viewTypeLabels: VIEW_TYPE_LABELS,
-  propertyKeys: PROPERTIES.map((p) => p.key),
-  titleKey: 'type',
-  createView: (type, name) => ({
-    name,
-    type,
-    visible: [...DEFAULT_VISIBLE[type]],
-    filters: [],
-    // Newest first: the order the log keeps (two events can share a time, never a seq).
-    sort: { property: 'seq', direction: 'desc' },
-    groupBy: null,
-  }),
-  defaultViews: () => [
-    EVENT_VIEWS.createView('table', 'Events'),
-    { ...EVENT_VIEWS.createView('list', 'By service'), groupBy: 'service' },
-    { ...EVENT_VIEWS.createView('list', 'By actor'), groupBy: 'actor' },
-    EVENT_VIEWS.createView('graph', VIEW_TYPE_LABELS.graph),
-  ],
-};
+/** The whole log's views. A set saved before the Graph was a view (version 1, #1920) gains one,
+ *  once: the version saved with it then keeps a Graph view the person removed from coming back. */
+export function eventViews(text: EventsText): DatabaseViewsOptions<EventKey, EventViewType> {
+  const labels = viewTypeLabels(text);
+  const options: DatabaseViewsOptions<EventKey, EventViewType> = {
+    storagePrefix: EVENT_VIEWS_STORAGE,
+    version: 2,
+    upgrade: (views, from) => {
+      if (from >= 2 || views.some((view) => view.type === 'graph')) return views;
+      return [...views, options.createView('graph', labels.graph)];
+    },
+    viewTypeLabels: labels,
+    propertyKeys: EVENT_KEYS,
+    titleKey: 'type',
+    createView: (type, name) => ({
+      name,
+      type,
+      visible: [...DEFAULT_VISIBLE[type]],
+      filters: [],
+      // Newest first: the order the log keeps (two events can share a time, never a seq).
+      sort: { property: 'seq', direction: 'desc' },
+      groupBy: null,
+    }),
+    defaultViews: () => [
+      options.createView('table', text.view('events')),
+      { ...options.createView('list', text.view('byService')), groupBy: 'service' },
+      { ...options.createView('list', text.view('byActor')), groupBy: 'actor' },
+      options.createView('graph', labels.graph),
+    ],
+  };
+  return options;
+}
 
 const ADMIN_VISIBLE: Record<EventViewType, EventKey[]> = {
   table: ['time', 'actor', 'service', 'target', 'operation', 'resource', 'outcome'],
@@ -173,57 +205,43 @@ const ADMIN_VISIBLE: Record<EventViewType, EventKey[]> = {
 /** The Administration filter's views (#1875), saved apart from the whole log's
  *  (`useDatabaseViews` keys them by scope): a table of the changes first, newest first by time
  *  (a change copied from the former audit table came into the log after newer ones). */
-export const ADMIN_EVENT_VIEWS: DatabaseViewsOptions<EventKey, EventViewType> = {
-  storagePrefix: EVENT_VIEWS.storagePrefix,
-  version: 1,
-  viewTypeLabels: VIEW_TYPE_LABELS,
-  propertyKeys: ADMIN_PROPERTIES.map((p) => p.key),
-  titleKey: 'type',
-  createView: (type, name) => ({
-    name,
-    type,
-    visible: [...ADMIN_VISIBLE[type]],
-    filters: [],
-    sort: { property: 'time', direction: 'desc' },
-    groupBy: null,
-  }),
-  defaultViews: () => [
-    ADMIN_EVENT_VIEWS.createView('table', 'Changes'),
-    { ...ADMIN_EVENT_VIEWS.createView('list', 'By service'), groupBy: 'service' },
-    { ...ADMIN_EVENT_VIEWS.createView('list', 'By actor'), groupBy: 'actor' },
-    ADMIN_EVENT_VIEWS.createView('graph', VIEW_TYPE_LABELS.graph),
-  ],
-};
+export function adminEventViews(text: EventsText): DatabaseViewsOptions<EventKey, EventViewType> {
+  const labels = viewTypeLabels(text);
+  const options: DatabaseViewsOptions<EventKey, EventViewType> = {
+    storagePrefix: EVENT_VIEWS_STORAGE,
+    version: 1,
+    viewTypeLabels: labels,
+    propertyKeys: ADMIN_EVENT_KEYS,
+    titleKey: 'type',
+    createView: (type, name) => ({
+      name,
+      type,
+      visible: [...ADMIN_VISIBLE[type]],
+      filters: [],
+      sort: { property: 'time', direction: 'desc' },
+      groupBy: null,
+    }),
+    defaultViews: () => [
+      options.createView('table', text.view('changes')),
+      { ...options.createView('list', text.view('byService')), groupBy: 'service' },
+      { ...options.createView('list', text.view('byActor')), groupBy: 'actor' },
+      options.createView('graph', labels.graph),
+    ],
+  };
+  return options;
+}
 
-/** What a scope's database is: its properties, its views, and what it calls a row. */
+/** What a scope's database is: its properties and its views (what it calls a row, and what it
+ *  says when empty, are `activity.events.db` messages by scope). */
 export interface EventsDatabase {
   schema: DatabaseSchema<EventRecord, EventKey>;
   views: DatabaseViewsOptions<EventKey, EventViewType>;
-  noun: string;
-  plural: string;
-  /** Nothing recorded yet. */
-  empty: { title: string; description: string };
 }
 
-const DATABASES: Record<ActivityScope, EventsDatabase> = {
-  platform: {
-    schema: EVENTS_SCHEMA,
-    views: EVENT_VIEWS,
-    noun: 'event',
-    plural: 'events',
-    empty: { title: 'No event recorded yet', description: 'Events appear here as the platform records them.' },
-  },
-  admin: {
-    schema: ADMIN_EVENTS_SCHEMA,
-    views: ADMIN_EVENT_VIEWS,
-    noun: 'change',
-    plural: 'changes',
-    empty: { title: 'No change recorded yet', description: 'Changes to access and to the platform appear here as they are made.' },
-  },
-};
-
-export function eventsDatabase(scope: ActivityScope): EventsDatabase {
-  return DATABASES[scope];
+export function eventsDatabase(scope: ActivityScope, text: EventsText): EventsDatabase {
+  return scope === 'admin'
+    ? { schema: adminEventsSchema(text), views: adminEventViews(text) }
+    : { schema: eventsSchema(text), views: eventViews(text) };
 }
 
 /** The rows a view shows: the events loaded (the server applied the filters and the search),
@@ -231,7 +249,7 @@ export function eventsDatabase(scope: ActivityScope): EventsDatabase {
 export function eventGroups(
   records: EventRecord[],
   view: ViewConfig<EventKey, EventViewType>,
-  schema: DatabaseSchema<EventRecord, EventKey> = EVENTS_SCHEMA,
+  schema: DatabaseSchema<EventRecord, EventKey> = SORTING_SCHEMA,
 ): RecordGroup<EventRecord>[] {
   const sorted = view.sort ? schema.applySort(records, view.sort) : records;
   return schema.groupRecords(sorted, view.groupBy);

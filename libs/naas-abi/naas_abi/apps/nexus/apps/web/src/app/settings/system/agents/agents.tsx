@@ -11,10 +11,12 @@ import './agents.css';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
 import * as Tooltip from '@radix-ui/react-tooltip';
 import { AlertTriangle, Bot, MessageSquare, RefreshCw, Square, Waypoints, X } from 'lucide-react';
 import type { Failure } from '../data/data-api';
-import { absoluteTime, plural } from '../data/data-model';
+import { absoluteTime } from '../data/data-model';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/dialogs';
@@ -37,7 +39,8 @@ const LIVE_RUN_MS = 1500;
 const PAGE = 50;
 
 function AgentStatus({ status }: { status: string }) {
-  return <StatusPill tone={statusTone(status)} label={statusLabel(status)} pulse={isActive(status)} />;
+  const text = useText();
+  return <StatusPill tone={statusTone(status)} label={text(statusLabel(status))} pulse={isActive(status)} />;
 }
 
 function Duration({ run }: { run: AgentRunSummary }) {
@@ -46,14 +49,16 @@ function Duration({ run }: { run: AgentRunSummary }) {
 }
 
 function StatusFilter({ value, onChange }: { value: string[]; onChange: (statuses: string[]) => void }) {
+  const t = useTranslations('settings.platform.system.agents');
+  const items = useMemo(() => STATUS_FILTERS.map((f) => ({ id: f.id, label: t(`filters.${f.id}`) })), [t]);
   const active = STATUS_FILTERS.find((f) => f.statuses.join(',') === value.join(','))?.id ?? 'all';
   return (
     <Tabs
       variant="segmented"
-      label="Run status"
+      label={t('statusFilter')}
       value={active}
       onChange={(id) => onChange(STATUS_FILTERS.find((f) => f.id === id)?.statuses ?? [])}
-      items={STATUS_FILTERS}
+      items={items}
     />
   );
 }
@@ -67,25 +72,27 @@ function RunsList({
   selected: string | null;
   onOpen: (run: AgentRunSummary) => void;
 }) {
+  const t = useTranslations('settings.platform.system.agents');
+  const tc = useTranslations('common');
   if (runs === null) return <Loading />;
   if (!runs.length) {
     return (
       <EmptyState
         icon={<Bot size={22} strokeWidth={1.5} />}
-        title="No agent runs match"
-        description="Runs appear here when a caller (Nexus, another module) invokes an agent a module hosts over NATS."
+        title={t('noRuns')}
+        description={t('noRunsDescription')}
       />
     );
   }
   return (
-    <div className="runs-list agents-list" role="listbox" aria-label="Agent runs">
+    <div className="runs-list agents-list" role="listbox" aria-label={t('runs')}>
       <div className="runs-head" aria-hidden="true">
-        <span>Status</span>
-        <span>Agent</span>
-        <span>Invocation</span>
-        <span>Caller</span>
-        <span>Submitted</span>
-        <span className="data-align-end">Duration</span>
+        <span>{tc('status')}</span>
+        <span>{t('agent')}</span>
+        <span>{t('invocation')}</span>
+        <span>{t('caller')}</span>
+        <span>{t('submitted')}</span>
+        <span className="data-align-end">{t('duration')}</span>
       </div>
       {runs.map((run) => (
         <div
@@ -139,16 +146,18 @@ function RunPanel({
   onCancel: (run: AgentRunSummary) => void;
   onOpenTrace: (traceId: string) => void;
 }) {
+  const t = useTranslations('settings.platform.system.agents');
+  const tc = useTranslations('common');
   const run = detail ?? summary;
   if (!run) {
     return (
-      <aside className="data-inspector run-panel" aria-label="Selected agent run">
+      <aside className="data-inspector run-panel" aria-label={t('selected')}>
         {failure ? <Notice tone="error">{failure.reason}</Notice> : <Loading />}
       </aside>
     );
   }
   return (
-    <aside className="data-inspector run-panel" aria-label="Selected agent run">
+    <aside className="data-inspector run-panel" aria-label={t('selected')}>
       <header className="data-inspector-header">
         <div className="data-inspector-top">
           <span className="data-inspector-icon">
@@ -158,11 +167,11 @@ function RunPanel({
             <h3 className="data-inspector-title">{run.agent}</h3>
             <div className="data-inspector-id">
               <code className="data-mono">{run.invocation_id}</code>
-              <CopyButton value={run.key} label="Copy run key" />
+              <CopyButton value={run.key} label={t('copyKey')} />
             </div>
           </div>
-          <Hint label="Close" shortcut="Esc">
-            <Button variant="ghost" size="icon" aria-label="Close" onClick={onClose}>
+          <Hint label={tc('close')} shortcut="Esc">
+            <Button variant="ghost" size="icon" aria-label={tc('close')} onClick={onClose}>
               <X size={16} aria-hidden="true" />
             </Button>
           </Hint>
@@ -170,13 +179,13 @@ function RunPanel({
         <div className="data-inspector-facts">
           <AgentStatus status={run.status} />
           <span className="data-fact">
-            <span className="data-fact-label">Module</span>
+            <span className="data-fact-label">{t('module')}</span>
             <span className="data-fact-value" title={run.module_id}>
               {moduleLabel(run.module_id)}
             </span>
           </span>
           <span className="data-fact">
-            <span className="data-fact-label">Took</span>
+            <span className="data-fact-label">{t('took')}</span>
             <span className="data-fact-value">
               <Duration run={run} />
             </span>
@@ -197,20 +206,20 @@ function RunPanel({
       </header>
       <div className="data-inspector-body">
         <dl className="data-fields">
-          <Property label="Caller">
+          <Property label={t('caller')}>
             <code className="data-mono">{run.caller || '—'}</code>
           </Property>
-          <Property label="Thread">
+          <Property label={t('thread')}>
             <code className="data-mono">{run.thread_id || '—'}</code>
           </Property>
-          <Property label="Owner instance">
+          <Property label={t('owner')}>
             <code className="data-mono">{run.owner || '—'}</code>
           </Property>
-          <Property label="Submitted">{absoluteTime(run.submitted_at)}</Property>
-          <Property label="Finished">{run.finished_at ? absoluteTime(run.finished_at) : '—'}</Property>
+          <Property label={t('submitted')}>{absoluteTime(run.submitted_at)}</Property>
+          <Property label={t('finished')}>{run.finished_at ? absoluteTime(run.finished_at) : '—'}</Property>
         </dl>
         <h4 className="agents-events-title">
-          Events <span className="jobs-tab-count">{run.events}</span>
+          {t('events')} <span className="jobs-tab-count">{run.events}</span>
         </h4>
         {!detail ? (
           <Loading />
@@ -232,22 +241,22 @@ function RunPanel({
         ) : (
           <EmptyState
             icon={<MessageSquare size={22} strokeWidth={1.5} />}
-            title="No events yet"
-            description="Streamed runs record each event as the agent emits it."
+            title={t('noEvents')}
+            description={t('noEventsDescription')}
           />
         )}
       </div>
       <footer className="data-inspector-actions">
         {run.trace_id ? (
           <Button variant="secondary" size="sm" onClick={() => onOpenTrace(run.trace_id)}>
-            <Waypoints size={14} aria-hidden="true" /> Open trace
+            <Waypoints size={14} aria-hidden="true" /> {t('openTrace')}
           </Button>
         ) : null}
         <span className="data-spacer" />
         {isCancellable(run.status) && (
-          <Hint label="Ask the owning host to stop it">
+          <Hint label={t('cancelHint')}>
             <Button variant="destructive-ghost" size="sm" onClick={() => onCancel(run)}>
-              <Square size={13} aria-hidden="true" /> Cancel
+              <Square size={13} aria-hidden="true" /> {tc('cancel')}
             </Button>
           </Hint>
         )}
@@ -265,6 +274,7 @@ function CancelDialog({
   onConfirm: () => Promise<Failure | null>;
   onClose: () => void;
 }) {
+  const t = useTranslations('settings.platform.system.agents');
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<Failure | null>(null);
   const submit = async () => {
@@ -276,18 +286,20 @@ function CancelDialog({
   return (
     <ConfirmDialog
       open
-      title={`Cancel ${run.agent}?`}
-      confirmLabel={busy ? 'Cancelling…' : 'Cancel run'}
-      cancelLabel="Keep running"
+      title={t('cancelTitle', { agent: run.agent })}
+      confirmLabel={busy ? t('cancelling') : t('cancelRun')}
+      cancelLabel={t('keepRunning')}
       busy={busy}
       error={failure?.reason}
       onConfirm={submit}
       onCancel={onClose}
     >
       <p className="text-muted-foreground">
-        <code className="data-mono">{run.invocation_id}</code>: the host that owns this run (
-        <code className="data-mono">{run.owner}</code>) stops it at its next step and records it as cancelled. Whatever
-        the agent already did (tool calls, writes) is not undone. Recorded in the audit log.
+        {t.rich('cancelBody', {
+          invocation: run.invocation_id,
+          owner: run.owner,
+          code: (chunks) => <code className="data-mono">{chunks}</code>,
+        })}
       </p>
     </ConfirmDialog>
   );
@@ -296,6 +308,8 @@ function CancelDialog({
 export function AgentsTab({ api: injected, nonce = 0 }: { api?: AgentsApi; nonce?: number }) {
   const api = useMemo(() => injected ?? createAgentsApi(), [injected]);
   const router = useRouter();
+  const t = useTranslations('settings.platform.system.agents');
+  const tc = useTranslations('common');
   const [statuses, setStatuses] = useState<string[]>([]);
   const [runs, setRuns] = useState<AgentRunSummary[] | null>(null);
   const [next, setNext] = useState<string | null>(null);
@@ -384,7 +398,7 @@ export function AgentsTab({ api: injected, nonce = 0 }: { api?: AgentsApi; nonce
     if (!cancelling) return null;
     const result = await api.cancel(cancelling.module_id, cancelling.run_id);
     if (!result.ok) return result;
-    toast({ tone: 'success', title: `Cancellation sent to ${cancelling.agent}`, detail: 'Recorded in the audit log' });
+    toast({ tone: 'success', title: t('cancelSent', { agent: cancelling.agent }), detail: t('auditRecorded') });
     setCancelling(null);
     setReloads((n) => n + 1);
     return null;
@@ -395,26 +409,26 @@ export function AgentsTab({ api: injected, nonce = 0 }: { api?: AgentsApi; nonce
   return (
     <Tooltip.Provider>
       <div className="data-explorer jobs-root">
-        <section className="data-main jobs-main" aria-label="Agent runs">
+        <section className="data-main jobs-main" aria-label={t('runs')}>
           <header className="data-service-header">
             {/* The page's frame holds the title; this line is the summary. */}
             <div className="data-service-heading">
               <p className="data-service-description">
                 {runs
-                  ? `${plural(runs.length, 'run', 'runs')} shown · ${running} running`
-                  : 'Remote agent runs across the modules that host agents.'}
+                  ? t('summary', { count: runs.length, running })
+                  : t('intro')}
               </p>
             </div>
             <div className="data-service-actions">
-              <Hint label="Refresh">
-                <Button variant="secondary" size="icon" aria-label="Refresh" onClick={() => setReloads((n) => n + 1)}>
+              <Hint label={tc('refresh')}>
+                <Button variant="secondary" size="icon" aria-label={tc('refresh')} onClick={() => setReloads((n) => n + 1)}>
                   <RefreshCw size={14} aria-hidden="true" />
                 </Button>
               </Hint>
             </div>
           </header>
           <div className="data-toolbar">
-            <span className="data-crumb-current">All runs</span>
+            <span className="data-crumb-current">{t('allRuns')}</span>
             <StatusFilter value={statuses} onChange={setStatuses} />
           </div>
           <div className="data-browser">
@@ -429,7 +443,7 @@ export function AgentsTab({ api: injected, nonce = 0 }: { api?: AgentsApi; nonce
             {next && runs && (
               <div className="data-load-more">
                 <Button variant="secondary" size="sm" onClick={loadMore}>
-                  Load older runs
+                  {t('loadOlder')}
                 </Button>
               </div>
             )}

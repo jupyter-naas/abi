@@ -2,8 +2,9 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Minus, Plus, RotateCcw } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { BFO_BUCKET_BY_TYPE } from '@/lib/bfo-buckets';
-import { EVENT_GRAPH_BUCKETS, UNKNOWN, type BfoBucketType } from './bfo-event-projection';
+import { EVENT_GRAPH_BUCKETS, type BfoBucketType } from './bfo-event-projection';
 import type { EventGraphModel, GraphFilters } from './event-graph-model';
 import type { GraphParams, GraphView } from './event-graph-params';
 import { runPhysics, settlePhysicsSync } from './event-graph-physics';
@@ -90,6 +91,8 @@ export function EventGraphCanvas({
    *  canvas starts below it), where there is no toolbar of its own. */
   slicer?: 'top' | 'bottom';
 }) {
+  const t = useTranslations('settings.platform.system.events');
+  const tc = useTranslations('common');
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -458,7 +461,7 @@ export function EventGraphCanvas({
 
         {params.legend && (
           <div className="pointer-events-none absolute right-3 bottom-24 flex flex-col gap-1 rounded-lg border bg-background/90 p-2 text-[10px]">
-            <strong className="text-[10px]">BFO buckets</strong>
+            <strong className="text-[10px]">{t('bfoBuckets')}</strong>
             {(['Process', ...EVENT_GRAPH_BUCKETS] as BfoBucketType[]).map((bucket) => {
               const def = BFO_BUCKET_BY_TYPE[bucket];
               const count = bucket === 'Process' ? layout.nodes.filter((n) => n.isProcess).length : (bucketCounts.get(bucket) ?? 0);
@@ -469,7 +472,7 @@ export function EventGraphCanvas({
                     style={{ background: count ? def?.color : 'transparent', border: `1px solid ${def?.border}` }}
                   />
                   {bucket}
-                  <span className="tabular-nums opacity-70">{count || UNKNOWN}</span>
+                  <span className="tabular-nums opacity-70">{count || tc('unknown')}</span>
                 </span>
               );
             })}
@@ -478,30 +481,29 @@ export function EventGraphCanvas({
 
         <div className="absolute bottom-14 right-3 flex items-center gap-1">
           <span className="mr-2 text-[10px] text-muted-foreground">
-            {params.view === '3d' ? 'drag to orbit' : 'drag to pan · drag a node to move it'} · double-click a
-            process to focus · Ctrl + scroll to zoom
+            {params.view === '3d' ? t('help3d') : t('help2d')}
           </span>
           <button
             onClick={() => apiRef.current?.zoomBy(1.15)}
             className="rounded border bg-background/80 p-1.5 text-muted-foreground hover:text-foreground"
-            aria-label="Zoom in"
-            title="Zoom in"
+            aria-label={t('zoomIn')}
+            title={t('zoomIn')}
           >
             <Plus size={13} />
           </button>
           <button
             onClick={() => apiRef.current?.zoomBy(0.87)}
             className="rounded border bg-background/80 p-1.5 text-muted-foreground hover:text-foreground"
-            aria-label="Zoom out"
-            title="Zoom out"
+            aria-label={t('zoomOut')}
+            title={t('zoomOut')}
           >
             <Minus size={13} />
           </button>
           <button
             onClick={() => apiRef.current?.reset()}
             className="rounded border bg-background/80 p-1.5 text-muted-foreground hover:text-foreground"
-            aria-label="Reset view"
-            title="Reset view"
+            aria-label={t('resetView')}
+            title={t('resetView')}
           >
             <RotateCcw size={13} />
           </button>
@@ -524,7 +526,7 @@ export function EventGraphCanvas({
 
         {selectedNode && (
           <aside className="absolute right-3 top-3 max-h-[calc(100%-9rem)] w-64 overflow-y-auto rounded-lg border bg-background/95 p-3 text-xs shadow-sm">
-            <p className="text-[10px] uppercase tracking-wide text-muted-foreground">Inspect</p>
+            <p className="text-[10px] uppercase tracking-wide text-muted-foreground">{t('inspect')}</p>
             <p className="mt-1 flex items-center gap-1.5 font-medium">
               <span
                 className="inline-block h-2 w-2 flex-shrink-0 rounded-full"
@@ -535,14 +537,12 @@ export function EventGraphCanvas({
             <p className="mt-0.5 text-[11px] text-muted-foreground">
               {selectedNode.bucket}
               {!selectedNode.isProcess && selectedNode.processIds.length > 1 && (
-                <> · shared by {selectedNode.processIds.length} processes</>
+                <> {t('sharedBy', { count: selectedNode.processIds.length })}</>
               )}
             </p>
             {selectedNode.fields.length === 0 ? (
               <p className="mt-3 text-[11px] text-muted-foreground">
-                No payload field maps to this bucket. The event is stored as a flat
-                <code className="mx-1 rounded bg-muted px-1">LogProcess</code>
-                record, so this gap is an ontology gap, not a rendering one.
+                {t.rich('noPayload', { code: (chunks) => <code className="mx-1 rounded bg-muted px-1">{chunks}</code> })}
               </p>
             ) : (
               <dl className="mt-3 space-y-2">
@@ -560,7 +560,7 @@ export function EventGraphCanvas({
                 onClick={() => onPickProcess(selectedNode.id)}
                 className="mt-3 w-full rounded border px-2 py-1 text-[11px] hover:bg-workspace-accent-10 hover:text-workspace-accent"
               >
-                Focus this process
+                {t('focusProcess')}
               </button>
             )}
           </aside>
