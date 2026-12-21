@@ -177,7 +177,8 @@ def is_allow_list(document: Any) -> bool:
     (``access_levels``, caps and grants) and an organization's every-file statement
     (``ontologies_offer``). With nothing else it allows nothing: an allow-list too. A ceiling
     of an older version (a wildcard and its Denies) is not: it narrows nothing, everything is
-    allowed until the access migration converts it, so its items are not switched here."""
+    allowed until a start converts it (a workspace's: ``access_model``; an organization's:
+    ``organization_allow_lists``), so its items are not switched here."""
     rest = ontologies_offer.with_every_file(document, False)
     kept = [s for s in rest["statements"] if not _is_level(s.get("sid"))]
     return not kept or in_offer_form({"statements": kept})
@@ -194,7 +195,9 @@ def older_form(name: str) -> str:
     """Why an access policy that is no allow-list is not changed here."""
     return (
         f"{name} does not narrow anything yet: everything is allowed. It is in an older "
-        "form, so items cannot be switched here until the access migration converts it."
+        "form (wildcards), which Nexus converts into an allow-list when it starts; items "
+        "cannot be switched here until then. If it is still so after a restart, the "
+        "start's log names why."
     )
 
 
