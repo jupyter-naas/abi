@@ -258,10 +258,11 @@ def convert(
 ) -> Conversion | None:
     """``document``, an organization's access, as an allow-list; None when it is one
     already. ``universe``: the module items its wildcards stood for; ``features``: what its
-    features' wildcard stood for; ``offered``: what its workspaces offer, whose module items
-    it allows too (its Denies taking theirs out). ``AccessModelStop`` on a statement of a shape no older
-    version wrote, or a result that is no allow-list; ``NotNamedError`` when a whole module
+    features' wildcard stood for; ``offered``: what its workspaces offer, whose module
+    items it allows too (its Denies taking theirs out). ``AccessModelStop`` on a statement of
+    a shape no older version wrote, or a result that is no allow-list; ``NotNamedError`` when a whole module
     denied in part would be gone whole. Pure."""
+    features = tuple(features)  # read by two expansions
     raw = _as_dict(document)
     if is_allow_list(raw):
         return None
