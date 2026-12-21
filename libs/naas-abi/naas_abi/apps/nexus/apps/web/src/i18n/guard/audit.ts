@@ -201,34 +201,3 @@ export function auditWebApp(webDir: string, allowlist: readonly AllowlistEntry[]
   }
   return findings;
 }
-
-export function countByFile(findings: readonly Finding[]): Record<string, number> {
-  const counts: Record<string, number> = {};
-  for (const finding of findings) counts[finding.file] = (counts[finding.file] ?? 0) + 1;
-  return Object.fromEntries(Object.entries(counts).sort(([a], [b]) => a.localeCompare(b)));
-}
-
-export interface GuardReport {
-  /** Files holding more hardcoded strings than their baseline: each with its findings. */
-  over: { file: string; count: number; baseline: number; findings: Finding[] }[];
-  /** Files holding fewer: the baseline is stale and must be lowered. */
-  under: { file: string; count: number; baseline: number }[];
-}
-
-/** The files over or under their baseline (a file the baseline does not name has 0). */
-export function compareWithBaseline(findings: readonly Finding[], baseline: Record<string, number>): GuardReport {
-  const counts = countByFile(findings);
-  const report: GuardReport = { over: [], under: [] };
-  for (const file of new Set([...Object.keys(counts), ...Object.keys(baseline)])) {
-    const count = counts[file] ?? 0;
-    const allowed = baseline[file] ?? 0;
-    if (count > allowed) {
-      report.over.push({ file, count, baseline: allowed, findings: findings.filter((f) => f.file === file) });
-    } else if (count < allowed) {
-      report.under.push({ file, count, baseline: allowed });
-    }
-  }
-  report.over.sort((a, b) => a.file.localeCompare(b.file));
-  report.under.sort((a, b) => a.file.localeCompare(b.file));
-  return report;
-}

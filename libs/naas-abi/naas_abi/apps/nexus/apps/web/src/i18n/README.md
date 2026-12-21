@@ -52,7 +52,7 @@ is kept by a test (the guard, below) that every pull request runs. Decisions: AD
 | `format.ts` | Formatting helpers |
 | `locale-cookies.ts`, `locale-sync.tsx` | The language cookies, and the browser side of D4 |
 | `pseudo.ts` | The pseudo-language |
-| `guard/audit.ts`, `guard/guard.test.ts`, `guard-baseline.json`, `guard-allowlist.json` | The guard |
+| `guard/audit.ts`, `guard/guard.test.ts`, `guard-allowlist.json` | The guard |
 | `testing.tsx` | Rendering with a catalog in tests |
 
 ## Namespaces
@@ -181,8 +181,7 @@ For each file of your area, until the guard counts it at zero:
     function that now returns a `Message` compares the message, or its English through
     `testTranslator('en')`. A test that renders a component without a provider fails with "context
     from `NextIntlClientProvider` was not found".
-13. **Lower the baseline:** `I18N_GUARD_UPDATE=1 pnpm test src/i18n` rewrites
-    `guard-baseline.json`; commit it with the files it counts. Never edit it by hand.
+13. **Run the guard:** `pnpm test src/i18n`: any hardcoded string a person reads fails it.
 
 ### Shared pieces already on the catalog
 
@@ -205,17 +204,11 @@ For each file of your area, until the guard counts it at zero:
 `guard/guard.test.ts` reads `src/` with the TypeScript parser and the epic's audit rules
 (`guard/audit.ts`: JSX text, the attributes a person reads, the `label` / `title` / `description` of
 config objects, `toast()` and `setError()` messages, `Error` messages, texts chosen by a condition,
-sentences built from variables). It fails when a file holds:
-
-- **more** hardcoded strings than `guard-baseline.json` says: a new label in the code; the failure
-  names the file, the line and the string;
-- **fewer**: the baseline is stale; lower it (`I18N_GUARD_UPDATE=1 pnpm test src/i18n`).
-
-A file the baseline does not name has 0: a new file starts clean. Tests, `*.testkit.ts` and
-`src/lib/testing/` are out of its scope. `guard-allowlist.json` lists what is not language, each entry
-with its text, its reason and, when it is one file's, its `file`; the test fails on an entry without a
-reason or that no longer matches anything. S7 deletes the baseline: from then on any hardcoded string
-fails `nexus-web-tests`.
+sentences built from variables). It fails when any file holds a hardcoded string: the failure names the
+file, the line and the string. There is no baseline (the count is zero, as of #2155): a new label in
+the code fails `nexus-web-tests`. Tests, `*.testkit.ts` and `src/lib/testing/` are out of its scope.
+`guard-allowlist.json` lists what is not language, each entry with its text, its reason and, when it is
+one file's, its `file`; the test fails on an entry without a reason or that no longer matches anything.
 
 ## How to
 
@@ -300,3 +293,13 @@ assistant) and the names of modules stay as they are.
 - Dates rendered on the server use the server's time zone, then the browser's once in the page.
 - The API's messages stay in English (D6), as does recognising a View as refusal by its English prefix
   (`lib/view-model.ts`), until the API sends a code.
+- **English kept on purpose** (the guard allowlist names each with its reason): the text export of a
+  conversation, the CSV and Turtle editor samples, the API's default names (task stages and priorities,
+  marketplace tiers, "New topic"), brand and format names, BFO class names, and programming errors
+  for developers.
+- **Labels saved by people** keep the language they were written in: saved views, Composer columns and
+  SPARQL steps.
+- **Shared words** (`common`): a word several areas read with the same meaning and the same French is
+  one key in `common`. Words an area reads through a label table (a record of ids, a dynamic key such
+  as `columns.${id}`) stay in the area's namespace: moving them means reworking that code.
+- **First load:** the shell's namespaces (`common`, `ui`, `shell`) travel with every page.

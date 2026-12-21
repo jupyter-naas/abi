@@ -1,13 +1,9 @@
-import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import allowlist from '../guard-allowlist.json';
-import baseline from '../guard-baseline.json';
 import {
   auditSource,
   auditWebApp,
-  compareWithBaseline,
-  countByFile,
   isAllowed,
   isLabel,
   type AllowlistEntry,
@@ -16,20 +12,13 @@ import {
 
 /**
  * The rule of #2138 (D8): every label comes from the catalog. This test reads `src/` with the
- * TypeScript parser and fails when a file holds more hardcoded strings than `guard-baseline.json`
- * says (a new label written in the code), or fewer (the baseline is stale: lower it).
- *
- * The baseline is written by the test, never by hand:
- *
- *   I18N_GUARD_UPDATE=1 pnpm test src/i18n
- *
- * Each migration lowers it; once every file is at zero, the baseline goes (#2155) and any
- * hardcoded string fails. What is not language (brand names, technical identifiers) is on
- * `guard-allowlist.json`, each with its reason.
+ * TypeScript parser and fails when any file holds a hardcoded string a person reads. There is no
+ * baseline: the count is zero. What is not language (brand names, technical identifiers, the
+ * deliberate English listed in the README's "Known limits") is on `guard-allowlist.json`, each
+ * entry with its reason.
  */
 
 const WEB_DIR = path.resolve(__dirname, '../../..');
-const BASELINE_PATH = path.resolve(__dirname, '../guard-baseline.json');
 
 function describeFinding(finding: Finding): string {
   return `    ${finding.file}:${finding.line}  ${finding.kind}  "${finding.text}"`;
@@ -40,26 +29,13 @@ describe('i18n guard: no hardcoded label (#2138)', () => {
   const raw = auditWebApp(WEB_DIR);
   const findings = raw.filter((finding) => !isAllowed(finding, entries));
 
-  it('holds no more hardcoded strings than the baseline, and no fewer', () => {
-    if (process.env.I18N_GUARD_UPDATE === '1') {
-      fs.writeFileSync(BASELINE_PATH, `${JSON.stringify(countByFile(findings), null, 2)}\n`);
-      return;
-    }
-    const report = compareWithBaseline(findings, baseline as Record<string, number>);
-    const lines: string[] = [];
-    for (const { file, count, baseline: allowed, findings: found } of report.over) {
-      lines.push(
-        `${file}: ${count} hardcoded strings, ${allowed} allowed. Put the new text in messages/en.json ` +
-          `(and fr.json) and read it with useTranslations (src/i18n/README.md, "Migration recipe"):`,
-        ...found.map(describeFinding),
-      );
-    }
-    for (const { file, count, baseline: allowed } of report.under) {
-      lines.push(
-        `${file}: ${count} hardcoded strings, the baseline says ${allowed}. Lower it: I18N_GUARD_UPDATE=1 pnpm test src/i18n`,
-      );
-    }
-    expect(lines, lines.join('\n')).toEqual([]);
+  it('holds no hardcoded string', () => {
+    const lines = findings.map(describeFinding);
+    const message =
+      'Put the text in messages/en.json (and fr.json) and read it with useTranslations ' +
+      '(src/i18n/README.md, "Migration recipe"):\n' +
+      lines.join('\n');
+    expect(lines, message).toEqual([]);
   });
 
   it('keeps the allowlist reviewed: each entry has a reason and is still used', () => {
