@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { formatter } from '@/i18n/format';
+import { testTranslator } from '@/i18n/testing';
 import { DEFAULT_TASKS_SETTINGS, type Task } from '@/lib/tasks';
 import { sanitizeViews } from '@/components/database-view/use-database-views';
 import { BACKLOG_VIEWS, INBOX_VIEWS, ITERATION_VIEWS, createTaskSchema } from './task-schema';
@@ -26,6 +28,8 @@ const schema = createTaskSchema({
   workspaceName: (id) => ({ ws: 'Nexus', 'ws-abi': 'Abi' })[id] ?? id,
   iterationLabel: () => 'Oct 19 – Oct 25',
   settings: DEFAULT_TASKS_SETTINGS,
+  label: (key) => testTranslator('en')(`tasks.properties.${key}`),
+  format: formatter('en'),
 });
 
 const tasks = [

@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo } from 'react';
+import { useTranslations } from 'next-intl';
 import {
   TASK_SCOPES,
   INBOX_STAGE,
@@ -23,6 +24,7 @@ import { useTasksStore } from '@/stores/tasks';
  */
 export function useTasks(workspaceId: string, scope: TasksScope, showArchived: boolean) {
   const today = useMemo(() => toIsoDate(new Date()), []);
+  const tSidebar = useTranslations('shell.sidebar.tasks');
 
   const store = useTasksStore();
   const { load, settings, iterations, members, tasks, filters, ensureIteration } = store;
@@ -65,9 +67,9 @@ export function useTasks(workspaceId: string, scope: TasksScope, showArchived: b
   const memberName = useCallback(
     (userId: string) => {
       const member = memberById.get(userId);
-      return member?.name || member?.email || 'Former member';
+      return member?.name || member?.email || tSidebar('formerMember');
     },
-    [memberById],
+    [memberById, tSidebar],
   );
 
   /** The iteration a scope needs for a write, created when it has none yet. */

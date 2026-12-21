@@ -2,8 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
+import { useFormatter, useTranslations } from 'next-intl';
 import { CalendarDays, Columns3, Flag, LayoutGrid, Plus, SquareKanban, Table2, Tag, UserRound, X } from 'lucide-react';
 import { Header } from '@/components/shell/header';
+import { useNavText } from '@/components/shell/nav-registry';
+import { msg, useText, type Message } from '@/i18n/message';
 import { useAuthStore } from '@/stores/auth';
 import { usePublishFeatureResource } from '@/stores/feature-pane';
 import { useIsMobile } from '@/hooks/use-is-mobile';
@@ -19,7 +22,6 @@ import {
   INBOX_STAGE,
   NO_LABEL,
   NO_PRIORITY,
-  SCOPE_LABELS,
   UNASSIGNED,
   tasksPath,
   tasksSettingsPath,
@@ -38,7 +40,7 @@ import {
   BACKLOG_VIEWS,
   INBOX_VIEWS,
   ITERATION_VIEWS,
-  TASK_VIEW_TYPE_LABELS,
+  TASK_VIEW_TYPES,
   createTaskSchema,
   type TaskPropertyKey,
   type TaskViewType,
@@ -52,12 +54,18 @@ import { TaskDrawer } from './components/task-drawer';
 import { TaskCreateDialog, type TaskCreateDefaults } from './components/task-create-dialog';
 import './tasks.css';
 
-const VIEW_TYPES: ViewTypeDef<TaskViewType>[] = [
-  { type: 'board', label: TASK_VIEW_TYPE_LABELS.board, icon: Columns3 },
-  { type: 'table', label: TASK_VIEW_TYPE_LABELS.table, icon: Table2 },
-  { type: 'gallery', label: TASK_VIEW_TYPE_LABELS.gallery, icon: LayoutGrid },
-  { type: 'calendar', label: TASK_VIEW_TYPE_LABELS.calendar, icon: CalendarDays },
-];
+const VIEW_ICONS: Record<TaskViewType, typeof Columns3> = {
+  board: Columns3,
+  table: Table2,
+  gallery: LayoutGrid,
+  calendar: CalendarDays,
+};
+
+/** The layouts the tabs offer, named in the page's language. */
+function useViewTypes(): ViewTypeDef<TaskViewType>[] {
+  const t = useTranslations('tasks.viewTypes');
+  return useMemo(() => TASK_VIEW_TYPES.map((type) => ({ type, label: t(type), icon: VIEW_ICONS[type] })), [t]);
+}
 
 /** Groupings whose columns a card can be dragged between. */
 const DRAGGABLE_GROUPS: TaskPropertyKey[] = ['stage', 'priority'];
@@ -152,13 +160,21 @@ export default function TasksPage() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const { confirm, dialog: confirmDialog } = useConfirm();
+  const t = useTranslations('tasks.page');
+  const tScopes = useTranslations('tasks.scopes');
+  const tSidebar = useTranslations('shell.sidebar.tasks');
+  const tc = useTranslations('common');
+  const nav = useNavText();
+  const text = useText();
+  const format = useFormatter();
+  const viewTypes = useViewTypes();
 
   const scope = parseScope(searchParams?.get('view'));
   const openTaskId = searchParams?.get('task') ?? null;
   const isIteration = scope === 'current' || scope === 'last' || scope === 'next';
   const [showArchived, setShowArchived] = useState(false);
   const [search, setSearch] = useState('');
-  const [notice, setNotice] = useState<{ text: string; scope?: TasksScope } | null>(null);
+  const [notice, setNotice] = useState<{ text: Message; scope?: TasksScope } | null>(null);
   const [creating, setCreating] = useState<TaskCreateDefaults | null>(null);
 
   const store = useTasks(workspaceId, scope, showArchived);
@@ -180,12 +196,12 @@ export default function TasksPage() {
   const iterationLabel = useCallback(
     (iterationId: string) => {
       const iteration = iterationById.get(iterationId);
-      if (!iteration) return 'Another iteration';
-      const range = formatWeekRange(iteration.start_date, iteration.end_date);
+      if (!iteration) return tSidebar('anotherIteration');
+      const range = formatWeekRange(format, iteration.start_date, iteration.end_date);
       const scope = ITERATION_SCOPES.find((target) => store.scopes[target]?.id === iteration.id);
-      return scope ? `${range} (${scope})` : range;
+      return scope ? t('iterationWithScope', { range, scope }) : range;
     },
-    [iterationById, store.scopes],
+    [iterationById, store.scopes, format, t, tSidebar],
   );
   /** Last / current / next iterations not created yet: still offered when moving a task. */
   const pendingScopes = useMemo(
@@ -200,9 +216,18 @@ export default function TasksPage() {
     (id: string) => workspaces.find((w) => w.id === id)?.name ?? id,
     [workspaces],
   );
+  const tProperties = useTranslations('tasks.properties');
   const schema = useMemo(
-    () => createTaskSchema({ memberName: store.memberName, workspaceName, iterationLabel, settings }),
-    [store.memberName, workspaceName, iterationLabel, settings],
+    () =>
+      createTaskSchema({
+        memberName: store.memberName,
+        workspaceName,
+        iterationLabel,
+        settings,
+        label: (key) => tProperties(key),
+        format,
+      }),
+    [store.memberName, workspaceName, iterationLabel, settings, tProperties, format],
   );
   const iterationViews = useDatabaseViews(workspaceId, ITERATION_VIEWS);
   const inboxViews = useDatabaseViews(workspaceId, INBOX_VIEWS);
@@ -280,7 +305,7 @@ export default function TasksPage() {
     if (!task) return;
     try {
       if (await store.moveToScope(task, target)) {
-        setNotice({ text: `Moved "${task.title}" to ${SCOPE_LABELS[target]}.`, scope: target });
+        setNotice({ text: msg('tasks.page.movedToScope', { title: task.title, scope: target }), scope: target });
       }
     } catch {
       // Shown in the error banner.
@@ -294,11 +319,8 @@ export default function TasksPage() {
       const target: TasksScope = scope === 'last' ? 'current' : 'next';
       setNotice(
         result.moved === 0
-          ? { text: 'Every task is Done: nothing to move.' }
-          : {
-              text: `Moved ${result.moved} unfinished ${result.moved === 1 ? 'task' : 'tasks'} to ${SCOPE_LABELS[target].toLowerCase()}.`,
-              scope: target,
-            },
+          ? { text: msg('tasks.page.nothingToCarryOver') }
+          : { text: msg('tasks.page.carriedOver', { count: result.moved, scope: target }), scope: target },
       );
     } catch {
       // Shown in the error banner.
@@ -307,9 +329,9 @@ export default function TasksPage() {
 
   const handleDelete = async (task: Task) => {
     const ok = await confirm({
-      title: 'Delete task?',
-      description: `"${task.title}" and its comments and history are deleted for everyone. Archive it instead to keep it recoverable.`,
-      confirmLabel: 'Delete',
+      title: t('deleteTitle'),
+      description: t('deleteDescription', { title: task.title }),
+      confirmLabel: tc('delete'),
     });
     if (!ok) return;
     try {
@@ -325,30 +347,27 @@ export default function TasksPage() {
     {
       kind: 'assignees' as const,
       icon: UserRound,
-      plural: 'assignees',
-      names: store.filters.assignees.map((id) => (id === UNASSIGNED ? 'Unassigned' : store.memberName(id))),
+      names: store.filters.assignees.map((id) => (id === UNASSIGNED ? tSidebar('unassigned') : store.memberName(id))),
     },
     {
       kind: 'priorities' as const,
       icon: Flag,
-      plural: 'priorities',
       names: store.filters.priorities.map((key) =>
-        key === NO_PRIORITY ? 'No priority' : choiceLabel(settings.priorities, key),
+        key === NO_PRIORITY ? tSidebar('noPriority') : choiceLabel(settings.priorities, key),
       ),
     },
     {
       kind: 'labels' as const,
       icon: Tag,
-      plural: 'labels',
-      names: store.filters.labels.map((label) => (label === NO_LABEL ? 'No label' : label)),
+      names: store.filters.labels.map((label) => (label === NO_LABEL ? tSidebar('noLabel') : label)),
     },
   ].filter((chip) => chip.names.length > 0);
 
   return (
     <div className="tasks-page">
       <Header
-        title="Tasks"
-        subtitle="Project tasks in weekly iterations"
+        title={nav.label('tasks')}
+        subtitle={nav.description('tasks')}
         nav={
           <TasksMenuBar
             onNewTask={() => handleNewTask()}
@@ -360,15 +379,15 @@ export default function TasksPage() {
 
       {store.error && (
         <div className="tasks-error" role="alert">
-          <span>{store.error}</span>
-          <button type="button" className="tasks-error-dismiss" title="Dismiss" onClick={store.clearError}>
+          <span>{text(store.error)}</span>
+          <button type="button" className="tasks-error-dismiss" title={tc('dismiss')} onClick={store.clearError}>
             <X size={12} />
           </button>
         </div>
       )}
       {notice && (
         <div className="tasks-notice" role="status">
-          <span>{notice.text}</span>
+          <span>{text(notice.text)}</span>
           <span className="tasks-notice-actions">
             {notice.scope && notice.scope !== scope && (
               <button
@@ -379,10 +398,10 @@ export default function TasksPage() {
                   navigate({ view: notice.scope, task: null });
                 }}
               >
-                Open {SCOPE_LABELS[notice.scope].toLowerCase()}
+                {t('openScope', { scope: notice.scope })}
               </button>
             )}
-            <button type="button" className="tasks-error-dismiss" title="Dismiss" onClick={() => setNotice(null)}>
+            <button type="button" className="tasks-error-dismiss" title={tc('dismiss')} onClick={() => setNotice(null)}>
               <X size={12} />
             </button>
           </span>
@@ -402,7 +421,7 @@ export default function TasksPage() {
       <ViewBar
         api={views}
         schema={schema}
-        viewTypes={VIEW_TYPES}
+        viewTypes={viewTypes}
         records={store.tasks}
         search={search}
         onSearchChange={setSearch}
@@ -417,7 +436,7 @@ export default function TasksPage() {
             onReorder={setTabOrder}
             active={scope}
             counts={store.counts}
-            layouts={VIEW_TYPES}
+            layouts={viewTypes}
             layoutOf={(target) => viewsFor(target).activeView.type}
             onChangeLayout={(type) =>
               views.updateActiveView({ type, groupBy: type === 'board' ? view.groupBy ?? 'stage' : view.groupBy })
@@ -428,20 +447,20 @@ export default function TasksPage() {
         }
         actions={
           <>
-            {filterChips.map(({ kind, icon: Icon, plural, names }) => (
+            {filterChips.map(({ kind, icon: Icon, names }) => (
               <span
                 key={kind}
                 className="tasks-filter-chip"
-                title={`Set from the Board dashboard in the sidebar: ${names.join(', ')}`}
+                title={t('filterChip.title', { names: format.list(names, { type: 'conjunction' }) })}
               >
                 <Icon size={12} />
                 <span className="tasks-filter-chip-label">
-                  {names.length === 1 ? names[0] : `${names.length} ${plural}`}
+                  {names.length === 1 ? names[0] : tSidebar(`pickers.${kind}.count`, { count: names.length })}
                 </span>
                 <button
                   type="button"
                   className="tasks-filter-chip-clear"
-                  title={`Show every ${plural === 'priorities' ? 'priority' : plural.slice(0, -1)}`}
+                  title={t(`filterChip.clear.${kind}`)}
                   onClick={() => store.clearFilter(kind)}
                 >
                   <X size={11} />
@@ -455,19 +474,15 @@ export default function TasksPage() {
       <div className="tasks-page-scroll">
         {store.loading ? (
           <div className="tasks-empty">
-            <SquareKanban size={18} className="animate-pulse" /> Loading tasks…
+            <SquareKanban size={18} className="animate-pulse" /> {tSidebar('loadingTasks')}
           </div>
         ) : (view.type === 'table' || view.type === 'gallery') && visibleCount === 0 ? (
           <div className="tasks-empty">
-            <p className="tasks-empty-title">{store.tasks.length ? 'No task matches' : 'No tasks yet'}</p>
+            <p className="tasks-empty-title">{store.tasks.length ? t('empty.noMatchTitle') : t('empty.noTasksTitle')}</p>
             <p>
               {store.tasks.length
-                ? 'Change the search or the filters to see more tasks.'
-                : scope === 'inbox'
-                  ? 'New requests land here until someone triages them.'
-                  : scope === 'backlog'
-                    ? 'Drag a task onto the Backlog tab to keep it for later.'
-                    : 'Create a task or drag one onto this tab.'}
+                ? t('empty.noMatch')
+                : t('empty.noTasks', { scope: scope === 'inbox' || scope === 'backlog' ? scope : 'iteration' })}
             </p>
           </div>
         ) : (
@@ -481,10 +496,10 @@ export default function TasksPage() {
             fitColumns
             calendar={
               scope === 'inbox'
-                ? { getDate: (task) => (task.created_at ? createdDay(task.created_at) : null), dateLabel: 'Created date' }
+                ? { getDate: (task) => (task.created_at ? createdDay(task.created_at) : null), dateLabel: t('calendar.createdDate') }
                 : {
                     getDate: (task) => task.due_date,
-                    dateLabel: 'Due date',
+                    dateLabel: t('calendar.dueDate'),
                     onMoveToDate: (task, day) => void store.updateTask(task.id, { due_date: day }).catch(() => undefined),
                   }
             }
@@ -534,7 +549,7 @@ export default function TasksPage() {
                     const stage = choiceFromLabel(settings.stages, group.key);
                     return stage ? (
                       <button type="button" className="tasks-column-add" onClick={() => handleNewTask(stage)}>
-                        <Plus size={12} /> New task
+                        <Plus size={12} /> {tSidebar('newTask')}
                       </button>
                     ) : null;
                   }
@@ -547,7 +562,7 @@ export default function TasksPage() {
       {creating && (
         <TaskCreateDialog
           defaults={creating}
-          scopeIterationLabel={isIteration && !store.iteration ? SCOPE_LABELS[scope] : null}
+          scopeIterationLabel={isIteration && !store.iteration ? tScopes(scope) : null}
           iterations={store.iterations}
           iterationLabel={iterationLabel}
           members={store.members}
@@ -581,9 +596,11 @@ export default function TasksPage() {
           canModerate={settings.can_edit}
           confirmRemoveComment={(comment) =>
             confirm({
-              title: 'Remove comment?',
-              description: `"${comment.body.length > 80 ? `${comment.body.slice(0, 79)}…` : comment.body}" and its replies are removed for everyone.`,
-              confirmLabel: 'Remove',
+              title: t('removeCommentTitle'),
+              description: t('removeCommentDescription', {
+                comment: comment.body.length > 80 ? `${comment.body.slice(0, 79)}…` : comment.body,
+              }),
+              confirmLabel: tc('remove'),
             })
           }
           onFeedChange={() => void store.refreshFeed()}

@@ -47,5 +47,55 @@
     "text": "RDFS:label",
     "file": "src/lib/ontology-page.ts",
     "reason": "The predicate rdfs:label as the metadata coverage card names it, beside SKOS:definition and SKOS:example: an identifier, the same in every language."
+  },
+  {
+    "text": "Inbox",
+    "file": "src/lib/tasks.ts",
+    "reason": "The default stage and priority names of a workspace's Tasks settings, mirroring the API's defaults until the settings load: workspace data people rename (D6), shown as stored, not interface text."
+  },
+  {
+    "text": "Ready",
+    "file": "src/lib/tasks.ts",
+    "reason": "The default stage and priority names of a workspace's Tasks settings, mirroring the API's defaults until the settings load: workspace data people rename (D6), shown as stored, not interface text."
+  },
+  {
+    "text": "In progress",
+    "file": "src/lib/tasks.ts",
+    "reason": "The default stage and priority names of a workspace's Tasks settings, mirroring the API's defaults until the settings load: workspace data people rename (D6), shown as stored, not interface text."
+  },
+  {
+    "text": "On hold",
+    "file": "src/lib/tasks.ts",
+    "reason": "The default stage and priority names of a workspace's Tasks settings, mirroring the API's defaults until the settings load: workspace data people rename (D6), shown as stored, not interface text."
+  },
+  {
+    "text": "Review",
+    "file": "src/lib/tasks.ts",
+    "reason": "The default stage and priority names of a workspace's Tasks settings, mirroring the API's defaults until the settings load: workspace data people rename (D6), shown as stored, not interface text."
+  },
+  {
+    "text": "Done",
+    "file": "src/lib/tasks.ts",
+    "reason": "The default stage and priority names of a workspace's Tasks settings, mirroring the API's defaults until the settings load: workspace data people rename (D6), shown as stored, not interface text."
+  },
+  {
+    "text": "Urgent",
+    "file": "src/lib/tasks.ts",
+    "reason": "The default stage and priority names of a workspace's Tasks settings, mirroring the API's defaults until the settings load: workspace data people rename (D6), shown as stored, not interface text."
+  },
+  {
+    "text": "High",
+    "file": "src/lib/tasks.ts",
+    "reason": "The default stage and priority names of a workspace's Tasks settings, mirroring the API's defaults until the settings load: workspace data people rename (D6), shown as stored, not interface text."
+  },
+  {
+    "text": "Medium",
+    "file": "src/lib/tasks.ts",
+    "reason": "The default stage and priority names of a workspace's Tasks settings, mirroring the API's defaults until the settings load: workspace data people rename (D6), shown as stored, not interface text."
+  },
+  {
+    "text": "Low",
+    "file": "src/lib/tasks.ts",
+    "reason": "The default stage and priority names of a workspace's Tasks settings, mirroring the API's defaults until the settings load: workspace data people rename (D6), shown as stored, not interface text."
   }
 ]

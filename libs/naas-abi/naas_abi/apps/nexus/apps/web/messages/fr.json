@@ -1281,7 +1281,250 @@
   "documents": {},
   "sheets": {},
   "slides": {},
-  "tasks": {},
+  "tasks": {
+    "scopes": {
+      "current": "Itération en cours",
+      "last": "Itération précédente",
+      "next": "Itération suivante",
+      "inbox": "Boîte de réception",
+      "backlog": "Backlog"
+    },
+    "errors": {
+      "requestFailed": "La requête a échoué ({status})",
+      "generic": "Un problème est survenu dans Tâches. Réessayez.",
+      "noWorkspace": "Aucun espace de travail sélectionné"
+    },
+    "viewTypes": {
+      "board": "Tableau",
+      "table": "Table",
+      "gallery": "Galerie",
+      "calendar": "Calendrier"
+    },
+    "properties": {
+      "title": "Titre",
+      "stage": "Étape",
+      "assignees": "Assignés",
+      "priority": "Priorité",
+      "workspace": "Espace de travail",
+      "labels": "Étiquettes",
+      "github_issue": "Ticket GitHub",
+      "due_date": "Échéance",
+      "iteration": "Itération",
+      "content": "Contenu",
+      "created_by": "Créée par",
+      "created_at": "Créée le",
+      "updated_by": "Dernière modification par",
+      "updated_at": "Dernière modification"
+    },
+    "page": {
+      "iterationWithScope": "{range} ({scope, select, last {précédente} next {suivante} other {en cours}})",
+      "movedToScope": "« {title} » déplacée vers {scope, select, current {Itération en cours} last {Itération précédente} next {Itération suivante} inbox {Boîte de réception} other {Backlog}}.",
+      "nothingToCarryOver": "Toutes les tâches sont terminées : rien à déplacer.",
+      "carriedOver": "{count, plural, one {# tâche non terminée déplacée} other {# tâches non terminées déplacées}} vers {scope, select, current {l’itération en cours} other {l’itération suivante}}.",
+      "openScope": "Ouvrir {scope, select, current {l’itération en cours} last {l’itération précédente} next {l’itération suivante} inbox {la boîte de réception} other {le backlog}}",
+      "deleteTitle": "Supprimer la tâche ?",
+      "deleteDescription": "« {title} », ses commentaires et son historique sont supprimés pour tout le monde. Archivez-la plutôt pour pouvoir la récupérer.",
+      "removeCommentTitle": "Supprimer le commentaire ?",
+      "removeCommentDescription": "« {comment} » et ses réponses sont supprimés pour tout le monde.",
+      "filterChip": {
+        "title": "Défini depuis le tableau de bord de la barre latérale : {names}",
+        "clear": {
+          "assignees": "Afficher tous les assignés",
+          "priorities": "Afficher toutes les priorités",
+          "labels": "Afficher toutes les étiquettes"
+        }
+      },
+      "empty": {
+        "noMatchTitle": "Aucune tâche ne correspond",
+        "noTasksTitle": "Aucune tâche pour l’instant",
+        "noMatch": "Modifiez la recherche ou les filtres pour voir plus de tâches.",
+        "noTasks": "{scope, select, inbox {Les nouvelles demandes arrivent ici jusqu’à ce que quelqu’un les trie.} backlog {Faites glisser une tâche sur l’onglet Backlog pour la garder pour plus tard.} other {Créez une tâche ou faites-en glisser une sur cet onglet.}}"
+      },
+      "calendar": {
+        "createdDate": "Date de création",
+        "dueDate": "Échéance"
+      }
+    },
+    "drawer": {
+      "ariaLabel": "Tâche {title}",
+      "removeChip": "Retirer {value}",
+      "reply": "Répondre",
+      "restore": "Restaurer",
+      "archive": "Archiver",
+      "unassign": "Retirer {name}",
+      "assign": "Assigner",
+      "noMembers": "Aucun membre trouvé dans l’espace de travail.",
+      "addLabel": "Ajouter une étiquette",
+      "contentPlaceholder": "Contexte, critères d’acceptation, liens… Markdown pris en charge.",
+      "createdBy": "Créée par {name}",
+      "updatedBy": "Dernière modification par {name}",
+      "archivedOn": "Archivée le {date}",
+      "commentsTab": "Commentaires ({count})",
+      "activityTab": "Activité",
+      "noComments": "Aucun commentaire pour l’instant.",
+      "replyPlaceholder": "Écrire une réponse…",
+      "commentPlaceholder": "Écrire un commentaire…",
+      "comment": "Commenter"
+    },
+    "create": {
+      "titlePlaceholder": "Titre de la tâche",
+      "submit": "Créer la tâche"
+    },
+    "iterationBar": {
+      "range": "{range} · {week}",
+      "notPlanned": "Pas encore planifiée : {when, select, ended {terminée} other {commence}} vers le {day}",
+      "descriptions": {
+        "inbox": "Nouvelles demandes en attente de tri. Faites-en glisser une sur une itération ou sur le backlog.",
+        "backlog": "Tâches triées, pas encore planifiées dans une itération."
+      },
+      "carryOverTitle": "Déplacer chaque tâche non terminée vers l’itération suivante",
+      "carryOver": "Reporter les tâches non terminées",
+      "hideArchived": "Masquer les archivées",
+      "showArchived": "Afficher les archivées"
+    },
+    "menu": {
+      "label": "Menus de Tâches",
+      "file": "Fichier",
+      "settings": "Paramètres…"
+    },
+    "tabs": {
+      "dragToReorder": "Faites glisser pour réorganiser les onglets",
+      "layout": "Disposition",
+      "changeLayout": "Changer de disposition"
+    },
+    "githubIssue": {
+      "open": "Ouvrir {ref} sur GitHub",
+      "invalid": "Collez le lien d’un ticket : {example}"
+    },
+    "markdown": {
+      "placeholder": "Écrivez quelque chose, ou utilisez Markdown…",
+      "syntaxHint": "Markdown : # Titre · **gras** · *italique* · - liste · - [ ] à faire · `code` · [lien](url)"
+    },
+    "settings": {
+      "title": "Paramètres des tâches",
+      "subtitle": "Itérations, étapes, priorités, étiquettes et fil d’activité des tâches de cet espace de travail",
+      "readOnly": "Seuls les propriétaires et les administrateurs de l’espace de travail peuvent modifier ces paramètres.",
+      "back": "Retour aux tâches",
+      "system": "Système",
+      "moveUp": "Monter",
+      "moveDown": "Descendre",
+      "required": "{name} est obligatoire",
+      "colors": {
+        "label": "Couleur",
+        "current": "Couleur : {color}",
+        "names": {
+          "slate": "ardoise",
+          "blue": "bleu",
+          "amber": "ambre",
+          "purple": "violet",
+          "cyan": "cyan",
+          "green": "vert",
+          "red": "rouge",
+          "orange": "orange",
+          "yellow": "jaune",
+          "pink": "rose"
+        }
+      },
+      "iterations": {
+        "title": "Itérations",
+        "description": "Une modification s’applique à partir de la fin de l’itération en cours ; les itérations existantes gardent leurs dates.",
+        "length": "Durée",
+        "weeks": "{count, plural, one {# semaine} other {# semaines}}",
+        "startsOn": "Commence le"
+      },
+      "stages": {
+        "title": "Étapes",
+        "description": "Les étapes dans l’ordre, affichées en colonnes dans la disposition Tableau. Boîte de réception (tri) et Terminé sont obligatoires ; ajoutez vos propres étapes entre les deux. Une étape encore utilisée par des tâches ne peut pas être supprimée.",
+        "newName": "Nouvelle étape",
+        "nameLabel": "nom de l’étape",
+        "remove": "Supprimer l’étape",
+        "add": "Ajouter une étape"
+      },
+      "newTasks": {
+        "title": "Nouvelles tâches",
+        "description": "Étape d’une tâche créée dans une itération, ou sortie de la boîte de réception. Enregistrez les nouvelles étapes avant de les choisir.",
+        "startsIn": "Commence dans"
+      },
+      "priorities": {
+        "title": "Priorités",
+        "description": "La plus urgente d’abord : le tri et le regroupement par priorité suivent cet ordre. Une priorité encore utilisée par des tâches ne peut pas être supprimée.",
+        "newName": "Nouvelle priorité",
+        "nameLabel": "nom de la priorité",
+        "remove": "Supprimer la priorité",
+        "add": "Ajouter une priorité"
+      },
+      "labels": {
+        "title": "Étiquettes suggérées",
+        "description": "Proposées lors de l’étiquetage d’une tâche ; toute autre étiquette peut quand même être saisie.",
+        "remove": "Retirer {label}",
+        "placeholder": "Ajoutez une étiquette, puis Entrée"
+      },
+      "feed": {
+        "title": "Fil d’activité",
+        "description": "Les derniers événements des tâches de l’espace de travail, du plus récent au plus ancien, dans la barre latérale Tâches. Désactivé, la barre latérale liste les tâches à la place.",
+        "show": "Afficher dans la barre latérale",
+        "on": "Activé",
+        "off": "Désactivé",
+        "limit": "Événements affichés",
+        "groups": {
+          "tasks": "Tâches",
+          "changes": "Modifications",
+          "comments": "Commentaires"
+        },
+        "kinds": {
+          "created": "Tâche créée",
+          "title": "Renommée",
+          "content": "Description modifiée",
+          "stage": "Étape modifiée",
+          "assignees": "Assignés modifiés",
+          "priority": "Priorité modifiée",
+          "due_date": "Échéance modifiée",
+          "labels": "Étiquettes modifiées",
+          "github_issue": "Ticket GitHub lié ou délié",
+          "iteration": "Déplacée vers une autre itération",
+          "archived": "Archivée ou restaurée",
+          "deleted": "Tâche supprimée",
+          "comment_added": "Commentaire ajouté",
+          "comment_replied": "Réponse à un commentaire",
+          "comment_removed": "Commentaire supprimé"
+        }
+      },
+      "saved": "Enregistré.",
+      "discard": "Annuler les modifications",
+      "save": "Enregistrer les paramètres"
+    },
+    "events": {
+      "summary": {
+        "created": "{mode, select, feed {a créé {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {a créé la tâche}}",
+        "renamed": "a renommé « {from} » en « {to} »",
+        "content": "{mode, select, feed {a modifié la description de {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {a modifié la description}}",
+        "stage": "{mode, select, feed {a déplacé {titled, select, no {« Tâche sans titre »} other {« {task} »}} de {from} à {to}} other {a déplacé la tâche de {from} à {to}}}",
+        "assigned": "{mode, select, feed {a assigné {added} à {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {a assigné {added} à la tâche}}",
+        "unassigned": "{mode, select, feed {a retiré {removed} de {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {a retiré {removed} de la tâche}}",
+        "reassigned": "{mode, select, feed {a assigné {added} à {titled, select, no {« Tâche sans titre »} other {« {task} »}} et retiré {removed} de {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {a assigné {added} à la tâche et retiré {removed} de la tâche}}",
+        "assigneesChanged": "a modifié les assignés{mode, select, feed { de {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {}}",
+        "prioritySet": "{mode, select, feed {a défini la priorité de {titled, select, no {« Tâche sans titre »} other {« {task} »}} sur {priority}} other {a défini la priorité sur {priority}}}",
+        "priorityRemoved": "a retiré la priorité{mode, select, feed { de {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {}}",
+        "dueDateSet": "{mode, select, feed {a fixé l’échéance de {titled, select, no {« Tâche sans titre »} other {« {task} »}} au {date}} other {a fixé l’échéance au {date}}}",
+        "dueDateCleared": "a supprimé l’échéance{mode, select, feed { de {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {}}",
+        "labelsAdded": "a ajouté {count, plural, one {l’étiquette} other {les étiquettes}} {added}{mode, select, feed { à {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {}}",
+        "labelsRemoved": "a retiré {count, plural, one {l’étiquette} other {les étiquettes}} {removed}{mode, select, feed { de {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {}}",
+        "labelsAddedRemoved": "a ajouté {addedCount, plural, one {l’étiquette} other {les étiquettes}} {added} et retiré {removedCount, plural, one {l’étiquette} other {les étiquettes}} {removed}{mode, select, feed { sur {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {}}",
+        "labelsChanged": "a modifié les étiquettes{mode, select, feed { de {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {}}",
+        "githubLinked": "{mode, select, feed {a lié {titled, select, no {« Tâche sans titre »} other {« {task} »}} au ticket GitHub {issue}} other {a lié la tâche au ticket GitHub {issue}}}",
+        "githubUnlinked": "{mode, select, feed {a délié le ticket GitHub {issue} de {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {a délié le ticket GitHub {issue}}}",
+        "iteration": "{mode, select, feed {a déplacé {titled, select, no {« Tâche sans titre »} other {« {task} »}} vers {iteration}} other {a déplacé la tâche vers {iteration}}}",
+        "backlog": "{mode, select, feed {a déplacé {titled, select, no {« Tâche sans titre »} other {« {task} »}} dans le backlog} other {a déplacé la tâche dans le backlog}}",
+        "archived": "{mode, select, feed {a archivé {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {a archivé la tâche}}",
+        "restored": "{mode, select, feed {a restauré {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {a restauré la tâche}}",
+        "deleted": "{mode, select, feed {a supprimé {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {a supprimé la tâche}}",
+        "commented": "a commenté{mode, select, feed { sur {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {}}{quoted, select, yes { : « {comment} »} other {}}",
+        "replied": "a répondu{replyTo, select, yes { à {member}} other {}}{mode, select, feed { sur {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {}}{quoted, select, yes { : « {comment} »} other {}}",
+        "commentRemoved": "a supprimé {whose, select, own {son commentaire} member {le commentaire de {member}} other {un commentaire}}{mode, select, feed { sur {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {}}",
+        "changed": "a modifié {field}{mode, select, feed { sur {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {}}"
+      }
+    }
+  },
   "apps": {},
   "marketplace": {},
   "orchestrations": {},
