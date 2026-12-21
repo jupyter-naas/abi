@@ -1396,6 +1396,101 @@
           "nodeLabel": "{component}, {layer}, {files, plural, one {# file} other {# files}}",
           "sceneLabel": "Interactive ABI architecture. Use the layer and component buttons for keyboard navigation.",
           "sceneUnavailable": "3D rendering is unavailable. You can still explore every layer, component and dependency in the panels."
+        },
+        "events": {
+          "gitAuthor": "git author {hash}",
+          "filter": {
+            "none": "None",
+            "all": "All {count}",
+            "some": "{visible} of {total}"
+          },
+          "views": {
+            "2d": "2D view",
+            "3d": "3D view"
+          },
+          "params": {
+            "processCount": {
+              "label": "Processes",
+              "hint": "How many of the most recent matching processes to draw. Each one fans out into its own BFO buckets; shared participants, sites and tools are drawn once."
+            },
+            "toolbarLayout": {
+              "label": "Toolbar layout",
+              "hint": "Arrange search and filters in a row or a column.",
+              "options": {
+                "row": "Horizontal",
+                "column": "Vertical"
+              }
+            },
+            "physics": {
+              "label": "Physics",
+              "hint": "Run the force simulation."
+            },
+            "clusterBy": {
+              "label": "Cluster by",
+              "hint": "Pull related nodes into groups.",
+              "options": {
+                "none": "Nothing",
+                "process": "Process",
+                "bucket": "BFO bucket"
+              }
+            },
+            "clusterPull": {
+              "label": "Cluster pull",
+              "hint": "How tightly each group is drawn together."
+            },
+            "linkDistance": {
+              "label": "Link length",
+              "hint": "Target distance between connected nodes."
+            },
+            "repulsion": {
+              "label": "Repulsion",
+              "hint": "How strongly nodes push away from one another."
+            },
+            "nodeMinGap": {
+              "label": "Node spacing",
+              "hint": "Minimum gap between nodes."
+            },
+            "settleMs": {
+              "label": "Settle time",
+              "hint": "How long nodes move before the layout freezes."
+            },
+            "legend": {
+              "label": "BFO legend",
+              "hint": "Show the BFO colour key."
+            },
+            "zoom": {
+              "label": "Default zoom",
+              "hint": "Initial and reset canvas scale."
+            }
+          },
+          "paramsButton": "Graph parameters",
+          "viewTabs": "Graph view",
+          "view3dHelp": "Every cluster gets its own depth, projected in perspective. Drag the background to orbit; nodes cannot be dragged while orbiting.",
+          "view2dHelp": "The flat view. Drag the background to pan, drag a node to move it.",
+          "resetDefaults": "Reset to defaults",
+          "nothingToFilter": "Nothing to filter",
+          "showInstances": "Show {type} instances",
+          "noInstances": "No instances",
+          "clearAll": "Clear all",
+          "temporal": "Temporal",
+          "noRange": "No range",
+          "rangeStart": "Range start",
+          "rangeEnd": "Range end",
+          "searchProcesses": "Search processes…",
+          "typeAtLeast": "Type at least {count} characters to search",
+          "noMatches": "No matches",
+          "processes": "Processes",
+          "classes": "Classes",
+          "bfoBuckets": "BFO buckets",
+          "help3d": "drag to orbit · double-click a process to focus · Ctrl + scroll to zoom",
+          "help2d": "drag to pan · drag a node to move it · double-click a process to focus · Ctrl + scroll to zoom",
+          "zoomIn": "Zoom in",
+          "zoomOut": "Zoom out",
+          "resetView": "Reset view",
+          "inspect": "Inspect",
+          "sharedBy": "· shared by {count} processes",
+          "noPayload": "No payload field maps to this bucket. The event is stored as a flat <code>LogProcess</code> record, so this gap is an ontology gap, not a rendering one.",
+          "focusProcess": "Focus this process"
         }
       },
       "title": "Platform settings",

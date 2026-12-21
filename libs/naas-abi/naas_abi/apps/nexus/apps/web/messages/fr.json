@@ -1396,6 +1396,101 @@
           "nodeLabel": "{component}, {layer}, {files, plural, one {# fichier} other {# fichiers}}",
           "sceneLabel": "Architecture interactive d’ABI. Utilisez les boutons des couches et des composants pour naviguer au clavier.",
           "sceneUnavailable": "Le rendu 3D est indisponible. Vous pouvez tout de même explorer chaque couche, composant et dépendance dans les panneaux."
+        },
+        "events": {
+          "gitAuthor": "auteur git {hash}",
+          "filter": {
+            "none": "Aucun",
+            "all": "Tous ({count})",
+            "some": "{visible} sur {total}"
+          },
+          "views": {
+            "2d": "Vue 2D",
+            "3d": "Vue 3D"
+          },
+          "params": {
+            "processCount": {
+              "label": "Processus",
+              "hint": "Combien des processus correspondants les plus récents dessiner. Chacun se déploie dans ses propres compartiments BFO ; les participants, sites et outils partagés ne sont dessinés qu’une fois."
+            },
+            "toolbarLayout": {
+              "label": "Disposition de la barre d’outils",
+              "hint": "Disposer la recherche et les filtres en ligne ou en colonne.",
+              "options": {
+                "row": "Horizontale",
+                "column": "Verticale"
+              }
+            },
+            "physics": {
+              "label": "Physique",
+              "hint": "Lancer la simulation de forces."
+            },
+            "clusterBy": {
+              "label": "Regrouper par",
+              "hint": "Rassembler les nœuds liés en groupes.",
+              "options": {
+                "none": "Rien",
+                "process": "Processus",
+                "bucket": "Compartiment BFO"
+              }
+            },
+            "clusterPull": {
+              "label": "Attraction des groupes",
+              "hint": "À quel point chaque groupe est resserré."
+            },
+            "linkDistance": {
+              "label": "Longueur des liens",
+              "hint": "Distance visée entre nœuds reliés."
+            },
+            "repulsion": {
+              "label": "Répulsion",
+              "hint": "À quel point les nœuds se repoussent."
+            },
+            "nodeMinGap": {
+              "label": "Espacement des nœuds",
+              "hint": "Écart minimal entre les nœuds."
+            },
+            "settleMs": {
+              "label": "Temps de stabilisation",
+              "hint": "Durée pendant laquelle les nœuds bougent avant que la disposition se fige."
+            },
+            "legend": {
+              "label": "Légende BFO",
+              "hint": "Afficher la légende des couleurs BFO."
+            },
+            "zoom": {
+              "label": "Zoom par défaut",
+              "hint": "Échelle initiale et de réinitialisation du canevas."
+            }
+          },
+          "paramsButton": "Paramètres du graphe",
+          "viewTabs": "Vue du graphe",
+          "view3dHelp": "Chaque groupe a sa propre profondeur, projetée en perspective. Faites glisser l’arrière-plan pour pivoter ; les nœuds ne peuvent pas être déplacés pendant la rotation.",
+          "view2dHelp": "La vue à plat. Faites glisser l’arrière-plan pour vous déplacer, faites glisser un nœud pour le déplacer.",
+          "resetDefaults": "Rétablir les valeurs par défaut",
+          "nothingToFilter": "Rien à filtrer",
+          "showInstances": "Afficher les instances de {type}",
+          "noInstances": "Aucune instance",
+          "clearAll": "Tout effacer",
+          "temporal": "Période",
+          "noRange": "Aucune plage",
+          "rangeStart": "Début de la plage",
+          "rangeEnd": "Fin de la plage",
+          "searchProcesses": "Rechercher des processus…",
+          "typeAtLeast": "Saisissez au moins {count} caractères pour rechercher",
+          "noMatches": "Aucun résultat",
+          "processes": "Processus",
+          "classes": "Classes",
+          "bfoBuckets": "Compartiments BFO",
+          "help3d": "faites glisser pour pivoter · double-cliquez sur un processus pour le cibler · Ctrl + défilement pour zoomer",
+          "help2d": "faites glisser pour vous déplacer · faites glisser un nœud pour le déplacer · double-cliquez sur un processus pour le cibler · Ctrl + défilement pour zoomer",
+          "zoomIn": "Zoom avant",
+          "zoomOut": "Zoom arrière",
+          "resetView": "Réinitialiser la vue",
+          "inspect": "Inspecter",
+          "sharedBy": "· partagé par {count} processus",
+          "noPayload": "Aucun champ de la charge utile ne correspond à ce compartiment. L’événement est stocké comme un enregistrement <code>LogProcess</code> à plat : ce manque vient de l’ontologie, pas du rendu.",
+          "focusProcess": "Cibler ce processus"
         }
       },
       "title": "Paramètres de la plateforme",
