@@ -8,6 +8,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type ReactNode,
 } from 'react';
 import { Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -19,6 +20,7 @@ import {
   prepareSlidesPreviewHtml,
   slidesPreviewIndexFromScroll,
   slidesPreviewScrollTop,
+  slidesPreviewStep,
   SLIDES_PDF_EXPORT_ACK_MS,
   SLIDES_PREVIEW_IMAGES_READY_TIMEOUT_MS,
   SLIDES_PREVIEW_MESSAGE_SOURCE,
@@ -27,6 +29,11 @@ import {
   type SlidesPreviewFromParentMessage,
   type SlidesTextEdit,
 } from './slides-preview-fit';
+
+/** The stacked deck's height: `count` slides, a step apart. */
+function deckHeight(count: number, step: number): number {
+  return Math.max(1, count) * step - (step - SLIDES_STAGE_HEIGHT);
+}
 
 export interface SlidesPreviewFrameHandle {
   exportPptx: () => Promise<void>;
@@ -43,6 +50,9 @@ export interface SlidesPreviewFrameProps {
   onSelectedIndexChange?: (index: number) => void;
   manualEdit?: boolean;
   onManualEditCommit?: (edits: SlidesTextEdit[]) => void;
+  /** A phone's reading view: the slides apart, one under the other. `footer` follows them. */
+  read?: boolean;
+  footer?: ReactNode;
 }
 
 /**
@@ -61,6 +71,9 @@ export interface SlidesPreviewFrameProps {
  *
  * The iframe stays transparent (and a spinner shows) until the in-frame
  * bridge reports every ``<img>`` has loaded/errored, or the ready timeout.
+ *
+ * ``read`` (a phone) keeps the contain-fit, so a phone held upright shows the slides at
+ * the screen's width and one held sideways shows one slide at a time, and spaces them.
  */
 export const SlidesPreviewFrame = forwardRef<
   SlidesPreviewFrameHandle,
@@ -76,9 +89,12 @@ export const SlidesPreviewFrame = forwardRef<
     onSelectedIndexChange,
     manualEdit = false,
     onManualEditCommit,
+    read = false,
+    footer,
   },
   ref,
 ) {
+  const step = slidesPreviewStep(read);
   const hostRef = useRef<HTMLDivElement>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const manualEditRef = useRef(manualEdit);
@@ -94,26 +110,23 @@ export const SlidesPreviewFrame = forwardRef<
   manualEditRef.current = manualEdit;
   onManualEditCommitRef.current = onManualEditCommit;
 
-  const stageHeightForCount = (count: number) =>
-    Math.max(1, count) * SLIDES_STAGE_HEIGHT;
-
   useEffect(() => {
     let cancelled = false;
     setImagesReady(false);
     const count = Math.max(1, countSlideSections(html));
     slideCountRef.current = count;
-    setDocHeight(stageHeightForCount(count));
+    setDocHeight(deckHeight(count, step));
     void resolveSlidesPreviewAssets(html, workspaceId, slug).then((resolved) => {
       if (cancelled) return;
       const nextCount = Math.max(1, countSlideSections(resolved));
       slideCountRef.current = nextCount;
-      setDocHeight(stageHeightForCount(nextCount));
-      setPreviewHtml(prepareSlidesPreviewHtml(resolved));
+      setDocHeight(deckHeight(nextCount, step));
+      setPreviewHtml(prepareSlidesPreviewHtml(resolved, { read }));
     });
     return () => {
       cancelled = true;
     };
-  }, [html, workspaceId, slug]);
+  }, [html, workspaceId, slug, read, step]);
 
   useEffect(() => {
     if (imagesReady) return;
@@ -175,7 +188,7 @@ export const SlidesPreviewFrame = forwardRef<
       ) {
         if (typeof event.data.height === 'number' && event.data.height > 0) {
           setDocHeight(
-            Math.max(event.data.height, stageHeightForCount(slideCountRef.current)),
+            Math.max(event.data.height, deckHeight(slideCountRef.current, step)),
           );
         }
         if (event.data.type === 'images-ready') setImagesReady(true);
@@ -209,7 +222,7 @@ export const SlidesPreviewFrame = forwardRef<
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [postManualEdit]);
+  }, [postManualEdit, step]);
 
   useEffect(() => {
     if (!previewHtml || !imagesReady) return;
@@ -221,7 +234,7 @@ export const SlidesPreviewFrame = forwardRef<
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    const target = slidesPreviewScrollTop(selectedIndex, scale);
+    const target = slidesPreviewScrollTop(selectedIndex, scale, step);
     ignoreScrollRef.current = true;
     if (Math.abs(host.scrollTop - target) >= SLIDES_STAGE_HEIGHT * scale * 0.25) {
       host.scrollTo({ top: target });
@@ -230,7 +243,7 @@ export const SlidesPreviewFrame = forwardRef<
       ignoreScrollRef.current = false;
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [selectedIndex, scale, previewHtml]);
+  }, [selectedIndex, scale, previewHtml, step]);
 
   useImperativeHandle(
     ref,
@@ -293,16 +306,20 @@ export const SlidesPreviewFrame = forwardRef<
   const scaledH = docHeight * scale;
   const fitsInHost = hostHeight > 0 && scaledH <= hostHeight + 0.5;
   const topPad = fitsInHost ? Math.max(0, (hostHeight - scaledH) / 2) : 0;
+  // A phone's swipe rests on a slide: one at a time when the phone is held sideways.
+  const slideTops = read
+    ? Array.from({ length: Math.round((docHeight + step - SLIDES_STAGE_HEIGHT) / step) }, (_, i) => i * step * scale)
+    : [];
 
   return (
     <div
       ref={hostRef}
-      className={cn('absolute inset-0 overflow-auto bg-muted', className)}
+      className={cn('absolute inset-0 overflow-auto bg-muted', read && 'snap-y snap-proximity', className)}
       onScroll={() => {
         if (!onSelectedIndexChange || ignoreScrollRef.current) return;
         const host = hostRef.current;
         if (!host) return;
-        const next = slidesPreviewIndexFromScroll(host.scrollTop, scale);
+        const next = slidesPreviewIndexFromScroll(host.scrollTop, scale, step);
         if (next !== selectedIndex) onSelectedIndexChange(next);
       }}
     >
@@ -314,6 +331,9 @@ export const SlidesPreviewFrame = forwardRef<
           marginTop: topPad,
         }}
       >
+        {slideTops.map((top) => (
+          <div key={top} aria-hidden="true" className="absolute left-0 w-px snap-start" style={{ top, height: SLIDES_STAGE_HEIGHT * scale }} />
+        ))}
         {previewHtml ? (
           <iframe
             ref={iframeRef}
@@ -342,6 +362,7 @@ export const SlidesPreviewFrame = forwardRef<
           </div>
         )}
       </div>
+      {read && imagesReady ? footer : null}
     </div>
   );
 });
