@@ -241,6 +241,7 @@ const PREVIEW_BRIDGE_SCRIPT = `<script id="${SLIDES_PREVIEW_BRIDGE_SCRIPT_ID}">
 (function () {
   var SOURCE = ${JSON.stringify(SLIDES_PREVIEW_MESSAGE_SOURCE)};
   var PAGE_MIN_HEIGHT = ${DOCUMENTS_PAGE_MIN_HEIGHT};
+  var READ = false;
   function sectionNodes() {
     return Array.prototype.slice.call(
       document.querySelectorAll(
@@ -450,6 +451,8 @@ const PREVIEW_BRIDGE_SCRIPT = `<script id="${SLIDES_PREVIEW_BRIDGE_SCRIPT_ID}">
   }
   function measureHeight() {
     var body = document.body;
+    // A phone's reading column: as tall as the prose, never a sheet's height.
+    if (READ) return Math.max(1, Math.ceil((body && body.getBoundingClientRect().height) || 0));
     var el = document.documentElement;
     var pages = document.querySelectorAll('.letter-page');
     var stacked = 0;
@@ -505,7 +508,7 @@ const PREVIEW_BRIDGE_SCRIPT = `<script id="${SLIDES_PREVIEW_BRIDGE_SCRIPT_ID}">
     );
   }
   function onReady() {
-    paginateDocument();
+    if (!READ) paginateDocument();
     parent.postMessage(
       { source: SOURCE, type: 'ready', height: measureHeight() },
       '*'
@@ -514,7 +517,7 @@ const PREVIEW_BRIDGE_SCRIPT = `<script id="${SLIDES_PREVIEW_BRIDGE_SCRIPT_ID}">
     setTimeout(reportMetrics, 50);
     setTimeout(reportMetrics, 250);
     Promise.all([waitForImages(), document.fonts ? document.fonts.ready : Promise.resolve()]).then(function () {
-      paginateDocument();
+      if (!READ) paginateDocument();
       parent.postMessage(
         { source: SOURCE, type: 'images-ready', height: measureHeight() },
         '*'
@@ -758,7 +761,68 @@ export const SLIDES_PREVIEW_PRINT_CSS = `
 const VIEWPORT_FIT_SCRIPT_RE =
   /<script>\s*\/\*\s*nexus-documents-viewport-fit\s*\*\/[\s\S]*?<\/script>/gi;
 
-export function prepareSectionsPreviewHtml(html: string): string {
+/** The reading column's margins on a phone. */
+export const DOCUMENTS_READ_PADDING_TOP = 24;
+export const DOCUMENTS_READ_PADDING_X = 20;
+/** A line a phone held sideways can still read in one sweep. */
+export const DOCUMENTS_READ_MAX_WIDTH = 720;
+
+/**
+ * A phone reads a document as one column at its own width: no A4 sheet, no pagination,
+ * the template's type at its own size. The sheets are a computer's (D1, #2114).
+ */
+function documentsReadCss(hero: string): string {
+  return `<style id="${SLIDES_PREVIEW_FIT_STYLE_ID}">
+  ${hero}
+  .document-menubar { display: none !important; }
+  html {
+    -webkit-text-size-adjust: 100% !important;
+    text-size-adjust: 100% !important;
+  }
+  html, body {
+    margin: 0 !important;
+    overflow-x: hidden !important;
+    background: #fff !important;
+    min-height: 0 !important;
+  }
+  body.document-has-menubar .document,
+  .document {
+    display: block !important;
+    box-sizing: border-box !important;
+    width: auto !important;
+    max-width: ${DOCUMENTS_READ_MAX_WIDTH}px !important;
+    min-height: 0 !important;
+    margin: 0 auto !important;
+    padding: ${DOCUMENTS_READ_PADDING_TOP}px ${DOCUMENTS_READ_PADDING_X}px 8px !important;
+    background: #fff !important;
+    box-shadow: none !important;
+    transform: none !important;
+    overflow-wrap: break-word !important;
+  }
+  .page, .section {
+    width: auto !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    margin: 0 0 1.5em !important;
+    padding: 0 !important;
+    border: none !important;
+    box-shadow: none !important;
+    background: transparent !important;
+    overflow: visible !important;
+  }
+  .page-break, [data-nexus-page-break] { display: none !important; }
+  .doc-header, .doc-footer { position: static !important; }
+  .document * { max-width: 100%; }
+  .document img, .document svg, .document video, .document canvas { height: auto; }
+  .document table, .document pre { display: block; overflow-x: auto; }
+</style>`;
+}
+
+export function prepareSectionsPreviewHtml(
+  html: string,
+  { read = false }: { read?: boolean } = {},
+): string {
   if (!html) return html;
   const pageSize = documentsPageSize(html);
   const printCss = SLIDES_PREVIEW_PRINT_CSS.replace(
@@ -767,8 +831,13 @@ export function prepareSectionsPreviewHtml(html: string): string {
   const bridge = PREVIEW_BRIDGE_SCRIPT.replace(
     `var PAGE_MIN_HEIGHT = ${DOCUMENTS_PAGE_MIN_HEIGHT};`,
     `var PAGE_MIN_HEIGHT = ${pageSize.height};`,
-  );
+  ).replace('var READ = false;', `var READ = ${read};`);
   let next = html.replace(VIEWPORT_FIT_SCRIPT_RE, '');
+
+  if (read && !next.includes(`id="${SLIDES_PREVIEW_FIT_STYLE_ID}"`)) {
+    const inject = documentsReadCss(coverHeroCss(html));
+    next = next.includes('</head>') ? next.replace('</head>', `${inject}</head>`) : `${inject}${next}`;
+  }
 
   if (!next.includes(`id="${SLIDES_PREVIEW_FIT_STYLE_ID}"`)) {
     const hero = coverHeroCss(html);
