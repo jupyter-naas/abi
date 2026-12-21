@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 
-import { mapsJson, MAPS_USER_AGENT } from '../_lib';
+import { mapsJson, MAPS_USER_AGENT, mapsText } from '../_lib';
 import {
   getFirmsWmsUrl,
   resolveFirmsMapKey,
@@ -31,13 +31,14 @@ async function handle(req: Request) {
     url.searchParams.get('status') === '1' || !wmsRequest;
 
   if (wantsStatus) {
+    const t = await mapsText();
     return mapsJson(
       {
         enabled: Boolean(key),
         source: key ? 'firms-wms' : 'eonet-only',
         note: key
-          ? 'FIRMS WMS overlay available.'
-          : 'FIRMS_MAP_KEY unset; Wildfires canvas uses EONET named incidents only.',
+          ? t('api.firms.wmsAvailable')
+          : t('api.firms.keyUnset'),
       },
       { cacheSeconds: 60 },
     );
@@ -80,9 +81,10 @@ async function handle(req: Request) {
       },
     });
   } catch (err) {
+    const t = await mapsText();
     return NextResponse.json(
       {
-        error: err instanceof Error ? err.message : 'FIRMS upstream failed',
+        error: err instanceof Error ? err.message : t('api.errors.firmsFailed'),
       },
       { status: 502 },
     );

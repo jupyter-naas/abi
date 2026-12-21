@@ -1,6 +1,8 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
+import { useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
 import { filterDatasets, groupByNamespace } from '@/components/datasets/datasets-model';
 import { ChevronRight, Database, LayoutGrid, Search, Table2 } from 'lucide-react';
 import { usePathname, useRouter } from 'next/navigation';
@@ -11,6 +13,7 @@ import { CollapsibleSection } from '@/components/shell/sidebar/collapsible-secti
 import { SearchPicker } from '@/components/shell/sidebar/search-picker';
 import { getWorkspacePath } from '@/components/shell/sidebar/utils';
 import { shellTokens } from '@/components/shell/tokens';
+import { useNavText } from '@/components/shell/nav-registry';
 import {
   datasetsCatalogPath,
   datasetsNamespacePath,
@@ -28,6 +31,8 @@ export { filterDatasets };
  * namespace's name opens its gallery; its chevron folds it.
  */
 export function DatasetsNamespaceGroups() {
+  const t = useTranslations('shell.sidebar.datasets');
+  const text = useText();
   const router = useRouter();
   const pathname = usePathname();
   const currentWorkspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
@@ -56,7 +61,11 @@ export function DatasetsNamespaceGroups() {
   const searching = query.trim().length > 0;
   const onCatalog = !activeNamespace && !activeName;
   const namespaceLabel =
-    namespaces.length === 0 ? 'All namespaces' : namespaces.length === 1 ? namespaces[0] : `${namespaces.length} namespaces selected`;
+    namespaces.length === 0
+      ? t('allNamespaces')
+      : namespaces.length === 1
+        ? namespaces[0]
+        : t('namespacesSelected', { count: namespaces.length });
 
   const tableRow = (table: DatasetInfo) => {
     const active = activeNamespace === table.namespace && activeName === table.name;
@@ -78,10 +87,10 @@ export function DatasetsNamespaceGroups() {
   };
 
   let body: React.ReactNode;
-  if (loading && datasets.length === 0) body = <p className="datasets-section-empty">Loading tables…</p>;
-  else if (error) body = <p className="datasets-section-empty">{error}</p>;
-  else if (datasets.length === 0) body = <p className="datasets-section-empty">No datasets yet</p>;
-  else if (shown.length === 0) body = <p className="datasets-section-empty">No table matches</p>;
+  if (loading && datasets.length === 0) body = <p className="datasets-section-empty">{t('loading')}</p>;
+  else if (error) body = <p className="datasets-section-empty">{text(error)}</p>;
+  else if (datasets.length === 0) body = <p className="datasets-section-empty">{t('empty')}</p>;
+  else if (shown.length === 0) body = <p className="datasets-section-empty">{t('noMatch')}</p>;
   else
     body = (
       <div className="datasets-section-list">
@@ -100,7 +109,7 @@ export function DatasetsNamespaceGroups() {
               >
                 <button
                   type="button"
-                  aria-label={isExpanded ? `Fold ${namespace}` : `Open ${namespace}`}
+                  aria-label={isExpanded ? t('fold', { namespace }) : t('unfold', { namespace })}
                   aria-expanded={isExpanded}
                   onClick={() => toggleNamespace(namespace)}
                   className="datasets-namespace__toggle"
@@ -137,7 +146,7 @@ export function DatasetsNamespaceGroups() {
         onClick={() => router.push(datasetsCatalogPath(currentWorkspaceId))}
       >
         <LayoutGrid size={14} aria-hidden="true" />
-        <span>All datasets</span>
+        <span>{t('all')}</span>
       </button>
       {datasets.length > 0 && (
         <div className="datasets-section-filters space-y-2 px-2 pb-2 pt-2">
@@ -147,7 +156,7 @@ export function DatasetsNamespaceGroups() {
               items={allNamespaces.map(([namespace, tables]) => ({
                 value: namespace,
                 label: namespace,
-                detail: `${tables.length} table${tables.length === 1 ? '' : 's'}`,
+                detail: t('tables', { count: tables.length }),
               }))}
               value={namespaces}
               onToggle={toggleNamespaceFilter}
@@ -155,15 +164,15 @@ export function DatasetsNamespaceGroups() {
               loading={false}
               error={null}
               label={namespaceLabel}
-              noun="namespaces"
-              allLabel="All namespaces"
+              noun={t('namespacesNoun')}
+              allLabel={t('allNamespaces')}
             />
           </div>
           <label className="relative block">
             <Search size={13} className="absolute left-2 top-2.5 text-muted-foreground" />
             <input
-              aria-label="Search tables"
-              placeholder="Search tables…"
+              aria-label={t('search')}
+              placeholder={t('searchPlaceholder')}
               value={query}
               onChange={(event) => setSearchQuery(event.target.value)}
               className="w-full rounded-md border bg-background py-2 pl-7 pr-2 text-xs"
@@ -183,6 +192,8 @@ export function DatasetsSection({
   collapsed: boolean;
   detailOnly?: boolean;
 }) {
+  const t = useTranslations('shell.sidebar.datasets');
+  const nav = useNavText();
   const router = useRouter();
   const currentWorkspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
 
@@ -194,8 +205,8 @@ export function DatasetsSection({
     <CollapsibleSection
       id="datasets"
       icon={<Database size={18} />}
-      label="Datasets"
-      description="SQL tables published by modules"
+      label={nav.label('datasets')}
+      description={t('description')}
       href={getWorkspacePath(currentWorkspaceId, '/datasets')}
       collapsed={collapsed}
       detailOnly={detailOnly}

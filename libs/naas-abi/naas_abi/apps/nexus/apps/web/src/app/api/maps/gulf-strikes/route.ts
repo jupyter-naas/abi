@@ -1,4 +1,4 @@
-import { mapsPinResponse, mapsUpstreamGet } from '../_lib';
+import { mapsPinResponse, mapsText, mapsUpstreamGet, type MapsTextKey } from '../_lib';
 import { mapsRoute } from '../_guard';
 
 export const runtime = 'nodejs';
@@ -6,7 +6,7 @@ export const dynamic = 'force-dynamic';
 
 type GulfRegion = {
   id: string;
-  label: string;
+  labelKey: MapsTextKey;
   lat: number;
   lng: number;
   keys: string[];
@@ -17,40 +17,40 @@ type GulfRegion = {
  * Maps-owned; does not import WSR. Prefer specific sites before country defaults.
  */
 const GULF_REGIONS: GulfRegion[] = [
-  { id: 'natanz', label: 'Natanz', lat: 33.724, lng: 51.727, keys: ['natanz'] },
-  { id: 'fordow', label: 'Fordow', lat: 34.884, lng: 50.997, keys: ['fordow', 'fordu'] },
-  { id: 'isfahan', label: 'Isfahan', lat: 32.607, lng: 51.649, keys: ['isfahan', 'esfahan'] },
-  { id: 'bushehr', label: 'Bushehr', lat: 28.829, lng: 50.888, keys: ['bushehr'] },
-  { id: 'bandar-abbas', label: 'Bandar Abbas', lat: 27.186, lng: 56.28, keys: ['bandar abbas', 'bandar-abbas'] },
-  { id: 'tehran', label: 'Tehran', lat: 35.689, lng: 51.389, keys: ['tehran'] },
-  { id: 'shiraz', label: 'Shiraz', lat: 29.592, lng: 52.584, keys: ['shiraz'] },
-  { id: 'tabriz', label: 'Tabriz', lat: 38.08, lng: 46.291, keys: ['tabriz'] },
-  { id: 'kharg', label: 'Kharg Island', lat: 29.25, lng: 50.32, keys: ['kharg'] },
-  { id: 'hormuz', label: 'Strait of Hormuz', lat: 26.594, lng: 56.451, keys: ['hormuz', 'strait of hormuz'] },
-  { id: 'tel-aviv', label: 'Tel Aviv', lat: 32.085, lng: 34.782, keys: ['tel aviv', 'tel-aviv', 'kirya'] },
-  { id: 'haifa', label: 'Haifa', lat: 32.794, lng: 34.99, keys: ['haifa'] },
-  { id: 'jerusalem', label: 'Jerusalem', lat: 31.768, lng: 35.213, keys: ['jerusalem'] },
-  { id: 'dimona', label: 'Dimona', lat: 30.973, lng: 35.143, keys: ['dimona'] },
-  { id: 'nevatim', label: 'Nevatim', lat: 31.208, lng: 35.012, keys: ['nevatim'] },
-  { id: 'dubai', label: 'Dubai', lat: 25.204, lng: 55.271, keys: ['dubai'] },
-  { id: 'abu-dhabi', label: 'Abu Dhabi', lat: 24.453, lng: 54.377, keys: ['abu dhabi', 'abu-dhabi'] },
-  { id: 'dhafra', label: 'Al Dhafra', lat: 24.248, lng: 54.548, keys: ['al dhafra', 'dhafra'] },
-  { id: 'jebel-ali', label: 'Jebel Ali', lat: 25.01, lng: 55.06, keys: ['jebel ali'] },
-  { id: 'doha', label: 'Doha / Al Udeid', lat: 25.117, lng: 51.314, keys: ['doha', 'al udeid', 'udeid', 'qatar'] },
-  { id: 'kuwait', label: 'Kuwait', lat: 29.347, lng: 47.521, keys: ['kuwait', 'ali al salem', 'camp arifjan', 'buehring'] },
-  { id: 'bahrain', label: 'Bahrain', lat: 26.228, lng: 50.586, keys: ['bahrain', 'manama', 'fifth fleet', '5th fleet'] },
-  { id: 'riyadh', label: 'Riyadh', lat: 24.713, lng: 46.675, keys: ['riyadh', 'saudi arabia', 'saudi'] },
-  { id: 'jeddah', label: 'Jeddah / Red Sea', lat: 21.485, lng: 39.192, keys: ['jeddah', 'red sea'] },
-  { id: 'sanaa', label: 'Yemen / Houthi', lat: 15.369, lng: 44.191, keys: ['yemen', 'houthi', 'sanaa', "sana'a", 'houthis'] },
-  { id: 'beirut', label: 'Beirut', lat: 33.888, lng: 35.495, keys: ['beirut', 'lebanon', 'hezbollah'] },
-  { id: 'damascus', label: 'Damascus', lat: 33.51, lng: 36.291, keys: ['damascus', 'syria'] },
-  { id: 'baghdad', label: 'Baghdad', lat: 33.338, lng: 44.394, keys: ['baghdad', 'iraq'] },
-  { id: 'amman', label: 'Amman', lat: 31.953, lng: 35.91, keys: ['amman', 'jordan'] },
-  { id: 'muscat', label: 'Muscat / Oman', lat: 23.588, lng: 58.382, keys: ['muscat', 'oman'] },
-  { id: 'gulf', label: 'Persian Gulf', lat: 26.5, lng: 52.0, keys: ['persian gulf', 'arabian gulf', 'gulf'] },
-  { id: 'iran', label: 'Iran', lat: 32.4, lng: 53.7, keys: ['iran', 'iranian', 'irgc'] },
-  { id: 'israel', label: 'Israel', lat: 31.5, lng: 34.75, keys: ['israel', 'israeli', 'idf', 'iron dome'] },
-  { id: 'uae', label: 'UAE', lat: 24.3, lng: 54.5, keys: ['uae', 'united arab emirates', 'emirates'] },
+  { id: 'natanz', labelKey: 'api.regions.natanz', lat: 33.724, lng: 51.727, keys: ['natanz'] },
+  { id: 'fordow', labelKey: 'api.regions.fordow', lat: 34.884, lng: 50.997, keys: ['fordow', 'fordu'] },
+  { id: 'isfahan', labelKey: 'api.regions.isfahan', lat: 32.607, lng: 51.649, keys: ['isfahan', 'esfahan'] },
+  { id: 'bushehr', labelKey: 'api.regions.bushehr', lat: 28.829, lng: 50.888, keys: ['bushehr'] },
+  { id: 'bandar-abbas', labelKey: 'api.regions.bandarAbbas', lat: 27.186, lng: 56.28, keys: ['bandar abbas', 'bandar-abbas'] },
+  { id: 'tehran', labelKey: 'places.tehran', lat: 35.689, lng: 51.389, keys: ['tehran'] },
+  { id: 'shiraz', labelKey: 'api.regions.shiraz', lat: 29.592, lng: 52.584, keys: ['shiraz'] },
+  { id: 'tabriz', labelKey: 'api.regions.tabriz', lat: 38.08, lng: 46.291, keys: ['tabriz'] },
+  { id: 'kharg', labelKey: 'api.regions.khargIsland', lat: 29.25, lng: 50.32, keys: ['kharg'] },
+  { id: 'hormuz', labelKey: 'api.regions.hormuz', lat: 26.594, lng: 56.451, keys: ['hormuz', 'strait of hormuz'] },
+  { id: 'tel-aviv', labelKey: 'api.regions.telAviv', lat: 32.085, lng: 34.782, keys: ['tel aviv', 'tel-aviv', 'kirya'] },
+  { id: 'haifa', labelKey: 'api.regions.haifa', lat: 32.794, lng: 34.99, keys: ['haifa'] },
+  { id: 'jerusalem', labelKey: 'api.regions.jerusalem', lat: 31.768, lng: 35.213, keys: ['jerusalem'] },
+  { id: 'dimona', labelKey: 'api.regions.dimona', lat: 30.973, lng: 35.143, keys: ['dimona'] },
+  { id: 'nevatim', labelKey: 'api.regions.nevatim', lat: 31.208, lng: 35.012, keys: ['nevatim'] },
+  { id: 'dubai', labelKey: 'places.dubai', lat: 25.204, lng: 55.271, keys: ['dubai'] },
+  { id: 'abu-dhabi', labelKey: 'api.regions.abuDhabi', lat: 24.453, lng: 54.377, keys: ['abu dhabi', 'abu-dhabi'] },
+  { id: 'dhafra', labelKey: 'api.regions.alDhafra', lat: 24.248, lng: 54.548, keys: ['al dhafra', 'dhafra'] },
+  { id: 'jebel-ali', labelKey: 'api.regions.jebelAli', lat: 25.01, lng: 55.06, keys: ['jebel ali'] },
+  { id: 'doha', labelKey: 'api.regions.doha', lat: 25.117, lng: 51.314, keys: ['doha', 'al udeid', 'udeid', 'qatar'] },
+  { id: 'kuwait', labelKey: 'api.regions.kuwait', lat: 29.347, lng: 47.521, keys: ['kuwait', 'ali al salem', 'camp arifjan', 'buehring'] },
+  { id: 'bahrain', labelKey: 'api.regions.bahrain', lat: 26.228, lng: 50.586, keys: ['bahrain', 'manama', 'fifth fleet', '5th fleet'] },
+  { id: 'riyadh', labelKey: 'places.riyadh', lat: 24.713, lng: 46.675, keys: ['riyadh', 'saudi arabia', 'saudi'] },
+  { id: 'jeddah', labelKey: 'api.regions.jeddah', lat: 21.485, lng: 39.192, keys: ['jeddah', 'red sea'] },
+  { id: 'sanaa', labelKey: 'api.regions.yemen', lat: 15.369, lng: 44.191, keys: ['yemen', 'houthi', 'sanaa', "sana'a", 'houthis'] },
+  { id: 'beirut', labelKey: 'api.regions.beirut', lat: 33.888, lng: 35.495, keys: ['beirut', 'lebanon', 'hezbollah'] },
+  { id: 'damascus', labelKey: 'api.regions.damascus', lat: 33.51, lng: 36.291, keys: ['damascus', 'syria'] },
+  { id: 'baghdad', labelKey: 'api.regions.baghdad', lat: 33.338, lng: 44.394, keys: ['baghdad', 'iraq'] },
+  { id: 'amman', labelKey: 'api.regions.amman', lat: 31.953, lng: 35.91, keys: ['amman', 'jordan'] },
+  { id: 'muscat', labelKey: 'api.regions.muscat', lat: 23.588, lng: 58.382, keys: ['muscat', 'oman'] },
+  { id: 'gulf', labelKey: 'api.regions.persianGulf', lat: 26.5, lng: 52.0, keys: ['persian gulf', 'arabian gulf', 'gulf'] },
+  { id: 'iran', labelKey: 'api.regions.iran', lat: 32.4, lng: 53.7, keys: ['iran', 'iranian', 'irgc'] },
+  { id: 'israel', labelKey: 'api.regions.israel', lat: 31.5, lng: 34.75, keys: ['israel', 'israeli', 'idf', 'iron dome'] },
+  { id: 'uae', labelKey: 'api.regions.uae', lat: 24.3, lng: 54.5, keys: ['uae', 'united arab emirates', 'emirates'] },
 ];
 
 /** Headline must look like a military strike / aerial attack event. */
@@ -186,6 +186,7 @@ async function parseFeed(
 
 /** RSS proxy → Gulf/Iran/Israel strike geopin layer for the Maps canvas. */
 async function handle() {
+  const t = await mapsText();
   try {
     const batches = await Promise.all(
       FEEDS.map((f) => parseFeed(f.url, f.source)),
@@ -212,7 +213,7 @@ async function handle() {
         lat: item.region.lat + jitterLat,
         lng: item.region.lng + jitterLng,
         label: item.title.slice(0, 140),
-        detail: `${item.source} · ${item.region.label}`,
+        detail: `${item.source} · ${t(item.region.labelKey)}`,
         color: item.color,
         size: 9,
         href: item.url || undefined,
@@ -228,7 +229,7 @@ async function handle() {
     return mapsPinResponse(
       [],
       {
-        error: err instanceof Error ? err.message : 'Gulf strikes fetch failed',
+        error: err instanceof Error ? err.message : t('api.errors.gulfStrikesFailed'),
         empty: true,
       },
       { status: 502 },

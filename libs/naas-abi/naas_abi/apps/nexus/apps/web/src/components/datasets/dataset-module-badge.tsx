@@ -8,6 +8,7 @@
  */
 import { useCallback, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import { badgeVariants } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
 import { orchestrationsModuleHref, readableModule, type NamespaceLineage } from './dataset-lineage-model';
@@ -15,13 +16,14 @@ import type { DatasetInfo, DatasetsScope } from './datasets-types';
 import './dataset-lineage.css';
 
 export function ModuleBadge({ moduleId, href, onNavigate }: { moduleId: string; href: string; onNavigate?: (href: string) => void }) {
+  const t = useTranslations('datasets.lineage');
   const { label, full } = readableModule(moduleId);
   return (
     <a
       className={cn(badgeVariants({ variant: 'neutral' }), 'dataset-module-badge')}
       href={href}
       data-module-badge={moduleId}
-      title={`Published by ${full ?? moduleId}: its jobs in Orchestrations`}
+      title={t('moduleBadgeHint', { module: full ?? moduleId })}
       // Inside the card (a button): the badge goes to Orchestrations, not to the namespace.
       onClick={(event: MouseEvent<HTMLAnchorElement>) => {
         event.stopPropagation();

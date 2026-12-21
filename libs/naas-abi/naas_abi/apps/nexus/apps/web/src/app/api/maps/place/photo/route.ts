@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 
 import { resolveGoogleMapsApiKey } from '../../_google';
-import { MAPS_USER_AGENT, mapsJson } from '../../_lib';
+import { MAPS_USER_AGENT, mapsJson, mapsText } from '../../_lib';
 import { parsePlacePhotoRef, placePhotoUpstreamUrl } from './photo';
 import { mapsRoute } from '../../_guard';
 
@@ -37,8 +37,9 @@ async function handle(req: Request) {
       },
     });
   } catch (err) {
+    const t = await mapsText();
     return mapsJson(
-      { error: err instanceof Error ? err.message : 'Place photo failed' },
+      { error: err instanceof Error ? err.message : t('api.errors.placePhotoFailed') },
       { status: 502 },
     );
   }

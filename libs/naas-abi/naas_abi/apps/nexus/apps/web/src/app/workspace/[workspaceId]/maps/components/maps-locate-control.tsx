@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
+import { useTranslations } from 'next-intl';
 import { Loader2, LocateFixed } from 'lucide-react';
 import type { Map as LeafletMap, Marker } from 'leaflet';
 
@@ -15,22 +16,15 @@ export interface MapsLocateControlProps {
   onLocated?: () => void;
 }
 
-const LOCATE_HINT_DEFAULT = 'Go to your current location on the map.';
+type LocateError = 'unavailable' | 'denied' | 'failed';
 
-function locateBlockedHint(reason: string | null): string {
-  if (reason === 'Geolocation is not available.') {
-    return 'Location is not available in this browser.';
-  }
-  if (reason === 'Location permission denied.') {
-    return 'Location access is blocked. Allow location for this site in your browser settings, then reload.';
-  }
-  return 'Your location could not be used. Check browser permissions and try again.';
-}
+const BLOCKED_HINT = { unavailable: 'hintUnavailable', denied: 'hintDenied', failed: 'hintFailed' } as const;
 
 export function MapsLocateControl({ mapRef, leafletRef, mapReady = true, onLocated }: MapsLocateControlProps) {
+  const t = useTranslations('maps.locate');
   const markerRef = useRef<Marker | null>(null);
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<LocateError | null>(null);
   const [locationBlocked, setLocationBlocked] = useState(false);
   const [mount, setMount] = useState<HTMLElement | null>(null);
 
@@ -67,7 +61,7 @@ export function MapsLocateControl({ mapRef, leafletRef, mapReady = true, onLocat
     if (!mapReady || typeof navigator === 'undefined') return;
     if (!navigator.geolocation) {
       setLocationBlocked(true);
-      setError('Geolocation is not available.');
+      setError('unavailable');
       return;
     }
     let cancelled = false;
@@ -81,7 +75,7 @@ export function MapsLocateControl({ mapRef, leafletRef, mapReady = true, onLocat
         const sync = () => {
           const denied = status.state === 'denied';
           setLocationBlocked(denied);
-          if (denied) setError('Location permission denied.');
+          if (denied) setError('denied');
           else setError(null);
         };
         sync();
@@ -100,7 +94,7 @@ export function MapsLocateControl({ mapRef, leafletRef, mapReady = true, onLocat
     setError(null);
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
       setLocationBlocked(true);
-      setError('Geolocation is not available.');
+      setError('unavailable');
       return;
     }
     const map = mapRef.current;
@@ -115,7 +109,7 @@ export function MapsLocateControl({ mapRef, leafletRef, mapReady = true, onLocat
         const lat = pos.coords.latitude;
         const lng = pos.coords.longitude;
         markerRef.current?.remove();
-        markerRef.current = createUserLocationMarker(L, map, lat, lng);
+        markerRef.current = createUserLocationMarker(L, map, lat, lng, t('you'));
         onLocated?.();
         flyMapToUserLocation(map, lat, lng, pos.coords.accuracy);
       },
@@ -123,15 +117,15 @@ export function MapsLocateControl({ mapRef, leafletRef, mapReady = true, onLocat
         setPending(false);
         const denied = geoError.code === geoError.PERMISSION_DENIED;
         if (denied) setLocationBlocked(true);
-        setError(denied ? 'Location permission denied.' : 'Could not get your location.');
+        setError(denied ? 'denied' : 'failed');
       },
       { enableHighAccuracy: true, timeout: 12_000, maximumAge: 30_000 },
     );
-  }, [leafletRef, mapReady, mapRef, onLocated]);
+  }, [leafletRef, mapReady, mapRef, onLocated, t]);
 
   if (!mount) return null;
 
-  const blockedHint = locationBlocked ? locateBlockedHint(error) : null;
+  const blockedHint = locationBlocked ? t(BLOCKED_HINT[error ?? 'failed']) : null;
   const controlDisabled = pending || !mapReady || locationBlocked;
 
   return createPortal(
@@ -146,9 +140,9 @@ export function MapsLocateControl({ mapRef, leafletRef, mapReady = true, onLocat
       <button
         type="button"
         className={`maps-locate-control__btn${locationBlocked ? ' maps-locate-control__btn--blocked' : ''}`}
-        aria-label="Go to your location"
+        aria-label={t('goTo')}
         aria-describedby={blockedHint ? 'maps-locate-hint' : undefined}
-        title={!locationBlocked ? LOCATE_HINT_DEFAULT : undefined}
+        title={!locationBlocked ? t('hintDefault') : undefined}
         disabled={controlDisabled}
         onClick={locate}
       >

@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Download, Loader2, Play, Upload } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { msg, useText, type Message, type Text } from '@/i18n/message';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input, Select, Textarea } from '@/components/ui/input';
@@ -35,13 +37,11 @@ export type LayerDataSource = 'geojson' | 'sparql' | 'feed';
 
 const LAYOUT_ID = /^[a-z0-9][a-z0-9-]{0,47}$/;
 
-function layoutSlugError(slug: string, isNew: boolean, takenIds: ReadonlySet<string>): string | null {
+function layoutSlugError(slug: string, isNew: boolean, takenIds: ReadonlySet<string>): Message | null {
   if (!isNew) return null;
   if (!slug) return null;
-  if (!LAYOUT_ID.test(slug)) {
-    return 'Lowercase letters, digits and dashes, starting with a letter or digit (max 48).';
-  }
-  if (slug === ALL_LAYERS_ID || takenIds.has(slug)) return 'This slug is already used by another layer.';
+  if (!LAYOUT_ID.test(slug)) return msg('maps.layerEditor.slugFormat');
+  if (slug === ALL_LAYERS_ID || takenIds.has(slug)) return msg('maps.layerEditor.slugTaken');
   return null;
 }
 
@@ -73,6 +73,9 @@ export function MapsLayerEditorForm({
   onSavedWorkspace: (layout: WorkspaceMapLayout) => void;
   onSavedGeoJson: (layerId: string) => void;
 }) {
+  const t = useTranslations('maps.layerEditor');
+  const tc = useTranslations('common');
+  const text = useText();
   const isEdit = workspaceLayout !== null;
   const isNew = !isEdit;
   const readOnly = !canEdit;
@@ -94,7 +97,8 @@ export function MapsLayerEditorForm({
   const [geoJsonText, setGeoJsonText] = useState('');
   const [featureCount, setFeatureCount] = useState<number | null>(null);
   const [preview, setPreview] = useState<LayoutPreview | null>(null);
-  const [errors, setErrors] = useState<string[]>([]);
+  // Ours (messages) and the API's (as received).
+  const [errors, setErrors] = useState<Text[]>([]);
   const [busy, setBusy] = useState<'save' | 'preview' | null>(null);
   const { allDefs: basemapCatalog } = useWorkspaceBasemaps(workspaceId);
   const basemapPickerGroups = useMemo(
@@ -145,7 +149,7 @@ export function MapsLayerEditorForm({
       const geoError = validateGeoJson(text);
       setErrors(geoError ? [geoError] : []);
     } catch {
-      setErrors(['Could not read the file.']);
+      setErrors([msg('maps.layerEditor.readFileFailed')]);
     }
   };
 
@@ -158,7 +162,7 @@ export function MapsLayerEditorForm({
       if (result.errors.length) setErrors(result.errors);
       else setPreview(result);
     } catch (e) {
-      setErrors([e instanceof LayoutApiError ? e.message : 'Could not run the query']);
+      setErrors([e instanceof LayoutApiError ? e.message : msg('maps.layerEditor.runFailed')]);
     } finally {
       setBusy(null);
     }
@@ -166,12 +170,12 @@ export function MapsLayerEditorForm({
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
-    const nextErrors: string[] = [];
-    if (!draft.title.trim()) nextErrors.push('Title is required.');
+    const nextErrors: Text[] = [];
+    if (!draft.title.trim()) nextErrors.push(msg('maps.layerEditor.titleRequired'));
     if (slugErr) nextErrors.push(slugErr);
     const groupLabel = group.trim() || DEFAULT_LAYER_GROUP;
     if (groupLabel.length > MAX_LAYER_GROUP_LENGTH) {
-      nextErrors.push(`Group name is too long (max ${MAX_LAYER_GROUP_LENGTH}).`);
+      nextErrors.push(msg('maps.layerEditor.groupTooLong', { max: MAX_LAYER_GROUP_LENGTH }));
     }
 
     if (source === 'geojson') {
@@ -179,10 +183,10 @@ export function MapsLayerEditorForm({
       if (geoError) nextErrors.push(geoError);
     } else if (source === 'feed') {
       if (!(draft.feed_url ?? '').startsWith('/api/')) {
-        nextErrors.push('Feed path must start with /api/.');
+        nextErrors.push(msg('maps.layerEditor.feedPathPrefix'));
       }
     } else if (!draft.query.trim()) {
-      nextErrors.push('SPARQL query is required.');
+      nextErrors.push(msg('maps.layerEditor.queryRequired'));
     }
 
     if (nextErrors.length) {
@@ -221,7 +225,7 @@ export function MapsLayerEditorForm({
       }
 
       if (!canEdit) {
-        setErrors(['Only workspace owners and admins can save workspace layers.']);
+        setErrors([msg('maps.layerEditor.adminOnlySave')]);
         return;
       }
 
@@ -255,7 +259,7 @@ export function MapsLayerEditorForm({
       setErrors(
         e instanceof LayoutApiError && e.errors.length
           ? e.errors
-          : [e instanceof Error ? e.message : 'Could not save the layer'],
+          : [e instanceof Error ? e.message : msg('maps.layerEditor.saveFailed')],
       );
     } finally {
       setBusy(null);
@@ -274,14 +278,14 @@ export function MapsLayerEditorForm({
     <form id={formId} className="maps-new-layer-form" onSubmit={(e) => void submit(e)}>
       {errors.length > 0 && (
         <ul className="maps-new-layer-form__errors" data-testid="maps-layer-editor-errors">
-          {errors.map((error) => (
-            <li key={error}>{error}</li>
+          {errors.map((error, index) => (
+            <li key={index}>{text(error)}</li>
           ))}
         </ul>
       )}
 
       {!isEdit ? (
-        <div className="maps-layer-source-tabs" role="tablist" aria-label="Layer data source">
+        <div className="maps-layer-source-tabs" role="tablist" aria-label={t('sourceLabel')}>
           <button
             type="button"
             role="tab"
@@ -296,7 +300,7 @@ export function MapsLayerEditorForm({
             role="tab"
             aria-selected={source === 'sparql'}
             disabled={!canEdit}
-            title={canEdit ? undefined : 'SPARQL layers require workspace admin'}
+            title={canEdit ? undefined : t('sparqlAdminOnly')}
             className={source === 'sparql' ? 'maps-layer-source-tabs__btn--active' : undefined}
             onClick={() => canEdit && setSource('sparql')}
           >
@@ -307,7 +311,7 @@ export function MapsLayerEditorForm({
             role="tab"
             aria-selected={source === 'feed'}
             disabled={!canEdit}
-            title={canEdit ? 'A feed from a Nexus API path (pins or GeoJSON); add layers for its feature types' : 'Feeds require workspace admin'}
+            title={canEdit ? t('feedTabHint') : t('feedAdminOnly')}
             className={source === 'feed' ? 'maps-layer-source-tabs__btn--active' : undefined}
             onClick={() => {
               if (!canEdit) return;
@@ -315,31 +319,31 @@ export function MapsLayerEditorForm({
               setDraft((d) => ({ ...d, feed_url: d.feed_url || '/api/' }));
             }}
           >
-            API feed
+            {t('apiFeed')}
           </button>
         </div>
       ) : null}
 
       {source !== 'geojson' && !canEdit ? (
         <p className="maps-new-layer-form__hint-block">
-          Workspace layers and layer feeds can only be created or edited by workspace owners and admins.
+          {t('adminOnlyEdit')}
         </p>
       ) : null}
 
       <label className="maps-new-layer-form__field">
-        <span>Title</span>
+        <span>{t('title')}</span>
         <Input
           value={draft.title}
           disabled={readOnly}
           onChange={(e) => setDraftField('title', e.target.value)}
-          placeholder="Sites, offices, assets…"
+          placeholder={t('titlePlaceholder')}
           data-testid="maps-new-layer-title"
         />
       </label>
 
       {isNew ? (
         <label className="maps-new-layer-form__field">
-          <span>Layer slug</span>
+          <span>{t('slug')}</span>
           <Input
             value={slug}
             disabled={readOnly}
@@ -353,24 +357,24 @@ export function MapsLayerEditorForm({
             data-testid="maps-new-layer-slug"
           />
           <span className="maps-new-layer-form__hint-block">
-            Derived from the title; used in the map URL and layer list. You can edit it before saving.
+            {t('slugHint')}
           </span>
-          {slugErr ? <span className="maps-new-layer-form__field-error">{slugErr}</span> : null}
+          {slugErr ? <span className="maps-new-layer-form__field-error">{text(slugErr)}</span> : null}
         </label>
       ) : null}
 
       <label className="maps-new-layer-form__field">
-        <span>Description</span>
+        <span>{tc('description')}</span>
         <Input
           value={draft.description}
           disabled={readOnly}
           onChange={(e) => setDraftField('description', e.target.value)}
-          placeholder="Optional"
+          placeholder={tc('optional')}
         />
       </label>
 
       <label className="maps-new-layer-form__field">
-        <span>Layer group</span>
+        <span>{t('group')}</span>
         <Input
           value={group}
           disabled={readOnly}
@@ -386,13 +390,13 @@ export function MapsLayerEditorForm({
           ))}
         </datalist>
         <span className="maps-new-layer-form__hint-block">
-          Pick a group in use or type a new one. Layers with the same group are listed together.
+          {t('groupHint')}
         </span>
       </label>
 
       <div className="maps-new-layer-form__row">
         <label className="maps-new-layer-form__field">
-          <span>Colour</span>
+          <span>{t('colour')}</span>
           <Input
             type="color"
             value={draft.color}
@@ -404,7 +408,7 @@ export function MapsLayerEditorForm({
       </div>
 
       <div className="maps-new-layer-form__field">
-        <span>Icon</span>
+        <span>{t('icon')}</span>
         <MapsIconGallery
           value={draft.icon}
           onChange={(icon) => setDraftField('icon', icon)}
@@ -413,7 +417,7 @@ export function MapsLayerEditorForm({
 
       {source === 'geojson' ? (
         <label className="maps-new-layer-form__field">
-          <span>Default basemap</span>
+          <span>{t('defaultBasemap')}</span>
           <Select
             value={defaultBasemapId}
             disabled={readOnly}
@@ -446,7 +450,7 @@ export function MapsLayerEditorForm({
             ))}
           </Select>
           <span className="maps-form-field__hint">
-            Used when this layer is the only one active on the map (no OpenStreetMap tiles required).
+            {t('defaultBasemapHint')}
           </span>
         </label>
       ) : null}
@@ -457,10 +461,10 @@ export function MapsLayerEditorForm({
             <span>GeoJSON</span>
             <div className="maps-new-layer-form__geo-actions">
               <Button type="button" variant="secondary" size="sm" onClick={() => downloadLayerTemplate()}>
-                <Download size={14} /> Template
+                <Download size={14} /> {t('template')}
               </Button>
               <label className="maps-new-layer-form__file">
-                <Upload size={14} /> Import file
+                <Upload size={14} /> {t('importFile')}
                 <input
                   type="file"
                   accept=".geojson,.json,application/geo+json,application/json"
@@ -482,24 +486,24 @@ export function MapsLayerEditorForm({
             rows={variant === 'modal' ? 10 : 12}
             spellCheck={false}
             className="font-mono text-xs"
-            placeholder={'Paste a FeatureCollection or { "pins": [ … ] }…'}
+            placeholder={t('geoJsonPlaceholder', { legacy: '{ "pins": [ … ] }' })}
             data-testid="maps-new-layer-geojson"
           />
           {featureCount != null ? (
             <p className="maps-new-layer-form__feature-count">
-              {featureCount} point feature{featureCount === 1 ? '' : 's'} ready
+              {t('featuresReady', { count: featureCount })}
             </p>
           ) : null}
           {variant === 'modal' ? (
             <p className="maps-new-layer-form__hint-block">
-              GeoJSON layers are stored in this browser only. Use SPARQL for a layer shared with the workspace.
+              {t('geoJsonBrowserOnly')}
             </p>
           ) : null}
         </div>
       ) : source === 'feed' ? (
         <>
           <label className="maps-new-layer-form__field">
-            <span>Feed path</span>
+            <span>{t('feedPath')}</span>
             <Input
               value={draft.feed_url ?? ''}
               disabled={readOnly}
@@ -509,12 +513,12 @@ export function MapsLayerEditorForm({
               className="font-mono"
             />
             <span className="maps-new-layer-form__hint-block">
-              A path on this Nexus API returning GeoJSON or {'{ "pins": [...] }'}, called with the member&apos;s token.
+              {t('feedPathHint', { legacy: '{ "pins": [...] }' })}
             </span>
           </label>
           <div className="maps-new-layer-form__row">
             <label className="maps-new-layer-form__field">
-              <span>Logo URL</span>
+              <span>{t('logoUrl')}</span>
               <Input
                 value={draft.logo_url ?? ''}
                 disabled={readOnly}
@@ -523,7 +527,7 @@ export function MapsLayerEditorForm({
               />
             </label>
             <label className="maps-new-layer-form__field">
-              <span>Count label</span>
+              <span>{t('countLabel')}</span>
               <Input
                 value={draft.meta_label ?? ''}
                 disabled={readOnly}
@@ -533,33 +537,33 @@ export function MapsLayerEditorForm({
             </label>
           </div>
           <label className="maps-new-layer-form__field">
-            <span>Default basemap</span>
+            <span>{t('defaultBasemap')}</span>
             <Select
               value={draft.basemap_id ?? ''}
               disabled={readOnly}
               onChange={(e) => setDraftField('basemap_id', e.target.value)}
             >
-              <option value="">Member&apos;s choice</option>
+              <option value="">{t('membersChoice')}</option>
               {basemapCatalog.map((def) => (
                 <option key={def.id} value={def.id}>
                   {def.label}
                 </option>
               ))}
             </Select>
-            <span className="maps-form-field__hint">Used when this layer is the only one on the map.</span>
+            <span className="maps-form-field__hint">{t('feedBasemapHint')}</span>
           </label>
         </>
       ) : (
         <>
           <div className="maps-new-layer-form__field">
-            <span>Graphs</span>
+            <span>{t('graphs')}</span>
             <p className="maps-new-layer-form__hint-block">
-              Limit the query to specific graphs, or leave none selected to search every graph this workspace can read.
+              {t('graphsHint')}
             </p>
             {graphs === null ? (
-              <p className="text-xs text-muted-foreground">Loading graphs…</p>
+              <p className="text-xs text-muted-foreground">{t('loadingGraphs')}</p>
             ) : graphs.length === 0 ? (
-              <p className="text-xs text-muted-foreground">This workspace cannot read any graph yet.</p>
+              <p className="text-xs text-muted-foreground">{t('noGraphs')}</p>
             ) : (
               <div className="maps-new-layer-form__graphs">
                 {graphs.map((g) => (
@@ -583,7 +587,7 @@ export function MapsLayerEditorForm({
 
           <div className="maps-new-layer-form__field">
             <div className="maps-new-layer-form__geo-head">
-              <span>SPARQL query</span>
+              <span>{t('query')}</span>
               {canEdit && !readOnly ? (
                 <Button
                   type="button"
@@ -593,7 +597,7 @@ export function MapsLayerEditorForm({
                   onClick={() => void runPreview()}
                 >
                   {busy === 'preview' ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
-                  Run
+                  {t('run')}
                 </Button>
               ) : null}
             </div>
@@ -604,14 +608,14 @@ export function MapsLayerEditorForm({
               rows={variant === 'modal' ? 10 : 14}
               onChange={(e) => setDraftField('query', e.target.value)}
               className="font-mono text-xs"
-              aria-label="SPARQL query"
+              aria-label={t('query')}
             />
             {preview ? (
               <div className="mt-2 text-sm">
-                <p className="font-medium">{preview.count} pin{preview.count === 1 ? '' : 's'}</p>
+                <p className="font-medium">{t('pinCount', { count: preview.count })}</p>
                 {preview.features.length > 0 ? (
                   <ul className="mt-1 max-h-36 overflow-auto text-xs text-muted-foreground">
-                    {layoutPreviewPinRows(preview).slice(0, 15).map((pin) => (
+                    {layoutPreviewPinRows(preview, t('unnamedPoint')).slice(0, 15).map((pin) => (
                       <li key={pin.id} className="truncate">
                         <span className="text-foreground">{pin.label}</span> · {pin.lat.toFixed(4)}, {pin.lng.toFixed(4)}
                       </li>
@@ -621,7 +625,7 @@ export function MapsLayerEditorForm({
               </div>
             ) : null}
             <p className="maps-new-layer-form__hint-block">
-              SELECT must project ?label ?lat ?lng. Optional: ?uri ?detail ?graph.
+              {t('queryHint')}
             </p>
           </div>
         </>
@@ -631,7 +635,7 @@ export function MapsLayerEditorForm({
         <div className="flex flex-wrap gap-2 pt-2">
           <Button type="submit" disabled={!canSubmit || readOnly}>
             {busy === 'save' ? <Loader2 size={14} className="animate-spin" /> : null}
-            Save layer
+            {t('save')}
           </Button>
         </div>
       ) : null}

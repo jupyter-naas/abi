@@ -22,7 +22,6 @@ import {
 } from '@/components/database-view/model';
 
 export {
-  FILTER_OPERATOR_LABELS,
   operatorNeedsValue,
   operatorsFor,
   type FilterOperator,

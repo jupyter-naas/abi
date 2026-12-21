@@ -12,7 +12,7 @@ import { useFormatter, useTranslations } from 'next-intl';
 import { createSchema, type DatabaseSchema, type PropertyDef, type RecordGroup, type ViewConfig } from '@/components/database-view/model';
 import { useDatabaseViews, type DatabaseViewsOptions } from '@/components/database-view/use-database-views';
 import { ViewBar, type ViewTypeDef } from '@/components/database-view/view-bar';
-import { DatabaseBody } from '@/components/database-view/views';
+import { DatabaseBody, useGroupLabel } from '@/components/database-view/views';
 import { OntologyTopicIcon } from '@/components/ontology/ontology-topic-icon';
 import { UsersExportMenu } from '@/components/settings/users-table/users-table-actions';
 import { downloadTableExport, type UsersExportFormat } from '@/components/settings/users-table/users-table-export';
@@ -232,6 +232,7 @@ export function GraphIndividualsDatabase({
 }) {
   const t = useTranslations('graph.graphIndividualsDatabase');
   const tc = useTranslations('common');
+  const groupLabel = useGroupLabel();
   const schema = useIndividualsSchema();
   const { options, types } = useIndividualViews();
   const views = useDatabaseViews(workspaceId, options);
@@ -322,7 +323,7 @@ export function GraphIndividualsDatabase({
           {view.type === 'gallery' ? (
             visibleGroups.map((group) => {
               const grid = (
-                <div className="ontology-dashboard-grid" aria-label={group.key === '__all__' ? t('instances') : group.label}>
+                <div className="ontology-dashboard-grid" aria-label={group.key === '__all__' ? t('instances') : groupLabel(group)}>
                   {group.records.map((record) => (
                     <IndividualTile key={record.key} schema={schema} record={record} index={index++} visible={view.visible} onOpen={() => open(record)} />
                   ))}
@@ -331,9 +332,9 @@ export function GraphIndividualsDatabase({
               return group.key === '__all__' ? (
                 <div key={group.key}>{grid}</div>
               ) : (
-                <section className="ontology-dashboard-group" key={group.key} aria-label={group.label}>
+                <section className="ontology-dashboard-group" key={group.key} aria-label={groupLabel(group)}>
                   <h3>
-                    {group.label}
+                    {groupLabel(group)}
                     <span>{group.records.length}</span>
                   </h3>
                   {grid}

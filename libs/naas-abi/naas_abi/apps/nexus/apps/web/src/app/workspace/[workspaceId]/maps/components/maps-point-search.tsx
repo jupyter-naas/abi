@@ -9,6 +9,7 @@ import {
   type WheelEvent,
 } from 'react';
 import { Search, X } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 
 import type { MapsPinMarker } from '../lib/leaflet-map';
 import { searchMapPins } from '../lib/maps-pin-search';
@@ -47,9 +48,10 @@ export function MapsPointSearch({
   onQueryChange,
   liveEdit = false,
   onSearchSubmit,
-  placeholder = 'Search points…',
+  placeholder,
   onResultsOpen,
 }: MapsPointSearchProps) {
+  const t = useTranslations('maps.pointSearch');
   const [draft, setDraft] = useState(query);
   const [submittedQuery, setSubmittedQuery] = useState<string | null>(null);
 
@@ -118,7 +120,7 @@ export function MapsPointSearch({
     <div
       className="maps-point-search__results"
       role="listbox"
-      aria-label="Search results"
+      aria-label={t('results')}
       onWheel={stopMapWheel}
     >
       {results.length ? (
@@ -142,7 +144,7 @@ export function MapsPointSearch({
           );
         })
       ) : (
-        <p className="maps-point-search__empty">No points match &ldquo;{submittedQuery}&rdquo;</p>
+        <p className="maps-point-search__empty">{t('noMatch', { query: submittedQuery ?? '' })}</p>
       )}
     </div>
   ) : children ? (
@@ -164,9 +166,9 @@ export function MapsPointSearch({
                 enterKeyHint="search"
                 value={displayValue}
                 disabled={disabled}
-                aria-label={recordPanelMode ? 'Search locations' : 'Search map points'}
+                aria-label={recordPanelMode ? t('searchLocations') : t('searchPoints')}
                 aria-expanded={showDropdown}
-                placeholder={placeholder}
+                placeholder={placeholder ?? t('placeholder')}
                 autoComplete="off"
                 onChange={(event) => {
                   const next = event.target.value;
@@ -180,7 +182,7 @@ export function MapsPointSearch({
                 <button
                   type="button"
                   className="maps-point-search__clear"
-                  aria-label="Clear search"
+                  aria-label={t('clear')}
                   onClick={clear}
                 >
                   <X size={14} />

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams } from 'next/navigation';
+import { useFormatter, useTranslations } from 'next-intl';
 import {
   CheckCircle2,
   Clock,
@@ -14,7 +15,9 @@ import {
 } from 'lucide-react';
 import { authFetch } from '@/stores/auth';
 import { cn } from '@/lib/utils';
-import { BranchChip, btnOutline, readJson, timeAgo } from '../pulls/_components/prkit';
+import { useText, type Text } from '@/i18n/message';
+import { duration as formatDuration, type Formatter } from '@/i18n/format';
+import { BranchChip, btnOutline, failureText, readJson, useTimeAgo } from '../pulls/_components/prkit';
 
 interface WorkflowRun {
   id: number;
@@ -52,17 +55,25 @@ function statusUI(status: string): { Icon: typeof CheckCircle2; cls: string; spi
   }
 }
 
-function duration(start: string | null, end: string | null, live: boolean): string {
+/** "42 s", "3 min 05 s": how long a run took (or has taken), in the page's language. */
+function duration(format: Formatter, start: string | null, end: string | null, live: boolean): string {
   if (!start) return '';
   const s = new Date(start).getTime();
   const e = live || !end ? Date.now() : new Date(end).getTime();
   if (Number.isNaN(s) || Number.isNaN(e) || e < s) return '';
   const sec = Math.round((e - s) / 1000);
-  if (sec < 60) return `${sec}s`;
-  return `${Math.floor(sec / 60)}m ${sec % 60}s`;
+  if (sec < 60) return formatDuration(format, sec * 1000);
+  const unit = (value: number, name: 'minute' | 'second') =>
+    format.number(value, { style: 'unit', unit: name, unitDisplay: 'narrow' });
+  return `${unit(Math.floor(sec / 60), 'minute')} ${unit(sec % 60, 'second')}`;
 }
 
 export default function RepoActionsPage() {
+  const t = useTranslations('code.actions');
+  const tc = useTranslations('common');
+  const text = useText();
+  const format = useFormatter();
+  const timeAgo = useTimeAgo();
   const params = useParams();
   const workspaceId = typeof params?.workspaceId === 'string' ? params.workspaceId : '';
   const owner = typeof params?.owner === 'string' ? params.owner : '';
@@ -72,7 +83,7 @@ export default function RepoActionsPage() {
 
   const [runs, setRuns] = useState<WorkflowRun[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Text | null>(null);
   const pollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const refresh = useCallback(async () => {
@@ -84,7 +95,7 @@ export default function RepoActionsPage() {
       setRuns(data);
       setError(null);
     } catch (e) {
-      setError((e as Error).message);
+      setError(failureText(e));
     } finally {
       setLoading(false);
     }
@@ -107,35 +118,36 @@ export default function RepoActionsPage() {
   return (
     <div className="flex h-full flex-col">
       <div className="flex flex-shrink-0 items-center gap-2 border-b border-border/50 px-4 py-2">
-        <span className="text-sm font-medium">Workflow runs</span>
-        <span className="text-xs text-muted-foreground">{runs.length}</span>
+        <span className="text-sm font-medium">{t('title')}</span>
+        <span className="text-xs text-muted-foreground">{format.number(runs.length)}</span>
         <button
           onClick={() => void refresh()}
           className={cn(btnOutline, 'ml-auto px-2.5 py-1 text-xs')}
         >
           <RefreshCw size={14} />
-          Refresh
+          {tc('refresh')}
         </button>
       </div>
 
       {error && (
         <div className="border-b border-red-500/20 bg-red-500/10 px-4 py-2 text-xs text-red-600">
-          {error}
+          {text(error)}
         </div>
       )}
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         {loading ? (
           <div className="flex items-center justify-center gap-2 p-8 text-sm text-muted-foreground">
-            <Loader2 size={16} className="animate-spin" /> Loading…
+            <Loader2 size={16} className="animate-spin" /> {tc('loading')}
           </div>
         ) : runs.length === 0 ? (
           <div className="flex flex-col items-center justify-center gap-2 p-12 text-center text-sm text-muted-foreground">
             <Play size={26} className="opacity-40" />
-            <p>No workflow runs yet.</p>
+            <p>{t('empty')}</p>
             <p className="text-xs">
-              Add a workflow under <code className="font-mono">.forgejo/workflows/</code> and push to
-              trigger CI.
+              {t.rich('emptyHint', {
+                path: (chunks) => <code className="font-mono">{chunks}</code>,
+              })}
             </p>
           </div>
         ) : (
@@ -143,7 +155,7 @@ export default function RepoActionsPage() {
             {runs.map((r) => {
               const { Icon, cls, spin } = statusUI(r.status);
               const live = RUNNING.has(r.status);
-              const dur = duration(r.run_started_at, r.updated_at, live);
+              const dur = duration(format, r.run_started_at, r.updated_at, live);
               return (
                 <li key={r.id} className="hover:bg-workspace-accent-5">
                   <a
@@ -151,7 +163,7 @@ export default function RepoActionsPage() {
                     target="_blank"
                     rel="noreferrer"
                     className="flex items-start gap-3 px-4 py-3"
-                    title="Open run logs in Forgejo"
+                    title={t('openLogs')}
                   >
                     <Icon size={16} className={cn('mt-0.5 flex-shrink-0', cls, spin && 'animate-spin')} />
                     <div className="min-w-0 flex-1">

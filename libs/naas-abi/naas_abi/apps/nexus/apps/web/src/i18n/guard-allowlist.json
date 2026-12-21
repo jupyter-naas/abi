@@ -47,5 +47,110 @@
     "text": "RDFS:label",
     "file": "src/lib/ontology-page.ts",
     "reason": "The predicate rdfs:label as the metadata coverage card names it, beside SKOS:definition and SKOS:example: an identifier, the same in every language."
+  },
+  {
+    "text": "A database schema needs a title property",
+    "file": "src/components/database-view/model.ts",
+    "reason": "A programming error thrown when a page declares a schema without a title property; it fails the page's tests, no person reads it."
+  },
+  {
+    "text": "grid grid-cols-1 gap-3 md:auto-cols-[minmax(0,1fr)] md:grid-flow-col",
+    "file": "src/components/database-view/views.tsx",
+    "reason": "Tailwind classes of the board's fitted columns, not words."
+  },
+  {
+    "text": "text, headline",
+    "file": "src/components/vectors/vector-search.tsx",
+    "reason": "Placeholder of the keyword search's Text fields: two metadata keys of the points (technical identifiers the API reads), the same in every language."
+  },
+  {
+    "text": "workspace_id is required",
+    "file": "src/stores/datasets.ts",
+    "reason": "A programming error (an API call made outside a workspace); pages show their own message for it (datasetsErrorText), never this text."
+  },
+  {
+    "text": "Unknown error",
+    "file": "src/app/api/speech/route.ts",
+    "reason": "The server's answer to a failed text-to-speech call (`error`), shown by the chat as the server said it, like the API's messages (D6)."
+  },
+  {
+    "text": "Unknown error",
+    "file": "src/app/api/transcribe/route.ts",
+    "reason": "The server's answer to a failed transcription (`error`), shown by the chat as the server said it, like the API's messages (D6)."
+  },
+  {
+    "text": "git config http. .sslVerify false",
+    "file": "src/app/workspace/[workspaceId]/code/r/[owner]/[repo]/branches/page.tsx",
+    "reason": "A git command line shown to paste in a terminal (trust the local self-signed certificate): code, the same in every language."
+  },
+  {
+    "text": "git remote add origin git branch -M main git push -u origin main",
+    "file": "src/app/workspace/[workspaceId]/code/r/[owner]/[repo]/branches/page.tsx",
+    "reason": "Git command lines shown to paste in a terminal (remote URL and branch filled in): code, the same in every language."
+  },
+  {
+    "text": "git clone",
+    "file": "src/app/workspace/[workspaceId]/code/r/[owner]/[repo]/page.tsx",
+    "reason": "The git clone command line shown to copy (the clone URL filled in): code, the same in every language."
+  },
+  {
+    "text": "README.md",
+    "file": "src/app/workspace/[workspaceId]/code/r/[owner]/[repo]/page.tsx",
+    "reason": "The file name of the README shown above its rendering, a file name, not words."
+  },
+  {
+    "text": "private, no-store",
+    "file": "src/app/api/maps/_lib.ts",
+    "reason": "A Cache-Control header value, not words."
+  },
+  {
+    "text": "AISStream",
+    "file": "src/app/api/maps/ais/store.ts",
+    "reason": "Brand name of the data provider, shown as the source title."
+  },
+  {
+    "text": "AISStream connect failed",
+    "file": "src/app/api/maps/ais/stream.ts",
+    "reason": "Diagnostic of the background AIS socket, kept in process state outside any request (no language to read); the proxy shows the provider's own message when there is one."
+  },
+  {
+    "text": "adsb.lol (ODbL)",
+    "file": "src/app/api/maps/flights/route.ts",
+    "reason": "Brand name and licence of the data provider (attribution as the licence words it)."
+  },
+  {
+    "text": "Cited",
+    "file": "src/app/api/maps/place/place.ts",
+    "reason": "Photo kind returned in the place card as received by the client, which compares and shows it; the contract is pinned by place/route.test.ts. Client translation belongs to the maps page (maps-record-media)."
+  },
+  {
+    "text": "Street View",
+    "file": "src/app/api/maps/place/place.ts",
+    "reason": "Google product name used as the place card's photo kind (see Cited)."
+  },
+  {
+    "text": "Open-Meteo",
+    "file": "src/app/workspace/[workspaceId]/maps/components/maps-temperature.tsx",
+    "reason": "The data provider's brand name, shown as the source link of the Temperature layer."
+  },
+  {
+    "text": "GeoJSON",
+    "file": "src/app/workspace/[workspaceId]/maps/components/maps-layer-editor-form.tsx",
+    "reason": "A data format name (the GeoJSON source tab and section title), the same in every language."
+  },
+  {
+    "text": "Example point",
+    "file": "src/app/workspace/[workspaceId]/maps/lib/maps-imported-layers.ts",
+    "reason": "Sample data inside the downloadable GeoJSON template, a file the person edits, not interface text."
+  },
+  {
+    "text": "GeoJSON",
+    "file": "src/app/workspace/[workspaceId]/maps/components/maps-new-basemap-modal.tsx",
+    "reason": "A data format name (the label of the GeoJSON field), the same in every language."
+  },
+  {
+    "text": "GCP · abi-naas-app · us-central1-a",
+    "file": "src/app/workspace/[workspaceId]/maps/lib/datasets.ts",
+    "reason": "The deployment server's technical identifier (cloud, project, zone) shown on its presence pin, not language."
   }
 ]

@@ -2,6 +2,7 @@
 import { act, createElement, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { withIntl } from '@/i18n/testing';
 import { MapsFeedCanvas } from './maps-feed-canvas';
 import type { MapsFeedResult } from '../lib/maps-feed';
 import type { MapsPinMarker } from '../lib/leaflet-map';
@@ -62,7 +63,7 @@ afterEach(async () => {
 });
 
 function renderFeed(fetchPins: (signal: AbortSignal) => Promise<MapsPinMarker[] | MapsFeedResult>, key = 'offices') {
-  return createElement(StrictMode, null, createElement(MapsFeedCanvas, {
+  return withIntl(createElement(StrictMode, null, createElement(MapsFeedCanvas, {
     key,
     title: 'Company offices',
     loadingLabel: 'Loading locations',
@@ -72,7 +73,7 @@ function renderFeed(fetchPins: (signal: AbortSignal) => Promise<MapsPinMarker[] 
     workspaceId: 'ws-test',
     basemapId: 'openstreetmap',
     basemapDefs,
-  }));
+  })));
 }
 
 async function waitForUI(assertion: () => void) {
@@ -279,7 +280,7 @@ it('lists a country group under the search box, then one of its locations', asyn
     {id:'a:3',label:'Lima office',country:'Peru',lat:-12.04,lng:-77.04,layerId:'a',layerColor:'#ff0000',feedId:'a',feedTitle:'Offices',featureId:'3'},
   ];
   vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('Offline')));
-  await act(async () => root.render(createElement(MapsFeedCanvas, {
+  await act(async () => root.render(withIntl(createElement(MapsFeedCanvas, {
     title: 'Offices',
     loadingLabel: 'Loading',
     readyMeta: count => `${count} locations`,
@@ -289,7 +290,7 @@ it('lists a country group under the search box, then one of its locations', asyn
     fitMaxZoom: 2,
     basemapId: 'openstreetmap',
     basemapDefs,
-  })));
+  }))));
   await waitForUI(() => expect(host.querySelectorAll('.maps-pin-icon--cluster')).toHaveLength(2));
   // Locations sits next to the search field, not in the toolbar.
   expect(host.querySelector('.maps-point-search .maps-country-filter__toggle')).toBeTruthy();

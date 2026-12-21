@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import {
   ArrowLeft,
   Code,
@@ -20,6 +21,8 @@ import { authFetch } from '@/stores/auth';
 import { useCodeStore, useEnsureSelectedRepo } from '@/stores/code';
 import { cn } from '@/lib/utils';
 import { PrivateGate } from '@/components/view-as/private-to-person';
+import { useText, type Text } from '@/i18n/message';
+import { failureText, readJson, RequestError } from '../r/[owner]/[repo]/pulls/_components/prkit';
 
 interface Environment {
   id: string;
@@ -70,30 +73,9 @@ function randomWorkspaceName(): string {
   return `${pick(WS_ADJECTIVES)}-${pick(WS_NOUNS)}-${suffix}`;
 }
 
-class HttpError extends Error {
-  status: number;
-  constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
-  }
-}
-
-async function readJson<T>(res: Response): Promise<T> {
-  if (!res.ok) {
-    let detail = `Request failed (${res.status})`;
-    try {
-      const body = (await res.json()) as { detail?: string };
-      if (body?.detail) detail = body.detail;
-    } catch {
-      // non-JSON error body — keep the generic message
-    }
-    throw new HttpError(res.status, detail);
-  }
-  return (await res.json()) as T;
-}
-
 function PhasePill({ phase, ready }: { phase: string; ready: boolean }) {
-  const label = phase === 'running' && !ready ? 'starting' : phase;
+  const t = useTranslations('code.workspaces');
+  const label = t('phase', { phase: phase === 'running' && !ready ? 'starting' : phase });
   const tone =
     phase === 'running' && ready
       ? 'bg-emerald-500/15 text-emerald-600'
@@ -111,14 +93,18 @@ function PhasePill({ phase, ready }: { phase: string; ready: boolean }) {
 
 /** The person's coding environments are private in a view: none is asked for. */
 export default function CodeWorkspacesPage() {
+  const t = useTranslations('code.workspaces');
   return (
-    <PrivateGate what="Coding environments">
+    <PrivateGate what={t('private')}>
       <IdePage />
     </PrivateGate>
   );
 }
 
 function IdePage() {
+  const t = useTranslations('code.workspaces');
+  const tc = useTranslations('common');
+  const text = useText();
   const params = useParams();
   const workspaceId = typeof params?.workspaceId === 'string' ? params.workspaceId : '';
   const searchParams = useSearchParams();
@@ -137,7 +123,7 @@ function IdePage() {
   const [sourceBranch, setSourceBranch] = useState(searchParams.get('source') ?? 'main');
   const [newBranch, setNewBranch] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Text | null>(null);
   const [logs, setLogs] = useState<string[]>([]);
   const pollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const logsEndRef = useRef<HTMLDivElement>(null);
@@ -149,7 +135,7 @@ function IdePage() {
       );
       setEnvironments(data);
     } catch (e) {
-      setError((e as Error).message);
+      setError(failureText(e));
     } finally {
       setListLoading(false);
     }
@@ -166,7 +152,7 @@ function IdePage() {
           useCodeStore.getState().setRuntimeMeta({ coderUiUrl: data.ui_url });
         }
       } catch (e) {
-        setError((e as Error).message);
+        setError(failureText(e));
       }
     },
     [wsQuery],
@@ -183,10 +169,10 @@ function IdePage() {
           await fetchAccess(envId);
         }
       } catch (e) {
-        setError((e as Error).message);
+        setError(failureText(e));
         // The open environment vanished (deleted) or its id is invalid — drop
         // back to the list, which is the source of truth.
-        if (e instanceof HttpError && (e.status === 404 || e.status === 400)) {
+        if (e instanceof RequestError && (e.status === 404 || e.status === 400)) {
           setEnv(null);
           setAccessUrl(null);
           void refreshList();
@@ -204,7 +190,7 @@ function IdePage() {
       setTemplates(data);
       setTemplateId((prev) => prev || (data[0]?.id ?? ''));
     } catch (e) {
-      setError((e as Error).message);
+      setError(failureText(e));
     }
   }, [wsQuery]);
 
@@ -218,7 +204,7 @@ function IdePage() {
         data.some((b) => b.name === prev) ? prev : (data[0]?.name ?? 'main'),
       );
     } catch (e) {
-      setError((e as Error).message);
+      setError(failureText(e));
     }
   }, [wsQuery, repoParam]);
 
@@ -388,7 +374,7 @@ function IdePage() {
       void refreshList();
       if (data.phase === 'running' && data.agent_ready) await fetchAccess(data.id);
     } catch (e) {
-      setError((e as Error).message);
+      setError(failureText(e));
     } finally {
       setBusy(false);
     }
@@ -423,7 +409,7 @@ function IdePage() {
       setEnv(data);
       if (data.phase === 'running' && data.agent_ready) await fetchAccess(data.id);
     } catch (e) {
-      setError((e as Error).message);
+      setError(failureText(e));
     } finally {
       setBusy(false);
     }
@@ -443,7 +429,7 @@ function IdePage() {
       }
       await refreshList();
     } catch (e) {
-      setError((e as Error).message);
+      setError(failureText(e));
     } finally {
       setBusy(false);
     }
@@ -459,7 +445,7 @@ function IdePage() {
               className="flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-xs font-medium hover:bg-workspace-accent-10"
             >
               <ArrowLeft size={14} />
-              Workspaces
+              {t('back')}
             </button>
             <span className="truncate text-sm font-medium">{env.name}</span>
             <PhasePill phase={env.phase} ready={env.agent_ready} />
@@ -470,7 +456,7 @@ function IdePage() {
                 className="flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-xs font-medium hover:bg-workspace-accent-10 disabled:opacity-50"
               >
                 {env.phase === 'stopped' ? <Play size={14} /> : <Square size={14} />}
-                {env.phase === 'stopped' ? 'Resume' : 'Pause'}
+                {env.phase === 'stopped' ? t('resume') : t('pause')}
               </button>
               <button
                 onClick={() => void refreshStatus(env.id)}
@@ -478,16 +464,16 @@ function IdePage() {
                 className="flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-xs font-medium hover:bg-workspace-accent-10 disabled:opacity-50"
               >
                 <RefreshCw size={14} />
-                Refresh
+                {tc('refresh')}
               </button>
               {env.phase === 'running' && env.agent_ready && (
                 <button
                   onClick={() => void openPreview(env.id)}
-                  title="Open your running dev server in a new tab"
+                  title={t('previewHint')}
                   className="flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-xs font-medium hover:bg-workspace-accent-10"
                 >
                   <Globe size={14} />
-                  Preview
+                  {tc('preview')}
                 </button>
               )}
               {accessUrl && (
@@ -498,7 +484,7 @@ function IdePage() {
                   className="flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-xs font-medium hover:bg-workspace-accent-10"
                 >
                   <ExternalLink size={14} />
-                  Open
+                  {tc('open')}
                 </a>
               )}
               <button
@@ -507,7 +493,7 @@ function IdePage() {
                 className="flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-xs font-medium text-red-600 hover:bg-red-500/10 disabled:opacity-50"
               >
                 <Trash2 size={14} />
-                Delete
+                {tc('delete')}
               </button>
             </div>
           </>
@@ -517,14 +503,14 @@ function IdePage() {
             className="ml-auto flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1 text-xs font-medium hover:bg-workspace-accent-10"
           >
             <RefreshCw size={14} />
-            Refresh
+            {tc('refresh')}
           </button>
         )}
       </header>
 
       {error && (
         <div className="border-b border-red-500/20 bg-red-500/10 px-4 py-2 text-xs text-red-600">
-          {error}
+          {text(error)}
         </div>
       )}
 
@@ -532,52 +518,50 @@ function IdePage() {
         {env ? (
           accessUrl && env.phase === 'running' && env.agent_ready ? (
             <iframe
-              title="Coding workspace editor"
+              title={t('editor')}
               src={accessUrl}
               className="h-full w-full border-0"
               allow="clipboard-read; clipboard-write"
             />
           ) : env.phase === 'running' && env.agent_ready ? (
             <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-              <p className="text-sm font-medium">Local sandbox is ready</p>
+              <p className="text-sm font-medium">{t('sandboxReady')}</p>
               <p className="max-w-md text-xs text-muted-foreground">
-                There is no embedded VS Code in local dev. Browse and edit files under{' '}
-                <strong>Code → Repos</strong>, or ask Abi in chat to change the checkout via
-                the OpenCode harness.
+                {t.rich('sandboxHint', { strong: (chunks) => <strong>{chunks}</strong> })}
               </p>
               {selectedRepoId ? (
                 <Link
                   href={`/workspace/${workspaceId}/code/r/${selectedRepoId}`}
                   className="rounded-md border border-border px-3 py-1.5 text-xs font-medium hover:bg-workspace-accent-10"
                 >
-                  Open repository
+                  {t('openRepository')}
                 </Link>
               ) : (
                 <Link
                   href={`/workspace/${workspaceId}/code/repos`}
                   className="rounded-md border border-border px-3 py-1.5 text-xs font-medium hover:bg-workspace-accent-10"
                 >
-                  Go to repositories
+                  {t('goToRepositories')}
                 </Link>
               )}
             </div>
           ) : env.phase === 'error' ? (
             <div className="flex h-full items-center justify-center px-6 text-center text-sm text-muted-foreground">
-              The workspace failed to start. Try deleting and recreating it.
+              {t('failed')}
             </div>
           ) : env.phase === 'stopped' ? (
             <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
-              Workspace paused. Resume it to start editing.
+              {t('paused')}
             </div>
           ) : (
             <div className="flex h-full flex-col p-4">
               <div className="mb-3 flex items-center gap-2 text-sm text-muted-foreground">
                 <Loader2 size={16} className="animate-spin" />
-                Preparing your workspace… this can take a minute on first start.
+                {t('preparing')}
               </div>
               <div className="min-h-0 flex-1 overflow-auto rounded-md border border-border/60 bg-muted/30 p-3 font-mono text-[11px] leading-relaxed">
                 {logs.length === 0 ? (
-                  <span className="text-muted-foreground opacity-60">Waiting for logs…</span>
+                  <span className="text-muted-foreground opacity-60">{t('waitingLogs')}</span>
                 ) : (
                   logs.map((line, i) => (
                     <div
@@ -596,16 +580,14 @@ function IdePage() {
           <div className="h-full overflow-auto p-6">
             <div className="mx-auto max-w-2xl space-y-6">
               <section className="space-y-2">
-                <h2 className="text-sm font-medium">Your coding workspaces</h2>
+                <h2 className="text-sm font-medium">{t('yours')}</h2>
                 {listLoading ? (
                   <div className="flex items-center gap-2 text-sm text-muted-foreground">
                     <Loader2 size={16} className="animate-spin" />
-                    Loading…
+                    {tc('loading')}
                   </div>
                 ) : environments.length === 0 ? (
-                  <p className="text-xs text-muted-foreground">
-                    No workspaces yet. Create your first one below.
-                  </p>
+                  <p className="text-xs text-muted-foreground">{t('empty')}</p>
                 ) : (
                   <ul className="space-y-2">
                     {environments.map((e) => (
@@ -624,13 +606,13 @@ function IdePage() {
                           className="flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-xs font-medium hover:bg-workspace-accent-10 disabled:opacity-50"
                         >
                           {e.phase === 'stopped' ? <Play size={14} /> : <ExternalLink size={14} />}
-                          Open
+                          {tc('open')}
                         </button>
                         <button
                           onClick={() => remove(e.id)}
                           disabled={busy}
                           className="flex items-center gap-1.5 rounded-md border border-border px-2 py-1.5 text-xs font-medium text-red-600 hover:bg-red-500/10 disabled:opacity-50"
-                          aria-label={`Delete ${e.name}`}
+                          aria-label={t('delete', { name: e.name })}
                         >
                           <Trash2 size={14} />
                         </button>
@@ -643,14 +625,11 @@ function IdePage() {
               <section className="space-y-4 rounded-lg border border-border/60 p-6">
                 <div className="flex items-center gap-2">
                   <Plus size={18} className="text-workspace-accent" />
-                  <h2 className="text-sm font-medium">New coding workspace</h2>
+                  <h2 className="text-sm font-medium">{t('new.title')}</h2>
                 </div>
-                <p className="text-xs text-muted-foreground">
-                  Spin up an isolated browser IDE on a branch of the monorepo. You can pause and
-                  resume it later.
-                </p>
+                <p className="text-xs text-muted-foreground">{t('new.description')}</p>
                 <label className="block space-y-1">
-                  <span className="text-xs font-medium text-muted-foreground">Name</span>
+                  <span className="text-xs font-medium text-muted-foreground">{tc('name')}</span>
                   <div className="flex items-center gap-1.5">
                     <input
                       value={name}
@@ -661,7 +640,7 @@ function IdePage() {
                     <button
                       type="button"
                       onClick={() => setName(randomWorkspaceName())}
-                      title="Suggest a random name"
+                      title={t('new.randomName')}
                       className="flex-shrink-0 rounded-md border border-border p-1.5 text-muted-foreground transition-colors hover:bg-workspace-accent-10 hover:text-foreground"
                     >
                       <Shuffle size={14} />
@@ -669,16 +648,16 @@ function IdePage() {
                   </div>
                 </label>
                 <label className="block space-y-1">
-                  <span className="text-xs font-medium text-muted-foreground">Template</span>
+                  <span className="text-xs font-medium text-muted-foreground">{t('new.template')}</span>
                   <select
                     value={templateId}
                     onChange={(e) => setTemplateId(e.target.value)}
                     className="w-full rounded-md border border-border bg-transparent px-2.5 py-1.5 text-sm outline-none focus:border-workspace-accent"
                   >
-                    {templates.length === 0 && <option value="">No templates available</option>}
-                    {templates.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.name || t.id}
+                    {templates.length === 0 && <option value="">{t('new.noTemplates')}</option>}
+                    {templates.map((template) => (
+                      <option key={template.id} value={template.id}>
+                        {template.name || template.id}
                       </option>
                     ))}
                   </select>
@@ -686,9 +665,7 @@ function IdePage() {
                 {branches.length > 0 && (
                   <>
                     <label className="block space-y-1">
-                      <span className="text-xs font-medium text-muted-foreground">
-                        Source branch
-                      </span>
+                      <span className="text-xs font-medium text-muted-foreground">{t('new.sourceBranch')}</span>
                       <select
                         value={sourceBranch}
                         onChange={(e) => setSourceBranch(e.target.value)}
@@ -702,17 +679,18 @@ function IdePage() {
                       </select>
                     </label>
                     <label className="block space-y-1">
-                      <span className="text-xs font-medium text-muted-foreground">
-                        New branch (optional)
-                      </span>
+                      <span className="text-xs font-medium text-muted-foreground">{t('new.newBranch')}</span>
                       <input
                         value={newBranch}
                         onChange={(e) => setNewBranch(e.target.value)}
-                        placeholder={`branch off ${sourceBranch}`}
+                        placeholder={t('new.branchOff', { branch: sourceBranch })}
                         className="w-full rounded-md border border-border bg-transparent px-2.5 py-1.5 text-sm outline-none focus:border-workspace-accent"
                       />
                       <span className="text-[11px] text-muted-foreground">
-                        Leave empty to work directly on <code>{sourceBranch}</code>.
+                        {t.rich('new.branchHint', {
+                          branch: sourceBranch,
+                          code: (chunks) => <code>{chunks}</code>,
+                        })}
                       </span>
                     </label>
                   </>
@@ -723,7 +701,7 @@ function IdePage() {
                   className="flex w-full items-center justify-center gap-2 rounded-md bg-workspace-accent px-3 py-2 text-sm font-medium text-white hover:opacity-90 disabled:opacity-50"
                 >
                   {busy ? <Loader2 size={16} className="animate-spin" /> : <Plus size={16} />}
-                  Create workspace
+                  {t('new.create')}
                 </button>
               </section>
             </div>

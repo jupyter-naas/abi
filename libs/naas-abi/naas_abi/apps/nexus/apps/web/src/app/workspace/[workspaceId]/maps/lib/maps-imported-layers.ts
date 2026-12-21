@@ -1,3 +1,4 @@
+import { msg, type Message } from '@/i18n/message';
 import { legacyGroupLabel } from './maps-layer-groups';
 import {
   buildMapsFeedPayload,
@@ -106,26 +107,26 @@ export function downloadLayerTemplate(): void {
 
 export type ParseGeoJsonResult =
   | { ok: true; collection: MapsLayerFeatureCollection & Record<string, unknown>; featureCount: number }
-  | { ok: false; error: string };
+  | { ok: false; error: Message };
 
 /** Accept FeatureCollection, a single Feature, or legacy `{ pins: [...] }`. */
 export function parseGeoJsonLayerInput(raw: string): ParseGeoJsonResult {
   const trimmed = raw.trim();
   if (!trimmed) {
-    return { ok: false, error: 'Paste GeoJSON or choose a .geojson / .json file.' };
+    return { ok: false, error: msg('maps.importedLayer.empty') };
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(trimmed);
   } catch {
-    return { ok: false, error: 'Invalid JSON. Check commas, quotes, and brackets.' };
+    return { ok: false, error: msg('maps.importedLayer.invalidJson') };
   }
   return normalizeImportedGeoJson(parsed);
 }
 
 export function normalizeImportedGeoJson(parsed: unknown): ParseGeoJsonResult {
   if (!parsed || typeof parsed !== 'object') {
-    return { ok: false, error: 'Expected a GeoJSON object.' };
+    return { ok: false, error: msg('maps.importedLayer.notObject') };
   }
   const record = parsed as Record<string, unknown>;
 
@@ -145,7 +146,7 @@ export function normalizeImportedGeoJson(parsed: unknown): ParseGeoJsonResult {
     if (features.length === 0 && parsed.features.length > 0) {
       return {
         ok: false,
-        error: 'No Point features found. Nexus map layers need Point geometry ([lng, lat]).',
+        error: msg('maps.importedLayer.noPoints'),
       };
     }
     const collection = {
@@ -168,16 +169,14 @@ export function normalizeImportedGeoJson(parsed: unknown): ParseGeoJsonResult {
 
   return {
     ok: false,
-    error: 'Use a FeatureCollection, a single Feature, or legacy `{ "pins": [ ... ] }`.',
+    error: msg('maps.importedLayer.unsupported', { legacy: '{ "pins": [ ... ] }' }),
   };
 }
 
-export function validateLayerSlug(slug: string, takenIds: ReadonlySet<string>): string | null {
-  if (!slug.trim()) return 'Layer slug is required.';
-  if (!LAYER_ID.test(slug)) {
-    return 'Lowercase letters, digits and dashes only (max 48, must start with a letter or digit).';
-  }
-  if (takenIds.has(slug)) return 'This slug is already used by another layer.';
+export function validateLayerSlug(slug: string, takenIds: ReadonlySet<string>): Message | null {
+  if (!slug.trim()) return msg('maps.importedLayer.slugRequired');
+  if (!LAYER_ID.test(slug)) return msg('maps.importedLayer.slugFormat');
+  if (takenIds.has(slug)) return msg('maps.layerEditor.slugTaken');
   return null;
 }
 

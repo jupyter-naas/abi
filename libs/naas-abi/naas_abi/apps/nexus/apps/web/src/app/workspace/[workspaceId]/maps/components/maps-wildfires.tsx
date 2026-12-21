@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { MAPS_PUBLIC_FEEDS } from '../lib/datasets';
 import type { MapsPinMarker } from '../lib/leaflet-map';
 import { wildfiresFeedLegend } from '../lib/maps-layer-feed-legends';
@@ -62,6 +63,7 @@ export async function fetchPins(signal: AbortSignal): Promise<MapsPinMarker[]> {
  * configured on nexus-web (proxied via /api/maps/firms).
  */
 export function MapsWildfires() {
+  const t = useTranslations('maps.feeds.wildfires');
   const [firmsEnabled, setFirmsEnabled] = useState(false);
 
   const onMapReady = useCallback(
@@ -107,13 +109,9 @@ export function MapsWildfires() {
 
   return (
     <MapsFeedCanvas
-      title="Wildfires"
-      loadingLabel="Loading EONET…"
-      readyMeta={(count) =>
-        firmsEnabled
-          ? `VIIRS 24h hotspots (FIRMS) · ${count} named incidents (EONET, 7d)`
-          : `${count} named incidents (EONET, 7d) · FIRMS WMS off (no MAP_KEY)`
-      }
+      title={t('title')}
+      loadingLabel={t('loading')}
+      readyMeta={(count) => t(firmsEnabled ? 'readyFirms' : 'readyNoFirms', { count })}
       sourceHref="https://eonet.gsfc.nasa.gov/"
       sourceLabel="EONET"
       fetchPins={fetchPins}

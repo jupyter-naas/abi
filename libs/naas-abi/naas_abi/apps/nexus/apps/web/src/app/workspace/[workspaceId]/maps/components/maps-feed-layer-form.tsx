@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { Loader2 } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { msg, useText, type Message, type Text } from '@/i18n/message';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input, Select } from '@/components/ui/input';
@@ -45,7 +47,8 @@ export function slugifyLayerId(text: string): string {
  * only: SPARQL feeds have no feature types (every pin belongs to every layer).
  */
 export function useFeedTypes(workspaceId: string, feed: WorkspaceMapLayout | null | undefined) {
-  const [state, setState] = useState<{ types: { label: string; count: number }[] | null; error: string | null }>(
+  const text = useText();
+  const [state, setState] = useState<{ types: { label: string; count: number }[] | null; error: Text | null }>(
     { types: null, error: null },
   );
   // Stored feeds: read one of the feed's objects whole (`all`); API feeds: the feed.
@@ -74,15 +77,17 @@ export function useFeedTypes(workspaceId: string, feed: WorkspaceMapLayout | nul
       .then((result) => setState({ types: collectClassLabels(result.pins), error: null }))
       .catch((e: unknown) => {
         if (!controller.signal.aborted) {
-          setState({ types: [], error: e instanceof Error ? e.message : 'Feed unavailable' });
+          setState({ types: [], error: e instanceof Error ? e.message : msg('maps.feedCanvas.unavailable') });
         }
       });
     return () => controller.abort();
   }, [url]);
-  return state;
+  // `error` stays a string (Settings › Maps reads this hook too), in the page's language.
+  return { types: state.types, error: state.error === null ? null : text(state.error) };
 }
 
-function errorText(error: unknown, fallback: string): string {
+/** The API's errors as it sent them, else ours. */
+function apiErrorText(error: unknown, fallback: Message): Text {
   if (error instanceof LayoutApiError && error.errors.length) return error.errors.join('\n');
   return error instanceof Error ? error.message : fallback;
 }
@@ -107,6 +112,9 @@ export function MapsFeedLayerForm({
   canEdit: boolean;
   onSaved: (layer: WorkspaceFeedLayer) => void;
 }) {
+  const t = useTranslations('maps.feedLayer');
+  const tc = useTranslations('common');
+  const text = useText();
   const isNew = layer === null;
   const startFeed = feeds.find((f) => f.id === (layer?.feed_id ?? initialFeedId)) ?? feeds[0];
   const [draft, setDraft] = useState<FeedLayerDraft>(() =>
@@ -125,7 +133,7 @@ export function MapsFeedLayerForm({
   const [id, setId] = useState(layer?.id ?? '');
   const [idTouched, setIdTouched] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Text | null>(null);
   const readOnly = !canEdit || busy || Boolean(layer?.shared_from);
   const feed = feeds.find((f) => f.id === draft.feed_id) ?? null;
   const { types, error: typesError } = useFeedTypes(workspaceId, feed);
@@ -141,7 +149,7 @@ export function MapsFeedLayerForm({
   const typeRows = useMemo(() => {
     const rows = new Map<string, number | undefined>();
     for (const label of draft.class_labels) rows.set(label, undefined);
-    for (const t of types ?? []) rows.set(t.label, t.count);
+    for (const type of types ?? []) rows.set(type.label, type.count);
     return [...rows].map(([label, count]) => ({ label, count }));
   }, [draft.class_labels, types]);
 
@@ -153,41 +161,39 @@ export function MapsFeedLayerForm({
 
   const save = async () => {
     const layerId = id.trim();
-    if (!draft.title.trim()) return setError('Title is required.');
-    if (!draft.feed_id) return setError('Pick a feed.');
-    if (isNew && !ID_PATTERN.test(layerId)) {
-      return setError('Id must be lowercase letters, digits and dashes (max 48).');
-    }
-    if (isNew && takenIds.has(layerId)) return setError(`Id “${layerId}” is already used.`);
+    if (!draft.title.trim()) return setError(msg('maps.layerEditor.titleRequired'));
+    if (!draft.feed_id) return setError(msg('maps.feedLayer.pickFeed'));
+    if (isNew && !ID_PATTERN.test(layerId)) return setError(msg('maps.feedLayer.idFormat'));
+    if (isNew && takenIds.has(layerId)) return setError(msg('maps.feedLayer.idTaken', { id: layerId }));
     setBusy(true);
     setError(null);
     try {
       onSaved(await feedLayersApi.save(workspaceId, layerId, draft));
     } catch (e) {
-      setError(errorText(e, 'Could not save the layer'));
+      setError(apiErrorText(e, msg('maps.layerEditor.saveFailed')));
     } finally {
       setBusy(false);
     }
   };
 
   if (isNew && feeds.length === 0) {
-    return <Notice>Create a feed first: a layer draws from a feed.</Notice>;
+    return <Notice>{t('noFeeds')}</Notice>;
   }
 
   return (
     <div className="maps-new-layer-form space-y-4">
       {error ? (
         <Notice tone="error">
-          <span role="alert" className="whitespace-pre-line">{error}</span>
+          <span role="alert" className="whitespace-pre-line">{text(error)}</span>
         </Notice>
       ) : null}
       <div className="grid gap-4 md:grid-cols-2">
         <label className="maps-new-layer-form__field">
-          <span>Title</span>
-          <Input value={draft.title} disabled={readOnly} onChange={(e) => set('title', e.target.value)} placeholder="Solar" />
+          <span>{t('title')}</span>
+          <Input value={draft.title} disabled={readOnly} onChange={(e) => set('title', e.target.value)} placeholder={t('titlePlaceholder')} />
         </label>
         <label className="maps-new-layer-form__field">
-          <span>Feed</span>
+          <span>{t('feed')}</span>
           <Select
             value={draft.feed_id}
             disabled={readOnly || !isNew}
@@ -195,7 +201,7 @@ export function MapsFeedLayerForm({
               set('feed_id', e.target.value);
               set('class_labels', []);
             }}
-            title={isNew ? undefined : 'A layer stays on its feed'}
+            title={isNew ? undefined : t('feedLocked')}
           >
             {feeds.map((f) => (
               <option key={f.id} value={f.id}>
@@ -206,7 +212,7 @@ export function MapsFeedLayerForm({
         </label>
         {isNew ? (
           <label className="maps-new-layer-form__field">
-            <span>Id</span>
+            <span>{t('id')}</span>
             <Input
               value={id}
               disabled={readOnly}
@@ -217,42 +223,42 @@ export function MapsFeedLayerForm({
                 setId(e.target.value.trim().toLowerCase());
               }}
             />
-            <span className="maps-new-layer-form__hint-block">Used in map links (?layer=…).</span>
+            <span className="maps-new-layer-form__hint-block">{t('idHint')}</span>
           </label>
         ) : null}
         <label className="maps-new-layer-form__field">
-          <span>Order</span>
+          <span>{t('order')}</span>
           <Input
             type="number"
             value={draft.order}
             disabled={readOnly}
             onChange={(e) => set('order', Number.parseInt(e.target.value, 10) || 0)}
           />
-          <span className="maps-new-layer-form__hint-block">Position under the feed in the sidebar.</span>
+          <span className="maps-new-layer-form__hint-block">{t('orderHint')}</span>
         </label>
         <label className="maps-new-layer-form__field md:col-span-2">
-          <span>Description</span>
-          <Input value={draft.description} disabled={readOnly} onChange={(e) => set('description', e.target.value)} placeholder="Optional" />
+          <span>{tc('description')}</span>
+          <Input value={draft.description} disabled={readOnly} onChange={(e) => set('description', e.target.value)} placeholder={tc('optional')} />
         </label>
       </div>
 
       <div className="maps-new-layer-form__field">
-        <span>Feature types</span>
+        <span>{t('types')}</span>
         <span className="maps-new-layer-form__hint-block">
-          The feed&apos;s features this layer shows (their <code>classLabel</code>). None ticked: every feature.
+          {t.rich('typesHint', { field: 'classLabel', code: (chunks) => <code>{chunks}</code> })}
         </span>
         {feed && !hasFeatureTypes(feed) ? (
-          <p className="text-xs text-muted-foreground">SPARQL feeds have no feature types: this layer shows every pin.</p>
+          <p className="text-xs text-muted-foreground">{t('sparqlNoTypes')}</p>
         ) : types === null ? (
           <p className="text-xs text-muted-foreground">
             <Loader2 size={12} className="mr-1 inline animate-spin" />
-            Reading the feed…
+            {t('reading')}
           </p>
         ) : (
           <>
-            {typesError ? <p className="text-xs text-destructive">Could not read the feed: {typesError}</p> : null}
+            {typesError ? <p className="text-xs text-destructive">{t('readFailed', { error: typesError })}</p> : null}
             {typeRows.length === 0 ? (
-              <p className="text-xs text-muted-foreground">This feed has no feature types.</p>
+              <p className="text-xs text-muted-foreground">{t('noTypes')}</p>
             ) : (
               <div className="grid gap-1 sm:grid-cols-2">
                 {typeRows.map(({ label, count }) => (
@@ -275,7 +281,7 @@ export function MapsFeedLayerForm({
 
       <div className="maps-new-layer-form__row">
         <label className="maps-new-layer-form__field">
-          <span>Color</span>
+          <span>{t('color')}</span>
           <Input
             type="color"
             value={draft.color}
@@ -283,19 +289,19 @@ export function MapsFeedLayerForm({
             onChange={(e) => set('color', e.target.value)}
             className="maps-new-layer-form__color"
           />
-          <span className="maps-new-layer-form__hint-block">Pins and Group by country.</span>
+          <span className="maps-new-layer-form__hint-block">{t('colorHint')}</span>
         </label>
       </div>
 
       <div className="maps-new-layer-form__field">
-        <span>Icon</span>
+        <span>{t('icon')}</span>
         <label className="flex items-center gap-2 text-sm">
           <Checkbox
             checked={!draft.icon}
             disabled={readOnly}
             onCheckedChange={(on) => set('icon', on === true ? '' : feed?.icon || 'MapPin')}
           />
-          Use the feed&apos;s logo
+          {t('useFeedLogo')}
         </label>
         {draft.icon ? <MapsIconGallery value={draft.icon} onChange={(icon) => set('icon', icon)} /> : null}
       </div>
@@ -304,7 +310,7 @@ export function MapsFeedLayerForm({
         <div className="flex gap-2">
           <Button onClick={() => void save()} disabled={busy}>
             {busy ? <Loader2 size={14} className="animate-spin" /> : null}
-            {isNew ? 'Create layer' : 'Save layer'}
+            {isNew ? t('create') : t('save')}
           </Button>
         </div>
       ) : null}

@@ -16,7 +16,8 @@ import { getApiUrl } from '@/lib/config';
 import { termViews } from '@/lib/ontology-navigation';
 import { rankItems, type ScopeHit, type ScopeResult, type SearchScope } from '@/lib/search-scopes';
 import { topicsApi } from '@/lib/search-topics-api';
-import { MAPS_DATASETS } from '@/app/workspace/[workspaceId]/maps/lib/datasets';
+import { mapsDatasets } from '@/app/workspace/[workspaceId]/maps/lib/datasets';
+import { layerGroupText } from '@/app/workspace/[workspaceId]/maps/lib/maps-layer-groups';
 import { readOfficeProjects } from '@/lib/office-lists';
 import { useAppsStore } from '@/stores/apps';
 import { authFetch, useAuthStore } from '@/stores/auth';
@@ -217,7 +218,9 @@ const PROVIDERS: Record<string, Provider> = {
   },
 
   maps: async (q, ctx) => {
-    const ranked = rankItems(MAPS_DATASETS, q, m => [m.title, m.description, m.group], ctx.limit);
+    // The built-in layers in the page's language (`shell.sidebar.maps`, on every page).
+    const layers = mapsDatasets(translate).map(m => ({ ...m, group: translate(layerGroupText(m.group)) }));
+    const ranked = rankItems(layers, q, m => [m.title, m.description, m.group], ctx.limit);
     return {
       hasMore: ranked.hasMore,
       hits: ranked.items.map(m => ({

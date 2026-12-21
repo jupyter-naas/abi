@@ -7,6 +7,7 @@
  * `upload`, `drop`) are a workspace's owners' and admins' (the API decides, 403 otherwise).
  */
 import { authFetch } from '@/stores/auth';
+import { msg, UserError, type Message, type Text } from '@/i18n/message';
 import { createDataApi, type DataApi, type Fetch, type Result } from '@/app/settings/system/data/data-api';
 import type { ResourceDetail, ResourceEntry, ResourcePage } from '@/app/settings/system/data/data-types';
 import type {
@@ -59,16 +60,26 @@ export interface DatasetsApi {
 }
 
 export class DatasetsApiError extends Error {
+  /** What the person reads: the API's reason as it said it (D6), or a message of the catalog. */
+  readonly text: Text;
+
   constructor(
-    message: string,
+    text: Text,
     readonly status: number = 0,
   ) {
-    super(message);
+    super(typeof text === 'string' ? text : text.key);
     this.name = 'DatasetsApiError';
+    this.text = text;
   }
 }
 
-async function readError(response: Response): Promise<string> {
+/** What to show of a failure: the API's reason, the catalog's message of ours, else `fallback`. */
+export function datasetsErrorText(failure: unknown, fallback: Message): Text {
+  if (failure instanceof DatasetsApiError || failure instanceof UserError) return failure.text;
+  return fallback;
+}
+
+async function readError(response: Response): Promise<Text> {
   try {
     const body = await response.json();
     if (typeof body?.detail === 'string') return body.detail;
@@ -76,7 +87,7 @@ async function readError(response: Response): Promise<string> {
   } catch {
     // Not JSON: the status text says it.
   }
-  return response.statusText || 'Request failed';
+  return response.statusText || msg('datasets.api.requestFailed');
 }
 
 const seg = (value: string) => encodeURIComponent(value);
@@ -211,7 +222,7 @@ interface TableView {
 
 function tableView(detail: ResourceDetail): TableView {
   const view = detail.view as TableView | null | undefined;
-  if (!view || view.type !== 'table') throw new DatasetsApiError('Not a table', 404);
+  if (!view || view.type !== 'table') throw new DatasetsApiError(msg('datasets.api.notATable'), 404);
   return view;
 }
 
@@ -258,18 +269,18 @@ export function createPlatformDatasetsApi(api: DataApi = createDataApi()): Datas
       };
     },
     query: async () => {
-      throw new DatasetsApiError('Free SQL runs in a workspace: open Datasets there.', 501);
+      throw new DatasetsApiError(msg('datasets.api.sqlInWorkspace'), 501);
     },
     // The resources API keeps no snapshots: the table page hides History here.
     history: async () => {
-      throw new DatasetsApiError('The history of a table shows in a workspace.', 501);
+      throw new DatasetsApiError(msg('datasets.api.historyInWorkspace'), 501);
     },
     create: async (namespace, name, csv) => {
       unwrap(await api.write(SERVICE, `${namespace}/${name}`, csv));
       return self.describe(namespace, name);
     },
     upload: async (namespace, name, csv, mode) => {
-      if (mode === 'append') throw new DatasetsApiError('Platform replaces a table\'s rows; it can\'t append.', 501);
+      if (mode === 'append') throw new DatasetsApiError(msg('datasets.api.noAppend'), 501);
       const id = `${namespace}/${name}`;
       unwrap(await api.write(SERVICE, id, csv, id));
       return self.describe(namespace, name);

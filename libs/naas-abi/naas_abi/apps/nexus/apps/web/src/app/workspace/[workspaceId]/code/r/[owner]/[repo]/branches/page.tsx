@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import {
   Check,
   Code,
@@ -21,27 +22,18 @@ import { useConfirm } from '@/components/ui/dialogs';
 import { authFetch } from '@/stores/auth';
 import { readCodeRepos } from '@/lib/code-repos';
 import { useEnsureSelectedRepo } from '@/stores/code';
+import { useText, type Text } from '@/i18n/message';
+import { failureText, readJson } from '../pulls/_components/prkit';
 
 interface Branch {
   name: string;
   protected: boolean;
 }
 
-async function readJson<T>(res: Response): Promise<T> {
-  if (!res.ok) {
-    let detail = `Request failed (${res.status})`;
-    try {
-      const body = (await res.json()) as { detail?: string };
-      if (body?.detail) detail = body.detail;
-    } catch {
-      // keep generic
-    }
-    throw new Error(detail);
-  }
-  return (await res.json()) as T;
-}
-
 export default function BranchesPage() {
+  const t = useTranslations('code.branches');
+  const tc = useTranslations('common');
+  const text = useText();
   const params = useParams();
   const workspaceId = typeof params?.workspaceId === 'string' ? params.workspaceId : '';
   const wsQuery = `workspace_id=${encodeURIComponent(workspaceId)}`;
@@ -54,7 +46,7 @@ export default function BranchesPage() {
   const [source, setSource] = useState('main');
   const [newName, setNewName] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Text | null>(null);
   const [cloneUrl, setCloneUrl] = useState('');
   const [token, setToken] = useState<{ username: string; token: string } | null>(null);
   const [tokenBusy, setTokenBusy] = useState(false);
@@ -70,7 +62,7 @@ export default function BranchesPage() {
       setBranches(data);
       setSource((prev) => (data.some((b) => b.name === prev) ? prev : (data[0]?.name ?? 'main')));
     } catch (e) {
-      setError((e as Error).message);
+      setError(failureText(e));
     } finally {
       setLoading(false);
     }
@@ -108,7 +100,7 @@ export default function BranchesPage() {
       );
       setToken(data);
     } catch (e) {
-      setError((e as Error).message);
+      setError(failureText(e));
     } finally {
       setTokenBusy(false);
     }
@@ -134,14 +126,14 @@ export default function BranchesPage() {
       setNewName('');
       await refresh();
     } catch (e) {
-      setError((e as Error).message);
+      setError(failureText(e));
     } finally {
       setBusy(false);
     }
   };
 
   const remove = async (name: string) => {
-    if (!(await confirm({ title: `Delete branch "${name}"?`, description: 'This cannot be undone.' }))) return;
+    if (!(await confirm({ title: t('deleteTitle', { name }), description: t('deleteDescription') }))) return;
     setBusy(true);
     setError(null);
     try {
@@ -152,7 +144,7 @@ export default function BranchesPage() {
       await readJson(res);
       await refresh();
     } catch (e) {
-      setError((e as Error).message);
+      setError(failureText(e));
     } finally {
       setBusy(false);
     }
@@ -191,13 +183,13 @@ export default function BranchesPage() {
           className="ml-auto flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1 text-xs font-medium hover:bg-workspace-accent-10"
         >
           <RefreshCw size={14} />
-          Refresh
+          {tc('refresh')}
         </button>
       </div>
 
       {error && (
         <div className="border-b border-red-500/20 bg-red-500/10 px-4 py-2 text-xs text-red-600">
-          {error}
+          {text(error)}
         </div>
       )}
 
@@ -207,12 +199,9 @@ export default function BranchesPage() {
             <section className="space-y-4 rounded-lg border border-border/60 p-5">
               <div className="flex items-center gap-2">
                 <UploadCloud size={16} className="text-workspace-accent" />
-                <h2 className="text-sm font-medium">Quick setup — this repository is empty</h2>
+                <h2 className="text-sm font-medium">{t('setup.title')}</h2>
               </div>
-              <p className="text-xs text-muted-foreground">
-                Generate an access token first (it gets embedded in the commands), then
-                push code from your machine.
-              </p>
+              <p className="text-xs text-muted-foreground">{t('setup.description')}</p>
 
               {!token ? (
                 <div className="space-y-2">
@@ -226,34 +215,30 @@ export default function BranchesPage() {
                     ) : (
                       <KeyRound size={14} />
                     )}
-                    Generate access token
+                    {t('setup.generateToken')}
                   </button>
-                  <p className="text-[11px] text-muted-foreground">
-                    Generate a token first — it grants you push access and gets embedded in
-                    the ready-to-paste commands below.
-                  </p>
+                  <p className="text-[11px] text-muted-foreground">{t('setup.generateHint')}</p>
                 </div>
               ) : (
                 <>
                   <div className="space-y-2 rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-xs">
-                    <p className="font-medium text-amber-700">
-                      Access token generated — copy it now, it won&apos;t be shown again.
-                    </p>
+                    <p className="font-medium text-amber-700">{t('setup.generated')}</p>
                     <p className="break-all">
-                      user <code className="font-mono">{token.username}</code> · token{' '}
-                      <code className="font-mono">{token.token}</code>
+                      {t.rich('setup.credentials', {
+                        username: token.username,
+                        token: token.token,
+                        code: (chunks) => <code className="font-mono">{chunks}</code>,
+                      })}
                     </p>
                     <div>
                       <div className="mb-1 flex items-center justify-between">
-                        <span className="font-medium text-muted-foreground">
-                          Remote (token embedded — copy &amp; paste)
-                        </span>
+                        <span className="font-medium text-muted-foreground">{t('setup.remote')}</span>
                         <button
                           onClick={copyRemote}
                           className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] hover:bg-workspace-accent-10"
                         >
                           {copied ? <Check size={12} /> : <Copy size={12} />}
-                          {copied ? 'Copied' : 'Copy'}
+                          {copied ? tc('copied') : tc('copy')}
                         </button>
                       </div>
                       <code className="block break-all rounded bg-background/60 px-2 py-1 font-mono">
@@ -263,29 +248,24 @@ export default function BranchesPage() {
                   </div>
 
                   <div className="space-y-1">
-                    <span className="block text-xs font-medium text-muted-foreground">
-                      …push an existing repository from the command line
-                    </span>
+                    <span className="block text-xs font-medium text-muted-foreground">{t('setup.pushExisting')}</span>
                     <pre className="overflow-auto rounded-md border border-border bg-muted/30 p-3 text-[11px] leading-relaxed">
                       {`git remote add origin ${pushUrl}\n${sslLine}git branch -M main\ngit push -u origin main`}
                     </pre>
                   </div>
 
                   <div className="space-y-1">
-                    <span className="block text-xs font-medium text-muted-foreground">
-                      …or create a new repository on the command line
-                    </span>
+                    <span className="block text-xs font-medium text-muted-foreground">{t('setup.createNew')}</span>
                     <pre className="overflow-auto rounded-md border border-border bg-muted/30 p-3 text-[11px] leading-relaxed">
                       {`echo "# ${repoName}" >> README.md\ngit init\ngit add README.md\ngit commit -m "first commit"\ngit branch -M main\ngit remote add origin ${pushUrl}\n${sslLine}git push -u origin main`}
                     </pre>
                   </div>
 
                   <p className="text-[11px] text-muted-foreground">
-                    <code className="font-mono">src refspec main does not match any</code> means
-                    your folder has no commits yet — use the second block.
-                    {sslLine
-                      ? ' The git config line trusts the local self-signed certificate for this host.'
-                      : ''}
+                    {t.rich('setup.noCommits', {
+                      code: (chunks) => <code className="font-mono">{chunks}</code>,
+                    })}
+                    {sslLine ? ` ${t('setup.selfSigned')}` : ''}
                   </p>
                 </>
               )}
@@ -293,10 +273,10 @@ export default function BranchesPage() {
           ) : (
             <>
               <section className="space-y-3 rounded-lg border border-border/60 p-4">
-                <h2 className="text-sm font-medium">New branch</h2>
+                <h2 className="text-sm font-medium">{t('newBranch')}</h2>
             <div className="flex flex-wrap items-end gap-2">
               <label className="space-y-1">
-                <span className="block text-xs font-medium text-muted-foreground">From</span>
+                <span className="block text-xs font-medium text-muted-foreground">{t('from')}</span>
                 <select
                   value={source}
                   onChange={(e) => setSource(e.target.value)}
@@ -310,7 +290,7 @@ export default function BranchesPage() {
                 </select>
               </label>
               <label className="flex-1 space-y-1">
-                <span className="block text-xs font-medium text-muted-foreground">Name</span>
+                <span className="block text-xs font-medium text-muted-foreground">{tc('name')}</span>
                 <input
                   value={newName}
                   onChange={(e) => setNewName(e.target.value)}
@@ -324,20 +304,20 @@ export default function BranchesPage() {
                 className="flex items-center gap-1.5 rounded-md bg-workspace-accent px-3 py-1.5 text-sm font-medium text-white hover:opacity-90 disabled:opacity-50"
               >
                 {busy ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />}
-                Create
+                {tc('create')}
               </button>
             </div>
           </section>
 
           <section className="space-y-2">
-            <h2 className="text-sm font-medium">All branches</h2>
+            <h2 className="text-sm font-medium">{t('all')}</h2>
             {loading ? (
               <div className="flex items-center gap-2 text-sm text-muted-foreground">
                 <Loader2 size={16} className="animate-spin" />
-                Loading…
+                {tc('loading')}
               </div>
             ) : branches.length === 0 ? (
-              <p className="text-xs text-muted-foreground">No branches.</p>
+              <p className="text-xs text-muted-foreground">{t('empty')}</p>
             ) : (
               <ul className="space-y-2">
                 {branches.map((b) => {
@@ -352,7 +332,7 @@ export default function BranchesPage() {
                       {b.protected && (
                         <span className="flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-600">
                           <Lock size={11} />
-                          protected
+                          {t('protected')}
                         </span>
                       )}
                       <Link
@@ -360,21 +340,21 @@ export default function BranchesPage() {
                         className="flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-xs font-medium hover:bg-workspace-accent-10"
                       >
                         <Code size={13} />
-                        New workspace
+                        {t('newWorkspace')}
                       </Link>
                       <Link
                         href={`${codeBase}/pulls?new=1&source=${encodeURIComponent(b.name)}`}
                         className="flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-xs font-medium hover:bg-workspace-accent-10"
                       >
                         <GitPullRequest size={13} />
-                        New PR
+                        {t('newPullRequest')}
                       </Link>
                       <button
                         onClick={() => remove(b.name)}
                         disabled={busy || !deletable}
-                        title={deletable ? `Delete ${b.name}` : 'Protected / default branch'}
+                        title={deletable ? t('delete', { name: b.name }) : t('notDeletable')}
                         className="flex items-center rounded-md border border-border px-2 py-1.5 text-xs font-medium text-red-600 hover:bg-red-500/10 disabled:opacity-30"
-                        aria-label={`Delete ${b.name}`}
+                        aria-label={t('delete', { name: b.name })}
                       >
                         <Trash2 size={14} />
                       </button>

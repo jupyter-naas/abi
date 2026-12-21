@@ -10,6 +10,7 @@
  */
 import { useMemo, type MouseEvent } from 'react';
 import { useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import { CalendarClock, ListTree, Network, Workflow } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -17,7 +18,8 @@ import { Loading } from '@/components/ui/spinner';
 import { useOrgTimeZone } from '@/app/settings/system/orchestrations/time-zone';
 import { formatMs } from '@/app/settings/system/orchestrations/jobs-model';
 import { RunStatus } from '@/app/settings/system/orchestrations/jobs-ui';
-import { formatAbsolute, formatUpdated } from './dataset-table-model';
+import { useText } from '@/i18n/message';
+import { formatAbsolute, formatUpdated, useDatasetsFormat } from './datasets-format';
 import {
   isScheduledJob,
   jobNextAt,
@@ -31,8 +33,6 @@ import type { DatasetTableTab } from './dataset-table-page';
 import type { NamespaceJobs } from './use-namespace-jobs';
 import type { DatasetsScope } from './datasets-types';
 import './dataset-lineage.css';
-
-export const LINEAGE_NOTE = 'Jobs of the module that owns this namespace. They may write other tables too.';
 
 /** What the Lineage tab shows: loading, Orchestrations unavailable, or the namespace's lineage. */
 export type LineageState =
@@ -68,12 +68,16 @@ function useNavigate() {
 }
 
 function JobKindIcon({ job }: { job: DatasetJob }) {
-  if (job.kind === 'workflow') return <Workflow size={15} aria-label="Workflow" />;
-  if (isScheduledJob(job)) return <CalendarClock size={15} aria-label="Scheduled job" />;
-  return <ListTree size={15} aria-label="Job" />;
+  const t = useTranslations('datasets.lineage');
+  if (job.kind === 'workflow') return <Workflow size={15} aria-label={t('workflow')} />;
+  if (isScheduledJob(job)) return <CalendarClock size={15} aria-label={t('scheduledJob')} />;
+  return <ListTree size={15} aria-label={t('job')} />;
 }
 
 function JobRow({ job, now, timeZone }: { job: DatasetJob; now?: number; timeZone?: string }) {
+  const t = useTranslations('datasets.lineage');
+  const text = useText();
+  const format = useDatasetsFormat();
   const navigate = useNavigate();
   const next = jobNextAt(job);
   const run = job.lastRun;
@@ -92,10 +96,10 @@ function JobRow({ job, now, timeZone }: { job: DatasetJob; now?: number; timeZon
           {job.name}
         </a>
         <span className="dataset-lineage-job-meta" data-triggers="">
-          {triggersSummary(job)}
+          {text(triggersSummary(job))}
           {job.paused ? (
             <Badge variant="warning" data-paused="">
-              Paused
+              {t('paused')}
             </Badge>
           ) : null}
         </span>
@@ -104,19 +108,19 @@ function JobRow({ job, now, timeZone }: { job: DatasetJob; now?: number; timeZon
         {run ? (
           <>
             <RunStatus status={run.status} />
-            <time dateTime={run.startedAt ?? undefined} title={formatAbsolute(run.startedAt, timeZone) || undefined}>
-              {run.startedAt ? formatUpdated(run.startedAt, now, timeZone) : '—'}
+            <time dateTime={run.startedAt ?? undefined} title={formatAbsolute(format, run.startedAt, timeZone) || undefined}>
+              {run.startedAt ? formatUpdated(format, run.startedAt, now, timeZone) : '—'}
             </time>
             <span className="dataset-lineage-job-duration">{formatMs(run.durationMs)}</span>
           </>
         ) : (
-          <span className="dataset-lineage-muted">Never ran</span>
+          <span className="dataset-lineage-muted">{t('neverRan')}</span>
         )}
       </span>
       <span className="dataset-lineage-job-next" data-next-run="">
         {next ? (
-          <time dateTime={next} title={formatAbsolute(next, timeZone)}>
-            Next {formatAbsolute(next, timeZone)}
+          <time dateTime={next} title={formatAbsolute(format, next, timeZone)}>
+            {t('next', { date: formatAbsolute(format, next, timeZone) })}
           </time>
         ) : null}
       </span>
@@ -135,17 +139,18 @@ export function DatasetLineagePanel({
   moduleHref?: (moduleId: string) => string;
   now?: number;
 }) {
+  const t = useTranslations('datasets.lineage');
   const timeZone = useOrgTimeZone();
   const navigate = useNavigate();
-  if (state.status === 'loading') return <Loading label="Loading the jobs…" />;
+  if (state.status === 'loading') return <Loading label={t('loading')} />;
   const icon = <Network size={20} />;
   if (state.status === 'unavailable')
     return (
       <EmptyState
         framed
         icon={icon}
-        title="Orchestrations isn't available here"
-        description="The jobs that publish datasets can't be read on this page."
+        title={t('unavailableTitle')}
+        description={t('unavailableHint')}
       />
     );
   const { lineage } = state;
@@ -154,8 +159,8 @@ export function DatasetLineagePanel({
       <EmptyState
         framed
         icon={icon}
-        title="No module publishes this namespace"
-        description="No module with jobs matches its name."
+        title={t('noModuleTitle')}
+        description={t('noModuleHint')}
       />
     );
   const moduleId = lineage.moduleId;
@@ -164,27 +169,23 @@ export function DatasetLineagePanel({
     <div className="dataset-lineage" data-lineage-module={moduleId}>
       <div className="dataset-lineage-head">
         <p className="dataset-lineage-title">
-          Published by <ModuleName moduleId={moduleId} />
+          {t.rich('publishedBy', { module: () => <ModuleName moduleId={moduleId} /> })}
         </p>
         {href ? (
           <a className="dataset-lineage-open" href={href} onClick={(event) => navigate(event, href)}>
-            Open in Orchestrations
+            {t('openInOrchestrations')}
           </a>
         ) : null}
       </div>
-      <p className="dataset-lineage-note">{LINEAGE_NOTE}</p>
+      <p className="dataset-lineage-note">{t('note')}</p>
       {lineage.jobs.length === 0 ? (
         <EmptyState
           framed
           icon={icon}
-          title={
-            <>
-              <ModuleName moduleId={moduleId} /> has no jobs
-            </>
-          }
+          title={t.rich('noJobs', { module: () => <ModuleName moduleId={moduleId} /> })}
         />
       ) : (
-        <ul className="dataset-lineage-jobs" aria-label="Jobs">
+        <ul className="dataset-lineage-jobs" aria-label={t('jobs')}>
           {lineage.jobs.map((job) => (
             <JobRow key={job.key} job={job} now={now} timeZone={timeZone} />
           ))}
@@ -203,6 +204,7 @@ export function useLineageTab(
   namespace: string,
   { scope, workspaceId = null }: { scope: DatasetsScope; workspaceId?: string | null },
 ): DatasetTableTab {
+  const t = useTranslations('datasets.lineage');
   const { jobs: list, loading, lineageFor } = jobs;
   const state = useMemo(
     () => lineageState({ jobs: list, loading, lineageFor }, namespace),
@@ -211,13 +213,13 @@ export function useLineageTab(
   return useMemo<DatasetTableTab>(
     () => ({
       id: 'lineage',
-      label: 'Lineage',
+      label: t('tab'),
       icon: <Network size={14} aria-hidden="true" />,
       count: state.status === 'ready' ? state.lineage.jobs.length : undefined,
       render: () => (
         <DatasetLineagePanel state={state} moduleHref={(id) => orchestrationsModuleHref(scope, workspaceId, id)} />
       ),
     }),
-    [state, scope, workspaceId],
+    [state, scope, workspaceId, t],
   );
 }

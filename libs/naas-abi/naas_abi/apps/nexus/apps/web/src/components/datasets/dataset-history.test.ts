@@ -8,7 +8,12 @@ import { DatasetsDashboard, type DatasetsDashboardProps } from './datasets-dashb
 import { useHistoryTab } from './dataset-history';
 import { DatasetTablePage } from './dataset-table-page';
 import { historyRows, historyUpdatedAt } from './dataset-table-model';
-import { VOLUME_NOTE, tableSubtitle } from './datasets-model';
+import { tableSubtitle as tableSubtitleIn } from './datasets-format';
+import { testDatasetsFormat } from './datasets-format.testkit';
+import { testTranslator } from '@/i18n/testing';
+
+const VOLUME_NOTE = testTranslator('en')('datasets.stats.volumeNote');
+const tableSubtitle = (t: DatasetInfo, now?: number) => tableSubtitleIn(testDatasetsFormat('en'), t, now);
 import { useFreshnessBadges } from './use-freshness-badges';
 import { useNamespaceJobs, type NamespaceJobs } from './use-namespace-jobs';
 import type { JobsApi } from '@/app/settings/system/orchestrations/jobs-api';
@@ -149,7 +154,7 @@ describe('the History tab', () => {
     vi.setSystemTime(new Date('2026-12-01T09:00:00Z'));
     try {
       await open(fakeApi(), [3_600_000]);
-      expect(kpi('Updated')?.querySelector('p:nth-child(2)')?.textContent).toBe('1 h ago');
+      expect(kpi('Updated')?.querySelector('p:nth-child(2)')?.textContent).toBe('1 hr. ago');
       expect(kpi('Updated')?.querySelector('[data-freshness]')?.textContent).toBe('Fresh');
       await view?.unmount();
       await open(fakeApi(), [60_000]);
@@ -222,11 +227,11 @@ describe('the dashboard', () => {
     const card = (name: string) => view?.host.querySelector(`[data-table="crm.${name}"]`);
     expect(card('accounts')?.querySelector('[data-freshness]')?.textContent).toBe('Fresh');
     expect(card('contacts')?.querySelector('[data-freshness]')?.textContent).toBe('Stale');
-    expect(card('accounts')?.querySelector('.datasets-card-subtitle')?.getAttribute('title')).toMatch(/^Updated 1 Dec 2026/);
+    expect(card('accounts')?.querySelector('.datasets-card-subtitle')?.getAttribute('title')).toMatch(/^Updated Dec 1, 2026/);
   });
 
   it('reads "rows · cols · updated …" on a table card', () => {
-    expect(tableSubtitle(table('crm', 'a', '2026-12-01T10:00:00Z'), NOW)).toBe('10 rows · 1 col · updated 2 h ago');
+    expect(tableSubtitle(table('crm', 'a', '2026-12-01T10:00:00Z'), NOW)).toBe('10 rows · 1 col · updated 2 hr. ago');
     expect(tableSubtitle(table('crm', 'a', null), NOW)).toBe('10 rows · 1 col');
   });
 });

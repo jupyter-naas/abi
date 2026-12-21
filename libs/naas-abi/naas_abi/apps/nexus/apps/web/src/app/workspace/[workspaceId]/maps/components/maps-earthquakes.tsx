@@ -1,5 +1,7 @@
 'use client';
 
+import { useTranslations } from 'next-intl';
+
 import { MAPS_PUBLIC_FEEDS } from '../lib/datasets';
 import type { MapsPinMarker } from '../lib/leaflet-map';
 import { earthquakesFeedLegend } from '../lib/maps-layer-feed-legends';
@@ -40,11 +42,12 @@ export async function fetchPins(signal: AbortSignal): Promise<MapsPinMarker[]> {
 
 /** USGS earthquakes (M≥2.5, past day). Maps-owned Public layer. */
 export function MapsEarthquakes() {
+  const t = useTranslations('maps.feeds.earthquakes');
   return (
     <MapsFeedCanvas
-      title="Earthquakes"
-      loadingLabel="Loading USGS…"
-      readyMeta={(n) => `${n} events (M≥2.5, past day) · USGS`}
+      title={t('title')}
+      loadingLabel={t('loading')}
+      readyMeta={(n) => t('ready', { count: n })}
       sourceHref={MAPS_PUBLIC_FEEDS.earthquakes}
       sourceLabel="USGS"
       fetchPins={fetchPins}

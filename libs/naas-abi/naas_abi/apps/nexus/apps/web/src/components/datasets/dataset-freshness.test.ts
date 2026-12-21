@@ -98,8 +98,8 @@ describe('namespace freshness', () => {
   });
 
   it('says "N stale", "Fresh" when every known table is, nothing when none is known', () => {
-    expect(namespaceFreshnessLabel({ fresh: 1, stale: 2, unknown: 1 })).toEqual({ label: '2 stale', stale: true });
-    expect(namespaceFreshnessLabel({ fresh: 3, stale: 0, unknown: 1 })).toEqual({ label: 'Fresh', stale: false });
+    expect(namespaceFreshnessLabel({ fresh: 1, stale: 2, unknown: 1 })).toEqual({ label: { key: 'datasets.freshness.staleCount', values: { count: 2 } }, stale: true });
+    expect(namespaceFreshnessLabel({ fresh: 3, stale: 0, unknown: 1 })).toEqual({ label: { key: 'datasets.freshness.fresh' }, stale: false });
     expect(namespaceFreshnessLabel({ fresh: 0, stale: 0, unknown: 4 })).toBeNull();
   });
 });
