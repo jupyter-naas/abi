@@ -23,7 +23,7 @@ from datetime import datetime
 from typing import Any, Protocol
 
 from naas_abi_core.services.work.actor import Actor
-from naas_abi_core.services.work.board.domain.models import TaskNotFound
+from naas_abi_core.services.work.board.domain.models import AfterKind, TaskNotFound
 from naas_abi_core.services.work.board.domain.workflow import crosses_a_gate
 from naas_abi_core.services.work.coordinators.adapters.secondary.board_proposal_tasks import (
     BoardProposalTasks,
@@ -221,6 +221,17 @@ def _may_merge(
     return check
 
 
+Audit = Callable[[str, dict[str, Any]], None]
+
+
+async def _audited(audit: Audit | None, operation: str, ids: dict[str, Any]) -> None:
+    """The audit event of a write done (`WorkService._audit`): in a worker thread, with the call's context, never on
+    the loop. A cancel of the call never loses the event of its write: `to_thread` gives it to a worker before its
+    first wait, and a cancel does not stop a worker that has started."""
+    if audit is not None:
+        await asyncio.to_thread(audit, operation, ids)
+
+
 def _joined(work: WorkspaceWork, name: str, make: Callable[[], Any]) -> Any:
     """One adapter of each kind per workspace composition: made at its first use."""
     if name not in work.joined:
@@ -378,9 +389,8 @@ class CheckedTaskAgents(OrganisationTaskAgents):
         self._audit_event = audit
 
     async def _audit(self, write: str, **ids: Any) -> None:
-        """The audit event of a write done: its ids, never its text. In a worker thread, with the call's context."""
-        if self._audit_event is not None:
-            await asyncio.to_thread(self._audit_event, f"coordinator_{write}", ids)
+        """The audit event of a write done: its ids, never its text."""
+        await _audited(self._audit_event, f"coordinator_{write}", ids)
 
     async def _check(
         self,
@@ -494,13 +504,20 @@ class CheckedTaskAgents(OrganisationTaskAgents):
         # As the person's own link (`WorkService.link_tasks`): they read the other task too.
         await self._check("GetTask", f"read #{other_id}", task_id=other_id)
         linked = await super().link(task_id, other_id, lands, who)
-        await self._audit("link", task=task_id, other=other_id)
+        if linked:  # False: the link was already there, nothing changed
+            await self._audit(
+                "link",
+                task=task_id,
+                other=other_id,
+                kind=AfterKind.LANDS.value if lands else AfterKind.STARTS.value,
+            )
         return linked
 
     async def unlink(self, task_id: int, other_id: int, who: str) -> bool:
         await self._check("LinkTasks", f"unlink #{task_id}", task_id=task_id)
         unlinked = await super().unlink(task_id, other_id, who)
-        await self._audit("unlink", task=task_id, other=other_id)
+        if unlinked:  # False: there was no link, nothing changed
+            await self._audit("unlink", task=task_id, other=other_id)
         return unlinked
 
 
@@ -630,10 +647,13 @@ class OrganisationStageGates:
 
 
 class OrganisationProposalTasks:
-    """`coordinators.ProposalTasks` over the organisation's boards."""
+    """`coordinators.ProposalTasks` over the organisation's boards. `audit(operation, ids)`: the audit event of each
+    write a settled proposal makes, once done (`proposal_file`, `proposal_subtask`, `proposal_note`): ids, never a
+    title, a description or a note's text."""
 
-    def __init__(self, scope: Scope) -> None:
+    def __init__(self, scope: Scope, *, audit: Audit | None = None) -> None:
         self._scope = scope
+        self._audit = audit
 
     def _board(self, work: WorkspaceWork) -> BoardProposalTasks:
         return _joined(
@@ -661,20 +681,40 @@ class OrganisationProposalTasks:
         return None if board is None else await board.owner_of(task_id)
 
     async def file(self, proposal: Proposal, author: str, note: str) -> tuple[int, str]:
-        return await (await self._of_project(proposal.project_id)).file(
+        task_id, column = await (await self._of_project(proposal.project_id)).file(
             proposal, author, note
         )
+        await _audited(
+            self._audit,
+            "proposal_file",
+            _proposal_ids(proposal, project=proposal.project_id, task=task_id),
+        )
+        return task_id, column
 
     async def subtask(self, proposal: Proposal, parent_id: int, note: str) -> int:
-        return await (await self._of_project(proposal.project_id)).subtask(
+        added = await (await self._of_project(proposal.project_id)).subtask(
             proposal, parent_id, note
         )
+        await _audited(
+            self._audit,
+            "proposal_subtask",
+            _proposal_ids(
+                proposal, project=proposal.project_id, task=added, other=parent_id
+            ),
+        )
+        return added
 
     async def note(self, task_id: int, author: str, body: str) -> None:
         board = await self._of_task(task_id)
         if board is None:
             raise ProposalRefused(f"#{task_id} is gone or archived.")
         await board.note(task_id, author, body)
+        await _audited(self._audit, "proposal_note", {"task": task_id})
+
+
+def _proposal_ids(proposal: Proposal, **ids: Any) -> dict[str, Any]:
+    """A settled proposal's write: its ids, the proposal's, and the person whose agent proposed it."""
+    return {**ids, "proposal": proposal.id, "person": proposal.person or None}
 
 
 class OrganisationQuietTasks:

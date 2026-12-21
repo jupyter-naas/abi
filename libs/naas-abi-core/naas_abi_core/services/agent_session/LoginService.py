@@ -454,6 +454,8 @@ class LoginService(Logins):
                 updated_at=now,
             )
 
+        # A rename in the same write: both changed.
+        changed = "token" if name is None or name == login.name else "token,name"
         if name is None:
             login = self._write(login, change)
         else:
@@ -462,7 +464,7 @@ class LoginService(Logins):
                 self._check_name(login.owner, login.kind, name, but=login.id)
                 login = self._write(login, change)
         self._activity(LOGIN_TOKEN_REPLACED, login)
-        self._audit(LoginUpdated, login.owner, login.id, login.kind, "token")
+        self._audit(LoginUpdated, login.owner, login.id, login.kind, changed)
         self._token_ended(login.id, "replaced")
         self._tell_changed(login.owner)
         return self._view(login, key_id)

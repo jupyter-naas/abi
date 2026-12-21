@@ -74,7 +74,7 @@ EVENTS_OF: dict[str, tuple[str, ...]] = {
     "UpdateProject": ("WorkProjectUpdated",),
     "DeleteProject": ("WorkProjectDeleted",),
     "ImportProject": ("WorkProjectImported",),
-    "CreateTask": ("WorkTaskCreated",),
+    "CreateTask": ("WorkTaskCreated", "WorkTaskProposed"),
     "UpdateTask": ("WorkTaskUpdated",),
     "MoveTask": ("WorkTaskMoved",),
     "ApproveStage": ("WorkStageApproved",),
@@ -132,7 +132,8 @@ CATALOG = ActionCatalog(
     # Coordinators (``coordinator_settings``, UpdateCoordinatorSettings); ConfigureCoordinator is a person's write.
     # 3: the subjects of each coordinator's and Master's operation.
     # 4: each write and admin action names its audit event (``ActionSpec.events``).
-    version=4,
+    # 5: ``CreateTask`` also names ``WorkTaskProposed`` (a run's agent's task, a proposal to the coordinator).
+    version=5,
     resource_types=(
         ResourceType(
             PROJECT,

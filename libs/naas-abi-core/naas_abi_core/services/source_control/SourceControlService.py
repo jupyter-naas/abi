@@ -438,7 +438,10 @@ class SourceControlService(ServiceBase):
         is ignored: never take the user from a request."""
         if not self._guard.enforcing:
             # A facade: the owner it calls mints for the call's principal.
-            return self._adapter.mint_revocable_git_token(user_id=user_id or "")
+            minted = self._adapter.mint_revocable_git_token(user_id=user_id or "")
+            # As `mint_git_token` on this path: whose token, never the token.
+            self.__publish_event(GitTokenMinted(username=user_id or None))
+            return minted
         principal, username = self._own_forge_user("MintGitToken")
         token = self._adapter.mint_revocable_git_token(
             user_id=username, external_id=principal
@@ -454,17 +457,19 @@ class SourceControlService(ServiceBase):
         ``user_id`` is ignored, as for ``mint_git_token``."""
         _check_token_name(name)
         if not self._guard.enforcing:
-            self._adapter.revoke_git_token(user_id=user_id or "", name=name)
-            self.__publish_event(
-                GitTokenRevoked(username=user_id or None, token_name=name)
-            )
+            revoked = self._adapter.revoke_git_token(user_id=user_id or "", name=name)
+            if revoked is not False:
+                self.__publish_event(
+                    GitTokenRevoked(username=user_id or None, token_name=name)
+                )
             return
         principal, username = self._own_forge_user("RevokeGitToken")
-        self._adapter.revoke_git_token(
+        revoked = self._adapter.revoke_git_token(
             user_id=username, name=name, external_id=principal
         )
-        # Whose token and which, never the token.
-        self.__publish_event(GitTokenRevoked(username=username, token_name=name))
+        # Whose token and which, never the token; a token gone already: nothing.
+        if revoked is not False:
+            self.__publish_event(GitTokenRevoked(username=username, token_name=name))
 
     def _own_forge_user(self, action: str) -> tuple[str, str]:
         """The call's principal and its forge user, once ``action`` is allowed

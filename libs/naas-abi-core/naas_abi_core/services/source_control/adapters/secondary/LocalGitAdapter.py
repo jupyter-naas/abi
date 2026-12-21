@@ -680,8 +680,9 @@ class LocalGitAdapter(ISourceControlAdapter):
 
     def revoke_git_token(
         self, *, user_id: str, name: str, external_id: str | None = None
-    ) -> None:
+    ) -> bool:
         del user_id, name, external_id
+        return False  # it mints no token
 
     def mint_repo_token(
         self, *, repo_id: str, permission: str = "write", ttl_seconds: int = 3600

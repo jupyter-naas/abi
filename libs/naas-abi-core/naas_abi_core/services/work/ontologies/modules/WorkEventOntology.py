@@ -4,7 +4,8 @@ authorizes, the operation named in ``operation``. A person's own operations
 record it through ``WorkService._record``; a coordinator's writes for its
 person (``CheckedTaskAgents``) record it as ``coordinator_<write>``, and a
 run's agent's writes on its own task (``WorkService.agent_task``) as
-``agent_<operation>``.
+``agent_<operation>``. A coordinator's settled proposal's writes record it as
+``proposal_<write>`` (``OrganisationProposalTasks``).
 
 Ids only: no event holds a title, a description, a note's or a message's
 text, a file's content, a tool's arguments or a secret."""
@@ -207,6 +208,15 @@ class WorkTaskCreated(_WorkEvent):
     _name: ClassVar[str] = "WorkTaskCreated"
 
 
+class WorkTaskProposed(_WorkEvent):
+    """A run's agent, for its owner, proposed a task in a project whose
+    coordinator is on: a proposal (``proposal_id``) and no task yet, until the
+    coordinator settles it (``proposal_file``). (``CreateTask``)"""
+
+    _class_uri: ClassVar[str] = f"{_NS}WorkTaskProposed"
+    _name: ClassVar[str] = "WorkTaskProposed"
+
+
 class WorkTaskUpdated(_WorkEvent):
     """A person changed a task's fields. (``UpdateTask``)"""
 
@@ -363,6 +373,8 @@ OPERATION_EVENTS: dict[str, type[_WorkEvent]] = {
     "coordinator_new_task": WorkTaskCreated,
     "coordinator_subtask": WorkTaskCreated,
     "agent_create_task": WorkTaskCreated,
+    "proposal_file": WorkTaskCreated,
+    "proposal_subtask": WorkTaskCreated,
     "agent_add_subtask": WorkTaskCreated,
     "agent_split": WorkTaskCreated,
     "update_task": WorkTaskUpdated,
@@ -381,6 +393,7 @@ OPERATION_EVENTS: dict[str, type[_WorkEvent]] = {
     "add_note": WorkNoteAdded,
     "coordinator_note": WorkNoteAdded,
     "agent_note": WorkNoteAdded,
+    "proposal_note": WorkNoteAdded,
     "agent_note_to": WorkNoteAdded,
     "agent_note_at": WorkNoteAdded,
     "add_file": WorkTaskFileChanged,
@@ -438,6 +451,13 @@ def work_event(
     event_type = OPERATION_EVENTS.get(operation)
     if event_type is None:
         return None
+    if (
+        operation == "agent_create_task"
+        and not attributes.get("made")
+        and attributes.get("proposal") is not None
+    ):
+        # A project whose coordinator is on: a proposal, and no task yet.
+        event_type = WorkTaskProposed
     fields: dict[str, Any] = {}
     for key, value in attributes.items():
         named = _FIELDS.get(key)

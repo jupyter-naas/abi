@@ -274,6 +274,7 @@ def test_the_callers_own_git_tokens_are_recorded_by_name_never_the_token():
         sc.ensure_user(email="alice@example.com", username="alice")
         minted = sc.mint_revocable_git_token(user_id="bob")
         sc.revoke_git_token(name=minted.name, user_id="bob")
+        sc.revoke_git_token(name=minted.name, user_id="bob")  # gone: no record
 
     kinds = [type(e).__name__ for e in events.published]
     assert kinds[-2:] == ["GitTokenMinted", "GitTokenRevoked"]
