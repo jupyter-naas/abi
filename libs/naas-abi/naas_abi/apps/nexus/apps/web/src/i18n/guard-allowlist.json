@@ -47,5 +47,40 @@
     "text": "RDFS:label",
     "file": "src/lib/ontology-page.ts",
     "reason": "The predicate rdfs:label as the metadata coverage card names it, beside SKOS:definition and SKOS:example: an identifier, the same in every language."
+  },
+  {
+    "text": "aspect-[8.5/11] max-h-[min(72vh,36rem)] max-w-[min(100%,22rem)]",
+    "file": "src/components/office/office-create-loader.tsx",
+    "reason": "Tailwind classes of the letter-page placeholder, chosen by the kind; not words."
+  },
+  {
+    "text": "ArrowRight",
+    "file": "src/components/sheets/workbook-grid.tsx",
+    "reason": "A KeyboardEvent.key value the resize handle compares, not words."
+  },
+  {
+    "text": "ArrowDown",
+    "file": "src/components/sheets/workbook-grid.tsx",
+    "reason": "A KeyboardEvent.key value the resize handle compares, not words."
+  },
+  {
+    "text": "ArrowLeft",
+    "file": "src/components/sheets/workbook-grid.tsx",
+    "reason": "A KeyboardEvent.key value the resize handle compares, not words."
+  },
+  {
+    "text": "ArrowUp",
+    "file": "src/components/sheets/workbook-grid.tsx",
+    "reason": "A KeyboardEvent.key value the resize handle compares, not words."
+  },
+  {
+    "text": "A4 landscape",
+    "file": "src/components/documents/documents-preview-fit.ts",
+    "reason": "A CSS @page size value written into the print stylesheet, not words."
+  },
+  {
+    "text": "A4 portrait",
+    "file": "src/components/documents/documents-preview-fit.ts",
+    "reason": "A CSS @page size value written into the print stylesheet, not words."
   }
 ]

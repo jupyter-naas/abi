@@ -1278,9 +1278,229 @@
   "home": {},
   "search": {},
   "files": {},
-  "documents": {},
-  "sheets": {},
-  "slides": {},
+  "documents": {
+    "office": {
+      "kinds": {
+        "documents": {
+          "allRow": "All documents",
+          "empty": "No documents yet",
+          "archivedEmpty": "No archived documents",
+          "start": "Start a new document",
+          "cardBlurb": "Document. Open in Documents to view and export PDF."
+        },
+        "sheets": {
+          "allRow": "All sheets",
+          "empty": "No workbooks yet",
+          "archivedEmpty": "No archived workbooks",
+          "start": "Start a new workbook",
+          "cardBlurb": "Workbook. Open in Sheets to edit tabs and export XLSX."
+        },
+        "slides": {
+          "allRow": "All slides",
+          "empty": "No presentations yet",
+          "archivedEmpty": "No archived presentations",
+          "start": "Start a new presentation",
+          "cardBlurb": "Presentation. Open in Slides to view and export PPTX."
+        }
+      },
+      "noun": "{noun, select, document {document} workbook {workbook} other {deck}}",
+      "read": {
+        "target": "{noun, select, document {this document} workbook {this workbook} other {this deck}}"
+      },
+      "statusBar": {
+        "refresh": "{noun, select, document {Refresh document from workspace (⌘R)} workbook {Refresh workbook from workspace (⌘R)} other {Refresh deck from workspace (⌘R)}}"
+      },
+      "preview": {
+        "loadFailed": "{noun, select, document {Could not load the document ({status}).} workbook {Could not load the workbook ({status}).} other {Could not load the deck ({status}).}}",
+        "empty": "{noun, select, document {The document is empty.} workbook {The workbook is empty.} other {The deck is empty.}}",
+        "loading": "Loading the preview…",
+        "nothing": "Nothing to preview yet.",
+        "templateDescription": "{noun, select, document {A document template} workbook {A workbook template} other {A deck template}}",
+        "itemDescription": "{noun, select, document {Preview of the document} workbook {Preview of the workbook} other {Preview of the deck}}",
+        "parts": "{count, plural, one {# part} other {# parts}}",
+        "template": "Template",
+        "useTemplate": "Use this template",
+        "openEditor": "Open in the editor",
+        "templateMissing": "This template is not available.",
+        "partTitle": "{title}, {index}"
+      },
+      "create": {
+        "creating": "Creating workspace…",
+        "opening": "{kind, select, document {Opening document…} other {Opening presentation…}}",
+        "failed": "{kind, select, document {Could not create the document.} other {Could not create the deck.}}"
+      },
+      "assetReadFailed": "Failed to read asset",
+      "menu": {
+        "restore": "Restore",
+        "archive": "Archive",
+        "file": "File",
+        "edit": "Edit",
+        "view": "View",
+        "insert": "Insert",
+        "undo": "Undo",
+        "redo": "Redo",
+        "manualEdit": "Manual edit",
+        "save": "Save",
+        "saveToMyFiles": "Save to My Files",
+        "printPdf": "Print / Save as PDF",
+        "exportHtml": "Export HTML",
+        "preview": "Preview",
+        "code": "Code"
+      },
+      "gallery": {
+        "newDialogDescription": "Start blank or from a template."
+      },
+      "templates": {
+        "blank": "Blank",
+        "partLabel": "{eyebrow}: {title}",
+        "embeddedAsset": "{name} (embedded)",
+        "asset": "asset",
+        "embeddedUnnamed": "asset (embedded)"
+      },
+      "database": {
+        "properties": {
+          "title": "Title",
+          "template": "Template",
+          "status": "Status",
+          "updated": "Updated"
+        },
+        "status": {
+          "active": "Active",
+          "archived": "Archived"
+        },
+        "views": {
+          "gallery": "Gallery",
+          "table": "Table",
+          "list": "List",
+          "archived": "Archived"
+        },
+        "templatesTab": "Templates",
+        "templateCount": "{count, plural, one {# template} other {# templates}}",
+        "itemCount": "{noun, select, document {{count, plural, one {# document} other {# documents}}} workbook {{count, plural, one {# workbook} other {# workbooks}}} other {{count, plural, one {# deck} other {# decks}}}}",
+        "noMatch": "{noun, select, document {No document matches this view. Change the search or the filters.} workbook {No workbook matches this view. Change the search or the filters.} other {No deck matches this view. Change the search or the filters.}}"
+      },
+      "export": {
+        "notReady": "Preview is not ready for {format} export.",
+        "timedOut": "{format} export timed out",
+        "failed": "{format} export failed",
+        "failedWithDetail": "{format} export failed: {detail}"
+      }
+    },
+    "templates": {
+      "untitledSection": "Untitled section"
+    },
+    "menu": {
+      "menus": "Documents menus",
+      "newDocument": "New document",
+      "duplicatePage": "Duplicate page",
+      "deletePage": "Delete page",
+      "pageBreak": "Page break",
+      "heading": "Heading",
+      "paragraph": "Paragraph",
+      "paragraphStyle": "Paragraph style"
+    },
+    "paragraphStyles": {
+      "normal": "Normal text",
+      "title": "Title",
+      "subtitle": "Subtitle",
+      "heading1": "Heading 1",
+      "heading2": "Heading 2",
+      "heading3": "Heading 3"
+    },
+    "layouts": {
+      "page-break": "Page break",
+      "content": "Content",
+      "cover": "Cover",
+      "section-divider": "Section"
+    },
+    "outline": {
+      "label": "Document outline",
+      "untitledHeading": "Heading {number}"
+    },
+    "preview": {
+      "title": "Documents preview",
+      "loading": "Loading document…"
+    }
+  },
+  "sheets": {
+    "templates": {
+      "untitledTab": "Untitled sheet tab"
+    },
+    "menu": {
+      "menus": "Sheets menus",
+      "newWorkbook": "New Workbook",
+      "exportXlsx": "Export to Excel (XLSX)",
+      "spreadsheet": "Spreadsheet",
+      "duplicateTab": "Duplicate sheet tab",
+      "deleteTab": "Delete sheet tab",
+      "newTab": "New sheet tab"
+    },
+    "tabStrip": {
+      "label": "Sheet tabs",
+      "untitledSheet": "Sheet {number}",
+      "tabLabel": "{label}, tab {number} of {total}",
+      "tab": "Tab {number}"
+    },
+    "preview": {
+      "title": "Sheets preview",
+      "loading": "Loading sheets…"
+    },
+    "grid": {
+      "nameInvalid": "Use 1–31 characters without : \\ / ? * [ ] or an apostrophe at either end.",
+      "nameTaken": "A sheet with that name already exists.",
+      "formulaErrors": "{count, plural, one {# formula error. Select a formula to inspect it.} other {# formula errors. Select a formula to inspect it.}}",
+      "calculationUnavailable": "Calculation unavailable; formulas are preserved.",
+      "invalid": "This workbook has no valid spreadsheet data. Open Code to inspect it or ask SheetsAgent to repair it.",
+      "resizeColumn": "Resize column {column}",
+      "resizeRow": "Resize row {row}",
+      "deleteConfirm": "Delete sheet “{name}”?",
+      "tools": "Spreadsheet tools",
+      "undo": "Undo",
+      "undoHint": "Undo (Ctrl/⌘ Z)",
+      "redo": "Redo",
+      "redoHint": "Redo (Ctrl/⌘ Shift Z)",
+      "sheetName": "Sheet name",
+      "renameSheet": "Rename sheet",
+      "duplicateSheet": "Duplicate sheet",
+      "deleteSheet": "Delete sheet",
+      "showFormulas": "Show formulas",
+      "goToCell": "Go to cell",
+      "badAddress": "Enter a cell address such as A1 or AA25.",
+      "cellValue": "Cell value or formula",
+      "cellPlaceholder": "Enter a value or formula, e.g. =SUM(A1:A10)",
+      "pasteLimit": "Paste up to {count, number} cells at once.",
+      "editCell": "Edit {cell}",
+      "addSheet": "Add sheet",
+      "sheets": "Workbook sheets",
+      "summary": "Sum: {sum} · Count: {count}"
+    }
+  },
+  "slides": {
+    "templates": {
+      "untitledSlide": "Untitled slide"
+    },
+    "menu": {
+      "menus": "Slides menus",
+      "newPresentation": "New Presentation",
+      "exportPptx": "Export to PPTX",
+      "duplicateSlide": "Duplicate Slide",
+      "deleteSlide": "Delete Slide",
+      "newSlide": "New Slide",
+      "layouts": {
+        "content": "Content",
+        "cover": "Cover",
+        "section-divider": "Section"
+      }
+    },
+    "filmstrip": {
+      "label": "Slide filmstrip",
+      "untitledSlide": "Slide {number}"
+    },
+    "preview": {
+      "title": "Slides preview",
+      "loading": "Loading slides…"
+    }
+  },
   "tasks": {},
   "apps": {},
   "marketplace": {},

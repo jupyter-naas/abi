@@ -11,6 +11,8 @@ import {
   type ReactNode,
 } from 'react';
 import { Loader2 } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { exportFailed, exportNotReady, exportTimedOut } from '@/components/office/office-export';
 import { cn } from '@/lib/utils';
 import { resolveSlidesPreviewAssets } from '@/components/office/office-assets';
 import {
@@ -85,7 +87,7 @@ export const SlidesPreviewFrame = forwardRef<
     workspaceId = '',
     slug = '',
     className,
-    title = 'Slides preview',
+    title,
     selectedIndex = 0,
     onSelectedIndexChange,
     manualEdit = false,
@@ -95,6 +97,8 @@ export const SlidesPreviewFrame = forwardRef<
   },
   ref,
 ) {
+  const t = useTranslations('slides.preview');
+  const frameTitle = title ?? t('title');
   const step = slidesPreviewStep(read);
   const hostRef = useRef<HTMLDivElement>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -212,11 +216,7 @@ export const SlidesPreviewFrame = forwardRef<
         if (event.data.ok) {
           waiters.forEach((w) => w.resolve());
         } else {
-          const fallback =
-            event.data.type === 'export-pdf-result'
-              ? 'PDF export failed'
-              : 'PPTX export failed';
-          const err = new Error(event.data.error || fallback);
+          const err = exportFailed(event.data.type === 'export-pdf-result' ? 'PDF' : 'PPTX', event.data.error);
           waiters.forEach((w) => w.reject(err));
         }
       }
@@ -253,7 +253,7 @@ export const SlidesPreviewFrame = forwardRef<
         new Promise<void>((resolve, reject) => {
           const win = iframeRef.current?.contentWindow;
           if (!win) {
-            reject(new Error('Preview is not ready for PPTX export.'));
+            reject(exportNotReady('PPTX'));
             return;
           }
           const waiter = {
@@ -263,7 +263,7 @@ export const SlidesPreviewFrame = forwardRef<
               const idx = exportWaiters.current.indexOf(waiter);
               if (idx >= 0) {
                 exportWaiters.current.splice(idx, 1);
-                reject(new Error('PPTX export timed out'));
+                reject(exportTimedOut('PPTX'));
               }
             }, 15000),
           };
@@ -278,7 +278,7 @@ export const SlidesPreviewFrame = forwardRef<
         new Promise<void>((resolve, reject) => {
           const win = iframeRef.current?.contentWindow;
           if (!win) {
-            reject(new Error('Preview is not ready for PDF export.'));
+            reject(exportNotReady('PDF'));
             return;
           }
           const waiter = {
@@ -288,7 +288,7 @@ export const SlidesPreviewFrame = forwardRef<
               const idx = exportWaiters.current.indexOf(waiter);
               if (idx >= 0) {
                 exportWaiters.current.splice(idx, 1);
-                reject(new Error('PDF export timed out'));
+                reject(exportTimedOut('PDF'));
               }
             }, SLIDES_PDF_EXPORT_ACK_MS),
           };
@@ -338,7 +338,7 @@ export const SlidesPreviewFrame = forwardRef<
         {previewHtml ? (
           <iframe
             ref={iframeRef}
-            title={title}
+            title={frameTitle}
             sandbox="allow-scripts allow-downloads allow-modals"
             srcDoc={previewHtml}
             className={cn(
@@ -359,7 +359,7 @@ export const SlidesPreviewFrame = forwardRef<
             aria-hidden="true"
           >
             <Loader2 size={16} className="animate-spin" />
-            Loading slides…
+            {t('loading')}
           </div>
         )}
       </div>

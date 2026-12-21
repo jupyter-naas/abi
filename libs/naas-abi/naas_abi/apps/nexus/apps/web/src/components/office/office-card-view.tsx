@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { useTranslations } from 'next-intl';
 import { officeCardHref, type OfficeCard } from './office-card';
 import type { OfficeKind } from './office-kinds';
 
@@ -23,6 +24,7 @@ export function OfficeCardView({
   };
 }) {
   const Icon = kind.icon;
+  const tk = useTranslations('documents.office.kinds');
   return (
     <Link
       href={officeCardHref(kind.id, card, currentWorkspaceId)}
@@ -39,7 +41,7 @@ export function OfficeCardView({
       </span>
       <span className="min-w-0 flex-1">
         <span className="block truncate text-sm font-medium text-foreground">{card.title}</span>
-        <span className="block text-xs text-muted-foreground">{kind.card.blurb}</span>
+        <span className="block text-xs text-muted-foreground">{tk(`${kind.id}.cardBlurb`)}</span>
       </span>
     </Link>
   );

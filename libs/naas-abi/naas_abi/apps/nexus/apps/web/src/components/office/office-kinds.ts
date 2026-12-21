@@ -27,13 +27,8 @@ export type OfficeKind = {
   /** Test id of an item row in the sidebar tree. */
   itemTestId: string;
   icon: LucideIcon;
-  /** The sidebar's root folder: the real directory the items live in. */
+  /** The sidebar's root folder: the real directory the items live in (a path, not translated). */
   treeRootLabel: string;
-  allRowLabel: string;
-  emptyLabel: string;
-  archivedEmptyLabel: string;
-  /** Gallery strip heading. */
-  startLabel: string;
   /** Cover and template card shape: a letter page or a 16:9 stage. */
   aspectClass: string;
   /** Test id of one in-memory thumb (section, sheet tab, slide). */
@@ -41,8 +36,15 @@ export type OfficeKind = {
   /** The seed field listing a template's parts (sections, sheet tabs, slides). */
   templateParts: 'sections' | 'sheets' | 'slides';
   /** Chat card that opens an item Abi built. */
-  card: { testId: string; blurb: string };
+  card: { testId: string };
 };
+
+/**
+ * The words of a kind are in the catalog, under `documents.office.kinds.<id>` (every office page
+ * and the shell receive the `documents` namespace): `allRow` (the sidebar's gallery row), `empty`,
+ * `archivedEmpty`, `start` (the gallery strip and New dialog heading), `cardBlurb` (the chat card).
+ */
+export type OfficeKindText = 'allRow' | 'empty' | 'archivedEmpty' | 'start' | 'cardBlurb';
 
 export const DOCUMENTS_KIND: OfficeKind = {
   id: 'documents',
@@ -52,14 +54,10 @@ export const DOCUMENTS_KIND: OfficeKind = {
   itemTestId: 'documents-tree-document',
   icon: FileText,
   treeRootLabel: 'documents',
-  allRowLabel: 'All documents',
-  emptyLabel: 'No documents yet',
-  archivedEmptyLabel: 'No archived documents',
-  startLabel: 'Start a new document',
   aspectClass: 'aspect-[8.5/11]',
   partThumbTestId: 'sections-section-thumb',
   templateParts: 'sections',
-  card: { testId: 'documents-card', blurb: 'Document. Open in Documents to view and export PDF.' },
+  card: { testId: 'documents-card' },
 };
 
 export const SHEETS_KIND: OfficeKind = {
@@ -70,14 +68,10 @@ export const SHEETS_KIND: OfficeKind = {
   itemTestId: 'sheets-tree-workbook',
   icon: Table2,
   treeRootLabel: 'sheets',
-  allRowLabel: 'All sheets',
-  emptyLabel: 'No workbooks yet',
-  archivedEmptyLabel: 'No archived workbooks',
-  startLabel: 'Start a new workbook',
   aspectClass: 'aspect-video',
   partThumbTestId: 'sheets-tab-thumb',
   templateParts: 'sheets',
-  card: { testId: 'sheets-workbook-card', blurb: 'Workbook. Open in Sheets to edit tabs and export XLSX.' },
+  card: { testId: 'sheets-workbook-card' },
 };
 
 export const SLIDES_KIND: OfficeKind = {
@@ -88,14 +82,10 @@ export const SLIDES_KIND: OfficeKind = {
   itemTestId: 'slides-tree-deck',
   icon: Presentation,
   treeRootLabel: 'slides',
-  allRowLabel: 'All slides',
-  emptyLabel: 'No presentations yet',
-  archivedEmptyLabel: 'No archived presentations',
-  startLabel: 'Start a new presentation',
   aspectClass: 'aspect-video',
   partThumbTestId: 'slides-slide-thumb',
   templateParts: 'slides',
-  card: { testId: 'slides-deck-card', blurb: 'Presentation. Open in Slides to view and export PPTX.' },
+  card: { testId: 'slides-deck-card' },
 };
 
 export const OFFICE_KINDS = [DOCUMENTS_KIND, SHEETS_KIND, SLIDES_KIND] as const;

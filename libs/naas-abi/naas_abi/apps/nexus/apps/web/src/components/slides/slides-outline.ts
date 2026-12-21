@@ -19,11 +19,8 @@ export type SlideMutationResult = {
   slides?: SlideOutlineItem[];
 };
 
-export const SLIDE_LAYOUTS: { id: SlideLayout; label: string }[] = [
-  { id: 'content', label: 'Content' },
-  { id: 'cover', label: 'Cover' },
-  { id: 'section-divider', label: 'Section' },
-];
+/** The slide layouts, in order; their names are `slides.menu.layouts.<id>`. */
+export const SLIDE_LAYOUTS: { id: SlideLayout }[] = [{ id: 'content' }, { id: 'cover' }, { id: 'section-divider' }];
 
 const SECTION_RE = /<section\b([^>]*)>([\s\S]*?)<\/section>/gi;
 const ID_RE = /\bid\s*=\s*["']([^"']+)["']/i;

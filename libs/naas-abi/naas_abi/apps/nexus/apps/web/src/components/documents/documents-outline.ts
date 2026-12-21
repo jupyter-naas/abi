@@ -1,19 +1,28 @@
+import { useCallback } from 'react';
+import { useTranslations } from 'next-intl';
 import { authFetch } from '@/stores/auth';
 import { documentsApiErrorMessage } from '@/lib/create-documents-project';
 
 export type SectionLayout = 'cover' | 'section-divider' | 'content' | 'page-break';
 export type DocumentsInsertKind = 'page-break' | 'heading' | 'paragraph';
 
+/** The style picker's entries, in order; their names are `documents.paragraphStyles.<id>`. */
 export const DOCUMENT_PARAGRAPH_STYLES = [
-  { id: 'normal', label: 'Normal text' },
-  { id: 'title', label: 'Title' },
-  { id: 'subtitle', label: 'Subtitle' },
-  { id: 'heading1', label: 'Heading 1' },
-  { id: 'heading2', label: 'Heading 2' },
-  { id: 'heading3', label: 'Heading 3' },
+  { id: 'normal' },
+  { id: 'title' },
+  { id: 'subtitle' },
+  { id: 'heading1' },
+  { id: 'heading2' },
+  { id: 'heading3' },
 ] as const;
 
 export type DocumentParagraphStyleId = (typeof DOCUMENT_PARAGRAPH_STYLES)[number]['id'];
+
+/** A paragraph style's name in the page's language (Normal text, Title, Heading 1…). */
+export function useParagraphStyleLabel(): (id: DocumentParagraphStyleId) => string {
+  const t = useTranslations('documents.paragraphStyles');
+  return useCallback((id: DocumentParagraphStyleId) => t(id), [t]);
+}
 
 export function paragraphStyleFromHeadingTag(
   tag?: string | null,
@@ -68,11 +77,12 @@ export type SectionMutationResult = {
   sections?: SectionOutlineItem[];
 };
 
-export const SLIDE_LAYOUTS: { id: SectionLayout; label: string }[] = [
-  { id: 'page-break', label: 'Page break' },
-  { id: 'content', label: 'Content' },
-  { id: 'cover', label: 'Cover' },
-  { id: 'section-divider', label: 'Section' },
+/** The section layouts, in order; their names are `documents.layouts.<id>`. */
+export const SLIDE_LAYOUTS: { id: SectionLayout }[] = [
+  { id: 'page-break' },
+  { id: 'content' },
+  { id: 'cover' },
+  { id: 'section-divider' },
 ];
 
 const SECTION_RE = /<section\b([^>]*)>([\s\S]*?)<\/section>/gi;

@@ -1278,9 +1278,229 @@
   "home": {},
   "search": {},
   "files": {},
-  "documents": {},
-  "sheets": {},
-  "slides": {},
+  "documents": {
+    "office": {
+      "kinds": {
+        "documents": {
+          "allRow": "Tous les documents",
+          "empty": "Aucun document pour l’instant",
+          "archivedEmpty": "Aucun document archivé",
+          "start": "Commencer un nouveau document",
+          "cardBlurb": "Document. Ouvrez-le dans Documents pour l’afficher et l’exporter en PDF."
+        },
+        "sheets": {
+          "allRow": "Toutes les feuilles de calcul",
+          "empty": "Aucun classeur pour l’instant",
+          "archivedEmpty": "Aucun classeur archivé",
+          "start": "Commencer un nouveau classeur",
+          "cardBlurb": "Classeur. Ouvrez-le dans Feuilles de calcul pour modifier ses onglets et l’exporter en XLSX."
+        },
+        "slides": {
+          "allRow": "Toutes les présentations",
+          "empty": "Aucune présentation pour l’instant",
+          "archivedEmpty": "Aucune présentation archivée",
+          "start": "Commencer une nouvelle présentation",
+          "cardBlurb": "Présentation. Ouvrez-la dans Présentations pour l’afficher et l’exporter en PPTX."
+        }
+      },
+      "noun": "{noun, select, document {document} workbook {classeur} other {présentation}}",
+      "read": {
+        "target": "{noun, select, document {ce document} workbook {ce classeur} other {cette présentation}}"
+      },
+      "statusBar": {
+        "refresh": "{noun, select, document {Actualiser le document depuis l’espace de travail (⌘R)} workbook {Actualiser le classeur depuis l’espace de travail (⌘R)} other {Actualiser la présentation depuis l’espace de travail (⌘R)}}"
+      },
+      "preview": {
+        "loadFailed": "{noun, select, document {Le document n’a pas pu être chargé ({status}).} workbook {Le classeur n’a pas pu être chargé ({status}).} other {La présentation n’a pas pu être chargée ({status}).}}",
+        "empty": "{noun, select, document {Le document est vide.} workbook {Le classeur est vide.} other {La présentation est vide.}}",
+        "loading": "Chargement de l’aperçu…",
+        "nothing": "Rien à prévisualiser pour l’instant.",
+        "templateDescription": "{noun, select, document {Un modèle de document} workbook {Un modèle de classeur} other {Un modèle de présentation}}",
+        "itemDescription": "{noun, select, document {Aperçu du document} workbook {Aperçu du classeur} other {Aperçu de la présentation}}",
+        "parts": "{count, plural, one {# partie} other {# parties}}",
+        "template": "Modèle",
+        "useTemplate": "Utiliser ce modèle",
+        "openEditor": "Ouvrir dans l’éditeur",
+        "templateMissing": "Ce modèle n’est pas disponible.",
+        "partTitle": "{title}, {index}"
+      },
+      "create": {
+        "creating": "Création de l’espace de travail…",
+        "opening": "{kind, select, document {Ouverture du document…} other {Ouverture de la présentation…}}",
+        "failed": "{kind, select, document {Le document n’a pas pu être créé.} other {La présentation n’a pas pu être créée.}}"
+      },
+      "assetReadFailed": "La ressource n’a pas pu être lue",
+      "menu": {
+        "restore": "Restaurer",
+        "archive": "Archiver",
+        "file": "Fichier",
+        "edit": "Édition",
+        "view": "Affichage",
+        "insert": "Insertion",
+        "undo": "Annuler",
+        "redo": "Rétablir",
+        "manualEdit": "Modification manuelle",
+        "save": "Enregistrer",
+        "saveToMyFiles": "Enregistrer dans Mes fichiers",
+        "printPdf": "Imprimer / Enregistrer en PDF",
+        "exportHtml": "Exporter en HTML",
+        "preview": "Aperçu",
+        "code": "Code"
+      },
+      "gallery": {
+        "newDialogDescription": "Partez d’une page vierge ou d’un modèle."
+      },
+      "templates": {
+        "blank": "Vierge",
+        "partLabel": "{eyebrow} : {title}",
+        "embeddedAsset": "{name} (intégré)",
+        "asset": "ressource",
+        "embeddedUnnamed": "ressource (intégrée)"
+      },
+      "database": {
+        "properties": {
+          "title": "Titre",
+          "template": "Modèle",
+          "status": "Statut",
+          "updated": "Modifié"
+        },
+        "status": {
+          "active": "Actif",
+          "archived": "Archivé"
+        },
+        "views": {
+          "gallery": "Galerie",
+          "table": "Tableau",
+          "list": "Liste",
+          "archived": "Archivés"
+        },
+        "templatesTab": "Modèles",
+        "templateCount": "{count, plural, one {# modèle} other {# modèles}}",
+        "itemCount": "{noun, select, document {{count, plural, one {# document} other {# documents}}} workbook {{count, plural, one {# classeur} other {# classeurs}}} other {{count, plural, one {# présentation} other {# présentations}}}}",
+        "noMatch": "{noun, select, document {Aucun document ne correspond à cette vue. Modifiez la recherche ou les filtres.} workbook {Aucun classeur ne correspond à cette vue. Modifiez la recherche ou les filtres.} other {Aucune présentation ne correspond à cette vue. Modifiez la recherche ou les filtres.}}"
+      },
+      "export": {
+        "notReady": "L’aperçu n’est pas prêt pour l’export {format}.",
+        "timedOut": "L’export {format} a expiré",
+        "failed": "L’export {format} a échoué",
+        "failedWithDetail": "L’export {format} a échoué : {detail}"
+      }
+    },
+    "templates": {
+      "untitledSection": "Section sans titre"
+    },
+    "menu": {
+      "menus": "Menus de Documents",
+      "newDocument": "Nouveau document",
+      "duplicatePage": "Dupliquer la page",
+      "deletePage": "Supprimer la page",
+      "pageBreak": "Saut de page",
+      "heading": "Titre",
+      "paragraph": "Paragraphe",
+      "paragraphStyle": "Style de paragraphe"
+    },
+    "paragraphStyles": {
+      "normal": "Texte normal",
+      "title": "Titre",
+      "subtitle": "Sous-titre",
+      "heading1": "Titre 1",
+      "heading2": "Titre 2",
+      "heading3": "Titre 3"
+    },
+    "layouts": {
+      "page-break": "Saut de page",
+      "content": "Contenu",
+      "cover": "Couverture",
+      "section-divider": "Section"
+    },
+    "outline": {
+      "label": "Plan du document",
+      "untitledHeading": "Titre {number}"
+    },
+    "preview": {
+      "title": "Aperçu du document",
+      "loading": "Chargement du document…"
+    }
+  },
+  "sheets": {
+    "templates": {
+      "untitledTab": "Onglet sans titre"
+    },
+    "menu": {
+      "menus": "Menus de Feuilles de calcul",
+      "newWorkbook": "Nouveau classeur",
+      "exportXlsx": "Exporter vers Excel (XLSX)",
+      "spreadsheet": "Feuille de calcul",
+      "duplicateTab": "Dupliquer l’onglet",
+      "deleteTab": "Supprimer l’onglet",
+      "newTab": "Nouvel onglet"
+    },
+    "tabStrip": {
+      "label": "Onglets",
+      "untitledSheet": "Feuille {number}",
+      "tabLabel": "{label}, onglet {number} sur {total}",
+      "tab": "Onglet {number}"
+    },
+    "preview": {
+      "title": "Aperçu du classeur",
+      "loading": "Chargement des feuilles…"
+    },
+    "grid": {
+      "nameInvalid": "Utilisez de 1 à 31 caractères, sans : \\ / ? * [ ] ni apostrophe au début ou à la fin.",
+      "nameTaken": "Une feuille porte déjà ce nom.",
+      "formulaErrors": "{count, plural, one {# erreur de formule. Sélectionnez une formule pour l’examiner.} other {# erreurs de formule. Sélectionnez une formule pour l’examiner.}}",
+      "calculationUnavailable": "Calcul indisponible ; les formules sont conservées.",
+      "invalid": "Ce classeur ne contient pas de données de feuille de calcul valides. Ouvrez Code pour l’examiner ou demandez à SheetsAgent de le réparer.",
+      "resizeColumn": "Redimensionner la colonne {column}",
+      "resizeRow": "Redimensionner la ligne {row}",
+      "deleteConfirm": "Supprimer la feuille « {name} » ?",
+      "tools": "Outils de la feuille de calcul",
+      "undo": "Annuler",
+      "undoHint": "Annuler (Ctrl/⌘ Z)",
+      "redo": "Rétablir",
+      "redoHint": "Rétablir (Ctrl/⌘ Maj Z)",
+      "sheetName": "Nom de la feuille",
+      "renameSheet": "Renommer la feuille",
+      "duplicateSheet": "Dupliquer la feuille",
+      "deleteSheet": "Supprimer la feuille",
+      "showFormulas": "Afficher les formules",
+      "goToCell": "Aller à la cellule",
+      "badAddress": "Saisissez une adresse de cellule, comme A1 ou AA25.",
+      "cellValue": "Valeur ou formule de la cellule",
+      "cellPlaceholder": "Saisissez une valeur ou une formule, par ex. =SUM(A1:A10)",
+      "pasteLimit": "Collez au plus {count, number} cellules à la fois.",
+      "editCell": "Modifier {cell}",
+      "addSheet": "Ajouter une feuille",
+      "sheets": "Feuilles du classeur",
+      "summary": "Somme : {sum} · Nombre : {count}"
+    }
+  },
+  "slides": {
+    "templates": {
+      "untitledSlide": "Diapositive sans titre"
+    },
+    "menu": {
+      "menus": "Menus de Présentations",
+      "newPresentation": "Nouvelle présentation",
+      "exportPptx": "Exporter en PPTX",
+      "duplicateSlide": "Dupliquer la diapositive",
+      "deleteSlide": "Supprimer la diapositive",
+      "newSlide": "Nouvelle diapositive",
+      "layouts": {
+        "content": "Contenu",
+        "cover": "Couverture",
+        "section-divider": "Section"
+      }
+    },
+    "filmstrip": {
+      "label": "Pellicule des diapositives",
+      "untitledSlide": "Diapositive {number}"
+    },
+    "preview": {
+      "title": "Aperçu de la présentation",
+      "loading": "Chargement des diapositives…"
+    }
+  },
   "tasks": {},
   "apps": {},
   "marketplace": {},
