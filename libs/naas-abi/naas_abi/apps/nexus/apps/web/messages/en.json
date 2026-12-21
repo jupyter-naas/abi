@@ -1849,9 +1849,523 @@
   "documents": {},
   "sheets": {},
   "slides": {},
-  "tasks": {},
-  "apps": {},
-  "marketplace": {},
+  "tasks": {
+    "scopes": {
+      "current": "Current iteration",
+      "last": "Last iteration",
+      "next": "Next iteration",
+      "inbox": "Inbox",
+      "backlog": "Backlog"
+    },
+    "errors": {
+      "requestFailed": "Request failed ({status})",
+      "generic": "Something went wrong with Tasks. Try again.",
+      "noWorkspace": "No workspace selected"
+    },
+    "viewTypes": {
+      "board": "Board",
+      "table": "Table",
+      "gallery": "Gallery",
+      "calendar": "Calendar"
+    },
+    "properties": {
+      "title": "Title",
+      "stage": "Stage",
+      "assignees": "Assignees",
+      "priority": "Priority",
+      "workspace": "Workspace",
+      "labels": "Labels",
+      "github_issue": "GitHub issue",
+      "due_date": "Due date",
+      "iteration": "Iteration",
+      "content": "Content",
+      "created_by": "Created by",
+      "created_at": "Created",
+      "updated_by": "Last updated by",
+      "updated_at": "Last updated"
+    },
+    "page": {
+      "iterationWithScope": "{range} ({scope, select, last {last} next {next} other {current}})",
+      "movedToScope": "Moved \"{title}\" to {scope, select, current {Current iteration} last {Last iteration} next {Next iteration} inbox {Inbox} other {Backlog}}.",
+      "nothingToCarryOver": "Every task is Done: nothing to move.",
+      "carriedOver": "Moved {count, plural, one {# unfinished task} other {# unfinished tasks}} to {scope, select, current {current iteration} other {next iteration}}.",
+      "openScope": "Open {scope, select, current {current iteration} last {last iteration} next {next iteration} inbox {inbox} other {backlog}}",
+      "deleteTitle": "Delete task?",
+      "deleteDescription": "\"{title}\" and its comments and history are deleted for everyone. Archive it instead to keep it recoverable.",
+      "removeCommentTitle": "Remove comment?",
+      "removeCommentDescription": "\"{comment}\" and its replies are removed for everyone.",
+      "filterChip": {
+        "title": "Set from the Board dashboard in the sidebar: {names}",
+        "clear": {
+          "assignees": "Show every assignee",
+          "priorities": "Show every priority",
+          "labels": "Show every label"
+        }
+      },
+      "empty": {
+        "noMatchTitle": "No task matches",
+        "noTasksTitle": "No tasks yet",
+        "noMatch": "Change the search or the filters to see more tasks.",
+        "noTasks": "{scope, select, inbox {New requests land here until someone triages them.} backlog {Drag a task onto the Backlog tab to keep it for later.} other {Create a task or drag one onto this tab.}}"
+      },
+      "calendar": {
+        "createdDate": "Created date",
+        "dueDate": "Due date"
+      }
+    },
+    "drawer": {
+      "ariaLabel": "Task {title}",
+      "removeChip": "Remove {value}",
+      "reply": "Reply",
+      "restore": "Restore",
+      "archive": "Archive",
+      "unassign": "Unassign {name}",
+      "assign": "Assign",
+      "noMembers": "No workspace members found.",
+      "addLabel": "Add a label",
+      "contentPlaceholder": "Context, acceptance criteria, links… Markdown supported.",
+      "createdBy": "Created by {name}",
+      "updatedBy": "Last updated by {name}",
+      "archivedOn": "Archived {date}",
+      "commentsTab": "Comments ({count})",
+      "activityTab": "Activity",
+      "noComments": "No comments yet.",
+      "replyPlaceholder": "Write a reply…",
+      "commentPlaceholder": "Write a comment…",
+      "comment": "Comment"
+    },
+    "create": {
+      "titlePlaceholder": "Task title",
+      "submit": "Create task"
+    },
+    "iterationBar": {
+      "range": "{range} · {week}",
+      "notPlanned": "Not planned yet: {when, select, ended {ended} other {starts}} around {day}",
+      "descriptions": {
+        "inbox": "New requests waiting for triage. Drag one onto an iteration or the backlog.",
+        "backlog": "Triaged tasks not scheduled in an iteration yet."
+      },
+      "carryOverTitle": "Move every task that is not Done to the following iteration",
+      "carryOver": "Move unfinished to next",
+      "hideArchived": "Hide archived",
+      "showArchived": "Show archived"
+    },
+    "menu": {
+      "label": "Tasks menus",
+      "file": "File",
+      "settings": "Settings…"
+    },
+    "tabs": {
+      "dragToReorder": "Drag to reorder the tabs",
+      "layout": "Layout",
+      "changeLayout": "Change layout"
+    },
+    "githubIssue": {
+      "open": "Open {ref} on GitHub",
+      "invalid": "Paste an issue link: {example}"
+    },
+    "markdown": {
+      "placeholder": "Write something, or use Markdown…",
+      "syntaxHint": "Markdown: # Heading · **bold** · *italic* · - list · - [ ] to-do · `code` · [link](url)"
+    },
+    "settings": {
+      "title": "Tasks settings",
+      "subtitle": "Iterations, stages, priorities, labels and activity feed of this workspace's tasks",
+      "readOnly": "Only workspace owners and admins can change these settings.",
+      "back": "Back to tasks",
+      "system": "System",
+      "moveUp": "Move up",
+      "moveDown": "Move down",
+      "required": "{name} is required",
+      "colors": {
+        "label": "Color",
+        "current": "Color: {color}",
+        "names": {
+          "slate": "slate",
+          "blue": "blue",
+          "amber": "amber",
+          "purple": "purple",
+          "cyan": "cyan",
+          "green": "green",
+          "red": "red",
+          "orange": "orange",
+          "yellow": "yellow",
+          "pink": "pink"
+        }
+      },
+      "iterations": {
+        "title": "Iterations",
+        "description": "A change applies from the end of the current iteration; existing iterations keep their dates.",
+        "length": "Length",
+        "weeks": "{count, plural, one {# week} other {# weeks}}",
+        "startsOn": "Starts on"
+      },
+      "stages": {
+        "title": "Stages",
+        "description": "Stages in order, shown as columns in the Board layout. Inbox (triage) and Done are required; add your own stages between them. A stage still used by tasks cannot be removed.",
+        "newName": "New stage",
+        "nameLabel": "stage name",
+        "remove": "Remove stage",
+        "add": "Add stage"
+      },
+      "newTasks": {
+        "title": "New tasks",
+        "description": "Stage of a task created in an iteration, or moved out of Inbox. Save new stages before picking them.",
+        "startsIn": "Starts in"
+      },
+      "priorities": {
+        "title": "Priorities",
+        "description": "Most urgent first: sorting and grouping by priority follow this order. A priority still used by tasks cannot be removed.",
+        "newName": "New priority",
+        "nameLabel": "priority name",
+        "remove": "Remove priority",
+        "add": "Add priority"
+      },
+      "labels": {
+        "title": "Suggested labels",
+        "description": "Offered when labelling a task; any other label can still be typed.",
+        "remove": "Remove {label}",
+        "placeholder": "Add a label, then Enter"
+      },
+      "feed": {
+        "title": "Activity feed",
+        "description": "The latest task events of the workspace, newest first, in the Tasks sidebar. Turned off, the sidebar lists the tasks instead.",
+        "show": "Show in sidebar",
+        "on": "On",
+        "off": "Off",
+        "limit": "Events shown",
+        "groups": {
+          "tasks": "Tasks",
+          "changes": "Changes",
+          "comments": "Comments"
+        },
+        "kinds": {
+          "created": "Task created",
+          "title": "Renamed",
+          "content": "Description edited",
+          "stage": "Stage changed",
+          "assignees": "Assignees changed",
+          "priority": "Priority changed",
+          "due_date": "Due date changed",
+          "labels": "Labels changed",
+          "github_issue": "GitHub issue linked or unlinked",
+          "iteration": "Moved to another iteration",
+          "archived": "Archived or restored",
+          "deleted": "Task deleted",
+          "comment_added": "Comment added",
+          "comment_replied": "Reply to a comment",
+          "comment_removed": "Comment removed"
+        }
+      },
+      "saved": "Saved.",
+      "discard": "Discard changes",
+      "save": "Save settings"
+    },
+    "events": {
+      "summary": {
+        "created": "{mode, select, feed {created {titled, select, no {“Untitled task”} other {“{task}”}}} other {created the task}}",
+        "renamed": "renamed “{from}” to “{to}”",
+        "content": "{mode, select, feed {edited the description of {titled, select, no {“Untitled task”} other {“{task}”}}} other {edited the description}}",
+        "stage": "{mode, select, feed {moved {titled, select, no {“Untitled task”} other {“{task}”}} from {from} to {to}} other {moved it from {from} to {to}}}",
+        "assigned": "{mode, select, feed {assigned {added} to {titled, select, no {“Untitled task”} other {“{task}”}}} other {assigned {added} to the task}}",
+        "unassigned": "{mode, select, feed {unassigned {removed} from {titled, select, no {“Untitled task”} other {“{task}”}}} other {unassigned {removed} from the task}}",
+        "reassigned": "{mode, select, feed {assigned {added} to {titled, select, no {“Untitled task”} other {“{task}”}} and unassigned {removed} from {titled, select, no {“Untitled task”} other {“{task}”}}} other {assigned {added} to the task and unassigned {removed} from the task}}",
+        "assigneesChanged": "changed the assignees{mode, select, feed { on {titled, select, no {“Untitled task”} other {“{task}”}}} other {}}",
+        "prioritySet": "{mode, select, feed {set the priority on {titled, select, no {“Untitled task”} other {“{task}”}} to {priority}} other {set the priority to {priority}}}",
+        "priorityRemoved": "removed the priority{mode, select, feed { on {titled, select, no {“Untitled task”} other {“{task}”}}} other {}}",
+        "dueDateSet": "{mode, select, feed {set the due date on {titled, select, no {“Untitled task”} other {“{task}”}} to {date}} other {set the due date to {date}}}",
+        "dueDateCleared": "cleared the due date{mode, select, feed { on {titled, select, no {“Untitled task”} other {“{task}”}}} other {}}",
+        "labelsAdded": "added {count, plural, one {label} other {labels}} {added}{mode, select, feed { on {titled, select, no {“Untitled task”} other {“{task}”}}} other {}}",
+        "labelsRemoved": "removed {count, plural, one {label} other {labels}} {removed}{mode, select, feed { on {titled, select, no {“Untitled task”} other {“{task}”}}} other {}}",
+        "labelsAddedRemoved": "added {addedCount, plural, one {label} other {labels}} {added} and removed {removedCount, plural, one {label} other {labels}} {removed}{mode, select, feed { on {titled, select, no {“Untitled task”} other {“{task}”}}} other {}}",
+        "labelsChanged": "changed the labels{mode, select, feed { on {titled, select, no {“Untitled task”} other {“{task}”}}} other {}}",
+        "githubLinked": "{mode, select, feed {linked {titled, select, no {“Untitled task”} other {“{task}”}} to GitHub issue {issue}} other {linked it to GitHub issue {issue}}}",
+        "githubUnlinked": "{mode, select, feed {unlinked GitHub issue {issue} from {titled, select, no {“Untitled task”} other {“{task}”}}} other {unlinked GitHub issue {issue}}}",
+        "iteration": "{mode, select, feed {moved {titled, select, no {“Untitled task”} other {“{task}”}} to {iteration}} other {moved it to {iteration}}}",
+        "backlog": "{mode, select, feed {moved {titled, select, no {“Untitled task”} other {“{task}”}} to the backlog} other {moved it to the backlog}}",
+        "archived": "{mode, select, feed {archived {titled, select, no {“Untitled task”} other {“{task}”}}} other {archived the task}}",
+        "restored": "{mode, select, feed {restored {titled, select, no {“Untitled task”} other {“{task}”}}} other {restored the task}}",
+        "deleted": "{mode, select, feed {deleted {titled, select, no {“Untitled task”} other {“{task}”}}} other {deleted the task}}",
+        "commented": "commented{mode, select, feed { on {titled, select, no {“Untitled task”} other {“{task}”}}} other {}}{quoted, select, yes {: “{comment}”} other {}}",
+        "replied": "replied{replyTo, select, yes { to {member}} other {}}{mode, select, feed { on {titled, select, no {“Untitled task”} other {“{task}”}}} other {}}{quoted, select, yes {: “{comment}”} other {}}",
+        "commentRemoved": "removed {whose, select, own {their comment} member {{member}’s comment} other {a comment}}{mode, select, feed { on {titled, select, no {“Untitled task”} other {“{task}”}}} other {}}",
+        "changed": "changed {field}{mode, select, feed { on {titled, select, no {“Untitled task”} other {“{task}”}}} other {}}"
+      }
+    }
+  },
+  "apps": {
+    "count": "{count, plural, one {# app} other {# apps}}",
+    "properties": {
+      "name": "Name",
+      "description": "Description",
+      "category": "Category",
+      "module": "Module",
+      "source": "Source",
+      "tier": "Tier",
+      "maintainer": "Maintainer",
+      "author": "Author",
+      "version": "Version",
+      "license": "License",
+      "keywords": "Keywords",
+      "url": "URL"
+    },
+    "sources": {
+      "module": "Module app",
+      "external": "External"
+    },
+    "viewTypes": {
+      "gallery": "Gallery",
+      "table": "Table",
+      "list": "List",
+      "board": "Board"
+    },
+    "facets": {
+      "appCount": "{count, plural, one {# app} other {# apps}}",
+      "external": "External"
+    },
+    "errors": {
+      "requestFailed": "Request failed ({status})",
+      "generic": "Something went wrong with Apps. Try again."
+    },
+    "page": {
+      "subtitle": "Your installed and configured apps",
+      "loading": "Loading apps...",
+      "loadFailed": "Failed to load: {error}"
+    },
+    "menu": {
+      "label": "Apps menus",
+      "newApp": "New App",
+      "file": "File",
+      "edit": "Edit"
+    },
+    "newApp": {
+      "title": "New app",
+      "description": "A static app (HTML, CSS, JavaScript) you build with the Apps agent.",
+      "placeholder": "Your App Name"
+    },
+    "embed": {
+      "remoteGrantHttp": "remote-grant HTTP {status}",
+      "accessTokenHttp": "access-token HTTP {status}",
+      "openFailed": "Failed to open the app",
+      "tokenFailed": "Failed to mint app token",
+      "editMenu": {
+        "apps": "Apps",
+        "editCopy": "Edit a copy of {name} in the Apps editor",
+        "external": "{name} is an external app — there is no source to edit",
+        "projects": "App projects",
+        "openProject": "Open {name} in the Apps editor"
+      },
+      "editUnavailable": "Editing an app is temporarily unavailable",
+      "hideDetails": "Hide details",
+      "showDetails": "Show details",
+      "errorTitle": "Could not open app",
+      "blockedTitle": "Embedding blocked",
+      "blocked": "This site has disabled embedding via <code>{header}</code>. Open it in a new tab instead.",
+      "open": "Open {name}",
+      "preparing": "Preparing secure app session…"
+    },
+    "empty": {
+      "noMatch": "No apps match this view. Adjust the search or the filters.",
+      "noAppsTitle": "No apps installed yet",
+      "noApps": "Install modules from the Marketplace to see their apps here."
+    },
+    "projects": {
+      "title": "App projects",
+      "submitted": "Submitted · {branch}",
+      "copyOf": "Copy of {app}",
+      "builtInNexus": "Built in Nexus",
+      "unsaved": "Unsaved changes"
+    },
+    "editor": {
+      "app": "App",
+      "appProject": "App project",
+      "backToApps": "Back to apps",
+      "loading": "Loading app…",
+      "unsaved": "Unsaved",
+      "agentWriting": "The Apps agent is editing this app…",
+      "externalSite": "This app is published as its own site. The preview shows its static files; server functions and sign-in do not run here.",
+      "externalSiteAt": "This app is published as its own site ({url}). The preview shows its static files; server functions and sign-in do not run here.",
+      "submitted": "Submitted for review as <link>{branch}</link>.",
+      "submittedTo": "Submitted for review as <link>{branch}</link> → {target}.",
+      "noFileOpen": "No file open",
+      "noProblems": "No problems found.",
+      "pickFile": "Pick a file on the left.",
+      "opening": "Opening {path}…",
+      "binary": "Binary file ({size}): not editable here.",
+      "previewErrorsHint": "The Apps agent sees these errors: ask it to fix them.",
+      "previewUnavailable": "Preview unavailable: {reason}",
+      "deleteFile": "Delete {path}?",
+      "actions": {
+        "saveTitle": "Save (⌘S): one commit with every change",
+        "check": "Check",
+        "history": "History"
+      },
+      "status": {
+        "agentUpdated": "Updated by the Apps agent",
+        "saved": "Saved {sha}",
+        "nothingToSave": "Nothing to save",
+        "discarded": "Changes discarded",
+        "submitted": "Submitted as {branch}"
+      },
+      "newFile": {
+        "title": "New file",
+        "description": "Path inside the app, e.g. js/chart.js or pages/about.html"
+      },
+      "discard": {
+        "title": "Discard unsaved changes?",
+        "description": "The app goes back to its last saved version, for everyone in the workspace.",
+        "confirm": "Discard"
+      },
+      "submit": {
+        "newTitle": "Submit to the source repository",
+        "newDescription": "Module that will hold this new app ({modules}).",
+        "title": "Submit {title} for review?",
+        "description": "Saves, then creates a branch in {repo} with the changes to {path}. Nothing goes live until the tech team merges it.",
+        "notConfigured": "Submitting to the source repository is not configured on this platform",
+        "branchFor": "Open a review branch in {repo} for {path}",
+        "branch": "Open a review branch in {repo}"
+      },
+      "files": {
+        "title": "Files",
+        "newFile": "New file",
+        "delete": "Delete {path}",
+        "unsaved": "unsaved"
+      },
+      "preview": {
+        "title": "Preview",
+        "devices": {
+          "desktop": "Desktop width",
+          "tablet": "Tablet width",
+          "phone": "Phone width"
+        },
+        "reload": "Reload preview",
+        "openInNewTab": "Open preview in a new tab",
+        "preparing": "Preparing preview…",
+        "frameTitle": "{title} preview"
+      }
+    }
+  },
+  "marketplace": {
+    "page": {
+      "subtitle": "Agents, applications, tools, ontologies, workflows and pipelines",
+      "searchPlaceholder": "Search the marketplace…",
+      "loading": "Loading marketplace…",
+      "loadFailed": "Failed to load: {error}",
+      "noMatch": "Nothing matches your search."
+    },
+    "types": {
+      "all": "All",
+      "agents": "Agents",
+      "applications": "Applications",
+      "tools": "Tools",
+      "ontologies": "Ontologies",
+      "workflows": "Workflows",
+      "pipelines": "Pipelines"
+    },
+    "status": {
+      "all": "All status",
+      "installed": "Installed",
+      "available": "Available",
+      "coming-soon": "Coming soon"
+    },
+    "categories": {
+      "core": "Core",
+      "ai": "AI",
+      "application": "Application",
+      "domain": "Domain"
+    },
+    "pricing": {
+      "perMonth": "{amount}/mo",
+      "aboutPerMonth": "~{amount}/mo",
+      "underPerMonth": "<{amount}/mo",
+      "tags": {
+        "installed": "Installed",
+        "community": "Community",
+        "comingSoon": "Coming soon",
+        "free": "Free"
+      },
+      "cta": {
+        "installed": "Installed",
+        "subscribe": "Subscribe",
+        "earlyAccess": "Early access",
+        "install": "Install",
+        "open": "Open",
+        "comingSoon": "Coming soon"
+      }
+    },
+    "tco": {
+      "title": "Cost breakdown",
+      "enterprise": "Enterprise",
+      "maintenance": "Maintenance fee",
+      "maintenanceHint": "Fixed. Paid to Naas. Covers agent upkeep regardless of your usage.",
+      "llmCost": "LLM token cost",
+      "variesWithUsage": "varies with usage",
+      "paidToModelProvider": "Paid directly to your {model} provider. Not included in the maintenance fee.",
+      "paidToProvider": "Paid directly to your model provider. Not included in the maintenance fee.",
+      "columns": {
+        "tier": "Tier",
+        "queries": "Queries/mo",
+        "llmCost": "LLM cost",
+        "tco": "TCO"
+      },
+      "notAvailable": "N/A",
+      "formula": "TCO = {maintenance} maintenance + LLM tokens billed by your model provider.",
+      "formulaEarlyAccess": "TCO = {maintenance} maintenance (early access rate, standard is {standard}) + LLM tokens billed by your model provider.",
+      "coversTitle": "What your expert retainer covers",
+      "covers": {
+        "engineer": "Dedicated AI engineer continuously refining domain knowledge and system prompts",
+        "migration": "Model migration when the underlying LLM is deprecated, updated, or repriced",
+        "regulatory": "Regulatory and standards monitoring — prompts updated when rules change",
+        "integrations": "Tool and API integrations patched as third-party services evolve",
+        "ontology": "Ontology and knowledge graph connections kept current",
+        "regression": "Regression testing after every model or platform change"
+      },
+      "retainerNote": "Not a license. Not a SaaS subscription. A retainer for the expert who keeps this agent production-ready. The agent itself is MIT licensed and yours to fork.",
+      "communityNote": "Community tier. MIT licensed, self-hosted, self-maintained. LLM costs are your only expense."
+    },
+    "artifacts": {
+      "docs": {
+        "name": "Docs",
+        "description": "Rich text editor for documentation, notes, and runbooks with agent assistance."
+      },
+      "slides": {
+        "name": "Slides",
+        "description": "Build and narrate presentations driven by your knowledge graph."
+      },
+      "sheets": {
+        "name": "Sheets",
+        "description": "HTML workbooks in git with one-click XLSX export and Slides-parity versioning."
+      },
+      "board": {
+        "name": "Board",
+        "description": "Kanban boards and whiteboards to manage tasks and visual workflows."
+      },
+      "calendar": {
+        "name": "Calendar",
+        "description": "Schedule and timeline management synced with your agents."
+      },
+      "ontologies-community": {
+        "name": "Community Ontologies",
+        "description": "Browse and install shared ontology modules contributed by the ABI community."
+      },
+      "workflows-templates": {
+        "name": "Workflow Templates",
+        "description": "Reusable multi-step agent workflows for common business and data processes."
+      },
+      "pipelines-blueprints": {
+        "name": "Pipeline Blueprints",
+        "description": "Pre-built data ingestion and transformation pipelines ready to configure."
+      }
+    },
+    "idCard": {
+      "title": "Agent ID Card",
+      "installed": "Installed",
+      "notFunctional": "Not functional yet",
+      "systemPrompt": "System prompt",
+      "module": "Module",
+      "openInApps": "Open in Apps"
+    }
+  },
   "orchestrations": {
     "loading": "Loading orchestrations…",
     "description": "The jobs and workflows of this workspace's modules: their schedules, runs and failures"

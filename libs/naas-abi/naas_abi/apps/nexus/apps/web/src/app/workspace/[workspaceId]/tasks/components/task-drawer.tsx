@@ -1,7 +1,10 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { useFormatter, useTranslations } from 'next-intl';
 import { Archive, ArchiveRestore, CornerDownRight, Plus, Reply, Trash2, X } from 'lucide-react';
+import { useText, type Text } from '@/i18n/message';
+import { parseDate, type Formatter } from '@/i18n/format';
 import { cn } from '@/lib/utils';
 import { Popover } from '@/components/database-view/primitives';
 import { Button } from '@/components/ui/button';
@@ -11,7 +14,7 @@ import { TASKS_CHANGED_EVENT } from '@/stores/tasks';
 import {
   tasksApi,
   choiceLabel,
-  SCOPE_LABELS,
+  tasksErrorText,
   type TaskComment,
   type TaskActivity,
   type TaskIteration,
@@ -28,10 +31,10 @@ import { GithubIssueInput } from './github-issue-input';
 /** Iteration choice standing for a scope whose iteration is created on select. */
 const PENDING_SCOPE = 'scope:';
 
-function formatTimestamp(value: string | null): string {
-  if (!value) return '';
-  const date = new Date(value.endsWith('Z') ? value : `${value}Z`);
-  return date.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+/** "Oct 24, 9:00 AM", "24 oct., 09:00": a UTC timestamp of the API in the page's language. */
+function formatTimestamp(format: Formatter, value: string | null): string {
+  const date = parseDate(value);
+  return date ? format.dateTime(date, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
 }
 
 export function ChipEditor({
@@ -46,6 +49,7 @@ export function ChipEditor({
   onChange: (values: string[]) => void;
 }) {
   const [draft, setDraft] = useState('');
+  const t = useTranslations('tasks.drawer');
   const listId = `tasks-chips-${placeholder.replace(/\W+/g, '-').toLowerCase()}`;
   const add = () => {
     const value = draft.trim();
@@ -60,7 +64,7 @@ export function ChipEditor({
           <button
             type="button"
             className="tasks-drawer-chip-remove"
-            title={`Remove ${value}`}
+            title={t('removeChip', { value })}
             onClick={() => onChange(values.filter((v) => v !== value))}
           >
             <X size={11} />
@@ -150,7 +154,14 @@ export function TaskDrawer({
   const [replyTo, setReplyTo] = useState<string | null>(null);
   const [replyDraft, setReplyDraft] = useState('');
   const [posting, setPosting] = useState(false);
-  const [feedError, setFeedError] = useState<string | null>(null);
+  const [feedError, setFeedError] = useState<Text | null>(null);
+  const t = useTranslations('tasks.drawer');
+  const tProperties = useTranslations('tasks.properties');
+  const tScopes = useTranslations('tasks.scopes');
+  const tSidebar = useTranslations('shell.sidebar.tasks');
+  const tc = useTranslations('common');
+  const text = useText();
+  const format = useFormatter();
 
   // Another task opened, or this one changed elsewhere: take the server values.
   useEffect(() => {
@@ -169,7 +180,7 @@ export function TaskDrawer({
       setActivity(a);
       setFeedError(null);
     } catch (e) {
-      setFeedError((e as Error).message);
+      setFeedError(tasksErrorText(e));
     }
   }, [workspaceId, task.id]);
 
@@ -221,7 +232,7 @@ export function TaskDrawer({
       onFeedChange();
       return true;
     } catch (e) {
-      setFeedError((e as Error).message);
+      setFeedError(tasksErrorText(e));
       return false;
     } finally {
       setPosting(false);
@@ -238,7 +249,7 @@ export function TaskDrawer({
       void loadFeed();
       onFeedChange();
     } catch (e) {
-      setFeedError((e as Error).message);
+      setFeedError(tasksErrorText(e));
     }
   };
 
@@ -248,7 +259,8 @@ export function TaskDrawer({
   const renderComment = (comment: TaskComment, threadId: string) => (
     <div className="tasks-drawer-comment">
       <span className="tasks-drawer-feed-meta">
-        {comment.author_id ? memberName(comment.author_id) : 'Former member'} · {formatTimestamp(comment.created_at)}
+        {comment.author_id ? memberName(comment.author_id) : tSidebar('formerMember')} ·{' '}
+        {formatTimestamp(format, comment.created_at)}
       </span>
       <p className="tasks-drawer-comment-body">{comment.body}</p>
       <span className="tasks-drawer-comment-actions">
@@ -260,7 +272,7 @@ export function TaskDrawer({
             setReplyDraft('');
           }}
         >
-          <Reply size={12} /> Reply
+          <Reply size={12} /> {t('reply')}
         </button>
         {(comment.author_id === currentUserId || canModerate) && (
           <button
@@ -268,26 +280,26 @@ export function TaskDrawer({
             className="tasks-drawer-comment-action"
             onClick={() => void removeComment(comment)}
           >
-            <Trash2 size={12} /> Remove
+            <Trash2 size={12} /> {tc('remove')}
           </button>
         )}
       </span>
     </div>
   );
 
-  const iterationName = (id: string | null) => (id ? iterationLabel(id) : 'Backlog');
+  const iterationName = (id: string | null) => (id ? iterationLabel(id) : tScopes('backlog'));
 
   return (
     <Dialog
       size="lg"
-      aria-label={`Task ${task.title}`}
+      aria-label={t('ariaLabel', { title: task.title })}
       className="tasks-dialog"
       title={
         <input
           className="tasks-drawer-title w-full"
           value={title}
           maxLength={300}
-          aria-label="Title"
+          aria-label={tProperties('title')}
           onChange={(e) => setTitle(e.target.value)}
           onBlur={commitTitle}
           onKeyDown={(e) => e.key === 'Enter' && (e.currentTarget as HTMLInputElement).blur()}
@@ -299,22 +311,22 @@ export function TaskDrawer({
           <span>
             {task.archived ? (
               <Button variant="secondary" size="sm" onClick={() => void onArchive(false).catch(() => undefined)}>
-                <ArchiveRestore size={13} /> Restore
+                <ArchiveRestore size={13} /> {t('restore')}
               </Button>
             ) : (
               <Button variant="secondary" size="sm" onClick={() => void onArchive(true).catch(() => undefined)}>
-                <Archive size={13} /> Archive
+                <Archive size={13} /> {t('archive')}
               </Button>
             )}
           </span>
           <Button variant="destructive-ghost" size="sm" onClick={() => void onDelete()}>
-            <Trash2 size={13} /> Delete
+            <Trash2 size={13} /> {tc('delete')}
           </Button>
         </>
       }
     >
       <div className="tasks-drawer-fields">
-        <label className="tasks-drawer-label" htmlFor="tasks-task-stage">Stage</label>
+        <label className="tasks-drawer-label" htmlFor="tasks-task-stage">{tProperties('stage')}</label>
         {/* Opening a task focuses the stage, not the title: typing must not edit the title,
             and a touch keyboard must not pop up. */}
         <select
@@ -330,7 +342,7 @@ export function TaskDrawer({
           {!settings.stages.some((s) => s.key === task.stage) && <option value={task.stage}>{task.stage}</option>}
         </select>
 
-        <span className="tasks-drawer-label">Assignees</span>
+        <span className="tasks-drawer-label">{tProperties('assignees')}</span>
         <div className="tasks-drawer-chips">
           {task.assignee_ids.map((id) => (
             <span key={id} className="tasks-drawer-chip">
@@ -339,7 +351,7 @@ export function TaskDrawer({
               <button
                 type="button"
                 className="tasks-drawer-chip-remove"
-                title={`Unassign ${memberName(id)}`}
+                title={t('unassign', { name: memberName(id) })}
                 onClick={() => toggleAssignee(id)}
               >
                 <X size={11} />
@@ -350,13 +362,13 @@ export function TaskDrawer({
             width="w-72"
             trigger={({ toggle }) => (
               <button type="button" className="tasks-column-add tasks-column-add-inline" onClick={toggle}>
-                <Plus size={12} /> Assign
+                <Plus size={12} /> {t('assign')}
               </button>
             )}
           >
             <div className="space-y-0.5">
               {members.length === 0 && (
-                <p className="px-2 py-1 text-xs text-muted-foreground">No workspace members found.</p>
+                <p className="px-2 py-1 text-xs text-muted-foreground">{t('noMembers')}</p>
               )}
               {members.map((member) => {
                 const assigned = task.assignee_ids.includes(member.user_id);
@@ -379,17 +391,17 @@ export function TaskDrawer({
           </Popover>
         </div>
 
-        <label className="tasks-drawer-label" htmlFor="tasks-task-iteration">Iteration</label>
+        <label className="tasks-drawer-label" htmlFor="tasks-task-iteration">{tProperties('iteration')}</label>
         <select
           id="tasks-task-iteration"
           className="tasks-drawer-select"
           value={task.iteration_id ?? ''}
           onChange={(e) => void moveToIteration(e.target.value)}
         >
-          <option value="">Backlog</option>
+          <option value="">{tScopes('backlog')}</option>
           {pendingScopes.map((scope) => (
             <option key={scope} value={`${PENDING_SCOPE}${scope}`}>
-              {SCOPE_LABELS[scope]}
+              {tScopes(scope)}
             </option>
           ))}
           {[...iterations].reverse().map((iteration) => (
@@ -399,23 +411,23 @@ export function TaskDrawer({
           ))}
         </select>
 
-        <span className="tasks-drawer-label">Workspace</span>
+        <span className="tasks-drawer-label">{tProperties('workspace')}</span>
         <span className="tasks-drawer-readonly" title={task.workspace_id}>{workspaceName(task.workspace_id)}</span>
 
-        <label className="tasks-drawer-label" htmlFor="tasks-task-priority">Priority</label>
+        <label className="tasks-drawer-label" htmlFor="tasks-task-priority">{tProperties('priority')}</label>
         <select
           id="tasks-task-priority"
           className="tasks-drawer-select"
           value={task.priority ?? ''}
           onChange={(e) => save({ priority: e.target.value || null })}
         >
-          <option value="">No priority</option>
+          <option value="">{tSidebar('noPriority')}</option>
           {settings.priorities.map((priority) => (
             <option key={priority.key} value={priority.key}>{priority.label}</option>
           ))}
         </select>
 
-        <label className="tasks-drawer-label" htmlFor="tasks-task-due">Due date</label>
+        <label className="tasks-drawer-label" htmlFor="tasks-task-due">{tProperties('due_date')}</label>
         <input
           id="tasks-task-due"
           type="date"
@@ -424,7 +436,7 @@ export function TaskDrawer({
           onChange={(e) => save({ due_date: e.target.value || null })}
         />
 
-        <label className="tasks-drawer-label" htmlFor="tasks-task-github">GitHub issue</label>
+        <label className="tasks-drawer-label" htmlFor="tasks-task-github">{tProperties('github_issue')}</label>
         <GithubIssueInput
           id="tasks-task-github"
           value={githubIssue}
@@ -434,33 +446,33 @@ export function TaskDrawer({
           }
         />
 
-        <span className="tasks-drawer-label">Labels</span>
+        <span className="tasks-drawer-label">{tProperties('labels')}</span>
         <ChipEditor
           values={task.labels}
           suggestions={Array.from(new Set([...settings.suggested_labels, ...labels]))}
-          placeholder="Add a label"
+          placeholder={t('addLabel')}
           onChange={(next) => save({ labels: next })}
         />
       </div>
 
       <div>
-        <p className="tasks-drawer-section-title">Content</p>
+        <p className="tasks-drawer-section-title">{tProperties('content')}</p>
         <MarkdownEditor
           value={content}
           maxLength={20000}
-          ariaLabel="Content"
-          placeholder="Context, acceptance criteria, links… Markdown supported."
+          ariaLabel={tProperties('content')}
+          placeholder={t('contentPlaceholder')}
           onChange={setContent}
           onBlur={() => content !== task.content && save({ content })}
         />
       </div>
 
       <div className="tasks-drawer-audit">
-        <span>Created by {task.created_by ? memberName(task.created_by) : '—'}</span>
-        <span>{formatTimestamp(task.created_at)}</span>
-        <span>Last updated by {task.updated_by ? memberName(task.updated_by) : '—'}</span>
-        <span>{formatTimestamp(task.updated_at)}</span>
-        {task.archived && <span>Archived {formatDate(task.archived_at)}</span>}
+        <span>{t('createdBy', { name: task.created_by ? memberName(task.created_by) : '—' })}</span>
+        <span>{formatTimestamp(format, task.created_at)}</span>
+        <span>{t('updatedBy', { name: task.updated_by ? memberName(task.updated_by) : '—' })}</span>
+        <span>{formatTimestamp(format, task.updated_at)}</span>
+        {task.archived && <span>{t('archivedOn', { date: formatDate(format, task.archived_at) })}</span>}
       </div>
 
       <div>
@@ -472,15 +484,15 @@ export function TaskDrawer({
               className={cn('tasks-drawer-tab', tab === key && 'tasks-drawer-tab-active')}
               onClick={() => setTab(key)}
             >
-              {key === 'comments' ? `Comments (${comments.length})` : 'Activity'}
+              {key === 'comments' ? t('commentsTab', { count: comments.length }) : t('activityTab')}
             </button>
           ))}
         </div>
-        {feedError && <p className="tasks-task-card-overdue mt-2 text-xs">{feedError}</p>}
+        {feedError && <p className="tasks-task-card-overdue mt-2 text-xs">{text(feedError)}</p>}
         {tab === 'comments' ? (
           <div className="mt-3 space-y-3">
             <ul className="tasks-drawer-feed">
-              {threads.length === 0 && <li className="tasks-drawer-feed-meta">No comments yet.</li>}
+              {threads.length === 0 && <li className="tasks-drawer-feed-meta">{t('noComments')}</li>}
               {threads.map((thread) => (
                 <li key={thread.id} className="tasks-drawer-feed-item">
                   {renderComment(thread, thread.id)}
@@ -498,7 +510,7 @@ export function TaskDrawer({
                             className="tasks-drawer-textarea"
                             value={replyDraft}
                             maxLength={5000}
-                            placeholder="Write a reply…"
+                            placeholder={t('replyPlaceholder')}
                             onChange={(e) => setReplyDraft(e.target.value)}
                             onKeyDown={(e) => {
                               if (e.key === 'Escape') {
@@ -513,7 +525,7 @@ export function TaskDrawer({
                           />
                           <span className="tasks-drawer-comment-actions">
                             <button type="button" className="tasks-button" onClick={() => setReplyTo(null)}>
-                              Cancel
+                              {tc('cancel')}
                             </button>
                             <button
                               type="button"
@@ -523,7 +535,7 @@ export function TaskDrawer({
                                 void postComment(replyDraft, thread.id).then((ok) => ok && setReplyTo(null))
                               }
                             >
-                              <CornerDownRight size={12} /> Reply
+                              <CornerDownRight size={12} /> {t('reply')}
                             </button>
                           </span>
                         </li>
@@ -538,7 +550,7 @@ export function TaskDrawer({
                 className="tasks-drawer-textarea"
                 value={commentDraft}
                 maxLength={5000}
-                placeholder="Write a comment…"
+                placeholder={t('commentPlaceholder')}
                 onChange={(e) => setCommentDraft(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
@@ -552,7 +564,7 @@ export function TaskDrawer({
                 disabled={posting || !commentDraft.trim()}
                 onClick={() => void postComment(commentDraft).then((ok) => ok && setCommentDraft(''))}
               >
-                Comment
+                {t('comment')}
               </button>
             </div>
           </div>
@@ -560,14 +572,20 @@ export function TaskDrawer({
           <ul className="tasks-drawer-feed mt-3">
             {activity.map((entry) => (
               <li key={entry.id} className="tasks-drawer-feed-item">
-                <strong>{entry.actor_id ? memberName(entry.actor_id) : 'Someone'}</strong>{' '}
-                {describeTaskEvent(entry, {
-                  member: memberName,
-                  iteration: iterationName,
-                  stage: (key) => choiceLabel(settings.stages, key),
-                  priority: (key) => choiceLabel(settings.priorities, key),
-                })}
-                <span className="tasks-drawer-feed-meta">{formatTimestamp(entry.created_at)}</span>
+                <strong>{entry.actor_id ? memberName(entry.actor_id) : tSidebar('someone')}</strong>{' '}
+                {text(
+                  describeTaskEvent(
+                    entry,
+                    {
+                      member: memberName,
+                      iteration: iterationName,
+                      stage: (key) => choiceLabel(settings.stages, key),
+                      priority: (key) => choiceLabel(settings.priorities, key),
+                    },
+                    { format },
+                  ),
+                )}
+                <span className="tasks-drawer-feed-meta">{formatTimestamp(format, entry.created_at)}</span>
               </li>
             ))}
           </ul>

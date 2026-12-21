@@ -1849,9 +1849,523 @@
   "documents": {},
   "sheets": {},
   "slides": {},
-  "tasks": {},
-  "apps": {},
-  "marketplace": {},
+  "tasks": {
+    "scopes": {
+      "current": "Itération en cours",
+      "last": "Itération précédente",
+      "next": "Itération suivante",
+      "inbox": "Boîte de réception",
+      "backlog": "Backlog"
+    },
+    "errors": {
+      "requestFailed": "La requête a échoué ({status})",
+      "generic": "Un problème est survenu dans Tâches. Réessayez.",
+      "noWorkspace": "Aucun espace de travail sélectionné"
+    },
+    "viewTypes": {
+      "board": "Tableau",
+      "table": "Table",
+      "gallery": "Galerie",
+      "calendar": "Calendrier"
+    },
+    "properties": {
+      "title": "Titre",
+      "stage": "Étape",
+      "assignees": "Assignés",
+      "priority": "Priorité",
+      "workspace": "Espace de travail",
+      "labels": "Étiquettes",
+      "github_issue": "Ticket GitHub",
+      "due_date": "Échéance",
+      "iteration": "Itération",
+      "content": "Contenu",
+      "created_by": "Créée par",
+      "created_at": "Créée le",
+      "updated_by": "Dernière modification par",
+      "updated_at": "Dernière modification"
+    },
+    "page": {
+      "iterationWithScope": "{range} ({scope, select, last {précédente} next {suivante} other {en cours}})",
+      "movedToScope": "« {title} » déplacée vers {scope, select, current {Itération en cours} last {Itération précédente} next {Itération suivante} inbox {Boîte de réception} other {Backlog}}.",
+      "nothingToCarryOver": "Toutes les tâches sont terminées : rien à déplacer.",
+      "carriedOver": "{count, plural, one {# tâche non terminée déplacée} other {# tâches non terminées déplacées}} vers {scope, select, current {l’itération en cours} other {l’itération suivante}}.",
+      "openScope": "Ouvrir {scope, select, current {l’itération en cours} last {l’itération précédente} next {l’itération suivante} inbox {la boîte de réception} other {le backlog}}",
+      "deleteTitle": "Supprimer la tâche ?",
+      "deleteDescription": "« {title} », ses commentaires et son historique sont supprimés pour tout le monde. Archivez-la plutôt pour pouvoir la récupérer.",
+      "removeCommentTitle": "Supprimer le commentaire ?",
+      "removeCommentDescription": "« {comment} » et ses réponses sont supprimés pour tout le monde.",
+      "filterChip": {
+        "title": "Défini depuis le tableau de bord de la barre latérale : {names}",
+        "clear": {
+          "assignees": "Afficher tous les assignés",
+          "priorities": "Afficher toutes les priorités",
+          "labels": "Afficher toutes les étiquettes"
+        }
+      },
+      "empty": {
+        "noMatchTitle": "Aucune tâche ne correspond",
+        "noTasksTitle": "Aucune tâche pour l’instant",
+        "noMatch": "Modifiez la recherche ou les filtres pour voir plus de tâches.",
+        "noTasks": "{scope, select, inbox {Les nouvelles demandes arrivent ici jusqu’à ce que quelqu’un les trie.} backlog {Faites glisser une tâche sur l’onglet Backlog pour la garder pour plus tard.} other {Créez une tâche ou faites-en glisser une sur cet onglet.}}"
+      },
+      "calendar": {
+        "createdDate": "Date de création",
+        "dueDate": "Échéance"
+      }
+    },
+    "drawer": {
+      "ariaLabel": "Tâche {title}",
+      "removeChip": "Retirer {value}",
+      "reply": "Répondre",
+      "restore": "Restaurer",
+      "archive": "Archiver",
+      "unassign": "Retirer {name}",
+      "assign": "Assigner",
+      "noMembers": "Aucun membre trouvé dans l’espace de travail.",
+      "addLabel": "Ajouter une étiquette",
+      "contentPlaceholder": "Contexte, critères d’acceptation, liens… Markdown pris en charge.",
+      "createdBy": "Créée par {name}",
+      "updatedBy": "Dernière modification par {name}",
+      "archivedOn": "Archivée le {date}",
+      "commentsTab": "Commentaires ({count})",
+      "activityTab": "Activité",
+      "noComments": "Aucun commentaire pour l’instant.",
+      "replyPlaceholder": "Écrire une réponse…",
+      "commentPlaceholder": "Écrire un commentaire…",
+      "comment": "Commenter"
+    },
+    "create": {
+      "titlePlaceholder": "Titre de la tâche",
+      "submit": "Créer la tâche"
+    },
+    "iterationBar": {
+      "range": "{range} · {week}",
+      "notPlanned": "Pas encore planifiée : {when, select, ended {terminée} other {commence}} vers le {day}",
+      "descriptions": {
+        "inbox": "Nouvelles demandes en attente de tri. Faites-en glisser une sur une itération ou sur le backlog.",
+        "backlog": "Tâches triées, pas encore planifiées dans une itération."
+      },
+      "carryOverTitle": "Déplacer chaque tâche non terminée vers l’itération suivante",
+      "carryOver": "Reporter les tâches non terminées",
+      "hideArchived": "Masquer les archivées",
+      "showArchived": "Afficher les archivées"
+    },
+    "menu": {
+      "label": "Menus de Tâches",
+      "file": "Fichier",
+      "settings": "Paramètres…"
+    },
+    "tabs": {
+      "dragToReorder": "Faites glisser pour réorganiser les onglets",
+      "layout": "Disposition",
+      "changeLayout": "Changer de disposition"
+    },
+    "githubIssue": {
+      "open": "Ouvrir {ref} sur GitHub",
+      "invalid": "Collez le lien d’un ticket : {example}"
+    },
+    "markdown": {
+      "placeholder": "Écrivez quelque chose, ou utilisez Markdown…",
+      "syntaxHint": "Markdown : # Titre · **gras** · *italique* · - liste · - [ ] à faire · `code` · [lien](url)"
+    },
+    "settings": {
+      "title": "Paramètres des tâches",
+      "subtitle": "Itérations, étapes, priorités, étiquettes et fil d’activité des tâches de cet espace de travail",
+      "readOnly": "Seuls les propriétaires et les administrateurs de l’espace de travail peuvent modifier ces paramètres.",
+      "back": "Retour aux tâches",
+      "system": "Système",
+      "moveUp": "Monter",
+      "moveDown": "Descendre",
+      "required": "{name} est obligatoire",
+      "colors": {
+        "label": "Couleur",
+        "current": "Couleur : {color}",
+        "names": {
+          "slate": "ardoise",
+          "blue": "bleu",
+          "amber": "ambre",
+          "purple": "violet",
+          "cyan": "cyan",
+          "green": "vert",
+          "red": "rouge",
+          "orange": "orange",
+          "yellow": "jaune",
+          "pink": "rose"
+        }
+      },
+      "iterations": {
+        "title": "Itérations",
+        "description": "Une modification s’applique à partir de la fin de l’itération en cours ; les itérations existantes gardent leurs dates.",
+        "length": "Durée",
+        "weeks": "{count, plural, one {# semaine} other {# semaines}}",
+        "startsOn": "Commence le"
+      },
+      "stages": {
+        "title": "Étapes",
+        "description": "Les étapes dans l’ordre, affichées en colonnes dans la disposition Tableau. Boîte de réception (tri) et Terminé sont obligatoires ; ajoutez vos propres étapes entre les deux. Une étape encore utilisée par des tâches ne peut pas être supprimée.",
+        "newName": "Nouvelle étape",
+        "nameLabel": "nom de l’étape",
+        "remove": "Supprimer l’étape",
+        "add": "Ajouter une étape"
+      },
+      "newTasks": {
+        "title": "Nouvelles tâches",
+        "description": "Étape d’une tâche créée dans une itération, ou sortie de la boîte de réception. Enregistrez les nouvelles étapes avant de les choisir.",
+        "startsIn": "Commence dans"
+      },
+      "priorities": {
+        "title": "Priorités",
+        "description": "La plus urgente d’abord : le tri et le regroupement par priorité suivent cet ordre. Une priorité encore utilisée par des tâches ne peut pas être supprimée.",
+        "newName": "Nouvelle priorité",
+        "nameLabel": "nom de la priorité",
+        "remove": "Supprimer la priorité",
+        "add": "Ajouter une priorité"
+      },
+      "labels": {
+        "title": "Étiquettes suggérées",
+        "description": "Proposées lors de l’étiquetage d’une tâche ; toute autre étiquette peut quand même être saisie.",
+        "remove": "Retirer {label}",
+        "placeholder": "Ajoutez une étiquette, puis Entrée"
+      },
+      "feed": {
+        "title": "Fil d’activité",
+        "description": "Les derniers événements des tâches de l’espace de travail, du plus récent au plus ancien, dans la barre latérale Tâches. Désactivé, la barre latérale liste les tâches à la place.",
+        "show": "Afficher dans la barre latérale",
+        "on": "Activé",
+        "off": "Désactivé",
+        "limit": "Événements affichés",
+        "groups": {
+          "tasks": "Tâches",
+          "changes": "Modifications",
+          "comments": "Commentaires"
+        },
+        "kinds": {
+          "created": "Tâche créée",
+          "title": "Renommée",
+          "content": "Description modifiée",
+          "stage": "Étape modifiée",
+          "assignees": "Assignés modifiés",
+          "priority": "Priorité modifiée",
+          "due_date": "Échéance modifiée",
+          "labels": "Étiquettes modifiées",
+          "github_issue": "Ticket GitHub lié ou délié",
+          "iteration": "Déplacée vers une autre itération",
+          "archived": "Archivée ou restaurée",
+          "deleted": "Tâche supprimée",
+          "comment_added": "Commentaire ajouté",
+          "comment_replied": "Réponse à un commentaire",
+          "comment_removed": "Commentaire supprimé"
+        }
+      },
+      "saved": "Enregistré.",
+      "discard": "Annuler les modifications",
+      "save": "Enregistrer les paramètres"
+    },
+    "events": {
+      "summary": {
+        "created": "{mode, select, feed {a créé {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {a créé la tâche}}",
+        "renamed": "a renommé « {from} » en « {to} »",
+        "content": "{mode, select, feed {a modifié la description de {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {a modifié la description}}",
+        "stage": "{mode, select, feed {a déplacé {titled, select, no {« Tâche sans titre »} other {« {task} »}} de {from} à {to}} other {a déplacé la tâche de {from} à {to}}}",
+        "assigned": "{mode, select, feed {a assigné {added} à {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {a assigné {added} à la tâche}}",
+        "unassigned": "{mode, select, feed {a retiré {removed} de {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {a retiré {removed} de la tâche}}",
+        "reassigned": "{mode, select, feed {a assigné {added} à {titled, select, no {« Tâche sans titre »} other {« {task} »}} et retiré {removed} de {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {a assigné {added} à la tâche et retiré {removed} de la tâche}}",
+        "assigneesChanged": "a modifié les assignés{mode, select, feed { de {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {}}",
+        "prioritySet": "{mode, select, feed {a défini la priorité de {titled, select, no {« Tâche sans titre »} other {« {task} »}} sur {priority}} other {a défini la priorité sur {priority}}}",
+        "priorityRemoved": "a retiré la priorité{mode, select, feed { de {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {}}",
+        "dueDateSet": "{mode, select, feed {a fixé l’échéance de {titled, select, no {« Tâche sans titre »} other {« {task} »}} au {date}} other {a fixé l’échéance au {date}}}",
+        "dueDateCleared": "a supprimé l’échéance{mode, select, feed { de {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {}}",
+        "labelsAdded": "a ajouté {count, plural, one {l’étiquette} other {les étiquettes}} {added}{mode, select, feed { à {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {}}",
+        "labelsRemoved": "a retiré {count, plural, one {l’étiquette} other {les étiquettes}} {removed}{mode, select, feed { de {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {}}",
+        "labelsAddedRemoved": "a ajouté {addedCount, plural, one {l’étiquette} other {les étiquettes}} {added} et retiré {removedCount, plural, one {l’étiquette} other {les étiquettes}} {removed}{mode, select, feed { sur {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {}}",
+        "labelsChanged": "a modifié les étiquettes{mode, select, feed { de {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {}}",
+        "githubLinked": "{mode, select, feed {a lié {titled, select, no {« Tâche sans titre »} other {« {task} »}} au ticket GitHub {issue}} other {a lié la tâche au ticket GitHub {issue}}}",
+        "githubUnlinked": "{mode, select, feed {a délié le ticket GitHub {issue} de {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {a délié le ticket GitHub {issue}}}",
+        "iteration": "{mode, select, feed {a déplacé {titled, select, no {« Tâche sans titre »} other {« {task} »}} vers {iteration}} other {a déplacé la tâche vers {iteration}}}",
+        "backlog": "{mode, select, feed {a déplacé {titled, select, no {« Tâche sans titre »} other {« {task} »}} dans le backlog} other {a déplacé la tâche dans le backlog}}",
+        "archived": "{mode, select, feed {a archivé {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {a archivé la tâche}}",
+        "restored": "{mode, select, feed {a restauré {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {a restauré la tâche}}",
+        "deleted": "{mode, select, feed {a supprimé {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {a supprimé la tâche}}",
+        "commented": "a commenté{mode, select, feed { sur {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {}}{quoted, select, yes { : « {comment} »} other {}}",
+        "replied": "a répondu{replyTo, select, yes { à {member}} other {}}{mode, select, feed { sur {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {}}{quoted, select, yes { : « {comment} »} other {}}",
+        "commentRemoved": "a supprimé {whose, select, own {son commentaire} member {le commentaire de {member}} other {un commentaire}}{mode, select, feed { sur {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {}}",
+        "changed": "a modifié {field}{mode, select, feed { sur {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {}}"
+      }
+    }
+  },
+  "apps": {
+    "count": "{count, plural, one {# application} other {# applications}}",
+    "properties": {
+      "name": "Nom",
+      "description": "Description",
+      "category": "Catégorie",
+      "module": "Module",
+      "source": "Source",
+      "tier": "Niveau",
+      "maintainer": "Mainteneur",
+      "author": "Auteur",
+      "version": "Version",
+      "license": "Licence",
+      "keywords": "Mots-clés",
+      "url": "URL"
+    },
+    "sources": {
+      "module": "Application de module",
+      "external": "Externe"
+    },
+    "viewTypes": {
+      "gallery": "Galerie",
+      "table": "Table",
+      "list": "Liste",
+      "board": "Tableau"
+    },
+    "facets": {
+      "appCount": "{count, plural, one {# application} other {# applications}}",
+      "external": "Externes"
+    },
+    "errors": {
+      "requestFailed": "La requête a échoué ({status})",
+      "generic": "Un problème est survenu dans Applications. Réessayez."
+    },
+    "page": {
+      "subtitle": "Vos applications installées et configurées",
+      "loading": "Chargement des applications...",
+      "loadFailed": "Échec du chargement : {error}"
+    },
+    "menu": {
+      "label": "Menus d’Applications",
+      "newApp": "Nouvelle application",
+      "file": "Fichier",
+      "edit": "Édition"
+    },
+    "newApp": {
+      "title": "Nouvelle application",
+      "description": "Une application statique (HTML, CSS, JavaScript) que vous construisez avec l’agent Applications.",
+      "placeholder": "Nom de votre application"
+    },
+    "embed": {
+      "remoteGrantHttp": "remote-grant HTTP {status}",
+      "accessTokenHttp": "access-token HTTP {status}",
+      "openFailed": "Impossible d’ouvrir l’application",
+      "tokenFailed": "Impossible d’obtenir le jeton de l’application",
+      "editMenu": {
+        "apps": "Applications",
+        "editCopy": "Modifier une copie de {name} dans l’éditeur d’applications",
+        "external": "{name} est une application externe : il n’y a pas de source à modifier",
+        "projects": "Projets d’application",
+        "openProject": "Ouvrir {name} dans l’éditeur d’applications"
+      },
+      "editUnavailable": "La modification d’une application est momentanément indisponible",
+      "hideDetails": "Masquer les détails",
+      "showDetails": "Afficher les détails",
+      "errorTitle": "Impossible d’ouvrir l’application",
+      "blockedTitle": "Intégration bloquée",
+      "blocked": "Ce site a désactivé l’intégration via <code>{header}</code>. Ouvrez-le plutôt dans un nouvel onglet.",
+      "open": "Ouvrir {name}",
+      "preparing": "Préparation d’une session sécurisée…"
+    },
+    "empty": {
+      "noMatch": "Aucune application ne correspond à cette vue. Modifiez la recherche ou les filtres.",
+      "noAppsTitle": "Aucune application installée pour l’instant",
+      "noApps": "Installez des modules depuis la Marketplace pour voir leurs applications ici."
+    },
+    "projects": {
+      "title": "Projets d’application",
+      "submitted": "Soumis · {branch}",
+      "copyOf": "Copie de {app}",
+      "builtInNexus": "Créée dans Nexus",
+      "unsaved": "Modifications non enregistrées"
+    },
+    "editor": {
+      "app": "Application",
+      "appProject": "Projet d’application",
+      "backToApps": "Retour aux applications",
+      "loading": "Chargement de l’application…",
+      "unsaved": "Non enregistré",
+      "agentWriting": "L’agent Applications modifie cette application…",
+      "externalSite": "Cette application est publiée comme un site à part entière. L’aperçu montre ses fichiers statiques ; les fonctions serveur et la connexion ne s’exécutent pas ici.",
+      "externalSiteAt": "Cette application est publiée comme un site à part entière ({url}). L’aperçu montre ses fichiers statiques ; les fonctions serveur et la connexion ne s’exécutent pas ici.",
+      "submitted": "Soumise pour relecture sous <link>{branch}</link>.",
+      "submittedTo": "Soumise pour relecture sous <link>{branch}</link> → {target}.",
+      "noFileOpen": "Aucun fichier ouvert",
+      "noProblems": "Aucun problème trouvé.",
+      "pickFile": "Choisissez un fichier à gauche.",
+      "opening": "Ouverture de {path}…",
+      "binary": "Fichier binaire ({size}) : non modifiable ici.",
+      "previewErrorsHint": "L’agent Applications voit ces erreurs : demandez-lui de les corriger.",
+      "previewUnavailable": "Aperçu indisponible : {reason}",
+      "deleteFile": "Supprimer {path} ?",
+      "actions": {
+        "saveTitle": "Enregistrer (⌘S) : un seul commit avec toutes les modifications",
+        "check": "Vérifier",
+        "history": "Historique"
+      },
+      "status": {
+        "agentUpdated": "Mise à jour par l’agent Applications",
+        "saved": "{sha} enregistré",
+        "nothingToSave": "Rien à enregistrer",
+        "discarded": "Modifications abandonnées",
+        "submitted": "Soumise sous {branch}"
+      },
+      "newFile": {
+        "title": "Nouveau fichier",
+        "description": "Chemin dans l’application, par exemple js/chart.js ou pages/about.html"
+      },
+      "discard": {
+        "title": "Abandonner les modifications non enregistrées ?",
+        "description": "L’application revient à sa dernière version enregistrée, pour tous les membres de l’espace de travail.",
+        "confirm": "Abandonner"
+      },
+      "submit": {
+        "newTitle": "Soumettre au dépôt source",
+        "newDescription": "Module qui contiendra cette nouvelle application ({modules}).",
+        "title": "Soumettre {title} pour relecture ?",
+        "description": "Enregistre, puis crée une branche dans {repo} avec les modifications de {path}. Rien n’est mis en ligne tant que l’équipe technique ne l’a pas fusionnée.",
+        "notConfigured": "La soumission au dépôt source n’est pas configurée sur cette plateforme",
+        "branchFor": "Ouvrir une branche de relecture dans {repo} pour {path}",
+        "branch": "Ouvrir une branche de relecture dans {repo}"
+      },
+      "files": {
+        "title": "Fichiers",
+        "newFile": "Nouveau fichier",
+        "delete": "Supprimer {path}",
+        "unsaved": "non enregistré"
+      },
+      "preview": {
+        "title": "Aperçu",
+        "devices": {
+          "desktop": "Largeur ordinateur",
+          "tablet": "Largeur tablette",
+          "phone": "Largeur téléphone"
+        },
+        "reload": "Recharger l’aperçu",
+        "openInNewTab": "Ouvrir l’aperçu dans un nouvel onglet",
+        "preparing": "Préparation de l’aperçu…",
+        "frameTitle": "Aperçu de {title}"
+      }
+    }
+  },
+  "marketplace": {
+    "page": {
+      "subtitle": "Agents, applications, outils, ontologies, workflows et pipelines",
+      "searchPlaceholder": "Rechercher dans la marketplace…",
+      "loading": "Chargement de la marketplace…",
+      "loadFailed": "Échec du chargement : {error}",
+      "noMatch": "Rien ne correspond à votre recherche."
+    },
+    "types": {
+      "all": "Tout",
+      "agents": "Agents",
+      "applications": "Applications",
+      "tools": "Outils",
+      "ontologies": "Ontologies",
+      "workflows": "Workflows",
+      "pipelines": "Pipelines"
+    },
+    "status": {
+      "all": "Tous les statuts",
+      "installed": "Installés",
+      "available": "Disponibles",
+      "coming-soon": "Bientôt"
+    },
+    "categories": {
+      "core": "Cœur",
+      "ai": "IA",
+      "application": "Application",
+      "domain": "Domaine"
+    },
+    "pricing": {
+      "perMonth": "{amount}/mois",
+      "aboutPerMonth": "~{amount}/mois",
+      "underPerMonth": "<{amount}/mois",
+      "tags": {
+        "installed": "Installé",
+        "community": "Communauté",
+        "comingSoon": "Bientôt",
+        "free": "Gratuit"
+      },
+      "cta": {
+        "installed": "Installé",
+        "subscribe": "S’abonner",
+        "earlyAccess": "Accès anticipé",
+        "install": "Installer",
+        "open": "Ouvrir",
+        "comingSoon": "Bientôt"
+      }
+    },
+    "tco": {
+      "title": "Détail des coûts",
+      "enterprise": "Entreprise",
+      "maintenance": "Frais de maintenance",
+      "maintenanceHint": "Fixes. Payés à Naas. Couvrent l’entretien de l’agent, quel que soit votre usage.",
+      "llmCost": "Coût des jetons LLM",
+      "variesWithUsage": "varie selon l’usage",
+      "paidToModelProvider": "Payé directement à votre fournisseur {model}. Non compris dans les frais de maintenance.",
+      "paidToProvider": "Payé directement à votre fournisseur de modèle. Non compris dans les frais de maintenance.",
+      "columns": {
+        "tier": "Niveau",
+        "queries": "Requêtes/mois",
+        "llmCost": "Coût LLM",
+        "tco": "CTP"
+      },
+      "notAvailable": "N/D",
+      "formula": "CTP = {maintenance} de maintenance + jetons LLM facturés par votre fournisseur de modèle.",
+      "formulaEarlyAccess": "CTP = {maintenance} de maintenance (tarif d’accès anticipé, le tarif standard est de {standard}) + jetons LLM facturés par votre fournisseur de modèle.",
+      "coversTitle": "Ce que couvre votre forfait d’expertise",
+      "covers": {
+        "engineer": "Un ingénieur IA dédié qui affine en continu les connaissances métier et les prompts système",
+        "migration": "La migration de modèle quand le LLM sous-jacent est retiré, mis à jour ou change de prix",
+        "regulatory": "Une veille réglementaire et normative : les prompts sont mis à jour quand les règles changent",
+        "integrations": "Les intégrations d’outils et d’API corrigées au fil de l’évolution des services tiers",
+        "ontology": "Les connexions à l’ontologie et au graphe de connaissances tenues à jour",
+        "regression": "Des tests de non-régression après chaque changement de modèle ou de plateforme"
+      },
+      "retainerNote": "Pas une licence. Pas un abonnement SaaS. Un forfait pour l’expert qui garde cet agent prêt pour la production. L’agent lui-même est sous licence MIT et vous pouvez le forker.",
+      "communityNote": "Niveau communauté. Sous licence MIT, auto-hébergé, auto-maintenu. Les coûts LLM sont votre seule dépense."
+    },
+    "artifacts": {
+      "docs": {
+        "name": "Docs",
+        "description": "Éditeur de texte enrichi pour la documentation, les notes et les runbooks, avec l’aide d’un agent."
+      },
+      "slides": {
+        "name": "Présentations",
+        "description": "Construisez et commentez des présentations nourries par votre graphe de connaissances."
+      },
+      "sheets": {
+        "name": "Feuilles de calcul",
+        "description": "Classeurs HTML dans git, avec export XLSX en un clic et versionnage au niveau de Présentations."
+      },
+      "board": {
+        "name": "Tableau",
+        "description": "Tableaux Kanban et tableaux blancs pour gérer les tâches et les workflows visuels."
+      },
+      "calendar": {
+        "name": "Calendrier",
+        "description": "Gestion des plannings et des chronologies, synchronisée avec vos agents."
+      },
+      "ontologies-community": {
+        "name": "Ontologies de la communauté",
+        "description": "Parcourez et installez les modules d’ontologie partagés par la communauté ABI."
+      },
+      "workflows-templates": {
+        "name": "Modèles de workflows",
+        "description": "Des workflows d’agents en plusieurs étapes, réutilisables pour les processus métier et data courants."
+      },
+      "pipelines-blueprints": {
+        "name": "Plans de pipelines",
+        "description": "Des pipelines d’ingestion et de transformation de données prêts à configurer."
+      }
+    },
+    "idCard": {
+      "title": "Carte d’identité de l’agent",
+      "installed": "Installé",
+      "notFunctional": "Pas encore fonctionnel",
+      "systemPrompt": "Prompt système",
+      "module": "Module",
+      "openInApps": "Ouvrir dans Applications"
+    }
+  },
   "orchestrations": {
     "loading": "Chargement des orchestrations…",
     "description": "Les jobs et workflows des modules de cet espace de travail : leurs planifications, leurs exécutions et leurs échecs"

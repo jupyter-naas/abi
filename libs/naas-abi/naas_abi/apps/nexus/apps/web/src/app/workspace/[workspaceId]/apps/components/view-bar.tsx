@@ -1,16 +1,14 @@
 'use client';
 
+import { useMemo } from 'react';
+import { useTranslations } from 'next-intl';
 import { Columns3, LayoutGrid, List, Table2 } from 'lucide-react';
 import { ViewBar as DatabaseViewBar, type ViewTypeDef } from '@/components/database-view/view-bar';
 import type { AppViewsApi } from './use-app-views';
-import { APPS_SCHEMA, VIEW_TYPE_LABELS, type AppRecord, type ViewType } from './types';
+import { useAppsSchema } from './use-apps-schema';
+import { VIEW_TYPES, type AppRecord, type ViewType } from './types';
 
-const VIEW_TYPES: ViewTypeDef<ViewType>[] = [
-  { type: 'gallery', label: VIEW_TYPE_LABELS.gallery, icon: LayoutGrid },
-  { type: 'table', label: VIEW_TYPE_LABELS.table, icon: Table2 },
-  { type: 'list', label: VIEW_TYPE_LABELS.list, icon: List },
-  { type: 'board', label: VIEW_TYPE_LABELS.board, icon: Columns3 },
-];
+const VIEW_ICONS: Record<ViewType, typeof LayoutGrid> = { gallery: LayoutGrid, table: Table2, list: List, board: Columns3 };
 
 export function ViewBar({
   api,
@@ -26,16 +24,22 @@ export function ViewBar({
   onSearchChange: (value: string) => void;
   count: number;
 }) {
+  const t = useTranslations('apps');
+  const schema = useAppsSchema();
+  const viewTypes = useMemo<ViewTypeDef<ViewType>[]>(
+    () => VIEW_TYPES.map((type) => ({ type, label: t(`viewTypes.${type}`), icon: VIEW_ICONS[type] })),
+    [t],
+  );
   return (
     <DatabaseViewBar
       api={api}
-      schema={APPS_SCHEMA}
-      viewTypes={VIEW_TYPES}
+      schema={schema}
+      viewTypes={viewTypes}
       records={records}
       search={search}
       onSearchChange={onSearchChange}
       count={count}
-      countLabel={(n) => `${n} ${n === 1 ? 'app' : 'apps'}`}
+      countLabel={(n) => t('count', { count: n })}
       defaultFilterProperty="category"
       groupedTypes={['board']}
       defaultGroupBy="module"

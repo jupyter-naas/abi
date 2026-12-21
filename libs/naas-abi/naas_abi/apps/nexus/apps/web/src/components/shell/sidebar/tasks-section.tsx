@@ -6,13 +6,13 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useFormatter, useTranslations } from 'next-intl';
 import { History, LayoutGrid, SquareKanban } from 'lucide-react';
 import { parseDate, shortDate, type Formatter } from '@/i18n/format';
+import { useText } from '@/i18n/message';
 import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/stores/auth';
 import { useTasksStore } from '@/stores/tasks';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { describeTaskEvent } from '@/lib/task-events';
 import {
-  SCOPE_LABELS,
   UNASSIGNED,
   tasksPath,
   formatWeekRange,
@@ -90,6 +90,8 @@ export function TasksSection({ collapsed, detailOnly }: { collapsed: boolean; de
   const [now, setNow] = useState(() => Date.now());
   const t = useTranslations('shell.sidebar.tasks');
   const format = useFormatter();
+  const tScopes = useTranslations('tasks.scopes');
+  const text = useText();
 
   useEffect(() => {
     if (workspaceId) void load(workspaceId);
@@ -141,12 +143,12 @@ export function TasksSection({ collapsed, detailOnly }: { collapsed: boolean; de
       member: memberName,
       iteration: (id: string | null) => {
         const iteration = id ? iterationById.get(id) : undefined;
-        return iteration ? formatWeekRange(iteration.start_date, iteration.end_date) : t('anotherIterationInline');
+        return iteration ? formatWeekRange(format, iteration.start_date, iteration.end_date) : t('anotherIterationInline');
       },
       stage: (key: string) => choiceLabel(settings.stages, key),
       priority: (key: string) => choiceLabel(settings.priorities, key),
     }),
-    [memberName, iterationById, settings.stages, settings.priorities, t],
+    [memberName, iterationById, settings.stages, settings.priorities, t, format],
   );
 
   const assigneeOptions = useMemo<SearchPickerOption[]>(
@@ -199,9 +201,9 @@ export function TasksSection({ collapsed, detailOnly }: { collapsed: boolean; de
     return kind === 'assignees' && !option ? memberName(selected[0]) : (option?.label ?? selected[0]);
   };
   const whereLabel = (iterationId: string | null, scope: ReturnType<typeof scopeOfTask>) => {
-    if (scope) return SCOPE_LABELS[scope];
+    if (scope) return tScopes(scope);
     const iteration = iterationId ? iterationById.get(iterationId) : undefined;
-    return iteration ? formatWeekRange(iteration.start_date, iteration.end_date) : t('anotherIteration');
+    return iteration ? formatWeekRange(format, iteration.start_date, iteration.end_date) : t('anotherIteration');
   };
 
   return (
@@ -262,7 +264,7 @@ export function TasksSection({ collapsed, detailOnly }: { collapsed: boolean; de
                   key={entry.id}
                   entry={entry}
                   actor={entry.actor_id ? memberName(entry.actor_id) : t('someone')}
-                  summary={describeTaskEvent(entry, eventNames, { withTask: true })}
+                  summary={text(describeTaskEvent(entry, eventNames, { withTask: true, format }))}
                   when={timeAgo(format, t('justNow'), entry.created_at, now)}
                   // A deleted task has nothing to open.
                   href={
@@ -284,7 +286,7 @@ export function TasksSection({ collapsed, detailOnly }: { collapsed: boolean; de
           {!loaded ? (
             <p className="px-2 py-1 text-xs text-muted-foreground">{t('loadingTasks')}</p>
           ) : error && tasks.length === 0 ? (
-            <p className="px-2 py-1 text-xs text-destructive">{error}</p>
+            <p className="px-2 py-1 text-xs text-destructive">{text(error)}</p>
           ) : shown.length === 0 ? (
             <p className="px-2 py-1 text-xs text-muted-foreground">
               {tasks.some((task) => !task.archived) ? t('noTaskMatches') : t('noTasks')}

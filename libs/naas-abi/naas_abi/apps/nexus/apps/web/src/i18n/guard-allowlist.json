@@ -77,5 +77,130 @@
     "text": "absolute bottom-6 left-1/2 z-30 w-[min(56rem,calc(100%-4rem))] -translate-x-1/2",
     "file": "src/app/workspace/[workspaceId]/home/components/home-widgets.tsx",
     "reason": "Tailwind classes chosen by a condition, not words."
+  },
+  {
+    "text": "Inbox",
+    "file": "src/lib/tasks.ts",
+    "reason": "The default stage and priority names of a workspace's Tasks settings, mirroring the API's defaults until the settings load: workspace data people rename (D6), shown as stored, not interface text."
+  },
+  {
+    "text": "Ready",
+    "file": "src/lib/tasks.ts",
+    "reason": "The default stage and priority names of a workspace's Tasks settings, mirroring the API's defaults until the settings load: workspace data people rename (D6), shown as stored, not interface text."
+  },
+  {
+    "text": "In progress",
+    "file": "src/lib/tasks.ts",
+    "reason": "The default stage and priority names of a workspace's Tasks settings, mirroring the API's defaults until the settings load: workspace data people rename (D6), shown as stored, not interface text."
+  },
+  {
+    "text": "On hold",
+    "file": "src/lib/tasks.ts",
+    "reason": "The default stage and priority names of a workspace's Tasks settings, mirroring the API's defaults until the settings load: workspace data people rename (D6), shown as stored, not interface text."
+  },
+  {
+    "text": "Review",
+    "file": "src/lib/tasks.ts",
+    "reason": "The default stage and priority names of a workspace's Tasks settings, mirroring the API's defaults until the settings load: workspace data people rename (D6), shown as stored, not interface text."
+  },
+  {
+    "text": "Done",
+    "file": "src/lib/tasks.ts",
+    "reason": "The default stage and priority names of a workspace's Tasks settings, mirroring the API's defaults until the settings load: workspace data people rename (D6), shown as stored, not interface text."
+  },
+  {
+    "text": "Urgent",
+    "file": "src/lib/tasks.ts",
+    "reason": "The default stage and priority names of a workspace's Tasks settings, mirroring the API's defaults until the settings load: workspace data people rename (D6), shown as stored, not interface text."
+  },
+  {
+    "text": "High",
+    "file": "src/lib/tasks.ts",
+    "reason": "The default stage and priority names of a workspace's Tasks settings, mirroring the API's defaults until the settings load: workspace data people rename (D6), shown as stored, not interface text."
+  },
+  {
+    "text": "Medium",
+    "file": "src/lib/tasks.ts",
+    "reason": "The default stage and priority names of a workspace's Tasks settings, mirroring the API's defaults until the settings load: workspace data people rename (D6), shown as stored, not interface text."
+  },
+  {
+    "text": "Low",
+    "file": "src/lib/tasks.ts",
+    "reason": "The default stage and priority names of a workspace's Tasks settings, mirroring the API's defaults until the settings load: workspace data people rename (D6), shown as stored, not interface text."
+  },
+  {
+    "text": "Starter",
+    "file": "src/app/workspace/[workspaceId]/marketplace/page.tsx",
+    "reason": "A usage tier of the marketplace configuration's default, mirroring the API's (/api/marketplace config, usage_tiers) until it loads: configuration data shown as received (D6), not interface text."
+  },
+  {
+    "text": "~2 queries/day",
+    "file": "src/app/workspace/[workspaceId]/marketplace/page.tsx",
+    "reason": "A usage tier of the marketplace configuration's default, mirroring the API's (/api/marketplace config, usage_tiers) until it loads: configuration data shown as received (D6), not interface text."
+  },
+  {
+    "text": "Professional",
+    "file": "src/app/workspace/[workspaceId]/marketplace/page.tsx",
+    "reason": "A usage tier of the marketplace configuration's default, mirroring the API's (/api/marketplace config, usage_tiers) until it loads: configuration data shown as received (D6), not interface text."
+  },
+  {
+    "text": "~10 queries/day",
+    "file": "src/app/workspace/[workspaceId]/marketplace/page.tsx",
+    "reason": "A usage tier of the marketplace configuration's default, mirroring the API's (/api/marketplace config, usage_tiers) until it loads: configuration data shown as received (D6), not interface text."
+  },
+  {
+    "text": "Scale",
+    "file": "src/app/workspace/[workspaceId]/marketplace/page.tsx",
+    "reason": "A usage tier of the marketplace configuration's default, mirroring the API's (/api/marketplace config, usage_tiers) until it loads: configuration data shown as received (D6), not interface text."
+  },
+  {
+    "text": "~65 queries/day, team use",
+    "file": "src/app/workspace/[workspaceId]/marketplace/page.tsx",
+    "reason": "A usage tier of the marketplace configuration's default, mirroring the API's (/api/marketplace config, usage_tiers) until it loads: configuration data shown as received (D6), not interface text."
+  },
+  {
+    "text": "GPT-4o",
+    "file": "src/app/workspace/[workspaceId]/marketplace/page.tsx",
+    "reason": "A model's product name in the marketplace configuration's default pricing table: a brand name, the same in every language."
+  },
+  {
+    "text": "GPT-4o mini",
+    "file": "src/app/workspace/[workspaceId]/marketplace/page.tsx",
+    "reason": "A model's product name in the marketplace configuration's default pricing table: a brand name, the same in every language."
+  },
+  {
+    "text": "GPT-4",
+    "file": "src/app/workspace/[workspaceId]/marketplace/page.tsx",
+    "reason": "A model's product name in the marketplace configuration's default pricing table: a brand name, the same in every language."
+  },
+  {
+    "text": "GPT-3.5 Turbo",
+    "file": "src/app/workspace/[workspaceId]/marketplace/page.tsx",
+    "reason": "A model's product name in the marketplace configuration's default pricing table: a brand name, the same in every language."
+  },
+  {
+    "text": "Claude Opus",
+    "file": "src/app/workspace/[workspaceId]/marketplace/page.tsx",
+    "reason": "A model's product name in the marketplace configuration's default pricing table: a brand name, the same in every language."
+  },
+  {
+    "text": "Claude Sonnet",
+    "file": "src/app/workspace/[workspaceId]/marketplace/page.tsx",
+    "reason": "A model's product name in the marketplace configuration's default pricing table: a brand name, the same in every language."
+  },
+  {
+    "text": "Claude Haiku",
+    "file": "src/app/workspace/[workspaceId]/marketplace/page.tsx",
+    "reason": "A model's product name in the marketplace configuration's default pricing table: a brand name, the same in every language."
+  },
+  {
+    "text": "Gemini 1.5 Pro",
+    "file": "src/app/workspace/[workspaceId]/marketplace/page.tsx",
+    "reason": "A model's product name in the marketplace configuration's default pricing table: a brand name, the same in every language."
+  },
+  {
+    "text": "Gemini Flash",
+    "file": "src/app/workspace/[workspaceId]/marketplace/page.tsx",
+    "reason": "A model's product name in the marketplace configuration's default pricing table: a brand name, the same in every language."
   }
 ]

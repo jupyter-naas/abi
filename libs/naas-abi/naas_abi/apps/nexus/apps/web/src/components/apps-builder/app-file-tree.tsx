@@ -1,7 +1,9 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import { useFormatter, useTranslations } from 'next-intl';
 import { ChevronDown, ChevronRight, File as FileIcon, FilePlus, Folder, Trash2 } from 'lucide-react';
+import { fileSize } from '@/i18n/format';
 import { buildFileTree, type AppProjectFile, type FileTreeNode } from '@/lib/app-projects';
 import { cn } from '@/lib/utils';
 
@@ -15,15 +17,10 @@ type Props = {
   onDelete: (path: string) => void;
 };
 
-function formatSize(size?: number): string {
-  if (size === undefined) return '';
-  if (size < 1024) return `${size} B`;
-  if (size < 1024 * 1024) return `${Math.round(size / 1024)} KB`;
-  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
-}
-
 /** The app project's files (left column of the Apps editor). */
 export function AppFileTree({ files, selected, dirtyPaths, entry, onSelect, onCreate, onDelete }: Props) {
+  const t = useTranslations('apps.editor.files');
+  const format = useFormatter();
   const tree = useMemo(() => buildFileTree(files), [files]);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
 
@@ -69,19 +66,19 @@ export function AppFileTree({ files, selected, dirtyPaths, entry, onSelect, onCr
           <button
             type="button"
             onClick={() => onSelect(node.path)}
-            title={`${node.path} · ${formatSize(node.size)}`}
+            title={`${node.path} · ${fileSize(format, node.size)}`}
             className="flex min-w-0 flex-1 items-center gap-1 py-1 text-left"
           >
             <FileIcon size={12} className="ml-3 shrink-0 text-muted-foreground" />
             <span className={cn('truncate', node.path === entry && 'font-semibold')}>{node.name}</span>
             {dirtyPaths.has(node.path) && (
-              <span className="ml-1 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" aria-label="unsaved" />
+              <span className="ml-1 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" aria-label={t('unsaved')} />
             )}
           </button>
           <button
             type="button"
             onClick={() => onDelete(node.path)}
-            title={`Delete ${node.path}`}
+            title={t('delete', { path: node.path })}
             className="invisible rounded p-0.5 text-muted-foreground hover:text-red-600 group-hover:visible"
           >
             <Trash2 size={11} />
@@ -94,12 +91,12 @@ export function AppFileTree({ files, selected, dirtyPaths, entry, onSelect, onCr
     <div className="flex h-full min-h-0 flex-col border-r border-border bg-background">
       <div className="flex items-center justify-between border-b border-border px-2 py-1.5">
         <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-          Files
+          {t('title')}
         </span>
         <button
           type="button"
           onClick={onCreate}
-          title="New file"
+          title={t('newFile')}
           className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
         >
           <FilePlus size={13} />
