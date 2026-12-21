@@ -6,13 +6,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearViewFlag, setViewFlag } from './view-flag';
 import { pageScope, trackEvent, trackPageView } from './analytics-tracking';
+import { useAuthStore } from '@/stores/auth';
 
 vi.mock('@/lib/config', () => ({ getApiUrl: () => 'https://api.example.test' }));
 
 beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 202 })));
+  useAuthStore.setState({ csrfToken: 'csrf-1' });
 });
 afterEach(() => {
+  useAuthStore.setState({ csrfToken: null });
   clearViewFlag();
   vi.unstubAllGlobals();
 });
@@ -22,6 +25,19 @@ describe('trackEvent', () => {
     trackPageView({ workspace_id: 'ws-alpha' });
     expect(fetch).toHaveBeenCalledOnce();
     expect(vi.mocked(fetch).mock.calls[0][0]).toBe('https://api.example.test/api/analytics/events');
+  });
+
+  it('waits for the session read: the API refuses a POST without its CSRF token', () => {
+    useAuthStore.setState({ csrfToken: null });
+    trackPageView({ workspace_id: 'ws-alpha' });
+    trackEvent('page_viewed', { workspace_id: 'ws-beta' });
+    expect(fetch).not.toHaveBeenCalled();
+
+    useAuthStore.setState({ csrfToken: 'csrf-2' });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    const sent = vi.mocked(fetch).mock.calls.map(([, init]) => init as RequestInit);
+    expect(sent.map((init) => JSON.parse(String(init.body)).workspace_id)).toEqual(['ws-alpha', 'ws-beta']);
+    expect(sent.every((init) => new Headers(init.headers).get('X-CSRF-Token') === 'csrf-2')).toBe(true);
   });
 
   it('sends nothing in a view', () => {
