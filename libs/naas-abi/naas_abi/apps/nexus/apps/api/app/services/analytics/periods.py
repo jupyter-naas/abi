@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from naas_abi.apps.nexus.apps.api.app.core.timezones import DEFAULT_TIMEZONE, valid_timezone
-from naas_abi.apps.nexus.apps.api.app.services.analytics.port import PeriodWindow, Slot
+from naas_abi.apps.nexus.apps.api.app.services.analytics.port import PeriodWindow, Slot, UsagePeriod
 
 PERIODS: tuple[str, ...] = ("today", "yesterday", "this_week", "this_month")
 __all__ = ["DEFAULT_TIMEZONE", "PERIODS", "resolve_period", "valid_timezone", "zone"]
@@ -104,3 +104,40 @@ def resolve_period(period: str, timezone: str | None, now: datetime | None = Non
         granularity="hour" if hourly else "day",
         slots=tuple(slots),
     )
+
+
+def resolve_usage_windows(
+    period: UsagePeriod, timezone: str, now: datetime
+) -> tuple[PeriodWindow, PeriodWindow]:
+    """The account's selected calendar period and its rolling one-year calendar."""
+    tz = zone(timezone)
+    current = now.astimezone(tz)
+    today = _local_midnight(current, tz)
+    if period == "this_week":
+        start = today - timedelta(days=today.weekday())
+    elif period == "this_month":
+        start = today.replace(day=1)
+    else:
+        start = today.replace(month=1, day=1)
+
+    def window(name: str, beginning: datetime) -> PeriodWindow:
+        return PeriodWindow(
+            period=name,
+            timezone=tz.key,
+            start=_naive_utc(beginning),
+            end=_naive_utc(current),
+            local_start=beginning,
+            local_end=current,
+            granularity="day",
+            # Include today's cell even at the first instant of the day.
+            slots=tuple(_daily(beginning, current + timedelta(microseconds=1), tz)),
+        )
+
+    # Start on the day after last year's anniversary, including a leap day when
+    # there is one. On February 29 the previous year's anniversary is February 28.
+    anniversary = (
+        today.replace(year=today.year - 1, day=28)
+        if (today.month, today.day) == (2, 29)
+        else today.replace(year=today.year - 1)
+    )
+    return window(period, start), window("last_year", anniversary + timedelta(days=1))
