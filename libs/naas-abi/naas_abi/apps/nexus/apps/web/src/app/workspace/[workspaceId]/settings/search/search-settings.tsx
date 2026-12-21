@@ -10,8 +10,8 @@
  * workspace graphs from here before it is.
  */
 import { StatusLine } from '@/components/ui/status-line';
-import { WORKSPACE_PAGE_DESCRIPTIONS } from '@/components/settings/settings-page-descriptions';
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { ChevronDown, ChevronUp, Loader2, Play, Plus, RotateCcw, Search, Trash2 } from 'lucide-react';
 import { TopicIcon, TOPIC_ICONS } from '@/components/search/topic-icon';
@@ -28,7 +28,9 @@ import { SettingsPageHeader, SettingsTableToolbar, settingsExportItem } from '@/
 import { EmptyState } from '@/components/ui/empty-state';
 import { Loading } from '@/components/ui/spinner';
 import { LoadError, Notice } from '@/components/ui/notice';
-import { countBadge, listStatus } from '@/lib/list-status';
+import { listStatus } from '@/lib/list-status';
+import { useText } from '@/i18n/message';
+import { useWorkspaceSettingsText } from '@/components/shell/settings-nav';
 import {
   SettingsTableClear, SettingsTableHead, SettingsTableNoMatch, useSettingsTable,
 } from '@/components/settings/users-table/settings-table';
@@ -43,21 +45,18 @@ import { SCOPE_CHANGES_MAX, TopicApiError, topicsApi } from '@/lib/search-topics
 import { getApiUrl } from '@/lib/config';
 import { authFetch } from '@/stores/auth';
 import { isFeatureEnabled } from '@/lib/feature-access';
-import { SEARCH_SOURCE_IDS } from '@/lib/search-scopes';
+import { SEARCH_SOURCE_IDS, scopeGroupLabel } from '@/lib/search-scopes';
 import { createOfferApi } from '@/lib/access-model/workspace-offer';
 import { policyOfSearch } from '@/components/settings/settings-policy';
 import { WorkspacePolicyPicker } from '@/components/settings/settings-policy-picker';
 import { useSearchTopicsStore } from '@/stores/search-topics';
 import { useWorkspaceStore } from '@/stores/workspace';
 import {
-  SEARCH_COLUMNS, SEARCH_EXPORT_HEADERS, SOURCE_LABEL, entrySwitchable, searchCellValues, searchEntries, searchExportRow, searchSearchTexts,
-  searchSortValue, type SearchEntry, type SearchGroup,
+  entryDescription, entrySwitchable, entryTypeLabel, searchCellValues, searchColumns, searchEntries, searchExportHeaders, searchExportRow,
+  searchSearchTexts, searchSortValue, type SearchEntry, type SearchGroup,
 } from './search-settings-model';
 import { usePolicyHref } from '@/components/settings/use-policy-href';
 
-
-/** The batch actions: enable or disable the entries selected. */
-const BULK_ACTIONS = onOffActions({ on: 'Enable', off: 'Disable' });
 
 /**
  * Settings → Search at one place: the table of its sources and topics, or a topic's page
@@ -73,6 +72,12 @@ export function searchTopicPath(workspaceId: string, topicId: string): string {
 }
 
 function SearchSettings({ selectedId }: { selectedId: string | null }) {
+  const t = useTranslations('settings.workspace.search');
+  const tc = useTranslations('common');
+  const text = useText();
+  const pages = useWorkspaceSettingsText();
+  /** The batch actions: enable or disable the entries selected. */
+  const bulkActions = useMemo(() => onOffActions({ on: t('bulk.enable'), off: t('bulk.disable') }), [t]);
   // Links keep the policy picked (`?policy=`).
   const policyHref = usePolicyHref();
   const workspaceId = useParams().workspaceId as string;
@@ -129,7 +134,7 @@ function SearchSettings({ selectedId }: { selectedId: string | null }) {
   const [tableError, setTableError] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
   const failure = (e: unknown, fallback: string) =>
-    e instanceof TopicApiError && e.errors.length ? e.errors.join('\n') : e instanceof Error ? e.message : fallback;
+    e instanceof TopicApiError ? (e.errors.length ? e.errors.join('\n') : text(e.text)) : e instanceof Error ? e.message : fallback;
   /** One row switched: a feature or web engine (one switch each for the whole workspace), or a topic. */
   const switchEntry = async (entry: SearchEntry, enabled: boolean) => {
     if (entry.kind === 'topic') replace(await topicsApi.save(workspaceId, { ...entry.topic, enabled }));
@@ -144,18 +149,18 @@ function SearchSettings({ selectedId }: { selectedId: string | null }) {
     setToggling(entry.id); setTableError(null); setNotice('');
     try {
       await switchEntry(entry, enabled);
-      setNotice(`${entry.name} ${enabled ? 'enabled' : 'disabled'}.`);
+      setNotice(t('notice.toggled', { name: text(entry.name), state: enabled ? 'on' : 'off' }));
     } catch (e) {
-      setTableError(failure(e, 'Could not change the entry'));
+      setTableError(failure(e, t('errors.change')));
     } finally { setToggling(null); }
   };
 
   const createTopic = async () => {
     const id = await prompt.prompt({
-      title: 'New search topic',
-      description: 'Topic id: lowercase letters, digits, "-" or "_" (e.g. "project"). It cannot be changed later.',
+      title: t('newTopicPrompt.title'),
+      description: t('newTopicPrompt.description'),
       placeholder: 'project',
-      confirmLabel: 'Create',
+      confirmLabel: tc('create'),
     });
     const clean = (id || '').trim().toLowerCase();
     if (!clean) return;
@@ -175,17 +180,24 @@ function SearchSettings({ selectedId }: { selectedId: string | null }) {
     }),
     [topics, drafts, disabledScopes, policy, policyDisabled, role, flags],
   );
+  const columns = useMemo(() => searchColumns(text), [text]);
   const table = useSettingsTable({
     rows: entries,
-    columns: SEARCH_COLUMNS,
-    cellValues: searchCellValues,
-    searchTexts: searchSearchTexts,
-    sortValue: searchSortValue,
+    columns,
+    cellValues: (entry: SearchEntry, column) => searchCellValues(entry, column, text),
+    searchTexts: (entry: SearchEntry) => searchSearchTexts(entry, text),
+    sortValue: (entry: SearchEntry, column) => searchSortValue(entry, column, text),
     initialSort: 'group',
   });
   const exportShown = (format: UsersExportFormat) => {
     const date = new Date().toISOString().slice(0, 10);
-    downloadTableExport(SEARCH_EXPORT_HEADERS, table.shown.map(searchExportRow), format, `search_${date}`, 'Search');
+    downloadTableExport(
+      searchExportHeaders(text),
+      table.shown.map((entry) => searchExportRow(entry, text)),
+      format,
+      `search_${date}`,
+      pages.item('search'),
+    );
   };
   // The entries checked for a batch change (the rows shown: select all takes them).
   const selection = useRowSelection(useMemo(() => table.shown.map(entry => entry.id), [table.shown]));
@@ -214,9 +226,9 @@ function SearchSettings({ selectedId }: { selectedId: string | null }) {
         if (entry.kind !== 'topic') continue;
         await switchEntry(entry, enabled); done += 1;
       }
-      setNotice(`${done} ${done === 1 ? 'entry' : 'entries'} ${enabled ? 'enabled' : 'disabled'}.`);
+      setNotice(t('notice.bulk', { count: done, state: enabled ? 'on' : 'off' }));
     } catch (e) {
-      setTableError(`${failure(e, 'Could not change the entries')} (${done} of ${picked.length} changed)`);
+      setTableError(t('errors.bulkPartial', { error: failure(e, t('errors.changeMany')), done, total: picked.length }));
     } finally { setToggling(null); }
   };
 
@@ -229,18 +241,18 @@ function SearchSettings({ selectedId }: { selectedId: string | null }) {
       (loading && savedTopics.length === 0) ||
       (Boolean(policy) && policyDisabled === null),
     // Topics already shown stay on a failed read again: the error is said above them.
-    error: savedTopics.length === 0 ? error : null,
+    error: savedTopics.length === 0 && error ? text(error) : null,
     count: entries.length,
   });
 
   if (selectedId) {
     return (
       <div className="space-y-6">
-        <InstanceBack href={base} label="Search" />
+        <InstanceBack href={base} label={pages.item('search')} />
         {loading && !selected ? (
           <Loading />
         ) : !selected ? (
-          <EmptyState framed title={<>There is no topic “{selectedId}” in this workspace.</>} />
+          <EmptyState framed title={t('topicNotFound', { id: selectedId })} />
         ) : (
           <TopicEditor
             key={`${selected.id}:${selected.source}`}
@@ -265,16 +277,16 @@ function SearchSettings({ selectedId }: { selectedId: string | null }) {
     <div className="space-y-6">
       {prompt.dialog}
       <SettingsPageHeader
-        title="Search"
+        title={pages.item('search')}
         // One total: topics, features and web engines (the Enabled column says which are on).
-        badge={countBadge(status, entries.length, 'entry', 'entries')}
-        description={`${WORKSPACE_PAGE_DESCRIPTIONS['/settings/search']}. A disabled entry is gone from search for every member`}
+        badge={status === 'ready' || status === 'empty' ? t('badge', { count: entries.length }) : undefined}
+        description={t('description')}
         secondary={[settingsExportItem({ onExport: exportShown, disabled: table.shown.length === 0 })]}
         actions={
           <>
             {canEdit && (
               <Button onClick={() => void createTopic()}>
-                <Plus size={16} /> New topic
+                <Plus size={16} /> {t('newTopic')}
               </Button>
             )}
           </>
@@ -283,32 +295,32 @@ function SearchSettings({ selectedId }: { selectedId: string | null }) {
       {/* The policy the page sets, under its words, as on every page of Features and Access. */}
       {workspaceId && <WorkspacePolicyPicker workspaceId={workspaceId} row />}
 
-      {error && savedTopics.length > 0 && <Notice tone="error"><span role="alert">{error}</span></Notice>}
+      {error && savedTopics.length > 0 && <Notice tone="error"><span role="alert">{text(error)}</span></Notice>}
       {tableError && <Notice tone="error"><span role="alert" className="whitespace-pre-line">{tableError}</span></Notice>}
-      {!canEdit && !loading && <Notice>Only workspace owners and admins can change search topics.</Notice>}
+      {!canEdit && !loading && <Notice>{t('readOnly')}</Notice>}
       <StatusLine marker="search-notice">{notice}</StatusLine>
 
       {status === 'error' ? (
-        <LoadError onRetry={() => void load(workspaceId, true)}>{error}</LoadError>
+        <LoadError onRetry={() => void load(workspaceId, true)}>{text(error)}</LoadError>
       ) : status === 'loading' ? (
-        <Loading label="Loading search…" />
+        <Loading label={t('loading')} />
       ) : (
         <>
         <SettingsTableToolbar
           search={table.search}
           onSearchChange={table.setSearch}
-          searchPlaceholder="Search topics, features and engines..."
+          searchPlaceholder={t('searchPlaceholder')}
           // No count above the search: the badge says how many, the pager how many are shown.
           meta={<SettingsTableClear table={table} />}
         />
         <BulkBar
           selection={selection}
-          noun="entry"
-          plural="entries"
-          actions={BULK_ACTIONS}
+          noun={t('bulk.noun')}
+          plural={t('bulk.plural')}
+          actions={bulkActions}
           onApply={applyBulk}
           skippedFor={() => entries.filter(entry => selection.selected.has(entry.id) && !switchable(entry)).length}
-          change="this change"
+          change={t('bulk.change')}
           disabled={toggling !== null}
         />
 
@@ -320,20 +332,20 @@ function SearchSettings({ selectedId }: { selectedId: string | null }) {
                 <SelectAllCell
                   selection={selection}
                   keys={table.shown.filter(switchable).map(entry => entry.id)}
-                  noun="entry"
+                  noun={t('bulk.noun')}
                   disabled={toggling !== null}
                 />
               }
             />
             <tbody>
-              {table.shown.length === 0 && <SettingsTableNoMatch colSpan={SEARCH_COLUMNS.length + 1} noun="entries" />}
+              {table.shown.length === 0 && <SettingsTableNoMatch colSpan={columns.length + 1} noun={t('bulk.plural')} />}
               {table.paged.pageRows.map(entry => {
                 const box = <SelectCell selection={selection} entry={entry} disabled={toggling !== null || !switchable(entry)} />;
                 if (entry.kind === 'feature') {
                   const { scope, available, on } = entry;
                   return (
                     <ScopeRow key={entry.id} entry={entry} select={box}>
-                      <EnabledSwitch label={scope.label} on={on} busy={toggling === scope.id}
+                      <EnabledSwitch label={text(scope.label)} on={on} busy={toggling === scope.id}
                         disabled={!canEdit || !available || toggling === 'bulk'} onChange={() => void toggle(entry, !on)} />
                     </ScopeRow>
                   );
@@ -361,7 +373,7 @@ function SearchSettings({ selectedId }: { selectedId: string | null }) {
                       </div>
                     </td>
                     <td><GroupBadge group={entry.group} /></td>
-                    <td className="text-muted-foreground">{entry.type}</td>
+                    <td className="text-muted-foreground">{text(entryTypeLabel(entry.type))}</td>
                     <td onClick={e => e.stopPropagation()}>
                       <EnabledSwitch
                         label={t.plural_label}
@@ -385,17 +397,21 @@ function SearchSettings({ selectedId }: { selectedId: string | null }) {
 }
 
 function GroupBadge({ group }: { group: SearchGroup }) {
-  return <Badge variant="outline">{group}</Badge>;
+  const text = useText();
+  return <Badge variant="outline">{text(scopeGroupLabel(group))}</Badge>;
 }
 
 /** A row's box for a batch change. */
 function SelectCell({ selection, entry, disabled }: { selection: RowSelection; entry: SearchEntry; disabled: boolean }) {
-  return <SelectRowCell selection={selection} rowKey={entry.id} label={entry.name} disabled={disabled} />;
+  const text = useText();
+  return <SelectRowCell selection={selection} rowKey={entry.id} label={text(entry.name)} disabled={disabled} />;
 }
 
 /** A feature or web-engine row: nothing to edit but whether search may use it. */
 function ScopeRow({ entry, select, children }: { entry: Exclude<SearchEntry, { kind: 'topic' }>; select: React.ReactNode; children: React.ReactNode }) {
+  const text = useText();
   const icon = entry.kind === 'feature' ? entry.scope.icon : entry.engine.icon;
+  const description = entryDescription(entry, text);
   return (
     <tr data-entry={entry.id}>
       {select}
@@ -403,13 +419,13 @@ function ScopeRow({ entry, select, children }: { entry: Exclude<SearchEntry, { k
         <div className="flex items-center gap-3">
           <div className="flex h-8 w-8 shrink-0 items-center justify-center bg-muted"><TopicIcon name={icon} /></div>
           <div className="min-w-0">
-            <div className="font-medium">{entry.name}</div>
-            <div className="truncate text-xs text-muted-foreground" title={entry.description}>{entry.description}</div>
+            <div className="font-medium">{text(entry.name)}</div>
+            <div className="truncate text-xs text-muted-foreground" title={description}>{description}</div>
           </div>
         </div>
       </td>
       <td><GroupBadge group={entry.group} /></td>
-      <td className="text-muted-foreground">{entry.type}</td>
+      <td className="text-muted-foreground">{text(entryTypeLabel(entry.type))}</td>
       <td><span className="sr-only">{entry.id}</span>{children}</td>
     </tr>
   );
@@ -437,9 +453,10 @@ function useWorkspaceGraphs(workspaceId: string): WorkspaceGraph[] | null {
 }
 
 function EnabledSwitch({ label, on, busy, disabled, onChange }: { label: string; on: boolean; busy?: boolean; disabled?: boolean; onChange: () => void }) {
+  const t = useTranslations('settings.workspace.search');
   return (
     <span className="inline-flex items-center gap-2">
-      <Checkbox checked={on} disabled={disabled || busy} onCheckedChange={onChange} aria-label={`${label} enabled`} />
+      <Checkbox checked={on} disabled={disabled || busy} onCheckedChange={onChange} aria-label={t('enabledLabel', { name: label })} />
       {busy && <Loader2 size={12} className="animate-spin text-muted-foreground" />}
     </span>
   );
@@ -457,6 +474,9 @@ function TopicEditor({ workspaceId, topic, topics, graphs, contract, canEdit, is
   onReset: (restored: SearchTopic | null) => void;
   onDiscardNew: () => void;
 }) {
+  const t = useTranslations('settings.workspace.search.topic');
+  const tc = useTranslations('common');
+  const text = useText();
   // The topic as saved, and the edits over it, kept for a return to the page (one field: the
   // topic's JSON, its queries and lists included).
   const server = useMemo(() => ({ topic: JSON.stringify(topic) }), [topic]);
@@ -492,15 +512,20 @@ function TopicEditor({ workspaceId, topic, topics, graphs, contract, canEdit, is
     rows.splice(Math.max(0, Math.min(rows.length, index + delta)), 0, moved!);
     return { ...d, [key]: rows };
   });
-  const rowListEditor = (key: RowList, { title, help, empty, noun, template }: { title: string; help: string; empty: string; noun: string; template: string }) => {
+  const rowListEditor = (key: RowList, { title, help, empty, idPrefix, newLabel, add, remove, template }: {
+    title: string; help: string; empty: string;
+    /** The ids of new rows: `<idPrefix>_<n>`. */
+    idPrefix: string;
+    newLabel: string; add: string; remove: string; template: string;
+  }) => {
     const rows = rowsOf(draft, key);
     return (
       <div className="space-y-3">
         <div className="flex items-center justify-between">
           <h4 className="text-sm font-semibold">{title}</h4>
           {canEdit && (
-            <button type="button" onClick={() => set(key, [...rows, { id: `${noun}_${rows.length + 1}`, label: `New ${noun}`, query: template }])}
-              className={cn(buttonVariants({ variant: 'secondary', size: 'sm' }))}><Plus size={14} /> Add {noun}</button>
+            <button type="button" onClick={() => set(key, [...rows, { id: `${idPrefix}_${rows.length + 1}`, label: newLabel, query: template }])}
+              className={cn(buttonVariants({ variant: 'secondary', size: 'sm' }))}><Plus size={14} /> {add}</button>
           )}
         </div>
         <p className="text-xs text-muted-foreground">{help}</p>
@@ -508,15 +533,15 @@ function TopicEditor({ workspaceId, topic, topics, graphs, contract, canEdit, is
         {rows.map((row, index) => (
           <div key={index} className="space-y-3 border border-border bg-card p-3">
             <fieldset disabled={disabled} className="grid gap-3 sm:grid-cols-[1fr_1fr_auto]">
-              <Field label="Id"><input className={cn(input, 'font-mono text-xs')} value={row.id} onChange={e => setRow(key, index, { id: e.target.value })} /></Field>
-              <Field label="Label"><input className={input} value={row.label} onChange={e => setRow(key, index, { label: e.target.value })} /></Field>
+              <Field label={t('fields.id')}><input className={cn(input, 'font-mono text-xs')} value={row.id} onChange={e => setRow(key, index, { id: e.target.value })} /></Field>
+              <Field label={t('fields.label')}><input className={input} value={row.label} onChange={e => setRow(key, index, { label: e.target.value })} /></Field>
               <div className="flex items-end gap-1 pb-0.5">
-                <IconButton label="Move up" onClick={() => moveRow(key, index, -1)} disabled={index === 0}><ChevronUp size={14} /></IconButton>
-                <IconButton label="Move down" onClick={() => moveRow(key, index, 1)} disabled={index === rows.length - 1}><ChevronDown size={14} /></IconButton>
-                <IconButton label={`Remove ${noun}`} onClick={() => set(key, rows.filter((_, i) => i !== index))}><Trash2 size={14} /></IconButton>
+                <IconButton label={t('moveUp')} onClick={() => moveRow(key, index, -1)} disabled={index === 0}><ChevronUp size={14} /></IconButton>
+                <IconButton label={t('moveDown')} onClick={() => moveRow(key, index, 1)} disabled={index === rows.length - 1}><ChevronDown size={14} /></IconButton>
+                <IconButton label={remove} onClick={() => set(key, rows.filter((_, i) => i !== index))}><Trash2 size={14} /></IconButton>
               </div>
             </fieldset>
-            <QueryEditor role="row" label="Query" contract={contract?.row} value={row.query} disabled={disabled}
+            <QueryEditor role="row" label={t('fields.query')} contract={contract?.row} value={row.query} disabled={disabled}
               onChange={v => setRow(key, index, { query: v })} workspaceId={workspaceId} testUri={testUri} canEdit={canEdit} graphs={draft.graphs} />
           </div>
         ))}
@@ -538,21 +563,21 @@ function TopicEditor({ workspaceId, topic, topics, graphs, contract, canEdit, is
       onSaved(result); setSaved(true);
       setTimeout(() => setSaved(false), 2000);
     } catch (error) {
-      setErrors(error instanceof TopicApiError && error.errors.length ? error.errors : [error instanceof Error ? error.message : 'Save failed']);
+      setErrors(error instanceof TopicApiError ? (error.errors.length ? error.errors : [text(error.text)]) : [error instanceof Error ? error.message : t('saveFailed')]);
     } finally { setSaving(false); }
   };
 
   const reset = async () => {
     const builtin = topic.source !== 'custom';
     const ok = await confirm.confirm({
-      title: builtin ? `Reset ${topic.plural_label}?` : `Delete ${topic.plural_label}?`,
-      description: builtin ? 'The shipped definition replaces this workspace’s changes.' : 'The topic disappears from the search page of this workspace.',
-      confirmLabel: builtin ? 'Reset' : 'Delete',
+      title: t(builtin ? 'reset.title' : 'delete.title', { name: topic.plural_label }),
+      description: t(builtin ? 'reset.description' : 'delete.description'),
+      confirmLabel: builtin ? tc('reset') : tc('delete'),
     });
     if (!ok) return;
     if (isDraft) { onDiscardNew(); return; }
     try { onReset((await topicsApi.reset(workspaceId, topic.id)).topic); }
-    catch (error) { setErrors([error instanceof Error ? error.message : 'Reset failed']); }
+    catch (error) { setErrors([error instanceof Error ? error.message : t('resetFailed')]); }
   };
 
   const disabled = !canEdit;
@@ -571,10 +596,10 @@ function TopicEditor({ workspaceId, topic, topics, graphs, contract, canEdit, is
           </span>
         }
         id={topic.id}
-        badge={<Badge>{SOURCE_LABEL[topic.source]}</Badge>}
+        badge={<Badge>{text(entryTypeLabel(topic.source))}</Badge>}
         meta={
           <a href={searchHref(workspaceId, { scope: topic.id })} className="inline-flex items-center gap-1 text-xs text-primary hover:underline">
-            <Search size={12} /> Open in search
+            <Search size={12} /> {t('openInSearch')}
           </a>
         }
         actions={
@@ -582,7 +607,7 @@ function TopicEditor({ workspaceId, topic, topics, graphs, contract, canEdit, is
             <>
               {topic.source !== 'builtin' && (
                 <Button variant={topic.source === 'override' ? 'secondary' : 'destructive-ghost'} onClick={() => void reset()}>
-                  {topic.source === 'override' ? <><RotateCcw size={14} /> Reset</> : <><Trash2 size={14} /> Delete</>}
+                  {topic.source === 'override' ? <><RotateCcw size={14} /> {tc('reset')}</> : <><Trash2 size={14} /> {tc('delete')}</>}
                 </Button>
               )}
               <FormSaveButton dirty={dirty || isDraft} saving={saving} saved={saved} onSave={() => void save()} />
@@ -600,37 +625,37 @@ function TopicEditor({ workspaceId, topic, topics, graphs, contract, canEdit, is
       )}
 
       <fieldset disabled={disabled} className="grid gap-3 sm:grid-cols-2">
-        <Field label="Label (singular)"><input className={input} value={draft.label} onChange={e => set('label', e.target.value)} /></Field>
-        <Field label="Label (plural, tab name)"><input className={input} value={draft.plural_label} onChange={e => set('plural_label', e.target.value)} /></Field>
-        <Field label="Detail tab label" hint="The tab that shows one individual, after Results and Ontology (e.g. Profile, Card).">
-          <input className={input} value={draft.detail_label} onChange={e => set('detail_label', e.target.value)} placeholder="Details" />
+        <Field label={t('fields.singular')}><input className={input} value={draft.label} onChange={e => set('label', e.target.value)} /></Field>
+        <Field label={t('fields.plural')}><input className={input} value={draft.plural_label} onChange={e => set('plural_label', e.target.value)} /></Field>
+        <Field label={t('fields.detailLabel')} hint={t('fields.detailLabelHint')}>
+          <input className={input} value={draft.detail_label} onChange={e => set('detail_label', e.target.value)} placeholder={tc('details')} />
         </Field>
-        <Field label="Description" wide><input className={input} value={draft.description} onChange={e => set('description', e.target.value)} /></Field>
-        <Field label="Ontology class IRI" hint="Shown in the Ontology tab of the topic." wide>
+        <Field label={tc('description')} wide><input className={input} value={draft.description} onChange={e => set('description', e.target.value)} /></Field>
+        <Field label={t('fields.classIri')} hint={t('fields.classIriHint')} wide>
           <input className={cn(input, 'font-mono text-xs')} value={draft.class_iri} onChange={e => set('class_iri', e.target.value)} placeholder="http://ontology.naas.ai/abi/Person" />
         </Field>
-        <Field label="Icon">
+        <Field label={t('fields.icon')}>
           <select className={input} value={draft.icon} onChange={e => set('icon', e.target.value)}>
             {Object.keys(TOPIC_ICONS).map(name => <option key={name} value={name}>{name}</option>)}
           </select>
         </Field>
         <div className="flex items-end gap-4">
-          <Field label="Order"><input type="number" className={input} value={draft.order} onChange={e => set('order', Number(e.target.value) || 0)} /></Field>
-          <Checkbox className="h-9" label="Enabled" checked={draft.enabled} onCheckedChange={v => set('enabled', v)} />
+          <Field label={t('fields.order')}><input type="number" className={input} value={draft.order} onChange={e => set('order', Number(e.target.value) || 0)} /></Field>
+          <Checkbox className="h-9" label={tc('enabled')} checked={draft.enabled} onCheckedChange={v => set('enabled', v)} />
         </div>
       </fieldset>
 
       <fieldset disabled={disabled} className="space-y-2">
-        <legend className="mb-1 text-sm font-medium text-foreground">Graphs</legend>
+        <legend className="mb-1 text-sm font-medium text-foreground">{t('graphs.legend')}</legend>
         <label className="flex items-center gap-2 text-sm">
           <input type="radio" className={radioClass} checked={draft.graphs.length === 0} onChange={() => set('graphs', [])} />
-          All graphs this workspace can read <span className="text-xs text-muted-foreground">(default)</span>
+          {t('graphs.all')} <span className="text-xs text-muted-foreground">{t('graphs.default')}</span>
         </label>
         <label className="flex items-center gap-2 text-sm">
           <input type="radio" className={radioClass} checked={draft.graphs.length > 0}
             onChange={() => { if (!draft.graphs.length && graphs?.length) set('graphs', [graphs[0]!.uri]); }}
             disabled={!graphs?.length} />
-          Only these graphs
+          {t('graphs.only')}
         </label>
         {draft.graphs.length > 0 && (
           <div className="ml-6 max-h-56 space-y-1 overflow-auto border border-border p-2">
@@ -648,80 +673,87 @@ function TopicEditor({ workspaceId, topic, topics, graphs, contract, canEdit, is
               </label>
             ))}
             {draft.graphs.filter(u => !graphs?.some(g => g.uri === u)).map(u => (
-              <p key={u} className="text-xs text-amber-600 dark:text-amber-400">{u} is not readable in this workspace: the topic skips it here.</p>
+              <p key={u} className="text-xs text-amber-600 dark:text-amber-400">{t('graphs.unreadable', { uri: u })}</p>
             ))}
           </div>
         )}
       </fieldset>
 
       <div className="border border-border bg-muted/30 p-3 text-xs text-muted-foreground">
-        <p className="mb-1 font-medium text-foreground">How queries are filled in</p>
+        <p className="mb-1 font-medium text-foreground">{t('queries.title')}</p>
         <p>
-          <code>{'{{ q }}'}</code> is the text typed in the search box (write it inside quotes), <code>{'{{ uri }}'}</code> the selected
-          individual as an IRI, <code>{'{{ limit }}'}</code>/<code>{'{{ offset }}'}</code> paging, <code>{'{{ uris }}'}</code> the page of
-          results for the image and row queries (write <code>{'VALUES ?uri { {{ uris }} }'}</code>). Do not use <code>FROM</code>, <code>SERVICE</code> or a
-          fixed <code>GRAPH</code>: queries read the graphs this workspace can read.
+          {t.rich('queries.help', {
+            q: '{{ q }}', uri: '{{ uri }}', limit: '{{ limit }}', offset: '{{ offset }}', uris: '{{ uris }}',
+            values: 'VALUES ?uri { {{ uris }} }',
+            code: (chunks) => <code>{chunks}</code>,
+          })}
         </p>
         <label className="mt-2 flex items-center gap-2">
-          <span className="shrink-0">Test individual</span>
-          <input className={cn(input, 'font-mono text-xs')} value={testUri} onChange={e => setTestUri(e.target.value)} placeholder="IRI used by Test on the image, row, header and section queries — Test the results query to pick one" />
+          <span className="shrink-0">{t('testIndividual')}</span>
+          <input className={cn(input, 'font-mono text-xs')} value={testUri} onChange={e => setTestUri(e.target.value)} placeholder={t('testIndividualPlaceholder')} />
         </label>
       </div>
 
-      <QueryEditor role="results" label="Results query" contract={contract?.results} value={draft.results_query} disabled={disabled}
+      <QueryEditor role="results" label={t('resultsQuery')} contract={contract?.results} value={draft.results_query} disabled={disabled}
         onChange={v => set('results_query', v)} workspaceId={workspaceId} testUri={testUri} onPickUri={setTestUri} canEdit={canEdit} graphs={draft.graphs} />
-      <QueryEditor role="image" label="Image query" contract={contract?.image} value={draft.image_query} disabled={disabled}
-        hint="The picture of each result, e.g. a person's portrait. Leave empty to use ?image from the results query, or initials."
+      <QueryEditor role="image" label={t('imageQuery')} contract={contract?.image} value={draft.image_query} disabled={disabled}
+        hint={t('imageQueryHint')}
         placeholder={IMAGE_QUERY_TEMPLATE}
         onChange={v => set('image_query', v)} workspaceId={workspaceId} testUri={testUri} canEdit={canEdit} graphs={draft.graphs} />
 
       {rowListEditor('result_rows', {
-        title: 'Result rows',
-        help: 'Each row is one labelled line of metadata under every result. Several values are joined.',
-        empty: 'No rows: results show their title and subtitle only.',
-        noun: 'row',
+        title: t('resultRows.title'),
+        help: t('resultRows.help'),
+        empty: t('resultRows.empty'),
+        idPrefix: 'row',
+        newLabel: t('resultRows.new'),
+        add: t('resultRows.add'),
+        remove: t('resultRows.remove'),
         template: ROW_QUERY_TEMPLATE,
       })}
 
-      <QueryEditor role="header" label="Detail header query" contract={contract?.header} value={draft.header_query} disabled={disabled}
+      <QueryEditor role="header" label={t('headerQuery')} contract={contract?.header} value={draft.header_query} disabled={disabled}
         onChange={v => set('header_query', v)} workspaceId={workspaceId} testUri={testUri} canEdit={canEdit} graphs={draft.graphs} />
 
       {rowListEditor('detail_facts', {
-        title: 'Detail facts',
-        help: "Facts added to the detail header, in order, after the header query's own (e.g. a service line or a grade). {{ uris }} is the individual shown.",
-        empty: 'No extra facts: the header shows the header query only.',
-        noun: 'fact',
+        title: t('detailFacts.title'),
+        help: t('detailFacts.help', { uris: '{{ uris }}' }),
+        empty: t('detailFacts.empty'),
+        idPrefix: 'fact',
+        newLabel: t('detailFacts.new'),
+        add: t('detailFacts.add'),
+        remove: t('detailFacts.remove'),
         template: ROW_QUERY_TEMPLATE,
       })}
 
       <div className="space-y-3">
         <div className="flex items-center justify-between">
-          <h4 className="text-sm font-semibold">Detail sections</h4>
+          <h4 className="text-sm font-semibold">{t('sections.title')}</h4>
           {canEdit && (
-            <button type="button" onClick={() => set('sections', [...draft.sections, { id: `section_${draft.sections.length + 1}`, label: 'New section', empty_text: 'Nothing recorded.', link_topic: null, query: 'PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nSELECT ?title ?item\nWHERE {\n  {{ uri }} ?p ?item .\n  ?item rdfs:label ?title .\n}\nLIMIT {{ limit }}' }])}
-              className={cn(buttonVariants({ variant: 'secondary', size: 'sm' }))}><Plus size={14} /> Add section</button>
+            <button type="button" onClick={() => set('sections', [...draft.sections, { id: `section_${draft.sections.length + 1}`, label: t('sections.new'), empty_text: t('sections.newEmptyText'), link_topic: null, query: 'PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nSELECT ?title ?item\nWHERE {\n  {{ uri }} ?p ?item .\n  ?item rdfs:label ?title .\n}\nLIMIT {{ limit }}' }])}
+              className={cn(buttonVariants({ variant: 'secondary', size: 'sm' }))}><Plus size={14} /> {t('sections.add')}</button>
           )}
         </div>
-        {draft.sections.length === 0 && <p className="text-sm text-muted-foreground">No sections: the detail shows the header only.</p>}
+        {draft.sections.length === 0 && <p className="text-sm text-muted-foreground">{t('sections.empty')}</p>}
         {draft.sections.map((section, index) => (
           <div key={index} className="space-y-3 border border-border bg-card p-3">
             <fieldset disabled={disabled} className="grid gap-3 sm:grid-cols-[1fr_1fr_1fr_auto]">
-              <Field label="Id"><input className={cn(input, 'font-mono text-xs')} value={section.id} onChange={e => setSection(index, { id: e.target.value })} /></Field>
-              <Field label="Label"><input className={input} value={section.label} onChange={e => setSection(index, { label: e.target.value })} /></Field>
-              <Field label="?item opens topic">
+              <Field label={t('fields.id')}><input className={cn(input, 'font-mono text-xs')} value={section.id} onChange={e => setSection(index, { id: e.target.value })} /></Field>
+              <Field label={t('fields.label')}><input className={input} value={section.label} onChange={e => setSection(index, { label: e.target.value })} /></Field>
+              <Field label={t('sections.linkTopic')}>
                 <select className={input} value={section.link_topic || ''} onChange={e => setSection(index, { link_topic: e.target.value || null })}>
-                  <option value="">— none —</option>
+                  <option value="">{t('sections.noTopic')}</option>
                   {topics.map(t => <option key={t.id} value={t.id}>{t.plural_label}</option>)}
                 </select>
               </Field>
               <div className="flex items-end gap-1 pb-0.5">
-                <IconButton label="Move up" onClick={() => moveSection(index, -1)} disabled={index === 0}><ChevronUp size={14} /></IconButton>
-                <IconButton label="Move down" onClick={() => moveSection(index, 1)} disabled={index === draft.sections.length - 1}><ChevronDown size={14} /></IconButton>
-                <IconButton label="Remove section" onClick={() => set('sections', draft.sections.filter((_, i) => i !== index))}><Trash2 size={14} /></IconButton>
+                <IconButton label={t('moveUp')} onClick={() => moveSection(index, -1)} disabled={index === 0}><ChevronUp size={14} /></IconButton>
+                <IconButton label={t('moveDown')} onClick={() => moveSection(index, 1)} disabled={index === draft.sections.length - 1}><ChevronDown size={14} /></IconButton>
+                <IconButton label={t('sections.remove')} onClick={() => set('sections', draft.sections.filter((_, i) => i !== index))}><Trash2 size={14} /></IconButton>
               </div>
-              <Field label="Text when empty" wide><input className={input} value={section.empty_text} onChange={e => setSection(index, { empty_text: e.target.value })} /></Field>
+              <Field label={t('sections.emptyText')} wide><input className={input} value={section.empty_text} onChange={e => setSection(index, { empty_text: e.target.value })} /></Field>
             </fieldset>
-            <QueryEditor role="section" label="Query" contract={contract?.section} value={section.query} disabled={disabled}
+            <QueryEditor role="section" label={t('fields.query')} contract={contract?.section} value={section.query} disabled={disabled}
               onChange={v => setSection(index, { query: v })} workspaceId={workspaceId} testUri={testUri} canEdit={canEdit} graphs={draft.graphs} />
           </div>
         ))}
@@ -761,6 +793,8 @@ function QueryEditor({ role, label, hint, placeholder, contract, value, onChange
   canEdit: boolean;
   graphs: string[];
 }) {
+  const t = useTranslations('settings.workspace.search.query');
+  const text = useText();
   const [testQ, setTestQ] = useState('');
   const [running, setRunning] = useState(false);
   const [preview, setPreview] = useState<PreviewResult | null>(null);
@@ -773,7 +807,7 @@ function QueryEditor({ role, label, hint, placeholder, contract, value, onChange
       setPreview(await topicsApi.preview(workspaceId, role, value, params, graphs));
     } catch (e) {
       setPreview(null);
-      setError(e instanceof TopicApiError && e.errors.length ? e.errors.join('\n') : e instanceof Error ? e.message : 'Query failed');
+      setError(e instanceof TopicApiError ? (e.errors.length ? e.errors.join('\n') : text(e.text)) : e instanceof Error ? e.message : t('failed'));
     } finally { setRunning(false); }
   };
 
@@ -786,8 +820,9 @@ function QueryEditor({ role, label, hint, placeholder, contract, value, onChange
         <span className="text-sm font-medium">{label}</span>
         {contract && (
           <span className="text-caption text-muted-foreground">
-            needs {contract.required.map(v => `?${v}`).join(' ')}{contract.optional.length > 0 && <> · may use {contract.optional.map(v => `?${v}`).join(' ')}</>}
-            {contract.extra_as_facts && ' · other variables show as facts'}
+            {t('needs', { variables: contract.required.map(v => `?${v}`).join(' ') })}
+            {contract.optional.length > 0 && <> · {t('mayUse', { variables: contract.optional.map(v => `?${v}`).join(' ') })}</>}
+            {contract.extra_as_facts && <> · {t('extraAsFacts')}</>}
           </span>
         )}
       </div>
@@ -805,12 +840,12 @@ function QueryEditor({ role, label, hint, placeholder, contract, value, onChange
       {canEdit && (
         <div className="flex flex-wrap items-center gap-2">
           {role === 'results' && (
-            <input value={testQ} onChange={e => setTestQ(e.target.value)} placeholder="Test text for {{ q }} (empty lists all)"
+            <input value={testQ} onChange={e => setTestQ(e.target.value)} placeholder={t('testText', { q: '{{ q }}' })}
               className={cn(fieldClass, 'h-8 min-w-0 flex-1 text-xs')} />
           )}
           <Button variant="secondary" size="sm" onClick={() => void run()} disabled={running || !value.trim() || (role !== 'results' && !testUri.trim())}
-            title={role !== 'results' && !testUri.trim() ? 'Set a test individual first' : undefined}>
-            {running ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />} Test
+            title={role !== 'results' && !testUri.trim() ? t('setTestIndividual') : undefined}>
+            {running ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />} {t('test')}
           </Button>
         </div>
       )}
@@ -822,7 +857,7 @@ function QueryEditor({ role, label, hint, placeholder, contract, value, onChange
               <tr>{columns.map(c => <th key={c} className={cn('px-2 py-1 text-left font-mono font-medium', slots.has(c) ? 'text-primary' : 'text-muted-foreground')}>?{c}</th>)}</tr>
             </thead>
             <tbody>
-              {preview.rows.length === 0 && <tr><td className="px-2 py-2 text-muted-foreground">No rows.</td></tr>}
+              {preview.rows.length === 0 && <tr><td className="px-2 py-2 text-muted-foreground">{t('noRows')}</td></tr>}
               {preview.rows.map((row, i) => (
                 <tr key={i} className="border-t">
                   {columns.map(c => {
@@ -830,7 +865,7 @@ function QueryEditor({ role, label, hint, placeholder, contract, value, onChange
                     const pick = role === 'results' && c === 'uri' && cell && onPickUri;
                     return (
                       <td key={c} className="max-w-64 truncate px-2 py-1" title={cell?.value}>
-                        {pick ? <button type="button" className="text-primary hover:underline" onClick={() => onPickUri(cell.value)} title="Use as test individual">{cell.value}</button> : cell?.value}
+                        {pick ? <button type="button" className="text-primary hover:underline" onClick={() => onPickUri(cell.value)} title={t('useAsTestIndividual')}>{cell.value}</button> : cell?.value}
                       </td>
                     );
                   })}

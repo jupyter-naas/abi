@@ -97,7 +97,7 @@ export function DatasetDataTable({
         <table className="org-settings-users-table" aria-label="Rows">
           <SettingsTableHead table={table} />
           <tbody>
-            {shown.length === 0 && <SettingsTableNoMatch colSpan={columns.length + 1} noun="rows" />}
+            {shown.length === 0 && <SettingsTableNoMatch colSpan={columns.length + 1} />}
             {table.paged.pageRows.map((row) => (
               <tr key={row.position} data-row={row.position}>
                 <td className="text-muted-foreground tabular-nums">{row.position}</td>

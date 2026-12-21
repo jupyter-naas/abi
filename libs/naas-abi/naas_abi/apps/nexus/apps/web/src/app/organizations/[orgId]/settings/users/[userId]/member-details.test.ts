@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
+import { testTranslator } from '@/i18n/testing';
+import type { Message } from '@/i18n/message';
 import { changedProfileFields, saveMemberChanges, type MemberOrganizationProfile } from './member-details';
+
+const t = testTranslator('en');
+/** The English a failed save shows. */
+const english = (failed: Message | null) => (failed ? t(failed.key, failed.values) : failed);
 
 const saved: MemberOrganizationProfile = {
   organization: null,
@@ -57,14 +63,14 @@ describe('saveMemberChanges', () => {
       access: () => Promise.reject(new Error('An organization keeps at least one admin')),
       refreshed,
     });
-    expect(failed).toBe('The profile was saved, but their access was not changed: An organization keeps at least one admin');
+    expect(english(failed)).toBe('The profile was saved, but their access was not changed: An organization keeps at least one admin');
     expect(refreshed).not.toHaveBeenCalled();
   });
 
   it('changes no access when the profile is refused', async () => {
     const access = vi.fn();
     const failed = await saveMemberChanges({ profile: () => Promise.reject(new Error('Too long')), access, refreshed: vi.fn() });
-    expect(failed).toBe('The profile was not saved: Too long');
+    expect(english(failed)).toBe('The profile was not saved: Too long');
     expect(access).not.toHaveBeenCalled();
   });
 });

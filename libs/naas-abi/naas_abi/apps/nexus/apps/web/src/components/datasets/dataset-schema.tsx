@@ -142,7 +142,7 @@ export function DatasetSchemaTable({
         <table className="org-settings-users-table" aria-label="Columns">
           <SettingsTableHead table={table} />
           <tbody>
-            {table.shown.length === 0 && <SettingsTableNoMatch colSpan={SCHEMA_COLUMNS.length} noun="columns" />}
+            {table.shown.length === 0 && <SettingsTableNoMatch colSpan={SCHEMA_COLUMNS.length} />}
             {table.paged.pageRows.map((row) => (
               <tr key={row.name} data-column={row.name}>
                 <td className="text-muted-foreground tabular-nums">{row.position}</td>

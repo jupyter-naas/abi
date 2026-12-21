@@ -4,6 +4,9 @@ import { StatusLine } from '@/components/ui/status-line';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AlertCircle } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { msg, useText, type Message, type Text } from '@/i18n/message';
+import { useWorkspaceSettingsText } from '@/components/shell/settings-nav';
 import '@/components/access/offer/offer.css';
 import { ownerHref } from '@/components/access/policies/policy-owners';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -24,8 +27,8 @@ import { downloadTableExport, type UsersExportFormat } from '@/components/settin
 import { isNewOrganizationsTarget, isOrgOfferTarget } from '@/lib/access-model/target';
 import { createVectorsOfferApi, type VectorsOfferApi } from './vectors-offer-api';
 import {
-  VECTOR_OFFER_COLUMNS,
-  VECTOR_OFFER_EXPORT_HEADERS,
+  VECTOR_OFFER_COLUMN_IDS,
+  VECTOR_OFFER_EXPORT_COLUMNS,
   bulkChanges,
   rowNote,
   rowSwitchable,
@@ -38,14 +41,12 @@ import {
 
 const DEFAULT_API = createVectorsOfferApi();
 
-function message(error: unknown, fallback: string): string {
+function message(error: unknown, fallback: Message): Text {
   return error instanceof Error && error.message ? error.message : fallback;
 }
 
 /** The batch actions: offer the collections selected, or take them back. */
-const BULK_ACTIONS = onOffActions({ on: 'Offer', off: 'Take back' }, (on) =>
-  on ? 'They show in Vectors again, in one save.' : 'They are hidden from Vectors, agents included, in one save.'
-);
+
 
 /**
  * Settings › Vectors: the vector collections of no workspace (the platform's) a workspace uses
@@ -68,9 +69,17 @@ export function VectorsOffer({
    *  workspace's Settings: its Policy picker (`WorkspacePolicyPicker`). */
   pickerPrefix?: ReactNode;
 }) {
+  const t = useTranslations('settings.workspace.vectors');
+  const text = useText();
+  const pages = useWorkspaceSettingsText();
+  /** The batch actions: offer the collections selected, or take them back. */
+  const bulkActions = useMemo(
+    () => onOffActions({ on: t('bulk.offer'), off: t('bulk.takeBack') }, (on) => (on ? t('bulk.onDetail') : t('bulk.offDetail'))),
+    [t]
+  );
   const [state, setState] = useState<VectorsOfferState | null>(null);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const [error, setError] = useState<Text>('');
+  const [notice, setNotice] = useState<Text>('');
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
@@ -78,7 +87,7 @@ export function VectorsOffer({
       setState(await api.read(target, policyId));
       setError('');
     } catch (e) {
-      setError(message(e, 'Could not read the collections.'));
+      setError(message(e, msg('settings.workspace.vectors.errors.read')));
     }
   }, [api, target, policyId]);
 
@@ -91,11 +100,12 @@ export function VectorsOffer({
   const org = isOrgOfferTarget(target);
   const newOrganizations = isNewOrganizationsTarget(target);
   const rows = useMemo(() => state?.rows ?? [], [state]);
+  const columns = useMemo(() => VECTOR_OFFER_COLUMN_IDS.map((id) => ({ id, label: t(`columns.${id}`) })), [t]);
   const table = useSettingsTable({
     rows,
-    columns: VECTOR_OFFER_COLUMNS,
-    cellValues: vectorOfferCellValues,
-    searchTexts: vectorOfferSearchTexts,
+    columns,
+    cellValues: (row, column) => vectorOfferCellValues(row, column, text),
+    searchTexts: (row) => vectorOfferSearchTexts(row, text),
     initialSort: 'collection',
   });
   const shown = table.shown;
@@ -106,7 +116,7 @@ export function VectorsOffer({
   const selection = useRowSelection(selectable);
 
   /** One write of the offer for `changes`, then what it did said in `done`. */
-  const save = async (changes: Record<string, boolean>, done: string) => {
+  const save = async (changes: Record<string, boolean>, done: Text) => {
     if (Object.keys(changes).length === 0) {
       setNotice(done);
       return;
@@ -118,7 +128,7 @@ export function VectorsOffer({
       setError('');
       setNotice(done);
     } catch (e) {
-      setError(message(e, 'Could not save.'));
+      setError(message(e, msg('settings.workspace.vectors.errors.save')));
     } finally {
       setSaving(false);
     }
@@ -127,43 +137,46 @@ export function VectorsOffer({
   const toggle = (row: VectorOfferRow, on: boolean) =>
     void save(
       { [row.collection]: on },
-      `${row.collection}: ${on ? (state?.gives && !row.given ? 'given' : 'offered') : state?.gives ? 'taken back' : 'not offered'}.`
+      msg('settings.workspace.vectors.saved', {
+        name: row.collection,
+        state: on ? (state?.gives && !row.given ? 'given' : 'offered') : state?.gives ? 'takenBack' : 'notOffered',
+      })
     );
 
   const applyBulk = async (id: string) => {
     const on = id === 'on';
     const changes = bulkChanges(rows, selection.selected, on);
     const count = Object.keys(changes).length;
-    await save(changes, `${count} collection${count === 1 ? '' : 's'} ${on ? 'offered' : 'taken back'}.`);
+    await save(changes, msg('settings.workspace.vectors.bulkSaved', { count, on: String(on) }));
   };
   const skipped = () => rows.filter((row) => selection.selected.has(row.collection) && !rowSwitchable(row)).length;
 
   const exportShown = (format: UsersExportFormat) => {
     const date = new Date().toISOString().slice(0, 10);
-    downloadTableExport(VECTOR_OFFER_EXPORT_HEADERS, shown.map(vectorOfferExportRow), format, `vectors_${date}`, 'Vectors');
+    const headers = VECTOR_OFFER_EXPORT_COLUMNS.map((id) => t(`columns.${id}`));
+    downloadTableExport(
+      headers,
+      shown.map((row) => vectorOfferExportRow(row, text)),
+      format,
+      `vectors_${date}`,
+      pages.item('vectors')
+    );
   };
 
   return (
     <div className="space-y-6">
       <SettingsPageHeader
-        title="Vectors"
+        title={pages.item('vectors')}
         // One total: how many collections (the Offered column says which are used).
-        badge={state ? `${rows.length} collection${rows.length === 1 ? '' : 's'}` : undefined}
+        badge={state ? t('count', { count: rows.length }) : undefined}
         description={
           <>
-            The platform&apos;s vector collections{' '}
-            {newOrganizations
-              ? 'a new organization starts offering its workspaces (a copy, made once)'
-              : org
-                ? 'the workspaces of this organization may use'
-                : 'this workspace uses'}
-            {accessHref && access ? (
-              <>
-                {' '}
-                (<Link href={accessHref}>{access.name}</Link>)
-              </>
-            ) : null}
-            . {org ? 'A workspace' : 'This workspace'} always uses its own.
+            {t.rich('description', {
+              target: newOrganizations ? 'newOrganizations' : org ? 'organization' : 'workspace',
+              access: accessHref && access ? 'yes' : 'no',
+              name: access?.name ?? '',
+              link: (chunks) => (accessHref ? <Link href={accessHref}>{chunks}</Link> : chunks),
+            })}
           </>
         }
         actions={<UsersExportMenu onExport={exportShown} disabled={shown.length === 0} />}
@@ -179,10 +192,10 @@ export function VectorsOffer({
 
       {error && (
         <Notice tone="error" icon={<AlertCircle size={14} />}>
-          {error}
+          {text(error)}
         </Notice>
       )}
-      <StatusLine marker="vectors-notice">{notice}</StatusLine>
+      <StatusLine marker="vectors-notice">{text(notice)}</StatusLine>
       {state?.error && (
         <Notice tone="error" icon={<AlertCircle size={14} />}>
           {state.error}
@@ -190,25 +203,26 @@ export function VectorsOffer({
       )}
 
       {!state ? (
-        !error && <Loading label="Loading collections…" />
+        !error && <Loading label={t('loading')} />
       ) : rows.length === 0 ? (
-        <EmptyState framed title="No platform vector collection." description="Collections placed in a workspace are its own: no offer closes them." />
+        <EmptyState framed title={t('empty.title')} description={t('empty.description')} />
       ) : (
         <div className="space-y-4">
           <SettingsTableToolbar
             search={table.search}
             onSearchChange={table.setSearch}
-            searchPlaceholder="Search collection, offered, not offered…"
+            searchPlaceholder={t('searchPlaceholder')}
             // No count above the search: the badge says how many, the pager how many are shown.
             meta={<SettingsTableClear table={table} />}
           />
           <BulkBar
             selection={selection}
-            noun="collection"
-            actions={BULK_ACTIONS}
+            noun={t('noun')}
+            plural={t('plural')}
+            actions={bulkActions}
             onApply={applyBulk}
             skippedFor={skipped}
-            change="this change"
+            change={t('thisChange')}
             disabled={saving}
           />
           <div className="org-settings-users-table-wrap">
@@ -219,13 +233,13 @@ export function VectorsOffer({
                   <SelectAllCell
                     selection={selection}
                     keys={shown.filter(rowSwitchable).map((row) => row.collection)}
-                    noun="collection"
+                    noun={t('noun')}
                     disabled={saving}
                   />
                 }
               />
               <tbody>
-                {shown.length === 0 && <SettingsTableNoMatch colSpan={VECTOR_OFFER_COLUMNS.length + 1} noun="collections" />}
+                {shown.length === 0 && <SettingsTableNoMatch colSpan={VECTOR_OFFER_COLUMN_IDS.length + 1} noun={t('plural')} />}
                 {table.paged.pageRows.map((row) => {
                   const note = rowNote(row);
                   return (
@@ -243,11 +257,11 @@ export function VectorsOffer({
                         <Checkbox
                           checked={row.offered}
                           disabled={!rowSwitchable(row) || saving}
-                          aria-label={`Offer ${row.collection}`}
+                          aria-label={t('offerItem', { name: row.collection })}
                           data-offered={row.collection}
                           onCheckedChange={(checked) => toggle(row, checked)}
                         />
-                        {note ? <p className="workspace-features-note">{note}</p> : null}
+                        {note ? <p className="workspace-features-note">{text(note)}</p> : null}
                       </td>
                     </tr>
                   );

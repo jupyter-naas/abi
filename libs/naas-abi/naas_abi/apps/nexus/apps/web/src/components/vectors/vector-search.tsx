@@ -156,7 +156,7 @@ export function SearchResults({
         <table className="org-settings-users-table vector-hits-table" aria-label="Search results">
           <SettingsTableHead table={table} />
           <tbody>
-            {table.shown.length === 0 && <SettingsTableNoMatch colSpan={columns.length} noun="results" />}
+            {table.shown.length === 0 && <SettingsTableNoMatch colSpan={columns.length} />}
             {table.paged.pageRows.map((row) => {
               const open = opened.has(row.hit.id);
               return (

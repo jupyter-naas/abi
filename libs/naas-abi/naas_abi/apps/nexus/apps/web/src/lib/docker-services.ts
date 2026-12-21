@@ -18,10 +18,13 @@
  * plumbing added in docker-compose.yml first, so for now these just show
  * their normal login screen.
  */
+import { msg, type Message } from '@/i18n/message';
+
 export interface DockerService {
   id: string;
+  /** The product's name (Fuseki, MinIO…): the same in every language. */
   label: string;
-  description: string;
+  description: Message;
   /** Published host port. Omitted for services reached through a Caddy subdomain. */
   port?: number;
   /** Caddy subdomain of the Nexus host (e.g. `git` → https://git.<host>), used when there is no port. */
@@ -39,19 +42,19 @@ export const DOCKER_SERVICES: DockerService[] = [
   {
     id: 'dagster',
     label: 'Dagster',
-    description: 'Data pipeline orchestration & scheduling',
+    description: msg('settings.workspace.shared.dockerServices.dagster'),
     port: 3001,
   },
   {
     id: 'fuseki',
     label: 'Fuseki',
-    description: 'Triple store admin & SPARQL endpoint',
+    description: msg('settings.workspace.shared.dockerServices.fuseki'),
     port: 3030,
   },
   {
     id: 'qdrant',
     label: 'Qdrant',
-    description: 'Vector store dashboard',
+    description: msg('settings.workspace.shared.dockerServices.qdrant'),
     port: 6333,
     path: '/dashboard',
     embeddable: false, // sends X-Frame-Options: DENY
@@ -59,7 +62,7 @@ export const DOCKER_SERVICES: DockerService[] = [
   {
     id: 'minio',
     label: 'MinIO',
-    description: 'Object storage console',
+    description: msg('settings.workspace.shared.dockerServices.minio'),
     port: 9001,
     path: '/login',
     embeddable: false, // sends X-Frame-Options: DENY + restrictive CSP
@@ -67,39 +70,39 @@ export const DOCKER_SERVICES: DockerService[] = [
   {
     id: 'rabbitmq',
     label: 'RabbitMQ',
-    description: 'Message bus management UI',
+    description: msg('settings.workspace.shared.dockerServices.rabbitmq'),
     port: 15672,
   },
   {
     id: 'redis-commander',
     label: 'Redis Commander',
-    description: 'Redis key-value browser',
+    description: msg('settings.workspace.shared.dockerServices.redis-commander'),
     port: 8082,
   },
   {
     id: 'streamlit',
     label: 'Streamlit',
-    description: 'ABI Streamlit application',
+    description: msg('settings.workspace.shared.dockerServices.streamlit'),
     port: 8501,
   },
   {
     id: 'forgejo',
     label: 'Forgejo',
-    description: 'Git repositories',
+    description: msg('settings.workspace.shared.dockerServices.forgejo'),
     subdomain: 'git',
     embeddable: false, // sends X-Frame-Options: SAMEORIGIN
   },
   {
     id: 'coder',
     label: 'Coder',
-    description: 'Cloud coding workspaces',
+    description: msg('settings.workspace.shared.dockerServices.coder'),
     subdomain: 'coder',
     embeddable: false, // refuses to be framed by another origin
   },
   {
     id: 'yasgui',
     label: 'YasGUI',
-    description: 'SPARQL query editor',
+    description: msg('settings.workspace.shared.dockerServices.yasgui'),
     port: 3000,
   },
 ];

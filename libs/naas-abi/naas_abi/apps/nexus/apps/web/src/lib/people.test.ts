@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
+import { testTranslator } from '@/i18n/testing';
+import type { Text } from '@/i18n/message';
 import {
   CANDIDATE_LIMIT,
   LEVELS,
-  LEVEL_EVERYWHERE_NOTE,
   LEVEL_LABELS,
   addMemberBody,
   capabilityGroupsUrl,
@@ -26,6 +27,11 @@ import {
   statusBadge,
   workspaceCreateBody,
 } from './people';
+
+const en = testTranslator('en');
+/** A message's English, as the page shows it. */
+const say = (text: Text | null | undefined) =>
+  text == null ? text : typeof text === 'string' ? text : en(text.key as never, text.values as never);
 
 const params = (query: string) => new URLSearchParams(query);
 
@@ -73,14 +79,14 @@ describe('the status', () => {
   });
 
   it('shows an Invited badge for invited people only', () => {
-    expect(statusBadge('invited')?.label).toBe('Invited');
+    expect(say(statusBadge('invited')?.label)).toBe('Invited');
     expect(statusBadge('active')).toBeNull();
     expect(statusBadge(undefined)).toBeNull();
   });
 
   it('says what Resend did', () => {
-    expect(resentMessage('bob@example.com', true)).toBe('Sign-in email sent again to bob@example.com.');
-    expect(resentMessage('bob@example.com', false)).toBe('No email could be sent to bob@example.com.');
+    expect(say(resentMessage('bob@example.com', true))).toBe('Sign-in email sent again to bob@example.com.');
+    expect(say(resentMessage('bob@example.com', false))).toBe('No email could be sent to bob@example.com.');
   });
 });
 
@@ -182,11 +188,12 @@ describe('the level', () => {
   it('is Member or Viewer, and a note says it applies everywhere', () => {
     expect(LEVELS).toEqual(['member', 'viewer', 'external_viewer']);
     expect(LEVEL_LABELS).toEqual({ member: 'Member', viewer: 'Viewer', external_viewer: 'External viewer' });
-    expect(LEVEL_EVERYWHERE_NOTE).toMatch(/all of this person.s workspaces/);
+    expect(en('people.createUser.levelNote')).toMatch(/all of this person.s workspaces/);
+    expect(en('people.levels.external_viewer')).toBe('External viewer');
   });
 
   it('cannot be Viewer for a workspace admin, who is a Member', () => {
-    expect(levelConflict('viewer', true)).toMatch(/workspace admin is a Member/);
+    expect(say(levelConflict('viewer', true))).toMatch(/workspace admin is a Member/);
     expect(levelConflict('member', true)).toBeNull();
     expect(levelConflict('viewer', false)).toBeNull();
     expect(levelConflict(null, true)).toBeNull();
@@ -253,18 +260,28 @@ describe('a create (or link) answer', () => {
   });
 
   it('never says whether the account was created or found', () => {
-    const message = createdMessage(readCreatedPerson(ADDED)!, 'Research');
+    const message = say(createdMessage(readCreatedPerson(ADDED)!, 'Research'));
     expect(message).toBe('bob@example.com was added to Research. They were emailed a link to sign in with Built-in.');
     expect(message).not.toMatch(/creat|exist|linked|already/i);
     // The same words for a linked account (the API answers the same shape).
-    const linked = createdMessage(readCreatedPerson({ ...ADDED, user: { ...ADDED.user, status: 'active' } })!, 'Research');
+    const linked = say(createdMessage(readCreatedPerson({ ...ADDED, user: { ...ADDED.user, status: 'active' } })!, 'Research'));
     expect(linked).toBe(message);
   });
 
+  it('says it in French too, with the same parts', () => {
+    const fr = testTranslator('fr');
+    const message = createdMessage(readCreatedPerson({ ...ADDED, warning: 'quota' })!, 'Recherche');
+    expect(fr(message.key as never, message.values as never)).toBe(
+      'bob@example.com a été ajouté à Recherche. Un lien pour se connecter avec Built-in lui a été envoyé par e-mail. Avertissement\u00a0: quota.'
+    );
+  });
+
   it('says when no mail went, and what the provider warned', () => {
-    const message = createdMessage(
-      readCreatedPerson({ ...ADDED, sign_in_email_sent: false, warning: 'Keycloak could not send the verification email' })!,
-      'Research'
+    const message = say(
+      createdMessage(
+        readCreatedPerson({ ...ADDED, sign_in_email_sent: false, warning: 'Keycloak could not send the verification email' })!,
+        'Research'
+      )
     );
     expect(message).toContain('No email could be sent');
     expect(message).toContain('Warning: Keycloak could not send the verification email.');
@@ -273,11 +290,11 @@ describe('a create (or link) answer', () => {
   it('goes back to Members with who was added, worded there', () => {
     const href = membersAddedHref('/workspace/ws-1/settings/users', readCreatedPerson(ADDED)!);
     expect(href).toBe('/workspace/ws-1/settings/users?added=bob%40example.com&mailed=1');
-    expect(addedNotice(new URL(href, 'https://x.test').searchParams)).toBe(
+    expect(say(addedNotice(new URL(href, 'https://x.test').searchParams))).toBe(
       'bob@example.com was added to this workspace. They were emailed a link to sign in.'
     );
-    expect(addedNotice(params('added=bob%40example.com&mailed=0'))).toContain('No email could be sent');
-    expect(addedNotice(params('added=bob%40example.com&mailed=off'))).toContain('No email was sent, as asked');
+    expect(say(addedNotice(params('added=bob%40example.com&mailed=0')))).toContain('No email could be sent');
+    expect(say(addedNotice(params('added=bob%40example.com&mailed=off')))).toContain('No email was sent, as asked');
     // Never a text from the URL as is.
     expect(addedNotice(params('added=Your+account+is+locked'))).toBeNull();
     expect(addedNotice(params(''))).toBeNull();
@@ -318,7 +335,7 @@ describe('the people API', () => {
       { email: 'bob@example.com', org_admin: false, workspaces: [], notify: false },
     ]);
     expect(inWorkspace.notified).toBe(false);
-    expect(createdMessage(inOrganization, 'Acme')).toContain('No email was sent, as asked');
+    expect(say(createdMessage(inOrganization, 'Acme'))).toContain('No email was sent, as asked');
     expect(membersAddedHref('/w', inWorkspace)).toBe('/w?added=bob%40example.com&mailed=off');
     // By default the body says nothing: the API mails as before.
     expect(workspaceCreateBody({ email: 'bob@example.com', notify: true })).not.toHaveProperty('notify');

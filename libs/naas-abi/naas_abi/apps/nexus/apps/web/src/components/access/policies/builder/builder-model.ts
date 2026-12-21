@@ -7,6 +7,7 @@
  * as one Allow statement, and a document is read back into choices, what the builder cannot
  * show kept as statements.
  */
+import { msg, type Message } from '@/i18n/message';
 import type { PolicyStatement, PublishedAction, PublishedType, Publisher, PublishersView } from '@/lib/iam-admin/types';
 
 /** One resource type of a publisher, as the builder offers it. */
@@ -188,11 +189,17 @@ export function grantableOn(type: Pick<BuilderType, 'actions'>, resource: string
 }
 
 /** Why a wildcard typed after `${scope}/` is not one of ``type``'s, or null. */
-export function wildcardProblem(type: BuilderType, typed: string): string | null {
+export function wildcardProblem(type: BuilderType, typed: string): Message | null {
   const text = typed.trim();
-  if (!text) return `Write a pattern after \${scope}/, such as ${type.marker}*`;
-  if (/\s/.test(text)) return 'A pattern has no spaces.';
-  if (!belongsTo(type, SCOPE_PREFIX + text)) return `A pattern of ${type.label.toLowerCase()} ends with ${type.marker}<id>, such as ${type.marker}*`;
+  if (!text) return msg('access.builder.wildcard.empty', { prefix: SCOPE_PREFIX, example: `${type.marker}*` });
+  if (/\s/.test(text)) return msg('access.builder.wildcard.spaces');
+  if (!belongsTo(type, SCOPE_PREFIX + text)) {
+    return msg('access.builder.wildcard.notOfType', {
+      label: type.label.toLowerCase(),
+      ending: `${type.marker}<id>`,
+      example: `${type.marker}*`,
+    });
+  }
   return null;
 }
 

@@ -7,7 +7,7 @@ import type { SettingsLinkGroup } from './settings-levels';
  * of its pages is open (a Configure link of Access › Features leads there). Pure, but for the
  * fold state.
  */
-export const FEATURES_GROUP_LABEL = 'Features';
+export const FEATURES_GROUP_ID = 'features';
 
 /** The link the sub-group hangs from: Access › Features (`…/settings/features` in a workspace
  *  or an organization, `/settings/access/features` on the platform). */
@@ -21,7 +21,7 @@ export function foldFeaturesGroup(groups: SettingsLinkGroup[]): {
   groups: SettingsLinkGroup[];
   features: SettingsLinkGroup | null;
 } {
-  const features = groups.find((group) => group.label === FEATURES_GROUP_LABEL) ?? null;
+  const features = groups.find((group) => group.id === FEATURES_GROUP_ID) ?? null;
   const anchor = groups.some((group) => group.links.some((link) => isAccessFeaturesLink(link.href)));
   if (!features || !anchor) return { groups, features: null };
   return { groups: groups.filter((group) => group !== features), features };

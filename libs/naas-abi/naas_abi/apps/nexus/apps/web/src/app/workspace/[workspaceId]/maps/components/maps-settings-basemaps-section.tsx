@@ -6,7 +6,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { useConfirm } from '@/components/ui/dialogs';
-import { countLabel, settingsTable } from '@/components/settings/settings-ui';
+import { settingsTable } from '@/components/settings/settings-ui';
 import { cn } from '@/lib/utils';
 import { useMapsStore, workspaceLayoutsOf } from '@/stores/maps';
 import { basemapsApi, type BasemapCategory, type WorkspaceBasemap } from '../lib/basemaps-api';
@@ -148,7 +148,7 @@ export function MapsSettingsBasemapsSection({
         ) : null}
 
         <p className="mb-3 text-sm text-muted-foreground">
-          {countLabel(shownCount, rows.length, 'basemap')} shown in the map type picker.
+          {shownCount === rows.length ? rows.length : `${shownCount} of ${rows.length}`} {rows.length === 1 ? 'basemap' : 'basemaps'} shown in the map type picker.
         </p>
 
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm">

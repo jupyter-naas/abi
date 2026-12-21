@@ -8,6 +8,7 @@ import { create } from 'zustand';
 import { getApiUrl } from '@/lib/config';
 import { invalidateOrgBranding } from '@/lib/org-branding';
 import { authFetch } from './auth';
+import { msg, UserError } from '@/i18n/message';
 import { classifyInviteAnswer, type InviteAnswer } from '@/lib/invitations';
 import {
   memberStatus,
@@ -519,13 +520,12 @@ export const useOrganizationStore = create<OrganizationState>()((set, get) => ({
       if (!response.ok) {
         const data = await response.json().catch(() => ({}));
         const detail = data?.detail;
-        const message =
-          typeof detail === 'string'
-            ? detail
-            : Array.isArray(detail)
-              ? detail.map((d: { msg?: string }) => d.msg || String(d)).join(', ')
-              : 'Failed to invite member';
-        throw new Error(message);
+        // What the API says is shown as received (D6); with nothing said, a message of the catalog.
+        if (typeof detail === 'string') throw new Error(detail);
+        if (Array.isArray(detail)) {
+          throw new Error(detail.map((d: { msg?: string }) => d.msg || String(d)).join(', '));
+        }
+        throw new UserError(msg('settings.organization.users.inviteFailed'));
       }
       const data = await response.json();
 

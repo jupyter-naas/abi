@@ -4,7 +4,11 @@ import { useMemo } from 'react';
 import { usePathname } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { accountSettingsNav } from '@/app/account/lib/nav';
-import { orgSettingsNavForRole, type OrgSettingsNavItem } from '@/app/organizations/[orgId]/settings/lib/nav';
+import {
+  orgSettingsNavForRole,
+  useOrgSettingsNavLabel,
+  type OrgSettingsNavItem,
+} from '@/app/organizations/[orgId]/settings/lib/nav';
 import { visiblePlatformSettingsGroups } from '@/app/settings/lib/nav';
 import { usePlatformSettingsNavText } from '@/app/settings/lib/nav-text';
 import { organizationContainer, workspaceContainer } from '@/components/access/access-scope';
@@ -48,6 +52,7 @@ export function useSettingsLevels({ organization }: { organization?: PageOrganiz
   pagesReady: boolean;
 } {
   const tAccount = useTranslations('shell.accountNav');
+  const orgLabel = useOrgSettingsNavLabel();
   const workspaceText = useWorkspaceSettingsText();
   const platformText = usePlatformSettingsNavText();
   const workspace = useWorkspaceStore((s) => s.workspaces.find((w) => w.id === s.currentWorkspaceId));
@@ -119,6 +124,7 @@ export function useSettingsLevels({ organization }: { organization?: PageOrganiz
       organization?.items ??
       (listed
         ? orgSettingsNavForRole(listed.role, {
+            label: orgLabel,
             access: orgIam,
             readsAnalytics: orgAnalytics,
             accessKnown: askOrgIam && !orgIamLoading,
@@ -159,6 +165,7 @@ export function useSettingsLevels({ organization }: { organization?: PageOrganiz
     platformStatus,
     actions,
     tAccount,
+    orgLabel,
     workspaceText,
     platformText,
   ]);

@@ -11,6 +11,7 @@
  * URL. Scopes are listed in `lib/search-scopes.ts`, searched by
  * `lib/search-providers.ts`; topics are configured in Settings → Search.
  */
+import { useText } from '@/i18n/message';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
@@ -43,6 +44,7 @@ export default function SearchPage() {
 
 function Search() {
   const t = useTranslations('search.page');
+  const text = useText();
   const tc = useTranslations('common');
   const nav = useNavText();
   const workspaceId = useParams().workspaceId as string;
@@ -73,7 +75,7 @@ function Search() {
   }, [input, go]);
 
   const placeholder = active
-    ? t('placeholderScope', { scope: active.label.toLowerCase() })
+    ? t('placeholderScope', { scope: text(active.label).toLowerCase() })
     : t('placeholderAll', { count: onScopes.length });
   // Nothing asked yet: the landing, search box in the middle. The same form
   // moves to the top once there is a query, so typing never loses focus.
@@ -101,7 +103,7 @@ function Search() {
     <div className="flex h-full flex-col">
       <Header
         title={nav.label('search')}
-        subtitle={active?.description || t('subtitle')}
+        subtitle={(active && text(active.description)) || t('subtitle')}
         nav={<SearchMenuBar workspaceId={workspaceId} canEdit={canEdit} />}
         actions={
           <button
@@ -164,10 +166,10 @@ function Search() {
                 <Link
                   key={scope.id}
                   href={searchHref(workspaceId, { scope: scope.id })}
-                  title={scope.description}
+                  title={text(scope.description)}
                   className="inline-flex items-center gap-1.5 border bg-secondary px-3 py-1 text-sm text-foreground transition-colors hover:border-workspace-accent hover:bg-workspace-accent-10 hover:text-workspace-accent"
                 >
-                  <TopicIcon name={scope.icon} /> {scope.label}
+                  <TopicIcon name={scope.icon} /> {text(scope.label)}
                 </Link>
               ))}
             </nav>
@@ -177,11 +179,11 @@ function Search() {
               <ScopeChip active={!active} href={searchHref(workspaceId, { q: route.q })}><LayoutGrid size={14} /> {tc('all')}</ScopeChip>
               {onScopes.map(scope => (
                 <ScopeChip key={scope.id} active={scope.id === activeId} href={searchHref(workspaceId, { scope: scope.id, q: route.q })}>
-                  <TopicIcon name={scope.icon} /> {scope.label}
+                  <TopicIcon name={scope.icon} /> {text(scope.label)}
                 </ScopeChip>
               ))}
               {active && !isOn(active) && (
-                <ScopeChip active href={searchHref(workspaceId, { scope: active.id, q: route.q })}><TopicIcon name={active.icon} /> {active.label}</ScopeChip>
+                <ScopeChip active href={searchHref(workspaceId, { scope: active.id, q: route.q })}><TopicIcon name={active.icon} /> {text(active.label)}</ScopeChip>
               )}
               {canEdit && (
                 <Link href={`/workspace/${encodeURIComponent(workspaceId)}/settings/search${topic ? `?topic=${encodeURIComponent(topic.id)}` : ''}`}
@@ -192,7 +194,7 @@ function Search() {
             </nav>
           )}
 
-          {topicsError && <div role="alert" className="rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-500">{topicsError}</div>}
+          {topicsError && <div role="alert" className="rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-500">{text(topicsError)}</div>}
 
           {landing ? null : !active ? (
             <AllScopesView workspaceId={workspaceId} scopes={onScopes} q={route.q} onScopes={onScopes.length} highlight={highlight} />

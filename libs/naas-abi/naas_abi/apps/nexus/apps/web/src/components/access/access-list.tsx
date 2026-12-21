@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { useTranslations } from 'next-intl';
 import { ChevronDown, ChevronUp, Filter } from 'lucide-react';
 import { ColumnFilterPopover } from '@/components/graph/explore/ColumnFilterPopover';
 import { rowMatchesColumnFilter } from '@/components/settings/users-table/users-table-filter';
@@ -54,9 +55,13 @@ export const AccessBadgeContext = createContext<((badge: string | null) => void)
 
 /** The badge by the page title, as Users shows "149 users": ``n`` rows (``more``: a page of
  *  them, more to load), or nothing while the list is read. Cleared when the page goes. */
-export function useAccessBadge(n: number | null, noun: string, plural = `${noun}s`, more = false) {
+/** What a list counts, for its badge and its "3 of 12 groups". */
+export type AccessNoun = 'group' | 'policy' | 'serviceAccount';
+
+export function useAccessBadge(n: number | null, kind: AccessNoun, more = false) {
   const report = useContext(AccessBadgeContext);
-  const badge = n === null ? null : `${n}${more ? '+' : ''} ${n === 1 && !more ? noun : plural}`;
+  const t = useTranslations('access.list');
+  const badge = n === null ? null : more ? t('badgeMore', { kind, count: n }) : t('badge', { kind, count: n });
   useEffect(() => {
     report?.(badge);
   }, [report, badge]);
@@ -171,8 +176,7 @@ export function ListSearch({
   label,
   shown,
   total,
-  noun,
-  plural = `${noun}s`,
+  kind,
   filtered = value.trim() !== '',
   onClear = () => onChange(''),
 }: {
@@ -182,19 +186,20 @@ export function ListSearch({
   label: string;
   shown: number;
   total: number;
-  noun: string;
-  plural?: string;
+  /** What the list counts: "3 of 12 groups". */
+  kind: AccessNoun;
   filtered?: boolean;
   onClear?: () => void;
 }) {
+  const t = useTranslations('access.list');
   return (
     <>
       <SearchBox value={value} onChange={onChange} placeholder={placeholder} label={label} />
       {filtered && (
         <p className="org-settings-users-filter-meta">
-          {shown} of {total} {total === 1 ? noun : plural}
+          {t('shown', { shown, total, kind })}
           <button type="button" className="org-settings-users-filter-clear" onClick={onClear}>
-            Clear search and filters
+            {t('clear')}
           </button>
         </p>
       )}
@@ -215,6 +220,7 @@ export function ListHead<T>({
 }) {
   const { filters, setFilters, loadFacets, sortKey, sortDir, toggleSort } = controls;
   const [open, setOpen] = useState<{ id: string; left: number; top: number } | null>(null);
+  const t = useTranslations('access.list');
   return (
     <thead>
       <tr>
@@ -229,7 +235,7 @@ export function ListHead<T>({
                     className="org-settings-users-sort"
                     data-sort={column.id}
                     onClick={() => toggleSort(column.id)}
-                    title="Sort"
+                    title={t('sort')}
                   >
                     <span>{column.label}</span>
                     {sortKey === column.id && sortDir === 'asc' && <ChevronUp size={12} />}
@@ -245,8 +251,8 @@ export function ListHead<T>({
                     type="button"
                     className={`org-settings-users-filter${active ? ' is-active' : ''}`}
                     data-filter-trigger=""
-                    title="Filter"
-                    aria-label={`Filter ${column.label}`}
+                    title={t('filter')}
+                    aria-label={t('filterColumn', { column: column.label })}
                     onClick={(event) => {
                       if (open?.id === column.id) {
                         setOpen(null);
@@ -283,7 +289,7 @@ export function ListHead<T>({
             </th>
           );
         })}
-        {actions && <th aria-label="Actions" />}
+        {actions && <th aria-label={t('actions')} />}
       </tr>
     </thead>
   );

@@ -24,6 +24,7 @@ import {
   Wallpaper,
 } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
 import { accentProblem } from '@/lib/accent-contrast';
 import { AccentTooLight } from '@/components/settings/color-choices';
@@ -170,6 +171,7 @@ export const OrgBrandingSettings = forwardRef<
   OrgBrandingSettingsHandle,
   OrgBrandingSettingsProps
 >(function OrgBrandingSettings({ orgId, orgDisplayName, onDirtyChange }, ref) {
+  const t = useTranslations('settings.organization.branding');
   const { organizations, fetchOrganizations, updateOrganization } = useOrganizationStore();
   const org = organizations.find((row) => row.id === orgId) ?? null;
 
@@ -347,7 +349,7 @@ export const OrgBrandingSettings = forwardRef<
   useImperativeHandle(ref, () => ({ save, isDirty }), [save, isDirty]);
 
   if (!org) {
-    return <div className="org-settings-loading">Loading branding...</div>;
+    return <div className="org-settings-loading">{t('loadingBranding')}</div>;
   }
 
   /** Upload a square or a wide logo: the API stores it and answers its URL. */
@@ -356,7 +358,7 @@ export const OrgBrandingSettings = forwardRef<
     if (!file) return;
     setUploadError(null);
     if (file.size > LOGO_MAX_BYTES) {
-      setUploadError('File too large (max 5MB)');
+      setUploadError(t('upload.tooLarge'));
       input.value = '';
       return;
     }
@@ -371,7 +373,7 @@ export const OrgBrandingSettings = forwardRef<
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err.detail || 'Upload failed');
+        throw new Error(err.detail || t('upload.failed'));
       }
       const data = await res.json();
       const url: string | undefined = kind === 'square' ? data.logo_url : data.logo_rectangle_url;
@@ -379,7 +381,7 @@ export const OrgBrandingSettings = forwardRef<
       if (full) (kind === 'square' ? setLogoUrl : setLogoRectangleUrl)(full);
       await fetchOrganizations();
     } catch (err: unknown) {
-      setUploadError(err instanceof Error ? err.message : 'Upload failed');
+      setUploadError(err instanceof Error ? err.message : t('upload.failed'));
     } finally {
       setUploading(false);
       input.value = '';
@@ -391,11 +393,11 @@ export const OrgBrandingSettings = forwardRef<
       {uploadError && <Notice tone="error">{uploadError}</Notice>}
 
       <div className="org-settings-branding-logos">
-        <Section icon={Square} title="Square logo">
+        <Section icon={Square} title={t('square.title')}>
           <div className="org-settings-branding-preview" data-logo-preview="square">
             {logoUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={logoUrl} alt="Square logo" className="h-16 w-16 object-contain" />
+              <img src={logoUrl} alt={t('square.title')} className="h-16 w-16 object-contain" />
             ) : (
               <div className="flex h-16 w-16 items-center justify-center bg-muted text-2xl" data-logo-fallback="">
                 {logoEmoji || orgDisplayName.charAt(0) || '🏢'}
@@ -416,7 +418,7 @@ export const OrgBrandingSettings = forwardRef<
             className={buttonVariants({ variant: 'secondary', size: 'sm' })}
           >
             <Upload size={14} />
-            {uploadingSquare ? 'Uploading…' : 'Upload square logo'}
+            {uploadingSquare ? t('upload.uploading') : t('square.upload')}
           </button>
           <div className="space-y-2">
             <label className={labelClass} htmlFor="org-logo-square">
@@ -427,34 +429,34 @@ export const OrgBrandingSettings = forwardRef<
               type="text"
               value={logoUrl}
               onChange={(e) => setLogoUrl(e.target.value)}
-              placeholder="https://... or /organizations/Acme.png"
+              placeholder={t('square.urlPlaceholder')}
               className={inputClass}
             />
-            <p className={hintClass}>The icon: the sidebar, the workspace lists, the settings.</p>
+            <p className={hintClass}>{t('square.hint')}</p>
           </div>
           <div className="space-y-2">
             <label className={labelClass} htmlFor="org-logo-emoji">
-              Emoji fallback
+              {t('emoji.label')}
             </label>
             <input
               id="org-logo-emoji"
               type="text"
               value={logoEmoji}
               onChange={(e) => setLogoEmoji(e.target.value)}
-              placeholder="e.g. 🏢"
+              placeholder={t('emoji.placeholder')}
               className={inputClass}
             />
-            <p className={hintClass}>Shown when there is no square logo.</p>
+            <p className={hintClass}>{t('emoji.hint')}</p>
           </div>
         </Section>
 
-        <Section icon={RectangleHorizontal} title="Wide logo">
+        <Section icon={RectangleHorizontal} title={t('wide.title')}>
           <div className="org-settings-branding-preview" data-logo-preview="rectangle">
             {logoRectangleUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={logoRectangleUrl} alt="Wide logo" className="h-16 max-w-full object-contain" />
+              <img src={logoRectangleUrl} alt={t('wide.title')} className="h-16 max-w-full object-contain" />
             ) : (
-              <p className={hintClass}>No wide logo: the login page shows the square one.</p>
+              <p className={hintClass}>{t('wide.empty')}</p>
             )}
           </div>
           <input
@@ -471,7 +473,7 @@ export const OrgBrandingSettings = forwardRef<
             className={buttonVariants({ variant: 'secondary', size: 'sm' })}
           >
             <Upload size={14} />
-            {uploadingRect ? 'Uploading…' : 'Upload wide logo'}
+            {uploadingRect ? t('upload.uploading') : t('wide.upload')}
           </button>
           <div className="space-y-2">
             <label className={labelClass} htmlFor="org-logo-rectangle">
@@ -482,30 +484,30 @@ export const OrgBrandingSettings = forwardRef<
               type="text"
               value={logoRectangleUrl}
               onChange={(e) => setLogoRectangleUrl(e.target.value)}
-              placeholder="https://... or /organizations/AcmeWide.png"
+              placeholder={t('wide.urlPlaceholder')}
               className={inputClass}
             />
-            <p className={hintClass}>The full logo: the login page header.</p>
+            <p className={hintClass}>{t('wide.hint')}</p>
           </div>
         </Section>
       </div>
 
-      <Section icon={Palette} title="Brand colors">
+      <Section icon={Palette} title={t('colors.title')}>
         <div className="grid gap-6 sm:grid-cols-2">
           <ColorInput
-            label="Primary color"
+            label={t('colors.primary')}
             value={primaryColor}
             onChange={setPrimaryColor}
             placeholder="#171C8F"
-            hint="Buttons, links, focus border. e.g. #171C8F"
+            hint={t('colors.primaryHint')}
           />
           <div className="space-y-2">
             <ColorInput
-              label="Accent color"
+              label={t('colors.accent')}
               value={accentColor}
               onChange={setAccentColor}
               placeholder="#0072CE"
-              hint="Hover state for primary button, and text and icons on light surfaces: it must read on white (4.5:1). e.g. #0072CE"
+              hint={t('colors.accentHint')}
             />
             {(() => {
               const problem = accentProblem(accentColor);
@@ -522,7 +524,7 @@ export const OrgBrandingSettings = forwardRef<
         </div>
         <div className="grid gap-6 sm:grid-cols-2">
           <div className="space-y-2">
-            <label className={labelClass}>Font family</label>
+            <label className={labelClass}>{t('font.family')}</label>
             <input
               type="text"
               value={fontFamily}
@@ -530,33 +532,33 @@ export const OrgBrandingSettings = forwardRef<
               placeholder="halyard-text, Arial, sans-serif"
               className={inputClass}
             />
-            <p className={hintClass}>CSS font-family (e.g. from reference login)</p>
+            <p className={hintClass}>{t('font.familyHint')}</p>
           </div>
           <div className="space-y-2">
-            <label className={labelClass}>Font URL</label>
+            <label className={labelClass}>{t('font.url')}</label>
             <input
               type="text"
               value={fontUrl}
               onChange={(e) => setFontUrl(e.target.value)}
-              placeholder="https://p.typekit.net/... or Google Fonts CSS URL"
+              placeholder={t('font.urlPlaceholder')}
               className={inputClass}
             />
-            <p className={hintClass}>Optional: stylesheet URL to load the font (Typekit, Google Fonts)</p>
+            <p className={hintClass}>{t('font.urlHint')}</p>
           </div>
         </div>
       </Section>
 
-      <Section icon={Wallpaper} title="Login page background">
+      <Section icon={Wallpaper} title={t('background.title')}>
         <div className="grid gap-6 sm:grid-cols-2">
           <ColorInput
-            label="Page background color"
+            label={t('background.color')}
             value={backgroundColor}
             onChange={setBackgroundColor}
             placeholder="#f0f4f8"
-            hint="Fallback when no background image"
+            hint={t('background.colorHint')}
           />
           <div className="space-y-2">
-            <label className={labelClass}>Background image URL</label>
+            <label className={labelClass}>{t('background.image')}</label>
             <input
               type="text"
               value={loginBgImageUrl}
@@ -564,44 +566,44 @@ export const OrgBrandingSettings = forwardRef<
               placeholder="https://..."
               className={inputClass}
             />
-            <p className={hintClass}>Full-page cover image</p>
+            <p className={hintClass}>{t('background.imageHint')}</p>
           </div>
         </div>
         {loginBgImageUrl && (
           <div className="org-settings-branding-preview">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={loginBgImageUrl} alt="Background" className="h-24 w-full object-cover" />
+            <img src={loginBgImageUrl} alt={t('background.alt')} className="h-24 w-full object-cover" />
           </div>
         )}
       </Section>
 
-      <Section icon={LogIn} title="Login card and inputs">
+      <Section icon={LogIn} title={t('card.title')}>
         <div className="grid gap-6 sm:grid-cols-3">
           <ColorInput
-            label="Card background"
+            label={t('card.background')}
             value={loginCardColor}
             onChange={setLoginCardColor}
             placeholder="#FFFFFF"
-            hint="e.g. #FFFFFF (white)"
+            hint={t('card.backgroundHint')}
           />
           <ColorInput
-            label="Card text color"
+            label={t('card.text')}
             value={loginTextColor}
             onChange={setLoginTextColor}
             placeholder="#25282A"
-            hint="e.g. #25282A (dark). Auto if empty"
+            hint={t('card.textHint')}
           />
           <ColorInput
-            label="Input background"
+            label={t('card.input')}
             value={loginInputColor}
             onChange={setLoginInputColor}
             placeholder="#F4F4F4"
-            hint="e.g. #F4F4F4 (light grey, reference) or #B1B3B3 (darker)"
+            hint={t('card.inputHint')}
           />
         </div>
         <div className="grid gap-6 sm:grid-cols-2">
           <div className="space-y-2">
-            <label className={labelClass}>Card max width</label>
+            <label className={labelClass}>{t('card.maxWidth')}</label>
             <input
               type="text"
               value={loginCardMaxWidth}
@@ -609,10 +611,10 @@ export const OrgBrandingSettings = forwardRef<
               placeholder="440px"
               className={inputClass}
             />
-            <p className={hintClass}>Width of the login block (e.g. 440px)</p>
+            <p className={hintClass}>{t('card.maxWidthHint')}</p>
           </div>
           <div className="space-y-2">
-            <label className={labelClass}>Card padding</label>
+            <label className={labelClass}>{t('card.padding')}</label>
             <input
               type="text"
               value={loginCardPadding}
@@ -620,11 +622,11 @@ export const OrgBrandingSettings = forwardRef<
               placeholder="2.5rem 3rem 3rem"
               className={inputClass}
             />
-            <p className={hintClass}>CSS padding (top right bottom left)</p>
+            <p className={hintClass}>{t('card.paddingHint')}</p>
           </div>
         </div>
         <div className="space-y-2">
-          <label className={labelClass}>Border radius (px)</label>
+          <label className={labelClass}>{t('card.radius')}</label>
           <div className="flex items-center gap-4">
             <input
               type="range"
@@ -643,30 +645,32 @@ export const OrgBrandingSettings = forwardRef<
             />
             <span className="text-sm text-muted-foreground">px</span>
           </div>
-          <p className={hintClass}>0 = sharp corners, 16 = corners</p>
+          <p className={hintClass}>{t('card.radiusHint')}</p>
         </div>
       </Section>
 
       <Section
         icon={SunMoon}
-        title="Default workspace theme"
-        description="Force a theme for every workspace of this organization. Saved at once."
+        title={t('theme.title')}
+        description={t('theme.description')}
       >
         <div className="grid grid-cols-3 gap-3">
-          {[
-            { id: 'light', label: 'Light', desc: 'Always light mode', icon: Sun },
-            { id: 'dark', label: 'Dark', desc: 'Always dark mode', icon: Moon },
-            { id: 'system', label: 'System', desc: 'Follow user preference', icon: Monitor },
-          ].map((t) => {
-            const Icon = t.icon;
-            const isSelected = defaultTheme === (t.id === 'system' ? '' : t.id);
+          {(
+            [
+              { id: 'light', icon: Sun },
+              { id: 'dark', icon: Moon },
+              { id: 'system', icon: Monitor },
+            ] as const
+          ).map((option) => {
+            const Icon = option.icon;
+            const isSelected = defaultTheme === (option.id === 'system' ? '' : option.id);
 
             return (
               <button
-                key={t.id}
+                key={option.id}
                 type="button"
                 onClick={async () => {
-                  const themeValue = t.id === 'system' ? '' : t.id;
+                  const themeValue = option.id === 'system' ? '' : option.id;
                   setDefaultTheme(themeValue);
                   await updateOrganization(org.id, {
                     defaultTheme: themeValue || undefined,
@@ -694,43 +698,43 @@ export const OrgBrandingSettings = forwardRef<
                   <Icon size={20} />
                 </div>
                 <div>
-                  <p className="font-medium">{t.label}</p>
-                  <p className="text-xs text-muted-foreground">{t.desc}</p>
+                  <p className="font-medium">{t(`theme.options.${option.id}.label`)}</p>
+                  <p className="text-xs text-muted-foreground">{t(`theme.options.${option.id}.description`)}</p>
                 </div>
               </button>
             );
           })}
         </div>
-        <p className={hintClass}>Open a workspace of this organization to see the theme applied.</p>
+        <p className={hintClass}>{t('theme.hint')}</p>
       </Section>
 
-      <Section icon={PanelBottom} title="Login page footer">
+      <Section icon={PanelBottom} title={t('footer.title')}>
         <div className="space-y-2">
-          <label className={labelClass}>Custom footer text</label>
+          <label className={labelClass}>{t('footer.text')}</label>
           <input
             type="text"
             value={loginFooterText}
             onChange={(e) => setLoginFooterText(e.target.value)}
-            placeholder="e.g. © 2026 Acme Corp - Confidential"
+            placeholder={t('footer.textPlaceholder')}
             className={inputClass}
           />
-          <p className={hintClass}>Optional line below the login card (e.g. copyright, disclaimer)</p>
+          <p className={hintClass}>{t('footer.textHint')}</p>
         </div>
         <div className="space-y-4">
           <label className="flex cursor-pointer items-center gap-3">
             <Checkbox checked={showTermsFooter} onCheckedChange={setShowTermsFooter} />
             <div>
-              <p className="text-sm font-medium">Show Terms & Privacy</p>
+              <p className="text-sm font-medium">{t('footer.terms')}</p>
               <p className="text-xs text-muted-foreground">
-                By signing in, you agree to our Terms of Service and Privacy Policy
+                {t('footer.termsHint')}
               </p>
             </div>
           </label>
           <label className="flex cursor-pointer items-center gap-3">
             <Checkbox checked={showPoweredBy} onCheckedChange={setShowPoweredBy} />
             <div>
-              <p className="text-sm font-medium">Show &quot;Powered by NEXUS&quot;</p>
-              <p className="text-xs text-muted-foreground">Attribution below the login card</p>
+              <p className="text-sm font-medium">{t('footer.poweredBy')}</p>
+              <p className="text-xs text-muted-foreground">{t('footer.poweredByHint')}</p>
             </div>
           </label>
         </div>

@@ -12,7 +12,7 @@ import { SettingsPageHeader, SettingsTableToolbar } from '@/components/settings/
 import { EmptyState } from '@/components/ui/empty-state';
 import { Loading } from '@/components/ui/spinner';
 import { LoadError, Notice } from '@/components/ui/notice';
-import { countBadge, listStatus } from '@/lib/list-status';
+import { listStatus } from '@/lib/list-status';
 import {
   SettingsTableClear,
   SettingsTableHead,
@@ -30,8 +30,8 @@ import { useModuleItems } from '@/components/settings/use-module-items';
 import { WorkspacePolicyPicker } from '@/components/settings/settings-policy-picker';
 import type { OfferKind } from '@/lib/access-model/workspace-offer';
 import {
-  WORKFLOW_COLUMNS,
-  WORKFLOW_EXPORT_HEADERS,
+  WORKFLOW_COLUMN_IDS,
+  WORKFLOW_EXPORT_COLUMNS,
   fetchWorkflowSettings,
   workflowRows,
   workflowCellValues,
@@ -41,8 +41,12 @@ import {
   offeredModules,
   rowsWithinCeiling,
   rowsOfModules,
+  type WorkflowEnabledText,
   type WorkflowSetting,
 } from './workflows-model';
+import { useTranslations } from 'next-intl';
+import { msg, UserError, useText, type Text } from '@/i18n/message';
+import { useWorkspaceSettingsText } from '@/components/shell/settings-nav';
 
 const WORKFLOW_KINDS: OfferKind[] = ['workflows', 'pipelines', 'jobs'];
 
@@ -54,10 +58,14 @@ const WORKFLOW_KINDS: OfferKind[] = ['workflows', 'pipelines', 'jobs'];
  * enabled or disabled together.
  */
 export default function WorkflowsSettingsPage() {
+  const t = useTranslations('settings.workspace.orchestrations');
+  const tc = useTranslations('common');
+  const text = useText();
+  const pages = useWorkspaceSettingsText();
   const workspaceId = useParams()?.workspaceId as string | undefined;
   const policyId = policyOfSearch(useSearchParams());
   const [items, setItems] = useState<WorkflowSetting[] | null>(null);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<Text>('');
 
   const load = useCallback(async () => {
     if (!workspaceId) return;
@@ -66,7 +74,13 @@ export default function WorkflowsSettingsPage() {
       setItems(await fetchWorkflowSettings(workspaceId));
     } catch (err) {
       // What was read stays (a read again after a save); a first read that failed is said, not empty.
-      setError(err instanceof Error ? err.message : 'Could not load the workflows.');
+      setError(
+        err instanceof UserError
+          ? err.text
+          : err instanceof Error
+            ? err.message
+            : msg('settings.workspace.orchestrations.errors.loadWorkflows')
+      );
     }
   }, [workspaceId]);
 
@@ -96,13 +110,25 @@ export default function WorkflowsSettingsPage() {
   // Until the offer is read, the modules it offers are not known: no partial count (#2064).
   const status = listStatus({
     loading: (items === null && !error) || !catalog.ready,
-    error: items === null ? error : null,
+    error: items === null && error ? text(error) : null,
     count: all.length,
   });
+  const columns = useMemo(
+    () =>
+      WORKFLOW_COLUMN_IDS.map((id) => ({
+        id,
+        label: id === 'module' ? t('columns.module') : tc(id),
+      })),
+    [t, tc]
+  );
+  const enabled = useMemo<WorkflowEnabledText>(
+    () => (item) => (!item || item.offered ? tc('enabled') : tc('disabled')),
+    [tc]
+  );
   const table = useSettingsTable({
     rows: all,
-    columns: WORKFLOW_COLUMNS,
-    cellValues: workflowCellValues,
+    columns,
+    cellValues: (row, column) => workflowCellValues(row, column, enabled),
     searchTexts: workflowSearchTexts,
     initialSort: 'module',
   });
@@ -117,69 +143,71 @@ export default function WorkflowsSettingsPage() {
 
   const exportShown = (format: UsersExportFormat) => {
     const date = new Date().toISOString().slice(0, 10);
+    const headers = WORKFLOW_EXPORT_COLUMNS.map((id) =>
+      id === 'key' || id === 'module' ? t(`columns.${id}`) : tc(id)
+    );
     downloadTableExport(
-      WORKFLOW_EXPORT_HEADERS,
-      shown.map(workflowExportRow),
+      headers,
+      shown.map((row) => workflowExportRow(row, enabled)),
       format,
       `orchestrations_${date}`,
-      'Orchestrations'
+      pages.item('orchestrations')
     );
   };
 
   return (
     <div className="space-y-6">
       <SettingsPageHeader
-        title="Orchestrations"
+        title={pages.item('orchestrations')}
         // One total: jobs, workflows and pipelines alike, of the modules offered.
-        badge={countBadge(status, all.length, 'orchestration')}
+        badge={status === 'ready' || status === 'empty' ? t('count', { count: all.length }) : undefined}
         description={WORKSPACE_PAGE_DESCRIPTIONS['/settings/orchestrations']}
         actions={<UsersExportMenu onExport={exportShown} disabled={shown.length === 0} />}
       />
       {/* The policy the page sets, under its words, as on every page of Features and Access. */}
       {workspaceId && <WorkspacePolicyPicker workspaceId={workspaceId} row />}
 
-      {error && items !== null && <Notice tone="error">{error}</Notice>}
+      {error && items !== null && <Notice tone="error">{text(error)}</Notice>}
       <ModuleItemsStatus state={catalog} />
       {hidden > 0 && (
         <p className="text-xs text-muted-foreground" data-hidden-modules={hidden}>
-          Only the modules this workspace offers are listed: {hidden} more{' '}
-          {hidden === 1 ? 'orchestration belongs' : 'orchestrations belong'} to others.{' '}
+          {t('hidden', { count: hidden })}{' '}
           <Link className="underline" href={`/workspace/${encodeURIComponent(workspaceId ?? '')}/settings/modules`}>
-            Offer a module in Modules
+            {t('offerModule')}
           </Link>
         </p>
       )}
 
       {/* Until the offer is read, the modules it offers are not known: nothing to filter by. */}
       {status === 'error' ? (
-        <LoadError onRetry={() => void load()}>{error}</LoadError>
+        <LoadError onRetry={() => void load()}>{text(error)}</LoadError>
       ) : status === 'loading' ? (
-        <Loading label="Loading orchestrations…" />
+        <Loading label={t('loading')} />
       ) : status === 'empty' ? (
         <EmptyState framed
           icon={<Workflow size={40} className="opacity-40" />}
-          title="No orchestrations in this workspace"
-          description="The modules this workspace offers run no job, workflow or pipeline."
+          title={t('empty.title')}
+          description={t('empty.description')}
         />
       ) : (
         <div className="space-y-4">
           <SettingsTableToolbar
             search={table.search}
             onSearchChange={table.setSearch}
-            searchPlaceholder="Search orchestrations..."
+            searchPlaceholder={t('search')}
             // No count above the search: the badge says how many, the pager how many are shown.
             meta={<SettingsTableClear table={table} />}
           />
-          <EnableBulkBar state={catalog} selection={selection} noun="orchestration" />
+          <EnableBulkBar state={catalog} selection={selection} noun={t('noun')} plural={t('plural')} />
 
           <div className="org-settings-users-table-wrap">
             <table className="org-settings-users-table">
               <SettingsTableHead
                 table={table}
-                leading={<SelectAllCell selection={selection} keys={selectable} noun="orchestration" disabled={locked} />}
+                leading={<SelectAllCell selection={selection} keys={selectable} noun={t('noun')} disabled={locked} />}
               />
               <tbody>
-                {shown.length === 0 && <SettingsTableNoMatch colSpan={WORKFLOW_COLUMNS.length + 1} noun="orchestrations" />}
+                {shown.length === 0 && <SettingsTableNoMatch colSpan={WORKFLOW_COLUMN_IDS.length + 1} noun={t('plural')} />}
                 {table.paged.pageRows.map((item) => (
                   <tr key={workflowKey(item)} data-workflow={workflowKey(item)}>
                     <SelectRowCell

@@ -72,66 +72,71 @@ export function resourceRows(kind: ResourceKind, catalog: readonly ResourceEntry
   });
 }
 
-export const ACCESS_LABELS: Record<ResourceAccess, string> = {
-  enabled: 'Enabled',
-  disabled: 'Disabled',
-  edit: 'Read & edit',
-  read: 'Read only',
-  none: 'No access',
+/** The words the table says of a row, in the page's language (`useResourceText`). */
+export type ResourceText = {
+  access: (access: ResourceAccess) => string;
+  yesNo: (value: boolean) => string;
+  availability: (available: boolean) => string;
 };
 
 export type ResourceColumnId = 'name' | 'enabled' | 'read' | 'edit' | 'availability';
+/** A column's heading, by what it is: the name column names the kind (Ontology, Named graph). */
+export type ResourceHeading = 'ontology' | 'namedGraph' | 'id' | 'description' | 'enabled' | 'read' | 'edit' | 'availability';
 const CHECK_COLUMN = 'w-24';
 
-export const ONTOLOGY_COLUMNS: SettingsColumn<ResourceColumnId>[] = [
-  { id: 'name', label: 'Ontology' },
-  { id: 'enabled', label: 'Enabled', className: CHECK_COLUMN },
-  { id: 'availability', label: 'Availability', className: 'w-36' },
+const ONTOLOGY_COLUMNS: (Omit<SettingsColumn<ResourceColumnId>, 'label'> & { heading: ResourceHeading })[] = [
+  { id: 'name', heading: 'ontology' },
+  { id: 'enabled', heading: 'enabled', className: CHECK_COLUMN },
+  { id: 'availability', heading: 'availability', className: 'w-36' },
 ];
-export const GRAPH_COLUMNS: SettingsColumn<ResourceColumnId>[] = [
-  { id: 'name', label: 'Named graph' },
-  { id: 'read', label: 'Read', className: CHECK_COLUMN },
-  { id: 'edit', label: 'Edit', className: CHECK_COLUMN },
-  { id: 'availability', label: 'Availability', className: 'w-36' },
+const GRAPH_COLUMNS: (Omit<SettingsColumn<ResourceColumnId>, 'label'> & { heading: ResourceHeading })[] = [
+  { id: 'name', heading: 'namedGraph' },
+  { id: 'read', heading: 'read', className: CHECK_COLUMN },
+  { id: 'edit', heading: 'edit', className: CHECK_COLUMN },
+  { id: 'availability', heading: 'availability', className: 'w-36' },
 ];
 
-export const resourceColumns = (kind: ResourceKind) => (kind === 'ontologies' ? ONTOLOGY_COLUMNS : GRAPH_COLUMNS);
-
-const yesNo = (value: boolean) => (value ? 'Yes' : 'No');
-const availabilityLabel = (row: ResourceRow) => (row.available ? 'Available' : 'Unavailable');
+/** The table's columns, headed by `label`. */
+export const resourceColumns = (
+  kind: ResourceKind,
+  label: (heading: ResourceHeading) => string
+): SettingsColumn<ResourceColumnId>[] =>
+  (kind === 'ontologies' ? ONTOLOGY_COLUMNS : GRAPH_COLUMNS).map(({ heading, ...column }) => ({
+    ...column,
+    label: label(heading),
+  }));
 
 /** What a column filter sees of a row: what the draft gives it. */
-export function resourceCellValues(row: ResourceRow, column: ResourceColumnId): string[] {
+export function resourceCellValues(row: ResourceRow, column: ResourceColumnId, text: ResourceText): string[] {
   if (column === 'name') return [row.name];
-  if (column === 'enabled') return [ACCESS_LABELS[row.enabled ? 'enabled' : 'disabled']];
-  if (column === 'read') return [yesNo(row.readable)];
-  if (column === 'edit') return [yesNo(row.editable)];
-  return [availabilityLabel(row)];
+  if (column === 'enabled') return [text.access(row.enabled ? 'enabled' : 'disabled')];
+  if (column === 'read') return [text.yesNo(row.readable)];
+  if (column === 'edit') return [text.yesNo(row.editable)];
+  return [text.availability(row.available)];
 }
 
 /** What the search bar reads of a row: its name, description, access and availability. */
-export function resourceSearchTexts(row: ResourceRow): string[] {
-  return [row.name, row.description, ACCESS_LABELS[row.access], availabilityLabel(row)];
+export function resourceSearchTexts(row: ResourceRow, text: ResourceText): string[] {
+  return [row.name, row.description, text.access(row.access), text.availability(row.available)];
 }
 
-export function resourceExportHeaders(kind: ResourceKind): string[] {
-  return kind === 'ontologies'
-    ? ['Ontology', 'Id', 'Description', 'Enabled', 'Availability']
-    : ['Named graph', 'Id', 'Description', 'Read', 'Edit', 'Availability'];
+/** The export's columns, headed by `label`. */
+export function resourceExportHeaders(kind: ResourceKind, label: (heading: ResourceHeading) => string): string[] {
+  const headings: ResourceHeading[] =
+    kind === 'ontologies'
+      ? ['ontology', 'id', 'description', 'enabled', 'availability']
+      : ['namedGraph', 'id', 'description', 'read', 'edit', 'availability'];
+  return headings.map(label);
 }
 
-export function resourceExportRow(kind: ResourceKind, row: ResourceRow): string[] {
-  const access = kind === 'ontologies' ? [yesNo(row.enabled)] : [yesNo(row.readable), yesNo(row.editable)];
-  return [row.name, row.id, row.description, ...access, availabilityLabel(row)];
+export function resourceExportRow(kind: ResourceKind, row: ResourceRow, text: ResourceText): string[] {
+  const access = kind === 'ontologies' ? [text.yesNo(row.enabled)] : [text.yesNo(row.readable), text.yesNo(row.editable)];
+  return [row.name, row.id, row.description, ...access, text.availability(row.available)];
 }
 
-/** What a graph is given: to read, to read and edit, or nothing. */
+/** What a graph is given: to read, to read and edit, or nothing. Its name is
+ *  `settings.workspace.shared.resourceAccess.graphLevels.<level>`. */
 export type GraphLevel = 'read' | 'edit' | 'none';
-export const GRAPH_LEVEL_LABELS: Record<GraphLevel, string> = {
-  read: 'Read',
-  edit: 'Read and edit',
-  none: 'No access',
-};
 
 /** The policy with each of `ids` enabled (or not): Settings › Ontologies. Taking one back from
  *  every file names the others (`enabled` holds each file then, as the editor reads it). */

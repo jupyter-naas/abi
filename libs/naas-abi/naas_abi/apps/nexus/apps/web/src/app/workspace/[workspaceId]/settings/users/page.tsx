@@ -1,7 +1,9 @@
 'use client';
 
-import { WORKSPACE_PAGE_DESCRIPTIONS } from '@/components/settings/settings-page-descriptions';
 import { Suspense, useCallback, useState, useEffect, useMemo } from 'react';
+import { useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
+import { useWorkspaceSettingsText } from '@/components/shell/settings-nav';
 import { Plus, Pencil, Trash2, AlertCircle, Mail, ChevronDown, ChevronUp, Filter } from 'lucide-react';
 import { authFetch, useAuthStore } from '@/stores/auth';
 import { useWorkspaceStore } from '@/stores/workspace';
@@ -32,9 +34,10 @@ import {
 } from '@/lib/people';
 import {
   MEMBER_COLUMNS,
-  MEMBER_EXPORT_HEADERS,
   joinedDay,
   memberCellValues,
+  memberColumnLabel,
+  memberExportHeaders,
   memberExportRow,
   memberSearchTexts,
   readWorkspaceMember,
@@ -43,7 +46,7 @@ import {
   type SortDir,
   type WorkspaceMemberRow,
 } from './members-model';
-import { SettingsPageHeader, SettingsTableToolbar, countLabel, settingsExportItem } from '@/components/settings/settings-ui';
+import { SettingsPageHeader, SettingsTableToolbar, settingsExportItem } from '@/components/settings/settings-ui';
 // The table of Platform and Organization settings › Users: columns that sort and filter.
 import '@/app/organizations/[orgId]/settings/users/users.css';
 import { Notice } from '@/components/ui/notice';
@@ -68,14 +71,19 @@ async function readApiError(response: Response, fallback: string): Promise<strin
 const peopleApi = createPeopleApi();
 
 export default function MembersPage() {
+  const t = useTranslations('settings.workspace.users');
   return (
-    <Suspense fallback={<Loading label="Loading members…" />}>
+    <Suspense fallback={<Loading label={t('loading')} />}>
       <Members />
     </Suspense>
   );
 }
 
 function Members() {
+  const t = useTranslations('settings.workspace.users');
+  const tc = useTranslations('common');
+  const text = useText();
+  const pages = useWorkspaceSettingsText();
   const params = useParams();
   const router = useRouter();
   const search = useSearchParams();
@@ -87,7 +95,7 @@ function Members() {
   const [loading, setLoading] = useState(true);
   // Back from the create page: who was added (worded here, never taken from the URL as is).
   const [inviteNotice, setInviteNotice] = useState(
-    () => addedNotice(search) ?? search.get('notice')?.slice(0, 500) ?? ''
+    () => text(addedNotice(search)) || (search.get('notice')?.slice(0, 500) ?? '')
   );
   const [actionError, setActionError] = useState('');
   const [addOpen, setAddOpen] = useState(false);
@@ -113,7 +121,7 @@ function Members() {
     // The list comes alone; each one's Role follows, the page shown first.
     const response = await authFetch(`/api/workspaces/${workspaceId}/members?roles=false`);
     if (!response.ok) {
-      throw new Error(await readApiError(response, 'Failed to load members'));
+      throw new Error(await readApiError(response, t('errors.load')));
     }
     const data = await response.json();
     setMembers(data.map((m: Record<string, unknown>) => readWorkspaceMember(m)));
@@ -126,7 +134,7 @@ function Members() {
       } catch (error) {
         console.error('Failed to fetch members:', error);
         setActionError(
-          error instanceof Error ? error.message : 'Failed to load members'
+          error instanceof Error ? error.message : t('errors.load')
         );
       } finally {
         setLoading(false);
@@ -144,7 +152,7 @@ function Members() {
 
   const handleRemoveMember = async (userId: string) => {
     if (!canManage) return;
-    if (!(await confirmRemove({ title: 'Remove this member?', confirmLabel: 'Remove' }))) return;
+    if (!(await confirmRemove({ title: t('remove.title'), confirmLabel: tc('remove') }))) return;
 
     setActionError('');
     try {
@@ -154,13 +162,13 @@ function Members() {
         { method: 'DELETE' }
       );
       if (!response.ok) {
-        throw new Error(await readApiError(response, 'Failed to remove member'));
+        throw new Error(await readApiError(response, t('errors.remove')));
       }
       setMembers(members.filter((m) => m.user_id !== userId));
     } catch (error: unknown) {
       console.error('Failed to remove member:', error);
       setActionError(
-        error instanceof Error ? error.message : 'Failed to remove member'
+        error instanceof Error ? error.message : t('errors.remove')
       );
     }
   };
@@ -192,15 +200,16 @@ function Members() {
       sortMembers(
         withRoles.filter(
           (member) =>
-            matchesSearch(memberSearchTexts(member), searchQuery) &&
+            matchesSearch(memberSearchTexts(member, text), searchQuery) &&
             MEMBER_COLUMNS.every((column) =>
-              rowMatchesColumnFilter(memberCellValues(member, column.id), filters[column.id])
+              rowMatchesColumnFilter(memberCellValues(member, column.id, text), filters[column.id])
             )
         ),
         sortKey,
-        sortDir
+        sortDir,
+        text
       ),
-    [withRoles, searchQuery, filters, sortKey, sortDir]
+    [withRoles, searchQuery, filters, sortKey, sortDir, text]
   );
   // A page of them; the search, the filters and the sort reach every row.
   const paged = usePagedRows(filteredMembers, JSON.stringify([searchQuery, filters, sortKey, sortDir]));
@@ -208,11 +217,11 @@ function Members() {
   const loadFacets = useCallback(
     async (columnId: string, query: string): Promise<FacetBucket[]> => {
       const needle = query.trim().toLowerCase();
-      return countFacets(withRoles.flatMap((member) => memberCellValues(member, columnId as MemberColumnId))).filter(
+      return countFacets(withRoles.flatMap((member) => memberCellValues(member, columnId as MemberColumnId, text))).filter(
         (bucket) => bucket.value.toLowerCase().includes(needle)
       );
     },
-    [members]
+    [members, text]
   );
   const toggleSort = (column: MemberColumnId) => {
     if (sortKey === column) {
@@ -225,25 +234,27 @@ function Members() {
   const filtered = searchQuery.trim() !== '' || MEMBER_COLUMNS.some((column) => !isBlank(filters[column.id]));
   const exportVisible = (format: UsersExportFormat) => {
     const date = new Date().toISOString().slice(0, 10);
-    downloadTableExport(MEMBER_EXPORT_HEADERS, filteredMembers.map(memberExportRow), format, `users_${date}`, 'Users');
+    downloadTableExport(
+      memberExportHeaders(text),
+      filteredMembers.map((member) => memberExportRow(member, text)),
+      format,
+      `users_${date}`,
+      pages.item('users')
+    );
   };
   const invitedCount = members.filter((m) => m.status === 'invited').length;
 
   return (
     <div className="space-y-6">
       <SettingsPageHeader
-        title="Users"
-        badge={
-          invitedCount > 0
-            ? `${members.length - invitedCount} active · ${invitedCount} invited`
-            : `${members.length} active`
-        }
-        description={WORKSPACE_PAGE_DESCRIPTIONS['/settings/users']}
+        title={pages.item('users')}
+        badge={t('badge', { active: members.length - invitedCount, invited: invitedCount })}
+        description={t('description')}
         secondary={[
           settingsExportItem({
             onExport: exportVisible,
             disabled: filteredMembers.length === 0 || !roles.done,
-            title: roles.done ? undefined : 'Available once every role is read',
+            title: roles.done ? undefined : t('exportPending'),
           }),
         ]}
         actions={
@@ -251,11 +262,11 @@ function Members() {
             <Button
               onClick={() => setAddOpen(true)}
               disabled={!canManage}
-              title={canManage ? undefined : 'Only workspace owners and admins can add members'}
+              title={canManage ? undefined : t('addReadOnly')}
               data-action="add-people"
             >
               <Plus size={16} />
-              Invite user
+              {t('invite')}
             </Button>
           </>
         }
@@ -282,34 +293,30 @@ function Members() {
           navigate={(href) => router.push(href)}
           onAdded={async (candidate, emailSent) => {
             setActionError('');
-            setInviteNotice(
-              `${candidateLabel(candidate)} was added to this workspace.${
-                emailSent ? ' They were emailed that they have access.' : ''
-              }`
-            );
+            setInviteNotice(t('added', { name: candidateLabel(candidate), emailed: emailSent ? 'yes' : 'no' }));
             await refreshMembers().catch((error: unknown) =>
-              setActionError(error instanceof Error ? error.message : 'Failed to load members')
+              setActionError(error instanceof Error ? error.message : t('errors.load'))
             );
           }}
         />
       )}
 
       {loading ? (
-        <Loading label="Loading members…" />
+        <Loading label={t('loading')} />
       ) : members.length === 0 ? (
-        <EmptyState framed title="No members yet." />
+        <EmptyState framed title={t('empty')} />
       ) : (
         <div className="space-y-4">
         <SettingsTableToolbar
           search={searchQuery}
           onSearchChange={setSearchQuery}
-          searchPlaceholder="Search name, email, level, admin, invited…"
+          searchPlaceholder={t('searchPlaceholder')}
           // As the organization's and the platform's Users: nothing above the search but, while
           // it narrows the table, how many it keeps and Clear.
           meta={
             filtered ? (
               <>
-                {countLabel(filteredMembers.length, members.length, 'member')}
+                {t('filteredCount', { shown: filteredMembers.length, total: members.length })}
                 <button
                   type="button"
                   className="org-settings-users-filter-clear ml-3"
@@ -319,7 +326,7 @@ function Members() {
                     setFilters({});
                   }}
                 >
-                  Clear search and filters
+                  {t('clearFilters')}
                 </button>
               </>
             ) : null
@@ -341,9 +348,9 @@ function Members() {
                           className="org-settings-users-sort"
                           data-sort={column.id}
                           onClick={() => toggleSort(column.id)}
-                          title="Sort"
+                          title={tc('sort')}
                         >
-                          <span>{column.label}</span>
+                          <span>{text(memberColumnLabel(column.id))}</span>
                           {sorted && sortDir === 'asc' && <ChevronUp size={12} />}
                           {sorted && sortDir === 'desc' && <ChevronDown size={12} />}
                         </button>
@@ -351,7 +358,7 @@ function Members() {
                           type="button"
                           className={`org-settings-users-filter${active ? ' is-active' : ''}`}
                           data-filter-trigger={column.id}
-                          title="Filter"
+                          title={tc('filter')}
                           onClick={(event) => {
                             if (openFilter?.id === column.id) {
                               setOpenFilter(null);
@@ -367,7 +374,7 @@ function Members() {
                       {openFilter?.id === column.id && (
                         <ColumnFilterPopover
                           columnId={column.id}
-                          label={column.label}
+                          label={text(memberColumnLabel(column.id))}
                           datatype="string"
                           facetable
                           anchor={{ left: openFilter.left, top: openFilter.top }}
@@ -387,14 +394,14 @@ function Members() {
                     </th>
                   );
                 })}
-                <th aria-label="Actions" />
+                <th aria-label={tc('actions')} />
               </tr>
             </thead>
             <tbody>
               {filteredMembers.length === 0 && (
                 <tr>
                   <td colSpan={MEMBER_COLUMNS.length + 1} className="org-settings-users-no-match">
-                    No members match the current search and filters
+                    {t('noMatch')}
                   </td>
                 </tr>
               )}
@@ -455,10 +462,10 @@ function Members() {
                               data-role={role.kind}
                               title={
                                 role.kind === 'policy'
-                                  ? `Policy attached to them${role.scope ? ` at ${role.scope}` : ''}`
+                                  ? t('roles.policy', { scope: role.scope ?? '', hasScope: role.scope ? 'yes' : 'no' })
                                   : role.implied
-                                    ? 'They reach this workspace through their admins group'
-                                    : 'Group'
+                                    ? t('roles.implied')
+                                    : t('roles.group')
                               }
                               className={
                                 role.kind === 'group'
@@ -472,14 +479,14 @@ function Members() {
                         </span>
                       )}
                     </td>
-                    <td className="text-muted-foreground">{joinedDay(member) || '—'}</td>
+                    <td className="text-muted-foreground">{joinedDay(member, text) || '—'}</td>
                     <td className="whitespace-nowrap text-right">
                       <Button
                         variant="ghost"
                         size="icon"
                         onClick={() => router.push(personHref)}
-                        title="Edit their roles"
-                        aria-label={`Edit the roles of ${member.name}`}
+                        title={t('editRoles')}
+                        aria-label={t('editRolesOf', { name: member.name })}
                         data-action="edit"
                       >
                         <Pencil size={14} />
@@ -489,7 +496,7 @@ function Members() {
                           variant="destructive-ghost"
                           size="icon"
                           onClick={() => void handleRemoveMember(member.user_id)}
-                          title="Remove member"
+                          title={t('removeMember')}
                         >
                           <Trash2 size={14} />
                         </Button>

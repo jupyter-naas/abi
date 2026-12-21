@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { testTranslator } from '@/i18n/testing';
 import {
   WORKSPACE_ACCESS_ONLY,
   orgUserRoleLabel,
@@ -39,11 +40,14 @@ describe('Remove from organization', () => {
   });
 
   it('says that every group of the organization is left, and that the account and level stay', () => {
+    const t = testTranslator('en');
     const all = removalConfirmation('Flo', ['Sales', 'Ops']);
-    expect(all.title).toBe('Remove Flo from the organization?');
-    expect(all.description).toContain('every workspace of this organization (Sales, Ops)');
-    expect(all.description).toContain('org admin');
-    expect(all.description).toContain('account and level stay');
+    const description = t(all.description.key, all.description.values);
+    expect(t(all.title.key, all.title.values)).toBe('Remove Flo from the organization?');
+    expect(description).toContain('every workspace of this organization (Sales, Ops)');
+    expect(description).toContain('org admin');
+    expect(description).toContain('account and level stay');
+    expect(t(all.confirmLabel.key)).toBe('Remove');
   });
 });
 

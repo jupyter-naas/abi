@@ -4,6 +4,13 @@ import { createElement } from 'react';
 import { mount, type Mounted } from '@/lib/testing/mount';
 import { createVectorsOfferApi, type VectorsOfferApi } from './vectors-offer-api';
 import { bulkChanges, rowNote, vectorOfferExportRow, type VectorOfferRow, type VectorsOfferState } from './vectors-offer-model';
+import { testTranslator } from '@/i18n/testing';
+import type { Text } from '@/i18n/message';
+
+const t = testTranslator('en');
+/** A `Text` in English, as the page shows it. */
+const tr = (text: Text | null): string =>
+  text == null ? '' : typeof text === 'string' ? text : t(text.key as never, text.values as never);
 import { VectorsOffer } from './vectors-offer';
 
 vi.mock('next/link', async () => {
@@ -179,8 +186,8 @@ describe('the vectors offer model', () => {
   });
 
   it('says why a row cannot change, and exports as the table shows', () => {
-    expect(rowNote(row({ collection: 'gone', available: false }))).toBe('No longer in the vector store: closed here only.');
-    expect(vectorOfferExportRow(BEFORE.rows[2])).toEqual(['payroll', 'No', 'Yes']);
+    expect(tr(rowNote(row({ collection: 'gone', available: false })))).toBe('No longer in the vector store: closed here only.');
+    expect(vectorOfferExportRow(BEFORE.rows[2], tr)).toEqual(['payroll', 'No', 'Yes']);
   });
 
   it('on a workspace\'s own page, gives what the caller holds and takes back what is given', () => {
@@ -191,7 +198,7 @@ describe('the vectors offer model', () => {
     ];
     expect(bulkChanges(rows, ['docs', 'kb', 'lab'], true)).toEqual({ kb: true });
     expect(bulkChanges(rows, ['docs', 'kb', 'lab'], false)).toEqual({ docs: false });
-    expect(rowNote(rows[2])).toBe('Only who holds it gives it (the platform admin).');
+    expect(tr(rowNote(rows[2]))).toBe('Only who holds it gives it (the platform admin).');
   });
 });
 

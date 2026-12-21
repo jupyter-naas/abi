@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { useParams } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import { CreditCard, Check, Zap, Building2, Sparkles, AlertCircle, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { OrgSettingsPageHeader } from '../components/org-settings-page-header';
@@ -9,52 +10,50 @@ import { buttonVariants } from '@/components/ui/button';
 import '../components/org-settings-components.css';
 import './billing.css';
 
-const plans = [
+type PlanId = 'free' | 'pro' | 'enterprise';
+type PlanFeature =
+  | 'oneWorkspace'
+  | 'aiMessages100'
+  | 'communitySupport'
+  | 'basicIntegrations'
+  | 'fiveWorkspaces'
+  | 'unlimitedMessages'
+  | 'prioritySupport'
+  | 'allIntegrations'
+  | 'apiAccess'
+  | 'customAgents'
+  | 'unlimitedWorkspaces'
+  | 'unlimitedEverything'
+  | 'dedicatedSupport'
+  | 'customIntegrations'
+  | 'ssoSaml'
+  | 'onPremise'
+  | 'sla';
+
+/** The plans; their name, price, period and description are `settings.organization.billing.plans.<id>`,
+ *  their features `settings.organization.billing.features.<feature>`. */
+const plans: { id: PlanId; features: PlanFeature[]; icon: typeof Sparkles; popular?: boolean }[] = [
   {
     id: 'free',
-    name: 'Free',
-    price: '$0',
-    period: '/month',
-    description: 'For individuals getting started',
-    features: [
-      '1 workspace',
-      '100 AI messages/month',
-      'Community support',
-      'Basic integrations',
-    ],
+    features: ['oneWorkspace', 'aiMessages100', 'communitySupport', 'basicIntegrations'],
     icon: Sparkles,
   },
   {
     id: 'pro',
-    name: 'Pro',
-    price: '$29',
-    period: '/month',
-    description: 'For professionals and small teams',
-    features: [
-      '5 workspaces',
-      'Unlimited AI messages',
-      'Priority support',
-      'All integrations',
-      'API access',
-      'Custom agents',
-    ],
+    features: ['fiveWorkspaces', 'unlimitedMessages', 'prioritySupport', 'allIntegrations', 'apiAccess', 'customAgents'],
     icon: Zap,
     popular: true,
   },
   {
     id: 'enterprise',
-    name: 'Enterprise',
-    price: 'Custom',
-    period: '',
-    description: 'For organizations at scale',
     features: [
-      'Unlimited workspaces',
-      'Unlimited everything',
-      'Dedicated support',
-      'Custom integrations',
-      'SSO & SAML',
-      'On-premise option',
-      'SLA guarantee',
+      'unlimitedWorkspaces',
+      'unlimitedEverything',
+      'dedicatedSupport',
+      'customIntegrations',
+      'ssoSaml',
+      'onPremise',
+      'sla',
     ],
     icon: Building2,
   },
@@ -63,7 +62,7 @@ const plans = [
 export default function OrganizationBillingPage() {
   const params = useParams();
   const orgId = params.orgId as string;
-  
+  const t = useTranslations('settings.organization.billing');
   const [currentPlan, setCurrentPlan] = useState<string>('free');
   const [usage, setUsage] = useState<{ used: number; limit: number } | null>(null);
   const [loading, setLoading] = useState(false);
@@ -85,7 +84,7 @@ export default function OrganizationBillingPage() {
             console.log('Billing not implemented yet:', data.detail);
             return;
           }
-          throw new Error(data.detail || 'Failed to fetch billing info');
+          throw new Error(data.detail || t('fetchFailed'));
         }
         
         const data = await response.json();
@@ -97,7 +96,7 @@ export default function OrganizationBillingPage() {
     };
 
     fetchBillingInfo();
-  }, [orgId]);
+  }, [orgId, t]);
 
   const handleUpgrade = async (planId: string) => {
     if (!orgId) return;
@@ -115,7 +114,7 @@ export default function OrganizationBillingPage() {
       
       if (!response.ok) {
         const data = await response.json();
-        throw new Error(data.detail || 'Failed to upgrade plan');
+        throw new Error(data.detail || t('upgradeFailed'));
       }
       
       // Success - refresh billing info
@@ -143,7 +142,7 @@ export default function OrganizationBillingPage() {
       
       if (!response.ok) {
         const data = await response.json();
-        throw new Error(data.detail || 'Failed to add payment method');
+        throw new Error(data.detail || t('paymentFailed'));
       }
     } catch (err: any) {
       setError(err.message);
@@ -155,8 +154,8 @@ export default function OrganizationBillingPage() {
   return (
     <div className="org-settings-billing-page">
       <OrgSettingsPageHeader
-        title="Billing & Subscription"
-        subtitle="Manage your organization's subscription and billing"
+        title={t('title')}
+        subtitle={t('subtitle')}
       />
 
       {/* Error Alert */}
@@ -166,7 +165,7 @@ export default function OrganizationBillingPage() {
             <div className="flex items-start gap-3">
               <AlertCircle className="mt-0.5 h-5 w-5 text-destructive" />
               <div>
-                <p className="font-medium text-destructive">Feature Not Available</p>
+                <p className="font-medium text-destructive">{t('unavailable')}</p>
                 <p className="mt-1 text-sm text-destructive/90">{error}</p>
               </div>
             </div>
@@ -184,14 +183,14 @@ export default function OrganizationBillingPage() {
       <div className=" border bg-card p-6">
         <div className="flex items-center justify-between">
           <div>
-            <p className="text-sm text-muted-foreground">Current Plan</p>
-            <h3 className="text-2xl font-bold capitalize">{currentPlan}</h3>
+            <p className="text-sm text-muted-foreground">{t('currentPlan')}</p>
+            <h3 className="text-2xl font-bold capitalize">{plans.some((plan) => plan.id === currentPlan) ? t(`plans.${currentPlan as PlanId}.name`) : currentPlan}</h3>
           </div>
           {usage && (
             <div className="text-right">
-              <p className="text-sm text-muted-foreground">Usage this month</p>
+              <p className="text-sm text-muted-foreground">{t('usage')}</p>
               <p className="text-lg font-semibold">
-                {usage.used} / {usage.limit} messages
+                {t('usageValue', { used: usage.used, limit: usage.limit })}
               </p>
             </div>
           )}
@@ -208,7 +207,7 @@ export default function OrganizationBillingPage() {
 
       {/* Plans */}
       <div>
-        <h3 className="mb-4 font-semibold">Available Plans</h3>
+        <h3 className="mb-4 font-semibold">{t('available')}</h3>
         <div className="grid gap-4 md:grid-cols-3">
           {plans.map((plan) => {
             const Icon = plan.icon;
@@ -224,7 +223,7 @@ export default function OrganizationBillingPage() {
               >
                 {plan.popular && (
                   <span className="absolute -top-3 left-4 bg-primary px-3 py-1 text-xs font-medium text-primary-foreground">
-                    Popular
+                    {t('popular')}
                   </span>
                 )}
                 <div className="mb-4 flex items-center gap-3">
@@ -232,15 +231,15 @@ export default function OrganizationBillingPage() {
                     <Icon size={20} />
                   </div>
                   <div>
-                    <h4 className="font-semibold">{plan.name}</h4>
+                    <h4 className="font-semibold">{t(`plans.${plan.id}.name`)}</h4>
                     <p className="text-xs text-muted-foreground">
-                      {plan.description}
+                      {t(`plans.${plan.id}.description`)}
                     </p>
                   </div>
                 </div>
                 <div className="mb-4">
-                  <span className="text-3xl font-bold">{plan.price}</span>
-                  <span className="text-muted-foreground">{plan.period}</span>
+                  <span className="text-3xl font-bold">{t(`plans.${plan.id}.price`)}</span>
+                  <span className="text-muted-foreground">{t(`plans.${plan.id}.period`)}</span>
                 </div>
                 <ul className="mb-6 space-y-2">
                   {plan.features.map((feature) => (
@@ -249,7 +248,7 @@ export default function OrganizationBillingPage() {
                       className="flex items-center gap-2 text-sm"
                     >
                       <Check size={16} className="text-primary" />
-                      {feature}
+                      {t(`features.${feature}`)}
                     </li>
                   ))}
                 </ul>
@@ -262,7 +261,7 @@ export default function OrganizationBillingPage() {
                     isCurrent && 'text-muted-foreground'
                   )}
                 >
-                  {isCurrent ? 'Current Plan' : loading ? 'Processing...' : 'Upgrade'}
+                  {isCurrent ? t('currentPlan') : loading ? t('processing') : t('upgrade')}
                 </button>
               </div>
             );
@@ -272,14 +271,14 @@ export default function OrganizationBillingPage() {
 
       {/* Payment method */}
       <div className=" border bg-card p-6">
-        <h3 className="mb-4 font-semibold">Payment Method</h3>
+        <h3 className="mb-4 font-semibold">{t('paymentMethod')}</h3>
         <div className="flex items-center justify-between border bg-secondary/30 p-4">
           <div className="flex items-center gap-3">
             <CreditCard size={24} className="text-muted-foreground" />
             <div>
-              <p className="font-medium">No payment method</p>
+              <p className="font-medium">{t('noPaymentMethod')}</p>
               <p className="text-sm text-muted-foreground">
-                Add a payment method to upgrade
+                {t('addPaymentHint')}
               </p>
             </div>
           </div>
@@ -288,16 +287,16 @@ export default function OrganizationBillingPage() {
             disabled={loading}
             className={buttonVariants({ variant: 'secondary' })}
           >
-            Add Card
+            {t('addCard')}
           </button>
         </div>
       </div>
 
       {/* Billing history */}
       <div className=" border bg-card p-6">
-        <h3 className="mb-4 font-semibold">Billing History</h3>
+        <h3 className="mb-4 font-semibold">{t('history')}</h3>
         <p className="text-sm text-muted-foreground">
-          No invoices yet. Your billing history will appear here after you upgrade.
+          {t('noInvoices')}
         </p>
       </div>
     </div>

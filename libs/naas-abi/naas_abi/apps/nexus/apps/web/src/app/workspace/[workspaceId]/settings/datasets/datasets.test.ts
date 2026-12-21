@@ -13,6 +13,12 @@ import {
   type DatasetsState,
 } from './datasets-model';
 import { DatasetsOffer } from './datasets';
+import { testTranslator } from '@/i18n/testing';
+import type { Text } from '@/i18n/message';
+
+const t = testTranslator('en');
+/** A `Text` in English, as the page shows it. */
+const tr = (text: Text) => (typeof text === 'string' ? text : t(text.key as never, text.values as never));
 
 vi.mock('next/link', async () => {
   const { createElement } = await import('react');
@@ -213,7 +219,7 @@ describe('the datasets offer API', () => {
 describe('the datasets model', () => {
   it('sends only what changed, and exports as the table shows', () => {
     expect(changesFrom(BEFORE.rows, { finance: true, hr: true })).toEqual({ hr: true });
-    expect(datasetExportRow(BEFORE.rows[2])).toEqual(['payroll', '2', '', 'No', 'Yes']);
+    expect(datasetExportRow(BEFORE.rows[2], tr)).toEqual(['payroll', '2', '', 'No', 'Yes']);
   });
 
   it('a batch change names the editable rows it changes', () => {
@@ -289,9 +295,9 @@ describe('Settings › Datasets, datasets selected', () => {
 describe('namespaceSummary', () => {
   it('says whole, how many of its datasets, or not offered', () => {
     const datasets = [entry('a'), entry('b', { offered: false }), entry('c')];
-    expect(namespaceSummary(row({ namespace: 'n', datasets }))).toBe('2 of 3 datasets');
-    expect(namespaceSummary(row({ namespace: 'n', datasets: [entry('a')] }))).toBe('Whole namespace');
-    expect(namespaceSummary(row({ namespace: 'n', offered: false, datasets }))).toBe('Not offered');
+    expect(tr(namespaceSummary(row({ namespace: 'n', datasets })))).toBe('2 of 3 datasets');
+    expect(tr(namespaceSummary(row({ namespace: 'n', datasets: [entry('a')] })))).toBe('Whole namespace');
+    expect(tr(namespaceSummary(row({ namespace: 'n', offered: false, datasets })))).toBe('Not offered');
   });
 
   it('says why a workspace uses each namespace, what the deployment says of it, and who gives it', async () => {
@@ -333,6 +339,6 @@ describe('namespaceSummary', () => {
       row({ namespace: 'ref', source: 'shared', offered: false }),
     ];
     expect(bulkChanges(rows, ['crm', 'market', 'ref'], true)).toEqual({ crm: true, ref: true });
-    expect(datasetExportRow(rows[2])).toEqual(['ref', '1', 'Shared', 'No', 'No']);
+    expect(datasetExportRow(rows[2], tr)).toEqual(['ref', '1', 'Shared', 'No', 'No']);
   });
 });

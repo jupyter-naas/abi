@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
+import { testTranslator } from '@/i18n/testing';
+import type { Text } from '@/i18n/message';
 import type { MemberCandidate } from '@/lib/people';
 import { addPeopleListing, moveActive, optionText } from './add-people-model';
+
+const en = testTranslator('en');
+/** A message's English, as the page shows it. */
+const say = (text: Text | null | undefined) =>
+  text == null ? text : typeof text === 'string' ? text : en(text.key as never, text.values as never);
 
 const person = (over: Partial<MemberCandidate>): MemberCandidate => ({
   user_id: 'usr_flo',
@@ -27,7 +34,7 @@ describe('the listbox of Add people', () => {
   it('lists the suggestions of the text, and no create entry while some match', () => {
     const listing = addPeopleListing('Flo', { text: 'Flo', items: [FLO, FLO2] });
     expect(listing.ready).toBe(true);
-    expect(listing.options.map(optionText)).toEqual(['Florent', 'florent.frvservices@gmail.com']);
+    expect(listing.options.map((o) => say(optionText(o)))).toEqual(['Florent', 'florent.frvservices@gmail.com']);
   });
 
   it('leaves out people already members here, and says how many', () => {
@@ -38,7 +45,7 @@ describe('the listbox of Add people', () => {
 
   it("offers Create user '<text>' when nobody matches", () => {
     const listing = addPeopleListing('Zoé', { text: 'Zoé', items: [] });
-    expect(listing.options.map(optionText)).toEqual(["Create user 'Zoé'"]);
+    expect(listing.options.map((o) => say(optionText(o)))).toEqual(["Create user 'Zoé'"]);
     const allMembers = addPeopleListing('Flo', { text: 'Flo', items: [FLO] }, new Set(['usr_flo']));
     expect(allMembers.options.map((o) => o.kind)).toEqual(['create']);
   });

@@ -6,10 +6,16 @@ import {
   orgFeaturePage,
   orgSectionRedirect,
   orgSettingsAccess,
-  orgSettingsNavForRole,
+  orgSettingsNavForRole as navForRole,
+  type OrgSettingsSlug,
 } from './nav';
+import { testTranslator } from '@/i18n/testing';
 import { orgSettingsRedirect } from './redirects';
 
+const t = testTranslator('en');
+const label = (slug: OrgSettingsSlug) => t(`settings.organization.nav.sections.${slug}`);
+const orgSettingsNavForRole = (role: string | null, options: Omit<Parameters<typeof navForRole>[1], 'label'> = {}) =>
+  navForRole(role, { ...options, label });
 const iam = (...actions: string[]) => ({ actions: Object.fromEntries(actions.map((a) => [a, true])) });
 const POLICIES = iam('iam:ListPolicies');
 const BOTH = iam('iam:ListPolicies', 'iam:ListGroups');

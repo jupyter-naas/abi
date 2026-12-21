@@ -4,6 +4,9 @@ import { StatusLine } from '@/components/ui/status-line';
 import Link from 'next/link';
 import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AlertCircle, ChevronDown, ChevronRight } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { msg, useText, type Message, type Text } from '@/i18n/message';
+import { useWorkspaceSettingsText } from '@/components/shell/settings-nav';
 import '@/components/access/offer/offer.css';
 import { ownerHref } from '@/components/access/policies/policy-owners';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -24,8 +27,8 @@ import { downloadTableExport, type UsersExportFormat } from '@/components/settin
 import { isNewOrganizationsTarget, isOrgOfferTarget } from '@/lib/access-model/target';
 import { createDatasetsOfferApi, type DatasetsOfferApi } from './datasets-api';
 import {
-  DATASET_COLUMNS,
-  DATASET_EXPORT_HEADERS,
+  DATASET_COLUMN_IDS,
+  DATASET_EXPORT_COLUMNS,
   bulkChanges,
   datasetCellValues,
   datasetExportRow,
@@ -44,14 +47,9 @@ import {
 
 const DEFAULT_API = createDatasetsOfferApi();
 
-function message(error: unknown, fallback: string): string {
+function message(error: unknown, fallback: Message): Text {
   return error instanceof Error && error.message ? error.message : fallback;
 }
-
-/** The batch actions: offer the namespaces selected, or take them back. */
-const BULK_ACTIONS = onOffActions({ on: 'Offer', off: 'Take back' }, (on) =>
-  on ? 'Their datasets come back, in one save.' : 'Their datasets are hidden, agents included, in one save.'
-);
 
 /**
  * Settings › Datasets: the datasets a workspace uses (or, on an organization, that its workspaces
@@ -77,9 +75,17 @@ export function DatasetsOffer({
    *  workspace's Settings: its Policy picker (`WorkspacePolicyPicker`). */
   pickerPrefix?: ReactNode;
 }) {
+  const t = useTranslations('settings.workspace.datasets');
+  const text = useText();
+  const pages = useWorkspaceSettingsText();
+  /** The batch actions: offer the namespaces selected, or take them back. */
+  const bulkActions = useMemo(
+    () => onOffActions({ on: t('bulk.offer'), off: t('bulk.takeBack') }, (on) => (on ? t('bulk.onDetail') : t('bulk.offDetail'))),
+    [t]
+  );
   const [state, setState] = useState<DatasetsState | null>(null);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const [error, setError] = useState<Text>('');
+  const [notice, setNotice] = useState<Text>('');
   const [saving, setSaving] = useState(false);
   // The namespaces unfolded (their datasets shown under them), as Access › Modules' modules.
   const [open, setOpen] = useState<Record<string, boolean>>({});
@@ -89,7 +95,7 @@ export function DatasetsOffer({
       setState(await api.read(target, policyId));
       setError('');
     } catch (e) {
-      setError(message(e, 'Could not read the datasets.'));
+      setError(message(e, msg('settings.workspace.datasets.errors.read')));
     }
   }, [api, target, policyId]);
 
@@ -102,12 +108,13 @@ export function DatasetsOffer({
   const org = isOrgOfferTarget(target);
   const newOrganizations = isNewOrganizationsTarget(target);
   const rows = useMemo(() => state?.rows ?? [], [state]);
+  const columns = useMemo(() => DATASET_COLUMN_IDS.map((id) => ({ id, label: t(`columns.${id}`) })), [t]);
   const table = useSettingsTable({
     rows,
-    columns: DATASET_COLUMNS,
-    cellValues: datasetCellValues,
-    sortValue: datasetSortValue,
-    searchTexts: datasetSearchTexts,
+    columns,
+    cellValues: (row, column) => datasetCellValues(row, column, text),
+    sortValue: (row, column) => datasetSortValue(row, column, text),
+    searchTexts: (row) => datasetSearchTexts(row, text),
     initialSort: 'namespace',
   });
   const shown = table.shown;
@@ -131,7 +138,7 @@ export function DatasetsOffer({
   const selection = useRowSelection(selectable);
 
   /** One write of the offer for `changes`, then what it did said in `done`. */
-  const save = async (changes: Record<string, boolean>, done: string) => {
+  const save = async (changes: Record<string, boolean>, done: Text) => {
     if (Object.keys(changes).length === 0) {
       setNotice(done);
       return;
@@ -143,7 +150,7 @@ export function DatasetsOffer({
       setError('');
       setNotice(done);
     } catch (e) {
-      setError(message(e, 'Could not save.'));
+      setError(message(e, msg('settings.workspace.datasets.errors.save')));
     } finally {
       setSaving(false);
     }
@@ -154,17 +161,29 @@ export function DatasetsOffer({
   const toggle = (row: DatasetRow, on: boolean) =>
     void save(
       { [row.namespace]: on },
-      `${row.namespace}: ${on ? (gives && row.source !== 'shared' ? 'given whole' : 'offered whole') : gives && row.given ? 'taken back' : 'not offered'}.`
+      msg('settings.workspace.datasets.saved', {
+        name: row.namespace,
+        state: on
+          ? gives && row.source !== 'shared'
+            ? 'givenWhole'
+            : 'offeredWhole'
+          : gives && row.given
+            ? 'takenBack'
+            : 'notOffered',
+      })
     );
   /** One dataset of an offered namespace, closed or reopened alone (as a module's item). */
   const toggleDataset = (row: DatasetRow, name: string, on: boolean) =>
-    void save({ [datasetKey(row.namespace, name)]: on }, `${row.namespace}.${name}: ${on ? 'offered' : 'not offered'}.`);
+    void save(
+      { [datasetKey(row.namespace, name)]: on },
+      msg('settings.workspace.datasets.saved', { name: `${row.namespace}.${name}`, state: on ? 'offered' : 'notOffered' })
+    );
 
   const applyBulk = async (id: string) => {
     const on = id === 'on';
     const changes = { ...bulkChanges(rows, selection.selected, on), ...bulkDatasetChanges(rows, selection.selected, on) };
     const count = Object.keys(changes).length;
-    await save(changes, `${count} namespace${count === 1 ? '' : 's'} ${on ? 'offered' : 'taken back'}.`);
+    await save(changes, msg('settings.workspace.datasets.bulkSaved', { count, on: String(on) }));
   };
   /** The selected namespaces a batch change does not fit: those that cannot change here. */
   const skipped = () =>
@@ -177,31 +196,30 @@ export function DatasetsOffer({
 
   const exportShown = (format: UsersExportFormat) => {
     const date = new Date().toISOString().slice(0, 10);
-    downloadTableExport(DATASET_EXPORT_HEADERS, shown.map(datasetExportRow), format, `datasets_${date}`, 'Datasets');
+    const headers = DATASET_EXPORT_COLUMNS.map((id) => t(`columns.${id}`));
+    downloadTableExport(
+      headers,
+      shown.map((row) => datasetExportRow(row, text)),
+      format,
+      `datasets_${date}`,
+      pages.item('datasets')
+    );
   };
 
   return (
     <div className="space-y-6">
       <SettingsPageHeader
-        title="Datasets"
+        title={pages.item('datasets')}
         // One total: how many namespaces (the Offered column says which are used).
-        badge={state ? `${rows.length} namespace${rows.length === 1 ? '' : 's'}` : undefined}
+        badge={state ? t('count', { count: rows.length }) : undefined}
         description={
           <>
-            The datasets{' '}
-            {newOrganizations
-              ? 'a new organization starts offering its workspaces (a copy, made once)'
-              : org
-                ? 'the workspaces of this organization may use'
-                : 'this workspace uses'}
-            , by namespace
-            {accessHref && access ? (
-              <>
-                {' '}
-                (<Link href={accessHref}>{access.name}</Link>)
-              </>
-            ) : null}
-            .
+            {t.rich('description', {
+              target: newOrganizations ? 'newOrganizations' : org ? 'organization' : 'workspace',
+              access: accessHref && access ? 'yes' : 'no',
+              name: access?.name ?? '',
+              link: (chunks) => (accessHref ? <Link href={accessHref}>{chunks}</Link> : chunks),
+            })}
           </>
         }
         actions={
@@ -221,10 +239,10 @@ export function DatasetsOffer({
 
       {error && (
         <Notice tone="error" icon={<AlertCircle size={14} />}>
-          {error}
+          {text(error)}
         </Notice>
       )}
-      <StatusLine marker="datasets-notice">{notice}</StatusLine>
+      <StatusLine marker="datasets-notice">{text(notice)}</StatusLine>
       {state?.error && (
         <Notice tone="error" icon={<AlertCircle size={14} />}>
           {state.error}
@@ -232,15 +250,15 @@ export function DatasetsOffer({
       )}
 
       {!state ? (
-        !error && <Loading label="Loading datasets…" />
+        !error && <Loading label={t('loading')} />
       ) : rows.length === 0 ? (
-        <EmptyState framed title="No dataset namespace." />
+        <EmptyState framed title={t('empty')} />
       ) : (
         <div className="space-y-4">
           <SettingsTableToolbar
             search={table.search}
             onSearchChange={table.setSearch}
-            searchPlaceholder="Search namespace, offered, not offered…"
+            searchPlaceholder={t('searchPlaceholder')}
             // No count above the search: the badge says how many, the pager how many are shown.
             meta={<SettingsTableClear table={table} />}
           />
@@ -249,13 +267,18 @@ export function DatasetsOffer({
             // Namespaces, datasets (`<namespace>/<name>`), or both: items.
             noun={(() => {
               const keys = [...selection.selected];
-              if (keys.every((key) => !key.includes('/'))) return 'namespace';
-              return keys.every((key) => key.includes('/')) ? 'dataset' : 'item';
+              if (keys.every((key) => !key.includes('/'))) return t('nouns.namespace');
+              return keys.every((key) => key.includes('/')) ? t('nouns.dataset') : t('nouns.item');
             })()}
-            actions={BULK_ACTIONS}
+            plural={(() => {
+              const keys = [...selection.selected];
+              if (keys.every((key) => !key.includes('/'))) return t('plurals.namespace');
+              return keys.every((key) => key.includes('/')) ? t('plurals.dataset') : t('plurals.item');
+            })()}
+            actions={bulkActions}
             onApply={applyBulk}
             skippedFor={skipped}
-            change="this change"
+            change={t('thisChange')}
             disabled={saving}
           />
           <div className="org-settings-users-table-wrap">
@@ -274,13 +297,13 @@ export function DatasetsOffer({
                             .map((dataset) => datasetKey(row.namespace, dataset.name))
                         : []),
                     ])}
-                    noun="item"
+                    noun={t('nouns.item')}
                     disabled={saving}
                   />
                 }
               />
               <tbody>
-                {shown.length === 0 && <SettingsTableNoMatch colSpan={DATASET_COLUMNS.length + 1} noun="namespaces" />}
+                {shown.length === 0 && <SettingsTableNoMatch colSpan={DATASET_COLUMN_IDS.length + 1} noun={t('plurals.namespace')} />}
                 {table.paged.pageRows.map((row) => {
                   const on = row.offered;
                   const note = rowNote(row);
@@ -302,7 +325,7 @@ export function DatasetsOffer({
                             type="button"
                             className="access-offer-expand access-offer-expand-label font-medium text-foreground"
                             aria-expanded={unfolded}
-                            aria-label={`${unfolded ? 'Fold' : 'Unfold'} the datasets of ${row.namespace}`}
+                            aria-label={t('fold', { open: String(unfolded), name: row.namespace })}
                             data-action="datasets"
                             onClick={() => setOpen((current) => ({ ...current, [row.namespace]: !unfolded }))}
                           >
@@ -320,22 +343,22 @@ export function DatasetsOffer({
                       </td>
                       <td className="tabular-nums text-muted-foreground">{row.tables}</td>
                       <td className="text-xs text-muted-foreground" data-namespace-source={row.namespace}>
-                        {sourceLabel(row)}
+                        {text(sourceLabel(row))}
                       </td>
                       <td>
                         <span className="inline-flex items-center gap-2">
                           <Checkbox
                             checked={on}
                             disabled={!rowSwitchable(row) || saving}
-                            aria-label={`Offer all of ${row.namespace}`}
+                            aria-label={t('offerAll', { name: row.namespace })}
                             data-offered={row.namespace}
                             onCheckedChange={(checked) => toggle(row, checked)}
                           />
                           <span className="text-xs text-muted-foreground" data-namespace-summary="">
-                            {namespaceSummary(row)}
+                            {text(namespaceSummary(row))}
                           </span>
                         </span>
-                        {note ? <p className="workspace-features-note">{note}</p> : null}
+                        {note ? <p className="workspace-features-note">{text(note)}</p> : null}
                       </td>
                     </tr>
                     {/* Its datasets, one step in, each offered or not (while its namespace is). */}
@@ -355,7 +378,7 @@ export function DatasetsOffer({
                             <Checkbox
                               checked={dataset.offered}
                               disabled={!datasetSwitchable(row, dataset) || saving}
-                              aria-label={`Offer ${row.namespace}.${dataset.name}`}
+                              aria-label={t('offerItem', { name: `${row.namespace}.${dataset.name}` })}
                               data-offered-dataset={datasetKey(row.namespace, dataset.name)}
                               onCheckedChange={(checked) => toggleDataset(row, dataset.name, checked)}
                             />

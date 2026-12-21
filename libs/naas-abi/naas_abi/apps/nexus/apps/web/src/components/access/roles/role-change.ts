@@ -7,6 +7,8 @@
  * mirror of an org owner or admin, the platform companions, owner protection), and IAM decides
  * the change as the caller.
  */
+import { useMemo } from 'react';
+import { useTranslations } from 'next-intl';
 import { authFetch } from '@/stores/auth';
 import type { AccessLevel } from '../access-scope';
 
@@ -14,12 +16,19 @@ export type BuiltInRole = 'owner' | 'admin' | 'member' | 'viewer';
 
 export const BUILT_IN_ROLES: BuiltInRole[] = ['viewer', 'member', 'admin', 'owner'];
 
-export const ROLE_LABELS: Record<BuiltInRole, string> = {
-  owner: 'Owner',
-  admin: 'Admin',
-  member: 'Member',
-  viewer: 'Viewer',
-};
+/** Whether a string names a built-in role. */
+export function isBuiltInRole(role: string | null | undefined): role is BuiltInRole {
+  return !!role && (BUILT_IN_ROLES as string[]).includes(role);
+}
+
+/**
+ * A built-in role's name in the page's language (`access.roles`): "Owner", "Admin", "Member",
+ * "Viewer". Every page that names a role uses it (the account menu, People & roles, holdings).
+ */
+export function useRoleLabel(): (role: BuiltInRole) => string {
+  const t = useTranslations('access.roles');
+  return useMemo(() => (role: BuiltInRole) => t(role), [t]);
+}
 
 /** `builtin.<role>`, the policy IAM attaches for a role. */
 export function rolePolicyId(role: BuiltInRole): string {

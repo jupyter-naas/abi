@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { Package } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { authFetch } from '@/stores/auth';
 import { Card } from '@/components/ui/card';
 import { SearchBox } from '@/components/ui/search-box';
@@ -34,15 +35,18 @@ function matchesInstanceQuery(option: CatalogOption, query: string): boolean {
   );
 }
 
+/** A list of the catalog, named by `settings.organization.workspaces.instances.kinds.<kind>`. */
+type InstanceKind = 'agents' | 'apps' | 'ontologies' | 'mapFeeds' | 'basemaps';
+
 function InstanceChecklist({
-  title,
+  kind,
   options,
   selected,
   onChange,
   disabled,
   searchPlaceholder,
 }: {
-  title: string;
+  kind: InstanceKind;
   options: CatalogOption[];
   selected: Set<string>;
   onChange: (next: Set<string>) => void;
@@ -55,12 +59,15 @@ function InstanceChecklist({
     [options, query]
   );
   const q = query.trim();
-  const searchLabel = `Search ${title.toLowerCase()}`;
+  const t = useTranslations('settings.organization.workspaces.instances');
+  const title = t(`kinds.${kind}`);
+  const lower = t(`kindsLower.${kind}`);
+  const searchLabel = t('searchLabel', { kind: lower });
 
   if (!options.length) {
     return (
       <p className="text-sm text-muted-foreground">
-        No {title.toLowerCase()} in the deployment catalog.
+        {t('emptyKind', { kind: lower })}
       </p>
     );
   }
@@ -70,20 +77,20 @@ function InstanceChecklist({
         {title}
         {q && (
           <span className="ml-2 font-normal text-muted-foreground">
-            ({visible.length} of {options.length})
+            {t('count', { shown: visible.length, total: options.length })}
           </span>
         )}
       </p>
       <SearchBox
         value={query}
         onChange={setQuery}
-        placeholder={searchPlaceholder ?? `Search ${title.toLowerCase()}…`}
+        placeholder={searchPlaceholder ?? t('searchPlaceholder', { kind: lower })}
         disabled={disabled}
         label={searchLabel}
       />
       <div className="max-h-48 space-y-1 overflow-y-auto rounded border border-border p-2">
         {visible.length === 0 && q ? (
-          <p className="px-1 py-2 text-sm text-muted-foreground">No matching {title.toLowerCase()}.</p>
+          <p className="px-1 py-2 text-sm text-muted-foreground">{t('noMatch', { kind: lower })}</p>
         ) : null}
         {visible.map((option) => {
           const checked = selected.has(option.id);
@@ -123,6 +130,7 @@ export function WorkspaceInstancesSection({
   onDraftChange: (draft: CatalogSeedDraft) => void;
   disabled?: boolean;
 }) {
+  const t = useTranslations('settings.organization.workspaces.instances');
   const [catalog, setCatalog] = useState<InstanceCatalog | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -168,21 +176,21 @@ export function WorkspaceInstancesSection({
       title={
         <span className="flex items-center gap-2">
           <Package size={16} className="text-muted-foreground" />
-          Instances
+          {t('title')}
         </span>
       }
-      description="Optional roster beyond platform defaults. Office agents still follow enabled features at sync; pick client agents, apps, ontologies and map layers here."
+      description={t('description')}
     >
       {failed ? (
         <p className="text-sm text-muted-foreground">
-          Could not load the instance catalog. You can add instances later via config or settings.
+          {t('loadFailed')}
         </p>
       ) : !catalog ? (
-        <p className="text-sm text-muted-foreground">Loading instance catalog…</p>
+        <p className="text-sm text-muted-foreground">{t('loading')}</p>
       ) : (
         <div className="space-y-6">
           <InstanceChecklist
-            title="Agents"
+            kind="agents"
             options={catalog.agents}
             selected={agentSet}
             disabled={disabled}
@@ -200,7 +208,7 @@ export function WorkspaceInstancesSection({
           {defaultAgentOptions.length > 0 && (
             <div className="account-profile-field">
               <label className="account-profile-field-label" htmlFor="default-agent">
-                Default chat agent
+                {t('defaultAgent')}
               </label>
               <select
                 id="default-agent"
@@ -220,21 +228,21 @@ export function WorkspaceInstancesSection({
             </div>
           )}
           <InstanceChecklist
-            title="Apps"
+            kind="apps"
             options={catalog.apps}
             selected={appSet}
             disabled={disabled}
             onChange={(next) => onDraftChange({ ...draft, apps: [...next] })}
           />
           <InstanceChecklist
-            title="Ontologies"
+            kind="ontologies"
             options={catalog.ontologies}
             selected={ontologySet}
             disabled={disabled}
             onChange={(next) => onDraftChange({ ...draft, ontologies: [...next] })}
           />
           <InstanceChecklist
-            title="Map feeds"
+            kind="mapFeeds"
             options={catalog.map_feeds}
             selected={mapFeedSet}
             disabled={disabled}
@@ -250,7 +258,7 @@ export function WorkspaceInstancesSection({
             }
           />
           <InstanceChecklist
-            title="Basemaps"
+            kind="basemaps"
             options={catalog.basemaps}
             selected={basemapSet}
             disabled={disabled}

@@ -1,3 +1,5 @@
+import { useMemo } from 'react';
+import { useTranslations } from 'next-intl';
 import type { LucideIcon } from 'lucide-react';
 import {
   ServerCog,
@@ -43,40 +45,77 @@ export type OrgSettingsNavItem = {
   hidden?: boolean;
 };
 
-export const orgSettingsNav: OrgSettingsNavItem[] = [
-  { slug: 'general', label: 'General', icon: Globe }, // Platform › General's icon
-  { slug: 'branding', label: 'Branding', icon: Paintbrush, adminOnly: true },
-  { slug: 'workspaces', label: 'Workspaces', icon: FolderKanban },
-  { slug: 'users', label: 'Users', icon: Users, adminOnly: true },
+/** A section of Organization settings, its name `settings.organization.nav.sections.<slug>`. */
+export type OrgSettingsSection = Omit<OrgSettingsNavItem, 'slug' | 'label'> & { slug: OrgSettingsSlug };
+
+export type OrgSettingsSlug =
+  | 'general'
+  | 'branding'
+  | 'workspaces'
+  | 'users'
+  | 'groups'
+  | 'analytics'
+  | 'policies'
+  | 'features'
+  | 'core-services'
+  | 'modules'
+  | 'agents'
+  | 'apps'
+  | 'datasets'
+  | 'files'
+  | 'models'
+  | 'ontologies'
+  | 'orchestrations'
+  | 'search'
+  | 'vectors'
+  | 'domains'
+  | 'servers'
+  | 'services'
+  | 'billing';
+
+/** A section's name in the page's language (`useOrgSettingsNavLabel`). */
+export type OrgSettingsNavLabel = (slug: OrgSettingsSlug) => string;
+
+/** The sections' names, from `settings.organization.nav.sections` (memoized). */
+export function useOrgSettingsNavLabel(): OrgSettingsNavLabel {
+  const t = useTranslations('settings.organization.nav.sections');
+  return useMemo(() => (slug: OrgSettingsSlug) => t(slug), [t]);
+}
+
+export const orgSettingsNav: readonly OrgSettingsSection[] = [
+  { slug: 'general', icon: Globe }, // Platform › General's icon
+  { slug: 'branding', icon: Paintbrush, adminOnly: true },
+  { slug: 'workspaces', icon: FolderKanban },
+  { slug: 'users', icon: Users, adminOnly: true },
   // IAM decides (the access of the organization's scope), not the membership role. Groups of
   // people sit with the people, outside the Access heading.
-  { slug: 'groups', label: 'Groups', icon: Group, needs: 'groups' },
+  { slug: 'groups', icon: Group, needs: 'groups' },
   // The API decides (`ReadOrganizationAnalytics`, its owners and admins by default).
-  { slug: 'analytics', label: 'Analytics', icon: BarChart3, needs: 'analytics' },
+  { slug: 'analytics', icon: BarChart3, needs: 'analytics' },
   // "<O> access", the ceiling of every workspace of the organization (or another of its
   // policies, picked in the page): its features, core services and modules.
   // The policies first: Features, Core Services and Modules edit one of them.
-  { slug: 'policies', label: 'Policies', icon: KeyRound, needs: 'policies', group: 'Access' },
-  { slug: 'features', label: 'Features', icon: SlidersHorizontal, adminOnly: true, group: 'Access' },
-  { slug: 'core-services', label: 'Core Services', icon: ServerCog, adminOnly: true, group: 'Access' },
-  { slug: 'modules', label: 'Modules', icon: Package, adminOnly: true, group: 'Access' },
+  { slug: 'policies', icon: KeyRound, needs: 'policies', group: 'Access' },
+  { slug: 'features', icon: SlidersHorizontal, adminOnly: true, group: 'Access' },
+  { slug: 'core-services', icon: ServerCog, adminOnly: true, group: 'Access' },
+  { slug: 'modules', icon: Package, adminOnly: true, group: 'Access' },
   // "<O> access"'s detail, as a workspace's Features group (#1912): read and edited by its owners
   // and admins (and by the platform's, from Platform settings). A to Z, as a workspace's (#1913: Files,
   // Models, Ontologies, Search; #1982: Agents, Apps, Orchestrations, Access › Modules on their
   // kinds), with its icons. Folded under Access › Features in the column.
-  { slug: 'agents', label: 'Agents', icon: Bot, adminOnly: true, group: 'Features' },
-  { slug: 'apps', label: 'Apps', icon: LayoutGrid, adminOnly: true, group: 'Features' },
-  { slug: 'datasets', label: 'Datasets', icon: Database, adminOnly: true, group: 'Features' },
-  { slug: 'files', label: 'Files', icon: Files, adminOnly: true, group: 'Features' },
-  { slug: 'models', label: 'Models', icon: Cpu, adminOnly: true, group: 'Features' },
-  { slug: 'ontologies', label: 'Ontologies', icon: BrainCircuit, adminOnly: true, group: 'Features' },
-  { slug: 'orchestrations', label: 'Orchestrations', icon: Network, adminOnly: true, group: 'Features' },
-  { slug: 'search', label: 'Search', icon: Search, adminOnly: true, group: 'Features' },
-  { slug: 'vectors', label: 'Vectors', icon: VectorsIcon, adminOnly: true, group: 'Features' },
-  { slug: 'domains', label: 'Domains', icon: Globe, adminOnly: true, hidden: true },
-  { slug: 'servers', label: 'Servers', icon: Server, adminOnly: true, hidden: true },
-  { slug: 'services', label: 'Services', icon: Boxes, adminOnly: true, hidden: true },
-  { slug: 'billing', label: 'Billing', icon: CreditCard, adminOnly: true, hidden: true },
+  { slug: 'agents', icon: Bot, adminOnly: true, group: 'Features' },
+  { slug: 'apps', icon: LayoutGrid, adminOnly: true, group: 'Features' },
+  { slug: 'datasets', icon: Database, adminOnly: true, group: 'Features' },
+  { slug: 'files', icon: Files, adminOnly: true, group: 'Features' },
+  { slug: 'models', icon: Cpu, adminOnly: true, group: 'Features' },
+  { slug: 'ontologies', icon: BrainCircuit, adminOnly: true, group: 'Features' },
+  { slug: 'orchestrations', icon: Network, adminOnly: true, group: 'Features' },
+  { slug: 'search', icon: Search, adminOnly: true, group: 'Features' },
+  { slug: 'vectors', icon: VectorsIcon, adminOnly: true, group: 'Features' },
+  { slug: 'domains', icon: Globe, adminOnly: true, hidden: true },
+  { slug: 'servers', icon: Server, adminOnly: true, hidden: true },
+  { slug: 'services', icon: Boxes, adminOnly: true, hidden: true },
+  { slug: 'billing', icon: CreditCard, adminOnly: true, hidden: true },
 ];
 
 export function isOrgAdminRole(role: string | null | undefined): boolean {
@@ -108,24 +147,21 @@ export function orgSettingsAccess({
   return holdsIam ? 'iam' : 'none';
 }
 
+type OrgSettingsNavOptions = {
+  access?: AccessView | null;
+  readsAnalytics?: boolean;
+  /** False while `GET /access` has not answered: an owner or admin keeps Access listed. */
+  accessKnown?: boolean;
+  /** False while the analytics read has not answered: an owner or admin keeps Analytics listed. */
+  analyticsKnown?: boolean;
+};
+
 /** The sections the caller sees, from their role there and IAM's access at its container:
  *  the Access pages for whoever IAM lets open each, the rest for its owners and admins. */
-export function orgSettingsNavForRole(
+export function orgSettingsSectionsForRole(
   role: string | null | undefined,
-  {
-    access = null,
-    readsAnalytics = false,
-    accessKnown = true,
-    analyticsKnown = true,
-  }: {
-    access?: AccessView | null;
-    readsAnalytics?: boolean;
-    /** False while `GET /access` has not answered: an owner or admin keeps Access listed. */
-    accessKnown?: boolean;
-    /** False while the analytics read has not answered: an owner or admin keeps Analytics listed. */
-    analyticsKnown?: boolean;
-  } = {}
-): OrgSettingsNavItem[] {
+  { access = null, readsAnalytics = false, accessKnown = true, analyticsKnown = true }: OrgSettingsNavOptions = {}
+): OrgSettingsSection[] {
   const admin = isOrgAdminRole(role);
   return orgSettingsNav.filter((item) => {
     if (item.hidden) return false;
@@ -134,6 +170,14 @@ export function orgSettingsNavForRole(
     if (item.needs) return opensSection(access, item.needs) || (admin && !accessKnown);
     return admin;
   });
+}
+
+/** The sections the caller sees (`orgSettingsSectionsForRole`), named by `label` in the page's language. */
+export function orgSettingsNavForRole(
+  role: string | null | undefined,
+  { label, ...options }: OrgSettingsNavOptions & { label: OrgSettingsNavLabel }
+): OrgSettingsNavItem[] {
+  return orgSettingsSectionsForRole(role, options).map((item) => ({ ...item, label: label(item.slug) }));
 }
 
 /**
@@ -162,7 +206,7 @@ export function orgSectionRedirect({
   accessSettled: boolean;
 }): string | null {
   if (!section || !roleKnown || isOrgAdminRole(role) || !accessSettled) return null;
-  const held = orgSettingsNavForRole(role, { access }).map((item) => item.slug);
+  const held: string[] = orgSettingsSectionsForRole(role, { access }).map((item) => item.slug);
   if (held.length === 0 || held.includes(section) || (section === 'users' && memberPage)) return null;
   return held[0];
 }

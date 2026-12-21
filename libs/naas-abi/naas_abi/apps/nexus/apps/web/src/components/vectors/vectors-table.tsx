@@ -191,11 +191,11 @@ export function VectorsTable({
           <SettingsTableHead
             table={table}
             leading={
-              canDelete ? <SelectAllCell selection={selection} keys={keys} noun="vector" disabled={deleting} /> : undefined
+              canDelete ? <SelectAllCell selection={selection} keys={keys} disabled={deleting} /> : undefined
             }
           />
           <tbody>
-            {shown.length === 0 && <SettingsTableNoMatch colSpan={span} noun="vectors" />}
+            {shown.length === 0 && <SettingsTableNoMatch colSpan={span} />}
             {table.paged.pageRows.map(({ position, document }) => (
               <tr key={document.id} data-vector={document.id}>
                 {canDelete ? (

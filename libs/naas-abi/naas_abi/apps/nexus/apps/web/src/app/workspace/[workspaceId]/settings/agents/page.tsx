@@ -2,6 +2,7 @@
 
 import { WORKSPACE_PAGE_DESCRIPTIONS } from '@/components/settings/settings-page-descriptions';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { Bot, Plus, Pencil, Trash2, CheckCircle, XCircle, Server } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useIntegrationsStore } from '@/stores/integrations';
@@ -17,7 +18,8 @@ import { SettingsPageHeader, SettingsTableToolbar, settingsExportItem } from '@/
 import { EmptyState } from '@/components/ui/empty-state';
 import { LoadError } from '@/components/ui/notice';
 import { Loading } from '@/components/ui/spinner';
-import { countBadge, listStatus } from '@/lib/list-status';
+import { listStatus } from '@/lib/list-status';
+import { useWorkspaceSettingsText } from '@/components/shell/settings-nav';
 import {
   SettingsTableClear,
   SettingsTableHead,
@@ -35,15 +37,16 @@ import { useModuleItems } from '@/components/settings/use-module-items';
 import { WorkspacePolicyPicker } from '@/components/settings/settings-policy-picker';
 import type { OfferKind } from '@/lib/access-model/workspace-offer';
 import {
-  AGENT_COLUMNS,
-  AGENT_EXPORT_HEADERS,
+  AGENT_COLUMN_IDS,
+  AGENT_EXPORT_COLUMNS,
   agentCellValues,
   agentExportRow,
   agentModule,
   agentRows,
   agentSearchTexts,
   builtHere,
-  noModelLabel,
+  noModelReason,
+  type AgentCellText,
   type AgentColumnId,
 } from './agents-model';
 
@@ -53,6 +56,9 @@ import { usePolicyHref } from '@/components/settings/use-policy-href';
 const AGENT_KINDS: OfferKind[] = ['agents'];
 
 export default function AgentsPage() {
+  const t = useTranslations('settings.workspace.agents');
+  const tc = useTranslations('common');
+  const pages = useWorkspaceSettingsText();
   // Links keep the policy picked (`?policy=`).
   const policyHref = usePolicyHref();
   const params = useParams();
@@ -128,9 +134,9 @@ export default function AgentsPage() {
 
   const handleDeleteAgent = async (id: string) => {
     const ok = await confirmDelete({
-      title: 'Delete agent?',
-      description: 'Are you sure you want to delete this agent?',
-      confirmLabel: 'Delete',
+      title: t('deleteConfirm.title'),
+      description: t('deleteConfirm.description'),
+      confirmLabel: tc('delete'),
       destructive: true,
     });
     if (ok) deleteAgent(id);
@@ -149,11 +155,23 @@ export default function AgentsPage() {
         : [],
     [mounted, agents, providers, models, catalog.items]
   );
+  const columns = useMemo(
+    () =>
+      AGENT_COLUMN_IDS.map((id) => ({ id, label: id === 'enabled' ? tc('enabled') : t(`columns.${id}`) })),
+    [t, tc]
+  );
+  const cellText = useMemo<AgentCellText>(
+    () => ({
+      noModel: (reason) => t(`noModel.${reason}`),
+      enabled: (item) => (!item || item.offered ? tc('enabled') : tc('disabled')),
+    }),
+    [t, tc]
+  );
   const table = useSettingsTable({
     rows,
-    columns: AGENT_COLUMNS,
-    cellValues: agentCellValues,
-    searchTexts: agentSearchTexts,
+    columns,
+    cellValues: (row, column) => agentCellValues(row, column, cellText),
+    searchTexts: (row) => agentSearchTexts(row, cellText),
     initialSort: 'agent',
   });
   // The module agents shown, checked for a batch change (select all takes the rows shown).
@@ -167,7 +185,7 @@ export default function AgentsPage() {
   // (#2064): never "No agents configured" while a read is in flight, never a partial count.
   const status = listStatus({
     loading: (!rosterHeld && rosterRead === 'reading') || (rows.length === 0 && !catalog.ready),
-    error: !rosterHeld && rosterRead === 'done' ? 'Could not load the agents.' : null,
+    error: !rosterHeld && rosterRead === 'done' ? t('loadError') : null,
     count: rows.length,
   });
 
@@ -179,9 +197,9 @@ export default function AgentsPage() {
       restoredFor.current = workspaceId;
       table.clear();
       table.setSearch(keptSearch);
-      for (const column of AGENT_COLUMNS) {
-        const state = keptFilters[column.id];
-        if (state) table.setFilter(column.id, state);
+      for (const id of AGENT_COLUMN_IDS) {
+        const state = keptFilters[id];
+        if (state) table.setFilter(id, state);
       }
       return;
     }
@@ -193,18 +211,27 @@ export default function AgentsPage() {
 
   const exportShown = (format: UsersExportFormat) => {
     const date = new Date().toISOString().slice(0, 10);
-    downloadTableExport(AGENT_EXPORT_HEADERS, table.shown.map(agentExportRow), format, `agents_${date}`, 'Agents');
+    const headers = AGENT_EXPORT_COLUMNS.map((id) =>
+      id === 'description' ? tc('description') : id === 'enabled' ? tc('enabled') : t(`columns.${id}`)
+    );
+    downloadTableExport(
+      headers,
+      table.shown.map((row) => agentExportRow(row, cellText)),
+      format,
+      `agents_${date}`,
+      pages.item('agents')
+    );
   };
 
   if (!mounted) {
-    return <Loading label="Loading agents…" />;
+    return <Loading label={t('loading')} />;
   }
 
   return (
     <div className="space-y-6">
       <SettingsPageHeader
-        title="Agents"
-        badge={catalog.ready ? countBadge(status, rows.length, 'agent') : undefined}
+        title={pages.item('agents')}
+        badge={catalog.ready && (status === 'ready' || status === 'empty') ? t('count', { count: rows.length }) : undefined}
         description={WORKSPACE_PAGE_DESCRIPTIONS['/settings/agents']}
         secondary={[settingsExportItem({ onExport: exportShown, disabled: table.shown.length === 0 })]}
         actions={
@@ -212,7 +239,7 @@ export default function AgentsPage() {
             {/* A page, as Create workspace: the agent's page opens once it is created. */}
             <Button onClick={() => router.push(policyHref(`/workspace/${workspaceId}/settings/agents/new`))} data-action="create">
               <Plus size={16} />
-              Create agent
+              {t('create')}
             </Button>
           </>
         }
@@ -223,36 +250,36 @@ export default function AgentsPage() {
       <ModuleItemsStatus state={catalog} />
 
       {status === 'loading' ? (
-        <Loading label="Loading agents…" />
+        <Loading label={t('loading')} />
       ) : status === 'error' ? (
-        <LoadError onRetry={() => setRetry((n) => n + 1)}>Could not load the agents.</LoadError>
+        <LoadError onRetry={() => setRetry((n) => n + 1)}>{t('loadError')}</LoadError>
       ) : status === 'empty' ? (
         <EmptyState framed
           icon={<Bot size={40} className="opacity-40" />}
-          title="No agents configured"
-          description="Use Create agent at the top right to create your first agent."
+          title={t('empty.title')}
+          description={t('empty.description')}
         />
       ) : (
         <div className="space-y-4">
           <SettingsTableToolbar
             search={table.search}
             onSearchChange={table.setSearch}
-            searchPlaceholder="Search agents..."
+            searchPlaceholder={t('search')}
             // No count above the search: the badge says how many, the pager how many are shown.
             meta={<SettingsTableClear table={table} />}
           />
-          <EnableBulkBar state={catalog} selection={selection} noun="agent" />
+          <EnableBulkBar state={catalog} selection={selection} noun={t('noun')} plural={t('plural')} />
 
           <div className="org-settings-users-table-wrap">
             <table className="org-settings-users-table">
               <SettingsTableHead
                 table={table}
-                leading={<SelectAllCell selection={selection} keys={selectable} noun="agent" disabled={locked} />}
-                trailing={<th aria-label="Actions" className="w-24" />}
+                leading={<SelectAllCell selection={selection} keys={selectable} noun={t('noun')} disabled={locked} />}
+                trailing={<th aria-label={tc('actions')} className="w-24" />}
               />
               <tbody>
                 {table.shown.length === 0 && (
-                  <SettingsTableNoMatch colSpan={AGENT_COLUMNS.length + 2} noun="agents" />
+                  <SettingsTableNoMatch colSpan={AGENT_COLUMN_IDS.length + 2} noun={t('plural')} />
                 )}
                 {table.paged.pageRows.map((row) => {
                   const { agent, models: agentModels, item } = row;
@@ -322,7 +349,7 @@ export default function AgentsPage() {
                             {agentModels.length === 0 ? (
                               <div className="flex items-center gap-2 text-muted-foreground">
                                 <XCircle size={14} />
-                                <span>{noModelLabel(agent)}</span>
+                                <span>{t(`noModel.${noModelReason(agent)}`)}</span>
                               </div>
                             ) : (
                               <div className="flex flex-col gap-1">
@@ -351,7 +378,7 @@ export default function AgentsPage() {
                                   e.stopPropagation();
                                   handleOpenAgentEditor(agent.id);
                                 }}
-                                title="Edit"
+                                title={tc('edit')}
                               >
                                 <Pencil size={14} />
                               </Button>
@@ -362,7 +389,7 @@ export default function AgentsPage() {
                                   e.stopPropagation();
                                   handleDeleteAgent(agent.id);
                                 }}
-                                title="Delete"
+                                title={tc('delete')}
                               >
                                 <Trash2 size={14} />
                               </Button>
