@@ -1525,8 +1525,279 @@
       }
     }
   },
-  "apps": {},
-  "marketplace": {},
+  "apps": {
+    "count": "{count, plural, one {# app} other {# apps}}",
+    "properties": {
+      "name": "Name",
+      "description": "Description",
+      "category": "Category",
+      "module": "Module",
+      "source": "Source",
+      "tier": "Tier",
+      "maintainer": "Maintainer",
+      "author": "Author",
+      "version": "Version",
+      "license": "License",
+      "keywords": "Keywords",
+      "url": "URL"
+    },
+    "sources": {
+      "module": "Module app",
+      "external": "External"
+    },
+    "viewTypes": {
+      "gallery": "Gallery",
+      "table": "Table",
+      "list": "List",
+      "board": "Board"
+    },
+    "facets": {
+      "appCount": "{count, plural, one {# app} other {# apps}}",
+      "external": "External"
+    },
+    "errors": {
+      "requestFailed": "Request failed ({status})",
+      "generic": "Something went wrong with Apps. Try again."
+    },
+    "page": {
+      "subtitle": "Your installed and configured apps",
+      "loading": "Loading apps...",
+      "loadFailed": "Failed to load: {error}"
+    },
+    "menu": {
+      "label": "Apps menus",
+      "newApp": "New App",
+      "file": "File",
+      "edit": "Edit"
+    },
+    "newApp": {
+      "title": "New app",
+      "description": "A static app (HTML, CSS, JavaScript) you build with the Apps agent.",
+      "placeholder": "Your App Name"
+    },
+    "embed": {
+      "remoteGrantHttp": "remote-grant HTTP {status}",
+      "accessTokenHttp": "access-token HTTP {status}",
+      "openFailed": "Failed to open the app",
+      "tokenFailed": "Failed to mint app token",
+      "editMenu": {
+        "apps": "Apps",
+        "editCopy": "Edit a copy of {name} in the Apps editor",
+        "external": "{name} is an external app — there is no source to edit",
+        "projects": "App projects",
+        "openProject": "Open {name} in the Apps editor"
+      },
+      "editUnavailable": "Editing an app is temporarily unavailable",
+      "hideDetails": "Hide details",
+      "showDetails": "Show details",
+      "errorTitle": "Could not open app",
+      "blockedTitle": "Embedding blocked",
+      "blocked": "This site has disabled embedding via <code>{header}</code>. Open it in a new tab instead.",
+      "open": "Open {name}",
+      "preparing": "Preparing secure app session…"
+    },
+    "empty": {
+      "noMatch": "No apps match this view. Adjust the search or the filters.",
+      "noAppsTitle": "No apps installed yet",
+      "noApps": "Install modules from the Marketplace to see their apps here."
+    },
+    "projects": {
+      "title": "App projects",
+      "submitted": "Submitted · {branch}",
+      "copyOf": "Copy of {app}",
+      "builtInNexus": "Built in Nexus",
+      "unsaved": "Unsaved changes"
+    },
+    "editor": {
+      "app": "App",
+      "appProject": "App project",
+      "backToApps": "Back to apps",
+      "loading": "Loading app…",
+      "unsaved": "Unsaved",
+      "agentWriting": "The Apps agent is editing this app…",
+      "externalSite": "This app is published as its own site. The preview shows its static files; server functions and sign-in do not run here.",
+      "externalSiteAt": "This app is published as its own site ({url}). The preview shows its static files; server functions and sign-in do not run here.",
+      "submitted": "Submitted for review as <link>{branch}</link>.",
+      "submittedTo": "Submitted for review as <link>{branch}</link> → {target}.",
+      "noFileOpen": "No file open",
+      "noProblems": "No problems found.",
+      "pickFile": "Pick a file on the left.",
+      "opening": "Opening {path}…",
+      "binary": "Binary file ({size}): not editable here.",
+      "previewErrorsHint": "The Apps agent sees these errors: ask it to fix them.",
+      "previewUnavailable": "Preview unavailable: {reason}",
+      "deleteFile": "Delete {path}?",
+      "actions": {
+        "saveTitle": "Save (⌘S): one commit with every change",
+        "check": "Check",
+        "history": "History"
+      },
+      "status": {
+        "agentUpdated": "Updated by the Apps agent",
+        "saved": "Saved {sha}",
+        "nothingToSave": "Nothing to save",
+        "discarded": "Changes discarded",
+        "submitted": "Submitted as {branch}"
+      },
+      "newFile": {
+        "title": "New file",
+        "description": "Path inside the app, e.g. js/chart.js or pages/about.html"
+      },
+      "discard": {
+        "title": "Discard unsaved changes?",
+        "description": "The app goes back to its last saved version, for everyone in the workspace.",
+        "confirm": "Discard"
+      },
+      "submit": {
+        "newTitle": "Submit to the source repository",
+        "newDescription": "Module that will hold this new app ({modules}).",
+        "title": "Submit {title} for review?",
+        "description": "Saves, then creates a branch in {repo} with the changes to {path}. Nothing goes live until the tech team merges it.",
+        "notConfigured": "Submitting to the source repository is not configured on this platform",
+        "branchFor": "Open a review branch in {repo} for {path}",
+        "branch": "Open a review branch in {repo}"
+      },
+      "files": {
+        "title": "Files",
+        "newFile": "New file",
+        "delete": "Delete {path}",
+        "unsaved": "unsaved"
+      },
+      "preview": {
+        "title": "Preview",
+        "devices": {
+          "desktop": "Desktop width",
+          "tablet": "Tablet width",
+          "phone": "Phone width"
+        },
+        "reload": "Reload preview",
+        "openInNewTab": "Open preview in a new tab",
+        "preparing": "Preparing preview…",
+        "frameTitle": "{title} preview"
+      }
+    }
+  },
+  "marketplace": {
+    "page": {
+      "subtitle": "Agents, applications, tools, ontologies, workflows and pipelines",
+      "searchPlaceholder": "Search the marketplace…",
+      "loading": "Loading marketplace…",
+      "loadFailed": "Failed to load: {error}",
+      "noMatch": "Nothing matches your search."
+    },
+    "types": {
+      "all": "All",
+      "agents": "Agents",
+      "applications": "Applications",
+      "tools": "Tools",
+      "ontologies": "Ontologies",
+      "workflows": "Workflows",
+      "pipelines": "Pipelines"
+    },
+    "status": {
+      "all": "All status",
+      "installed": "Installed",
+      "available": "Available",
+      "coming-soon": "Coming soon"
+    },
+    "categories": {
+      "core": "Core",
+      "ai": "AI",
+      "application": "Application",
+      "domain": "Domain"
+    },
+    "pricing": {
+      "perMonth": "{amount}/mo",
+      "aboutPerMonth": "~{amount}/mo",
+      "underPerMonth": "<{amount}/mo",
+      "tags": {
+        "installed": "Installed",
+        "community": "Community",
+        "comingSoon": "Coming soon",
+        "free": "Free"
+      },
+      "cta": {
+        "installed": "Installed",
+        "subscribe": "Subscribe",
+        "earlyAccess": "Early access",
+        "install": "Install",
+        "open": "Open",
+        "comingSoon": "Coming soon"
+      }
+    },
+    "tco": {
+      "title": "Cost breakdown",
+      "enterprise": "Enterprise",
+      "maintenance": "Maintenance fee",
+      "maintenanceHint": "Fixed. Paid to Naas. Covers agent upkeep regardless of your usage.",
+      "llmCost": "LLM token cost",
+      "variesWithUsage": "varies with usage",
+      "paidToModelProvider": "Paid directly to your {model} provider. Not included in the maintenance fee.",
+      "paidToProvider": "Paid directly to your model provider. Not included in the maintenance fee.",
+      "columns": {
+        "tier": "Tier",
+        "queries": "Queries/mo",
+        "llmCost": "LLM cost",
+        "tco": "TCO"
+      },
+      "notAvailable": "N/A",
+      "formula": "TCO = {maintenance} maintenance + LLM tokens billed by your model provider.",
+      "formulaEarlyAccess": "TCO = {maintenance} maintenance (early access rate, standard is {standard}) + LLM tokens billed by your model provider.",
+      "coversTitle": "What your expert retainer covers",
+      "covers": {
+        "engineer": "Dedicated AI engineer continuously refining domain knowledge and system prompts",
+        "migration": "Model migration when the underlying LLM is deprecated, updated, or repriced",
+        "regulatory": "Regulatory and standards monitoring — prompts updated when rules change",
+        "integrations": "Tool and API integrations patched as third-party services evolve",
+        "ontology": "Ontology and knowledge graph connections kept current",
+        "regression": "Regression testing after every model or platform change"
+      },
+      "retainerNote": "Not a license. Not a SaaS subscription. A retainer for the expert who keeps this agent production-ready. The agent itself is MIT licensed and yours to fork.",
+      "communityNote": "Community tier. MIT licensed, self-hosted, self-maintained. LLM costs are your only expense."
+    },
+    "artifacts": {
+      "docs": {
+        "name": "Docs",
+        "description": "Rich text editor for documentation, notes, and runbooks with agent assistance."
+      },
+      "slides": {
+        "name": "Slides",
+        "description": "Build and narrate presentations driven by your knowledge graph."
+      },
+      "sheets": {
+        "name": "Sheets",
+        "description": "HTML workbooks in git with one-click XLSX export and Slides-parity versioning."
+      },
+      "board": {
+        "name": "Board",
+        "description": "Kanban boards and whiteboards to manage tasks and visual workflows."
+      },
+      "calendar": {
+        "name": "Calendar",
+        "description": "Schedule and timeline management synced with your agents."
+      },
+      "ontologies-community": {
+        "name": "Community Ontologies",
+        "description": "Browse and install shared ontology modules contributed by the ABI community."
+      },
+      "workflows-templates": {
+        "name": "Workflow Templates",
+        "description": "Reusable multi-step agent workflows for common business and data processes."
+      },
+      "pipelines-blueprints": {
+        "name": "Pipeline Blueprints",
+        "description": "Pre-built data ingestion and transformation pipelines ready to configure."
+      }
+    },
+    "idCard": {
+      "title": "Agent ID Card",
+      "installed": "Installed",
+      "notFunctional": "Not functional yet",
+      "systemPrompt": "System prompt",
+      "module": "Module",
+      "openInApps": "Open in Apps"
+    }
+  },
   "orchestrations": {},
   "verticals": {},
   "help": {},
