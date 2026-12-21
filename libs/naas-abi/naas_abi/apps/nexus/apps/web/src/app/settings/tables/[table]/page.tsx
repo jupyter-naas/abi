@@ -17,7 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { authFetch } from '@/stores/auth';
-import { ColumnFilterPopover } from '@/components/graph/explore/ColumnFilterPopover';
+import { ColumnFilterPopover } from '@/components/ui/column-filter-popover';
 import { isBlank, type ColumnFilterState } from '@/lib/graph-query/filters';
 import type { FacetBucket } from '@/lib/graph-query/types';
 import { OrgSettingsPageHeader } from '@/app/organizations/[orgId]/settings/components/org-settings-page-header';

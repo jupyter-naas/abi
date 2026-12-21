@@ -21,7 +21,7 @@ import {
 import { authFetch, useAuthStore } from '@/stores/auth';
 import { getApiUrl } from '@/lib/config';
 import { usePlatformSettingsAccess } from '@/hooks/use-platform-settings-access';
-import { ColumnFilterPopover } from '@/components/graph/explore/ColumnFilterPopover';
+import { ColumnFilterPopover } from '@/components/ui/column-filter-popover';
 import { isBlank, type ColumnFilterState } from '@/lib/graph-query/filters';
 import type { FacetBucket } from '@/lib/graph-query/types';
 import { OrgSettingsPageHeader } from '@/app/organizations/[orgId]/settings/components/org-settings-page-header';

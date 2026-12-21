@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/button';
 import { useConfirm } from '@/components/ui/dialogs';
 import { PendingInvitations } from '@/components/invitations/pending-invitations';
 import { AddPeopleDialog } from '@/components/people/add-people-dialog';
-import { ColumnFilterPopover } from '@/components/graph/explore/ColumnFilterPopover';
+import { ColumnFilterPopover } from '@/components/ui/column-filter-popover';
 import { rowMatchesColumnFilter } from '@/components/settings/users-table/users-table-filter';
 import { downloadTableExport, type UsersExportFormat } from '@/components/settings/users-table/users-table-export';
 import { TablePager, usePagedRows } from '@/components/settings/users-table/table-pager';

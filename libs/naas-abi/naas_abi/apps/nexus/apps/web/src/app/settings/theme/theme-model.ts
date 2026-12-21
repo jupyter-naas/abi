@@ -39,6 +39,7 @@ export const KIT_CATALOG: readonly KitEntry[] = [
   { module: 'page-header', id: 'page-header' },
   { module: 'kpi-card', id: 'cards' },
   { module: 'toolbar', id: 'toolbar' },
+  { module: 'column-filter-popover', id: 'toolbar' },
   { module: 'tabs', id: 'tabs' },
   { module: 'menu', id: 'menus' },
   { module: 'hover-tip', id: 'hover-tip' },

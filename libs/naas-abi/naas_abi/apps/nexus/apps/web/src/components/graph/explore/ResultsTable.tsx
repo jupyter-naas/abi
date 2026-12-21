@@ -8,7 +8,7 @@ import { cn } from '@/lib/utils'
 import { isBlank, type ColumnFilterState } from '@/lib/graph-query/filters'
 import type { ExploreAction, ExploreState } from '@/lib/graph-query/explore-state'
 import type { Datatype, FacetBucket, GraphQueryResponse } from '@/lib/graph-query/types'
-import { ColumnFilterPopover } from './ColumnFilterPopover'
+import { ColumnFilterPopover } from '@/components/ui/column-filter-popover'
 import { formatCell } from './format'
 
 import { useGraphTableSizing } from '../table/use-graph-table-sizing'

@@ -10473,6 +10473,10 @@
           "toast": {
             "label": "Toast",
             "use": "toast.success / toast.error from anywhere; one stack for the whole app. One action at most (Download); duration 0 keeps it until dismissed."
+          },
+          "column-filter-popover": {
+            "label": "Column filter",
+            "use": "The filter of a table column, opened from its header: conditions with operators, or values picked from the facets with their counts."
           }
         },
         "demo": {

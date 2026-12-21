@@ -10473,6 +10473,10 @@
           "toast": {
             "label": "Notification",
             "use": "toast.success / toast.error depuis n’importe où ; une seule pile pour toute l’application. Une action au plus (Télécharger) ; une durée de 0 la garde jusqu’à sa fermeture."
+          },
+          "column-filter-popover": {
+            "label": "Filtre de colonne",
+            "use": "Le filtre d’une colonne de tableau, ouvert depuis son en-tête : des conditions avec opérateurs, ou des valeurs choisies parmi les facettes avec leurs effectifs."
           }
         },
         "demo": {
