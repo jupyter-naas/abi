@@ -1,3 +1,4 @@
+import { msg } from '@/i18n/message';
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import {classTerms,explorerQuery,explorerRequest,explorerScope,explorerScopeHasMultipleGraphs,explorerShowsGraphHint,graphMode,groupComposerViews,groupSearchHitsByClass,instanceGraphsHint,mergeInstanceHits,openGraphResource,toggleValue,graphModule} from './graph-explorer';
@@ -9,7 +10,7 @@ test('an instance in several graphs is one row, its graphs counted', () => {
     {uri:'urn:Acme',label:'Acme',graph_uri:'urn:g2'},
   ]);
   assert.deepEqual(rows.map((row) => [row.uri, row.graph_uri, row.graph_uris]), [['urn:Acme','urn:g1',['urn:g1','urn:g2']], ['urn:Bob','urn:g1',['urn:g1']]]);
-  assert.deepEqual(instanceGraphsHint(['urn:g1','urn:g2'], {'urn:g1':'Sales'}), {text:'2 graphs', title:'Sales\nurn:g2'});
+  assert.deepEqual(instanceGraphsHint(['urn:g1','urn:g2'], {'urn:g1':'Sales'}), {text:msg('common.graphCount',{count:2}), title:'Sales\nurn:g2'});
   assert.deepEqual(instanceGraphsHint(['urn:g1'], {'urn:g1':'Sales'}), {text:'Sales', title:'Sales'});
   const groups = groupSearchHitsByClass([
     {uri:'urn:Acme',label:'Acme',kind:'individual',class_uri:'urn:Org',class_label:'Org',graph_uri:'urn:g1',instance_count:0},

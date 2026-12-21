@@ -49,7 +49,7 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
   /** The graphs an instance is in: its graph's name, or "N graphs". */
   const graphsHint = (uris: string[]) => {
     const hint = instanceGraphsHint(uris, graphLabels);
-    return { text: uris.length > 1 ? tc('graphCount', { count: uris.length }) : hint.text, title: hint.title };
+    return { text: text(hint.text), title: hint.title };
   };
   const router = useRouter();
   const query = useSearchParams().toString();
