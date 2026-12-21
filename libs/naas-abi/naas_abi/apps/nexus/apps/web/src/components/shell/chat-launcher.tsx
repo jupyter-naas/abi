@@ -8,6 +8,7 @@ import { getFeatureForWorkspacePath } from '@/lib/feature-access';
 import { cn } from '@/lib/utils';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { isWorkspaceHome } from './home-route';
+import { SHELL_OVERLAY } from './shell-drawer';
 
 /** Distance of the corner buttons from the page's right and bottom edges (px). */
 export const CORNER_GAP = 16;
@@ -37,7 +38,10 @@ const PAGE_BUTTON_CLASS =
 
 const INTERACTIVE = 'button, a, input, select, textarea, [role="button"]';
 
-/** Whether something clickable of the page lies under the corner the button takes. */
+/**
+ * Whether something clickable of the page lies under the corner the button takes. A tablet
+ * drawer and its backdrop cover the page and the button alike: they are not in its corner.
+ */
 function cornerTaken(button: HTMLElement): boolean {
   const host = button.parentElement;
   if (!host) return false;
@@ -50,7 +54,9 @@ function cornerTaken(button: HTMLElement): boolean {
     [right - 4, bottom - SIZE + 4],
   ];
   return points.some(([x, y]) =>
-    document.elementsFromPoint(x, y).some((el) => !button.contains(el) && el.closest(INTERACTIVE) !== null),
+    document
+      .elementsFromPoint(x, y)
+      .some((el) => !button.contains(el) && !el.closest(SHELL_OVERLAY) && el.closest(INTERACTIVE) !== null),
   );
 }
 

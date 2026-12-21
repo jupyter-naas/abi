@@ -55,3 +55,37 @@ describe('ChatLauncher appearance', () => {
     expect(launcher?.className.split(' ')).toEqual(expect.arrayContaining(CORNER_BUTTON_CLASS.split(' ')));
   });
 });
+
+describe('ChatLauncher corner', () => {
+  const under = (element: Element) =>
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [element] });
+  const bottom = (host: HTMLElement) =>
+    (host.querySelector('[data-testid="chat-launcher"]') as HTMLElement | null)?.style.bottom;
+
+  it('moves up above something clickable of the page in its corner', async () => {
+    world.pathname = '/workspace/ws-1/files';
+    useWorkspaceStore.setState({ currentWorkspaceId: 'ws-1', contextPanelOpen: false });
+    under(document.createElement('button'));
+    mounted = await mount(ChatLauncher, {});
+    expect(bottom(mounted.host)).toBe('80px');
+  });
+
+  it('stays in its corner under a tablet drawer and its backdrop', async () => {
+    world.pathname = '/workspace/ws-1/tasks';
+    useWorkspaceStore.setState({ currentWorkspaceId: 'ws-1', contextPanelOpen: false });
+    const backdrop = document.createElement('button');
+    backdrop.setAttribute('data-shell-backdrop', '');
+    under(backdrop);
+    mounted = await mount(ChatLauncher, {});
+    expect(bottom(mounted.host)).toBe('16px');
+
+    await mounted.unmount();
+    const drawer = document.createElement('section');
+    drawer.setAttribute('data-shell-drawer', 'right');
+    const link = document.createElement('a');
+    drawer.append(link);
+    under(link);
+    mounted = await mount(ChatLauncher, {});
+    expect(bottom(mounted.host)).toBe('16px');
+  });
+});
