@@ -11,6 +11,7 @@ import { opensAccess } from '@/components/access/access-sections';
 import { organizationContainer } from '@/components/access/access-scope';
 import { useIamAccess } from '@/lib/iam-admin/use-access';
 import { readOrganization } from '@/lib/organization-resource';
+import { colorsOfOrganization, knownOrganizationBrand, type OrgSettingsBrand } from './lib/org-settings-brand';
 import { useAnalyticsAccess } from '@/hooks/use-analytics-access';
 import { SettingsLevelsNav } from '@/components/settings/settings-levels-nav';
 import { SettingsLayoutRoot, useWorkspaceReturnPath } from '@/components/settings/settings-shell';
@@ -85,10 +86,10 @@ function OrganizationSettingsShell({ children }: { children: React.ReactNode }) 
 
   const [borderRadius, setBorderRadius] = useState('0');
   // The organization's colours, not the last workspace's (see SettingsLayoutRoot).
-  const [orgColors, setOrgColors] = useState<{ primary: string | null; accent: string | null }>({
-    primary: null,
-    accent: null,
-  });
+  // Known at once from the list, a previous read, or the colours this page last kept:
+  // starting empty painted Nexus green for a frame on every organization switch.
+  const [readBrand, setReadBrand] = useState<{ orgId: string; colors: OrgSettingsBrand } | null>(null);
+  const orgColors = readBrand?.orgId === orgId ? readBrand.colors : knownOrganizationBrand(orgId, listed);
 
   // Reopened only once its section opens: not while the role or the access is read, not
   // refused, not the index, nor a section that sends the caller to Access.
@@ -107,9 +108,9 @@ function OrganizationSettingsShell({ children }: { children: React.ReactNode }) 
           setViewer({ orgId, role: data.current_user_role ?? null });
           const radius = data.loginBorderRadius ?? data.login_border_radius ?? '0';
           setBorderRadius(radius);
-          setOrgColors({
-            primary: data.primary_color ?? data.primaryColor ?? null,
-            accent: data.accent_color ?? data.accentColor ?? null,
+          setReadBrand({
+            orgId,
+            colors: colorsOfOrganization(data) ?? { primary: null, accent: null },
           });
         }
 
@@ -156,7 +157,7 @@ function OrganizationSettingsShell({ children }: { children: React.ReactNode }) 
   const handleBack = () => router.push(workspaceHref);
 
   return (
-    <SettingsLayoutRoot brand={orgColors} borderRadius={borderRadius}>
+    <SettingsLayoutRoot brand={orgColors ?? null} brandPending={orgColors === undefined} borderRadius={borderRadius}>
       <div className="org-settings-layout-left">
       <SettingsShellHeader tabs={tabs} tabsPending={!pagesReady} onBack={handleBack} backAriaLabel="Back to workspace" />
 
