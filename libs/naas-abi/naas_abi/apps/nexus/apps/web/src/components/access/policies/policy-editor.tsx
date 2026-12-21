@@ -2,6 +2,8 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, CheckCircle2, RotateCcw } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
 import { IamAdminError, type IamAdminApi } from '@/lib/iam-admin/api';
 import type { PolicyRef, PolicySource, PolicyStatement, PolicyView, Publisher } from '@/lib/iam-admin/types';
 import { PLATFORM, PLATFORM_ACCESS_SCOPE, ownerOf, type AccessScope } from '../access-scope';
@@ -31,7 +33,7 @@ import type { AccessNavigation } from '../access-props';
 import { AccessHeaderAction, AccessHeaderSlotContext } from '../access-list';
 import { InstanceHeader } from '../instance-header';
 import { PolicyAttachments } from './policy-attachments';
-import { ownedBy, ownerLabel, type PolicyOwner } from './policy-owners';
+import { ownedByText, type PolicyOwner } from './policy-owners';
 import { PolicyText } from './policy-text';
 import { StatementEditor } from './statement-editor';
 import { usePolicyValidation, VALIDATION_DELAY_MS } from './use-policy-validation';
@@ -118,6 +120,9 @@ export function PolicyEditor({
   offerOf?: string | null;
 }) {
   const roleLabel = useRoleLabel();
+  const t = useTranslations('access.policies.editor');
+  const tc = useTranslations('common');
+  const say = useText();
   const [name, setName] = useState(policy?.name ?? '');
   const [description, setDescription] = useState(policy?.description ?? '');
   const [version, setVersion] = useState(policy?.document.version ?? POLICY_VERSION);
@@ -310,7 +315,7 @@ export function PolicyEditor({
         setSwitchError(null);
         setMode(next);
       } else {
-        setSwitchError('Fix the errors before leaving the text view.');
+        setSwitchError(t('fixBeforeLeaving'));
       }
     } catch (error) {
       setSwitchError(message(error));
@@ -322,7 +327,7 @@ export function PolicyEditor({
       setText(toText(verdict.document, next));
       setSwitchError(null);
     } else {
-      setSwitchError(`Fix the errors before converting to ${next.toUpperCase()}.`);
+      setSwitchError(t('fixBeforeConverting', { format: next.toUpperCase() }));
       return;
     }
     setFormat(next);
@@ -408,48 +413,49 @@ export function PolicyEditor({
 
   return (
     <AccessHeaderSlotContext.Provider value={actionsSlot}>
-    <section className="access-policy-editor access-policy-editor-sections" aria-label={policy ? `Policy ${policy.name}` : 'New policy'}>
+    <section className="access-policy-editor access-policy-editor-sections" aria-label={policy ? t('sectionLabel', { name: policy.name }) : t('newPolicy')}>
       {/* Its name, its id, what it is; its actions at the right ("Discard changes", "+ Attach"). */}
       <InstanceHeader
-        name={policy ? policy.name : 'New policy'}
+        name={policy ? policy.name : t('newPolicy')}
         id={policy ? policy.id : null}
         badge={
           readOnly ? (
             <span className="platform-users-badge access-policy-badge">
-              {policy?.managed ? 'Managed: IAM writes this policy' : 'Read only'}
+              {policy?.managed ? t('managed') : t('readOnly')}
             </span>
           ) : undefined
         }
         meta={
           parent ? (
-            <span className="access-policy-parent-line" aria-label="Parent policy">
-              Sub-policy of{' '}
-              {onOpen ? (
-                <button type="button" className="access-policy-link" onClick={() => onOpen(parent.id)} title={parent.id}>
-                  {parent.name ?? parent.id}
-                </button>
-              ) : (
-                <strong title={parent.id}>{parent.name ?? parent.id}</strong>
-              )}
-              : it never grants more than its parent does.
+            <span className="access-policy-parent-line" aria-label={t('parentLabel')}>
+              {t.rich('subPolicyOf', {
+                parent: () =>
+                  onOpen ? (
+                    <button type="button" className="access-policy-link" onClick={() => onOpen(parent.id)} title={parent.id}>
+                      {parent.name ?? parent.id}
+                    </button>
+                  ) : (
+                    <strong title={parent.id}>{parent.name ?? parent.id}</strong>
+                  ),
+              })}
             </span>
           ) : undefined
         }
         actionsRef={setActionsSlot}
       />
       {elsewhere && (
-        <p className="access-policy-owner" aria-label="Policy owner" data-policy-owner-note="">
-          {ownedBy(ownerInfo?.label ?? ownerLabel(where))}.{' '}
+        <p className="access-policy-owner" aria-label={t('ownerLabel')} data-policy-owner-note="">
+          {ownerInfo?.ownedBy ?? say(ownedByText(where))}.{' '}
           {policy?.managed
             ? null
             : readOnly
-              ? 'You may not change policies there, so it is read-only here.'
-              : 'You edit it at its owner: the builder offers what you may grant there.'}
+              ? t('readOnlyThere')
+              : t('editAtOwner')}
           {ownerLink && (
             <>
               {' '}
               <a className="access-policy-link" href={ownerLink}>
-                Open it at its owner
+                {t('openAtOwner')}
               </a>
             </>
           )}
@@ -461,13 +467,13 @@ export function PolicyEditor({
         <div className="account-profile-form-grid">
           <div className="account-profile-field">
             <label className="account-profile-field-label" htmlFor="policy-name">
-              Name
+              {tc('name')}
             </label>
             <input
               id="policy-name"
               type="text"
               className={`account-profile-field-input${readOnly ? ' account-profile-field-input-readonly' : ''}`}
-              aria-label="Policy name"
+              aria-label={t('nameLabel')}
               value={name}
               readOnly={readOnly}
               aria-readonly={readOnly || undefined}
@@ -477,19 +483,19 @@ export function PolicyEditor({
           {!policy && !readOnly && candidates.length > 0 && (
             <div className="account-profile-field">
               <label className="account-profile-field-label" htmlFor="policy-parent">
-                Sub-policy of
+                {t('parentField')}
               </label>
               <select
                 id="policy-parent"
                 className="account-profile-field-input"
-                aria-label="Sub-policy of"
+                aria-label={t('parentField')}
                 value={newParent}
                 onChange={(event) => {
                   setNewParent(event.target.value);
                   setSaveError(null);
                 }}
               >
-                <option value="">No parent</option>
+                <option value="">{t('noParent')}</option>
                 {candidates.map((candidate) => (
                   <option key={candidate.id} value={candidate.id}>
                     {candidate.name}
@@ -501,19 +507,19 @@ export function PolicyEditor({
           {!policy && !readOnly && roles.length > 0 && (
             <div className="account-profile-field">
               <label className="account-profile-field-label" htmlFor="policy-start">
-                Start from
+                {t('startFrom')}
               </label>
               <select
                 id="policy-start"
                 className="account-profile-field-input"
-                aria-label="Start from a built-in role"
+                aria-label={t('startFromLabel')}
                 value={starting}
                 onChange={(event) => startFrom(event.target.value)}
               >
-                <option value="">Nothing</option>
+                <option value="">{t('nothing')}</option>
                 {roles.map((role) => (
                   <option key={role.id} value={role.id}>
-                    The {(roleOfPolicy(role.id) ? roleLabel(roleOfPolicy(role.id)!) : role.name)} role
+                    {t('theRole', { role: roleOfPolicy(role.id) ? roleLabel(roleOfPolicy(role.id)!) : role.name })}
                   </option>
                 ))}
               </select>
@@ -521,14 +527,14 @@ export function PolicyEditor({
           )}
           <div className="account-profile-field access-policy-description-field">
             <label className="account-profile-field-label" htmlFor="policy-description">
-              Description
+              {tc('description')}
             </label>
             {/* Every line shown, one when one is enough. */}
             <textarea
               id="policy-description"
               ref={descriptionRef}
               className={`account-profile-field-input access-policy-description${readOnly ? ' account-profile-field-input-readonly' : ''}`}
-              aria-label="Policy description"
+              aria-label={t('descriptionLabel')}
               rows={1}
               value={description}
               readOnly={readOnly}
@@ -538,9 +544,9 @@ export function PolicyEditor({
           </div>
         </div>
         {subPolicies.length > 0 && (
-          <div className="access-policy-parent access-policy-subs-block" aria-label="Sub-policies">
-            <span className="access-policy-subs-title" title="Each never grants more than this one">
-              Subpolicies
+          <div className="access-policy-parent access-policy-subs-block" aria-label={t('subPolicies')}>
+            <span className="access-policy-subs-title" title={t('subsHint')}>
+              {t('subsTitle')}
               <span className="access-policy-count" data-field="subs-count">
                 {subPolicies.length}
               </span>
@@ -565,7 +571,7 @@ export function PolicyEditor({
                     data-action="more-subs"
                     onClick={() => setSubsShown((n) => n + SUBS_SHOWN)}
                   >
-                    Load more
+                    {tc('loadMore')}
                   </button>
                 </li>
               )}
@@ -579,8 +585,8 @@ export function PolicyEditor({
           {parentRefused
             ? grantable.message
             : grantable.state === 'loading'
-              ? 'Asking IAM about this parent…'
-              : 'The builder offers only what the parent allows and you may grant.'}
+              ? t('askingParent')
+              : t('parentOffers')}
         </p>
       )}
 
@@ -596,7 +602,7 @@ export function PolicyEditor({
             onClick={() => void reload()}
           >
             <RotateCcw size={16} />
-            Discard changes
+            {t('discard')}
           </button>
         </AccessHeaderAction>
       )}
@@ -612,41 +618,41 @@ export function PolicyEditor({
             disabled={!canSave}
             onClick={() => void save()}
           >
-            {saving ? 'Saving…' : policy ? 'Save changes' : 'Create policy'}
+            {saving ? tc('saving') : policy ? t('saveChanges') : t('create')}
           </button>
         </AccessHeaderAction>
       )}
 
       <Card
-        title="Configuration"
+        title={t('configuration')}
         // What IAM says of the document, at the section's top right (its errors stay below).
         actions={
           !readOnly ? (
             validation.pending ? (
               <span className="access-policy-muted" data-policy-validity="pending">
-                Checking with IAM…
+                {t('checking')}
               </span>
             ) : verdict?.valid && !saveError ? (
               // Valid is not granted: once a save was refused, the refusal alone speaks.
               <span className="access-policy-ok" data-policy-validity="valid">
-                <CheckCircle2 size={14} /> Valid policy.
+                <CheckCircle2 size={14} /> {t('valid')}
               </span>
             ) : undefined
           ) : undefined
         }
-        description="What it allows and denies: its statements, as a form, built from a listing, or as code."
+        description={t('configurationHint')}
       >
         <div className="access-policy-config">
-        <div className="access-policy-modes" role="tablist" aria-label="Editor view">
-          {tab('visual', 'Advanced', () => void showForm('visual'))}
-          {builder && tab('builder', 'Builder', () => void showForm('builder'))}
-          {tab('text', 'Code', showText)}
+        <div className="access-policy-modes" role="tablist" aria-label={t('views')}>
+          {tab('visual', t('advanced'), () => void showForm('visual'))}
+          {builder && tab('builder', t('builder'), () => void showForm('builder'))}
+          {tab('text', t('code'), showText)}
         </div>
   
         {mode === 'builder' && !builder ? (
           // While what may be granted is read again (a new parent): nothing to edit yet.
           <p className="access-policy-muted" role="status" data-builder-loading="">
-            Loading what you may grant…
+            {t('loadingGrantable')}
           </p>
         ) : mode === 'builder' && builder ? (
           <PolicyBuilder
@@ -680,9 +686,9 @@ export function PolicyEditor({
         )}
         {!readOnly && grantable.state === 'failed' && !parentRefused && (
           <p className="access-policy-notice" role="status" data-grantable-failure="">
-            No builder or suggestions: {grantable.message}{' '}
+            {t('noBuilder', { error: grantable.message })}{' '}
             <button type="button" className="access-policy-button" onClick={() => setAttempt((n) => n + 1)}>
-              Retry
+              {tc('retry')}
             </button>
           </p>
         )}
@@ -690,7 +696,7 @@ export function PolicyEditor({
         {!readOnly && (
           <div className="access-policy-validation" aria-live="polite">
             {errors.length > 0 && (
-              <ul className="access-policy-errors" role="alert" aria-label="Validation errors">
+              <ul className="access-policy-errors" role="alert" aria-label={t('errors')}>
                 {errors.map((error) => (
                   <li key={error}>
                     <AlertCircle size={14} /> {error}
@@ -714,9 +720,9 @@ export function PolicyEditor({
             )}
             {saveError.conflict && (
               <p>
-                Someone else changed this policy since you opened it.{' '}
+                {t('conflict')}{' '}
                 <button type="button" className="access-policy-button" onClick={() => void reload()}>
-                  Reload their version
+                  {t('reloadTheirs')}
                 </button>
               </p>
             )}

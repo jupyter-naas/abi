@@ -5,6 +5,7 @@ import './access.css';
 
 import { useCallback, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
+import { useTranslations } from 'next-intl';
 import { AccessBadgeContext, AccessHeaderSlotContext, AccessInstanceContext } from './access-list';
 import { createIamAdminApi, type IamAdminApi } from '@/lib/iam-admin/api';
 import type { InviteProviders } from '@/lib/invitations';
@@ -12,12 +13,14 @@ import { useIamAccess } from '@/lib/iam-admin/use-access';
 import { createAccessDirectory, type AccessDirectory } from './access-directory';
 import type { AccessNavigation } from './access-props';
 import type { AccessScope } from './access-scope';
-import { accessSection, opensSection, type AccessSection } from './access-sections';
+import { useScopeLabel } from './access-scope';
+import { accessSectionKey, opensSection, type AccessSection } from './access-sections';
 
 function ViewLoading() {
+  const tc = useTranslations('common');
   return (
     <p className="access-empty" role="status" data-access-loading="">
-      Loading…
+      {tc('loading')}
     </p>
   );
 }
@@ -98,6 +101,8 @@ export function AccessPage({
   onBadge,
   onInstance,
 }: AccessPageProps) {
+  const t = useTranslations('access.page');
+  const scopeLabel = useScopeLabel();
   // An instance's page is shown alone: what the view says, else (before it says) the address.
   const [instance, setInstance] = useState<boolean | null>(null);
   const reportInstance = useCallback(
@@ -113,8 +118,9 @@ export function AccessPage({
   const chosen = scopes[Math.min(picked, scopes.length - 1)];
   const chosenKey = JSON.stringify(chosen ?? null);
   // The page reloads on a change of scope, not on a new array of the same scopes.
+  // A scope with no label of its own is named by its level, in the page's language.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const scope = useMemo(() => chosen, [chosenKey]);
+  const scope = useMemo(() => chosen && { ...chosen, label: scopeLabel(chosen) }, [chosenKey, scopeLabel]);
   // Refresh asks IAM again too: a grant or a revoke made elsewhere changes the page.
   const { access, loading, error, can } = useIamAccess(scope?.value ?? undefined, client, { reload: nonce });
 
@@ -132,35 +138,34 @@ export function AccessPage({
   // The scope picker is the list's: an instance's page is shown alone.
   const picker = scopes.length > 1 && !alone && (
     <label className="access-scope-picker">
-      <span>Manage</span>
+      <span>{t('manage')}</span>
       <select
         className="access-input"
-        aria-label="Scope"
+        aria-label={t('scope')}
         value={Math.min(picked, scopes.length - 1)}
         onChange={(e) => onPick?.(Number(e.target.value))}
       >
         {scopes.map((s, i) => (
           <option key={s.value ?? 'platform'} value={i}>
-            {s.label}
+            {scopeLabel(s)}
           </option>
         ))}
       </select>
     </label>
   );
 
-  const label = accessSection(section).label.toLowerCase();
   let body: React.ReactNode;
   // The list starts with the permission read. A refusal replaces it once that read answers.
   if (error) {
     body = (
       <p className="access-source-note" role="status">
-        <strong>Access unavailable.</strong> {error}
+        <strong>{t('unavailable')}</strong> {error}
       </p>
     );
   } else if (!loading && !opensSection(access, section)) {
     body = (
       <p className="access-empty" role="status" data-access-refused="">
-        You cannot manage {label} here.
+        {t('refused', { section: accessSectionKey(section) })}
       </p>
     );
   } else {

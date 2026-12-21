@@ -12,6 +12,7 @@
  * `GET /publishers` (within the parent of a sub-policy), the patterns they may grant, and the
  * ids `GET /resources` lists; never every catalog.
  */
+import { msg, type Text } from '@/i18n/message';
 import type { Catalog, Effect, Level, PolicyDocument, PolicyStatement, Publisher } from '@/lib/iam-admin/types';
 import { grantsOn, scopedName, type ActionGrant } from './builder/builder-model';
 
@@ -193,8 +194,8 @@ export type Suggestion = {
   /** What picking it puts in the field. */
   value: string;
   /** Shown beside the value: a level, a hint. */
-  badge?: string;
-  detail?: string;
+  badge?: Text;
+  detail?: Text;
   /** For a wildcard: how many catalog entries it matches. */
   count?: number;
 };
@@ -216,7 +217,7 @@ export function suggestActions(
     out.push({
       value: text,
       count,
-      detail: count === 1 ? 'matches 1 action' : `matches ${count} actions`,
+      detail: msg('access.policies.suggest.matches', { count }),
     });
   }
   const needle = text.replace(/[*?]/g, '').toLowerCase();
@@ -234,7 +235,7 @@ export function suggestActions(
       (service): Suggestion => ({
         value: `${service}:*`,
         count: actions.filter((entry) => entry.service === service).length,
-        detail: `every ${service} action`,
+        detail: msg('access.policies.suggest.everyService', { service }),
       }),
     );
   for (const suggestion of services) if (out.length < limit) out.push(suggestion);
@@ -301,10 +302,10 @@ function unique(suggestions: Suggestion[]): Suggestion[] {
 function variableSuggestions(name: string): Suggestion[] {
   return name === 'scope'
     ? [
-        { value: SCOPE_PREFIX, detail: 'what the scope the policy is attached at holds' },
-        { value: '${scope}', detail: 'the scope the policy is attached at, itself' },
+        { value: SCOPE_PREFIX, detail: msg('access.policies.suggest.scopeHolds') },
+        { value: '${scope}', detail: msg('access.policies.suggest.scopeItself') },
       ]
-    : [{ value: `\${${name}}`, detail: 'a variable' }];
+    : [{ value: `\${${name}}`, detail: msg('access.policies.suggest.variable') }];
 }
 
 /** What a resource name starts with: a name, or what the attachment's scope holds. */
@@ -374,7 +375,7 @@ export function suggestResources(
   const granted = (typed: string): Suggestion[] =>
     [...new Set((grants ?? []).flatMap((grant) => grant.resources))]
       .filter((pattern) => pattern.toLowerCase().startsWith(typed.toLowerCase()) && pattern !== typed && mayGrant(pattern))
-      .map((pattern) => ({ value: pattern, badge: 'grantable', detail: 'what you may grant it on' }));
+      .map((pattern) => ({ value: pattern, badge: msg('access.policies.suggest.grantableBadge'), detail: msg('access.policies.suggest.grantableDetail') }));
   const offered = (catalog: Catalog) =>
     chosen.size === 0 || chosen.has(catalog.service) || catalog.resource_types.some((t) => t.container);
 
@@ -385,7 +386,7 @@ export function suggestResources(
     const wants = text.toLowerCase();
     const candidates: Suggestion[] = [
       ...granted(''),
-      { value: 'abi:', detail: 'a resource name: abi:<service>:<type>/<id>, in its containers' },
+      { value: 'abi:', detail: msg('access.policies.suggest.resourceName', { pattern: 'abi:<service>:<type>/<id>' }) },
       ...variables.flatMap(variableSuggestions),
     ];
     return candidates.filter((c) => c.value.toLowerCase().startsWith(wants)).slice(0, limit);
@@ -415,7 +416,7 @@ export function suggestResources(
     }
   }
 
-  const make = (value: string, detail?: string): Suggestion => ({ value: head + value, detail });
+  const make = (value: string, detail?: Text): Suggestion => ({ value: head + value, detail });
   const starts = (value: string, what: string = typed) => value.toLowerCase().startsWith(what.toLowerCase());
 
   // A step's id: everything after its type, a container's one segment.
@@ -427,19 +428,15 @@ export function suggestResources(
       ?.resource_types.find((t) => t.name === current.type);
     const idTyped = [...current.ids, typed].join('/');
     const base = text.slice(0, text.length - idTyped.length);
-    const idHint = type?.container
-      ? 'a container: what it holds comes after it'
-      : type?.id === 'path'
-        ? 'a path: <part>/<part>'
-        : type?.id === 'singleton'
-          ? 'the only one'
-          : 'an id';
+    const hint = type?.container ? 'container' : type?.id === 'path' ? 'path' : type?.id === 'singleton' ? 'singleton' : 'id';
     // `*` for the last segment: every one, or every one under what the id's path names so far.
     const paths = type?.id === 'path' || current.service === MODULE_SCOPES;
     const dir = paths ? idTyped.slice(0, idTyped.lastIndexOf('/') + 1) : '';
     const every: Suggestion[] =
       starts('*', idTyped.slice(dir.length)) && mayGrant(`${base}${dir}*`)
-        ? [{ value: `${base}${dir}*`, detail: dir ? `every ${current.type} under ${dir}` : `every ${current.type}: ${idHint}` }]
+        ? [{ value: `${base}${dir}*`, detail: dir
+              ? msg('access.policies.suggest.everyUnder', { type: current.type, dir })
+              : msg('access.policies.suggest.everyType', { type: current.type, hint, path: '<part>/<part>' }) }]
         : [];
     const step = typedStep(text);
     const listed = context.listed;
@@ -447,7 +444,7 @@ export function suggestResources(
     if (current.service === MODULE_SCOPES && current.ids.length === 0) {
       // A module's items: its key first, `<module>/`.
       ids = (context.modules ?? [])
-        .map((module) => ({ value: `${base}${module}/`, detail: `the ${current.type}s of ${module}` }))
+        .map((module) => ({ value: `${base}${module}/`, detail: msg('access.policies.suggest.moduleItems', { type: current.type, module }) }))
         .filter((s) => starts(s.value.slice(base.length), idTyped));
     } else if (step && listed && listed.service === step.service && listed.type === step.type && listed.module === step.module) {
       const head = current.service === MODULE_SCOPES ? `${current.ids[0]}/` : '';
@@ -467,18 +464,18 @@ export function suggestResources(
     return catalog.resource_types
       .filter((type) => !wanted || wanted.has(type.name) || type.container)
       .filter((type) => starts(type.name, typedType))
-      .map((type) => make(`${service}:${type.name}/`, type.description || `a ${type.name}`))
+      .map((type) => make(`${service}:${type.name}/`, type.description || msg('access.policies.suggest.aType', { type: type.name })))
       .slice(0, limit);
   }
   const below: Suggestion[] = [];
-  if (current && mayGrant(head + '*')) below.push(make('*', 'everything in it'));
-  else if (head === 'abi:') below.push(make('*/', 'in any container'));
+  if (current && mayGrant(head + '*')) below.push(make('*', msg('access.policies.suggest.everything')));
+  else if (head === 'abi:') below.push(make('*/', msg('access.policies.suggest.anyContainer')));
   return [
     ...granted(text),
     ...below.filter((s) => starts(s.value.slice(head.length))),
     ...catalogs
       .filter((catalog) => offered(catalog) && starts(catalog.service))
-      .map((catalog) => make(`${catalog.service}:`, `${catalog.resource_types.length} resource types`)),
+      .map((catalog) => make(`${catalog.service}:`, msg('access.policies.suggest.resourceTypes', { count: catalog.resource_types.length }))),
   ].slice(0, limit);
 }
 

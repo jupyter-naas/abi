@@ -1,3 +1,5 @@
+import { useMemo } from 'react';
+import { useTranslations } from 'next-intl';
 import type { AccessView } from '@/lib/iam-admin/types';
 import type { AccessLevel } from './access-scope';
 import type { AccessPage } from './access-paths';
@@ -22,6 +24,27 @@ export const ACCESS_SECTIONS: { id: AccessSection; label: string; needs: string[
   { id: 'approvals', label: 'Module approvals', needs: ['iam:ListManifests'] },
   { id: 'simulator', label: 'Simulator', needs: ['iam:Explain'] },
 ];
+
+const SECTION_KEYS: Record<AccessSection, 'groups' | 'policies' | 'serviceAccounts' | 'approvals' | 'simulator'> = {
+  groups: 'groups',
+  policies: 'policies',
+  'service-accounts': 'serviceAccounts',
+  approvals: 'approvals',
+  simulator: 'simulator',
+};
+
+/** A page's name in the page's language (`access.sections`): page titles and the Access page.
+ *  ``label`` above stays for the platform settings menu (`app/settings/lib/nav.ts`) until it
+ *  reads this. */
+export function useAccessSectionLabel(): (id: AccessSection) => string {
+  const t = useTranslations('access.sections');
+  return useMemo(() => (id: AccessSection) => t(SECTION_KEYS[id]), [t]);
+}
+
+/** A page's id as a key of the catalog (`access.sections.<key>`). */
+export function accessSectionKey(id: AccessSection) {
+  return SECTION_KEYS[id];
+}
 
 /** The pages of each level's Access: an organization and a workspace have Groups and Policies. */
 export const LEVEL_SECTIONS: Record<AccessLevel, readonly AccessSection[]> = {

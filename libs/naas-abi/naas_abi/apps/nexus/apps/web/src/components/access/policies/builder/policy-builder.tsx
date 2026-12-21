@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, Plus, X } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { msg, translate, useText, type Message } from '@/i18n/message';
 import { IamAdminError, type IamAdminApi } from '@/lib/iam-admin/api';
 import type { ListedResource } from '@/lib/iam-admin/types';
 import { POLICY_VERSION } from '../policy-editor-model';
@@ -34,9 +36,13 @@ function message(error: unknown): string {
 
 /** What a pattern the caller may grant stands for: the container the policy is attached at
  *  (`${scope}`), or what it holds that they may grant. */
-function patternNote(pattern: string, type: BuilderType): string {
-  if (pattern === '${scope}') return type.container ? `this ${type.type.replace(/_/g, ' ')} itself` : 'the scope itself';
-  return 'all you may grant';
+function patternNote(pattern: string, type: BuilderType): Message {
+  if (pattern === '${scope}') {
+    return type.container
+      ? msg('access.builder.note.thisItself', { type: type.type.replace(/_/g, ' ') })
+      : msg('access.builder.note.scopeItself');
+  }
+  return msg('access.builder.note.all');
 }
 
 type Listing = { items: ListedResource[]; next: string | null; listed: boolean; loading: boolean; error: string | null };
@@ -97,6 +103,8 @@ function WildcardField({
   onAdd: (resource: string) => void;
   delayMs: number;
 }) {
+  const t = useTranslations('access.builder');
+  const say = useText();
   const [text, setText] = useState('');
   const [verdict, setVerdict] = useState<Verdict | null>(null);
   const resource = `\${scope}/${text.trim()}`;
@@ -118,7 +126,7 @@ function WildcardField({
         )
         .then((answer) => {
           if (cancelled) return;
-          setVerdict({ pattern: resource, problem: answer.valid ? null : answer.errors.join('; ') || 'IAM refuses this pattern.', checking: false });
+          setVerdict({ pattern: resource, problem: answer.valid ? null : answer.errors.join('; ') || translate(msg('access.builder.wildcard.refused')), checking: false });
         })
         .catch((error) => !cancelled && setVerdict({ pattern: resource, problem: message(error), checking: false }));
     }, delayMs);
@@ -143,7 +151,7 @@ function WildcardField({
         <input
           type="text"
           className="access-policy-input"
-          aria-label={`Wildcard of ${title}`}
+          aria-label={t('wildcardOf', { title })}
           placeholder={`${type.marker}*`}
           value={text}
           onChange={(event) => setText(event.target.value)}
@@ -155,7 +163,7 @@ function WildcardField({
           }}
         />
         <button type="button" className="access-policy-button" disabled={!accepted} onClick={add}>
-          <Plus size={12} /> Add pattern
+          <Plus size={12} /> {t('addPattern')}
         </button>
       </div>
       {text.trim() && (
@@ -164,7 +172,7 @@ function WildcardField({
           role={local || verdict?.problem ? 'alert' : 'status'}
           data-wildcard-verdict=""
         >
-          {local ?? (verdict?.checking || !verdict ? 'Checking with IAM…' : verdict.problem ?? 'Valid pattern.')}
+          {local ? say(local) : verdict?.checking || !verdict ? t('checking') : verdict.problem ?? t('validPattern')}
         </p>
       )}
     </div>
@@ -198,6 +206,9 @@ function TypeSection({
   onToggle: () => void;
   delayMs: number;
 }) {
+  const t = useTranslations('access.builder');
+  const tc = useTranslations('common');
+  const say = useText();
   const chosen = choice.actions.length + choice.resources.length > 0;
   const [search, setSearch] = useState('');
   const { listing, more } = useListing(api, scope, type, open, search, delayMs);
@@ -237,7 +248,7 @@ function TypeSection({
         type="button"
         className="access-builder-type-header"
         aria-expanded={open}
-        aria-label={`${open ? 'Close' : 'Open'} ${title}`}
+        aria-label={t('toggle', { open: open ? 'yes' : 'no', name: title })}
         onClick={onToggle}
       >
         {open ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
@@ -247,8 +258,7 @@ function TypeSection({
         </code>
         {chosen && (
           <span className="access-policy-muted">
-            {choice.actions.length} action{choice.actions.length === 1 ? '' : 's'} · {choice.resources.length} resource
-            {choice.resources.length === 1 ? '' : 's'}
+            {t('chosenCounts', { actions: choice.actions.length, resources: choice.resources.length })}
           </span>
         )}
       </button>
@@ -261,7 +271,7 @@ function TypeSection({
         <div className="access-builder-type-body">
           {type.description && <p className="access-policy-muted">{type.description}</p>}
           <div className="access-builder-section">
-            <h5 className="access-builder-heading">Actions</h5>
+            <h5 className="access-builder-heading">{t('actions')}</h5>
             <ul className="access-builder-items">
               {type.actions.map((action) => (
                 <li key={action.action} className="access-builder-item">
@@ -280,8 +290,8 @@ function TypeSection({
             </ul>
           </div>
           <div className="access-builder-section">
-            <h5 className="access-builder-heading">Resources</h5>
-            <ul className="access-builder-items access-builder-items-wide" aria-label={`What you may grant of ${title}`}>
+            <h5 className="access-builder-heading">{t('resources')}</h5>
+            <ul className="access-builder-items access-builder-items-wide" aria-label={t('grantableOf', { title })}>
               {shownPatterns.map((pattern) => (
                 <li key={pattern} className="access-builder-item">
                   <label className="access-checkbox">
@@ -292,7 +302,7 @@ function TypeSection({
                       onChange={(e) => toggleResource(pattern, e.target.checked)}
                     />
                     <code>{pattern}</code>
-                    <span className="access-policy-muted">{patternNote(pattern, type)}</span>
+                    <span className="access-policy-muted">{say(patternNote(pattern, type))}</span>
                   </label>
                 </li>
               ))}
@@ -301,13 +311,13 @@ function TypeSection({
               <div className="access-builder-listing">
                 <SearchBox
                   size="sm"
-                  label={`Search ${title}`}
-                  placeholder={`Search ${type.label.toLowerCase()}`}
+                  label={t('searchType', { title })}
+                  placeholder={t('searchType', { title: type.label.toLowerCase() })}
                   value={search}
                   onChange={setSearch}
                 />
                 {listing.error && <p className="access-policy-error">{listing.error}</p>}
-                <ul className="access-builder-items" aria-label={`Existing ${title}`}>
+                <ul className="access-builder-items" aria-label={t('existing', { title })}>
                   {items.map(({ item, resource }) => {
                     return (
                       <li key={item.name} className="access-builder-item" data-builder-resource={resource}>
@@ -325,27 +335,27 @@ function TypeSection({
                     );
                   })}
                   {!listing.loading && items.length === 0 && !listing.error && (
-                    <li className="access-policy-muted">{search ? 'Nothing matches.' : 'None you may list here.'}</li>
+                    <li className="access-policy-muted">{search ? t('nothingMatches') : t('noneListed')}</li>
                   )}
-                  {listing.loading && <li className="access-policy-muted">Loading…</li>}
+                  {listing.loading && <li className="access-policy-muted">{tc('loading')}</li>}
                 </ul>
                 {listing.next && (
                   <button type="button" className="access-policy-button" onClick={() => void more()}>
-                    Load more
+                    {tc('loadMore')}
                   </button>
                 )}
               </div>
             )}
-            {!listing.listed && <p className="access-policy-muted">Not listed: write a wildcard.</p>}
+            {!listing.listed && <p className="access-policy-muted">{t('notListed')}</p>}
             {others.length > 0 && (
-              <ul className="access-policy-values" aria-label={`Chosen patterns of ${title}`}>
+              <ul className="access-policy-values" aria-label={t('chosenPatterns', { title })}>
                 {others.map((resource) => (
                   <li key={resource} className="access-policy-value">
                     <code>{resource}</code>
                     <button
                       type="button"
                       className="access-policy-icon-button"
-                      aria-label={`Remove ${resource}`}
+                      aria-label={t('remove', { value: resource })}
                       onClick={() => toggleResource(resource, false)}
                     >
                       <X size={12} />
@@ -365,12 +375,12 @@ function TypeSection({
             />
             {choice.actions.length > 0 && choice.resources.length === 0 && (
               <p className="access-policy-notice" role="status">
-                Pick the resources these actions are on.
+                {t('pickResources')}
               </p>
             )}
             {choice.resources.length > 0 && choice.actions.length === 0 && (
               <p className="access-policy-notice" role="status">
-                Pick the actions allowed on these resources.
+                {t('pickActions')}
               </p>
             )}
           </div>
@@ -440,6 +450,7 @@ export function PolicyBuilder({
   refused?: Record<string, string>;
   delayMs?: number;
 }) {
+  const t = useTranslations('access.builder');
   const [opened, setOpened] = useState<Opened>(() => initiallyOpen(publishers, choices, refused));
   const [search, setSearch] = useState('');
   // What is opened or closed while searching: dropped with the search.
@@ -492,7 +503,7 @@ export function PolicyBuilder({
   if (publishers.length === 0) {
     return (
       <p className="access-policy-notice" role="status">
-        You hold nothing here that you could grant: write statements in the Statements view instead.
+        {t('nothingToGrant')}
       </p>
     );
   }
@@ -516,21 +527,21 @@ export function PolicyBuilder({
   const chosenOf = (types: BuilderType[]) => types.filter((t) => choices[t.key]?.actions.length && choices[t.key]?.resources.length).length;
 
   return (
-    <div className="access-builder" aria-label="Policy builder">
+    <div className="access-builder" aria-label={t('label')}>
       <SearchBox
-        label="Search the builder"
-        placeholder="Search publishers, resource types and actions"
+        label={t('searchLabel')}
+        placeholder={t('searchPlaceholder')}
         value={search}
         onChange={changeSearch}
       />
       {kept > 0 && (
         <p className="access-policy-muted">
-          {kept} other statement{kept === 1 ? '' : 's'} stay{kept === 1 ? 's' : ''} as written (Statements view).
+          {t('kept', { count: kept })}
         </p>
       )}
       {shown.length === 0 && (
         <p className="access-policy-muted" role="status" data-builder-nothing="">
-          Nothing matches.
+          {t('nothingMatches')}
         </p>
       )}
       {shown.map((publisher) => {
@@ -550,15 +561,14 @@ export function PolicyBuilder({
                 type="button"
                 className="access-builder-toggle"
                 aria-expanded={open}
-                aria-label={`${open ? 'Close' : 'Open'} ${publisher.label}`}
+                aria-label={t('toggle', { open: open ? 'yes' : 'no', name: publisher.label })}
                 onClick={() => toggle('publishers', publisher.id)}
               >
                 {open ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
                 <span>{publisher.label}</span>
               </button>
               <span className="access-policy-muted" data-builder-count="">
-                {publisher.kind === 'module' ? 'module' : publisher.kind === 'engine' ? 'kernel services' : 'Nexus'} ·{' '}
-                {chosenOf(all)} of {all.length} chosen
+                {t('publisherCount', { kind: publisher.kind === 'module' || publisher.kind === 'engine' ? publisher.kind : 'other', chosen: chosenOf(all), total: all.length })}
               </span>
             </legend>
             <div hidden={!open}>
@@ -573,14 +583,13 @@ export function PolicyBuilder({
                         type="button"
                         className="access-builder-toggle access-builder-service-header"
                         aria-expanded={groupOpen}
-                        aria-label={`${groupOpen ? 'Close' : 'Open'} ${publisher.label} ${group.service}`}
+                        aria-label={t('toggle', { open: groupOpen ? 'yes' : 'no', name: `${publisher.label} ${group.service}` })}
                         onClick={() => toggle('groups', key)}
                       >
                         {groupOpen ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
                         <code>{group.service}</code>
                         <span className="access-policy-muted">
-                          {group.types.length} type{group.types.length === 1 ? '' : 's'}
-                          {chosen > 0 ? ` · ${chosen} chosen` : ''}
+                          {t('groupCount', { types: group.types.length, chosen })}
                         </span>
                       </button>
                       <ul className="access-builder-types" hidden={!groupOpen}>

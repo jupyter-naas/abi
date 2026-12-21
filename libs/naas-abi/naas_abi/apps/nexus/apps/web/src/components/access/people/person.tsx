@@ -12,7 +12,7 @@ import type { AccessDirectory } from '../access-directory';
 import { PLATFORM, organizationAccessScope, ownerOf, parseScope, workspaceAccessScope } from '../access-scope';
 import { AttachForm } from '../attachments/attach-form';
 import { principalLabel } from '../attachments/attachments-model';
-import { holdingRows, levelLabel, roleTargetOf, scopesOf, type GroupHoldings } from '../holdings/holdings-model';
+import { holdingRows, roleTargetOf, scopesOf, useLevelText, type GroupHoldings } from '../holdings/holdings-model';
 import { HoldingsTable } from '../holdings/holdings-table';
 import { useActionsAt, useContainerNames } from '../policies/policy-owners';
 import { changeMemberRole, type BuiltInRole, type RoleTarget } from '../roles/role-change';
@@ -100,6 +100,7 @@ export function PersonView({
   viewable,
 }: Props) {
   const t = useTranslations('access.people.person');
+  const levelLabel = useLevelText();
   const tc = useTranslations('common');
   const selfId = useAuthStore((s) => s.user?.id ?? null);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
