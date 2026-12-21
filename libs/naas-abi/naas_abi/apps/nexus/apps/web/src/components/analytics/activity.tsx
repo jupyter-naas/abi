@@ -90,7 +90,7 @@ export function serviceLabel(service: string): string {
 
 const chipClass = (active: boolean) =>
   cn(
-    'flex h-9 items-center gap-1.5 border-r border-border px-3 text-sm font-medium transition-colors last:border-r-0',
+    'flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap border-r border-border px-3 text-sm font-medium transition-colors last:border-r-0',
     active ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-muted hover:text-foreground'
   );
 
@@ -122,7 +122,11 @@ export function ActivityFilterBar({
 
   return (
     <div className="flex flex-wrap items-center gap-3">
-      <div role="group" aria-label="Event categories" className="flex items-center border border-border bg-card">
+      <div
+        role="group"
+        aria-label="Event categories"
+        className="flex max-w-full items-center overflow-x-auto border border-border bg-card"
+      >
         {CATEGORY_ORDER.map((category) => {
           const active = value.categories.includes(category);
           return (
@@ -151,7 +155,7 @@ export function ActivityFilterBar({
         clearLabel="Clear the event type filter"
       />
       {(problems.length > 0 || value.outcome !== ALL) && (
-        <div role="radiogroup" aria-label="Outcome" className="flex items-center border border-border bg-card">
+        <div role="radiogroup" aria-label="Outcome" className="flex max-w-full items-center overflow-x-auto border border-border bg-card">
           {([ALL, 'denied', 'failure'] as const).map((outcome) => (
             <button
               key={outcome}
