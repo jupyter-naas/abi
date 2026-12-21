@@ -438,7 +438,10 @@ class SourceControlService(ServiceBase):
         is ignored: never take the user from a request."""
         if not self._guard.enforcing:
             # A facade: the owner it calls mints for the call's principal.
-            return self._adapter.mint_revocable_git_token(user_id=user_id or "")
+            minted = self._adapter.mint_revocable_git_token(user_id=user_id or "")
+            # As `mint_git_token` on this path: whose token, never the token.
+            self.__publish_event(GitTokenMinted(username=user_id or None))
+            return minted
         principal, username = self._own_forge_user("MintGitToken")
         token = self._adapter.mint_revocable_git_token(
             user_id=username, external_id=principal
