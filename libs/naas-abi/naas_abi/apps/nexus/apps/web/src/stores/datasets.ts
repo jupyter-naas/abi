@@ -3,7 +3,8 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { createWorkspaceDatasetsApi, type DatasetsApi } from '@/components/datasets/datasets-api';
-import type { DatasetInfo, DatasetQueryResult } from '@/components/datasets/datasets-types';
+import { withNamespaceAbout } from '@/components/datasets/datasets-model';
+import type { DatasetInfo, DatasetNamespaceAbout, DatasetQueryResult } from '@/components/datasets/datasets-types';
 import {
   FEATURE_LIST_TTL_MS,
   cachedFetch,
@@ -39,7 +40,10 @@ export const DATASET_ROWS = defineResource<{ workspaceId: string; namespace: str
   invalidatedBy: changesDatasets,
 });
 
-const parseList = (body: unknown): DatasetInfo[] => (body as { datasets?: DatasetInfo[] } | null)?.datasets ?? [];
+const parseList = (body: unknown): DatasetInfo[] => {
+  const answer = body as { datasets?: DatasetInfo[]; namespaces?: DatasetNamespaceAbout[] } | null;
+  return withNamespaceAbout(answer?.datasets ?? [], answer?.namespaces ?? []);
+};
 const parseRows = (body: unknown): Record<string, number> =>
   (body as { rows?: Record<string, number> } | null)?.rows ?? {};
 

@@ -1,6 +1,5 @@
 'use client';
 
-import { Clock, Columns3, HardDrive, KeyRound, Rows3 } from 'lucide-react';
 import { KpiCard } from '@/components/ui/kpi-card';
 import { useOrgTimeZone } from '@/app/settings/system/orchestrations/time-zone';
 import { FreshnessBadge } from './dataset-freshness-badge';
@@ -30,18 +29,18 @@ export function DatasetTableStats({
   const absolute = formatAbsolute(stats.updatedAt, timeZone);
   return (
     <div className="dataset-table-stats" aria-label="Table figures">
-      <KpiCard label="Rows" value={formatRows(stats.rows)} icon={Rows3} hint={stats.rows === null ? 'Not counted' : undefined} />
-      <KpiCard label="Columns" value={formatRows(stats.columns)} icon={Columns3} />
+      <KpiCard className="dataset-table-stat" label="Rows" value={formatRows(stats.rows)} hint={stats.rows === null ? 'Not counted' : undefined} />
+      <KpiCard className="dataset-table-stat" label="Columns" value={formatRows(stats.columns)} />
       <KpiCard
+        className="dataset-table-stat"
         label="Key"
         value={stats.primaryKey.length > 0 ? stats.primaryKey.join(', ') : '—'}
-        icon={KeyRound}
         hint={stats.primaryKey.length > 0 ? undefined : 'No primary key'}
       />
       <KpiCard
+        className="dataset-table-stat"
         label="Updated"
         value={formatUpdated(stats.updatedAt, now, timeZone)}
-        icon={Clock}
         hint={
           <span className="dataset-table-updated" data-updated="" title={absolute || undefined}>
             <FreshnessBadge state={freshness} intervals={intervals} />
@@ -50,9 +49,9 @@ export function DatasetTableStats({
         }
       />
       <KpiCard
+        className="dataset-table-stat"
         label="Volume"
         value={formatMo(stats.sizeBytes)}
-        icon={HardDrive}
         hint={
           <span data-volume-note="" title={VOLUME_NOTE}>
             {stats.sizeBytes === null ? 'Not measured' : VOLUME_NOTE}

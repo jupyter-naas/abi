@@ -6,7 +6,7 @@ import { DataCard } from '@/components/data-card';
 import { Badge } from '@/components/ui/badge';
 import { useOrgTimeZone } from '@/app/settings/system/orchestrations/time-zone';
 import { formatAbsolute } from './dataset-table-model';
-import { namespaceAbout, namespaceDescription, tableChips, tableSubtitle } from './datasets-model';
+import { namespaceAbout, namespaceDescription, namespaceIdUnderLabel, tableChips, tableSubtitle } from './datasets-model';
 import type { DatasetInfo, DatasetPartition } from './datasets-types';
 import './datasets.css';
 
@@ -76,6 +76,7 @@ export function NamespaceCard({
       icon={NAMESPACE_ICON}
       title={namespaceAbout(tables).label ?? namespace}
       titleHint={namespace}
+      subtitle={namespaceIdUnderLabel(namespace, tables)}
       badges={badges}
       data-namespace={namespace}
       aria-label={`Open ${namespace}`}

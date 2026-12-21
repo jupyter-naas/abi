@@ -169,6 +169,7 @@ describe('DatasetTablePage', () => {
     expect(kpi('Key')).toBe('id');
     expect(kpi('Updated')).toBe('—');
     expect(kpi('Volume')).toBe('—');
+    expect(view?.host.querySelectorAll('.dataset-table-stats svg')).toHaveLength(0);
     expect(tab('Table')?.getAttribute('aria-selected')).toBe('true');
     expect(view?.host.querySelectorAll('[data-data-table] tbody tr[data-row]')).toHaveLength(2);
     expect(view?.host.querySelector('[data-data-table] .data-grid-footer')?.textContent).toBe('2 of 320,000 rows');

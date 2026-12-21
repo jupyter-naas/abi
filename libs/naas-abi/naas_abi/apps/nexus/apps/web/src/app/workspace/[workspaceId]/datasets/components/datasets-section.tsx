@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { filterDatasets, groupByNamespace } from '@/components/datasets/datasets-model';
+import { filterDatasets, groupByNamespace, namespaceAbout } from '@/components/datasets/datasets-model';
 import { ChevronRight, Database, LayoutGrid, Search, Table2 } from 'lucide-react';
 import { usePathname, useRouter } from 'next/navigation';
 import { cn } from '@/lib/utils';
@@ -55,8 +55,13 @@ export function DatasetsNamespaceGroups() {
   const groups = groupByNamespace(shown);
   const searching = query.trim().length > 0;
   const onCatalog = !activeNamespace && !activeName;
+  const picked = namespaces.length === 1 ? allNamespaces.find(([namespace]) => namespace === namespaces[0]) : undefined;
   const namespaceLabel =
-    namespaces.length === 0 ? 'All namespaces' : namespaces.length === 1 ? namespaces[0] : `${namespaces.length} namespaces selected`;
+    namespaces.length === 0
+      ? 'All namespaces'
+      : namespaces.length === 1
+        ? (picked ? (namespaceAbout(picked[1]).label ?? namespaces[0]) : namespaces[0])
+        : `${namespaces.length} namespaces selected`;
 
   const tableRow = (table: DatasetInfo) => {
     const active = activeNamespace === table.namespace && activeName === table.name;
@@ -89,6 +94,7 @@ export function DatasetsNamespaceGroups() {
           // Open unless folded; a search opens every namespace it finds tables in.
           const isExpanded = searching || !collapsedNamespaces.includes(namespace);
           const galleryOpen = activeNamespace === namespace && !activeName;
+          const shownName = namespaceAbout(tables).label ?? namespace;
           return (
             <div key={namespace} className="datasets-namespace">
               <div
@@ -100,7 +106,7 @@ export function DatasetsNamespaceGroups() {
               >
                 <button
                   type="button"
-                  aria-label={isExpanded ? `Fold ${namespace}` : `Open ${namespace}`}
+                  aria-label={isExpanded ? `Fold ${shownName}` : `Open ${shownName}`}
                   aria-expanded={isExpanded}
                   onClick={() => toggleNamespace(namespace)}
                   className="datasets-namespace__toggle"
@@ -114,10 +120,11 @@ export function DatasetsNamespaceGroups() {
                   type="button"
                   data-namespace-gallery={namespace}
                   aria-current={galleryOpen ? 'page' : undefined}
+                  title={namespace}
                   onClick={() => router.push(datasetsNamespacePath(currentWorkspaceId, namespace))}
                   className="datasets-namespace__label"
                 >
-                  {namespace}
+                  {shownName}
                 </button>
                 <span className="datasets-namespace__count">{tables.length}</span>
               </div>
@@ -146,7 +153,8 @@ export function DatasetsNamespaceGroups() {
               key={`namespaces:${currentWorkspaceId}`}
               items={allNamespaces.map(([namespace, tables]) => ({
                 value: namespace,
-                label: namespace,
+                label: namespaceAbout(tables).label ?? namespace,
+                title: namespace,
                 detail: `${tables.length} table${tables.length === 1 ? '' : 's'}`,
               }))}
               value={namespaces}

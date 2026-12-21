@@ -38,8 +38,24 @@
 
 .dataset-table-stats {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: var(--space-3);
+}
+
+.dataset-table-stat {
+  padding: 12px 14px;
+}
+
+.dataset-table-stat .text-3xl {
+  font-size: 1.25rem;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 767px) {
+  .dataset-table-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .dataset-table-panel {
