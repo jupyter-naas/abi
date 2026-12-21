@@ -1130,6 +1130,209 @@
           "cache": "Cache",
           "unknownService": "Service"
         }
+      },
+      "access": {
+        "features": {
+          "title": "Fonctionnalités",
+          "badge": "{count, plural, one {# fonctionnalité} other {# fonctionnalités}}",
+          "columns": {
+            "feature": "Fonctionnalité",
+            "description": "Description",
+            "offered": "Proposée"
+          },
+          "offered": "Proposée",
+          "notOffered": "Non proposée",
+          "offer": "Proposer",
+          "takeBack": "Retirer",
+          "platform": {
+            "description": "Ce que la plateforme propose à chaque organisation : une organisation ne propose à ses espaces de travail que celles-ci",
+            "readFailed": "Impossible de lire ce que propose la plateforme.",
+            "offerDetail": "Chaque organisation pourra les proposer à ses espaces de travail, en un seul enregistrement.",
+            "takeBackDetail": "Plus aucune organisation ne les propose, et plus personne ne les utilise, en un seul enregistrement."
+          },
+          "newOrganizations": {
+            "description": "Ce qu’une nouvelle organisation propose d’abord à ses espaces de travail : copié une fois à sa création, les organisations créées avant gardent leur offre",
+            "readFailed": "Impossible de lire ce que proposent les nouvelles organisations.",
+            "offerDetail": "Les organisations créées à partir de maintenant les proposent, en un seul enregistrement ; celles créées avant gardent leur offre.",
+            "takeBackDetail": "Les organisations créées à partir de maintenant ne les proposent pas, en un seul enregistrement ; celles créées avant gardent leur offre."
+          },
+          "offeredNotice": "{count, plural, one {# fonctionnalité proposée.} other {# fonctionnalités proposées.}}",
+          "takenBackNotice": "{count, plural, one {# fonctionnalité retirée.} other {# fonctionnalités retirées.}}",
+          "saveFailed": "Impossible d’enregistrer.",
+          "loading": "Chargement des fonctionnalités…",
+          "empty": "Aucune fonctionnalité.",
+          "searchPlaceholder": "Rechercher une fonctionnalité, proposée, non proposée…",
+          "configure": "Configurer",
+          "offerRow": "Proposer {name}",
+          "notOfferedByPlatform": "La plateforme ne la propose pas : proposez-la d’abord là (Plateforme).",
+          "configureRow": "Configurer {name} →"
+        },
+        "noAccess": "Vous ne pouvez pas gérer les accès de la plateforme.",
+        "offer": {
+          "loading": "Chargement des organisations…",
+          "empty": "Aucune organisation à ouvrir.",
+          "platform": "Plateforme · chaque organisation",
+          "newOrganizations": "Nouvelles organisations · leur première offre"
+        },
+        "subtitles": {
+          "policies": "Chaque stratégie, rôles intégrés compris, et qui la détient à quel niveau",
+          "groups": "Des groupes de personnes, ce que chacun détient, et les revendications de connexion qui les remplissent",
+          "serviceAccounts": "Les comptes sous lesquels agissent les modules et les scripts, avec leurs stratégies et leurs clés",
+          "approvals": "Ce que chaque module demande à faire, approuvé ou restreint avant son exécution",
+          "simulator": "Demandez à l’IAM si quelqu’un peut faire quelque chose, et quelle instruction en décide"
+        }
+      },
+      "api": {
+        "noAnswer": "L’API n’a pas répondu.",
+        "answered": "L’API a répondu {status}."
+      },
+      "drives": {
+        "title": "Lecteurs",
+        "count": "{count, plural, one {# lecteur} other {# lecteurs}}",
+        "subtitle": "Où la plateforme stocke les fichiers, selon sa configuration, et si chaque stockage répond",
+        "loading": "Chargement des lecteurs…",
+        "empty": "Aucun lecteur configuré",
+        "columns": {
+          "name": "Nom",
+          "type": "Type",
+          "provider": "Fournisseur",
+          "location": "Emplacement",
+          "status": "Statut"
+        },
+        "status": {
+          "reachable": "Accessible",
+          "unreachable": "Inaccessible"
+        },
+        "forbidden": "Seul un administrateur de la plateforme peut lister les lecteurs.",
+        "footnote": "Les lecteurs sont définis dans la configuration de la plateforme (<code>services.object_storage</code>). Les rôles et les stratégies décident qui ouvre quel dossier d’un lecteur. Le statut est une petite lecture du stockage, faite à l’ouverture de la page."
+      },
+      "models": {
+        "title": "Modèles",
+        "subtitle": "Avec quels modèles les personnes discutent directement, par niveau. Le modèle propre d’un agent est toujours autorisé.",
+        "sets": "Ensembles",
+        "setsHint": "Un Lecteur ne discute avec aucun modèle, un Membre avec l’ensemble par défaut des membres, un administrateur avec tous les modèles ; chaque Membre et Lecteur calcule des embeddings (recherche). Les ensembles viennent de la configuration et sont synchronisés à chaque démarrage : en lecture seule ici.",
+        "setNames": {
+          "member": "Ensemble par défaut des membres",
+          "all": "Tous les modèles",
+          "embeddings": "Modèles d’embedding"
+        },
+        "heldBy": {
+          "member": "Les Membres (le groupe du niveau), dans les espaces de travail dont ils font partie",
+          "all": "Les administrateurs d’espace de travail et d’organisation, et le groupe de capacité Models · all",
+          "embeddings": "Chaque Membre et Lecteur, pour la recherche"
+        },
+        "policyLine": "{made, select, yes {<link>{name}</link>} other {{name} · pas encore créée (créée au prochain démarrage)}} · détenue par {heldBy}",
+        "memberSetFrom": "Depuis <code>nexus_config.models.member_set</code>.",
+        "everyModel": "Tous les modèles",
+        "memberEmpty": "Vide : les Membres ne discutent directement avec aucun modèle (leurs agents utilisent toujours le leur).",
+        "noModel": "Aucun modèle.",
+        "group": "Groupe {name}",
+        "createGroup": "Créer le groupe {name}",
+        "groupNotMade": "Le groupe {name} n’est pas encore créé."
+      },
+      "workflows": {
+        "title": "Workflows",
+        "count": "{filtered, select, yes {{shown, number} sur {total, plural, one {# workflow} other {# workflows}}} other {{total, plural, one {# workflow} other {# workflows}}}}",
+        "description": "Chaque workflow et pipeline des modules de la plateforme, et si Orchestrations l’affiche. Les espaces de travail les activent dans leurs propres paramètres.",
+        "loading": "Chargement des workflows…",
+        "emptyTitle": "Aucun workflow",
+        "emptyDescription": "Les modules de la plateforme ne déclarent aucun workflow ni pipeline.",
+        "searchPlaceholder": "Rechercher des workflows…",
+        "columns": {
+          "name": "Nom",
+          "type": "Type",
+          "module": "Module",
+          "orchestration": "Orchestrations"
+        },
+        "exportColumns": {
+          "name": "Nom",
+          "key": "Clé",
+          "type": "Type",
+          "module": "Module",
+          "description": "Description",
+          "orchestration": "Orchestrations"
+        },
+        "shown": "Affiché",
+        "apiOnly": "Agents et API uniquement",
+        "loadFailed": "Impossible de charger les workflows.",
+        "loadFailedStatus": "Impossible de charger les workflows (HTTP {status})."
+      },
+      "tables": {
+        "title": "Tables Nexus",
+        "badge": "{tables, plural, one {# table} other {# tables}} · {rows, plural, one {# ligne} other {# lignes}}",
+        "subtitle": "Chaque table de la base de données Nexus, ses lignes et son schéma",
+        "exporting": "Export {done}/{total}",
+        "excelPerTable": "Excel (.xlsx), une feuille par table",
+        "searchPlaceholder": "Rechercher des tables, sections et descriptions…",
+        "searchLabel": "Rechercher des tables",
+        "filteredCount": "{shown, number} sur {total, plural, one {# table} other {# tables}}",
+        "clearFilters": "Effacer la recherche et les filtres",
+        "loading": "Chargement des tables…",
+        "columns": {
+          "table": "Table",
+          "section": "Section",
+          "description": "Description",
+          "rows": "Lignes",
+          "columns": "Colonnes"
+        },
+        "noMatch": "Aucune table ne correspond à la recherche et aux filtres",
+        "hideSchemaOf": "Masquer le schéma de {name}",
+        "showSchemaOf": "Afficher le schéma de {name}",
+        "hideSchema": "Masquer le schéma",
+        "showSchema": "Afficher le schéma",
+        "derivedTitle": "Dérivée du triple store : reconstruite là-bas, en lecture seule ici",
+        "derived": "Dérivée",
+        "loadFailedStatus": "Impossible de charger les tables (HTTP {status}).",
+        "loadFailed": "Impossible de charger les tables. Veuillez réessayer.",
+        "exportTableFailed": "Impossible d’exporter {name} (HTTP {status}).",
+        "exportFailed": "Impossible d’exporter les tables.",
+        "schema": {
+          "loading": "Chargement du schéma…",
+          "loadFailed": "Impossible de charger le schéma de {name}.",
+          "columns": {
+            "column": "Colonne",
+            "type": "Type",
+            "nullable": "Nullable",
+            "default": "Par défaut",
+            "keys": "Clés"
+          },
+          "maskedTitle": "Les valeurs sont masquées dans la vue de la table",
+          "masked": "masquée",
+          "primary": "primaire"
+        },
+        "table": {
+          "notAvailable": "Cette table n’est pas disponible.",
+          "loadFailedStatus": "Impossible de charger {name} (HTTP {status}).",
+          "loadFailed": "Impossible de charger {name}. Veuillez réessayer.",
+          "badge": "{name} · {rows, plural, one {# ligne} other {# lignes}} · {columns, plural, one {# colonne} other {# colonnes}}",
+          "excel": "Excel (.xlsx)",
+          "closeLabel": "Fermer, retour aux tables Nexus",
+          "searchPlaceholder": "Rechercher dans toutes les colonnes…",
+          "searchLabel": "Rechercher dans {name}",
+          "truncated": "Affichage des {shown, number} premières lignes sur {total, number}.",
+          "filteredCount": "{shown, number} sur {total, plural, one {# ligne} other {# lignes}}",
+          "loading": "Chargement de {name}…",
+          "noRows": "Aucune ligne",
+          "columnsList": "Colonnes : {columns}",
+          "noMatch": "Aucune ligne ne correspond à la recherche et aux filtres",
+          "pagesLabel": "Pages de la table",
+          "rowsRange": "Lignes {from, number} à {to, number} sur {total, number}",
+          "previousPage": "Page précédente",
+          "nextPage": "Page suivante",
+          "pageOf": "Page {page, number} sur {count, number}",
+          "footnote": "Vue en lecture seule de la table de la base de données. Cliquez sur une ligne pour l’ouvrir. Les identifiants (empreintes de mots de passe et de jetons, jetons de connexion, clés d’API, secrets) sont masqués, et les valeurs longues sont coupées à {limit, number} caractères."
+        },
+        "row": {
+          "removeAdminConfirm": "Retirer l’accès administrateur de la plateforme à {name} ?",
+          "updateFailed": "Impossible de mettre à jour l’utilisateur",
+          "cannotRemoveSelf": "Vous ne pouvez pas retirer votre propre accès administrateur de la plateforme",
+          "removeAdmin": "Retirer l’accès administrateur",
+          "makeAdmin": "Rendre administrateur de la plateforme",
+          "loadFailedStatus": "Impossible de charger cette ligne (HTTP {status}).",
+          "loadFailed": "Impossible de charger cette ligne. Veuillez réessayer.",
+          "loading": "Chargement de la ligne…",
+          "usersFootnote": "Les administrateurs de la plateforme accèdent aux Paramètres de la plateforme, aux services de la plateforme et au flux d’événements en direct. Les comptes listés sous <code>users:</code> dans la configuration sont promus à nouveau à chaque démarrage."
+        }
       }
     }
   },

@@ -1130,6 +1130,209 @@
           "cache": "Cache",
           "unknownService": "Service"
         }
+      },
+      "access": {
+        "features": {
+          "title": "Features",
+          "badge": "{count, plural, one {# feature} other {# features}}",
+          "columns": {
+            "feature": "Feature",
+            "description": "Description",
+            "offered": "Offered"
+          },
+          "offered": "Offered",
+          "notOffered": "Not offered",
+          "offer": "Offer",
+          "takeBack": "Take back",
+          "platform": {
+            "description": "What the platform offers every organization: an organization offers its workspaces only these",
+            "readFailed": "Could not read what the platform offers.",
+            "offerDetail": "Every organization may offer them to its workspaces, in one save.",
+            "takeBackDetail": "No organization offers them any more, and nobody uses them, in one save."
+          },
+          "newOrganizations": {
+            "description": "What a new organization starts offering its workspaces: copied once when it is made, organizations made before keep their own",
+            "readFailed": "Could not read what new organizations offer.",
+            "offerDetail": "Organizations made from now on offer them, in one save; those made before keep their own.",
+            "takeBackDetail": "Organizations made from now on do not offer them, in one save; those made before keep their own."
+          },
+          "offeredNotice": "{count, plural, one {# feature offered.} other {# features offered.}}",
+          "takenBackNotice": "{count, plural, one {# feature taken back.} other {# features taken back.}}",
+          "saveFailed": "Could not save.",
+          "loading": "Loading features…",
+          "empty": "No feature.",
+          "searchPlaceholder": "Search feature, offered, not offered…",
+          "configure": "Configure",
+          "offerRow": "Offer {name}",
+          "notOfferedByPlatform": "The platform does not offer it: offer it there (Platform) first.",
+          "configureRow": "Configure {name} →"
+        },
+        "noAccess": "You cannot manage access on the platform.",
+        "offer": {
+          "loading": "Loading organizations…",
+          "empty": "No organization to open.",
+          "platform": "Platform · every organization",
+          "newOrganizations": "New organizations · their first offer"
+        },
+        "subtitles": {
+          "policies": "Every policy, built-in roles included, and who holds each at which level",
+          "groups": "Groups of people, what each holds, and the sign-in claims that fill them",
+          "serviceAccounts": "The accounts modules and scripts act as, with their policies and keys",
+          "approvals": "What each module asks to do, approved or narrowed before it runs",
+          "simulator": "Ask IAM whether someone may do something, and which statement decides"
+        }
+      },
+      "api": {
+        "noAnswer": "The API did not answer.",
+        "answered": "The API answered {status}."
+      },
+      "drives": {
+        "title": "Drives",
+        "count": "{count, plural, one {# drive} other {# drives}}",
+        "subtitle": "Where the platform stores files, as its configuration sets them, and whether each storage answers",
+        "loading": "Loading drives…",
+        "empty": "No drives configured",
+        "columns": {
+          "name": "Name",
+          "type": "Type",
+          "provider": "Provider",
+          "location": "Location",
+          "status": "Status"
+        },
+        "status": {
+          "reachable": "Reachable",
+          "unreachable": "Unreachable"
+        },
+        "forbidden": "Only a platform admin can list the drives.",
+        "footnote": "Drives are set in the platform's configuration (<code>services.object_storage</code>). Who opens which folder of a drive is decided by roles and policies. The status is one small read against the storage, made when the page opens."
+      },
+      "models": {
+        "title": "Models",
+        "subtitle": "Which models people chat with directly, by level. An agent's own model is always allowed.",
+        "sets": "Sets",
+        "setsHint": "A Viewer chats with no model, a Member with the members' default set, an admin with every model; every Member and Viewer embeds (search). Sets come from the configuration and are kept in step at each start: read-only here.",
+        "setNames": {
+          "member": "Members’ default set",
+          "all": "Every model",
+          "embeddings": "Embedding models"
+        },
+        "heldBy": {
+          "member": "Members (the level group), in the workspaces they belong to",
+          "all": "Workspace and organization admins, and the capability group Models · all",
+          "embeddings": "Every Member and Viewer, for search"
+        },
+        "policyLine": "{made, select, yes {<link>{name}</link>} other {{name} · not made yet (made at the next start)}} · held by {heldBy}",
+        "memberSetFrom": "From <code>nexus_config.models.member_set</code>.",
+        "everyModel": "Every model",
+        "memberEmpty": "Empty: Members chat with no model directly (their agents still use their own).",
+        "noModel": "No model.",
+        "group": "Group {name}",
+        "createGroup": "Create the group {name}",
+        "groupNotMade": "The group {name} is not made yet."
+      },
+      "workflows": {
+        "title": "Workflows",
+        "count": "{filtered, select, yes {{shown, number} of {total, plural, one {# workflow} other {# workflows}}} other {{total, plural, one {# workflow} other {# workflows}}}}",
+        "description": "Every workflow and pipeline of the platform's modules, and whether Orchestrations shows it. Workspaces enable them in their own settings.",
+        "loading": "Loading workflows…",
+        "emptyTitle": "No workflows",
+        "emptyDescription": "The platform's modules declare no workflow or pipeline.",
+        "searchPlaceholder": "Search workflows...",
+        "columns": {
+          "name": "Name",
+          "type": "Type",
+          "module": "Module",
+          "orchestration": "Orchestrations"
+        },
+        "exportColumns": {
+          "name": "Name",
+          "key": "Key",
+          "type": "Type",
+          "module": "Module",
+          "description": "Description",
+          "orchestration": "Orchestrations"
+        },
+        "shown": "Shown",
+        "apiOnly": "Agents and API only",
+        "loadFailed": "Could not load the workflows.",
+        "loadFailedStatus": "Could not load the workflows (HTTP {status})."
+      },
+      "tables": {
+        "title": "Nexus tables",
+        "badge": "{tables, plural, one {# table} other {# tables}} · {rows, plural, one {# row} other {# rows}}",
+        "subtitle": "Every table of the Nexus database, its rows and its schema",
+        "exporting": "Exporting {done}/{total}",
+        "excelPerTable": "Excel (.xlsx), one sheet per table",
+        "searchPlaceholder": "Search tables, sections and descriptions…",
+        "searchLabel": "Search tables",
+        "filteredCount": "{shown, number} of {total, plural, one {# table} other {# tables}}",
+        "clearFilters": "Clear search and filters",
+        "loading": "Loading tables…",
+        "columns": {
+          "table": "Table",
+          "section": "Section",
+          "description": "Description",
+          "rows": "Rows",
+          "columns": "Columns"
+        },
+        "noMatch": "No tables match the current search and filters",
+        "hideSchemaOf": "Hide the schema of {name}",
+        "showSchemaOf": "Show the schema of {name}",
+        "hideSchema": "Hide schema",
+        "showSchema": "Show schema",
+        "derivedTitle": "Derived from the triple store: rebuilt there, read-only here",
+        "derived": "Derived",
+        "loadFailedStatus": "Failed to load tables (HTTP {status}).",
+        "loadFailed": "Failed to load tables. Please try again.",
+        "exportTableFailed": "Failed to export {name} (HTTP {status}).",
+        "exportFailed": "Failed to export the tables.",
+        "schema": {
+          "loading": "Loading schema…",
+          "loadFailed": "Failed to load the schema of {name}.",
+          "columns": {
+            "column": "Column",
+            "type": "Type",
+            "nullable": "Nullable",
+            "default": "Default",
+            "keys": "Keys"
+          },
+          "maskedTitle": "Values are masked in the table view",
+          "masked": "masked",
+          "primary": "primary"
+        },
+        "table": {
+          "notAvailable": "This table is not available.",
+          "loadFailedStatus": "Failed to load {name} (HTTP {status}).",
+          "loadFailed": "Failed to load {name}. Please try again.",
+          "badge": "{name} · {rows, plural, one {# row} other {# rows}} · {columns, plural, one {# column} other {# columns}}",
+          "excel": "Excel (.xlsx)",
+          "closeLabel": "Close, back to Nexus tables",
+          "searchPlaceholder": "Search every column…",
+          "searchLabel": "Search {name}",
+          "truncated": "Showing the first {shown, number} of {total, number} rows.",
+          "filteredCount": "{shown, number} of {total, plural, one {# row} other {# rows}}",
+          "loading": "Loading {name}...",
+          "noRows": "No rows",
+          "columnsList": "Columns: {columns}",
+          "noMatch": "No rows match the current search and filters",
+          "pagesLabel": "Table pages",
+          "rowsRange": "Rows {from, number}–{to, number} of {total, number}",
+          "previousPage": "Previous page",
+          "nextPage": "Next page",
+          "pageOf": "Page {page, number} of {count, number}",
+          "footnote": "Read-only view of the database table. Click a row to open it. Credentials (password and token hashes, sign-in tokens, API keys, secrets) are masked, and long values are cut at {limit, number} characters."
+        },
+        "row": {
+          "removeAdminConfirm": "Remove platform admin access from {name}?",
+          "updateFailed": "Failed to update user",
+          "cannotRemoveSelf": "You cannot remove your own platform admin access",
+          "removeAdmin": "Remove platform admin",
+          "makeAdmin": "Make platform admin",
+          "loadFailedStatus": "Failed to load this row (HTTP {status}).",
+          "loadFailed": "Failed to load this row. Please try again.",
+          "loading": "Loading row…",
+          "usersFootnote": "Platform admins reach Platform Settings, platform services and the live event stream. Accounts listed under <code>users:</code> in the config are promoted again on every boot."
+        }
       }
     }
   },
