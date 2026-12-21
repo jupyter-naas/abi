@@ -121,6 +121,37 @@
 
 <!-- version list -->
 
+## v8.19.0 (2026-12-21)
+
+### Bug Fixes
+
+- **nexus**: Align usage calendar and record meaningful activity
+  ([#2158](https://github.com/jupyter-naas/abi/pull/2158),
+  [`0c777c4`](https://github.com/jupyter-naas/abi/commit/0c777c40bdc58c45aa539366710cc187fab803aa))
+
+- **nexus**: Include Usage in settings navigation contracts
+  ([#2158](https://github.com/jupyter-naas/abi/pull/2158),
+  [`0c777c4`](https://github.com/jupyter-naas/abi/commit/0c777c40bdc58c45aa539366710cc187fab803aa))
+
+- **nexus**: Keep the activity filters on one scrollable line on phones
+  ([#2158](https://github.com/jupyter-naas/abi/pull/2158),
+  [`0c777c4`](https://github.com/jupyter-naas/abi/commit/0c777c40bdc58c45aa539366710cc187fab803aa))
+
+- **nexus**: Space activity log reads and show each feed record once
+  ([#2158](https://github.com/jupyter-naas/abi/pull/2158),
+  [`0c777c4`](https://github.com/jupyter-naas/abi/commit/0c777c40bdc58c45aa539366710cc187fab803aa))
+
+### Features
+
+- **nexus**: Add personal account usage analytics
+  ([#2158](https://github.com/jupyter-naas/abi/pull/2158),
+  [`0c777c4`](https://github.com/jupyter-naas/abi/commit/0c777c40bdc58c45aa539366710cc187fab803aa))
+
+- **nexus**: Unify activity analytics on the EventService log
+  ([#2158](https://github.com/jupyter-naas/abi/pull/2158),
+  [`0c777c4`](https://github.com/jupyter-naas/abi/commit/0c777c40bdc58c45aa539366710cc187fab803aa))
+
+
 ## v8.18.0 (2026-12-21)
 
 ### Bug Fixes

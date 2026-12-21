@@ -157,8 +157,9 @@ async def callback(
         response = RedirectResponse(_frontend("/auth/login", sso_error=exc.code), status_code=302)
         response.delete_cookie(BINDING_COOKIE, path=_BINDING_PATH)
         return response
-    # Recorded by the identity service's code exchange (identity:SignIn), not here.
-    sign_in_log.record_usage(signed_in.user_id, "login")
+    # The code exchange is the identity service's identity:SignIn; the session Nexus
+    # opened after it is this one fact (#2136).
+    sign_in_log.record(sign_in_log.session_opened(signed_in.provider, signed_in.user_id))
     response = RedirectResponse(
         _frontend("/auth/callback", next=signed_in.next_path), status_code=302
     )
@@ -272,7 +273,6 @@ async def logout(request: Request, db: AsyncSession = Depends(get_db)) -> JSONRe
                 session.provider, getattr(session, "principal_id", None) or session.user_id
             )
         )
-        sign_in_log.record_usage(session.user_id, "logout")
     response = JSONResponse({"status": "logged out", "end_session_url": end_session_url})
     response.delete_cookie(settings.oidc_session_cookie, path="/", **_cookie_options())
     return response

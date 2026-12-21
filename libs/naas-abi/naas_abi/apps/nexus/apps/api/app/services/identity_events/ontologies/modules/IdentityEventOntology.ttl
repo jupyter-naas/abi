@@ -115,3 +115,10 @@ nexus:AddUserToWorkspace rdfs:subClassOf abi:LogProcess .
 nexus:ChangeOrganizationMemberRole rdfs:subClassOf abi:LogProcess .
 nexus:ChangeWorkspaceMemberRole rdfs:subClassOf abi:LogProcess .
 nexus:ConfigureOrganizationRoleFeatures rdfs:subClassOf abi:LogProcess .
+
+# OpenSession: Nexus opened a session for a person after a sign-in (#2136): the
+# successful outcome identity:SignIn cannot tell, since Nexus may still refuse the
+# session after the code exchange. Published by the sign-in callback (services/oidc).
+nexus:OpenSession rdfs:subClassOf abi:LogProcess ;
+    rdfs:label "Open Session"@en ;
+    skos:definition "A person's Nexus session opened after a successful sign-in."@en .
