@@ -266,23 +266,27 @@ assistant) and the names of modules stay as they are.
 | Tasks | Tâches |
 | Apps | Applications |
 | Marketplace | Marketplace |
-| Orchestrations | Orchestrations |
+| Orchestrations | Automatisations |
 | Search (noun / verb) | Recherche / Rechercher |
 | Graph, Knowledge graph | Graphe, Graphe de connaissances |
 | Ontology | Ontologie |
 | Class, Property, Term | Classe, Propriété, Terme |
 | Maps | Cartes |
+| Board (view type) | Kanban |
+| Lineage | Lineage |
 | Datasets | Jeux de données |
-| Vectors | Vecteurs |
+| Vectors (collections) | Bases de données vectorielles (« vecteur » for an embedding itself) |
 | Code | Code |
 | Members, Users | Membres, Utilisateurs |
-| Policies, Groups | Stratégies, Groupes |
+| Policies, Groups | Permissions, Groupes |
 | Activity | Activité |
-| API key | Clé d’API |
+| API key | Clé API |
 | Identity provider | Fournisseur d’identité |
 | Sign in, Sign out | Se connecter, Se déconnecter |
 | Upload, Download | Importer, Télécharger |
 | Save, Cancel, Delete | Enregistrer, Annuler, Supprimer |
+
+The French was reviewed by Florent (product owner) on 2026-12-21; do not reword it without asking.
 
 ## Known limits
 

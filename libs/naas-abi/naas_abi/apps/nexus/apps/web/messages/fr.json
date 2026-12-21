@@ -150,7 +150,7 @@
     "deleteNamedConfirm": "Supprimer « {name} » ?",
     "maps": "Cartes",
     "datasets": "Jeux de données",
-    "vectors": "Vecteurs",
+    "vectors": "Bases de données vectorielles",
     "activity": "Activité",
     "url": "URL",
     "noWorkspaceSelected": "Aucun espace de travail sélectionné",
@@ -193,7 +193,7 @@
     "table": "Tableau",
     "content": "Contenu",
     "section": "Section",
-    "board": "Tableau",
+    "board": "Kanban",
     "off": "Désactivé",
     "savedDot": "Enregistré.",
     "installed": "Installé",
@@ -213,8 +213,8 @@
     "clearSearchAndFilters": "Effacer la recherche et les filtres",
     "member": "Membre",
     "noRole": "Aucun rôle",
-    "policy": "Stratégie",
-    "policies": "Stratégies",
+    "policy": "Permission",
+    "policies": "Permissions",
     "platform": "Plateforme",
     "duration": "Durée",
     "actor": "Acteur",
@@ -321,7 +321,7 @@
       "resetTo": "Revenir au tri par {property}",
       "group": "Grouper",
       "groupBy": "Grouper par",
-      "alwaysGrouped": "Un tableau Kanban est toujours groupé.",
+      "alwaysGrouped": "Un Kanban est toujours groupé.",
       "properties": "Propriétés",
       "shown": "Affichées",
       "onlyTitleShown": "Seul le champ {property} est affiché.",
@@ -759,7 +759,7 @@
         "resizeColumn": "Faites glisser pour redimensionner la colonne"
       },
       "orchestrations": {
-        "label": "Orchestrations",
+        "label": "Automatisations",
         "description": "Tâches et workflows des modules de l’espace de travail",
         "dashboard": "Tableau de bord",
         "running": "{count} en cours",
@@ -770,13 +770,13 @@
         "allJobs": "Toutes les tâches",
         "modulesNoun": "modules",
         "typesNoun": "types",
-        "searchLabel": "Rechercher des orchestrations",
-        "searchPlaceholder": "Rechercher des orchestrations…",
+        "searchLabel": "Rechercher des automatisations",
+        "searchPlaceholder": "Rechercher des automatisations…",
         "sidebarView": "Vue de la barre latérale",
-        "emptyShared": "Aucune orchestration n’est encore partagée avec cet espace de travail.",
-        "noMatches": "Aucune orchestration ne correspond.",
-        "count": "{total, plural, one {# orchestration} other {# orchestrations}}",
-        "countOf": "{shown} sur {total, plural, one {# orchestration} other {# orchestrations}}",
+        "emptyShared": "Aucune automatisation n’est encore partagée avec cet espace de travail.",
+        "noMatches": "Aucune automatisation ne correspond.",
+        "count": "{total, plural, one {# automatisation} other {# automatisations}}",
+        "countOf": "{shown} sur {total, plural, one {# automatisation} other {# automatisations}}",
         "layouts": {
           "alphabetical": "A–Z",
           "modules": "Modules",
@@ -991,7 +991,7 @@
           },
           "temperature": {
             "title": "Température",
-            "description": "Température actuelle de l’air à 2 m dans un échantillon de villes, via Open-Meteo (gratuit, sans clé d’API)."
+            "description": "Température actuelle de l’air à 2 m dans un échantillon de villes, via Open-Meteo (gratuit, sans clé API)."
           },
           "gdacs": {
             "title": "GDACS",
@@ -1116,7 +1116,7 @@
           "description": "Tâches de projet en itérations hebdomadaires"
         },
         "orchestrations": {
-          "label": "Orchestrations",
+          "label": "Automatisations",
           "description": "Tâches planifiées et workflows : planifications, exécutions et échecs"
         },
         "marketplace": {
@@ -1136,8 +1136,8 @@
           "description": "Gérer des jeux de données structurés"
         },
         "vectors": {
-          "label": "Vecteurs",
-          "description": "Collections de vecteurs : inspecter et rechercher des embeddings"
+          "label": "Bases de données vectorielles",
+          "description": "Bases de données vectorielles : inspecter et rechercher des embeddings"
         },
         "code": {
           "label": "Code",
@@ -1175,7 +1175,7 @@
       "backToFiles": "Retour aux fichiers",
       "backToMaps": "Retour aux cartes",
       "backToOffice": "{kind, select, documents {Retour aux documents} slides {Retour aux présentations} sheets {Retour aux feuilles de calcul} other {Retour}}",
-      "backToOrchestrations": "Retour aux orchestrations",
+      "backToOrchestrations": "Retour aux automatisations",
       "abiPane": "Abi"
     },
     "apiStatus": {
@@ -1260,7 +1260,7 @@
     "accountNav": {
       "profile": "Profil",
       "appearance": "Apparence",
-      "apiKeys": "Clés d’API",
+      "apiKeys": "Clés API",
       "usage": "Utilisation",
       "backToSettings": "Retour aux paramètres"
     },
@@ -1280,7 +1280,7 @@
       "emptyWorkspace": "Les modifications faites dans cet espace de travail apparaissent ici.",
       "recentChanges": "Modifications récentes",
       "someone": "Quelqu’un",
-      "row": "<strong>{actor}</strong> {action, select, created {a créé} updated {a modifié} deleted {a supprimé} run {a exécuté} paused {a mis en pause} resumed {a relancé} other {{action}}} {type, select, graph {un graphe} ontology {l’ontologie} dataset {une table} slides {une présentation} documents {un document} sheets {un classeur} task {une tâche} file {un fichier} app {une application} orchestration {une orchestration} other {{type}}} <resource>{label}</resource>"
+      "row": "<strong>{actor}</strong> {action, select, created {a créé} updated {a modifié} deleted {a supprimé} run {a exécuté} paused {a mis en pause} resumed {a relancé} other {{action}}} {type, select, graph {un graphe} ontology {l’ontologie} dataset {une table} slides {une présentation} documents {un document} sheets {un classeur} task {une tâche} file {un fichier} app {une application} orchestration {une automatisation} other {{type}}} <resource>{label}</resource>"
     },
     "aiPane": {
       "resize": "Faire glisser pour redimensionner le volet de chat",
@@ -1333,14 +1333,14 @@
         "users": "Utilisateurs",
         "groups": "Groupes",
         "analytics": "Analyses",
-        "policies": "Politiques",
+        "policies": "Permissions",
         "features": "Fonctionnalités",
         "coreServices": "Services principaux",
         "modules": "Modules",
         "agents": "Agents",
         "apps": "Applications",
         "datasets": "Jeux de données",
-        "orchestrations": "Orchestrations",
+        "orchestrations": "Automatisations",
         "files": "Fichiers",
         "graphs": "Graphes",
         "maps": "Cartes",
@@ -1348,7 +1348,7 @@
         "ontologies": "Ontologies",
         "search": "Recherche",
         "skills": "Compétences",
-        "vectors": "Vecteurs"
+        "vectors": "Bases de données vectorielles"
       }
     },
     "orgPortal": {
@@ -1431,12 +1431,12 @@
   },
   "account": {
     "apiKeys": {
-      "title": "Clés d’API",
-      "subtitle": "Gérez les clés d’API pour accéder à NEXUS par programme",
+      "title": "Clés API",
+      "subtitle": "Gérez les clés API pour accéder à NEXUS par programme",
       "createKey": "Créer une clé",
       "atLimit": "Vous pouvez avoir {max} clés actives : révoquez-en une d’abord",
-      "loading": "Chargement de vos clés d’API…",
-      "empty": "Aucune clé d’API créée pour l’instant",
+      "loading": "Chargement de vos clés API…",
+      "empty": "Aucune clé API créée pour l’instant",
       "revokedOn": "Révoquée le {date}",
       "columns": {
         "lastUsed": "Dernière utilisation",
@@ -1453,7 +1453,7 @@
         "custom": "Personnalisé"
       },
       "create": {
-        "title": "Créer une clé d’API",
+        "title": "Créer une clé API",
         "name": "Nom de la clé",
         "namePlaceholder": "Nom de la clé (par ex. Production, CI/CD)",
         "expiresAfter": "Expire après",
@@ -1464,7 +1464,7 @@
         "scopeHint": "Déclarations auxquelles la clé est limitée : un tableau JSON de <code>{shape}</code>. La clé ne peut jamais faire plus que vous."
       },
       "secret": {
-        "region": "Nouvelle clé d’API",
+        "region": "Nouvelle clé API",
         "title": "Copiez votre nouvelle clé : « {name} »",
         "warning": "C’est la seule fois que la clé est affichée. Elle n’est pas conservée : si vous la perdez, révoquez-la et créez-en une autre.",
         "copy": "Copier la clé",
@@ -1479,15 +1479,15 @@
         "label": "Révoquer la clé {name}"
       },
       "usage": {
-        "title": "Utiliser les clés d’API",
+        "title": "Utiliser les clés API",
         "description": "Envoyez une clé comme jeton bearer sur toute route de l’API, sauf votre compte et les clés elles-mêmes, ou échangez-la contre un jeton de courte durée sur <code>{path}</code>. Une clé expire (au plus un an), peut être révoquée à tout moment et ne fait jamais plus que vous."
       },
       "errors": {
         "tooMany": "Vous avez déjà {max} clés actives : révoquez-en une d’abord.",
-        "unavailable": "Les clés d’API ne sont pas disponibles sur ce serveur.",
-        "load": "Impossible de charger vos clés d’API.",
-        "create": "Impossible de créer la clé d’API.",
-        "revoke": "Impossible de révoquer la clé d’API."
+        "unavailable": "Les clés API ne sont pas disponibles sur ce serveur.",
+        "load": "Impossible de charger vos clés API.",
+        "create": "Impossible de créer la clé API.",
+        "revoke": "Impossible de révoquer la clé API."
       },
       "scope": {
         "invalidJson": "Les déclarations ne sont pas du JSON valide.",
@@ -1990,8 +1990,8 @@
         "description": "Noms et colonnes des jeux de données"
       },
       "vectors": {
-        "label": "Vecteurs",
-        "description": "Noms des collections de vecteurs"
+        "label": "Bases de données vectorielles",
+        "description": "Noms des bases de données vectorielles"
       },
       "ontology": {
         "label": "Ontologie",
@@ -2088,8 +2088,8 @@
     "sources": {
       "wikipedia": "Rechercher dans les articles de Wikipédia (API gratuite)",
       "duckduckgo": "Réponses instantanées de DuckDuckGo (API gratuite)",
-      "google": "Rechercher sur le web avec Google (clé d’API requise)",
-      "brave": "Recherche web respectueuse de la vie privée (clé d’API requise)",
+      "google": "Rechercher sur le web avec Google (clé API requise)",
+      "brave": "Recherche web respectueuse de la vie privée (clé API requise)",
       "conversations": "Rechercher dans votre historique de chat",
       "files": "Rechercher dans les fichiers du Lab",
       "knowledge-graph": "Rechercher des entités et des relations",
@@ -2648,7 +2648,7 @@
       "noWorkspace": "Aucun espace de travail sélectionné"
     },
     "viewTypes": {
-      "board": "Tableau",
+      "board": "Kanban",
       "table": "Table",
       "gallery": "Galerie",
       "calendar": "Calendrier"
@@ -2781,7 +2781,7 @@
       },
       "stages": {
         "title": "Étapes",
-        "description": "Les étapes dans l’ordre, affichées en colonnes dans la disposition Tableau. Boîte de réception (tri) et Terminé sont obligatoires ; ajoutez vos propres étapes entre les deux. Une étape encore utilisée par des tâches ne peut pas être supprimée.",
+        "description": "Les étapes dans l’ordre, affichées en colonnes dans la disposition Kanban. Boîte de réception (tri) et Terminé sont obligatoires ; ajoutez vos propres étapes entre les deux. Une étape encore utilisée par des tâches ne peut pas être supprimée.",
         "newName": "Nouvelle étape",
         "nameLabel": "nom de l’étape",
         "remove": "Supprimer l’étape",
@@ -2893,7 +2893,7 @@
       "gallery": "Galerie",
       "table": "Table",
       "list": "Liste",
-      "board": "Tableau"
+      "board": "Kanban"
     },
     "facets": {
       "appCount": "{count, plural, one {# application} other {# applications}}",
@@ -3108,8 +3108,8 @@
         "description": "Classeurs HTML dans git, avec export XLSX en un clic et versionnage au niveau de Présentations."
       },
       "board": {
-        "name": "Tableau",
-        "description": "Tableaux Kanban et tableaux blancs pour gérer les tâches et les workflows visuels."
+        "name": "Kanban",
+        "description": "Kanbans et tableaux blancs pour gérer les tâches et les workflows visuels."
       },
       "calendar": {
         "name": "Calendrier",
@@ -3138,7 +3138,7 @@
     }
   },
   "orchestrations": {
-    "loading": "Chargement des orchestrations…",
+    "loading": "Chargement des automatisations…",
     "description": "Les jobs et workflows des modules de cet espace de travail : leurs planifications, leurs exécutions et leurs échecs"
   },
   "verticals": {
@@ -5491,7 +5491,7 @@
         "loading": "Chargement de la qualité de l’air…",
         "ready": "{count, plural, one {# mesure PM2.5} other {# mesures PM2.5}} · OpenAQ / Open-Meteo",
         "emptyTitle": "Aucune mesure de qualité de l’air",
-        "emptyBody": "OpenAQ v3 exige une clé d’API gratuite. Définissez OPENAQ_API_KEY sur l’hôte web Nexus."
+        "emptyBody": "OpenAQ v3 exige une clé API gratuite. Définissez OPENAQ_API_KEY sur l’hôte web Nexus."
       },
       "gdacs": {
         "title": "GDACS",
@@ -5770,7 +5770,7 @@
     },
     "lineage": {
       "manual": "Manuel",
-      "moduleBadgeHint": "Publié par {module} : ses tâches dans Orchestrations",
+      "moduleBadgeHint": "Publié par {module} : ses tâches dans Automatisations",
       "workflow": "Workflow",
       "scheduledJob": "Tâche planifiée",
       "job": "Tâche",
@@ -5778,16 +5778,16 @@
       "neverRan": "Jamais exécutée",
       "next": "Prochaine : {date}",
       "loading": "Chargement des tâches…",
-      "unavailableTitle": "Orchestrations n’est pas disponible ici",
+      "unavailableTitle": "Automatisations n’est pas disponible ici",
       "unavailableHint": "Les tâches qui publient les jeux de données ne peuvent pas être lues sur cette page.",
       "noModuleTitle": "Aucun module ne publie cet espace de noms",
       "noModuleHint": "Aucun module ayant des tâches ne correspond à son nom.",
       "publishedBy": "Publié par <module></module>",
-      "openInOrchestrations": "Ouvrir dans Orchestrations",
+      "openInOrchestrations": "Ouvrir dans Automatisations",
       "note": "Tâches du module propriétaire de cet espace de noms. Elles peuvent aussi écrire dans d’autres tables.",
       "noJobs": "<module></module> n’a aucune tâche",
       "jobs": "Tâches",
-      "tab": "Lignage",
+      "tab": "Lineage",
       "loadFailed": "Impossible de charger les tâches"
     },
     "schema": {
@@ -5964,8 +5964,8 @@
     },
     "newCollection": {
       "title": "Nouvelle collection",
-      "descriptionWorkspace": "Une collection de vecteurs vide, placée dans cet espace de travail.",
-      "descriptionPlatform": "Une collection de vecteurs vide, placée dans aucun espace de travail.",
+      "descriptionWorkspace": "Une base de données vectorielle vide, placée dans cet espace de travail.",
+      "descriptionPlatform": "Une base de données vectorielle vide, placée dans aucun espace de travail.",
       "nameHint": "Lettres, chiffres, _ . ~ et -.",
       "model": "Modèle d’embedding",
       "modelHint": "Une recherche textuelle vectorise la requête avec ce modèle.",
@@ -6003,12 +6003,12 @@
     },
     "dashboard": {
       "loading": "Chargement des collections…",
-      "emptyTitle": "Aucune collection de vecteurs pour l’instant",
+      "emptyTitle": "Aucune base de données vectorielle pour l’instant",
       "emptyWorkspace": "Les fichiers indexés dans une conversation et les collections créées ici apparaissent ici.",
       "emptyPlatform": "La base vectorielle ne contient aucune collection.",
-      "title": "Vecteurs",
+      "title": "Bases de données vectorielles",
       "description": {
-        "workspace": "Collections de vecteurs : des embeddings à inspecter et à rechercher",
+        "workspace": "Bases de données vectorielles : des embeddings à inspecter et à rechercher",
         "platform": "Toutes les collections de la base vectorielle"
       },
       "badge": "{count, plural, one {# collection} other {# collections}}"
@@ -6030,8 +6030,8 @@
       "deleteDescription": "Ils quittent définitivement la collection : les recherches ne les trouvent plus."
     },
     "collection": {
-      "backLabel": "Vecteurs",
-      "subtitle": "{placement} · collection de vecteurs",
+      "backLabel": "Bases de données vectorielles",
+      "subtitle": "{placement} · base de données vectorielle",
       "notFoundTitle": "Collection introuvable",
       "notFoundDescription": "{name} n’existe pas, ou n’est pas affichée ici.",
       "backTo": "Retour à {label}",
@@ -6047,7 +6047,7 @@
       "info": {
         "placement": "Emplacement",
         "model": "Modèle d’embedding",
-        "platformModel": "Une collection de la plateforme : un administrateur de la plateforme définit son modèle dans <link>Paramètres de la plateforme › Vecteurs</link>.",
+        "platformModel": "Une collection de la plateforme : un administrateur de la plateforme définit son modèle dans <link>Paramètres de la plateforme › Bases de données vectorielles</link>.",
         "workspaceModel": "Les propriétaires et administrateurs de l’espace de travail où elle est placée définissent son modèle.",
         "distance": "Distance",
         "dimension": "Dimension",
@@ -6071,7 +6071,7 @@
         "drop": "Impossible de supprimer la collection."
       },
       "model": {
-        "adminCanCorrect": "Un administrateur de la plateforme peut corriger un modèle erroné dans Paramètres de la plateforme › Vecteurs.",
+        "adminCanCorrect": "Un administrateur de la plateforme peut corriger un modèle erroné dans Paramètres de la plateforme › Bases de données vectorielles.",
         "correct": "Corriger le modèle",
         "correctWarning": "Uniquement pour corriger un enregistrement erroné : ses {count, number} vecteurs restent tels quels. La recherche sémantique vectorise les requêtes avec le modèle choisi : si les vecteurs n’ont pas été produits avec lui, les résultats sont faux.",
         "required": "Cette collection n’a pas de modèle d’embedding : la recherche sémantique est désactivée. Choisissez le modèle avec lequel ses vecteurs ont été produits.",
@@ -6082,7 +6082,7 @@
       }
     },
     "page": {
-      "title": "Vecteurs",
+      "title": "Bases de données vectorielles",
       "newCollection": "Nouvelle collection",
       "created": "{name} créée",
       "deleted": "{name} supprimée"
@@ -6355,11 +6355,11 @@
           "grant": {
             "everyone": {
               "label": "Accordée",
-              "hint": "Qui détient cette stratégie l’utilise ici, dans les limites de l’offre de l’espace de travail."
+              "hint": "Qui détient cette permission l’utilise ici, dans les limites de l’offre de l’espace de travail."
             },
             "nobody": {
               "label": "Non accordée",
-              "hint": "Cette stratégie ne l’accorde pas."
+              "hint": "Cette permission ne l’accorde pas."
             }
           }
         },
@@ -6367,7 +6367,7 @@
           "notOfferedBy": "Non proposée dans cet espace de travail : {name} ne l’autorise pas.",
           "notOffered": "Non proposée dans cet espace de travail.",
           "widen": "Élargir {name}",
-          "handEdited": "{name} a été modifiée sur la page de la stratégie : lecture seule ici.",
+          "handEdited": "{name} a été modifiée sur la page de la permission : lecture seule ici.",
           "openIt": "L’ouvrir",
           "also": "{effect, select, deny {Également refusée par} other {Également accordée par}} {name}{attached, select, yes {} other { (attachée nulle part)}}"
         },
@@ -6390,7 +6390,7 @@
           "skills": "Les invites enregistrées exécutées comme commandes.",
           "slides": "Les présentations.",
           "tasks": "Les tâches et leurs exécutions.",
-          "vectors": "Les collections de vecteurs inspectées et interrogées ici."
+          "vectors": "Les bases de données vectorielles inspectées et interrogées ici."
         }
       },
       "general": {
@@ -6484,7 +6484,7 @@
           "sections": {
             "dropped": "N’est plus donné par {organization}",
             "trimmed": "Non proposé par la nouvelle organisation",
-            "detached": "Stratégies de {organization} retirées de cet espace de travail",
+            "detached": "Permissions de {organization} retirées de cet espace de travail",
             "invitations": "Invitations en attente annulées",
             "kept": "Reste à {organization}",
             "views": "Terminé"
@@ -6757,7 +6757,7 @@
           "badge": "{offered} sur {total} sources",
           "description": "Les sources de recherche {target, select, new {qu’une nouvelle organisation commence par proposer à ses espaces de travail (une copie, faite une fois)} other {que les espaces de travail de cette organisation peuvent proposer}}{policy, select, yes { (<link>{name}</link>)} other {}}. Chaque espace de travail choisit parmi elles et garde ses propres sujets.",
           "readOnly": "Lecture seule : l’IAM ne vous permet pas de modifier {name}.",
-          "noPolicy": "Pas encore de stratégie d’accès.",
+          "noPolicy": "Pas encore de permission d’accès.",
           "loading": "Chargement des sources de recherche…",
           "searchPlaceholder": "Rechercher des fonctionnalités et des moteurs...",
           "offerLabel": "Proposer {name}",
@@ -6788,7 +6788,7 @@
         "plural": "membres",
         "noMatch": "Aucun membre ne correspond à la recherche et aux filtres",
         "roles": {
-          "policy": "Stratégie qui lui est attachée{hasScope, select, yes { sur {scope}} other {}}",
+          "policy": "Permission qui lui est attachée{hasScope, select, yes { sur {scope}} other {}}",
           "implied": "Accède à cet espace de travail par son groupe d’administrateurs"
         },
         "editRoles": "Modifier ses rôles",
@@ -6813,7 +6813,7 @@
       },
       "workspaceAccess": {
         "subtitles": {
-          "policies": "Les stratégies de cet espace de travail, et qui détient chacune",
+          "policies": "Les permissions de cet espace de travail, et qui détient chacune",
           "groups": "Les groupes de personnes de cet espace de travail, et ce que chacun détient"
         },
         "profile": {
@@ -6826,7 +6826,7 @@
         },
         "remove": {
           "title": "Retirer {named, select, yes {{name}} other {cette personne}} de cet espace de travail ?",
-          "description": "La personne le quitte : ses groupes, son niveau et les stratégies qui lui sont attachées ici. Son compte et ses autres espaces de travail restent.",
+          "description": "La personne le quitte : ses groupes, son niveau et les permissions qui lui sont attachées ici. Son compte et ses autres espaces de travail restent.",
           "confirm": "Retirer de l’espace de travail",
           "removing": "Retrait...",
           "failed": "Impossible de retirer cette personne de l’espace de travail.",
@@ -6876,7 +6876,7 @@
           "meta": "{filtered, select, true {{shown} sur {total}} other {{total}}} {total, plural, one {modèle} other {modèles}} · {configured, plural, one {# configuré} other {# configurés}} · {providers, plural, one {# fournisseur} other {# fournisseurs}}",
           "noun": "modèles",
           "noticeTitle": "Les modèles viennent du catalogue de la marketplace",
-          "noticeBody": "Chaque module fournisseur de <code>naas_abi_marketplace.ai.*</code> est listé ici. Les modèles marqués<strong> Non configuré</strong> sont visibles mais inutilisables tant que leur module n’est pas activé dans<code> config.yaml</code> et que sa clé d’API n’est pas présente dans <strong>Paramètres → Secrets</strong>."
+          "noticeBody": "Chaque module fournisseur de <code>naas_abi_marketplace.ai.*</code> est listé ici. Les modèles marqués<strong> Non configuré</strong> sont visibles mais inutilisables tant que leur module n’est pas activé dans<code> config.yaml</code> et que sa clé API n’est pas présente dans <strong>Paramètres → Secrets</strong>."
         },
         "moduleItems": {
           "enable": "Activer",
@@ -6886,7 +6886,7 @@
           "readOnly": "Lecture seule : IAM ne vous permet pas de modifier {name}.",
           "alwaysEnabled": "Toujours activé",
           "isEnabled": "{label} est activé",
-          "notSet": "Ne fait pas partie des éléments de module que cette stratégie définit",
+          "notSet": "Ne fait pas partie des éléments de module que cette permission définit",
           "enableItem": "Activer {label}",
           "savedOne": "{label} : {on, select, true {activé} other {désactivé}}.",
           "savedMany": "{count} {noun} : {on, select, true {activés} other {désactivés}}.",
@@ -6917,34 +6917,34 @@
               "search": "Rechercher des applications..."
             },
             "orchestrations": {
-              "noun": "orchestration",
-              "plural": "orchestrations",
+              "noun": "automatisation",
+              "plural": "automatisations",
               "nameLabel": "Nom",
-              "count": "{count, plural, one {# orchestration} other {# orchestrations}}",
-              "newOrganizations": "Les orchestrations qu’une nouvelle organisation commence par offrir à ses espaces de travail (une copie, faite une fois)",
-              "empty": "Aucune orchestration",
-              "loading": "Chargement des orchestrations…",
-              "emptyDescription": "Aucun module listé dans Accès › Modules n’apporte d’orchestrations ici.",
-              "search": "Rechercher des orchestrations..."
+              "count": "{count, plural, one {# automatisation} other {# automatisations}}",
+              "newOrganizations": "Les automatisations qu’une nouvelle organisation commence par offrir à ses espaces de travail (une copie, faite une fois)",
+              "empty": "Aucune automatisation",
+              "loading": "Chargement des automatisations…",
+              "emptyDescription": "Aucun module listé dans Accès › Modules n’apporte d’automatisations ici.",
+              "search": "Rechercher des automatisations..."
             }
           },
           "module": "Module",
-          "moduleLink": "Ce que cette stratégie autorise de {module} : Accès › Modules"
+          "moduleLink": "Ce que cette permission autorise de {module} : Accès › Modules"
         },
         "moduleLink": {
           "title": "Ce que cet espace de travail offre de {module} : Accès › Modules"
         },
         "policyPicker": {
-          "label": "Stratégie",
-          "title": "La stratégie modifiée"
+          "label": "Permission",
+          "title": "La permission modifiée"
         },
         "workspaceOfferPart": {
-          "granted": "Accordé par la stratégie choisie",
+          "granted": "Accordé par la permission choisie",
           "offered": "Offert dans cet espace de travail"
         },
         "noAccess": {
           "title": "Vous n’avez pas accès à ces paramètres",
-          "description": "Votre rôle et vos stratégies ne vous donnent rien à gérer dans les paramètres de {of, select, workspace {cet espace de travail} other {cette organisation}}. Ses propriétaires et administrateurs les gèrent."
+          "description": "Votre rôle et vos permissions ne vous donnent rien à gérer dans les paramètres de {of, select, workspace {cet espace de travail} other {cette organisation}}. Ses propriétaires et administrateurs les gèrent."
         },
         "roles": {
           "readFailed": "Impossible de lire leurs rôles",
@@ -6955,7 +6955,7 @@
         "yamlEditor": {
           "invalid": "Format YAML non valide",
           "intro": "Modifiez la configuration des fournisseurs en YAML. Pour une modification complète, utilisez le module Lab.",
-          "note": "Remarque : les clés d’API sont partiellement masquées par sécurité. Modifiez chaque modèle dans la vue tableau pour mettre à jour les clés."
+          "note": "Remarque : les clés API sont partiellement masquées par sécurité. Modifiez chaque modèle dans la vue tableau pour mettre à jour les clés."
         },
         "resourceAccess": {
           "columns": {
@@ -6988,7 +6988,7 @@
               "nouns": "{count, plural, one {ontologie} other {ontologies}}",
               "loading": "Chargement des ontologies…",
               "search": "Rechercher des ontologies…",
-              "policyNote": "Les ontologies sont données à l’espace de travail dans son ensemble : cette page les définit pour tous ses membres, quelle que soit la stratégie choisie ci-dessus."
+              "policyNote": "Les ontologies sont données à l’espace de travail dans son ensemble : cette page les définit pour tous ses membres, quelle que soit la permission choisie ci-dessus."
             },
             "graphs": {
               "noun": "graphe",
@@ -6997,7 +6997,7 @@
               "nouns": "{count, plural, one {graphe} other {graphes}}",
               "loading": "Chargement des graphes…",
               "search": "Rechercher des graphes…",
-              "policyNote": "Les graphes sont donnés à l’espace de travail dans son ensemble : cette page les définit pour tous ses membres, quelle que soit la stratégie choisie ci-dessus."
+              "policyNote": "Les graphes sont donnés à l’espace de travail dans son ensemble : cette page les définit pour tous ses membres, quelle que soit la permission choisie ci-dessus."
             }
           },
           "conflict": "Un autre administrateur a enregistré des modifications. Rechargez les attributions avant de modifier à nouveau.",
@@ -7068,7 +7068,7 @@
           "namePlaceholder": "p. ex. Ollama local",
           "endpointRequired": "Point de terminaison *",
           "descriptionPlaceholder": "Description facultative",
-          "apiKeyOptional": "Clé d’API (facultative)",
+          "apiKeyOptional": "Clé API (facultative)",
           "apiKeyPlaceholder": "Pour les serveurs authentifiés",
           "healthPathOptional": "Chemin de vérification de l’état (facultatif)",
           "example": "p. ex. {path}",
@@ -7085,7 +7085,7 @@
           "endpoint": "Point de terminaison",
           "noMatch": "Aucun serveur ne correspond à la recherche et aux filtres actuels",
           "descriptionOptional": "Description (facultative)",
-          "apiKey": "Clé d’API",
+          "apiKey": "Clé API",
           "healthPath": "Chemin d’état",
           "modelsPath": "Chemin des modèles",
           "toggle": "{enabled, select, true {Désactiver le serveur} other {Activer le serveur}}",
@@ -7112,7 +7112,7 @@
           },
           "secret": {
             "label": "Secrets",
-            "description": "D’où sont lus les clés d’API et les mots de passe"
+            "description": "D’où sont lus les clés API et les mots de passe"
           },
           "object_storage": {
             "label": "Stockage d’objets",
@@ -7169,11 +7169,11 @@
         },
         "unnarrowed": {
           "named": "{policy} ne restreint encore rien : tout est autorisé. Elle est dans une ancienne forme, les éléments ne peuvent donc pas être activés ici.",
-          "unnamed": "Cette stratégie d’accès ne restreint encore rien : tout est autorisé. Elle est dans une ancienne forme, les éléments ne peuvent donc pas être activés ici.",
-          "noPolicyOrganization": "Cette organisation n’a pas encore de stratégie d’accès.",
-          "noPolicyPlatform": "La plateforme n’a pas encore de stratégie d’accès.",
+          "unnamed": "Cette permission d’accès ne restreint encore rien : tout est autorisé. Elle est dans une ancienne forme, les éléments ne peuvent donc pas être activés ici.",
+          "noPolicyOrganization": "Cette organisation n’a pas encore de permission d’accès.",
+          "noPolicyPlatform": "La plateforme n’a pas encore de permission d’accès.",
           "noPolicyNewOrganizations": "L’accès par défaut des organisations n’est pas encore créé.",
-          "noPolicyWorkspace": "Cet espace de travail n’a pas encore de stratégie d’accès."
+          "noPolicyWorkspace": "Cet espace de travail n’a pas encore de permission d’accès."
         }
       },
       "agents": {
@@ -7377,7 +7377,7 @@
           "list": "Impossible de les lister.",
           "save": "Impossible d’enregistrer l’offre."
         },
-        "saved": "{label} {on, select, true {ajouté à} other {retiré de}} {target, select, offer {l’offre} named {{policy}} other {la stratégie}}.",
+        "saved": "{label} {on, select, true {ajouté à} other {retiré de}} {target, select, offer {l’offre} named {{policy}} other {la permission}}.",
         "foldKind": "{open, select, true {Replier} other {Déplier}} {kind, select, agents {les agents} apps {les applications} workflows {les workflows} pipelines {les pipelines} other {les tâches planifiées}} de {module}",
         "foldContents": "{open, select, true {Replier} other {Déplier}} le contenu de {module}",
         "offerEvery": "Offrir {kind, select, agents {chaque agent} apps {chaque application} workflows {chaque workflow} pipelines {chaque pipeline} other {chaque tâche planifiée}} de {module}",
@@ -7393,7 +7393,7 @@
         "loading": "Chargement des applications…",
         "empty": {
           "title": "Aucune application dans cet espace de travail",
-          "description": "Aucun module de cet espace de travail n’a d’application que vous pouvez ouvrir. Les stratégies, dans Accès › Stratégies, décident qui ouvre quelle application."
+          "description": "Aucun module de cet espace de travail n’a d’application que vous pouvez ouvrir. Les permissions, dans Accès › Permissions, décident qui ouvre quelle application."
         },
         "search": "Rechercher des applications…",
         "columns": {
@@ -7427,23 +7427,23 @@
         }
       },
       "orchestrations": {
-        "count": "{count, plural, one {# orchestration} other {# orchestrations}}",
-        "noun": "orchestration",
-        "plural": "orchestrations",
-        "loading": "Chargement des orchestrations…",
+        "count": "{count, plural, one {# automatisation} other {# automatisations}}",
+        "noun": "automatisation",
+        "plural": "automatisations",
+        "loading": "Chargement des automatisations…",
         "empty": {
-          "title": "Aucune orchestration dans cet espace de travail",
+          "title": "Aucune automatisation dans cet espace de travail",
           "description": "Les modules que cet espace de travail offre n’exécutent aucune tâche planifiée, aucun workflow ni pipeline."
         },
-        "search": "Rechercher des orchestrations…",
-        "hidden": "Seuls les modules que cet espace de travail offre sont listés : {count} {count, plural, one {autre orchestration appartient} other {autres orchestrations appartiennent}} à d’autres.",
+        "search": "Rechercher des automatisations…",
+        "hidden": "Seuls les modules que cet espace de travail offre sont listés : {count} {count, plural, one {autre automatisation appartient} other {autres automatisations appartiennent}} à d’autres.",
         "offerModule": "Offrir un module dans Modules",
         "columns": {
           "module": "Module",
           "key": "Clé"
         },
         "errors": {
-          "load": "Impossible de charger les orchestrations (HTTP {status}).",
+          "load": "Impossible de charger les automatisations (HTTP {status}).",
           "loadWorkflows": "Impossible de charger les workflows."
         }
       },
@@ -7516,11 +7516,11 @@
         "plural": "collections",
         "loading": "Chargement des collections…",
         "empty": {
-          "title": "Aucune collection de vecteurs de la plateforme.",
+          "title": "Aucune base de données vectorielle de la plateforme.",
           "description": "Les collections placées dans un espace de travail lui appartiennent : aucune offre ne les ferme."
         },
         "searchPlaceholder": "Rechercher une collection, offerte, non offerte…",
-        "description": "Les collections de vecteurs de la plateforme {target, select, newOrganizations {qu’une nouvelle organisation commence par offrir à ses espaces de travail (une copie, faite une fois)} organization {que les espaces de travail de cette organisation peuvent utiliser} other {que cet espace de travail utilise}}{access, select, yes { (<link>{name}</link>)} other {}}. {target, select, workspace {Cet espace de travail} other {Un espace de travail}} utilise toujours les siennes.",
+        "description": "Les bases de données vectorielles de la plateforme {target, select, newOrganizations {qu’une nouvelle organisation commence par offrir à ses espaces de travail (une copie, faite une fois)} organization {que les espaces de travail de cette organisation peuvent utiliser} other {que cet espace de travail utilise}}{access, select, yes { (<link>{name}</link>)} other {}}. {target, select, workspace {Cet espace de travail} other {Un espace de travail}} utilise toujours les siennes.",
         "columns": {
           "collection": "Collection",
           "offered": "Offerte",
@@ -7542,8 +7542,8 @@
         "bulk": {
           "offer": "Offrir",
           "takeBack": "Retirer",
-          "onDetail": "Elles réapparaissent dans Vecteurs, en un seul enregistrement.",
-          "offDetail": "Elles sont masquées de Vecteurs, agents compris, en un seul enregistrement."
+          "onDetail": "Elles réapparaissent dans Bases de données vectorielles, en un seul enregistrement.",
+          "offDetail": "Elles sont masquées de Bases de données vectorielles, agents compris, en un seul enregistrement."
         },
         "errors": {
           "read": "Impossible de lire les collections.",
@@ -7564,7 +7564,7 @@
         "searchPlaceholder": "Rechercher des ontologies, des modules…",
         "description": "Les fichiers d’ontologie {target, select, newOrganizations {qu’une nouvelle organisation commence par offrir à ses espaces de travail (une copie, faite une fois)} other {que les espaces de travail de cette organisation peuvent offrir}}{access, select, yes { (<link>{name}</link>)} other {}}. {every, select, yes {Tous les fichiers, y compris ceux ajoutés plus tard : en retirer un nomme les autres.} other {Chaque espace de travail choisit parmi eux.}}",
         "readOnly": "Lecture seule : l’IAM ne vous permet pas de modifier {name}.",
-        "noAccessPolicy": "Pas encore de stratégie d’accès.",
+        "noAccessPolicy": "Pas encore de permission d’accès.",
         "columns": {
           "name": "Ontologie",
           "id": "Id",
@@ -7646,7 +7646,7 @@
       },
       "notInWorkspace": {
         "title": "{label} ne vous est pas disponible dans cet espace de travail",
-        "description": "Les stratégies décident de ce que vous pouvez utiliser ici, dans Accès › Stratégies."
+        "description": "Les permissions décident de ce que vous pouvez utiliser ici, dans Accès › Permissions."
       }
     },
     "organization": {
@@ -7734,7 +7734,7 @@
           "users": "Utilisateurs",
           "groups": "Groupes",
           "analytics": "Analytique",
-          "policies": "Stratégies",
+          "policies": "Permissions",
           "features": "Fonctionnalités",
           "core-services": "Services principaux",
           "modules": "Modules",
@@ -7744,9 +7744,9 @@
           "files": "Fichiers",
           "models": "Modèles",
           "ontologies": "Ontologies",
-          "orchestrations": "Orchestrations",
+          "orchestrations": "Automatisations",
           "search": "Recherche",
-          "vectors": "Vecteurs",
+          "vectors": "Bases de données vectorielles",
           "domains": "Domaines",
           "servers": "Serveurs",
           "services": "Services",
@@ -7764,7 +7764,7 @@
         "thisOrganization": "Cette organisation",
         "workspaceScope": "Espace de travail : {name}",
         "subtitle": {
-          "policies": "Les stratégies de l’organisation et de ses espaces de travail, et qui détient chacune",
+          "policies": "Les permissions de l’organisation et de ses espaces de travail, et qui détient chacune",
           "groups": "Les groupes de personnes ici et dans ses espaces de travail, et ce que chacun détient"
         }
       },
@@ -8053,7 +8053,7 @@
         "noMatch": "Aucun espace de travail ne correspond à la recherche et aux filtres",
         "select": "Sélectionner {name}",
         "noFeatures": "Aucune fonctionnalité",
-        "footnote": "Membres compte les membres de l’espace de travail ; les propriétaires et administrateurs de l’organisation accèdent de toute façon à chaque espace de travail. Les espaces de travail héritent de l’image de marque de l’organisation, sauf s’ils définissent leur propre logo. Fonctionnalités liste les fonctionnalités activées par le déploiement ; qui peut utiliser chaque module et chaque fonctionnalité dans un espace de travail est décidé par les stratégies, dans Rôles et autorisations.",
+        "footnote": "Membres compte les membres de l’espace de travail ; les propriétaires et administrateurs de l’organisation accèdent de toute façon à chaque espace de travail. Les espaces de travail héritent de l’image de marque de l’organisation, sauf s’ils définissent leur propre logo. Fonctionnalités liste les fonctionnalités activées par le déploiement ; qui peut utiliser chaque module et chaque fonctionnalité dans un espace de travail est décidé par les permissions, dans Rôles et autorisations.",
         "bulk": {
           "property": {
             "workspace_group": "Groupe"
@@ -8140,8 +8140,8 @@
           "documents": "Documents",
           "sheets": "Feuilles de calcul",
           "tasks": "Tâches",
-          "orchestrations": "Orchestrations",
-          "vectors": "Vecteurs"
+          "orchestrations": "Automatisations",
+          "vectors": "Bases de données vectorielles"
         }
       },
       "workspaceNew": {
@@ -8862,7 +8862,7 @@
               "dimension": "Dimension",
               "distance": "Distance",
               "norm": "Norme",
-              "collectionsEmptyTitle": "Aucune collection de vecteurs",
+              "collectionsEmptyTitle": "Aucune base de données vectorielle",
               "collectionsEmptyText": "Les collections apparaissent quand un module indexe des embeddings. Écrire un vecteur dans une nouvelle collection la crée.",
               "vectorsEmptyTitle": "Cette collection ne contient aucun vecteur",
               "vectorsEmptyText": "Ajoutez-en un avec son vecteur et ses métadonnées, ou laissez le module d’indexation écrire ici.",
@@ -8900,7 +8900,7 @@
               "unavailable": {
                 "off": "Les instantanés sont désactivés : ils nécessitent le stockage d’objets et {setting}.",
                 "unsupported": "Ce triple store ne garde pas de graphes nommés qu’il peut vider un par un : les instantanés ne sont pas disponibles.",
-                "noJobs": "L’hôte des jobs est indisponible : les instantanés s’exécutent comme des jobs d’Orchestrations."
+                "noJobs": "L’hôte des jobs est indisponible : les instantanés s’exécutent comme des jobs d’Automatisations."
               },
               "title": "Instantanés",
               "intro": "Chaque graphe nommé, écrit dans le stockage d’objets{hasSchedule, select, true { selon le planning {schedule}{hasTimeZone, select, true { ({timeZone})} other {}}} other {}}{hasRetention, select, true { ; les {retention} plus récents sont conservés} other {}}.",
@@ -9070,7 +9070,7 @@
             "description": "Les agents du moteur et des modules distants"
           },
           "orchestrations": {
-            "title": "Orchestrations",
+            "title": "Automatisations",
             "description": "Les tâches planifiées et workflows des modules : leurs planifications, exécutions et échecs"
           },
           "nats": {
@@ -9159,7 +9159,7 @@
           "noEngine": "Aucun module chargé.",
           "module": "Module",
           "name": "Nom",
-          "orchestrations": "Orchestrations",
+          "orchestrations": "Automatisations",
           "jobs": "Tâches planifiées",
           "remoteTitle": "Modules distants",
           "remoteDescription": "Enregistrés dans la découverte NATS, une ligne par module.",
@@ -9547,7 +9547,7 @@
             "unknown": "Inconnu"
           },
           "kind": {
-            "job": "orchestration",
+            "job": "automatisation",
             "workflow": "workflow",
             "pipeline": "pipeline"
           },
@@ -9597,21 +9597,21 @@
           "runNow": "Exécuter maintenant",
           "countRuns": "{total, plural, one {# exécution} other {# exécutions}}",
           "countRunsOf": "{shown} sur {total, plural, one {# exécution} other {# exécutions}}",
-          "countJobs": "{total, plural, one {# orchestration} other {# orchestrations}}",
-          "countJobsOf": "{shown} sur {total, plural, one {# orchestration} other {# orchestrations}}",
-          "viewsLabel": "Vues des orchestrations",
+          "countJobs": "{total, plural, one {# automatisation} other {# automatisations}}",
+          "countJobsOf": "{shown} sur {total, plural, one {# automatisation} other {# automatisations}}",
+          "viewsLabel": "Vues des automatisations",
           "notDeclared": "Aucun module chargé ou enregistré ne déclare plus cette tâche.",
-          "loading": "Chargement des orchestrations…",
+          "loading": "Chargement des automatisations…",
           "periodLast": "sur les dernières {hours} h",
           "periodFrame": "sur cette période de {hours} h",
-          "toolbar": "Barre d’outils des orchestrations",
-          "search": "Rechercher des orchestrations…",
+          "toolbar": "Barre d’outils des automatisations",
+          "search": "Rechercher des automatisations…",
           "runsToolbar": "Barre d’outils des exécutions",
           "onlyStatuses": "Uniquement les exécutions : {statuses}.",
           "showEveryRun": "Afficher toutes les exécutions",
           "table": {
             "columns": {
-              "name": "Orchestration",
+              "name": "Automatisation",
               "module": "Module",
               "kind": "Genre",
               "type": "Planifications/Capteurs",
@@ -9628,7 +9628,7 @@
             },
             "none": "Aucune",
             "export": {
-              "name": "Orchestration",
+              "name": "Automatisation",
               "module": "Module",
               "kind": "Genre",
               "type": "Type",
@@ -9638,7 +9638,7 @@
               "last": "Dernière exécution",
               "lastStatus": "Statut de la dernière exécution"
             },
-            "exportTitle": "Orchestrations",
+            "exportTitle": "Automatisations",
             "pauseSchedule": "Mettre en pause la planification de {name}",
             "resumeSchedule": "Reprendre la planification de {name}",
             "activeAdmin": "Active : un administrateur de la plateforme la met en pause",
@@ -9646,12 +9646,12 @@
             "autoPaused": "{reason}. Une exécution de test toutes les quelques heures la reprend dès qu’elle réussit. {hint}",
             "active": "Active",
             "paused": "En pause",
-            "empty": "Aucune orchestration pour l’instant",
+            "empty": "Aucune automatisation pour l’instant",
             "emptyDescription": "Les modules déclarent des tâches avec JobDescriptor ou le décorateur @job, et des workflows avec @workflow ; ils apparaissent ici avec leurs planifications et leurs exécutions.",
-            "label": "Orchestrations",
+            "label": "Automatisations",
             "schedule": "Planification",
             "run": "Exécuter",
-            "noun": "orchestrations",
+            "noun": "automatisations",
             "instances": "{count, plural, one {# instance active} other {# instances actives}}",
             "remote": "distant{count, plural, =1 {} other { ×#}}",
             "stopLabel": "Arrêter {name}",
@@ -9661,7 +9661,7 @@
           },
           "runsTable": {
             "columns": {
-              "job": "Orchestration",
+              "job": "Automatisation",
               "trigger": "Type",
               "started": "Début",
               "duration": "Durée",
@@ -9904,7 +9904,7 @@
           "organizations": "Organisations",
           "users": "Utilisateurs",
           "groups": "Groupes",
-          "policies": "Stratégies",
+          "policies": "Permissions",
           "features": "Fonctionnalités",
           "coreServices": "Services principaux",
           "modules": "Modules",
@@ -9917,9 +9917,9 @@
           "datasets": "Jeux de données",
           "files": "Fichiers",
           "ontologies": "Ontologies",
-          "orchestrations": "Orchestrations",
+          "orchestrations": "Automatisations",
           "search": "Recherche",
-          "vectors": "Vecteurs",
+          "vectors": "Bases de données vectorielles",
           "overview": "Vue d’ensemble",
           "services": "Services",
           "discovery": "Découverte",
@@ -9993,9 +9993,9 @@
           "newOrganizations": "Nouvelles organisations · leur première offre"
         },
         "subtitles": {
-          "policies": "Chaque stratégie, rôles intégrés compris, et qui la détient à quel niveau",
+          "policies": "Chaque permission, rôles intégrés compris, et qui la détient à quel niveau",
           "groups": "Des groupes de personnes, ce que chacun détient, et les revendications de connexion qui les remplissent",
-          "serviceAccounts": "Les comptes sous lesquels agissent les modules et les scripts, avec leurs stratégies et leurs clés",
+          "serviceAccounts": "Les comptes sous lesquels agissent les modules et les scripts, avec leurs permissions et leurs clés",
           "approvals": "Ce que chaque module demande à faire, approuvé ou restreint avant son exécution",
           "simulator": "Demandez à l’IAM si quelqu’un peut faire quelque chose, et quelle instruction en décide"
         }
@@ -10023,7 +10023,7 @@
           "unreachable": "Inaccessible"
         },
         "forbidden": "Seul un administrateur de la plateforme peut lister les lecteurs.",
-        "footnote": "Les lecteurs sont définis dans la configuration de la plateforme (<code>services.object_storage</code>). Les rôles et les stratégies décident qui ouvre quel dossier d’un lecteur. Le statut est une petite lecture du stockage, faite à l’ouverture de la page."
+        "footnote": "Les lecteurs sont définis dans la configuration de la plateforme (<code>services.object_storage</code>). Les rôles et les permissions décident qui ouvre quel dossier d’un lecteur. Le statut est une petite lecture du stockage, faite à l’ouverture de la page."
       },
       "models": {
         "subtitle": "Avec quels modèles les personnes discutent directement, par niveau. Le modèle propre d’un agent est toujours autorisé.",
@@ -10050,7 +10050,7 @@
       },
       "workflows": {
         "count": "{filtered, select, yes {{shown, number} sur {total, plural, one {# workflow} other {# workflows}}} other {{total, plural, one {# workflow} other {# workflows}}}}",
-        "description": "Chaque workflow et pipeline des modules de la plateforme, et si Orchestrations l’affiche. Les espaces de travail les activent dans leurs propres paramètres.",
+        "description": "Chaque workflow et pipeline des modules de la plateforme, et si Automatisations l’affiche. Les espaces de travail les activent dans leurs propres paramètres.",
         "loading": "Chargement des workflows…",
         "emptyTitle": "Aucun workflow",
         "emptyDescription": "Les modules de la plateforme ne déclarent aucun workflow ni pipeline.",
@@ -10059,7 +10059,7 @@
           "name": "Nom",
           "type": "Type",
           "module": "Module",
-          "orchestration": "Orchestrations"
+          "orchestration": "Automatisations"
         },
         "exportColumns": {
           "name": "Nom",
@@ -10067,7 +10067,7 @@
           "type": "Type",
           "module": "Module",
           "description": "Description",
-          "orchestration": "Orchestrations"
+          "orchestration": "Automatisations"
         },
         "shown": "Affiché",
         "apiOnly": "Agents et API uniquement",
@@ -10134,7 +10134,7 @@
           "pagesLabel": "Pages de la table",
           "rowsRange": "Lignes {from, number} à {to, number} sur {total, number}",
           "pageOf": "Page {page, number} sur {count, number}",
-          "footnote": "Vue en lecture seule de la table de la base de données. Cliquez sur une ligne pour l’ouvrir. Les identifiants (empreintes de mots de passe et de jetons, jetons de connexion, clés d’API, secrets) sont masqués, et les valeurs longues sont coupées à {limit, number} caractères."
+          "footnote": "Vue en lecture seule de la table de la base de données. Cliquez sur une ligne pour l’ouvrir. Les identifiants (empreintes de mots de passe et de jetons, jetons de connexion, clés API, secrets) sont masqués, et les valeurs longues sont coupées à {limit, number} caractères."
         },
         "row": {
           "removeAdminConfirm": "Retirer l’accès administrateur de la plateforme à {name} ?",
@@ -10205,7 +10205,7 @@
         "count": "{count, plural, one {# utilisateur} other {# utilisateurs}}",
         "filteredCount": "{shown, number} sur {total, plural, one {# utilisateur} other {# utilisateurs}}",
         "subtitle": "Chaque compte de la plateforme, et les personnes invitées qui ne se sont pas encore connectées",
-        "holdersSubtitle": "Les personnes qui détiennent un rôle ou une stratégie sur la plateforme",
+        "holdersSubtitle": "Les personnes qui détiennent un rôle ou une permission sur la plateforme",
         "exportWaitsForRoles": "Disponible une fois tous les rôles lus",
         "create": "Créer un utilisateur",
         "searchPlaceholder": "Rechercher un nom, un e-mail, un ID IAM, un statut, une organisation…",
@@ -10269,16 +10269,16 @@
         "deleteConfirm": "Saisissez <strong>{email}</strong> pour supprimer le compte.",
         "typeToConfirm": "Saisissez {email} pour confirmer",
         "deleteAccount": "Supprimer le compte",
-        "footnote": "Une ligne ouvre la page de la personne, où ses rôles, groupes et stratégies à chaque niveau sont visibles, attachés et détachés, et où vous pouvez voir Nexus comme elle. La désactivation bloque sa connexion auprès du fournisseur d’identité et chaque appel d’API, et conserve ses données et ses appartenances. Personne ne se désactive, ne se supprime ni ne se rétrograde soi-même, et la plateforme garde toujours un administrateur.",
+        "footnote": "Une ligne ouvre la page de la personne, où ses rôles, groupes et permissions à chaque niveau sont visibles, attachés et détachés, et où vous pouvez voir Nexus comme elle. La désactivation bloque sa connexion auprès du fournisseur d’identité et chaque appel d’API, et conserve ses données et ses appartenances. Personne ne se désactive, ne se supprime ni ne se rétrograde soi-même, et la plateforme garde toujours un administrateur.",
         "deletion": {
           "heading": "Supprimer {email} retire :",
           "providerManaged": "Rien chez {provider} : ses personnes y sont gérées, supprimez donc aussi le compte là-bas.",
           "providerAccount": "Son compte chez le fournisseur d’identité, {provider}.",
-          "iamUser": "Son utilisateur IAM, <code>{user}</code>, avec {attachments, plural, one {# attachement de stratégie} other {# attachements de stratégie}} et son appartenance à {groups, plural, one {# groupe} other {# groupes}}.",
+          "iamUser": "Son utilisateur IAM, <code>{user}</code>, avec {attachments, plural, one {# attachement de permission} other {# attachements de permission}} et son appartenance à {groups, plural, one {# groupe} other {# groupes}}.",
           "memberships": "Ses appartenances :",
           "membership": "{role} de {label}",
           "noMembership": "Aucune appartenance à une organisation ou à un espace de travail.",
-          "sessions": "{sessions, plural, one {# session connectée} other {# sessions connectées}} et {keys, plural, one {# clé d’API} other {# clés d’API}}.",
+          "sessions": "{sessions, plural, one {# session connectée} other {# sessions connectées}} et {keys, plural, one {# clé API} other {# clés API}}.",
           "invitations": "{count, plural, one {# invitation en attente} other {# invitations en attente}}.",
           "staysHeading": "Ce qui reste :",
           "staysIn": "Ce que cette personne a écrit dans ces espaces de travail (conversations, fichiers, graphes, agents…) y reste :",
@@ -10309,7 +10309,7 @@
         "person": {
           "noAccount": "Cette personne n’a pas encore de compte.",
           "organizations": "Organisations",
-          "organizationsHint": "Les organisations auxquelles elle appartient. Ses espaces de travail, groupes et stratégies y sont modifiés sur sa page dans chacune.",
+          "organizationsHint": "Les organisations auxquelles elle appartient. Ses espaces de travail, groupes et permissions y sont modifiés sur sa page dans chacune.",
           "noOrganization": "Dans aucune organisation.",
           "administers": "L’administre",
           "theirPage": "Sa page là-bas"
@@ -10553,7 +10553,7 @@
           "noticeWarning": "Cette clé expire dans 3 jours.",
           "noticeInfo": "Les membres voient cette page en lecture seule.",
           "statusLine": "Lire tous les graphes : activé.",
-          "emptyKeysTitle": "Aucune clé d’API pour l’instant",
+          "emptyKeysTitle": "Aucune clé API pour l’instant",
           "emptyKeysDescription": "Créez une clé pour appeler l’API depuis un script.",
           "createKey": "Créer une clé",
           "noMemberMatches": "Aucun membre ne correspond à « {query} »",
@@ -10650,8 +10650,8 @@
           "description": "Noms et colonnes des jeux de données"
         },
         "vectors": {
-          "label": "Vecteurs",
-          "description": "Noms des collections de vecteurs"
+          "label": "Bases de données vectorielles",
+          "description": "Noms des bases de données vectorielles"
         },
         "ontology": {
           "label": "Ontologie",
@@ -10694,13 +10694,13 @@
       },
       "hint": {
         "cap": {
-          "none": "Refusé : personne sous cette stratégie ne l’utilise, administrateurs compris, quoi qu’accorde une autre stratégie.",
+          "none": "Refusé : personne sous cette permission ne l’utilise, administrateurs compris, quoi qu’accorde une autre permission.",
           "admin": "Aucun plafond : le niveau de chaque personne décide.",
           "other": "Personne dans l’espace de travail ne dépasse {level, select, read {Lecture} write {Écriture} other {Administration}}, administrateurs compris ; en dessous, le niveau de chaque personne s’applique toujours."
         },
         "grant": {
-          "none": "Cette stratégie n’en accorde rien.",
-          "other": "Qui détient cette stratégie va jusqu’à {level, select, read {Lecture} write {Écriture} other {Administration}}, dans les limites de l’offre de l’espace de travail."
+          "none": "Cette permission n’en accorde rien.",
+          "other": "Qui détient cette permission va jusqu’à {level, select, read {Lecture} write {Écriture} other {Administration}}, dans les limites de l’offre de l’espace de travail."
         }
       },
       "apiErrors": {
@@ -10764,7 +10764,7 @@
       "title": "Ce qu’offre cet espace de travail",
       "intro": "Toute personne de {who} accède à ce qui est activé ici ; son niveau (Lecteur, Membre, Administrateur de l’espace de travail) décide de ce qu’elle peut en faire. C’est aussi le plafond de l’espace de travail : rien de ce qui est donné ici ne va au-delà. Un module ajouté à la plateforme n’est offert nulle part tant qu’il n’est pas activé ici.",
       "readOnly": "Lecture seule : IAM ne vous permet pas de modifier {name}.",
-      "noPolicy": "Cet espace de travail n’a pas encore de stratégie d’accès.",
+      "noPolicy": "Cet espace de travail n’a pas encore de permission d’accès.",
       "features": {
         "loading": "Chargement des fonctionnalités…",
         "none": "Aucune fonctionnalité n’est activée sur ce déploiement.",
@@ -10873,30 +10873,30 @@
       "deleteConfirm": {
         "title": "Supprimer {name} ?",
         "thisGroup": "ce groupe",
-        "description": "Ses membres perdent ce qu’il leur donnait. Ses stratégies restent, attachées à personne par son intermédiaire.",
+        "description": "Ses membres perdent ce qu’il leur donnait. Ses permissions restent, attachées à personne par son intermédiaire.",
         "confirm": "Supprimer le groupe"
       },
       "page": {
         "memberKind": "{kind, select, service_account {Compte de service} group {Groupe} other {Personne}}",
         "memberAdded": "{name} ajouté au groupe.",
         "memberRemoved": "{name} retiré du groupe.",
-        "policiesAttached": "{count, plural, one {{name} attachée à {where}.} other {# stratégies attachées à {where}.}}",
+        "policiesAttached": "{count, plural, one {{name} attachée à {where}.} other {# permissions attachées à {where}.}}",
         "createdBut": "Le groupe a été créé, mais : {error}",
         "openGroup": "Ouvrir le groupe",
         "newGroup": "Nouveau groupe",
         "ownedBy": "Appartient à {name}",
         "readOnlyHere": "· lecture seule ici : il se modifie à son niveau",
-        "newIntro": "Nommez le groupe, puis attachez ses stratégies et ajoutez ses membres ci-dessous.",
+        "newIntro": "Nommez le groupe, puis attachez ses permissions et ajoutez ses membres ci-dessous.",
         "nameAria": "Nom du groupe",
         "namePlaceholder": "Son nom, par ex. Analystes",
         "descriptionAria": "Description du groupe",
         "descriptionPlaceholder": "À quoi sert le groupe, par ex. Les analystes de l’équipe commerciale",
         "policies": {
-          "descNew": "Les stratégies qu’il détiendra, à {where}.",
-          "descAbove": "Détenu plus haut : ses stratégies se modifient à son niveau.",
-          "descHeld": "Les stratégies qu’il détient, à chaque niveau que vous pouvez lister.",
-          "attach": "Attacher des stratégies",
-          "none": "Aucune stratégie pour l’instant.",
+          "descNew": "Les permissions qu’il détiendra, à {where}.",
+          "descAbove": "Détenu plus haut : ses permissions se modifient à son niveau.",
+          "descHeld": "Les permissions qu’il détient, à chaque niveau que vous pouvez lister.",
+          "attach": "Attacher des permissions",
+          "none": "Aucune permission pour l’instant.",
           "scopeTitle": "Où elle s’applique",
           "removeNamed": "Retirer {name}",
           "empty": "Rien de ce que vous pouvez lister n’est attaché à ce groupe."
@@ -10962,11 +10962,11 @@
       "empty": "Aucun compte de service.",
       "deleteConfirm": {
         "title": "Supprimer le compte de service ?",
-        "description": "Supprimer <strong>{name}</strong> révoque ses clés et détache ses stratégies.",
+        "description": "Supprimer <strong>{name}</strong> révoque ses clés et détache ses permissions.",
         "confirm": "Supprimer le compte de service"
       },
       "policies": {
-        "title": "Stratégies des comptes de service",
+        "title": "Permissions des comptes de service",
         "intro": "Ce avec quoi agissent les comptes propres à IAM et chaque module. Géré par IAM et les approbations de modules : en lecture seule, et affiché nulle part ailleurs.",
         "statements": "Instructions"
       },
@@ -11000,7 +11000,7 @@
       "findPlaceholder": "Trouver une personne par nom, e-mail ou id",
       "filterPlaceholder": "Filtrer par nom, e-mail ou id",
       "columns": {
-        "policies": "Stratégies ici",
+        "policies": "Permissions ici",
         "viaGroups": "Par les groupes"
       },
       "openNamed": "Ouvrir {name}",
@@ -11014,18 +11014,18 @@
       "keep": "Conserver",
       "detachNamed": "Détacher {policy} de {name}",
       "nobodyMatches": "Personne ne correspond.",
-      "nobodyHolds": "Personne ne détient de rôle ni de stratégie ici.",
+      "nobodyHolds": "Personne ne détient de rôle ni de permission ici.",
       "othersAria": "Autres résultats",
       "othersHeading": "Autres résultats : ils ne détiennent rien sur la plateforme",
       "person": {
         "heldFailed": "Ce qu’ils détiennent n’a pas pu être lu ({error}).",
         "groupsFailed": "Leurs groupes n’ont pas pu être lus ({error}).",
         "groupFailed": "Ce que donne {name} n’a pas pu être lu ({error}).",
-        "rolesAria": "Rôles et stratégies",
-        "rolesHeading": "Rôles et stratégies, à chaque niveau",
+        "rolesAria": "Rôles et permissions",
+        "rolesHeading": "Rôles et permissions, à chaque niveau",
         "empty": "Ils ne détiennent rien que vous puissiez lister.",
-        "attachAria": "Leur attacher une stratégie",
-        "attachHeading": "Attacher une stratégie",
+        "attachAria": "Leur attacher une permission",
+        "attachHeading": "Attacher une permission",
         "at": "À",
         "attachAt": "Attacher à",
         "noGroup": "Dans aucun groupe que vous pouvez voir."
@@ -11120,10 +11120,10 @@
           "users": "Les membres de cet espace de travail et leur rôle",
           "groups": "Des groupes de personnes, pour donner des droits à plusieurs à la fois",
           "analytics": "Comment les membres utilisent cet espace de travail",
-          "policies": "Les politiques qui décident qui peut faire quoi ici",
-          "features": "Les fonctionnalités de Nexus qu’une politique accorde, et jusqu’à quel niveau",
+          "policies": "Les permissions qui décident qui peut faire quoi ici",
+          "features": "Les fonctionnalités de Nexus qu’une permission accorde, et jusqu’à quel niveau",
           "core-services": "Jusqu’où vont les personnes avec chaque service du moteur : graphes, fichiers, vecteurs…",
-          "modules": "Ce qu’une politique accorde de chaque module : ses agents, applications et workflows",
+          "modules": "Ce qu’une permission accorde de chaque module : ses agents, applications et workflows",
           "agents": "Les agents que vous pouvez utiliser ici, et ceux que cet espace de travail construit",
           "apps": "Les applications de module que vous pouvez ouvrir ici",
           "datasets": "Les jeux de données que cet espace de travail utilise, par espace de noms",
@@ -11134,7 +11134,7 @@
           "ontologies": "Les ontologies disponibles dans cet espace de travail",
           "search": "Ce que la recherche parcourt : ses sources et ses sujets",
           "skills": "Des prompts réutilisables, lancés dans le chat avec /{slug}",
-          "vectors": "Les collections de vecteurs que cet espace de travail utilise",
+          "vectors": "Les bases de données vectorielles que cet espace de travail utilise",
           "workflows": "Les workflows et pipelines de module de cet espace de travail",
           "orchestrations": "Les tâches, workflows et pipelines des modules que cet espace de travail propose"
         },
@@ -11145,7 +11145,7 @@
           "users": "Les membres de l’organisation et leur rôle",
           "groups": "Des groupes de personnes, pour donner des droits à plusieurs à la fois",
           "analytics": "Comment les membres utilisent les espaces de travail de l’organisation",
-          "policies": "Les politiques qui décident qui peut faire quoi, ici et dans ses espaces de travail",
+          "policies": "Les permissions qui décident qui peut faire quoi, ici et dans ses espaces de travail",
           "features": "Les fonctionnalités de Nexus que ses espaces de travail peuvent proposer, et jusqu’à quel niveau",
           "core-services": "Jusqu’où vont les personnes avec chaque service du moteur, dans chaque espace de travail",
           "modules": "Ce que ses espaces de travail peuvent proposer de chaque module",
@@ -11153,7 +11153,7 @@
           "apps": "Les applications de module que ses espaces de travail peuvent proposer",
           "orchestrations": "Les tâches, workflows et pipelines des modules que ses espaces de travail peuvent proposer",
           "datasets": "Les espaces de noms de jeux de données qu’elle ferme à ses espaces de travail",
-          "vectors": "Les collections de vecteurs qu’elle ferme à ses espaces de travail",
+          "vectors": "Les bases de données vectorielles qu’elle ferme à ses espaces de travail",
           "models": "Les modèles de chat que ses espaces de travail peuvent utiliser",
           "search": "Les sources de recherche que ses espaces de travail peuvent proposer",
           "files": "Les fichiers que ses espaces de travail peuvent donner à leurs membres",
@@ -11170,7 +11170,7 @@
           "users": "Chaque compte, et ce qu’il détient à chaque niveau",
           "workflows": "Chaque workflow et pipeline des modules, en lecture seule",
           "access-groups": "Des groupes de personnes, pour donner des droits à plusieurs à la fois",
-          "access-policies": "Les politiques qui décident qui peut faire quoi, à chaque niveau",
+          "access-policies": "Les permissions qui décident qui peut faire quoi, à chaque niveau",
           "access-features": "Les fonctionnalités de Nexus qu’une organisation propose à ses espaces de travail",
           "access-core-services": "Jusqu’où vont les membres d’une organisation avec chaque service du moteur",
           "access-modules": "Ce qu’une organisation propose de chaque module",
@@ -11182,7 +11182,7 @@
           "features-models": "Les modèles de chat que les espaces de travail d’une organisation peuvent utiliser",
           "features-ontologies": "Les fichiers d’ontologie que les espaces de travail d’une organisation peuvent proposer",
           "features-search": "Les sources de recherche que les espaces de travail d’une organisation peuvent proposer",
-          "features-vectors": "Les collections de vecteurs qu’une organisation ferme à ses espaces de travail",
+          "features-vectors": "Les bases de données vectorielles qu’une organisation ferme à ses espaces de travail",
           "access-service-accounts": "Les comptes sous lesquels agissent les modules et les scripts",
           "access-approvals": "Ce que chaque module demande à faire, approuvé avant son exécution",
           "access-simulator": "Demander si quelqu’un peut faire quelque chose, et pourquoi",
@@ -11209,7 +11209,7 @@
           "service-source_control": "Les dépôts connectés à la plateforme",
           "service-coding_environment": "Les environnements de code à distance",
           "service-triple_store": "Le triple store et ses graphes",
-          "service-vector_store": "Des collections de vecteurs d’embedding",
+          "service-vector_store": "Des bases de données vectorielles",
           "service-document": "Le magasin de documents et ses collections",
           "service-dataset": "Le magasin de jeux de données et ses espaces de noms",
           "service-object_storage": "Les buckets et fichiers du stockage d’objets",
@@ -11263,11 +11263,11 @@
     "page": {
       "manage": "Gérer",
       "unavailable": "Accès indisponible.",
-      "refused": "Vous ne pouvez pas gérer {section, select, groups {les groupes} policies {les stratégies} serviceAccounts {les comptes de service} approvals {les approbations de modules} other {le simulateur}} ici."
+      "refused": "Vous ne pouvez pas gérer {section, select, groups {les groupes} policies {les permissions} serviceAccounts {les comptes de service} approvals {les approbations de modules} other {le simulateur}} ici."
     },
     "sections": {
       "groups": "Groupes",
-      "policies": "Stratégies",
+      "policies": "Permissions",
       "serviceAccounts": "Comptes de service",
       "approvals": "Approbations de modules",
       "simulator": "Simulateur"
@@ -11291,9 +11291,9 @@
       "platformAccess": "Accès à la plateforme (automatique)"
     },
     "list": {
-      "badge": "{kind, select, group {{count, plural, one {# groupe} other {# groupes}}} policy {{count, plural, one {# stratégie} other {# stratégies}}} other {{count, plural, one {# compte de service} other {# comptes de service}}}}",
-      "badgeMore": "{kind, select, group {{count}+ groupes} policy {{count}+ stratégies} other {{count}+ comptes de service}}",
-      "shown": "{shown} sur {kind, select, group {{total, plural, one {# groupe} other {# groupes}}} policy {{total, plural, one {# stratégie} other {# stratégies}}} other {{total, plural, one {# compte de service} other {# comptes de service}}}}",
+      "badge": "{kind, select, group {{count, plural, one {# groupe} other {# groupes}}} policy {{count, plural, one {# permission} other {# permissions}}} other {{count, plural, one {# compte de service} other {# comptes de service}}}}",
+      "badgeMore": "{kind, select, group {{count}+ groupes} policy {{count}+ permissions} other {{count}+ comptes de service}}",
+      "shown": "{shown} sur {kind, select, group {{total, plural, one {# groupe} other {# groupes}}} policy {{total, plural, one {# permission} other {# permissions}}} other {{total, plural, one {# compte de service} other {# comptes de service}}}}",
       "filterColumn": "Filtrer {column}"
     },
     "holdings": {
@@ -11301,7 +11301,7 @@
       "confirmVerb": "{verb, select, remove {Confirmer le retrait} other {Confirmer le détachement}}",
       "keep": "Conserver",
       "columns": {
-        "policy": "Rôle ou stratégie",
+        "policy": "Rôle ou permission",
         "scopeHint": "Où elle s’applique",
         "through": "Via"
       },
@@ -11320,23 +11320,23 @@
         "container": "{kind, select, organization {Organisation {id}} workspace {Espace de travail {id}} other {{type} {id}}}{hasParent, select, yes { de {parent}} other {}}{below, select, organization { et ses espaces de travail} yes { et tout ce qu’il contient} other {}}"
       },
       "form": {
-        "aria": "Attacher une stratégie",
-        "policyAria": "Stratégie à attacher",
-        "choose": "Choisissez une stratégie",
-        "none": "Aucune stratégie ne peut être attachée ici",
+        "aria": "Attacher une permission",
+        "policyAria": "Permission à attacher",
+        "choose": "Choisissez une permission",
+        "none": "Aucune permission ne peut être attachée ici",
         "to": "À",
         "principalAria": "Principal auquel l’attacher",
         "principalPlaceholder": "Identifiant d’une personne, d’un groupe ou d’un compte de service",
-        "submit": "Attacher la stratégie"
+        "submit": "Attacher la permission"
       }
     },
     "simulator": {
       "reason": {
         "allow": "Une instruction l’autorise et aucun Deny ne l’exclut.",
         "explicitDeny": "Une instruction Deny correspond : un Deny explicite l’emporte toujours.",
-        "implicitDeny": "Aucune instruction ne l’autorise : tout est refusé sauf ce qu’une stratégie autorise.",
+        "implicitDeny": "Aucune instruction ne l’autorise : tout est refusé sauf ce qu’une permission autorise.",
         "suspended": "Le principal est suspendu ou supprimé : tout lui est refusé.",
-        "sealed": "La ressource est scellée : seul son propriétaire l’ouvre, quoi que disent les stratégies."
+        "sealed": "La ressource est scellée : seul son propriétaire l’ouvre, quoi que disent les permissions."
       },
       "allowed": "Autorisé",
       "denied": "Refusé",
@@ -11348,7 +11348,7 @@
       "facts": {
         "effect": "Effet",
         "heldBy": "Détenue par",
-        "policy": "Stratégie",
+        "policy": "Permission",
         "statement": "Instruction",
         "attachment": "Attachement",
         "attachedAt": "Attachée sur",
@@ -11409,40 +11409,40 @@
         "revision": "Révision",
         "heldBy": "Détenue par"
       },
-      "heldOnly": "Vous pouvez voir ici qui détient cette stratégie, mais pas lire ce qu’elle autorise.",
+      "heldOnly": "Vous pouvez voir ici qui détient cette permission, mais pas lire ce qu’elle autorise.",
       "levelGrants": "Ce que {name} accorde",
-      "levelNote": "Une stratégie de niveau générique, écrite une fois et détenue par son groupe de niveau : elle ne s’applique que dans les espaces de travail dont chaque personne est membre. Lecture seule.",
-      "subPolicy": "Sous-stratégie",
-      "managedHint": "Gérée : IAM écrit cette stratégie, lecture seule",
+      "levelNote": "Une permission de niveau générique, écrite une fois et détenue par son groupe de niveau : elle ne s’applique que dans les espaces de travail dont chaque personne est membre. Lecture seule.",
+      "subPolicy": "Sous-permission",
+      "managedHint": "Gérée : IAM écrit cette permission, lecture seule",
       "levelBadge": "niveau",
       "offerHint": "Ce que l’espace de travail propose : modifié par des interrupteurs sur sa page",
       "offerBadge": "offre de l’espace de travail",
       "fromGeneralHint": "Défini dans Paramètres de l’espace de travail › Général › Fonctionnalités. Modifié ici, Général l’affiche en lecture seule.",
       "fromGeneralBadge": "géré depuis Général",
-      "create": "Créer une stratégie",
+      "create": "Créer une permission",
       "searchPlaceholder": "Rechercher un nom, un identifiant, un propriétaire…",
-      "searchLabel": "Rechercher des stratégies",
-      "loadingMore": "Chargement des stratégies : {count} pour l’instant ; une recherche ou un filtre porte sur celles déjà lues.",
-      "openRow": "Ouvrir la stratégie",
+      "searchLabel": "Rechercher des permissions",
+      "loadingMore": "Chargement des permissions : {count} pour l’instant ; une recherche ou un filtre porte sur celles déjà lues.",
+      "openRow": "Ouvrir la permission",
       "deleteAsk": "Supprimer {name} ?",
       "confirmDelete": "Confirmer la suppression",
       "keep": "Conserver",
       "openNamed": "Ouvrir {name}",
-      "noMatch": "Aucune stratégie ne correspond à la recherche et aux filtres actuels.",
-      "empty": "Aucune stratégie.",
-      "heldTable": "Stratégies détenues ici",
+      "noMatch": "Aucune permission ne correspond à la recherche et aux filtres actuels.",
+      "empty": "Aucune permission.",
+      "heldTable": "Permissions détenues ici",
       "openHeld": "Voir qui la détient",
-      "noneHeld": "Aucune stratégie n’est détenue ici.",
-      "createOnly": "Vous pouvez créer des stratégies ici, mais pas les lister.",
-      "sectionLabel": "Stratégie {name}",
+      "noneHeld": "Aucune permission n’est détenue ici.",
+      "createOnly": "Vous pouvez créer des permissions ici, mais pas les lister.",
+      "sectionLabel": "Permission {name}",
       "text": {
         "format": "Format",
         "formatLabel": "Format du texte",
-        "document": "Document de la stratégie"
+        "document": "Document de la permission"
       },
       "attachDialog": {
         "failed": "Impossible de l’attacher",
-        "description": "Saisissez un nom, une adresse e-mail ou un identifiant. La stratégie est attachée à la personne choisie, sur {where}.",
+        "description": "Saisissez un nom, une adresse e-mail ou un identifiant. La permission est attachée à la personne choisie, sur {where}.",
         "searchPlaceholder": "Rechercher une personne, un groupe ou un compte de service",
         "searchLabel": "Rechercher à qui l’attacher",
         "nobody": "Personne ici à qui l’attacher.",
@@ -11464,13 +11464,13 @@
         "attached": "Attachée à {name} sur {where}.",
         "attach": "Attacher",
         "attachRole": "Attacher ce rôle",
-        "attachPolicy": "Attacher cette stratégie"
+        "attachPolicy": "Attacher cette permission"
       },
       "suggest": {
         "matches": "{count, plural, one {correspond à # action} other {correspond à # actions}}",
         "everyService": "toutes les actions de {service}",
-        "scopeHolds": "ce que contient la portée à laquelle la stratégie est attachée",
-        "scopeItself": "la portée à laquelle la stratégie est attachée, elle-même",
+        "scopeHolds": "ce que contient la portée à laquelle la permission est attachée",
+        "scopeItself": "la portée à laquelle la permission est attachée, elle-même",
         "variable": "une variable",
         "grantableBadge": "accordable",
         "grantableDetail": "ce sur quoi vous pouvez l’accorder",
@@ -11486,32 +11486,32 @@
       "editor": {
         "fixBeforeLeaving": "Corrigez les erreurs avant de quitter la vue texte.",
         "fixBeforeConverting": "Corrigez les erreurs avant de convertir en {format}.",
-        "sectionLabel": "Stratégie {name}",
-        "newPolicy": "Nouvelle stratégie",
-        "managed": "Gérée : IAM écrit cette stratégie",
-        "parentLabel": "Stratégie parente",
-        "subPolicyOf": "Sous-stratégie de <parent></parent> : elle n’accorde jamais plus que sa stratégie parente.",
-        "ownerLabel": "Propriétaire de la stratégie",
-        "readOnlyThere": "Vous ne pouvez pas y modifier les stratégies, elle est donc en lecture seule ici.",
+        "sectionLabel": "Permission {name}",
+        "newPolicy": "Nouvelle permission",
+        "managed": "Gérée : IAM écrit cette permission",
+        "parentLabel": "Permission parente",
+        "subPolicyOf": "Sous-permission de <parent></parent> : elle n’accorde jamais plus que sa permission parente.",
+        "ownerLabel": "Propriétaire de la permission",
+        "readOnlyThere": "Vous ne pouvez pas y modifier les permissions, elle est donc en lecture seule ici.",
         "editAtOwner": "Vous la modifiez chez son propriétaire : le générateur y propose ce que vous pouvez accorder.",
         "openAtOwner": "L’ouvrir chez son propriétaire",
-        "nameLabel": "Nom de la stratégie",
-        "parentField": "Sous-stratégie de",
-        "noParent": "Aucune stratégie parente",
+        "nameLabel": "Nom de la permission",
+        "parentField": "Sous-permission de",
+        "noParent": "Aucune permission parente",
         "startFrom": "Partir de",
         "startFromLabel": "Partir d’un rôle intégré",
         "nothing": "Rien",
         "theRole": "Le rôle {role}",
-        "descriptionLabel": "Description de la stratégie",
-        "subPolicies": "Sous-stratégies",
+        "descriptionLabel": "Description de la permission",
+        "subPolicies": "Sous-permissions",
         "subsHint": "Aucune n’accorde jamais plus que celle-ci",
-        "subsTitle": "Sous-stratégies",
-        "askingParent": "Interrogation d’IAM sur cette stratégie parente…",
-        "parentOffers": "Le générateur ne propose que ce que la stratégie parente autorise et que vous pouvez accorder.",
-        "create": "Créer la stratégie",
+        "subsTitle": "Sous-permissions",
+        "askingParent": "Interrogation d’IAM sur cette permission parente…",
+        "parentOffers": "Le générateur ne propose que ce que la permission parente autorise et que vous pouvez accorder.",
+        "create": "Créer la permission",
         "configuration": "Configuration",
         "checking": "Vérification auprès d’IAM…",
-        "valid": "Stratégie valide.",
+        "valid": "Permission valide.",
         "configurationHint": "Ce qu’elle autorise et refuse : ses instructions, sous forme de formulaire, construites à partir d’une liste, ou sous forme de code.",
         "views": "Vue de l’éditeur",
         "advanced": "Avancé",
@@ -11519,7 +11519,7 @@
         "loadingGrantable": "Chargement de ce que vous pouvez accorder…",
         "noBuilder": "Ni générateur ni suggestions : {error}",
         "errors": "Erreurs de validation",
-        "conflict": "Quelqu’un d’autre a modifié cette stratégie depuis que vous l’avez ouverte.",
+        "conflict": "Quelqu’un d’autre a modifié cette permission depuis que vous l’avez ouverte.",
         "reloadTheirs": "Recharger sa version"
       }
     },
@@ -11544,7 +11544,7 @@
       "resourcesOf": "Ressources de l’instruction {n}",
       "addToResources": "Ajouter aux ressources de l’instruction {n}",
       "resourcePlaceholder": "{scoped} ou {absolute}",
-      "none": "Aucune instruction : cette stratégie n’autorise rien.",
+      "none": "Aucune instruction : cette permission n’autorise rien.",
       "add": "Ajouter une instruction"
     },
     "builder": {
@@ -11577,7 +11577,7 @@
       "pickResources": "Choisissez les ressources concernées par ces actions.",
       "pickActions": "Choisissez les actions autorisées sur ces ressources.",
       "nothingToGrant": "Vous ne détenez rien ici que vous puissiez accorder : écrivez plutôt des instructions dans la vue Instructions.",
-      "label": "Générateur de stratégie",
+      "label": "Générateur de permission",
       "searchLabel": "Rechercher dans le générateur",
       "searchPlaceholder": "Rechercher des éditeurs, des types de ressources et des actions",
       "kept": "{count, plural, one {# autre instruction reste telle qu’écrite (vue Instructions).} other {# autres instructions restent telles qu’écrites (vue Instructions).}}",
@@ -11587,7 +11587,7 @@
     "levelPolicies": {
       "external_viewer": "Un client sur un portail (#2047) : aucun rôle intégré. Fonctionnalités : chat, fichiers et applications ; l’agent et l’application de son groupe de portail, les fichiers de l’espace de travail, ses propres chats. L’ensemble de modèles des membres.",
       "viewer": "Lecture seule, dans les espaces de travail auxquels la personne appartient. Fonctionnalités : applications. Aucun modèle.",
-      "member": "Travailler dans les espaces de travail auxquels la personne appartient : lecture et écriture. Fonctionnalités : applications, chat, fichiers, jeux de données, graphe, cartes, ontologie, recherche, tâches et vecteurs. Les agents et applications de l’espace de travail, et l’ensemble de modèles des membres du déploiement.",
+      "member": "Travailler dans les espaces de travail auxquels la personne appartient : lecture et écriture. Fonctionnalités : applications, chat, fichiers, jeux de données, graphe, cartes, ontologie, recherche, tâches et bases de données vectorielles. Les agents et applications de l’espace de travail, et l’ensemble de modèles des membres du déploiement.",
       "admin": "Administrer un espace de travail : ses paramètres, ses personnes, ses workflows et ses cartes. Toutes les fonctionnalités, les workflows, pipelines et cartes de l’espace de travail, et tous les modèles."
     },
     "capabilityGroups": {
@@ -11672,7 +11672,7 @@
       },
       "bio": "Bio",
       "bioPlaceholder": "Bio dans cette organisation",
-      "roleNote": "Membres et les personnes de l’organisation pour commencer. Ajoutez son groupe d’administrateurs, les groupes d’un espace de travail pour l’y placer, ou une stratégie.",
+      "roleNote": "Membres et les personnes de l’organisation pour commencer. Ajoutez son groupe d’administrateurs, les groupes d’un espace de travail pour l’y placer, ou une permission.",
       "invitation": "Invitation",
       "notify": "Lui envoyer un e-mail d’invitation maintenant",
       "notifyNote": "Décoché : Nexus n’envoie aucun e-mail ; la personne est créée et reçoit ses accès, et Renvoyer sur sa ligne envoie l’invitation au moment où elle doit se connecter. Un fournisseur d’identité qui envoie son propre lien de vérification (Keycloak) l’envoie quand même à la création du compte.",
@@ -11699,9 +11699,9 @@
         "platform": "Les groupes de la plateforme dont cette personne fait partie. Un niveau s’applique dans tous ses espaces de travail."
       },
       "policiesHelp": {
-        "workspace": "Les stratégies qui lui sont attachées ici.",
-        "organization": "Les stratégies qui lui sont attachées dans cette organisation.",
-        "platform": "Les stratégies qui lui sont attachées partout (sans portée)."
+        "workspace": "Les permissions qui lui sont attachées ici.",
+        "organization": "Les permissions qui lui sont attachées dans cette organisation.",
+        "platform": "Les permissions qui lui sont attachées partout (sans portée)."
       },
       "workspacesHelp": "Les espaces de travail de l’organisation où cette personne travaille, et ceux qu’elle administre.",
       "managed": {
@@ -11722,13 +11722,13 @@
       "leave": {
         "title": "Retirer {name} de cet espace de travail ?",
         "titleNoName": "Retirer cette personne de cet espace de travail ?",
-        "description": "Cette personne le quitte : ses groupes, son niveau et les stratégies qui lui sont attachées ici. Son compte et ses autres espaces de travail restent.",
+        "description": "Cette personne le quitte : ses groupes, son niveau et les permissions qui lui sont attachées ici. Son compte et ses autres espaces de travail restent.",
         "confirm": "Retirer de l’espace de travail",
         "failed": "Impossible de retirer cette personne de l’espace de travail."
       },
       "detach": {
         "title": "Détacher {name} ?",
-        "description": "{hasWho, select, yes {{who}} other {Cette personne}} perdra ce que la stratégie {name} lui donne.",
+        "description": "{hasWho, select, yes {{who}} other {Cette personne}} perdra ce que la permission {name} lui donne.",
         "confirm": "Détacher"
       },
       "removeGroup": {
@@ -11749,12 +11749,12 @@
       "add": {
         "workspaces": "Ajouter des espaces de travail",
         "groups": "Ajouter des groupes",
-        "policies": "Ajouter des stratégies"
+        "policies": "Ajouter des permissions"
       },
       "empty": {
         "workspaces": "Dans aucun de ses espaces de travail.",
         "groups": "Dans aucun groupe ici.",
-        "policies": "Aucune stratégie ne lui est attachée ici."
+        "policies": "Aucune permission ne lui est attachée ici."
       }
     },
     "memberStatus": {
@@ -11764,13 +11764,13 @@
       "resend": "Renvoyer"
     },
     "roleChips": {
-      "policy": "{hasScope, select, yes {Stratégie qui lui est attachée à {scope}} other {Stratégie qui lui est attachée}}",
+      "policy": "{hasScope, select, yes {Permission qui lui est attachée à {scope}} other {Permission qui lui est attachée}}",
       "implied": "Cette personne y accède par son groupe d’administrateurs"
     },
     "roleEditor": {
       "removeAria": "Retirer {name}",
-      "addAria": "Ajouter un groupe ou une stratégie",
-      "addPlaceholder": "Ajouter un groupe ou une stratégie…",
+      "addAria": "Ajouter un groupe ou une permission",
+      "addPlaceholder": "Ajouter un groupe ou une permission…",
       "levelOption": "{name} (niveau, dans tous ses espaces de travail)"
     },
     "rolePicker": {
@@ -12074,7 +12074,7 @@
     "section": {
       "accessFailed": "L’accès aux statistiques n’a pas pu être lu.",
       "refusedTitle": "Vous ne pouvez pas lire ces statistiques",
-      "refusedDescription": "Votre rôle et vos stratégies ne vous permettent pas de lire les statistiques {scope, select, organization {de cette organisation} other {de cet espace de travail}}. Ses propriétaires et administrateurs le peuvent.",
+      "refusedDescription": "Votre rôle et vos permissions ne vous permettent pas de lire les statistiques {scope, select, organization {de cette organisation} other {de cet espace de travail}}. Ses propriétaires et administrateurs le peuvent.",
       "includeAdmins": "Inclure les administrateurs",
       "includeAdminsTitle": "Compter aussi les visites des administrateurs de la plateforme (réservé aux administrateurs de la plateforme)",
       "views": "Vues des statistiques"
