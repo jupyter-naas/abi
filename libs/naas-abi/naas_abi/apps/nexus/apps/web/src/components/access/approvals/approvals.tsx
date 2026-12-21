@@ -19,6 +19,7 @@ import {
   toggleResource,
   type Choice,
 } from './narrow-model';
+import { useSharedPendingApprovals } from './pending-approvals';
 import './approvals.css';
 
 const message = (e: unknown) => (e instanceof IamAdminError ? e.message : String(e));
@@ -31,6 +32,8 @@ export function ApprovalsView({ api, can, nonce }: PlatformViewProps) {
   const [status, setStatus] = useState<ManifestStatus | 'all'>('pending');
   const [items, setItems] = useState<ManifestView[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The settings nav's badge: counted again after a decision or a refresh, not a minute later.
+  const { reload: reloadPending } = useSharedPendingApprovals();
 
   const load = useCallback(async () => {
     try {
@@ -44,6 +47,15 @@ export function ApprovalsView({ api, can, nonce }: PlatformViewProps) {
   useEffect(() => {
     void load();
   }, [load, nonce]);
+
+  const decided = useCallback(async () => {
+    reloadPending();
+    await load();
+  }, [load, reloadPending]);
+
+  useEffect(() => {
+    if (nonce) reloadPending();
+  }, [nonce, reloadPending]);
 
   return (
     <div className="access-approval">
@@ -61,7 +73,7 @@ export function ApprovalsView({ api, can, nonce }: PlatformViewProps) {
       {items === null && !error && <p className="access-empty">{tc('loading')}</p>}
       {items?.length === 0 && <p className="access-empty">{t('empty', { status })}</p>}
       {items?.map((manifest) => (
-        <ManifestCard key={`${manifest.principal_id}/${manifest.sha256}`} api={api} can={can} manifest={manifest} onDecided={load} />
+        <ManifestCard key={`${manifest.principal_id}/${manifest.sha256}`} api={api} can={can} manifest={manifest} onDecided={decided} />
       ))}
     </div>
   );

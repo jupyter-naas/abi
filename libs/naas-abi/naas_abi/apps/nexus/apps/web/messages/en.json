@@ -9893,6 +9893,7 @@
         "noAccessBody": "The platform shows what your permissions let you open. Ask a platform administrator for access."
       },
       "jobsBadgeTitle": "{more, select, true {{count}+ failed runs} other {{count, plural, one {# failed run} other {# failed runs}}}} since you last looked",
+      "approvalsBadgeTitle": "{count, plural, one {# module waits for approval} other {# modules wait for approval}}",
       "nav": {
         "groups": {
           "access": "Access",

@@ -9893,6 +9893,7 @@
         "noAccessBody": "La plateforme affiche ce que vos permissions vous permettent d’ouvrir. Demandez l’accès à un administrateur de la plateforme."
       },
       "jobsBadgeTitle": "{more, select, true {{count}+ exécutions en échec} other {{count, plural, one {# exécution en échec} other {# exécutions en échec}}}} depuis votre dernière visite",
+      "approvalsBadgeTitle": "{count, plural, one {# module attend une approbation} other {# modules attendent une approbation}}",
       "nav": {
         "groups": {
           "access": "Accès",
