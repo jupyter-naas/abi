@@ -8,6 +8,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type ReactNode,
 } from 'react';
 import { Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -42,6 +43,12 @@ export interface DocumentsPreviewFrameProps {
   onSelectedIndexChange?: (index: number) => void;
   manualEdit?: boolean;
   onManualEditCommit?: (edits: DocumentsTextEdit[]) => void;
+  /**
+   * A phone's reading view: one column at the screen's width, the template's type at its
+   * own size, no A4 sheet. `footer` follows the text.
+   */
+  read?: boolean;
+  footer?: ReactNode;
 }
 
 /**
@@ -59,6 +66,9 @@ export interface DocumentsPreviewFrameProps {
  *
  * The iframe stays transparent (and a spinner shows) until the in-frame
  * bridge reports every ``<img>`` has loaded/errored, or the ready timeout.
+ *
+ * ``read`` (a phone) drops the sheets: the frame is the host's width at scale 1 and
+ * as tall as the text, so the page scrolls like a web article.
  */
 export const DocumentsPreviewFrame = forwardRef<
   DocumentsPreviewFrameHandle,
@@ -74,10 +84,14 @@ export const DocumentsPreviewFrame = forwardRef<
     onSelectedIndexChange,
     manualEdit = false,
     onManualEditCommit,
+    read = false,
+    footer,
   },
   ref,
 ) {
-  const { width: pageWidth, height: pageHeight } = documentsPageSize(html);
+  const { width: pageWidth, height: sheetHeight } = documentsPageSize(html);
+  // A reading column is as tall as its text: no sheet sets a floor.
+  const pageHeight = read ? 0 : sheetHeight;
   const hostRef = useRef<HTMLDivElement>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const manualEditRef = useRef(manualEdit);
@@ -98,12 +112,12 @@ export const DocumentsPreviewFrame = forwardRef<
     setDocHeight(pageHeight);
     void resolveDocumentsPreviewAssets(html, workspaceId, slug).then((resolved) => {
       if (cancelled) return;
-      setPreviewHtml(prepareSectionsPreviewHtml(resolved));
+      setPreviewHtml(prepareSectionsPreviewHtml(resolved, { read }));
     });
     return () => {
       cancelled = true;
     };
-  }, [html, workspaceId, slug, pageHeight]);
+  }, [html, workspaceId, slug, pageHeight, read]);
 
   useEffect(() => {
     if (imagesReady) return;
@@ -126,8 +140,8 @@ export const DocumentsPreviewFrame = forwardRef<
     const host = hostRef.current;
     if (!host) return;
     const { width } = host.getBoundingClientRect();
-    setScale(computeSectionsPreviewScale(width, undefined, pageWidth));
-  }, [pageWidth]);
+    setScale(read ? 1 : computeSectionsPreviewScale(width, undefined, pageWidth));
+  }, [pageWidth, read]);
 
   useLayoutEffect(() => {
     measureHost();
@@ -282,14 +296,14 @@ export const DocumentsPreviewFrame = forwardRef<
     [],
   );
 
-  const scaledW = pageWidth * scale;
+  const scaledW = read ? '100%' : pageWidth * scale;
   const scaledH = docHeight * scale;
-  const topPad = 24;
+  const topPad = read ? 0 : 24;
 
   return (
     <div
       ref={hostRef}
-      className={cn('absolute inset-0 overflow-auto bg-muted', className)}
+      className={cn('absolute inset-0 overflow-auto', read ? 'bg-background' : 'bg-muted', className)}
       onScroll={() => {
         if (!onSelectedIndexChange || ignoreScrollRef.current) return;
         const host = hostRef.current;
@@ -307,6 +321,8 @@ export const DocumentsPreviewFrame = forwardRef<
           width: scaledW,
           height: scaledH,
           marginTop: topPad,
+          // Until the text is measured, the spinner fills the screen.
+          minHeight: read && !imagesReady ? '100%' : undefined,
         }}
       >
         {previewHtml ? (
@@ -320,7 +336,7 @@ export const DocumentsPreviewFrame = forwardRef<
               imagesReady ? 'opacity-100' : 'opacity-0',
             )}
             style={{
-              width: pageWidth,
+              width: read ? '100%' : pageWidth,
               height: docHeight,
               transform: `scale(${scale})`,
               transformOrigin: 'top left',
@@ -337,6 +353,7 @@ export const DocumentsPreviewFrame = forwardRef<
           </div>
         )}
       </div>
+      {read && imagesReady ? footer : null}
     </div>
   );
 });

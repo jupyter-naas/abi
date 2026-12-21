@@ -2,26 +2,25 @@
 
 import { createContext, useContext, useEffect, useRef } from 'react';
 import { usePathname } from 'next/navigation';
-import { useIsMobile, isMobileViewport } from '@/hooks/use-is-mobile';
-import { MEDIA } from '@/lib/breakpoints';
+import { useIsMobile } from '@/hooks/use-is-mobile';
 import { ACTIVITY_PANE_WIDTH, CONTENT_MIN_WIDTH } from '@/lib/shell-columns';
-import { useViewport } from '@/lib/use-viewport';
+import { readViewport, useViewport, type Viewport } from '@/lib/use-viewport';
 import { useWorkspaceStore, type SidebarSection } from '@/stores/workspace';
 import { panelSectionOnPage } from './home-route';
 
 /** The side panes around the content: the feature column (or Workspaces), Activity, the Abi pane. */
 export type ShellPane = 'column' | 'activity' | 'ai';
 
-/** The tablet shell (#2101): 768-1023 px, but not a phone held sideways (the mobile shell's). */
-export function useIsTabletShell(): boolean {
-  const { size } = useViewport();
-  const isMobile = useIsMobile();
-  return size === 'tablet' && !isMobile;
+/**
+ * The tablet shell (#2101): 768-1023 px, but not a phone held sideways (the mobile shell's).
+ * An effect passes `readViewport()`: on a first load the hook still says desktop.
+ */
+export function isTabletShell(viewport: Viewport): boolean {
+  return viewport.size === 'tablet' && !viewport.mobile;
 }
 
-/** The same, read now: on a first load the hook still says desktop. */
-export function isTabletShellViewport(): boolean {
-  return window.matchMedia(MEDIA.tablet).matches && !isMobileViewport();
+export function useIsTabletShell(): boolean {
+  return isTabletShell(useViewport());
 }
 
 /** True inside a `ShellDrawer`: a pane there has no resize handle and lets the drawer cap it. */
@@ -119,7 +118,7 @@ export function useShellPanes(): { tablet: boolean; column: SidebarSection | nul
 
   // After the page's own effects: a pane a page opens on arrival stays closed on a tablet.
   useEffect(() => {
-    if (!isTabletShellViewport()) return;
+    if (!isTabletShell(readViewport())) return;
     const ws = useWorkspaceStore.getState();
     if (ws.contextPanelOpen) closeShellPane('ai');
     if (ws.activityPanelOpen) closeShellPane('activity');

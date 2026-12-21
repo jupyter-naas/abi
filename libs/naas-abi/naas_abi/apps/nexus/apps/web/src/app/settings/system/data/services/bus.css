@@ -15,7 +15,7 @@
   border: 1px solid var(--border-hex);
   border-radius: var(--org-border-radius, 0px);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--foreground-hex);
@@ -30,13 +30,13 @@
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   color: var(--muted-foreground-hex);
 }
 
 .data-bus-summary {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
 }
 
 .data-bus-preview {
@@ -76,7 +76,7 @@
 }
 
 .data-bus-envelope-facts dt {
-  font-size: 10px;
+  font-size: var(--font-size-micro);
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--muted-foreground-hex);

@@ -39,6 +39,8 @@
     /* Design tokens (px/hex) for vanilla CSS pages */
 
     /* Typography */
+    --font-size-micro: 10px; /* Tailwind text-micro */
+    --font-size-caption: 11px; /* Tailwind text-caption */
     --font-size-xs: 12px;
     --font-size-sm: 14px;
     --font-size-md: 16px;
@@ -304,6 +306,9 @@ textarea:focus,
  *   desktop  @media (min-width: 1024px)                         Tailwind lg:
  *   touch    @media (pointer: coarse)                           Tailwind coarse:
  *   no hover @media (hover: none)                               class hover-reveal
+ * Below the desktop (a phone or a tablet) is `@media (max-width: 1023px)`. A width that is the
+ * room a layout needs (a side panel beside a table, a KPI grid: 1100 and 1180 px; a container
+ * query) is a content width, not a breakpoint, and stays as it is.
  * ============================================ */
 
 /* On a touch screen, no field under 16px: iOS zooms the page on focus of one. The desktop keeps
@@ -343,6 +348,32 @@ textarea:focus,
   .hover-reveal {
     opacity: 1 !important;
     visibility: visible !important;
+  }
+}
+
+/* A horizontal scroller (a wide table, a chip row) fades the edge that hides more content:
+   `scroll-fade` and the `fadeProps` of `useScrollEdges` (hooks/use-scroll-edges.ts). On a phone,
+   `scroll-fade-end` fades the end alone: a table whose first column stays put while the rest
+   scrolls under it hides nothing at its start. */
+.scroll-fade[data-fade-end] {
+  mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent);
+}
+
+.scroll-fade[data-fade-start] {
+  mask-image: linear-gradient(to left, #000 calc(100% - 2rem), transparent);
+}
+
+.scroll-fade[data-fade-start][data-fade-end] {
+  mask-image: linear-gradient(to right, transparent, #000 2rem, #000 calc(100% - 2rem), transparent);
+}
+
+@media (max-width: 767px) {
+  .scroll-fade.scroll-fade-end[data-fade-start] {
+    mask-image: none;
+  }
+
+  .scroll-fade.scroll-fade-end[data-fade-end] {
+    mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent);
   }
 }
 
@@ -740,7 +771,7 @@ aside.glass :focus-visible {
 }
 
 /* Phone widths: tighter cells; the table scrolls rather than squeezes. */
-@media (max-width: 640px) {
+@media (max-width: 767px) {
   .chat-message-body .chat-table-scroll th,
   .chat-message-body .chat-table-scroll td {
     @apply px-2.5 py-1.5;
@@ -794,11 +825,11 @@ aside.glass :focus-visible {
 .shell-sidebar-home {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   width: calc(100% - 16px);
   min-height: 32px;
-  margin: 4px 8px 0;
-  padding: 4px 8px;
+  margin: var(--space-1) var(--space-2) 0;
+  padding: var(--space-1) var(--space-2);
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -832,12 +863,12 @@ aside.glass :focus-visible {
   outline-offset: -2px;
 }
 .shell-sidebar-home + .graph-explorer-sidebar {
-  padding-top: 4px;
+  padding-top: var(--space-1);
 }
 /* Search and Maps lists share the home row's side edges (8px margin + 8px padding). */
 .shell-sidebar-home-gutter {
-  margin-left: 8px;
-  margin-right: 8px;
+  margin-left: var(--space-2);
+  margin-right: var(--space-2);
 }
 
 .shell-sidebar-section-label {

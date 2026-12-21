@@ -73,7 +73,7 @@
 }
 
 .data-models-tile-label {
-  font-size: 10px;
+  font-size: var(--font-size-micro);
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--muted-foreground-hex);
@@ -86,12 +86,12 @@
 }
 
 .data-models-tile-hint {
-  font-size: 10px;
+  font-size: var(--font-size-micro);
   color: var(--muted-foreground-hex);
 }
 
 .data-models-providers-table thead th {
-  font-size: 10px;
+  font-size: var(--font-size-micro);
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }

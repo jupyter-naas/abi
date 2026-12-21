@@ -712,7 +712,7 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
             <Star size={11} className="fill-amber-400 text-amber-400" />
             <span className="flex-1 truncate text-left">Starred</span>
             {workspaceStarredItems.length > 0 && (
-              <span className="text-[10px]">
+              <span className="text-micro">
                 {filtering ? `${visibleStarredItems.length}/${workspaceStarredItems.length}` : workspaceStarredItems.length}
               </span>
             )}
@@ -720,9 +720,9 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
           {starredExpanded && (
             <div className="ml-3 space-y-0.5">
               {workspaceStarredItems.length === 0 ? (
-                <p className="px-2 py-1 text-[11px] text-muted-foreground">No starred items yet</p>
+                <p className="px-2 py-1 text-caption text-muted-foreground">No starred items yet</p>
               ) : visibleStarredItems.length === 0 ? (
-                <p className="px-2 py-1 text-[11px] text-muted-foreground">No matching starred items</p>
+                <p className="px-2 py-1 text-caption text-muted-foreground">No matching starred items</p>
               ) : (
                 visibleStarredItems.map((item) => (
                   <div

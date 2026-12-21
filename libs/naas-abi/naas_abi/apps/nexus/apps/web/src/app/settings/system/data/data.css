@@ -94,7 +94,7 @@
   border-bottom-width: 2px;
   border-radius: 3px;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 10px;
+  font-size: var(--font-size-micro);
   line-height: 1;
   color: var(--muted-foreground-hex);
   background-color: var(--card-hex);
@@ -124,7 +124,7 @@
   width: 28px;
   height: 28px;
   border-radius: 9999px;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   font-weight: var(--font-weight-semibold);
   color: var(--color-primary-foreground, #FFFFFF);
   background-color: var(--color-primary);
@@ -221,7 +221,7 @@
 
 .data-section-title {
   margin: 0;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   font-weight: var(--font-weight-semibold);
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -477,7 +477,7 @@
   z-index: 1;
   height: 34px;
   border-bottom: 1px solid var(--border-hex);
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   font-weight: var(--font-weight-medium);
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -613,7 +613,7 @@
   z-index: 1;
   padding: 6px var(--data-gutter);
   border-bottom: 1px solid var(--border-hex);
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   font-weight: var(--font-weight-semibold);
   letter-spacing: 0.04em;
   color: var(--muted-foreground-hex);
@@ -991,7 +991,7 @@
   padding: 0 4px;
   border: 1px solid currentColor;
   border-radius: 3px;
-  font-size: 10px;
+  font-size: var(--font-size-micro);
   line-height: 16px;
   color: var(--data-json-tag);
 }
@@ -1096,7 +1096,7 @@
 
 .rdf-literal-meta {
   margin-left: 4px;
-  font-size: 10px;
+  font-size: var(--font-size-micro);
   color: var(--muted-foreground-hex);
 }
 
@@ -1205,7 +1205,7 @@
 
 .message-facts dt,
 .status-field dt {
-  font-size: 10px;
+  font-size: var(--font-size-micro);
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--muted-foreground-hex);
@@ -1250,7 +1250,7 @@
   overflow: auto;
   border: 1px solid var(--border-hex);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   line-height: 1.6;
   color: var(--code-foreground-hex, var(--foreground-hex));
   background-color: var(--code-bg-hex, var(--muted-bg-hex));
@@ -1301,7 +1301,7 @@
 
 .ckpt-facts dt,
 .ckpt-ids dt {
-  font-size: 10px;
+  font-size: var(--font-size-micro);
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--muted-foreground-hex);
@@ -1410,7 +1410,7 @@
 }
 
 .ckpt-usage {
-  font-size: 10px;
+  font-size: var(--font-size-micro);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -1620,7 +1620,7 @@
   }
 }
 
-@media (max-width: 900px) {
+@media (max-width: 1023px) {
   .data-search {
     width: 200px;
   }

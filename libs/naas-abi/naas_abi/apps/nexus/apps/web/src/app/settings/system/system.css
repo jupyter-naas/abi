@@ -273,7 +273,7 @@
   color: var(--muted-foreground-hex);
 }
 
-@media (max-width: 640px) {
+@media (max-width: 767px) {
   .system-body {
     padding: var(--space-3);
   }

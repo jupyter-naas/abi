@@ -17,7 +17,7 @@ import {
   type SettingsTable,
 } from '@/components/settings/users-table/settings-table';
 import { TablePager } from '@/components/settings/users-table/table-pager';
-import { useTableScrollFade } from '@/components/database-view/table-scroll';
+import { useScrollEdges } from '@/hooks/use-scroll-edges';
 import { absoluteTime } from '../data/data-model';
 import { Hint, StatusPill } from '../data/data-ui';
 import {
@@ -268,7 +268,7 @@ export function JobsTable({
   onStop?: (run: RunSummary) => void;
 }) {
   const tz = useTimeZone();
-  const scroll = useTableScrollFade(total > 0);
+  const scroll = useScrollEdges<HTMLDivElement>(total > 0);
   if (!total) {
     return (
       <EmptyState
@@ -282,7 +282,7 @@ export function JobsTable({
   const runnable = (job: JobView) => (typeof canRun === 'function' ? canRun(job) : canRun);
   return (
     <div className="space-y-4">
-      <div ref={scroll.ref} className="org-settings-users-table-wrap table-scroll-fade table-scroll-fade-end" {...scroll.fadeProps}>
+      <div ref={scroll.ref} className="org-settings-users-table-wrap scroll-fade scroll-fade-end" {...scroll.fadeProps}>
         <table className="org-settings-users-table jobs-table" aria-label="Orchestrations">
           <SettingsTableHead
             table={table}

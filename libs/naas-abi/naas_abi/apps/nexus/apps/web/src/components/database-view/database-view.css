@@ -6,36 +6,10 @@
   background-color: color-mix(in srgb, var(--workspace-accent, var(--color-primary)) 10%, transparent);
 }
 
-/* A wide table's scroller fades the side that hides more columns (`useTableScrollFade`, the
- * same edges as a wide chat table): the database kit's table and the Orchestrations tables. */
-.table-scroll-fade[data-fade-end] {
-  mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent);
-}
-
-.table-scroll-fade[data-fade-start] {
-  mask-image: linear-gradient(to left, #000 calc(100% - 2rem), transparent);
-}
-
-.table-scroll-fade[data-fade-start][data-fade-end] {
-  mask-image: linear-gradient(to right, transparent, #000 2rem, #000 calc(100% - 2rem), transparent);
-}
-
-/* A phone. A table whose first column stays put while the rest scrolls under it (the
- * Orchestrations tables add `table-scroll-fade-end` with their sticky name column) hides
- * nothing at its start: only its end fades.
- *
- * The Table view reads as cards: the title on its own line, the row's values under it on one
+/* A phone. The Table view reads as cards: the title on its own line, the row's values under it on one
  * muted line (a value the row lacks left out), the whole row a tap target. Sorting and
  * filtering stay in the view bar; the column heads and the trailing hint go. */
 @media (max-width: 767px) {
-  .table-scroll-fade.table-scroll-fade-end[data-fade-start] {
-    mask-image: none;
-  }
-
-  .table-scroll-fade.table-scroll-fade-end[data-fade-end] {
-    mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent);
-  }
-
   .database-view-table {
     overflow: visible;
   }
@@ -62,7 +36,7 @@
     flex-wrap: wrap;
     align-items: baseline;
     gap: 2px 6px;
-    padding: 10px 12px;
+    padding: 10px var(--space-3);
   }
 
   .database-view-table tbody td {

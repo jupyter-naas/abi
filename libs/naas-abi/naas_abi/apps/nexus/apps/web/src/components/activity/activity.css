@@ -147,7 +147,7 @@
   gap: var(--space-4, 16px);
 }
 
-@media (max-width: 900px) {
+@media (max-width: 1023px) {
   .activity-columns {
     grid-template-columns: 1fr;
   }
