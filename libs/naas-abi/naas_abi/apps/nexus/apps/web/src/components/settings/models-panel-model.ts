@@ -56,9 +56,9 @@ export type ModelColumnId =
   | 'context_window'
   | 'status';
 
+/** A column; its heading is `settings.workspace.shared.models.columns.<id>`. */
 export type ModelColumn = {
   id: ModelColumnId;
-  label: string;
   defaultVisible: boolean;
   sortable?: boolean;
   className?: string;
@@ -67,16 +67,16 @@ export type ModelColumn = {
 // Fixed widths keep the logo column from being stretched by long content in sibling columns
 // (e.g. a multi-line description), guaranteeing a square logo.
 export const MODEL_COLUMNS: ModelColumn[] = [
-  { id: 'image', label: 'Image', defaultVisible: true, sortable: false, className: 'w-[52px]' },
-  { id: 'name', label: 'Name', defaultVisible: true },
-  { id: 'model_id', label: 'Model ID', defaultVisible: true },
-  { id: 'canonical_id', label: 'Canonical ID', defaultVisible: false },
-  { id: 'provider', label: 'Provider', defaultVisible: true },
-  { id: 'provider_id', label: 'Provider ID', defaultVisible: false },
-  { id: 'module_path', label: 'Module path', defaultVisible: false },
-  { id: 'description', label: 'Description', defaultVisible: true, className: 'max-w-xs' },
-  { id: 'context_window', label: 'Context', defaultVisible: true },
-  { id: 'status', label: 'Status', defaultVisible: true },
+  { id: 'image', defaultVisible: true, sortable: false, className: 'w-[52px]' },
+  { id: 'name', defaultVisible: true },
+  { id: 'model_id', defaultVisible: true },
+  { id: 'canonical_id', defaultVisible: false },
+  { id: 'provider', defaultVisible: true },
+  { id: 'provider_id', defaultVisible: false },
+  { id: 'module_path', defaultVisible: false },
+  { id: 'description', defaultVisible: true, className: 'max-w-xs' },
+  { id: 'context_window', defaultVisible: true },
+  { id: 'status', defaultVisible: true },
 ];
 
 export const DEFAULT_VISIBLE_COLUMNS = MODEL_COLUMNS.filter((c) => c.defaultVisible).map((c) => c.id);
@@ -88,8 +88,8 @@ export function visibleColumnsFrom(stored: unknown): ModelColumnId[] {
   return known.length ? known : DEFAULT_VISIBLE_COLUMNS;
 }
 
-export const CONFIGURED = 'Configured';
-export const NOT_CONFIGURED = 'Not configured';
+/** What the Status column says of a model, in the page's words (Configured, Not configured). */
+export type ModelStatusText = (configured: boolean) => string;
 
 export function formatContext(ctx: number | null): string {
   if (!ctx) return '—';
@@ -97,7 +97,7 @@ export function formatContext(ctx: number | null): string {
 }
 
 /** What a column filter sees of a row. */
-export function modelCellValues(row: ModelRow, column: ModelColumnId): string[] {
+export function modelCellValues(row: ModelRow, column: ModelColumnId, status: ModelStatusText): string[] {
   switch (column) {
     case 'image':
       return [];
@@ -118,14 +118,14 @@ export function modelCellValues(row: ModelRow, column: ModelColumnId): string[] 
     case 'context_window':
       return [formatContext(row.context_window)];
     case 'status':
-      return [row.configured ? CONFIGURED : NOT_CONFIGURED];
+      return [status(row.configured)];
   }
 }
 
 /** What a column sorts on: the context window by size, any other column by its text. */
-export function modelSortValue(row: ModelRow, column: ModelColumnId): string | number {
+export function modelSortValue(row: ModelRow, column: ModelColumnId, status: ModelStatusText): string | number {
   if (column === 'context_window') return row.context_window ?? -1;
-  return modelCellValues(row, column).join(', ');
+  return modelCellValues(row, column, status).join(', ');
 }
 
 /** What the search bar reads of a row: its ids, name and provider. */
@@ -133,11 +133,12 @@ export function modelSearchTexts(row: ModelRow): string[] {
   return [row.canonical_id, row.model_id, row.provider_id, row.provider, row.provider_name, row.name ?? ''];
 }
 
-export const MODEL_EXPORT_HEADERS = MODEL_COLUMNS.filter((c) => c.id !== 'image').map((c) => c.label);
+/** The export's columns: every column but the image. */
+export const MODEL_EXPORT_COLUMNS = MODEL_COLUMNS.filter((c) => c.id !== 'image').map((c) => c.id);
 
 /** A row of the CSV / Excel export: every column but the image, the context as a number. */
-export function modelExportRow(row: ModelRow): string[] {
-  return MODEL_COLUMNS.filter((c) => c.id !== 'image').map((c) =>
-    c.id === 'context_window' ? (row.context_window ? String(row.context_window) : '') : modelCellValues(row, c.id)[0]
+export function modelExportRow(row: ModelRow, status: ModelStatusText): string[] {
+  return MODEL_EXPORT_COLUMNS.map((id) =>
+    id === 'context_window' ? (row.context_window ? String(row.context_window) : '') : modelCellValues(row, id, status)[0]
   );
 }

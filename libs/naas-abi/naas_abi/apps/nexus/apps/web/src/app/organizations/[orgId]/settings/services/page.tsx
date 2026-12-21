@@ -14,6 +14,7 @@ import { TablePager, usePagedRows } from '@/components/settings/users-table/tabl
 import { buildServiceUrl, resolveServiceHost } from '@/lib/docker-services';
 import { describePlatformServices, type ConfiguredService } from '@/lib/platform-services';
 import { authFetch } from '@/stores/auth';
+import { useText } from '@/i18n/message';
 import { orgSettingsSectionPath } from '../lib/nav';
 import { ServicesForbidden } from './services-forbidden';
 
@@ -31,6 +32,7 @@ export default function ServicesSettingsPage() {
   const router = useRouter();
   const t = useTranslations('settings.organization.services');
   const tc = useTranslations('common');
+  const text = useText();
   const orgId = useParams()?.orgId as string;
   const [state, setState] = useState<LoadState>({ status: 'loading' });
   const [searchQuery, setSearchQuery] = useState('');
@@ -75,7 +77,7 @@ export default function ServicesSettingsPage() {
     if (webUiFilter === 'no' && service.url) return false;
     return (
       !query ||
-      [service.label, service.id, service.description, service.url ?? '', ...service.adapters]
+      [text(service.label), service.id, text(service.description), service.url ?? '', ...service.adapters]
         .join(' ')
         .toLowerCase()
         .includes(query)
@@ -184,10 +186,10 @@ export default function ServicesSettingsPage() {
                               onClick={(event) => event.stopPropagation()}
                               className="font-medium hover:underline"
                             >
-                              {service.label}
+                              {text(service.label)}
                             </Link>
                           ) : (
-                            <p className="font-medium">{service.label}</p>
+                            <p className="font-medium">{text(service.label)}</p>
                           )}
                           <p className="font-mono text-xs text-muted-foreground">{service.id}</p>
                         </div>
@@ -223,7 +225,7 @@ export default function ServicesSettingsPage() {
                         <span className="text-muted-foreground">—</span>
                       )}
                     </td>
-                    <td className={cn(settingsTable.td, 'text-muted-foreground')}>{service.description}</td>
+                    <td className={cn(settingsTable.td, 'text-muted-foreground')}>{text(service.description)}</td>
                   </tr>
                 );
               })}

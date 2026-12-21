@@ -1,5 +1,6 @@
 import type { ComponentProps, ReactNode } from 'react';
 import Link from 'next/link';
+import { useTranslations } from 'next-intl';
 import { ArrowLeft, Download, RefreshCw } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { PageHeader } from '@/components/ui/page-header';
@@ -17,6 +18,7 @@ import { USERS_EXPORT_FORMATS, UsersExportMenu } from '@/components/settings/use
  * (in the ⋯ menu once they fold).
  */
 export function SettingsPageHeader(props: Parameters<typeof PageHeader>[0]) {
+  const tc = useTranslations('common');
   const reload = useSettingsReload();
   const reloadItem: ToolbarItem | null = reload && {
     id: 'reload',
@@ -24,7 +26,7 @@ export function SettingsPageHeader(props: Parameters<typeof PageHeader>[0]) {
     menu: [
       {
         id: 'reload',
-        label: 'Reload',
+        label: tc('reload'),
         icon: <RefreshCw size={14} />,
         disabled: reload.reloading,
         onSelect: () => void reload.reload(),
@@ -33,6 +35,12 @@ export function SettingsPageHeader(props: Parameters<typeof PageHeader>[0]) {
   };
   const secondary = reloadItem ? [reloadItem, ...(props.secondary ?? [])] : props.secondary;
   return <PageHeader {...props} secondary={secondary} />;
+}
+
+/** Export, in the page's language, where only a node fits (a menu row built outside a component). */
+function ExportLabel() {
+  const tc = useTranslations('common');
+  return <>{tc('export')}</>;
 }
 
 /** A header's Export (CSV or Excel) as a secondary action: an Export sub-menu once folded. */
@@ -44,7 +52,7 @@ export function settingsExportItem(props: ComponentProps<typeof UsersExportMenu>
       {
         kind: 'submenu',
         id: 'export',
-        label: 'Export',
+        label: <ExportLabel />,
         icon: <Download size={14} />,
         disabled: props.disabled,
         items: USERS_EXPORT_FORMATS.map(({ format, label }) => ({
@@ -138,7 +146,10 @@ export function SettingsTableToolbar({
   );
 }
 
-/** "3 of 12 agents" when filtered, "12 agents" otherwise. */
+/**
+ * "3 of 12 agents" when filtered, "12 agents" otherwise. English only (a plural built from the
+ * caller's noun): kept for the pages not yet on the catalog; a page on it writes its own message.
+ */
 export function countLabel(shown: number, total: number, noun: string, plural = `${noun}s`): string {
   const word = total === 1 ? noun : plural;
   return shown === total ? `${total} ${word}` : `${shown} of ${total} ${word}`;
@@ -151,16 +162,18 @@ export function countLabel(shown: number, total: number, noun: string, plural = 
 export function SettingsBackButton({ label, href, onClick }: { label: string; href?: string; onClick?: () => void }) {
   const className =
     'mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center text-muted-foreground transition-colors hover:bg-muted hover:text-foreground';
+  const t = useTranslations('access.kit.settingsUi');
+  const back = t('backTo', { label });
   const icon = <ArrowLeft size={14} />;
   if (href) {
     return (
-      <Link href={href} className={className} aria-label={`Back to ${label}`} title={`Back to ${label}`} data-action="back">
+      <Link href={href} className={className} aria-label={back} title={back} data-action="back">
         {icon}
       </Link>
     );
   }
   return (
-    <button type="button" className={className} onClick={onClick} aria-label={`Back to ${label}`} title={`Back to ${label}`} data-action="back">
+    <button type="button" className={className} onClick={onClick} aria-label={back} title={back} data-action="back">
       {icon}
     </button>
   );

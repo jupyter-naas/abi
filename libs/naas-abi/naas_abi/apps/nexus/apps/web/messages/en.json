@@ -1590,6 +1590,347 @@
           "self": "You cannot remove yourself",
           "adminsOnly": "Only the workspace’s admins remove someone from it"
         }
+      },
+      "shared": {
+        "accessLevelChoice": {
+          "accessTo": "Access to {label}",
+          "levelHeading": "{level}:"
+        },
+        "colorChoices": {
+          "custom": "Custom color",
+          "tooLight": "{color} is too light to read: {ratio}:1 on white, {min}:1 is needed.",
+          "use": "Use {color}"
+        },
+        "instanceForm": {
+          "saveChanges": "Save changes",
+          "saved": "Saved!",
+          "saving": "Saving...",
+          "conflicts": "Changed elsewhere since you began editing: {fields}. Saving keeps your version.",
+          "unsaved": "Unsaved changes.",
+          "discard": "Discard changes"
+        },
+        "models": {
+          "columns": {
+            "image": "Image",
+            "name": "Name",
+            "model_id": "Model ID",
+            "canonical_id": "Canonical ID",
+            "provider": "Provider",
+            "provider_id": "Provider ID",
+            "module_path": "Module path",
+            "description": "Description",
+            "context_window": "Context",
+            "status": "Status"
+          },
+          "configured": "Configured",
+          "notConfigured": "Not configured",
+          "badge": "{count, plural, other {# configured}}",
+          "description": "The models of the marketplace AI modules",
+          "loadFailed": "Failed to load models",
+          "providersHttp": "Providers: HTTP {status}",
+          "modelsHttp": "Models: HTTP {status}",
+          "loading": "Loading models…",
+          "emptyTitle": "No models discovered",
+          "emptyDescription": "The naas_abi_marketplace.ai catalog is empty or unreachable.",
+          "search": "Search by model, provider, or canonical id...",
+          "columnsButton": "Columns",
+          "toggleColumns": "Toggle columns",
+          "meta": "{filtered, select, true {{shown} of {total}} other {{total}}} {total, plural, one {model} other {models}} · {configured, plural, other {# configured}} · {providers, plural, other {# providers}}",
+          "noun": "models",
+          "noticeTitle": "Models come from the marketplace catalog",
+          "noticeBody": "Every provider module in <code>naas_abi_marketplace.ai.*</code> is listed here. Models tagged<strong> Not configured</strong> are visible but unusable until the owning module is enabled in<code> config.yaml</code> and its API key is present in <strong>Settings → Secrets</strong>."
+        },
+        "moduleItems": {
+          "enable": "Enable",
+          "disable": "Disable",
+          "onDetail": "They are enabled in one save.",
+          "offDetail": "They are disabled in one save; a module enabled whole goes item by item, its other items kept.",
+          "readOnly": "Read-only: IAM does not let you change {name}.",
+          "alwaysEnabled": "Always enabled",
+          "isEnabled": "{label} is enabled",
+          "notSet": "Not among the module items this policy sets",
+          "enableItem": "Enable {label}",
+          "savedOne": "{label} {on, select, true {enabled} other {disabled}}.",
+          "savedMany": "{count} {noun} {on, select, true {enabled} other {disabled}}.",
+          "thisChange": "this change"
+        },
+        "moduleItemsPage": {
+          "pages": {
+            "agents": {
+              "noun": "agent",
+              "plural": "agents",
+              "nameLabel": "Agent",
+              "count": "{count, plural, one {# agent} other {# agents}}",
+              "newOrganizations": "The agents a new organization starts offering its workspaces (a copy, made once)",
+              "empty": "No agents",
+              "loading": "Loading agents…",
+              "emptyDescription": "No module listed in Access › Modules brings agents here.",
+              "search": "Search agents..."
+            },
+            "apps": {
+              "noun": "app",
+              "plural": "apps",
+              "nameLabel": "App",
+              "count": "{count, plural, one {# app} other {# apps}}",
+              "newOrganizations": "The apps a new organization starts offering its workspaces (a copy, made once)",
+              "empty": "No apps",
+              "loading": "Loading apps…",
+              "emptyDescription": "No module listed in Access › Modules brings apps here.",
+              "search": "Search apps..."
+            },
+            "orchestrations": {
+              "noun": "orchestration",
+              "plural": "orchestrations",
+              "nameLabel": "Name",
+              "count": "{count, plural, one {# orchestration} other {# orchestrations}}",
+              "newOrganizations": "The orchestrations a new organization starts offering its workspaces (a copy, made once)",
+              "empty": "No orchestrations",
+              "loading": "Loading orchestrations…",
+              "emptyDescription": "No module listed in Access › Modules brings orchestrations here.",
+              "search": "Search orchestrations..."
+            }
+          },
+          "module": "Module",
+          "key": "Key",
+          "moduleLink": "What this policy allows of {module}: Access › Modules"
+        },
+        "moduleLink": {
+          "title": "What this workspace offers of {module}: Access › Modules"
+        },
+        "policyPicker": {
+          "label": "Policy",
+          "title": "The policy edited"
+        },
+        "workspaceOfferPart": {
+          "granted": "Granted by the policy picked",
+          "offered": "Offered in this workspace"
+        },
+        "noAccess": {
+          "title": "You have no access to these settings",
+          "description": "Your role and policies give you nothing to manage in this {of, select, workspace {workspace} other {organization}}'s settings. Its owners and admins manage them."
+        },
+        "roles": {
+          "readFailed": "Could not read their roles",
+          "couldNotRead": "Roles could not be read: {error}",
+          "loading": "Roles loading {loaded}/{total}: a search or filter on Role sees those read so far.",
+          "pending": "Loading roles"
+        },
+        "yamlEditor": {
+          "invalid": "Invalid YAML format",
+          "intro": "Edit provider configuration as YAML. For full editing, use the Lab module.",
+          "saved": "Saved!",
+          "note": "Note: API keys are partially hidden for security. Edit individual models in table view to update keys."
+        },
+        "resourceAccess": {
+          "columns": {
+            "ontology": "Ontology",
+            "namedGraph": "Named graph",
+            "availability": "Availability",
+            "read": "Read",
+            "edit": "Edit",
+            "id": "Id"
+          },
+          "available": "Available",
+          "unavailable": "Unavailable",
+          "access": {
+            "enabled": "Enabled",
+            "disabled": "Disabled",
+            "edit": "Read & edit",
+            "read": "Read only",
+            "none": "No access"
+          },
+          "graphLevels": {
+            "read": "Read",
+            "edit": "Read and edit",
+            "none": "No access"
+          },
+          "kinds": {
+            "ontologies": {
+              "noun": "ontology",
+              "plural": "ontologies",
+              "count": "{count, plural, one {# ontology} other {# ontologies}}",
+              "nouns": "{count, plural, one {ontology} other {ontologies}}",
+              "loading": "Loading ontologies…",
+              "search": "Search ontologies…",
+              "policyNote": "Ontologies are given to the workspace as a whole: this page sets them for everyone in it, whatever policy is picked above."
+            },
+            "graphs": {
+              "noun": "graph",
+              "plural": "graphs",
+              "count": "{count, plural, one {# graph} other {# graphs}}",
+              "nouns": "{count, plural, one {graph} other {graphs}}",
+              "loading": "Loading graphs…",
+              "search": "Search graphs…",
+              "policyNote": "Graphs are given to the workspace as a whole: this page sets them for everyone in it, whatever policy is picked above."
+            }
+          },
+          "conflict": "Another admin saved changes. Reload the assignments before editing again.",
+          "forbidden": "Only workspace owners and admins can manage assignments.",
+          "saveOrLoadFailed": "Could not save or load assignments.",
+          "loadFailed": "Could not load assignments.",
+          "saveFailed": "Could not save assignments.",
+          "giveLevel": "Give {level} to {count} {noun}?",
+          "levelDetail": "Their access changes in one save.",
+          "toggled": "{name} {on, select, true {enabled} other {disabled}}.",
+          "graphLevelSet": "{name}: {level}.",
+          "bulkToggled": "{count} {noun} {on, select, true {enabled} other {disabled}}.",
+          "bulkLevel": "{count} {noun}: {level}.",
+          "options": "Options",
+          "everyOn": "Every ontology is enabled, including future ontologies.",
+          "everyOff": "Every ontology is off: enable the ones this workspace uses.",
+          "every": "Every ontology, including future ontologies",
+          "readAllDone": "Read all graphs: {on, select, true {on} other {off}}.",
+          "readAll": "Read all graphs, including future graphs",
+          "editAllDone": "Edit all graphs: {on, select, true {on} other {off}}.",
+          "editAll": "Edit all graphs, including future graphs (the schema graph excepted)",
+          "includeOwnedDone": "Graphs created in this workspace: {on, select, true {included} other {excluded}}.",
+          "includeOwned": "Include graphs created in this workspace",
+          "allowCreateDone": "Members {on, select, true {may} other {may not}} create graphs.",
+          "allowCreate": "Allow members to create graphs",
+          "noResources": "No resources available.",
+          "organizationShared": "Shared by the organization with all its workspaces",
+          "unavailableNote": "Unavailable · remove the assignment if no longer needed",
+          "enableItem": "Enable {name}",
+          "readItem": "Read {name}",
+          "editItem": "Edit {name}",
+          "includedByReadAll": "Included by Read all graphs",
+          "includedOwned": "Included as a workspace-owned graph",
+          "sharedByOrganization": "Shared by the organization: its admins change it",
+          "schemaReadOnly": "The schema graph is read-only",
+          "includedByEditAll": "Included by Edit all graphs",
+          "footer": "{saved, select, true {Admin changes are saved for this workspace.} other {Initial assignments come from configuration.}} Each change is saved at once. Configuration changes do not overwrite saved assignments.{graphs, select, true { Viewers retain read-only access.} other {}}"
+        },
+        "servers": {
+          "types": {
+            "ollama": "Run open-source models locally",
+            "vllm": "High-throughput serving",
+            "llamacpp": "Efficient CPU/GPU inference",
+            "custom": "OpenAI-compatible server"
+          },
+          "custom": "Custom",
+          "abiType": "ABI Server (not used)",
+          "status": {
+            "online": "Online",
+            "offline": "Offline",
+            "checking": "Checking...",
+            "unknown": "Unknown"
+          },
+          "addFailed": "Failed to add server. Please try again.",
+          "deleteFailed": "Failed to delete server. Please try again.",
+          "updateFailed": "Failed to update server. Please try again.",
+          "deleteTitle": "Delete server?",
+          "deleteDescription": "Are you sure you want to delete this server?",
+          "loading": "Loading servers…",
+          "title": "Servers",
+          "badge": "{count, plural, other {# enabled}}",
+          "description": "The inference servers that run AI models",
+          "checkAll": "Check All",
+          "add": "Add Server",
+          "addTitle": "Add New Server",
+          "type": "Server Type",
+          "nameRequired": "Name *",
+          "namePlaceholder": "e.g., Local Ollama",
+          "endpointRequired": "Endpoint *",
+          "descriptionPlaceholder": "Optional description",
+          "apiKeyOptional": "API Key (optional)",
+          "apiKeyPlaceholder": "For authenticated servers",
+          "healthPathOptional": "Health Check Path (optional)",
+          "example": "e.g., {path}",
+          "modelsPathOptional": "Models List Path (optional)",
+          "emptyTitle": "No servers configured",
+          "emptyDescription": "Use Add Server at the top right to run AI models locally or remotely.",
+          "search": "Search servers by name, endpoint or description...",
+          "health": "Health",
+          "allTypes": "All types",
+          "allHealth": "All health",
+          "enabledAndDisabled": "Enabled & disabled",
+          "meta": "{filtered, select, true {{shown} of {total}} other {{total}}} {total, plural, one {server} other {servers}} · {online} online · {enabled, plural, other {# enabled}}",
+          "server": "Server",
+          "endpoint": "Endpoint",
+          "noMatch": "No servers match the current search and filters",
+          "descriptionOptional": "Description (optional)",
+          "apiKey": "API Key",
+          "healthPath": "Health Path",
+          "modelsPath": "Models Path",
+          "toggle": "{enabled, select, true {Disable server} other {Enable server}}",
+          "checkStatus": "Check status",
+          "openEndpoint": "Open endpoint",
+          "supportedTypes": "Supported Server Types"
+        },
+        "dockerServices": {
+          "dagster": "Data pipeline orchestration & scheduling",
+          "fuseki": "Triple store admin & SPARQL endpoint",
+          "qdrant": "Vector store dashboard",
+          "minio": "Object storage console",
+          "rabbitmq": "Message bus management UI",
+          "redis-commander": "Redis key-value browser",
+          "streamlit": "ABI Streamlit application",
+          "forgejo": "Git repositories",
+          "coder": "Cloud coding workspaces",
+          "yasgui": "SPARQL query editor"
+        },
+        "platformServices": {
+          "model_registry": {
+            "label": "Model registry",
+            "description": "Default chat and embedding models"
+          },
+          "secret": {
+            "label": "Secrets",
+            "description": "Where API keys and passwords are read from"
+          },
+          "object_storage": {
+            "label": "Object storage",
+            "description": "Files, drives and datasets"
+          },
+          "triple_store": {
+            "label": "Triple store",
+            "description": "Knowledge graph (RDF) storage and SPARQL endpoint"
+          },
+          "vector_store": {
+            "label": "Vector store",
+            "description": "Embeddings for semantic search"
+          },
+          "bus": {
+            "label": "Message bus",
+            "description": "Events between the API, agents and workers"
+          },
+          "kv": {
+            "label": "Key-value store",
+            "description": "Fast shared state: sessions, locks and cache"
+          },
+          "email": {
+            "label": "Email",
+            "description": "Outgoing email: invitations and notifications"
+          },
+          "source_control": {
+            "label": "Source control",
+            "description": "Git repositories for apps and code"
+          },
+          "coding_environment": {
+            "label": "Coding environment",
+            "description": "Workspaces to edit and run code"
+          },
+          "document": {
+            "label": "Documents",
+            "description": "Document parsing and conversion"
+          },
+          "dataset": {
+            "label": "Datasets",
+            "description": "Tabular datasets"
+          },
+          "activity_log": {
+            "label": "Activity log",
+            "description": "Record of user and agent actions"
+          },
+          "event": {
+            "label": "Events",
+            "description": "Platform event store"
+          },
+          "cache": {
+            "label": "Cache",
+            "description": "Hot and cold cache tiers"
+          }
+        }
       }
     },
     "organization": {
@@ -2619,6 +2960,94 @@
       "readFailed": "Could not read the workspaces to view.",
       "startFailed": "Could not start the view.",
       "noDescription": "The server did not describe the view."
+    },
+    "kit": {
+      "tablePager": {
+        "nav": "Table pages",
+        "rowsPerPage": "Rows per page",
+        "previousPage": "Previous page",
+        "nextPage": "Next page",
+        "rows": "Rows {start}–{end} of {total}",
+        "rowsOpen": "Rows {start}–{end}",
+        "page": "Page {page} of {count}",
+        "pageOpen": "Page {page}",
+        "loading": "Loading rows…",
+        "empty": "No rows on this page"
+      },
+      "settingsTable": {
+        "clear": "Clear search and filters",
+        "noMatch": "No {noun} match the current search and filters"
+      },
+      "settingsUi": {
+        "backTo": "Back to {label}"
+      },
+      "settingsReload": {
+        "title": "Reload: skip the 24h cache and fetch this page's data again"
+      },
+      "bulkAccess": {
+        "selectNone": "Select no {noun}",
+        "selectEvery": "Select every {noun}",
+        "selectRow": "Select {label}",
+        "skipped": "{skipped} of the {total} {noun} cannot take {change} and {skipped, plural, one {stays as it is} other {stay as they are}}.",
+        "thisLevel": "this level",
+        "selected": "{count} {noun} selected",
+        "clearSelection": "Clear selection",
+        "oneSave": "The change is made in one save.",
+        "onOffQuestion": "{word} {count} {noun}?",
+        "setAccessTo": "Set access to",
+        "levelQuestion": "Set access to {level} for {count} {noun}?",
+        "levelDetail": "Their access changes in one save.",
+        "levelDetailNone": "Their access changes in one save: None takes {count, plural, one {it} other {them}} out.",
+        "setTo": "Set to {level}"
+      },
+      "accessLevels": {
+        "none": "None",
+        "read": "Read",
+        "write": "Write",
+        "admin": "Admin"
+      },
+      "levels": {
+        "platform": "Platform",
+        "organization": "Organization",
+        "organizations": "Organizations",
+        "workspace": "Workspace",
+        "account": "Account",
+        "groups": {
+          "access": "Access",
+          "features": "Features",
+          "otherOrganizations": "Other organizations"
+        },
+        "featuresPages": "the Features pages",
+        "noMatch": "No page matches.",
+        "search": "Search settings",
+        "searchPlaceholder": "Search settings…",
+        "resizeNav": "Drag to resize settings navigation",
+        "subgroupToggle": "{open, select, true {Fold} other {Unfold}} {label}"
+      },
+      "settingsHeader": {
+        "logOut": "Log out",
+        "levels": "Settings levels",
+        "backToWorkspace": "Back to workspace",
+        "tabTitle": "{label}: {name}"
+      }
+    },
+    "picker": {
+      "giveAccess": "Give {label} access",
+      "accessFor": "Access for {label}",
+      "legend": "Access",
+      "ownAlways": "This workspace always has access",
+      "ownTitle": "The {noun} is made in this workspace: it always has access.",
+      "thisWorkspace": "This workspace",
+      "thisWorkspaceTag": "(this workspace)",
+      "everyoneIn": "Everyone in {name}",
+      "loading": "Loading who else may have access…",
+      "onlyThis": "Only this workspace. Admins of other workspaces give it access in their Settings.",
+      "orgReads": "Every workspace of {name} reads this {noun}, the ones made later too.",
+      "resource": "resource",
+      "levels": {
+        "read": "Read",
+        "write": "Read and edit"
+      }
     }
   },
   "people": {},

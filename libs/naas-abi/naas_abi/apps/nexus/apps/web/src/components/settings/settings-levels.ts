@@ -7,6 +7,7 @@ import {
 } from '@/app/organizations/[orgId]/settings/lib/nav';
 import { PLATFORM_SETTINGS_INDEX, type PlatformSettingsNavGroup } from '@/app/settings/lib/nav';
 import type { LabeledSettingsNavGroup } from '@/components/shell/settings-nav';
+import { msg, type Text } from '@/i18n/message';
 import { settingsScopeFromPathname, type SettingsLevelId } from '@/lib/settings-scope-path';
 import {
   ACCOUNT_PAGE_DESCRIPTIONS,
@@ -26,12 +27,13 @@ import {
 /** `description`: what the page is for, its link's hover tip (`settings-page-descriptions`). */
 export type SettingsLink = { href: string; label: string; icon: LucideIcon; description?: string };
 
-/** `label` null: the level's first group, named by its tab. */
-export type SettingsLinkGroup = { label: string | null; links: SettingsLink[] };
+/** `label` null: the level's first group, named by its tab. `id`: what the group is, whatever
+ *  its label's language (`features`: the Features pages, folded under Access › Features). */
+export type SettingsLinkGroup = { id?: string; label: Text | null; links: SettingsLink[] };
 
 /** `index`: the level's own URL, where a phone lists its pages. `name`: the organization or
  *  workspace it is, named in its tab. */
-export type SettingsLevel = { id: SettingsLevelId; label: string; name?: string; index: string; groups: SettingsLinkGroup[] };
+export type SettingsLevel = { id: SettingsLevelId; label: Text; name?: string; index: string; groups: SettingsLinkGroup[] };
 
 /** `current`: the current workspace's organization. Any other is named in its tab, so
  *  "Organization" never stands for one the workspace is not in. */
@@ -48,6 +50,12 @@ export type SettingsLevelsInput = {
   platform: PlatformSettingsNavGroup[];
 };
 
+/** The headings of an organization's groups of pages (`OrgSettingsNavItem.group`). */
+const ORGANIZATION_GROUP_LABELS = {
+  Access: 'access.kit.levels.groups.access',
+  Features: 'access.kit.levels.groups.features',
+} as const satisfies Record<NonNullable<OrgSettingsNavItem['group']>, string>;
+
 function link(
   item: { href: string; label: string; icon: LucideIcon },
   href = item.href,
@@ -63,9 +71,11 @@ export function settingsLevels(input: SettingsLevelsInput): SettingsLevel[] {
   if (platformGroups.length > 0) {
     levels.push({
       id: 'platform',
-      label: 'Platform',
+      label: msg('access.kit.levels.platform'),
       index: PLATFORM_SETTINGS_INDEX,
       groups: platformGroups.map((group) => ({
+        // The platform's groups have no id of their own: their English heading names them.
+        id: group.label?.toLowerCase(),
         label: group.label,
         links: group.items.map((item) => link(item, item.href, PLATFORM_PAGE_DESCRIPTIONS[item.id])),
       })),
@@ -96,17 +106,27 @@ export function settingsLevels(input: SettingsLevelsInput): SettingsLevel[] {
           ),
       }))
       .filter((group) => group.links.length > 0)
-      .map((group, index) => ({ label: index === 0 ? null : group.heading, links: group.links }));
-    if (others.length > 0) groups.push({ label: 'Other organizations', links: others });
+      .map((group, index) => ({
+        id: group.heading?.toLowerCase(),
+        label: index === 0 || !group.heading ? null : msg(ORGANIZATION_GROUP_LABELS[group.heading]),
+        links: group.links,
+      }));
+    if (others.length > 0)
+      groups.push({ id: 'otherOrganizations', label: msg('access.kit.levels.groups.otherOrganizations'), links: others });
     levels.push({
       id: 'organization',
-      label: 'Organization',
+      label: msg('access.kit.levels.organization'),
       name: organization.name || undefined,
       index: orgSettingsIndexPath(organization.id),
       groups,
     });
   } else if (others.length > 0) {
-    levels.push({ id: 'organization', label: 'Organizations', index: others[0].href, groups: [{ label: null, links: others }] });
+    levels.push({
+      id: 'organization',
+      label: msg('access.kit.levels.organizations'),
+      index: others[0].href,
+      groups: [{ label: null, links: others }],
+    });
   }
 
   const { workspace } = input;
@@ -114,10 +134,11 @@ export function settingsLevels(input: SettingsLevelsInput): SettingsLevel[] {
   if (workspace && workspaceGroups.length > 0) {
     levels.push({
       id: 'workspace',
-      label: 'Workspace',
+      label: msg('access.kit.levels.workspace'),
       name: workspace.name || undefined,
       index: `/workspace/${workspace.id}/settings`,
       groups: workspaceGroups.map((group, index) => ({
+        id: group.id,
         label: index === 0 ? null : group.label,
         links: group.items.map((item) =>
           link(item, `/workspace/${workspace.id}${item.href}`, WORKSPACE_PAGE_DESCRIPTIONS[item.href])
@@ -128,7 +149,7 @@ export function settingsLevels(input: SettingsLevelsInput): SettingsLevel[] {
 
   levels.push({
     id: 'account',
-    label: 'Account',
+    label: msg('access.kit.levels.account'),
     index: '/account',
     groups: [{ label: null, links: input.account.map((item) => link(item, item.href, ACCOUNT_PAGE_DESCRIPTIONS[item.href])) }],
   });
@@ -155,7 +176,7 @@ export function currentSettingsLevel(levels: SettingsLevel[], pathname: string):
   return levels.find((level) => level.id === id) ?? (levels.length === 1 ? levels[0] : null);
 }
 
-export type SettingsTab = { id: SettingsLevelId; label: string; name?: string; href: string; active: boolean };
+export type SettingsTab = { id: SettingsLevelId; label: Text; name?: string; href: string; active: boolean };
 
 /**
  * One tab per level, none when there is only one. A tab opens its level where the caller left it (`lastVisited`, while that is

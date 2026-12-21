@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import { useFormatter, useTranslations } from 'next-intl';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { pageWindow, type PageWindow } from '@/app/settings/lib/pagination';
 import './table-pager.css';
@@ -71,16 +72,18 @@ function PagerNav({
   onNext: () => void;
   busy?: boolean;
 }) {
+  const t = useTranslations('access.kit.tablePager');
+  const tc = useTranslations('common');
   return (
-    <nav className="settings-table-pager" aria-label="Table pages" aria-busy={busy || undefined} data-pager="">
+    <nav className="settings-table-pager" aria-label={t('nav')} aria-busy={busy || undefined} data-pager="">
       <span data-field="rows-shown">{rowsShown}</span>
       <span className="settings-table-pager-controls">
         <label className="settings-table-pager-size">
-          Rows per page
+          {t('rowsPerPage')}
           <select
             value={size}
             onChange={(event) => onSize(Number(event.target.value) as PageSize)}
-            aria-label="Rows per page"
+            aria-label={t('rowsPerPage')}
             data-field="page-size"
             disabled={busy}
           >
@@ -96,11 +99,11 @@ function PagerNav({
           className="settings-table-pager-button"
           onClick={onPrevious}
           disabled={busy || !canPrevious}
-          aria-label="Previous page"
+          aria-label={t('previousPage')}
           data-action="previous-page"
         >
           <ChevronLeft size={14} />
-          Previous
+          {tc('previous')}
         </button>
         <span>{pageLabel}</span>
         <button
@@ -108,10 +111,10 @@ function PagerNav({
           className="settings-table-pager-button"
           onClick={onNext}
           disabled={busy || !canNext}
-          aria-label="Next page"
+          aria-label={t('nextPage')}
           data-action="next-page"
         >
-          Next
+          {tc('next')}
           <ChevronRight size={14} />
         </button>
       </span>
@@ -124,14 +127,20 @@ function PagerNav({
  * or 100) and Previous / Next. Shown once the rows are more than the smallest page.
  */
 export function TablePager<T>({ total, paged }: { total: number; paged: PagedRows<T> }) {
+  const t = useTranslations('access.kit.tablePager');
+  const format = useFormatter();
   if (total <= PAGE_SIZES[0]) return null;
   const { window, size, setSize, setPage } = paged;
   return (
     <PagerNav
-      rowsShown={`Rows ${(window.start + 1).toLocaleString()}–${window.end.toLocaleString()} of ${total.toLocaleString()}`}
+      rowsShown={t('rows', {
+        start: format.number(window.start + 1),
+        end: format.number(window.end),
+        total: format.number(total),
+      })}
       size={size}
       onSize={setSize}
-      pageLabel={`Page ${window.page + 1} of ${window.pageCount}`}
+      pageLabel={t('page', { page: window.page + 1, count: window.pageCount })}
       canPrevious={window.page > 0}
       canNext={window.page < window.pageCount - 1}
       onPrevious={() => setPage(window.page - 1)}
@@ -162,20 +171,22 @@ export function ServerTablePager({
   busy?: boolean;
   onChange: (next: { page: number; size: PageSize }) => void;
 }) {
+  const t = useTranslations('access.kit.tablePager');
+  const format = useFormatter();
   if (page === 0 && !hasMore && rows <= PAGE_SIZES[0]) return null;
   const start = page * size;
   return (
     <PagerNav
       rowsShown={
         busy
-          ? 'Loading rows…'
+          ? t('loading')
           : rows > 0
-            ? `Rows ${(start + 1).toLocaleString()}–${(start + rows).toLocaleString()}`
-            : 'No rows on this page'
+            ? t('rowsOpen', { start: format.number(start + 1), end: format.number(start + rows) })
+            : t('empty')
       }
       size={size}
       onSize={(next) => onChange({ page: Math.floor(start / next), size: next })}
-      pageLabel={`Page ${page + 1}`}
+      pageLabel={t('pageOpen', { page: page + 1 })}
       canPrevious={page > 0}
       canNext={hasMore}
       onPrevious={() => onChange({ page: page - 1, size })}

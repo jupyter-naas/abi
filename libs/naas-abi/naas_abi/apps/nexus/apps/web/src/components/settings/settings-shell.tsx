@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import { ChevronDown, ChevronRight, type LucideIcon } from 'lucide-react';
 import { applyBrandColorVariables, brandColorVariables } from '@/lib/color';
 import { rememberBrandColors } from '@/lib/brand-color-cache';
@@ -109,6 +110,7 @@ export function SettingsNavItem({
    *  row's right so the row keeps its look, and what it unfolds. */
   subgroup?: { open: boolean; onToggle: () => void; label: string; children: ReactNode };
 }) {
+  const t = useTranslations('access.kit.levels');
   const router = useRouter();
   // The dock's tip: the page's name and what it is for.
   const hover = useHoverTip({ title: label, description, disabled: chevron });
@@ -147,7 +149,7 @@ export function SettingsNavItem({
           type="button"
           className="settings-nav-subgroup-toggle"
           aria-expanded={subgroup.open}
-          aria-label={`${subgroup.open ? 'Fold' : 'Unfold'} ${subgroup.label}`}
+          aria-label={t('subgroupToggle', { open: String(subgroup.open), label: subgroup.label })}
           data-action="subgroup"
           onClick={subgroup.onToggle}
         >

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createElement, useState } from 'react';
+import { testTranslator } from '@/i18n/testing';
 import { mount, type Mounted } from '@/lib/testing/mount';
 import { BulkAccessBar, BulkBar, SelectAllCell, SelectRowCell, bulkSkipped, onOffActions, useRowSelection } from './bulk-access';
 
@@ -77,9 +78,12 @@ describe('batch changes of access', () => {
   });
 
   it('says which rows a level does not fit', () => {
-    expect(bulkSkipped(3, 1, 'feature')).toBe('1 of the 3 features cannot take this level and stays as it is.');
-    expect(bulkSkipped(3, 0, 'feature')).toBeNull();
-    expect(bulkSkipped(2, 1, 'skill', 'this change')).toBe('1 of the 2 skills cannot take this change and stays as it is.');
+    const en = testTranslator('en');
+    const say = (message: ReturnType<typeof bulkSkipped>) => message && en(message.key as never, message.values as never);
+    expect(say(bulkSkipped(3, 1, 'feature', 'this level'))).toBe('1 of the 3 features cannot take this level and stays as it is.');
+    expect(bulkSkipped(3, 0, 'feature', 'this level')).toBeNull();
+    expect(say(bulkSkipped(2, 1, 'skill', 'this change'))).toBe('1 of the 2 skills cannot take this change and stays as it is.');
+    expect(say(bulkSkipped(3, 2, 'skill', 'this change'))).toBe('2 of the 3 skills cannot take this change and stay as they are.');
   });
 
   it('switches the selected rows of an on/off column on or off, asked first, in the words of the page', async () => {
@@ -88,7 +92,10 @@ describe('batch changes of access', () => {
       ['on', 'Enable', 'Enable'],
       ['off', 'Disable', 'Disable'],
     ]);
-    expect(actions[1].question(2, 'skills')).toBe('Disable 2 skills?');
+    const question = actions[1].question(2, 'skills');
+    expect(typeof question === 'string' ? question : testTranslator('en')(question.key as never, question.values as never)).toBe(
+      'Disable 2 skills?'
+    );
 
     const applied: string[] = [];
     function OnOff() {

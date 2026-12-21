@@ -1590,6 +1590,347 @@
           "self": "Vous ne pouvez pas vous retirer vous-même",
           "adminsOnly": "Seuls les administrateurs de l’espace de travail peuvent en retirer quelqu’un"
         }
+      },
+      "shared": {
+        "accessLevelChoice": {
+          "accessTo": "Accès à {label}",
+          "levelHeading": "{level} :"
+        },
+        "colorChoices": {
+          "custom": "Couleur personnalisée",
+          "tooLight": "{color} est trop clair pour être lu : {ratio}:1 sur blanc, {min}:1 est nécessaire.",
+          "use": "Utiliser {color}"
+        },
+        "instanceForm": {
+          "saveChanges": "Enregistrer les modifications",
+          "saved": "Enregistré !",
+          "saving": "Enregistrement...",
+          "conflicts": "Modifié ailleurs depuis le début de votre modification : {fields}. Enregistrer conserve votre version.",
+          "unsaved": "Modifications non enregistrées.",
+          "discard": "Annuler les modifications"
+        },
+        "models": {
+          "columns": {
+            "image": "Image",
+            "name": "Nom",
+            "model_id": "ID du modèle",
+            "canonical_id": "ID canonique",
+            "provider": "Fournisseur",
+            "provider_id": "ID du fournisseur",
+            "module_path": "Chemin du module",
+            "description": "Description",
+            "context_window": "Contexte",
+            "status": "Statut"
+          },
+          "configured": "Configuré",
+          "notConfigured": "Non configuré",
+          "badge": "{count, plural, one {# configuré} other {# configurés}}",
+          "description": "Les modèles des modules d’IA de la marketplace",
+          "loadFailed": "Échec du chargement des modèles",
+          "providersHttp": "Fournisseurs : HTTP {status}",
+          "modelsHttp": "Modèles : HTTP {status}",
+          "loading": "Chargement des modèles…",
+          "emptyTitle": "Aucun modèle découvert",
+          "emptyDescription": "Le catalogue naas_abi_marketplace.ai est vide ou inaccessible.",
+          "search": "Rechercher par modèle, fournisseur ou ID canonique...",
+          "columnsButton": "Colonnes",
+          "toggleColumns": "Afficher ou masquer les colonnes",
+          "meta": "{filtered, select, true {{shown} sur {total}} other {{total}}} {total, plural, one {modèle} other {modèles}} · {configured, plural, one {# configuré} other {# configurés}} · {providers, plural, one {# fournisseur} other {# fournisseurs}}",
+          "noun": "modèles",
+          "noticeTitle": "Les modèles viennent du catalogue de la marketplace",
+          "noticeBody": "Chaque module fournisseur de <code>naas_abi_marketplace.ai.*</code> est listé ici. Les modèles marqués<strong> Non configuré</strong> sont visibles mais inutilisables tant que leur module n’est pas activé dans<code> config.yaml</code> et que sa clé d’API n’est pas présente dans <strong>Paramètres → Secrets</strong>."
+        },
+        "moduleItems": {
+          "enable": "Activer",
+          "disable": "Désactiver",
+          "onDetail": "Ils sont activés en un seul enregistrement.",
+          "offDetail": "Ils sont désactivés en un seul enregistrement ; un module activé en entier passe élément par élément, ses autres éléments conservés.",
+          "readOnly": "Lecture seule : IAM ne vous permet pas de modifier {name}.",
+          "alwaysEnabled": "Toujours activé",
+          "isEnabled": "{label} est activé",
+          "notSet": "Ne fait pas partie des éléments de module que cette stratégie définit",
+          "enableItem": "Activer {label}",
+          "savedOne": "{label} : {on, select, true {activé} other {désactivé}}.",
+          "savedMany": "{count} {noun} : {on, select, true {activés} other {désactivés}}.",
+          "thisChange": "cette modification"
+        },
+        "moduleItemsPage": {
+          "pages": {
+            "agents": {
+              "noun": "agent",
+              "plural": "agents",
+              "nameLabel": "Agent",
+              "count": "{count, plural, one {# agent} other {# agents}}",
+              "newOrganizations": "Les agents qu’une nouvelle organisation commence par offrir à ses espaces de travail (une copie, faite une fois)",
+              "empty": "Aucun agent",
+              "loading": "Chargement des agents…",
+              "emptyDescription": "Aucun module listé dans Accès › Modules n’apporte d’agents ici.",
+              "search": "Rechercher des agents..."
+            },
+            "apps": {
+              "noun": "application",
+              "plural": "applications",
+              "nameLabel": "Application",
+              "count": "{count, plural, one {# application} other {# applications}}",
+              "newOrganizations": "Les applications qu’une nouvelle organisation commence par offrir à ses espaces de travail (une copie, faite une fois)",
+              "empty": "Aucune application",
+              "loading": "Chargement des applications…",
+              "emptyDescription": "Aucun module listé dans Accès › Modules n’apporte d’applications ici.",
+              "search": "Rechercher des applications..."
+            },
+            "orchestrations": {
+              "noun": "orchestration",
+              "plural": "orchestrations",
+              "nameLabel": "Nom",
+              "count": "{count, plural, one {# orchestration} other {# orchestrations}}",
+              "newOrganizations": "Les orchestrations qu’une nouvelle organisation commence par offrir à ses espaces de travail (une copie, faite une fois)",
+              "empty": "Aucune orchestration",
+              "loading": "Chargement des orchestrations…",
+              "emptyDescription": "Aucun module listé dans Accès › Modules n’apporte d’orchestrations ici.",
+              "search": "Rechercher des orchestrations..."
+            }
+          },
+          "module": "Module",
+          "key": "Clé",
+          "moduleLink": "Ce que cette stratégie autorise de {module} : Accès › Modules"
+        },
+        "moduleLink": {
+          "title": "Ce que cet espace de travail offre de {module} : Accès › Modules"
+        },
+        "policyPicker": {
+          "label": "Stratégie",
+          "title": "La stratégie modifiée"
+        },
+        "workspaceOfferPart": {
+          "granted": "Accordé par la stratégie choisie",
+          "offered": "Offert dans cet espace de travail"
+        },
+        "noAccess": {
+          "title": "Vous n’avez pas accès à ces paramètres",
+          "description": "Votre rôle et vos stratégies ne vous donnent rien à gérer dans les paramètres de {of, select, workspace {cet espace de travail} other {cette organisation}}. Ses propriétaires et administrateurs les gèrent."
+        },
+        "roles": {
+          "readFailed": "Impossible de lire leurs rôles",
+          "couldNotRead": "Les rôles n’ont pas pu être lus : {error}",
+          "loading": "Chargement des rôles {loaded}/{total} : une recherche ou un filtre sur Rôle ne voit que ceux déjà lus.",
+          "pending": "Chargement des rôles"
+        },
+        "yamlEditor": {
+          "invalid": "Format YAML non valide",
+          "intro": "Modifiez la configuration des fournisseurs en YAML. Pour une modification complète, utilisez le module Lab.",
+          "saved": "Enregistré !",
+          "note": "Remarque : les clés d’API sont partiellement masquées par sécurité. Modifiez chaque modèle dans la vue tableau pour mettre à jour les clés."
+        },
+        "resourceAccess": {
+          "columns": {
+            "ontology": "Ontologie",
+            "namedGraph": "Graphe nommé",
+            "availability": "Disponibilité",
+            "read": "Lecture",
+            "edit": "Modification",
+            "id": "Id"
+          },
+          "available": "Disponible",
+          "unavailable": "Indisponible",
+          "access": {
+            "enabled": "Activé",
+            "disabled": "Désactivé",
+            "edit": "Lecture et modification",
+            "read": "Lecture seule",
+            "none": "Aucun accès"
+          },
+          "graphLevels": {
+            "read": "Lecture",
+            "edit": "Lecture et modification",
+            "none": "Aucun accès"
+          },
+          "kinds": {
+            "ontologies": {
+              "noun": "ontologie",
+              "plural": "ontologies",
+              "count": "{count, plural, one {# ontologie} other {# ontologies}}",
+              "nouns": "{count, plural, one {ontologie} other {ontologies}}",
+              "loading": "Chargement des ontologies…",
+              "search": "Rechercher des ontologies…",
+              "policyNote": "Les ontologies sont données à l’espace de travail dans son ensemble : cette page les définit pour tous ses membres, quelle que soit la stratégie choisie ci-dessus."
+            },
+            "graphs": {
+              "noun": "graphe",
+              "plural": "graphes",
+              "count": "{count, plural, one {# graphe} other {# graphes}}",
+              "nouns": "{count, plural, one {graphe} other {graphes}}",
+              "loading": "Chargement des graphes…",
+              "search": "Rechercher des graphes…",
+              "policyNote": "Les graphes sont donnés à l’espace de travail dans son ensemble : cette page les définit pour tous ses membres, quelle que soit la stratégie choisie ci-dessus."
+            }
+          },
+          "conflict": "Un autre administrateur a enregistré des modifications. Rechargez les attributions avant de modifier à nouveau.",
+          "forbidden": "Seuls les propriétaires et administrateurs de l’espace de travail peuvent gérer les attributions.",
+          "saveOrLoadFailed": "Impossible d’enregistrer ou de charger les attributions.",
+          "loadFailed": "Impossible de charger les attributions.",
+          "saveFailed": "Impossible d’enregistrer les attributions.",
+          "giveLevel": "Donner {level} à {count} {noun} ?",
+          "levelDetail": "Leur accès change en un seul enregistrement.",
+          "toggled": "{name} : {on, select, true {activée} other {désactivée}}.",
+          "graphLevelSet": "{name} : {level}.",
+          "bulkToggled": "{count} {noun} : {on, select, true {activées} other {désactivées}}.",
+          "bulkLevel": "{count} {noun} : {level}.",
+          "options": "Options",
+          "everyOn": "Toutes les ontologies sont activées, y compris les ontologies futures.",
+          "everyOff": "Toutes les ontologies sont désactivées : activez celles que cet espace de travail utilise.",
+          "every": "Toutes les ontologies, y compris les ontologies futures",
+          "readAllDone": "Lire tous les graphes : {on, select, true {activé} other {désactivé}}.",
+          "readAll": "Lire tous les graphes, y compris les graphes futurs",
+          "editAllDone": "Modifier tous les graphes : {on, select, true {activé} other {désactivé}}.",
+          "editAll": "Modifier tous les graphes, y compris les graphes futurs (sauf le graphe du schéma)",
+          "includeOwnedDone": "Graphes créés dans cet espace de travail : {on, select, true {inclus} other {exclus}}.",
+          "includeOwned": "Inclure les graphes créés dans cet espace de travail",
+          "allowCreateDone": "Les membres {on, select, true {peuvent} other {ne peuvent pas}} créer de graphes.",
+          "allowCreate": "Autoriser les membres à créer des graphes",
+          "noResources": "Aucune ressource disponible.",
+          "organizationShared": "Partagé par l’organisation avec tous ses espaces de travail",
+          "unavailableNote": "Indisponible · retirez l’attribution si elle n’est plus utile",
+          "enableItem": "Activer {name}",
+          "readItem": "Lire {name}",
+          "editItem": "Modifier {name}",
+          "includedByReadAll": "Inclus par Lire tous les graphes",
+          "includedOwned": "Inclus comme graphe de l’espace de travail",
+          "sharedByOrganization": "Partagé par l’organisation : ses administrateurs le modifient",
+          "schemaReadOnly": "Le graphe du schéma est en lecture seule",
+          "includedByEditAll": "Inclus par Modifier tous les graphes",
+          "footer": "{saved, select, true {Les modifications des administrateurs sont enregistrées pour cet espace de travail.} other {Les attributions initiales viennent de la configuration.}} Chaque modification est enregistrée aussitôt. Les modifications de configuration n’écrasent pas les attributions enregistrées.{graphs, select, true { Les lecteurs gardent un accès en lecture seule.} other {}}"
+        },
+        "servers": {
+          "types": {
+            "ollama": "Exécuter des modèles open source en local",
+            "vllm": "Service à haut débit",
+            "llamacpp": "Inférence CPU/GPU efficace",
+            "custom": "Serveur compatible OpenAI"
+          },
+          "custom": "Personnalisé",
+          "abiType": "Serveur ABI (inutilisé)",
+          "status": {
+            "online": "En ligne",
+            "offline": "Hors ligne",
+            "checking": "Vérification...",
+            "unknown": "Inconnu"
+          },
+          "addFailed": "Échec de l’ajout du serveur. Veuillez réessayer.",
+          "deleteFailed": "Échec de la suppression du serveur. Veuillez réessayer.",
+          "updateFailed": "Échec de la mise à jour du serveur. Veuillez réessayer.",
+          "deleteTitle": "Supprimer le serveur ?",
+          "deleteDescription": "Voulez-vous vraiment supprimer ce serveur ?",
+          "loading": "Chargement des serveurs…",
+          "title": "Serveurs",
+          "badge": "{count, plural, one {# activé} other {# activés}}",
+          "description": "Les serveurs d’inférence qui exécutent les modèles d’IA",
+          "checkAll": "Tout vérifier",
+          "add": "Ajouter un serveur",
+          "addTitle": "Ajouter un nouveau serveur",
+          "type": "Type de serveur",
+          "nameRequired": "Nom *",
+          "namePlaceholder": "p. ex. Ollama local",
+          "endpointRequired": "Point de terminaison *",
+          "descriptionPlaceholder": "Description facultative",
+          "apiKeyOptional": "Clé d’API (facultative)",
+          "apiKeyPlaceholder": "Pour les serveurs authentifiés",
+          "healthPathOptional": "Chemin de vérification de l’état (facultatif)",
+          "example": "p. ex. {path}",
+          "modelsPathOptional": "Chemin de la liste des modèles (facultatif)",
+          "emptyTitle": "Aucun serveur configuré",
+          "emptyDescription": "Utilisez Ajouter un serveur en haut à droite pour exécuter des modèles d’IA en local ou à distance.",
+          "search": "Rechercher des serveurs par nom, point de terminaison ou description...",
+          "health": "État",
+          "allTypes": "Tous les types",
+          "allHealth": "Tous les états",
+          "enabledAndDisabled": "Activés et désactivés",
+          "meta": "{filtered, select, true {{shown} sur {total}} other {{total}}} {total, plural, one {serveur} other {serveurs}} · {online} en ligne · {enabled, plural, one {# activé} other {# activés}}",
+          "server": "Serveur",
+          "endpoint": "Point de terminaison",
+          "noMatch": "Aucun serveur ne correspond à la recherche et aux filtres actuels",
+          "descriptionOptional": "Description (facultative)",
+          "apiKey": "Clé d’API",
+          "healthPath": "Chemin d’état",
+          "modelsPath": "Chemin des modèles",
+          "toggle": "{enabled, select, true {Désactiver le serveur} other {Activer le serveur}}",
+          "checkStatus": "Vérifier l’état",
+          "openEndpoint": "Ouvrir le point de terminaison",
+          "supportedTypes": "Types de serveurs pris en charge"
+        },
+        "dockerServices": {
+          "dagster": "Orchestration et planification des pipelines de données",
+          "fuseki": "Administration du triple store et point de terminaison SPARQL",
+          "qdrant": "Tableau de bord du magasin de vecteurs",
+          "minio": "Console du stockage d’objets",
+          "rabbitmq": "Interface de gestion du bus de messages",
+          "redis-commander": "Navigateur clé-valeur Redis",
+          "streamlit": "Application Streamlit ABI",
+          "forgejo": "Dépôts Git",
+          "coder": "Espaces de développement dans le cloud",
+          "yasgui": "Éditeur de requêtes SPARQL"
+        },
+        "platformServices": {
+          "model_registry": {
+            "label": "Registre des modèles",
+            "description": "Modèles de chat et d’embedding par défaut"
+          },
+          "secret": {
+            "label": "Secrets",
+            "description": "D’où sont lus les clés d’API et les mots de passe"
+          },
+          "object_storage": {
+            "label": "Stockage d’objets",
+            "description": "Fichiers, disques et jeux de données"
+          },
+          "triple_store": {
+            "label": "Triple store",
+            "description": "Stockage du graphe de connaissances (RDF) et point de terminaison SPARQL"
+          },
+          "vector_store": {
+            "label": "Magasin de vecteurs",
+            "description": "Embeddings pour la recherche sémantique"
+          },
+          "bus": {
+            "label": "Bus de messages",
+            "description": "Événements entre l’API, les agents et les workers"
+          },
+          "kv": {
+            "label": "Magasin clé-valeur",
+            "description": "État partagé rapide : sessions, verrous et cache"
+          },
+          "email": {
+            "label": "E-mail",
+            "description": "E-mails sortants : invitations et notifications"
+          },
+          "source_control": {
+            "label": "Gestion de versions",
+            "description": "Dépôts Git pour les applications et le code"
+          },
+          "coding_environment": {
+            "label": "Environnement de développement",
+            "description": "Espaces pour modifier et exécuter du code"
+          },
+          "document": {
+            "label": "Documents",
+            "description": "Analyse et conversion de documents"
+          },
+          "dataset": {
+            "label": "Jeux de données",
+            "description": "Jeux de données tabulaires"
+          },
+          "activity_log": {
+            "label": "Journal d’activité",
+            "description": "Historique des actions des utilisateurs et des agents"
+          },
+          "event": {
+            "label": "Événements",
+            "description": "Magasin d’événements de la plateforme"
+          },
+          "cache": {
+            "label": "Cache",
+            "description": "Niveaux de cache chaud et froid"
+          }
+        }
       }
     },
     "organization": {
@@ -2619,6 +2960,94 @@
       "readFailed": "Impossible de lire les espaces de travail à voir.",
       "startFailed": "Impossible de démarrer la vue.",
       "noDescription": "Le serveur n’a pas décrit la vue."
+    },
+    "kit": {
+      "tablePager": {
+        "nav": "Pages du tableau",
+        "rowsPerPage": "Lignes par page",
+        "previousPage": "Page précédente",
+        "nextPage": "Page suivante",
+        "rows": "Lignes {start} à {end} sur {total}",
+        "rowsOpen": "Lignes {start} à {end}",
+        "page": "Page {page} sur {count}",
+        "pageOpen": "Page {page}",
+        "loading": "Chargement des lignes…",
+        "empty": "Aucune ligne sur cette page"
+      },
+      "settingsTable": {
+        "clear": "Effacer la recherche et les filtres",
+        "noMatch": "Aucun résultat ({noun}) pour la recherche et les filtres actuels"
+      },
+      "settingsUi": {
+        "backTo": "Retour à {label}"
+      },
+      "settingsReload": {
+        "title": "Recharger : ignorer le cache de 24 h et relire les données de cette page"
+      },
+      "bulkAccess": {
+        "selectNone": "Ne sélectionner aucun élément ({noun})",
+        "selectEvery": "Sélectionner tous les éléments ({noun})",
+        "selectRow": "Sélectionner {label}",
+        "skipped": "{skipped, plural, one {{skipped} des {total} {noun} ne peut pas recevoir {change} et reste inchangé} other {{skipped} des {total} {noun} ne peuvent pas recevoir {change} et restent inchangés}}.",
+        "thisLevel": "ce niveau",
+        "selected": "{count} {noun} : sélection",
+        "clearSelection": "Effacer la sélection",
+        "oneSave": "La modification est faite en un seul enregistrement.",
+        "onOffQuestion": "{word} : {count} {noun} ?",
+        "setAccessTo": "Définir l’accès à",
+        "levelQuestion": "Définir l’accès à {level} pour {count} {noun} ?",
+        "levelDetail": "Leur accès change en un seul enregistrement.",
+        "levelDetailNone": "Leur accès change en un seul enregistrement : Aucun {count, plural, one {le retire} other {les retire}}.",
+        "setTo": "Passer à {level}"
+      },
+      "accessLevels": {
+        "none": "Aucun",
+        "read": "Lecture",
+        "write": "Écriture",
+        "admin": "Administrateur"
+      },
+      "levels": {
+        "platform": "Plateforme",
+        "organization": "Organisation",
+        "organizations": "Organisations",
+        "workspace": "Espace de travail",
+        "account": "Compte",
+        "groups": {
+          "access": "Accès",
+          "features": "Fonctionnalités",
+          "otherOrganizations": "Autres organisations"
+        },
+        "featuresPages": "les pages Fonctionnalités",
+        "noMatch": "Aucune page ne correspond.",
+        "search": "Rechercher dans les paramètres",
+        "searchPlaceholder": "Rechercher dans les paramètres…",
+        "resizeNav": "Faire glisser pour redimensionner la navigation des paramètres",
+        "subgroupToggle": "{open, select, true {Replier} other {Déplier}} {label}"
+      },
+      "settingsHeader": {
+        "logOut": "Se déconnecter",
+        "levels": "Niveaux des paramètres",
+        "backToWorkspace": "Retour à l’espace de travail",
+        "tabTitle": "{label} : {name}"
+      }
+    },
+    "picker": {
+      "giveAccess": "Donner l’accès à {label}",
+      "accessFor": "Accès pour {label}",
+      "legend": "Accès",
+      "ownAlways": "Cet espace de travail a toujours accès",
+      "ownTitle": "Cet élément ({noun}) est créé dans cet espace de travail : il y a toujours accès.",
+      "thisWorkspace": "Cet espace de travail",
+      "thisWorkspaceTag": "(cet espace de travail)",
+      "everyoneIn": "Tout le monde dans {name}",
+      "loading": "Chargement des autres accès possibles…",
+      "onlyThis": "Cet espace de travail seulement. Les administrateurs des autres espaces de travail lui donnent accès dans leurs Paramètres.",
+      "orgReads": "Chaque espace de travail de {name} lit cet élément ({noun}), y compris ceux créés plus tard.",
+      "resource": "ressource",
+      "levels": {
+        "read": "Lecture",
+        "write": "Lecture et modification"
+      }
     }
   },
   "people": {},

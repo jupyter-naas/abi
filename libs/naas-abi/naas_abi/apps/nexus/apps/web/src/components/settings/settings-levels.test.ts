@@ -4,6 +4,7 @@ import { testTranslator } from '@/i18n/testing';
 import { orgSettingsNavForRole, type OrgSettingsSlug } from '@/app/organizations/[orgId]/settings/lib/nav';
 import { visiblePlatformSettingsGroups } from '@/app/settings/lib/nav';
 import { labelSettingsGroups, SETTINGS_GROUPS } from '@/components/shell/settings-nav';
+import type { Text } from '@/i18n/message';
 import {
   activeSettingsHref,
   currentSettingsLevel,
@@ -27,7 +28,10 @@ const member: SettingsLevelsInput = {
 };
 
 const orgLabel = (slug: OrgSettingsSlug) => tAccount(`settings.organization.nav.sections.${slug}`);
-const titles = (input: SettingsLevelsInput) => settingsLevels(input).map((level) => level.label);
+/** A level's, a group's or a tab's label in English (a message of the catalog, or a label as given). */
+const en = (text: Text | null | undefined) =>
+  text == null ? null : typeof text === 'string' ? text : tAccount(text.key as never, text.values as never);
+const titles = (input: SettingsLevelsInput) => settingsLevels(input).map((level) => en(level.label));
 const labels = (input: SettingsLevelsInput, id: string) =>
   settingsLevels(input)
     .find((level) => level.id === id)
@@ -81,7 +85,7 @@ describe('the levels of Settings', () => {
 
   it('puts the organization’s Access pages under their own heading, after its pages, then its Features', () => {
     const organization = settingsLevels(all).find((level) => level.id === 'organization');
-    expect(organization?.groups.map((group) => group.label)).toEqual([null, 'Access', 'Features']);
+    expect(organization?.groups.map((group) => en(group.label))).toEqual([null, 'Access', 'Features']);
     expect(organization?.groups[2].links.map((link) => [link.label, link.href])).toEqual([
       ['Agents', '/organizations/acme/settings/agents'],
       ['Apps', '/organizations/acme/settings/apps'],
@@ -106,7 +110,7 @@ describe('the levels of Settings', () => {
 
   it('keeps every group of the platform, each under its heading, Layers and Diagrams in System', () => {
     const platform = settingsLevels(all).find((level) => level.id === 'platform');
-    expect(platform?.groups.map((group) => group.label)).toEqual([null, 'Access', 'Features', 'System', 'Observability', 'Resources', 'Data']);
+    expect(platform?.groups.map((group) => en(group.label))).toEqual([null, 'Access', 'Features', 'System', 'Observability', 'Resources', 'Data']);
     expect(platform?.groups[1].links.map((link) => link.label)).toEqual(['Features', 'Core Services', 'Modules']);
     expect(platform?.groups[2].links.map((link) => link.label)).toEqual([
       'Agents',
@@ -126,7 +130,7 @@ describe('the levels of Settings', () => {
 
   it('roots the workspace pages at the workspace, its later groups named under the level', () => {
     const [workspace] = settingsLevels({ ...member, workspace: { id: 'ws-1', groups: WORKSPACE_GROUPS } });
-    expect(workspace.groups.map((group) => group.label)).toEqual([null, 'Access', 'Features']);
+    expect(workspace.groups.map((group) => en(group.label))).toEqual([null, 'Access', 'Features']);
     expect(workspace.groups[0].links[0].href).toBe('/workspace/ws-1/settings/general');
     expect(workspace.index).toBe('/workspace/ws-1/settings');
   });
@@ -148,9 +152,9 @@ describe('the levels of Settings', () => {
       otherOrganizations: [{ id: 'beta', name: 'Beta' }],
     };
     const organization = settingsLevels(input).find((level) => level.id === 'organization');
-    expect(organization?.label).toBe('Organization');
+    expect(en(organization?.label)).toBe('Organization');
+    expect(en(organization?.groups.at(-1)?.label)).toBe('Other organizations');
     expect(organization?.groups.at(-1)).toMatchObject({
-      label: 'Other organizations',
       links: [{ label: 'Beta', href: '/organizations/beta/settings' }],
     });
   });
@@ -204,7 +208,7 @@ describe('the tabs of Settings', () => {
 
   it('are the levels, widest first, the page\'s marked and staying on the page', () => {
     const tabs = settingsTabs(settingsLevels(all), '/settings/system/orchestrations', { lastVisited: nothingVisited });
-    expect(tabs.map((tab) => [tab.label, tab.href, tab.active])).toEqual([
+    expect(tabs.map((tab) => [en(tab.label), tab.href, tab.active])).toEqual([
       ['Platform', '/settings/system/orchestrations', true],
       ['Organization', '/organizations/acme/settings/general', false],
       ['Workspace', '/workspace/ws-1/settings/general', false],
