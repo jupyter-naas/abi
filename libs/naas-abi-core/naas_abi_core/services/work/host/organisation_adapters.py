@@ -23,7 +23,7 @@ from datetime import datetime
 from typing import Any, Protocol
 
 from naas_abi_core.services.work.actor import Actor
-from naas_abi_core.services.work.board.domain.models import TaskNotFound
+from naas_abi_core.services.work.board.domain.models import AfterKind, TaskNotFound
 from naas_abi_core.services.work.board.domain.workflow import crosses_a_gate
 from naas_abi_core.services.work.coordinators.adapters.secondary.board_proposal_tasks import (
     BoardProposalTasks,
@@ -503,13 +503,20 @@ class CheckedTaskAgents(OrganisationTaskAgents):
         # As the person's own link (`WorkService.link_tasks`): they read the other task too.
         await self._check("GetTask", f"read #{other_id}", task_id=other_id)
         linked = await super().link(task_id, other_id, lands, who)
-        await self._audit("link", task=task_id, other=other_id)
+        if linked:  # False: the link was already there, nothing changed
+            await self._audit(
+                "link",
+                task=task_id,
+                other=other_id,
+                kind=AfterKind.LANDS.value if lands else AfterKind.STARTS.value,
+            )
         return linked
 
     async def unlink(self, task_id: int, other_id: int, who: str) -> bool:
         await self._check("LinkTasks", f"unlink #{task_id}", task_id=task_id)
         unlinked = await super().unlink(task_id, other_id, who)
-        await self._audit("unlink", task=task_id, other=other_id)
+        if unlinked:  # False: there was no link, nothing changed
+            await self._audit("unlink", task=task_id, other=other_id)
         return unlinked
 
 

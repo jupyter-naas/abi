@@ -294,7 +294,7 @@ async def test_each_checked_write_of_a_coordinator_is_audited_by_its_ids(monkeyp
         ("coordinator_retry_landing", {"task": 44}),
         ("coordinator_reopen_pull", {"task": 44}),
         ("coordinator_new_task", {"project": 7, "task": 46}),
-        ("coordinator_link", {"task": 44, "other": 44}),
+        ("coordinator_link", {"task": 44, "other": 44, "kind": "lands"}),
         ("coordinator_unlink", {"task": 44, "other": 44}),
     ]
     assert "secret" not in repr(audited)
@@ -397,3 +397,36 @@ def test_the_events_of_a_settled_proposal_are_those_of_its_actions():
     )
     assert made is not None
     assert (made.task_id, made.proposal_id, made.person) == ("46", "3", "usr_mia")
+
+
+async def test_a_coordinator_s_link_that_changes_nothing_is_not_audited(monkeypatch):
+    """A link already there, or an unlink of no link: the board says False, and no event is written."""
+
+    class Unchanged(Recording):
+        async def link(self, task_id, other_id, lands, who):
+            self.ran.append("link")
+            return False
+
+        async def unlink(self, task_id, other_id, who):
+            self.ran.append("unlink")
+            return False
+
+    inner = Unchanged()
+    monkeypatch.setattr(organisation_adapters, "task_agents", lambda *a: inner)
+    audited: list[tuple[str, dict]] = []
+    agents = organisation_adapters.CheckedTaskAgents(
+        TaskScope(),
+        None,
+        Rights(),
+        audit=lambda operation, ids: audited.append((operation, ids)),  # type: ignore[arg-type]
+    )
+    assert await agents.link(44, 44, False, "usr_mia") is False
+    assert await agents.unlink(44, 44, "usr_mia") is False
+    assert inner.ran == ["link", "unlink"]
+    assert audited == []
+    inner2 = Recording()
+    monkeypatch.setattr(organisation_adapters, "task_agents", lambda *a: inner2)
+    await agents.link(44, 44, False, "usr_mia")
+    assert audited == [
+        ("coordinator_link", {"task": 44, "other": 44, "kind": "starts"})
+    ]
