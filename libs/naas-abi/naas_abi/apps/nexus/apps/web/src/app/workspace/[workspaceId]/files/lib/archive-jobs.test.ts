@@ -19,13 +19,10 @@ import {
   type ArchiveJob,
   type ArchiveOutcome,
 } from './archive-jobs';
-import { testTranslator } from '@/i18n/testing';
-import type { Text } from '@/i18n/message';
+import { testText } from '@/i18n/testing';
 
-const t = testTranslator('en');
 /** What a person reads, in English: a message of the catalog translated, the API's words as they are. */
-const en = (text: Text | null | undefined) =>
-  text == null ? text : typeof text === 'string' ? text : t(text.key as never, text.values as never);
+const en = testText();
 
 const preparingTitle = (...args: Parameters<typeof preparingTitle0>) => en(preparingTitle0(...args));
 const progressDetail = (...args: Parameters<typeof progressDetail0>) => en(progressDetail0(...args));

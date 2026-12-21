@@ -1,6 +1,6 @@
+import { testText } from '@/i18n/testing';
 import { describe, expect, it } from 'vitest';
 
-import { testTranslator } from '@/i18n/testing';
 import {
   getMapsDataset,
   getMapsDatasetsByGroup,
@@ -58,8 +58,7 @@ describe('getMapsDataset', () => {
   });
 
   it('reads every title and description from the catalog', () => {
-    const en = testTranslator('en');
-    const datasets = mapsDatasets((message) => en(message.key as never, message.values as never));
+    const datasets = mapsDatasets(testText());
     expect(datasets.find((d) => d.id === 'iss')?.title).toBe('ISS');
     expect(datasets.find((d) => d.id === 'openaq')?.title).toBe('Air Quality');
     for (const dataset of datasets) {

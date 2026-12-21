@@ -1,10 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { testTranslator } from '@/i18n/testing';
+import { testText } from '@/i18n/testing';
 import type { Text } from '@/i18n/message';
 
 // Issues name their fault with a message of the catalog: compared in English.
-const t = testTranslator('en');
-const english = (m: Text) => (typeof m === 'string' ? m : t(m.key, m.values as never));
+const english = testText();
 const en = <I extends { message: Text }>(issues: I[]) => issues.map((i) => ({ ...i, message: english(i.message) }));
 const enError = (read: ReturnType<typeof parseNumber>) => ('error' in read ? { error: english(read.error) } : read);
 import { INGEST_SCHEMA } from './jobs-fixtures.testkit';

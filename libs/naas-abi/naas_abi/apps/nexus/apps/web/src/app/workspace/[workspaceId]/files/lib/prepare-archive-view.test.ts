@@ -4,13 +4,10 @@ vi.mock('@/stores/auth', () => ({ authFetch: vi.fn() }));
 
 import type { ArchiveJob } from './archive-jobs';
 import { prepareArchiveView as view0 } from './prepare-archive-view';
-import { testTranslator } from '@/i18n/testing';
-import type { Text } from '@/i18n/message';
+import { testText } from '@/i18n/testing';
 
-const t = testTranslator('en');
 /** What a person reads, in English: a message of the catalog translated, the API's words as they are. */
-const en = (text: Text | null | undefined) =>
-  text == null ? text : typeof text === 'string' ? text : t(text.key as never, text.values as never);
+const en = testText();
 
 /** The view as the dialog shows it, in English. */
 const prepareArchiveView = (...args: Parameters<typeof view0>) => {

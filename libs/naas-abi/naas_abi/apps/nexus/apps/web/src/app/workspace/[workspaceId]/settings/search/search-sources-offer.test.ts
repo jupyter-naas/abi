@@ -4,20 +4,12 @@ import { mount, type Mounted } from '@/lib/testing/mount';
 import { createOfferApi, type OfferApi, type OfferState } from '@/lib/access-model/workspace-offer';
 import { SearchSourcesOffer } from './search-sources-offer';
 import { sourceBulkChanges, sourceNote, sourceRows } from './search-sources-offer-model';
-import { testTranslator } from '@/i18n/testing';
-import type { Text } from '@/i18n/message';
+import { testText } from '@/i18n/testing';
 
-const t = testTranslator('en');
 /** A `Text` in English, as `useText()` shows it. */
-const text = (value: Text) => (typeof value === 'string' ? value : t(value.key as never, value.values as never));
+const text = testText();
 
-vi.mock('next/link', async () => {
-  const { createElement } = await import('react');
-  return {
-    default: ({ href, children, ...rest }: { href: string; children: unknown }) =>
-      createElement('a', { href, ...rest }, children as never),
-  };
-});
+vi.mock('next/link', async () => (await import('@/lib/testing/next-link-mock')).nextLinkMock());
 
 const SCOPE = 'abi:nexus:organization/acme';
 

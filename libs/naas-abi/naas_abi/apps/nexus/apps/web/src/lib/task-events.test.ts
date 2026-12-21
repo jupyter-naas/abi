@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { formatter } from '@/i18n/format';
 import type { Message } from '@/i18n/message';
-import { testTranslator, type TestLocale } from '@/i18n/testing';
+import { type TestLocale, testText } from '@/i18n/testing';
 import { describeTaskEvent, TASK_EVENT_GROUPS, type TaskEventNames } from './task-events';
 import { TASK_ACTIVITY_FIELDS, type TaskActivity } from './tasks';
 
 /** A summary as the page shows it, in English unless said otherwise. */
 const say = (message: Message, locale: TestLocale = 'en') =>
-  testTranslator(locale)(message.key as never, message.values as never);
+  testText(locale)(message);
 
 const names: TaskEventNames = {
   member: (id) => ({ 'u-1': 'Ada', 'u-2': 'Grace', 'u-3': 'Linus' })[id] ?? 'Former member',

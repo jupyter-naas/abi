@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { loadServiceView, loadedServiceView, SERVICE_VIEW_NAMES } from '../system/data/services/registry';
-import { testTranslator } from '@/i18n/testing';
+import { testTranslator, testText } from '@/i18n/testing';
 import { SERVICE_ICONS } from './nav';
 
 const t = testTranslator('en');
@@ -41,7 +41,7 @@ describe('service pages', () => {
       const view = views[index];
       expect(view.name).toBe(page.service);
       expect(loadedServiceView(page.service)).toBe(view);
-      const label = typeof view.label === 'string' ? view.label : t(view.label.key as never);
+      const label = testText()(view.label);
       expect([page.service, t(`settings.platform.nav.items.${page.labelKey}`)]).toEqual([page.service, label]);
       expect(SERVICE_ICONS[page.service]).toBe(view.icon);
     }

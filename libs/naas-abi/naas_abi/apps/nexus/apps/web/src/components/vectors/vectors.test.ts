@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, type Mounted } from '@/lib/testing/mount';
-import { testTranslator } from '@/i18n/testing';
+import { testText } from '@/i18n/testing';
 import type { Text } from '@/i18n/message';
 import { sanitizeViews } from '@/components/database-view/use-database-views';
 import { VectorsApiError, createPlatformVectorsApi, createWorkspaceVectorsApi, type VectorsApi } from './vectors-api';
@@ -49,9 +49,8 @@ import {
 } from './vectors-model';
 import type { EmbeddingModelOption, VectorCollection } from './vectors-types';
 
-const en = testTranslator('en');
 /** A text as the English page shows it. */
-const english = (value: Text): string => (typeof value === 'string' ? value : en(value.key as never, value.values as never));
+const english = testText();
 const COLLECTION_VIEWS = collectionViews(english);
 
 const collection = (name: string, extra: Partial<VectorCollection> = {}): VectorCollection => ({

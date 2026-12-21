@@ -2,16 +2,15 @@
 import { act, createElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, type Mounted } from '@/lib/testing/mount';
-import { createTranslator } from 'next-intl';
 import { gridFooter as gridFooterIn, type GridT } from './data-grid';
 import { formatUpdated as formatUpdatedIn } from './datasets-format';
 import { testDatasetsFormat } from './datasets-format.testkit';
-import { TEST_CATALOGS } from '@/i18n/testing';
+import { testTranslator } from '@/i18n/testing';
 import { DatasetsApiError, type DatasetsApi } from './datasets-api';
 import { DatasetTablePage, type DatasetTablePageProps } from './dataset-table-page';
 import { defaultSql, resultGrid, tabFromParams, tableStats, withTab } from './dataset-table-model';
 
-const GRID = createTranslator({ locale: 'en', messages: TEST_CATALOGS.en, namespace: 'datasets.grid' }) as unknown as GridT;
+const GRID = testTranslator('en', 'datasets.grid') as unknown as GridT;
 const gridFooter = (shown: number, total?: number | null) => gridFooterIn(GRID, shown, total);
 const formatUpdated = (iso: string | null, now: number) => formatUpdatedIn(testDatasetsFormat('en'), iso, now);
 import type { DatasetInfo, DatasetQueryResult } from './datasets-types';

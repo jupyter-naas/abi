@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { accountSettingsNav } from '@/app/account/lib/nav';
-import { testTranslator } from '@/i18n/testing';
+import { testTranslator, testText } from '@/i18n/testing';
 import { orgSettingsNavForRole, type OrgSettingsSlug } from '@/app/organizations/[orgId]/settings/lib/nav';
 import { visiblePlatformSettingsGroups as visibleGroups, type PlatformActions } from '@/app/settings/lib/nav';
 import { EN_PLATFORM_NAV_TEXT } from '@/app/settings/lib/nav.testkit';
@@ -8,7 +8,6 @@ import { EN_PLATFORM_NAV_TEXT } from '@/app/settings/lib/nav.testkit';
 // The Platform column's names in English, as a page under the English catalog shows them.
 const visiblePlatformSettingsGroups = (actions: PlatformActions) => visibleGroups(actions, EN_PLATFORM_NAV_TEXT);
 import { labelSettingsGroups, SETTINGS_GROUPS } from '@/components/shell/settings-nav';
-import type { Text } from '@/i18n/message';
 import {
   activeSettingsHref,
   currentSettingsLevel,
@@ -33,8 +32,7 @@ const member: SettingsLevelsInput = {
 
 const orgLabel = (slug: OrgSettingsSlug) => tAccount(`settings.organization.nav.sections.${slug}`);
 /** A level's, a group's or a tab's label in English (a message of the catalog, or a label as given). */
-const en = (text: Text | null | undefined) =>
-  text == null ? null : typeof text === 'string' ? text : tAccount(text.key as never, text.values as never);
+const en = testText();
 const titles = (input: SettingsLevelsInput) => settingsLevels(input).map((level) => en(level.label));
 const labels = (input: SettingsLevelsInput, id: string) =>
   settingsLevels(input)
@@ -68,9 +66,8 @@ describe('the levels of Settings', () => {
       level.groups.flatMap((group) => group.links.map((link) => ({ level: level.id, ...link })))
     );
     expect(links.filter((link) => !link.description).map((link) => `${link.level} › ${link.label}`)).toEqual([]);
-    const en = testTranslator('en');
     for (const link of links) {
-      const description = en(link.description!.key as never, link.description!.values as never);
+      const description = testText()(link.description!);
       expect(description.length, `${link.level} › ${link.label}`).toBeLessThanOrEqual(80);
       expect(description.endsWith('.'), `${link.level} › ${link.label}`).toBe(false);
     }

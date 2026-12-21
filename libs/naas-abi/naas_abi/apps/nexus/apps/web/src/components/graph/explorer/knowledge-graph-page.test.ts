@@ -1,27 +1,19 @@
 // @vitest-environment jsdom
+import { testText } from '@/i18n/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, type Mounted } from '@/lib/testing/mount';
 import type { ExplorerGraphMetrics, ExplorerOverview } from '@/lib/graph-explorer';
 import type { ApiDiscoveryInstance } from '../individuals-table';
 import { createFormatter } from 'next-intl';
-import { testTranslator } from '@/i18n/testing';
-import type { Text } from '@/i18n/message';
 
-const en = testTranslator('en');
-const english = (value: Text | undefined) => (value == null || typeof value === 'string' ? value : en(value.key as never, value.values as never));
+const english = testText();
 const format = createFormatter({ locale: 'en' });
 
 // The inspector reads the workspace's routes: not what these tests look at.
 vi.mock('../instance-inspector', () => ({
   InstanceInspector: ({ instance }: { instance: { uri: string } }) => `inspecting ${instance.uri}`,
 }));
-vi.mock('next/link', async () => {
-  const { createElement } = await import('react');
-  return {
-    default: ({ href, children, ...rest }: { href: string; children?: React.ReactNode }) =>
-      createElement('a', { href, ...rest }, children),
-  };
-});
+vi.mock('next/link', async () => (await import('@/lib/testing/next-link-mock')).nextLinkMock());
 
 /** The instance reads: what was asked, and what the server answers (`respond`). */
 const server = vi.hoisted(() => ({

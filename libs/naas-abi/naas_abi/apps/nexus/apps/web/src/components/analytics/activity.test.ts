@@ -1,4 +1,4 @@
-import { testTranslator } from '@/i18n/testing';
+import { testText } from '@/i18n/testing';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_ACTIVITY_SELECTION, activityParams, feedRows, serviceLabel, toggleCategory } from './activity';
 import type { ActivityEvent } from './types';
@@ -21,7 +21,7 @@ describe('activity filters', () => {
 
   it('names services in plain words', () => {
     const label = serviceLabel('object_storage');
-    expect(typeof label === 'string' ? label : testTranslator('en')(label.key as never)).toBe('Files');
+    expect(testText()(label)).toBe('Files');
     expect(serviceLabel('triple_store')).toBe('Triple store');
     expect(serviceLabel('nexus')).toBe('Nexus');
   });

@@ -1,10 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { msg, type Text } from '@/i18n/message';
-import { testTranslator } from '@/i18n/testing';
+import { msg } from '@/i18n/message';
+import { testText } from '@/i18n/testing';
 
-const t = testTranslator('en');
 /** A label in English: a message of the catalog translated, a name as it is. */
-const en = (text: Text) => (typeof text === 'string' ? text : t(text.key as never, text.values as never));
+const en = testText();
 
 import { DEFAULT_SLIDES_TEMPLATE_ID } from './create-slides-project';
 import {

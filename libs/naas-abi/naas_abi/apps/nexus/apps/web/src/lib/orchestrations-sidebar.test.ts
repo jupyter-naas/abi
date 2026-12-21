@@ -11,11 +11,9 @@ import {
   pickerLabel,
   shownJobs,
   withFacets, TYPE_OPTIONS } from './orchestrations-sidebar';
-import type { Text } from '@/i18n/message';
-import { testTranslator } from '@/i18n/testing';
+import { testText } from '@/i18n/testing';
 
-const t = testTranslator();
-const english = (text: Text) => (typeof text === 'string' ? text : t(text.key as never, text.values as never));
+const english = testText();
 
 const manual = job({ key: 'ops.billing/rebuild', module_id: 'ops.billing', name: 'rebuild', triggers: [] });
 const onEvent = job({

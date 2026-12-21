@@ -1,5 +1,4 @@
-import { testTranslator } from '@/i18n/testing';
-import type { Message } from '@/i18n/message';
+import { testText } from '@/i18n/testing';
 import { describe, expect, it, vi } from 'vitest';
 import {
   activityTypeHref,
@@ -28,8 +27,7 @@ const ANSWER: ActionEmits = {
   ],
 };
 
-const t = testTranslator('en');
-const english = (m: Message) => t(m.key as never, m.values as never);
+const english = testText();
 
 describe('what each action emits', () => {
   it('reads the services of a page in one call', async () => {

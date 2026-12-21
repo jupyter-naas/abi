@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ownerHref } from '@/components/access/policies/policy-owners';
-import { testTranslator } from '@/i18n/testing';
-import type { Text } from '@/i18n/message';
+import { testText } from '@/i18n/testing';
 import {
   changesFrom,
   choicesOf,
@@ -22,9 +21,8 @@ import {
   type RowNote,
 } from './feature-access-model';
 
-const t = testTranslator('en');
 /** A `Text` in English, as `useText()` shows it. */
-const text = (value: Text) => (typeof value === 'string' ? value : t(value.key as never, value.values as never));
+const text = testText();
 /** A row's notes as the page shows them. */
 const shownNotes = (notes: RowNote[]) =>
   notes.map((note) => ({ ...note, text: text(note.text), ...(note.link ? { link: text(note.link) } : {}) }));

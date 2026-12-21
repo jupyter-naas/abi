@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { createFormatter } from 'next-intl';
-import { dateTime, duration, fileSize, formatter, mediumDate, parseDate, relativeTime, shortDate, type Formatter } from './format';
+import { testFormatter } from '@/i18n/testing';
+import { dateTime, duration, fileSize, formatter, mediumDate, parseDate, relativeTime, shortDate } from './format';
 
-const en = createFormatter({ locale: 'en', timeZone: 'UTC' }) as Formatter;
-const fr = createFormatter({ locale: 'fr', timeZone: 'UTC' }) as Formatter;
+const en = testFormatter();
+const fr = testFormatter('fr');
 const NOW = Date.UTC(2026, 11, 21, 12, 0, 0);
 // Intl separates with narrow and regular no-break spaces: compare on plain spaces.
 const plain = (text: string) => text.replace(/[\u00a0\u202f]/g, ' ');

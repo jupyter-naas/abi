@@ -1,11 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { createFormatter } from 'next-intl';
-import type { Formatter } from '@/i18n/format';
+import { testFormatter } from '@/i18n/testing';
 import { computedAgo } from './computed-at';
 
 const NOW = Date.parse('2026-12-02T12:00:00Z');
-const en = createFormatter({ locale: 'en', timeZone: 'UTC' }) as Formatter;
-const fr = createFormatter({ locale: 'fr', timeZone: 'UTC' }) as Formatter;
+const en = testFormatter();
+const fr = testFormatter('fr');
 
 describe('computed N min ago', () => {
   it('says how old a server count is, in the page’s language', () => {

@@ -14,11 +14,9 @@ import {
   presentIndividualsNetwork,
 } from './graph-explorer-page';
 import type { ExplorerClass } from './graph-explorer';
-import { testTranslator } from '@/i18n/testing';
-import type { Text } from '@/i18n/message';
+import { testText } from '@/i18n/testing';
 
-const en = testTranslator('en');
-const text = (value: Text) => (typeof value === 'string' ? value : en(value.key as never, value.values as never));
+const text = testText();
 
 const BFO = 'http://purl.obolibrary.org/obo/';
 const G = 'http://ontology.naas.ai/graph/icade';

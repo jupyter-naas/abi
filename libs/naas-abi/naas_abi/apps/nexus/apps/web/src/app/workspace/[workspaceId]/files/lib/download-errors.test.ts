@@ -7,13 +7,10 @@ import {
   downloadBlob as download0,
   formatDownloadBytes,
 } from './download-errors';
-import { testTranslator } from '@/i18n/testing';
-import type { Text } from '@/i18n/message';
+import { testText } from '@/i18n/testing';
 
-const t = testTranslator('en');
 /** What a person reads, in English: a message of the catalog translated, the API's words as they are. */
-const en = (text: Text | null | undefined) =>
-  text == null ? text : typeof text === 'string' ? text : t(text.key as never, text.values as never);
+const en = testText();
 
 const describeDownloadError = (...args: Parameters<typeof describe0>) => en(describe0(...args));
 const describeArchiveJobFailure = (code: string | null | undefined) => en(failureOf(code));

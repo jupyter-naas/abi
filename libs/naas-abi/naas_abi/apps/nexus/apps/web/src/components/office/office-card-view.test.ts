@@ -13,10 +13,7 @@ import { renderWithIntl as renderToStaticMarkup } from '@/i18n/testing';
 import { OfficeCardView } from './office-card-view';
 import { OFFICE_KINDS } from './office-kinds';
 
-vi.mock('next/link', () => ({
-  default: ({ children, ...props }: Record<string, unknown> & { children?: unknown }) =>
-    createElement('a', props, children as never),
-}));
+vi.mock('next/link', async () => (await import('@/lib/testing/next-link-mock')).nextLinkMock());
 
 const EXPORTS = { documents: 'export PDF', sheets: 'export XLSX', slides: 'export PPTX' };
 

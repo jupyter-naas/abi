@@ -1,8 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createFormatter } from 'next-intl';
-import type { Formatter } from '@/i18n/format';
-import { translate, type Text } from '@/i18n/message';
-import { testTranslator } from '@/i18n/testing';
+import { translate } from '@/i18n/message';
+import { testTranslator, testText, testFormatter } from '@/i18n/testing';
 import {
   ApiKey,
   ApiKeysError,
@@ -31,8 +29,8 @@ const key = (over: Partial<ApiKey> = {}): ApiKey => ({
 
 const t = testTranslator('en');
 /** A text in English, as the page shows it. */
-const english = (text: Text) => (typeof text === 'string' ? text : t(text.key as never, text.values as never));
-const format = createFormatter({ locale: 'en', timeZone: 'UTC' }) as Formatter;
+const english = testText();
+const format = testFormatter();
 
 const reply = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -156,7 +154,7 @@ describe('helpers', () => {
     expect(formatKeyDate(format, null, 'Never')).toBe('Never');
     expect(formatKeyDate(format, 'garbage', 'Never')).toBe('Never');
     expect(formatKeyDate(format, '2026-10-01T10:00:00Z', 'Never')).toBe('10/1/26');
-    const fr = createFormatter({ locale: 'fr', timeZone: 'UTC' }) as Formatter;
+    const fr = testFormatter('fr');
     expect(formatKeyDate(fr, '2026-10-01T10:00:00Z', 'Jamais')).toBe('01/10/2026');
   });
 

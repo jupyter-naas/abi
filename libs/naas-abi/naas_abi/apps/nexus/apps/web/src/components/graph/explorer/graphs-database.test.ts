@@ -1,18 +1,13 @@
+import { testText, testFormatter } from '@/i18n/testing';
 import { describe, expect, it } from 'vitest';
 import { sanitizeViews } from '@/components/database-view/use-database-views';
 import type { ExplorerGraphMetrics } from '@/lib/graph-explorer';
-import { createFormatter } from 'next-intl';
-import { testTranslator } from '@/i18n/testing';
-import type { Text } from '@/i18n/message';
 import { THIS_WORKSPACE, graphGroups, graphRecords, graphViews, graphsBadge, graphsSchema } from './graphs-database';
 
-const translator = (locale: 'en' | 'fr') => {
-  const t = testTranslator(locale);
-  return (value: Text) => (typeof value === 'string' ? value : t(value.key as never, value.values as never));
-};
+const translator = (locale: 'en' | 'fr') => testText(locale);
 const english = translator('en');
 const french = translator('fr');
-const SCHEMA = graphsSchema(english, createFormatter({ locale: 'en', timeZone: 'UTC' }));
+const SCHEMA = graphsSchema(english, testFormatter());
 
 const KPIS = {
   named_individuals: 0,

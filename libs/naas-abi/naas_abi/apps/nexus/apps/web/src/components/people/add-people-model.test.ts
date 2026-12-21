@@ -1,13 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { testTranslator } from '@/i18n/testing';
-import type { Text } from '@/i18n/message';
+import { testText } from '@/i18n/testing';
 import type { MemberCandidate } from '@/lib/people';
 import { addPeopleListing, moveActive, optionText } from './add-people-model';
 
-const en = testTranslator('en');
 /** A message's English, as the page shows it. */
-const say = (text: Text | null | undefined) =>
-  text == null ? text : typeof text === 'string' ? text : en(text.key as never, text.values as never);
+const say = testText();
 
 const person = (over: Partial<MemberCandidate>): MemberCandidate => ({
   user_id: 'usr_flo',

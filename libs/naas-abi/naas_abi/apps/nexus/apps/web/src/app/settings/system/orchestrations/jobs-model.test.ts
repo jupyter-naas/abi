@@ -1,10 +1,8 @@
+import { testText } from '@/i18n/testing';
 import { describe, expect, it } from 'vitest';
-import { testTranslator } from '@/i18n/testing';
-import type { Text } from '@/i18n/message';
 
 // Labels are messages of the catalog: compared in English.
-const t = testTranslator('en');
-const en = (m: Text | null) => (m === null || typeof m === 'string' ? m : t(m.key, m.values as never));
+const en = testText();
 import {
   autoPauseReason,
   decodeJobsLocation,
