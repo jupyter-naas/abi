@@ -71,15 +71,6 @@ export function datasetsTotals(tables: DatasetInfo[]): DatasetsTotals {
   };
 }
 
-/**
- * "3 tables": a count and its noun, the English way.
- * @deprecated Datasets writes its counts with next-intl (`datasets-format.ts`); kept for
- * `apps/lib/apps-count.ts` until its area moves to the catalog.
- */
-export function plural(count: number, one: string, many: string = `${one}s`): string {
-  return `${new Intl.NumberFormat('en-US').format(count)} ${count === 1 ? one : many}`;
-}
-
 /** What the deployment says of each namespace (`namespaces` of the list), put on its tables. */
 export function withNamespaceAbout(tables: DatasetInfo[], about: DatasetNamespaceAbout[]): DatasetInfo[] {
   if (about.length === 0) return tables;

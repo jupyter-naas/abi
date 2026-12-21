@@ -218,15 +218,9 @@ interface AgentsState {
   fetchAgents: (workspaceId: string, force?: boolean, options?: { reread?: boolean }) => Promise<void>;
   addCustomType: (name: string) => string | null;
   setAgentTypeOverride: (agentId: string, type: string | null) => void;
-
-  // Auto-create agents from enabled providers
-  syncAgentsFromProviders: (enabledProviderIds: string[], providerNames: Record<string, string>) => void;
 }
 
 const generateId = () => Math.random().toString(36).substring(2, 15);
-
-// Default tools for each agent type
-const DEFAULT_TOOLS = ['search_knowledge', 'search_files', 'read_ontology'];
 
 const normalizeIntentType = (value: unknown): IntentMappingType => {
   if (typeof value !== 'string') return 'text';
@@ -641,50 +635,6 @@ export const useAgentsStore = create<AgentsState>()(
         const direct = agents.find((a) => a.id === id);
         if (direct) return direct;
         return agents.find((a) => a.isDefault) ?? agents[0];
-      },
-
-      syncAgentsFromProviders: (enabledProviderIds, providerNames) => {
-        set((state) => {
-          // Get existing auto-created agents (non-default, with providerId that starts with the provider id)
-          const existingAutoAgents = state.agents.filter(
-            (a) => !a.isDefault && a.providerId && enabledProviderIds.includes(a.providerId)
-          );
-          const existingProviderIds = new Set(existingAutoAgents.map((a) => a.providerId));
-
-          // Create agents for new enabled providers
-          const newAgents: Agent[] = [];
-          for (const providerId of enabledProviderIds) {
-            if (!existingProviderIds.has(providerId)) {
-              const providerName = providerNames[providerId] || providerId;
-              newAgents.push({
-                id: `agent-${providerId}`,
-                name: providerName.replace('Cloudflare - ', '').replace('Ollama - ', ''),
-                description: `Auto-created agent for ${providerName}`,
-                icon: 'sparkles',
-                systemPrompt: 'You are a helpful AI assistant.',
-                providerId: providerId,
-                provider: null,
-                modelId: null,
-                logoUrl: null,
-                tools: DEFAULT_TOOLS,
-                capabilities: { ...DEFAULT_CAPABILITIES },
-                intentMappings: [],
-                isDefault: false,
-                createdAt: new Date(),
-                updatedAt: new Date(),
-              });
-            }
-          }
-
-          // Keep default agents and agents with still-enabled providers
-          const keptAgents = state.agents.filter(
-            (a) => a.isDefault || !a.providerId || enabledProviderIds.includes(a.providerId)
-          );
-
-          return {
-            agents: [...keptAgents, ...newAgents],
-          };
-        });
       },
     }),
     {

@@ -3,7 +3,7 @@
  * cookie and CSRF), like every other `/api/organizations/...` and `/api/workspaces/...`
  * read of the settings pages.
  */
-import { msg, type Text } from '@/i18n/message';
+import { msg, type Text, TextError } from '@/i18n/message';
 import { analyticsUrl, type AnalyticsScope } from './scope';
 import type { AnalyticsAccess } from './types';
 
@@ -11,14 +11,12 @@ export type Fetcher = (url: string, init?: RequestInit) => Promise<Response>;
 
 /** A refused or failed read, with its HTTP status (403: no right, 404: out of scope), and what
  *  the page shows of it: the API's detail as received, else a message of the catalog. */
-export class AnalyticsHttpError extends Error {
+export class AnalyticsHttpError extends TextError {
   readonly status: number;
-  readonly text: Text;
   constructor(status: number, text: Text) {
-    super(typeof text === 'string' ? text : text.key);
+    super(text);
     this.name = 'AnalyticsHttpError';
     this.status = status;
-    this.text = text;
   }
 }
 

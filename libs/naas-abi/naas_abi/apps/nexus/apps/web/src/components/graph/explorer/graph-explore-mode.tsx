@@ -16,7 +16,7 @@ import { Notice } from '@/components/ui/notice';
 import { Loading } from '@/components/ui/spinner';
 import { readGraph } from '@/hooks/use-graph-request';
 import { useFormatter, useTranslations } from 'next-intl';
-import { msg, UserError, useText, type Message, type Text } from '@/i18n/message';
+import { msg, useText, type Text, failureText } from '@/i18n/message';
 import { bfoBucketName, type BfoBucketDef } from '@/lib/bfo-buckets';
 import { explorerRequest, type KnowledgeGraphTarget } from '@/lib/graph-explorer';
 import {
@@ -55,12 +55,6 @@ const OntologyFileNetworkFlow = dynamic(
 function NetworkLoading() {
   const t = useTranslations('graph.exploreMode');
   return <Loading label={t('loadingNetwork')} />;
-}
-
-/** What a failed read shows: our own message, else what the API said, else `fallback`. */
-function failure(reason: unknown, fallback: Message): Text {
-  if (reason instanceof UserError) return reason.text;
-  return reason instanceof Error && reason.message ? reason.message : fallback;
 }
 
 /** A card of the canvas (180 × 48) with a margin: what two cards must keep between their centres. */
@@ -188,7 +182,7 @@ export function GraphExploreMode({
         setFitKey((value) => value + 1);
       })
       .catch((reason: unknown) => {
-        if (!controller.signal.aborted) setError(failure(reason, msg('graph.exploreMode.errors.network')));
+        if (!controller.signal.aborted) setError(failureText(reason, msg('graph.exploreMode.errors.network')));
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(null);
@@ -231,7 +225,7 @@ export function GraphExploreMode({
         setHood({ uri, groups: page.distribution, total: page.total, loaded, loading: null, error: null });
         setRight(true);
       } catch (reason) {
-        setError(failure(reason, msg('graph.exploreMode.errors.neighbours')));
+        setError(failureText(reason, msg('graph.exploreMode.errors.neighbours')));
       } finally {
         setLoading(null);
       }
@@ -255,7 +249,7 @@ export function GraphExploreMode({
         setState((current) => addToExploration(current, page.items, page.relations, { expanded: hood.uri }));
         setHood((current) => (current ? { ...current, loading: null, loaded: { ...current.loaded, [key]: offset + page.items.length } } : current));
       } catch (reason) {
-        setHood((current) => (current ? { ...current, loading: null, error: failure(reason, msg('graph.exploreMode.errors.neighbours')) } : current));
+        setHood((current) => (current ? { ...current, loading: null, error: failureText(reason, msg('graph.exploreMode.errors.neighbours')) } : current));
       }
     },
     [hood, read, setState],
@@ -285,7 +279,7 @@ export function GraphExploreMode({
         }));
         setFitKey((value) => value + 1);
       })
-      .catch((reason: unknown) => setError(failure(reason, msg('graph.exploreMode.errors.category'))))
+      .catch((reason: unknown) => setError(failureText(reason, msg('graph.exploreMode.errors.category'))))
       .finally(() => setLoading(null));
   };
   const [allClasses, setAllClasses] = useState(false);

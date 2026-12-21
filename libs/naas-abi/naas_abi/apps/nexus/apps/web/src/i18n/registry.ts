@@ -16,14 +16,7 @@ export function registerMessages(nextLocale: RenderLocale, added: AbstractIntlMe
     locale = nextLocale;
     messages = {};
   }
-  let changed = false;
-  for (const [namespace, value] of Object.entries(added)) {
-    if (messages[namespace] !== value) {
-      changed = true;
-      break;
-    }
-  }
-  if (!changed && translator) return;
+  if (translator && Object.keys(added).every((namespace) => messages[namespace] === added[namespace])) return;
   messages = { ...messages, ...added };
   translator = null;
 }

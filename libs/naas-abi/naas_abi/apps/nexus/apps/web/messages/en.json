@@ -1389,6 +1389,9 @@
       "failed": "Export failed",
       "failedStatus": "Export failed ({status})",
       "failedDetail": "{graph}: {reason}"
+    },
+    "presence": {
+      "online": "{count, plural, one {# person online} other {# people online}}"
     }
   },
   "auth": {
@@ -4928,6 +4931,7 @@
       "relationships": "Relationships",
       "evidence": "Evidence",
       "locations": "Locations",
+      "locationCount": "{count, plural, one {# location} other {# locations}}",
       "noLocationsInGroup": "No locations in this group.",
       "addressCount": "{count, plural, one {# address} other {# addresses}}",
       "noLocationsMatch": "No locations match these filters.",

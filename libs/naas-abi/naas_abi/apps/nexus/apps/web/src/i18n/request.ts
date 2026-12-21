@@ -1,3 +1,4 @@
+import { cache } from 'react';
 import { cookies, headers } from 'next/headers';
 import { getRequestConfig } from 'next-intl/server';
 import { fetchTenantBranding } from '@/lib/tenant-branding';
@@ -10,7 +11,7 @@ import { negotiateLocale, resolveLocale } from './resolve';
  * file). No language in the URL (D3): the person's choice and the organization's default come as
  * cookies, the platform's default from `/api/tenant`, then the browser's `Accept-Language`.
  */
-export async function readLocaleInputs() {
+export const readLocaleInputs = cache(async () => {
   const [cookieStore, headerStore, tenant] = await Promise.all([cookies(), headers(), fetchTenantBranding()]);
   return {
     choice: cookieStore.get(LANGUAGE_COOKIE)?.value ?? null,
@@ -19,7 +20,7 @@ export async function readLocaleInputs() {
     platform: tenant.defaultLanguage,
     acceptLanguage: headerStore.get('accept-language'),
   };
-}
+});
 
 export default getRequestConfig(async () => {
   const inputs = await readLocaleInputs();

@@ -17,13 +17,15 @@ export const ROOT_NAMESPACES = ['common', 'ui', 'shell'] as const satisfies read
  * The catalog of a locale, on the server. The pseudo-language is made from `en.json` at load, in
  * development only (`next build` leaves the branch, and its module, out).
  */
+/** The pseudo-language's catalog, made once from `en.json` (development: a module reload resets it). */
+let pseudoCatalog: Promise<CatalogMessages> | null = null;
+
 export async function loadMessages(locale: RenderLocale): Promise<CatalogMessages> {
   if (process.env.NODE_ENV === 'development' && locale === PSEUDO_LOCALE) {
-    const [{ pseudoMessages }, source] = await Promise.all([
-      import('./pseudo'),
-      import('../../messages/en.json'),
-    ]);
-    return pseudoMessages(source.default) as CatalogMessages;
+    pseudoCatalog ??= Promise.all([import('./pseudo'), import('../../messages/en.json')]).then(
+      ([{ pseudoMessages }, source]) => pseudoMessages(source.default) as CatalogMessages,
+    );
+    return pseudoCatalog;
   }
   const code = locale === PSEUDO_LOCALE ? 'en' : locale;
   return (await import(`../../messages/${code}.json`)).default as CatalogMessages;

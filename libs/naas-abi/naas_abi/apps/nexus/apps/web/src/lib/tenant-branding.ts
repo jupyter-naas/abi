@@ -46,7 +46,13 @@ export function parseTenantBranding(data: Record<string, unknown>): TenantBrandi
  * One read per request for the metadata, the viewport, the layout and the request's language: a
  * fetch with an abort signal is not deduplicated by Next.
  */
+// When `/api/tenant` failed, the defaults are kept this long before asking again, so an API that is
+// down does not cost every page the whole timeout.
+const FAILURE_BACKOFF_MS = 10_000;
+let failedAt = 0;
+
 export const fetchTenantBranding = cache(async (): Promise<TenantBranding> => {
+  if (Date.now() - failedAt < FAILURE_BACKOFF_MS) return FALLBACK_BRANDING;
   const apiBase =
     process.env.NEXUS_INTERNAL_API_URL ||
     process.env.NEXUS_API_URL ||
@@ -59,9 +65,10 @@ export const fetchTenantBranding = cache(async (): Promise<TenantBranding> => {
       next: { revalidate: 60 },
       signal: AbortSignal.timeout(TENANT_FETCH_TIMEOUT_MS),
     });
-    if (!res.ok) return FALLBACK_BRANDING;
+    if (!res.ok) throw new Error(`tenant ${res.status}`);
     return parseTenantBranding((await res.json()) as Record<string, unknown>);
   } catch {
+    failedAt = Date.now();
     return FALLBACK_BRANDING;
   }
 });

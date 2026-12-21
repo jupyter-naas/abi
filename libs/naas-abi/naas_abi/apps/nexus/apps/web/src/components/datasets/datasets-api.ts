@@ -7,7 +7,7 @@
  * `upload`, `drop`) are a workspace's owners' and admins' (the API decides, 403 otherwise).
  */
 import { authFetch } from '@/stores/auth';
-import { msg, UserError, type Message, type Text } from '@/i18n/message';
+import { msg, UserError, type Message, type Text, TextError } from '@/i18n/message';
 import { createDataApi, type DataApi, type Fetch, type Result } from '@/app/settings/system/data/data-api';
 import type { ResourceDetail, ResourceEntry, ResourcePage } from '@/app/settings/system/data/data-types';
 import type {
@@ -59,17 +59,15 @@ export interface DatasetsApi {
   drop(namespace: string, name: string): Promise<void>;
 }
 
-export class DatasetsApiError extends Error {
+export class DatasetsApiError extends TextError {
   /** What the person reads: the API's reason as it said it (D6), or a message of the catalog. */
-  readonly text: Text;
 
   constructor(
     text: Text,
     readonly status: number = 0,
   ) {
-    super(typeof text === 'string' ? text : text.key);
+    super(text);
     this.name = 'DatasetsApiError';
-    this.text = text;
   }
 }
 

@@ -5,7 +5,7 @@ import type {Map as LeafletMap, Marker} from 'leaflet';
 import {ExternalLink, Loader2, ArrowLeft, X} from 'lucide-react';
 import { useFormatter, useTranslations } from 'next-intl';
 import type { Formatter } from '@/i18n/format';
-import { msg, UserError, useText, type Text } from '@/i18n/message';
+import { msg, UserError, useText, type Text, failureText } from '@/i18n/message';
 import { useMapsStore } from '@/stores/maps';
 import {
   basemapLabel,
@@ -140,13 +140,6 @@ function metaLine(meta: MapsFeedMeta | null, now: number, format: Formatter, sta
   return parts.filter(Boolean).join(' · ');
 }
 
-/** What a failed load shows: ours (`UserError`), else what the feed or the API said, else a generic line. */
-function loadErrorText(err: unknown): Text {
-  if (err instanceof UserError) return err.text;
-  if (err instanceof Error && err.message) return err.message;
-  return msg('maps.feedCanvas.loadFailed');
-}
-
 export function MapsFeedCanvas({title, loadingLabel, readyMeta, emptyTitle: emptyTitleProp, emptyBody: emptyBodyProp, sourceHref, sourceLabel: sourceLabelProp, fetchPins, fitMaxZoom=5, legend, legendLayerIds, legendStatuses, feedLegendsByLayerId, legendLayerId, refreshMs, inspectable=false, workspaceId='', viewportBound=false, basemapId, basemapDefs: basemapDefsProp, basemapPickerDefs, emptyOverlay=true, pointSearch=true, layerTitleForPin, onMapReady}: MapsFeedCanvasProps) {
   const t = useTranslations('maps.feedCanvas');
   const text = useText();
@@ -269,6 +262,7 @@ export function MapsFeedCanvas({title, loadingLabel, readyMeta, emptyTitle: empt
       groupBy,
       centers: countryCenters,
       area,
+      locationCount: (count) => t('locationCount', { count }),
     });
     // layerTitleForPin is a render-time callback; titles only label the badges.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -532,12 +526,12 @@ export function MapsFeedCanvas({title, loadingLabel, readyMeta, emptyTitle: empt
         setSelected(null);
         setFeedMeta(null);
         setEmptyDetail(null);
-        setError(loadErrorText(err));
+        setError(failureText(err, msg('maps.feedCanvas.loadFailed')));
         setStatus('error');
         if (legendLayerId) {
           setFeedLegendStatuses({
             [legendLayerId]: {
-              error: loadErrorText(err),
+              error: failureText(err, msg('maps.feedCanvas.loadFailed')),
             },
           });
         }

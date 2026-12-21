@@ -16,7 +16,7 @@ from naas_abi.apps.nexus.apps.api.app.core.config import settings
 from naas_abi.apps.nexus.apps.api.app.core.database import get_db
 from naas_abi.apps.nexus.apps.api.app.core.datetime_compat import UTC
 from naas_abi.apps.nexus.apps.api.app.core.feature_flags import offered_features
-from naas_abi.apps.nexus.apps.api.app.core.languages import language_error, valid_language
+from naas_abi.apps.nexus.apps.api.app.core.languages import DefaultLanguage
 from naas_abi.apps.nexus.apps.api.app.core.timezones import valid_timezone
 from naas_abi.apps.nexus.apps.api.app.services.audit import audited_change
 from naas_abi.apps.nexus.apps.api.app.services.auth import avatar_store, user_drive_profile
@@ -326,20 +326,13 @@ class OrganizationUpdate(OrganizationIdentityFields):
 
     # The web app's language for the people of its workspaces who chose none
     # (``core/languages.py``); null clears it (the platform's default applies).
-    default_language: str | None = Field(default=None, max_length=16)
+    default_language: DefaultLanguage = Field(default=None, max_length=16)
 
     @field_validator("timezone")
     @classmethod
     def _timezone_is_iana(cls, value: str | None) -> str:
         if value is None or not valid_timezone(value):
             raise ValueError("timezone is an IANA time zone, such as Europe/Paris or UTC")
-        return value
-
-    @field_validator("default_language")
-    @classmethod
-    def _language_is_supported(cls, value: str | None) -> str | None:
-        if value is not None and not valid_language(value):
-            raise ValueError(f"default_{language_error()}")
         return value
 
 

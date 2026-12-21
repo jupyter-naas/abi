@@ -16,7 +16,7 @@ const ACCENTS: Record<string, string> = {
 };
 
 /** How much longer a pseudo message is than its English (French and German run 20 to 40 % longer). */
-export const PSEUDO_EXPANSION = 0.4;
+const PSEUDO_EXPANSION = 0.4;
 
 function accent(text: string): string {
   return text.replace(/[A-Za-z]/g, (letter) => ACCENTS[letter] ?? letter);

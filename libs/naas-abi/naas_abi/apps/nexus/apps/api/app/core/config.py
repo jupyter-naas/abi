@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from naas_abi.apps.nexus.access_config import NexusMigrationConfig, NexusModelsConfig
-from naas_abi.apps.nexus.apps.api.app.core.languages import language_error, valid_language
+from naas_abi.apps.nexus.apps.api.app.core.languages import DefaultLanguage
 from naas_abi.apps.nexus.apps.api.app.services.relying_apps.registry import (
     RelyingAppConfig,
     validate_relying_apps,
@@ -73,20 +73,13 @@ class TenantConfig(BaseModel):
     # The web app's language for a person who chose none, outside a workspace whose
     # organization sets one (#2138): ``en`` or ``fr`` (``core/languages.py`` of the
     # Nexus API). Unset: the browser's language when the web app has it, else English.
-    default_language: str | None = None
+    default_language: DefaultLanguage = None
     apps: list["ExternalAppConfig"] = Field(default_factory=list)
 
     @field_validator("domain")
     @classmethod
     def _domain_is_a_host_name(cls, value: str | None) -> str | None:
         return normalize_domain(value)
-
-    @field_validator("default_language")
-    @classmethod
-    def _language_is_supported(cls, value: str | None) -> str | None:
-        if value is not None and not valid_language(value):
-            raise ValueError(f"default_{language_error()}")
-        return value
 
 
 class ExternalAppConfig(BaseModel):

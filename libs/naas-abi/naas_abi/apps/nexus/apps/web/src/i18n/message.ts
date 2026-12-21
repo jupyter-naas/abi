@@ -42,17 +42,27 @@ export function isMessage(value: unknown): value is Message {
 }
 
 /**
- * An error the person reads, raised by code outside components: its text is a message of the catalog.
- * Show `text` with `useText`; `message` is that text already in the page's language (in the browser,
- * the key on the server), so code that shows `error.message` never shows a key.
+ * An error that carries a text for the person: the API's words as received, or a message of the
+ * catalog. Show `text` with `useText`; `message` is that text already in the page's language (in the
+ * browser; the key on the server), so code that shows `error.message` never shows a key. An API
+ * client's error class extends it.
  */
-export class UserError extends Error {
-  readonly text: Message;
+export class TextError extends Error {
+  readonly text: Text;
+
+  constructor(text: Text, options?: { cause?: unknown }) {
+    super(typeof text === 'string' ? text : typeof window === 'undefined' ? text.key : translate(text), options);
+    this.text = text;
+  }
+}
+
+/** An error the person reads, raised by code outside components: its text is a message of the catalog. */
+export class UserError extends TextError {
+  declare readonly text: Message;
 
   constructor(text: Message, options?: { cause?: unknown }) {
-    super(typeof window === 'undefined' ? text.key : translate(text), options);
+    super(text, options);
     this.name = 'UserError';
-    this.text = text;
   }
 }
 
@@ -62,6 +72,15 @@ export class UserError extends Error {
  */
 export function errorText(error: unknown, fallback: Message): Message {
   return error instanceof UserError ? error.text : fallback;
+}
+
+/**
+ * What to show of a failure: a `UserError`'s message, else what the API or the browser said (an
+ * `Error`'s own words), else `fallback`.
+ */
+export function failureText(error: unknown, fallback: Message): Text {
+  if (error instanceof UserError) return error.text;
+  return error instanceof Error && error.message ? error.message : fallback;
 }
 
 /**

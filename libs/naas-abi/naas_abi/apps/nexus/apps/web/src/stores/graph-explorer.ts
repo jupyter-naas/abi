@@ -6,13 +6,7 @@ import { authFetch, hasSession, useAuthStore } from './auth';
 import { getApiUrl } from '@/lib/config';
 import { readGraph } from '@/hooks/use-graph-request';
 import { pendingPollDelay, type ExplorerCatalog, type ExplorerGraph } from '@/lib/graph-explorer';
-import { msg, UserError, type Message, type Text } from '@/i18n/message';
-
-/** What a failed read shows: our own message, else what the API or the browser said, else `fallback`. */
-function failureText(error: unknown, fallback: Message): Text {
-  if (error instanceof UserError) return error.text;
-  return error instanceof Error && error.message ? error.message : fallback;
-}
+import { msg, UserError, type Text, failureText } from '@/i18n/message';
 
 interface State {
   key: string;

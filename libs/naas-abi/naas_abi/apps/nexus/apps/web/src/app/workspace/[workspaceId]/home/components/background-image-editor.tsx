@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom';
 import { ImageIcon, Link2, Loader2, Minus, Move, Plus, RotateCcw, Trash2, Upload } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useFormatter, useTranslations } from 'next-intl';
-import { msg, UserError, useText, type Message, type Text } from '@/i18n/message';
+import { msg, UserError, useText, type Text, failureText } from '@/i18n/message';
 import {
   DEFAULT_FRAMING,
   MAX_BACKGROUND_IMAGE_BYTES,
@@ -49,12 +49,6 @@ export type WallpaperControl = {
   /** Drops the staged image and the framing, back to the wallpaper in place. */
   discard: () => void;
 };
-
-/** What failed: a `UserError`'s message, the API's detail (an `Error`), else the fallback. */
-function failure(error: unknown, fallback: Message): Text {
-  if (error instanceof UserError) return error.text;
-  return error instanceof Error && error.message ? error.message : fallback;
-}
 
 export function BackgroundImageEditor({
   open,
@@ -177,7 +171,7 @@ export function BackgroundImageEditor({
         setFraming(DEFAULT_FRAMING);
         setPreviewUrl(URL.createObjectURL(blob));
       } catch (err) {
-        setError(failure(err, msg('home.background.loadFailed')));
+        setError(failureText(err, msg('home.background.loadFailed')));
       } finally {
         setBusy(null);
       }
@@ -238,7 +232,7 @@ export function BackgroundImageEditor({
         setSavedFraming(saved);
         setPreviewUrl(URL.createObjectURL(blob));
       } catch (err) {
-        if (!cancelled) setError(failure(err, msg('home.background.currentFailed')));
+        if (!cancelled) setError(failureText(err, msg('home.background.currentFailed')));
       } finally {
         if (!cancelled) setBusy(null);
       }
@@ -290,7 +284,7 @@ export function BackgroundImageEditor({
       onClose();
       return true;
     } catch (err) {
-      setError(failure(err, msg('home.background.saveFailed')));
+      setError(failureText(err, msg('home.background.saveFailed')));
       setBusy(null);
       return false;
     }
@@ -313,7 +307,7 @@ export function BackgroundImageEditor({
       reset();
       onClose();
     } catch (err) {
-      setError(failure(err, msg('home.background.removeFailed')));
+      setError(failureText(err, msg('home.background.removeFailed')));
       setBusy(null);
     }
   };

@@ -157,12 +157,6 @@ export async function apiFailure(response: Response, fallback: Message): Promise
   return detail ? new Error(detail) : new UserError(fallback);
 }
 
-/** What to show of a failure: a `UserError`'s message, an error's own words, else `fallback`. */
-export function failureText(error: unknown, fallback: Message): Text {
-  if (error instanceof UserError) return error.text;
-  return error instanceof Error && error.message ? error.message : fallback;
-}
-
 async function json<T>(response: Response, fallback: Message): Promise<T> {
   if (!response.ok) throw await apiFailure(response, fallback);
   return (await response.json()) as T;
@@ -243,3 +237,6 @@ export async function unbindGroup(
     msg('invitations.api.unbindFailed')
   );
 }
+
+/** What to show of a failure (`i18n/message`): kept here for this module's importers. */
+export { failureText } from '@/i18n/message';

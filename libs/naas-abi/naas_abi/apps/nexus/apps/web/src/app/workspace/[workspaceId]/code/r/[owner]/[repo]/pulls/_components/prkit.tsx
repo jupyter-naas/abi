@@ -16,7 +16,7 @@ import {
   GitPullRequestClosed,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { msg, UserError, type Message, type Text } from '@/i18n/message';
+import { msg, UserError, type Message, type Text, TextError } from '@/i18n/message';
 import { mediumDate, parseDate, relativeTime } from '@/i18n/format';
 
 // Stable DOM id for a file's diff card, so the tree can scroll to it.
@@ -79,12 +79,12 @@ export interface Branch {
 // ---- HTTP helper -----------------------------------------------------------
 
 /** A refused request: its status, and what to show (the API's reason as received, else the status). */
-export class RequestError extends Error {
+export class RequestError extends TextError {
   constructor(
     readonly status: number,
-    readonly text: Text,
+    text: Text,
   ) {
-    super(typeof text === 'string' ? text : text.key);
+    super(text);
     this.name = 'RequestError';
   }
 }

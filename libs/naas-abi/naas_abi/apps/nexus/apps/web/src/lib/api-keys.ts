@@ -6,7 +6,7 @@
  *
  * These routes take a session only: an API key cannot make or revoke keys.
  */
-import { msg, type Message, type Text } from '@/i18n/message';
+import { msg, type Message, type Text, TextError } from '@/i18n/message';
 import type { Formatter } from '@/i18n/format';
 import { authFetch } from '@/stores/auth';
 
@@ -66,15 +66,13 @@ type Fetcher = (url: string, options?: RequestInit) => Promise<Response>;
  * What went wrong, in words for the user: the API's own (`detail`, shown as received), else a
  * message of the catalog.
  */
-export class ApiKeysError extends Error {
+export class ApiKeysError extends TextError {
   readonly status: number;
-  readonly text: Text;
 
   constructor(text: Text, status: number) {
-    super(typeof text === 'string' ? text : text.key);
+    super(text);
     this.name = 'ApiKeysError';
     this.status = status;
-    this.text = text;
   }
 }
 

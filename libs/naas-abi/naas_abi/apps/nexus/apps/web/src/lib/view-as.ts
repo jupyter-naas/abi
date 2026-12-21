@@ -4,7 +4,7 @@
  * as the person; the web starts and stops the view, reloads around it, and keeps nothing of it.
  */
 import { platformPersonPath, workspacePersonPath } from '@/components/access/access-paths';
-import { msg, type Text } from '@/i18n/message';
+import { msg, type Text, TextError } from '@/i18n/message';
 import { getApiUrl } from '@/lib/config';
 import { getWorkspaceHomePath } from '@/lib/feature-access';
 import { authFetch } from '@/stores/auth';
@@ -16,15 +16,13 @@ export type { ViewAs, ViewableWorkspace } from './view-model';
 
 export const VIEW_AS_API = '/api/iam/view-as';
 
-export class ViewAsError extends Error {
+export class ViewAsError extends TextError {
   readonly status: number;
   /** What to show: the server's words, or a message of the catalog (`useText`). */
-  readonly text: Text;
   constructor(text: Text, status: number) {
-    super(typeof text === 'string' ? text : text.key);
+    super(text);
     this.name = 'ViewAsError';
     this.status = status;
-    this.text = text;
   }
 }
 

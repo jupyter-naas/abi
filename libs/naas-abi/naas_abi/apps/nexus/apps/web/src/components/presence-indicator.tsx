@@ -5,6 +5,7 @@
 
 'use client';
 
+import { useTranslations } from 'next-intl';
 import { useEffect } from 'react';
 import { useWebSocket } from '@/contexts/websocket-context';
 import { Circle } from 'lucide-react';
@@ -15,6 +16,7 @@ interface PresenceIndicatorProps {
 }
 
 export function PresenceIndicator({ workspaceId, users = [] }: PresenceIndicatorProps) {
+  const t = useTranslations('shell.presence');
   const { presenceUsers, joinWorkspace, leaveWorkspace, isConnected } = useWebSocket();
 
   useEffect(() => {
@@ -35,7 +37,7 @@ export function PresenceIndicator({ workspaceId, users = [] }: PresenceIndicator
     <div className="flex items-center gap-2 px-4 py-2 border-b border-border/40">
       <Circle className="h-2 w-2 fill-green-500 text-green-500" />
       <span className="text-xs text-muted-foreground">
-        {onlineUsers.length} {onlineUsers.length === 1 ? 'person' : 'people'} online
+        {t('online', { count: onlineUsers.length })}
       </span>
       
       <div className="flex -space-x-2 ml-2">

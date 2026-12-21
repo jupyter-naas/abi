@@ -2,6 +2,7 @@
 
 import { useCallback, useState } from 'react';
 import { useTranslations } from 'next-intl';
+import { dateTime, formatter } from '@/i18n/format';
 import { msg, translate } from '@/i18n/message';
 import { MAPS_PUBLIC_FEEDS } from '../lib/datasets';
 import type { MapsPinMarker } from '../lib/leaflet-map';
@@ -38,13 +39,10 @@ export async function fetchPins(signal: AbortSignal): Promise<MapsPinMarker[]> {
     if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
     const acres =
       point?.magnitudeValue != null && point.magnitudeUnit
-        ? `${point.magnitudeValue.toLocaleString()} ${point.magnitudeUnit}`
+        ? `${formatter().number(point.magnitudeValue)} ${point.magnitudeUnit}`
         : null;
     const when = point?.date
-      ? new Date(point.date).toLocaleString(undefined, {
-          dateStyle: 'medium',
-          timeStyle: 'short',
-        })
+      ? dateTime(formatter(), point.date)
       : null;
     pins.push({
       id: String(event.id ?? `${lat},${lng}`),

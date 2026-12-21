@@ -254,11 +254,6 @@
     "reason": "Sample email addresses shown as the To field's placeholder: the same in every language."
   },
   {
-    "text": "Auto-created agent for",
-    "file": "src/stores/agents.ts",
-    "reason": "Record data of an agent made by syncAgentsFromProviders, which nothing calls; an agent's description is the person's data (D6)."
-  },
-  {
     "text": "useWebSocket must be used within WebSocketProvider",
     "file": "src/contexts/websocket-context.tsx",
     "reason": "A programming error for developers (a hook used outside its provider), never shown to a person."

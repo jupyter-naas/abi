@@ -27,7 +27,7 @@ import { Notice } from '@/components/ui/notice';
 import { Loading } from '@/components/ui/spinner';
 import { revalidateGraphReads, useGraphRequest } from '@/hooks/use-graph-request';
 import { useTranslations } from 'next-intl';
-import { msg, UserError, useText, type Message, type Text } from '@/i18n/message';
+import { msg, UserError, useText, type Text, failureText } from '@/i18n/message';
 import { bfoBucketName, type BfoBucketDef } from '@/lib/bfo-buckets';
 import { getApiUrl } from '@/lib/config';
 import { explorerRequest, type ExplorerCatalog, type ExplorerClass } from '@/lib/graph-explorer';
@@ -98,12 +98,6 @@ async function graphPost<T>(path: string, body: object): Promise<T> {
     throw new UserError(msg('graph.individualPage.saveFailed'));
   }
   return (await response.json()) as T;
-}
-
-/** What a failed write shows: our own message, else what the API said, else `fallback`. */
-function failureText(failure: unknown, fallback: Message): Text {
-  if (failure instanceof UserError) return failure.text;
-  return failure instanceof Error && failure.message ? failure.message : fallback;
 }
 
 /**

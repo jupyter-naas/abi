@@ -1389,6 +1389,9 @@
       "failed": "Échec de l’export",
       "failedStatus": "Échec de l’export ({status})",
       "failedDetail": "{graph} : {reason}"
+    },
+    "presence": {
+      "online": "{count, plural, one {# personne en ligne} other {# personnes en ligne}}"
     }
   },
   "auth": {
@@ -4928,6 +4931,7 @@
       "relationships": "Relations",
       "evidence": "Sources",
       "locations": "Lieux",
+      "locationCount": "{count, plural, one {# lieu} other {# lieux}}",
       "noLocationsInGroup": "Aucun lieu dans ce groupe.",
       "addressCount": "{count, plural, one {# adresse} other {# adresses}}",
       "noLocationsMatch": "Aucun lieu ne correspond à ces filtres.",
