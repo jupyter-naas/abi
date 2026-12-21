@@ -140,7 +140,8 @@ describe('the Drive and View dropdowns', () => {
 
 describe('All Views', () => {
   it('is one folder per view the caller may open, each opening into its view', () => {
-    expect(viewFolders(VIEWS, 'all')).toEqual([
+    const t = testTranslator();
+    expect(viewFolders(VIEWS, 'all').map((f) => ({ source: f.source, label: t(f.label.key as never) }))).toEqual([
       { source: 'my-files', label: 'My Files' },
       { source: 'workspace-files', label: 'Workspace Files' },
       { source: 'organization-files', label: 'Organization Files' },

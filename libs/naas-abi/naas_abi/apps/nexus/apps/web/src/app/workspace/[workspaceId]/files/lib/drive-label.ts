@@ -52,15 +52,6 @@ const VIEW_SCOPES: Record<FileViewSource, FilesScope> = {
  * sidebar still reads (`hooks/use-file-views.ts`). Pages show `viewLabel(source)`, a message
  * of the catalog (`files.views.<source>`).
  */
-const VIEW_LABELS: Record<FilesSource, string> = {
-  all: 'All Views',
-  'my-files': 'My Files',
-  'workspace-files': 'Workspace Files',
-  'organization-files': 'Organization Files',
-  'platform-files': 'Platform Files',
-  'system-files': 'System Files',
-};
-
 const VIEW_IDS: Record<FileViewId, FileViewSource> = {
   my_files: 'my-files',
   workspace_files: 'workspace-files',
@@ -166,10 +157,10 @@ export function viewChoices(
 export function viewFolders(
   views: readonly FileView[],
   drive: FilesDrive,
-): { source: FileViewSource; label: string }[] {
+): { source: FileViewSource; label: Message }[] {
   return viewsOfDrive(views, drive)
     .filter((view) => view.id in VIEW_IDS)
-    .map((view) => ({ source: VIEW_IDS[view.id], label: VIEW_LABELS[VIEW_IDS[view.id]] }));
+    .map((view) => ({ source: VIEW_IDS[view.id], label: viewLabel(VIEW_IDS[view.id]) }));
 }
 
 /**

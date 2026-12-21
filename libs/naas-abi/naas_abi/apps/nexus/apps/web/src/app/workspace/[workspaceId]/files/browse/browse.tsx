@@ -498,9 +498,9 @@ function FilesBrowser() {
   const { actions: platformActions } = usePlatformSettingsAccess();
   const showDriveSettings = driveSettingsShown(platformActions);
   // All Views' search filters its folders by name (a view lists from the API).
-  const shownViewFolders = allowedViewFolders.filter((folder) =>
-    folder.label.toLowerCase().includes(searchQuery.trim().toLowerCase()),
-  );
+  const shownViewFolders = allowedViewFolders
+    .map((folder) => ({ source: folder.source, label: text(folder.label) }))
+    .filter((folder) => folder.label.toLowerCase().includes(searchQuery.trim().toLowerCase()));
 
   const authUserId = useAuthStore((state) => state.user?.id);
   const workspaceRow = useWorkspaceStore((state) =>
