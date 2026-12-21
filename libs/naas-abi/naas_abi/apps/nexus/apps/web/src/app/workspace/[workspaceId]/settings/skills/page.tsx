@@ -9,7 +9,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { useConfirm } from '@/components/ui/dialogs';
-import { SettingsPageHeader, SettingsTableToolbar } from '@/components/settings/settings-ui';
+import { SettingsPageHeader, SettingsTableToolbar, settingsExportItem } from '@/components/settings/settings-ui';
 import { Notice } from '@/components/ui/notice';
 import {
   SettingsTableClear,
@@ -18,7 +18,6 @@ import {
   useSettingsTable,
 } from '@/components/settings/users-table/settings-table';
 import { TablePager } from '@/components/settings/users-table/table-pager';
-import { UsersExportMenu } from '@/components/settings/users-table/users-table-actions';
 import { downloadTableExport, type UsersExportFormat } from '@/components/settings/users-table/users-table-export';
 import { useSkillsStore } from '@/stores/skills';
 import { useAuthStore } from '@/stores/auth';
@@ -135,9 +134,9 @@ export default function SkillsSettingsPage() {
             Reusable prompts, run in the chat with /&lt;slug&gt;; /create-skill writes one for you
           </>
         }
+        secondary={[settingsExportItem({ onExport: exportShown, disabled: table.shown.length === 0 })]}
         actions={
           <>
-            <UsersExportMenu onExport={exportShown} disabled={table.shown.length === 0} />
             {/* A page, as Create workspace: the skill's page opens once it is created. */}
             <Button onClick={() => router.push(policyHref(`/workspace/${workspaceId}/settings/skills/new`))} data-action="create">
               <Plus size={16} />

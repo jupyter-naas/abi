@@ -161,6 +161,7 @@ const PREVIEW_BRIDGE_SCRIPT = `<script id="${SLIDES_PREVIEW_BRIDGE_SCRIPT_ID}">
 (function () {
   var SOURCE = ${JSON.stringify(SLIDES_PREVIEW_MESSAGE_SOURCE)};
   var STAGE_HEIGHT = ${SLIDES_STAGE_HEIGHT};
+  var GAP = 0;
   function reportMetrics() {
     try {
       var body = document.body;
@@ -172,9 +173,10 @@ const PREVIEW_BRIDGE_SCRIPT = `<script id="${SLIDES_PREVIEW_BRIDGE_SCRIPT_ID}">
         (el && el.offsetHeight) || 0,
         STAGE_HEIGHT
       );
-      var slides = Math.max(1, Math.round(measured / STAGE_HEIGHT));
+      var step = STAGE_HEIGHT + GAP;
+      var slides = Math.max(1, Math.round((measured + GAP) / step));
       parent.postMessage(
-        { source: SOURCE, type: 'metrics', height: slides * STAGE_HEIGHT },
+        { source: SOURCE, type: 'metrics', height: slides * step - GAP },
         '*'
       );
     } catch (e) {}
@@ -486,7 +488,30 @@ export const SLIDES_PREVIEW_PRINT_CSS = `
 const VIEWPORT_FIT_SCRIPT_RE =
   /<script>\s*\/\*\s*nexus-slides-viewport-fit\s*\*\/[\s\S]*?<\/script>/gi;
 
-export function prepareSlidesPreviewHtml(html: string): string {
+/**
+ * Space between two slides a phone reads one under the other, in stage pixels (about
+ * 10 px on a phone held upright, where the stage is scaled to the screen's width).
+ */
+export const SLIDES_READ_GAP = 32;
+
+/** The stage height plus the gap that follows a slide: one step of the stacked deck. */
+export function slidesPreviewStep(read = false): number {
+  return SLIDES_STAGE_HEIGHT + (read ? SLIDES_READ_GAP : 0);
+}
+
+/** A phone's deck: the slides apart, on the page's background, type at its own size. */
+const SLIDES_READ_CSS = `
+  html {
+    -webkit-text-size-adjust: 100% !important;
+    text-size-adjust: 100% !important;
+  }
+  .slide + .slide { margin-top: ${SLIDES_READ_GAP}px !important; }
+`;
+
+export function prepareSlidesPreviewHtml(
+  html: string,
+  { read = false }: { read?: boolean } = {},
+): string {
   if (!html) return html;
   let next = html.replace(VIEWPORT_FIT_SCRIPT_RE, '');
 
@@ -542,6 +567,7 @@ export function prepareSlidesPreviewHtml(html: string): string {
     outline: 2px solid rgba(37, 99, 235, 0.75);
     outline-offset: 2px;
   }
+${read ? SLIDES_READ_CSS : ''}
 ${SLIDES_PREVIEW_PRINT_CSS}
 </style>`;
     if (next.includes('</head>')) {
@@ -562,10 +588,11 @@ ${SLIDES_PREVIEW_PRINT_CSS}
   }
 
   if (!next.includes(`id="${SLIDES_PREVIEW_BRIDGE_SCRIPT_ID}"`)) {
+    const bridge = PREVIEW_BRIDGE_SCRIPT.replace('var GAP = 0;', `var GAP = ${read ? SLIDES_READ_GAP : 0};`);
     if (next.includes('</body>')) {
-      next = next.replace('</body>', `${PREVIEW_BRIDGE_SCRIPT}</body>`);
+      next = next.replace('</body>', `${bridge}</body>`);
     } else {
-      next = `${next}${PREVIEW_BRIDGE_SCRIPT}`;
+      next = `${next}${bridge}`;
     }
   }
 

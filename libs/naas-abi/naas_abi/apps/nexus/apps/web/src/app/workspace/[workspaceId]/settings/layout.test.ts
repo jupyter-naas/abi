@@ -74,20 +74,21 @@ describe('workspace settings by URL (UJ-W1)', () => {
     expect(mounted?.host.querySelector('header [aria-label="Log out"]')).not.toBeNull();
   });
 
-  it('list Settings on a phone at the index, and open one page at a time', async () => {
+  it('show the desktop-only gate on a phone, at the index and on a page (#2100)', async () => {
     state.settingsByRole = true;
     state.mobile = true;
-    state.path = '/workspace/ws-1/settings';
-    const list = await render();
-    expect(list).toContain('SETTINGS COLUMN');
-    expect(list).not.toContain('GENERAL PAGE');
-    await mounted?.unmount();
-    state.path = '/workspace/ws-1/settings/general';
-    const page = await render();
-    expect(page).not.toContain('SETTINGS COLUMN');
-    expect(page).toContain('GENERAL PAGE');
-    expect(page).toContain('General');
-    state.mobile = false;
+    for (const path of ['/workspace/ws-1/settings', '/workspace/ws-1/settings/general']) {
+      state.path = path;
+      const text = await render();
+      expect(text, path).toContain('Open Nexus on a larger screen to use Workspace settings');
+      expect(text, path).not.toContain('SETTINGS COLUMN');
+      expect(text, path).not.toContain('GENERAL PAGE');
+      expect(mounted?.host.querySelector('[aria-label="Back to workspace"]')).not.toBeNull();
+      await mounted?.unmount();
+      mounted = null;
+    }
+    // A phone does not remember a page it did not open.
+    expect(settingsReturnPath('none')).toBe('none');
   });
 
   it('refuse a member with no settings and no iam: right there (Dave)', async () => {

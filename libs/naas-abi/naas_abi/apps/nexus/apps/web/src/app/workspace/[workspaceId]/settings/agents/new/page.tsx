@@ -90,7 +90,8 @@ export default function NewAgentPage() {
 
       <Card>
         <div className="grid gap-4">
-          <div className="grid grid-cols-2 gap-4">
+          {/* On a phone, Name then Icon: side by side the icon row runs off the card. */}
+          <div className="grid grid-cols-2 gap-4 max-md:grid-cols-1">
             <Field label="Name *">
               <Input
                 type="text"
@@ -102,7 +103,7 @@ export default function NewAgentPage() {
               />
             </Field>
             <Field label="Icon">
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 {AGENT_ICON_OPTIONS.map((icon) => {
                   const IconComp = AGENT_ICONS[icon];
                   return (

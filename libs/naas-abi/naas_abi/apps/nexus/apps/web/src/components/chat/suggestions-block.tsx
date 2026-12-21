@@ -7,7 +7,7 @@ import { cn } from '@/lib/utils';
 import { useWorkspaceStore, type SidebarSection } from '@/stores/workspace';
 import { activeSuggestions, suggestionHint, type ChatSuggestion } from '@/lib/suggestion-row';
 import { createPersistedOpenState } from '@/lib/persisted-open-state';
-import { useScrollEdges } from './use-scroll-edges';
+import { useScrollEdges } from '@/hooks/use-scroll-edges';
 
 // Maps CTA paths to their corresponding SidebarSection IDs.
 const CTA_SECTION_MAP: Record<string, SidebarSection> = {
@@ -88,7 +88,7 @@ export function SuggestionsBlock({
 
   if (compact) {
     return (
-      <div ref={chipRowRef} className="chat-suggestion-chips chat-scroll-fade scrollbar-none" aria-label="Suggested questions" {...fadeProps}>
+      <div ref={chipRowRef} className="chat-suggestion-chips scroll-fade scrollbar-none" aria-label="Suggested questions" {...fadeProps}>
         {chips.map((suggestion) => (
           <button
             key={`${suggestion.label}:${suggestion.value}`}

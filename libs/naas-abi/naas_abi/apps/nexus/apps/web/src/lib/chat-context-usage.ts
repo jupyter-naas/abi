@@ -113,6 +113,12 @@ export function contextUsageTone(percent: number): ContextUsageTone {
   return 'calm';
 }
 
+/** The meter's percent: "<1%" for a conversation that has started but rounds to 0. */
+export function formatUsagePercent(percent: number): string {
+  if (percent > 0 && percent < 0.5) return '<1%';
+  return `${Math.round(percent)}%`;
+}
+
 export function formatCompactTokens(n: number): string {
   const abs = Math.max(0, Math.round(n));
   if (abs < 1000) return String(abs);
@@ -297,7 +303,7 @@ export function buildContextUsage(input: ContextUsageInput): ContextUsageSnapsho
       ? `+~${formatCompactTokens(reserve)} output reserve`
       : null;
 
-  const tooltipParts = [`Context usage ${Math.round(percent)}%`];
+  const tooltipParts = [`Context usage ${formatUsagePercent(percent)}`];
   if (transcriptLooksHeavy(input.messages)) {
     tooltipParts.push('Conversation includes a full deck.html with embedded images.');
   }

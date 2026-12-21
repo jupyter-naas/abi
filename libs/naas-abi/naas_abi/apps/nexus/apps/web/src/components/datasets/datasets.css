@@ -71,7 +71,7 @@
   border: 1px solid var(--border-hex);
   border-radius: var(--org-border-radius, 0px);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   color: var(--foreground-hex);
   background-color: var(--background-hex);
 }

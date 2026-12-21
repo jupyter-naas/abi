@@ -105,7 +105,7 @@ export function FilesRecents({
       {expanded && (
         <div className="ml-3 space-y-0.5">
           {status === 'error' ? (
-            <p className="flex items-center gap-1 px-2 py-1 text-[11px] text-muted-foreground" role="alert">
+            <p className="flex items-center gap-1 px-2 py-1 text-caption text-muted-foreground" role="alert">
               <span className="flex-1">Could not load recent files</span>
               <button
                 type="button"
@@ -119,13 +119,13 @@ export function FilesRecents({
               </button>
             </p>
           ) : status === 'loading' && files.length === 0 ? (
-            <p className="px-2 py-1 text-[11px] text-muted-foreground" role="status">
+            <p className="px-2 py-1 text-caption text-muted-foreground" role="status">
               Loading…
             </p>
           ) : files.length === 0 ? (
-            <p className="px-2 py-1 text-[11px] text-muted-foreground">No recent files</p>
+            <p className="px-2 py-1 text-caption text-muted-foreground">No recent files</p>
           ) : visible.length === 0 ? (
-            <p className="px-2 py-1 text-[11px] text-muted-foreground">No matching recent files</p>
+            <p className="px-2 py-1 text-caption text-muted-foreground">No matching recent files</p>
           ) : (
             visible.map((file) => (
               <div key={file.path} data-ontology-tree-row className="flex items-center gap-0.5">
@@ -155,7 +155,7 @@ export function FilesRecents({
                   type="button"
                   data-testid="files-explorer-recents-more"
                   onClick={() => setShown((value) => nextRecentsCount(value, files.length))}
-                  className="rounded-md px-2 py-1 text-left text-[11px] text-muted-foreground hover:bg-workspace-accent-10 hover:text-foreground"
+                  className="rounded-md px-2 py-1 text-left text-caption text-muted-foreground hover:bg-workspace-accent-10 hover:text-foreground"
                 >
                   See more
                 </button>
@@ -165,7 +165,7 @@ export function FilesRecents({
                   type="button"
                   data-testid="files-explorer-recents-less"
                   onClick={() => setShown(RECENTS_FIRST)}
-                  className="rounded-md px-2 py-1 text-left text-[11px] text-muted-foreground hover:bg-workspace-accent-10 hover:text-foreground"
+                  className="rounded-md px-2 py-1 text-left text-caption text-muted-foreground hover:bg-workspace-accent-10 hover:text-foreground"
                 >
                   See less
                 </button>

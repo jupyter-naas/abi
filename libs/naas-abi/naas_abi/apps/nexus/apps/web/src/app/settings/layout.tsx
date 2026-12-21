@@ -12,8 +12,8 @@ import { useWorkspaceStore } from '@/stores/workspace';
 import { useTenant, useTenantStatus } from '@/contexts/tenant-context';
 import { platformBrand } from '@/lib/platform-colors';
 import { SettingsLevelsNav } from '@/components/settings/settings-levels-nav';
-import { SettingsLayoutRoot, useWorkspaceReturnPath } from '@/components/settings/settings-shell';
-import { SettingsShellHeader } from '@/components/settings/settings-shell-header';
+import { SettingsLayoutRoot, useWorkspaceReturnPath, type SettingsBrand } from '@/components/settings/settings-shell';
+import { SettingsDesktopOnly, SettingsShellHeader } from '@/components/settings/settings-shell-header';
 import {
   holds,
   laysOutOwnPanes,
@@ -22,8 +22,6 @@ import {
   READ_SYSTEM,
   visiblePlatformSettingsGroups,
 } from './lib/nav';
-import { PLATFORM_TABLES_PATH, platformTablePath } from './lib/tables';
-import { useTablesView } from './lib/tables-view';
 import { JobFailuresContext, useJobFailures } from './system/orchestrations/failures';
 import { createJobsApi } from './system/orchestrations/jobs-api';
 import { systemViewPath } from './system/system-tabs';
@@ -64,17 +62,23 @@ function PlatformSettingsForbidden({ onRetry }: { onRetry?: () => void }) {
 }
 
 export default function PlatformSettingsLayout({ children }: { children: React.ReactNode }) {
-  const pathname = usePathname() ?? PLATFORM_SETTINGS_INDEX;
-  const router = useRouter();
-  const { status, actions, retry } = usePlatformSettingsAccess({ fresh: true });
-  const isMobile = useIsMobile();
-  const currentWorkspaceId = useWorkspaceStore((state) => state.currentWorkspaceId);
   // The platform's own colors (Platform Settings › General), not the last workspace's.
   const tenant = useTenant();
   const { loaded: tenantLoaded } = useTenantStatus();
   const brand = platformBrand(tenant, tenantLoaded);
+  // A phone opens Account alone (#2100, D3): none of the settings' reads start.
+  const isMobile = useIsMobile();
+  if (isMobile) return <SettingsDesktopOnly label="Platform settings" brand={brand} />;
+  return <PlatformSettingsShell brand={brand}>{children}</PlatformSettingsShell>;
+}
+
+function PlatformSettingsShell({ brand, children }: { brand: SettingsBrand | null; children: React.ReactNode }) {
+  const pathname = usePathname() ?? PLATFORM_SETTINGS_INDEX;
+  const router = useRouter();
+  const { status, actions, retry } = usePlatformSettingsAccess({ fresh: true });
+  const currentWorkspaceId = useWorkspaceStore((state) => state.currentWorkspaceId);
   const groups = useMemo(() => visiblePlatformSettingsGroups(actions), [actions]);
-  const { tabs, level, pagesReady } = useSettingsTabs({ mobile: isMobile });
+  const { tabs, level, pagesReady } = useSettingsTabs();
 
   // Runs that failed since the admin last looked: the Jobs item's badge, and the Jobs page.
   const jobsApi = useMemo(() => createJobsApi(), []);
@@ -90,34 +94,20 @@ export default function PlatformSettingsLayout({ children }: { children: React.R
     [jobsBadge]
   );
 
-  const { isDetail, item, table, rowId } = parsePlatformSettingsRoute(pathname);
+  const { item, table, rowId } = parsePlatformSettingsRoute(pathname);
   const isTables = item?.id === 'tables';
   // System, Observability, Resources and Data lay out their own panes, edge to edge; the
   // Administration pages keep the organization pages' margins.
   const isFramed = !!item && laysOutOwnPanes(item);
   // A table page fills the height: the table scrolls, not the page (headers stay visible).
   const fillsHeight = isTables && !!table && !rowId;
-  const showMobileList = isMobile && !isDetail;
-  const showMobileDetail = isMobile && isDetail;
 
   const workspaceHref = useWorkspaceReturnPath(
     currentWorkspaceId ? getWorkspaceHomePath(currentWorkspaceId) : '/',
     currentWorkspaceId
   );
 
-  const handleBack = () => {
-    if (showMobileDetail) {
-      // A row goes back to its table, a table to Nexus tables, a setting to the list.
-      if (rowId && table) router.push(platformTablePath(table));
-      else if (table) router.push(PLATFORM_TABLES_PATH);
-      else router.push(PLATFORM_SETTINGS_INDEX);
-      return;
-    }
-    router.push(workspaceHref);
-  };
-
-  const tableLabel = useTablesView((state) => (table ? state.labels[table] : undefined));
-  const detailTitle = table ? (tableLabel ?? table) : (item?.label ?? 'Platform');
+  const handleBack = () => router.push(workspaceHref);
 
   const ready = status === 'ready';
   const allowed = ready && (item ? holds(item.needs, actions) : groups.length > 0);
@@ -136,50 +126,37 @@ export default function PlatformSettingsLayout({ children }: { children: React.R
       <SettingsLayoutRoot brand={brand} className="platform-settings-root">
         <div className="org-settings-layout-left">
           <SettingsShellHeader
-            detailTitle={showMobileDetail ? detailTitle : null}
-            tabs={showMobileDetail ? undefined : tabs}
-            tabsPending={!showMobileDetail && !pagesReady}
+            tabs={tabs}
+            tabsPending={!pagesReady}
             onBack={handleBack}
-            backAriaLabel={showMobileDetail ? 'Back' : 'Back to workspace'}
+            backAriaLabel="Back to workspace"
           />
 
-          <div
-            data-org-settings-body=""
-            className={
-              showMobileList
-                ? 'org-settings-layout-body org-settings-layout-body-mobile-list'
-                : showMobileDetail
-                  ? 'org-settings-layout-body org-settings-layout-body-mobile-detail'
-                  : 'org-settings-layout-body'
-            }
-          >
-            {/* A phone lists the items on /settings, then opens one at a time. */}
-            {!showMobileDetail && <SettingsLevelsNav level={level} mobileList={showMobileList} badges={badges} />}
+          <div data-org-settings-body="" className="org-settings-layout-body">
+            <SettingsLevelsNav level={level} badges={badges} />
 
-            {!(showMobileList && ready && allowed) && (
+            <div
+              className={[
+                'org-settings-layout-main',
+                fillsHeight && 'platform-settings-main-fill',
+                isFramed && allowed && 'platform-settings-main-framed',
+              ]
+                .filter(Boolean)
+                .join(' ')}
+            >
               <div
                 className={[
-                  'org-settings-layout-main',
-                  fillsHeight && 'platform-settings-main-fill',
-                  isFramed && allowed && 'platform-settings-main-framed',
+                  'org-settings-layout-content',
+                  isTables && !!table && 'platform-settings-content-wide',
+                  fillsHeight && 'platform-settings-content-fill',
+                  isFramed && allowed && 'platform-settings-content-framed',
                 ]
                   .filter(Boolean)
                   .join(' ')}
               >
-                <div
-                  className={[
-                    'org-settings-layout-content',
-                    isTables && !!table && 'platform-settings-content-wide',
-                    fillsHeight && 'platform-settings-content-fill',
-                    isFramed && allowed && 'platform-settings-content-framed',
-                  ]
-                    .filter(Boolean)
-                    .join(' ')}
-                >
-                  {content}
-                </div>
+                {content}
               </div>
-            )}
+            </div>
           </div>
         </div>
       </SettingsLayoutRoot>

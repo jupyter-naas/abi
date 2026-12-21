@@ -122,7 +122,7 @@
   padding: 1px 6px;
   border: 1px solid var(--border-hex);
   font-family: var(--font-sans, inherit);
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   color: var(--muted-foreground-hex);
 }
 

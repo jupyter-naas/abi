@@ -40,7 +40,7 @@
   top: 50%;
   transform: translateY(-50%);
   white-space: nowrap;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   color: var(--muted-foreground-hex);
   opacity: 0;
   pointer-events: none;
@@ -83,7 +83,7 @@
 }
 .image-square-picker header p {
   margin: 3px 0 0;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   color: var(--muted-foreground-hex);
 }
 .image-square-picker-close {
@@ -134,7 +134,7 @@
   justify-content: space-between;
   padding: 10px 14px 6px;
   color: var(--muted-foreground-hex);
-  font-size: 11px;
+  font-size: var(--font-size-caption);
 }
 .image-square-picker-body {
   min-height: 0;

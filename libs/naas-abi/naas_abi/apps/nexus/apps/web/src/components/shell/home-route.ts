@@ -59,6 +59,11 @@ export function panelSectionToOpen(
  * What the dock should do with the feature column when the path changes.
  * `'keep'` leaves the stored column: a refresh must not reopen one the user
  * closed. An open one follows the page, on a refresh as on later navigations.
+ *
+ * A stored column of `null` is closed only once a column was ever open
+ * (`lastPanel`, the last one, kept across reloads). With neither, no column was
+ * chosen yet: a first load opens the page's own (`/code/new` straight from a
+ * link gets the repository column and title, #2115).
  */
 export type PanelFromPathChange = 'keep' | SidebarSection | null;
 
@@ -68,8 +73,10 @@ export function panelFromPathChange(input: {
   urlSection: SidebarSection | null;
   keepPanelClosed: boolean;
   currentPanel: SidebarSection | null;
+  /** The last column that was open (`lastActivePanelSection`); null when none ever was. */
+  lastPanel: SidebarSection | null;
 }): PanelFromPathChange {
-  const { previousPath, pathname, urlSection, keepPanelClosed, currentPanel } = input;
+  const { previousPath, pathname, urlSection, keepPanelClosed, currentPanel, lastPanel } = input;
   if (previousPath === pathname) return 'keep';
   if (keepPanelClosed) return null;
   if (urlSection === null) {
@@ -79,6 +86,7 @@ export function panelFromPathChange(input: {
   if (urlSection === 'home') {
     return currentPanel === 'workspaces' ? 'keep' : null;
   }
-  if (previousPath === null && currentPanel === null) return 'keep';
+  const closed = currentPanel === null && lastPanel !== null;
+  if (previousPath === null && closed) return 'keep';
   return urlSection;
 }

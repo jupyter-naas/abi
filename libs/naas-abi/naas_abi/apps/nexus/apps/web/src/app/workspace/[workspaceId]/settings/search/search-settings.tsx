@@ -24,7 +24,7 @@ import { fieldClass } from '@/components/ui/input';
 import { InstanceHeader } from '@/components/access/instance-header';
 import { FormSaveButton, InstanceBack, UnsavedBar } from '@/components/settings/instance-form';
 import { usePageDraft, usePageState } from '@/hooks/use-page-state';
-import { SettingsPageHeader, SettingsTableToolbar } from '@/components/settings/settings-ui';
+import { SettingsPageHeader, SettingsTableToolbar, settingsExportItem } from '@/components/settings/settings-ui';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Loading } from '@/components/ui/spinner';
 import { LoadError, Notice } from '@/components/ui/notice';
@@ -34,7 +34,6 @@ import {
 } from '@/components/settings/users-table/settings-table';
 import { TablePager } from '@/components/settings/users-table/table-pager';
 import { BulkBar, SelectAllCell, SelectRowCell, onOffActions, useRowSelection, type RowSelection } from '@/components/settings/bulk-access';
-import { UsersExportMenu } from '@/components/settings/users-table/users-table-actions';
 import { downloadTableExport, type UsersExportFormat } from '@/components/settings/users-table/users-table-export';
 import {
   blankTopic, searchHref,
@@ -270,9 +269,9 @@ function SearchSettings({ selectedId }: { selectedId: string | null }) {
         // One total: topics, features and web engines (the Enabled column says which are on).
         badge={countBadge(status, entries.length, 'entry', 'entries')}
         description={`${WORKSPACE_PAGE_DESCRIPTIONS['/settings/search']}. A disabled entry is gone from search for every member`}
+        secondary={[settingsExportItem({ onExport: exportShown, disabled: table.shown.length === 0 })]}
         actions={
           <>
-            <UsersExportMenu onExport={exportShown} disabled={table.shown.length === 0} />
             {canEdit && (
               <Button onClick={() => void createTopic()}>
                 <Plus size={16} /> New topic
