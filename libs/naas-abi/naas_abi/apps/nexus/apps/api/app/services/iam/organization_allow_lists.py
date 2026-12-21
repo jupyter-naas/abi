@@ -20,6 +20,11 @@ is no allow-list (``feature_access.is_allow_list``):
   what the organization's workspaces offer, so that every one of them still offers only
   what its organization allows), as whole modules; the features' wildcard every enabled
   feature of the deployment and every feature its workspaces offer.
+- **And what its workspaces offer of the modules**: the older ceiling had no wildcard for
+  a module type added since (``module:job``), while a move that widened a workspace's offer
+  left its organization alone, as if it allowed everything (``container_defaults.widen_offer``
+  leaves a ceiling to this conversion). Such an item, offered and refused by the
+  organization's bound, is allowed now, as the move meant.
 - **Minus what it denied**: a Deny of a module item takes that item out, of the expansion
   and of the module sections it already held (a whole module a Deny reaches in part is
   named item by item, the denied one left out). The Denies are then gone: the allow-list
@@ -83,6 +88,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
     Offer,
     offer_of,
     offer_section,
+    offer_statements,
     with_offer,
 )
 from naas_abi_core.engine.call_context import as_service_account
@@ -243,12 +249,20 @@ def _unnamed(
     )
 
 
-def convert(document: Any, *, universe: Universe, features: Iterable[str]) -> Conversion | None:
+def convert(
+    document: Any,
+    *,
+    universe: Universe,
+    features: Iterable[str],
+    offered: Offer | None = None,
+) -> Conversion | None:
     """``document``, an organization's access, as an allow-list; None when it is one
     already. ``universe``: the module items its wildcards stood for; ``features``: what its
-    features' wildcard stood for. ``AccessModelStop`` on a statement of a shape no older
-    version wrote, or a result that is no allow-list; ``NotNamedError`` when a whole module
+    features' wildcard stood for; ``offered``: what its workspaces offer, whose module
+    items it allows too (its Denies taking theirs out). ``AccessModelStop`` on a statement of
+    a shape no older version wrote, or a result that is no allow-list; ``NotNamedError`` when a whole module
     denied in part would be gone whole. Pure."""
+    features = tuple(features)  # read by two expansions
     raw = _as_dict(document)
     if is_allow_list(raw):
         return None
@@ -261,10 +275,30 @@ def convert(document: Any, *, universe: Universe, features: Iterable[str]) -> Co
         for s in statements
         if offer_section(s.get("sid")) in _MODULE_SIDS and s.get("effect") == "Allow"
     ]
-    expanded, dropped = ceiling_offer(
+    # What its workspaces offer of the modules that this reading leaves out, read as plain
+    # Allows too: a module type the older ceiling had no wildcard for (jobs) was widened in
+    # its workspaces alone. Its Denies still take theirs out.
+    base, _dropped = ceiling_offer(
         {"statements": [*older, *held_modules]}, universe=universe, features=features
     )
-    unnamed = _unnamed([*older, *held_modules], universe, expanded)
+    outside = (
+        Offer(
+            **{
+                kind: frozenset(i for i in offered.items(kind) if not base.offers(kind, *i))
+                for kind in SECTIONS
+            }
+        )
+        if offered
+        else Offer()
+    )
+    workspaces_modules = [
+        {k: v for k, v in s.items() if k != "sid"}
+        for s in offer_statements(outside)
+        if offer_section(s.get("sid")) in _MODULE_SIDS and s.get("effect") == "Allow"
+    ]
+    reading = [*older, *held_modules, *workspaces_modules]
+    expanded, dropped = ceiling_offer({"statements": reading}, universe=universe, features=features)
+    unnamed = _unnamed(reading, universe, expanded)
     if unnamed:
         raise NotNamedError(
             f"it allows {', '.join(unnamed)} but for what it denies, and the deployment names "
@@ -377,6 +411,7 @@ def apply(
                     policy.document,
                     universe=universe.merged(_universe_of(workspaces)),
                     features=(*deployment_features, *sorted(workspaces.features)),
+                    offered=workspaces,
                 )
                 if conversion is None:  # pragma: no cover - read as an allow-list above
                     report.kept.append(container)

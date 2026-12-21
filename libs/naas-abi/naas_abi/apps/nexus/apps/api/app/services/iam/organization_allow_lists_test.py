@@ -2,7 +2,9 @@
 #2137): an "<O> access" the access move left with the wildcards of the older ceiling
 (``Modules``, ``Features``) beside its offer sections becomes an allow-list of what they
 allowed, expanded over the deployment's items and what its workspaces offer, minus what it
-denied, its caps and every-file statement kept. Nobody gains or loses access.
+denied, its caps and every-file statement kept. Nobody loses access; a module item a
+workspace offered that its organization's bound refused (a job, the older ceiling having no
+wildcard for jobs) is allowed.
 
 The conversion alone, then the real services, a SQLite Nexus database and a real IAM."""
 
@@ -188,6 +190,64 @@ def test_a_module_denied_in_part_the_deployment_does_not_list_stops_the_conversi
     assert offer_of(done.document).agents == {("remote.hr", "Leave")}
 
 
+ORG_WITHOUT_JOBS = [
+    {
+        "sid": "Modules",
+        "effect": "Allow",
+        "actions": ["module:*"],
+        "resources": [
+            f"${{scope}}/module:{t}/*" for t in module_scopes.TYPES if t != module_scopes.JOB
+        ],
+    },
+    WILDCARDS[1],
+]
+
+
+def test_what_its_workspaces_offer_of_a_module_type_it_had_no_wildcard_for_is_allowed():
+    """bob dev: the older ceiling had no wildcard for jobs, its workspaces offer some (their
+    offers widened, the organization left as it was): the organization's bound refused them.
+    Converted, it allows them; a job no workspace offers stays out."""
+    document = {
+        "version": POLICY_VERSION,
+        "statements": [*ORG_WITHOUT_JOBS, *offer_statements(Offer.of(features=["chat"]))],
+    }
+    universe = UNIVERSE.merged(Universe(jobs=frozenset({("acme.etl", "Load")})))
+    offered = Offer.of(jobs=[("acme.ops", "*")])
+    done = organization_allow_lists.convert(
+        document, universe=universe, features=ENABLED, offered=offered
+    )
+    assert done is not None and is_allow_list(done.document)
+    assert offer_of(done.document).jobs == {("acme.ops", "*")}
+    assert done.added["jobs"] == ["acme.ops/*"]
+    # Without what its workspaces offer, no job: the type had no wildcard.
+    alone = organization_allow_lists.convert(document, universe=universe, features=ENABLED)
+    assert alone is not None and offer_of(alone.document).jobs == frozenset()
+
+
+def test_features_given_once_serve_both_readings():
+    document = {
+        "version": POLICY_VERSION,
+        "statements": [*ORG_WITHOUT_JOBS, *offer_statements(Offer.of(features=["chat"]))],
+    }
+    done = organization_allow_lists.convert(
+        document,
+        universe=UNIVERSE,
+        features=iter(ENABLED),
+        offered=Offer.of(jobs=[("acme.ops", "*")]),
+    )
+    assert done is not None and offer_of(done.document).features == set(ENABLED)
+
+
+def test_what_it_denied_stays_out_though_a_workspace_offers_it():
+    offered = Offer.of(agents=[("acme.sales", "Pricing"), ("acme.sales", "Helper")])
+    done = organization_allow_lists.convert(
+        _older(TURNED_OFF), universe=UNIVERSE, features=ENABLED, offered=offered
+    )
+    assert done is not None
+    agents = offer_of(done.document).agents
+    assert ("acme.sales", "Helper") in agents and ("acme.sales", "Pricing") not in agents
+
+
 # -- at start -------------------------------------------------------------------------
 
 
@@ -275,6 +335,43 @@ async def test_the_start_converts_each_organizations_access_once_nobody_gains_or
             assert await offer_moves.recorded(db, organization_allow_lists.MIGRATION_NAME)
             assert await organization_allow_lists.migrate(db, nexus.iam) is None
         assert _policy(nexus, org.access_policy_id).revision == access.revision
+
+
+@pytest.mark.asyncio
+async def test_the_start_allows_the_jobs_a_workspace_offered_and_its_organization_refused(
+    nexus_db,
+):
+    """bob dev: Acme's older ceiling has no wildcard for jobs, Alpha offers one. Whoever
+    runs Alpha's orchestrations was refused it (Acme's bound); once converted, allowed."""
+    nexus = _world()
+    with nexus.installed():
+        org, alpha = await _acme(nexus, nexus_db)
+        offered = ALPHA_OFFER.merged(Offer.of(jobs=[("acme.ops", "Nightly")]))
+        _put(nexus, alpha.access_policy_id, offer_document(offered))
+        _put(
+            nexus,
+            org.access_policy_id,
+            {
+                "version": POLICY_VERSION,
+                "statements": [*ORG_WITHOUT_JOBS, *offer_statements(Offer.of(features=["chat"]))],
+            },
+        )
+        resource = item_pattern("jobs", "acme.ops", "Nightly").replace("${scope}", ALPHA)
+        action = f"module:{module_scopes.USE_ACTION[module_scopes.JOB]}"
+
+        def may_run() -> bool:
+            # Acme's admin, who runs Alpha's workflows too (a member of Alpha runs none).
+            with use_call_context(NexusIam.context("olivia")):
+                return nexus.iam.authorize(action, resource).allowed
+
+        assert not may_run()
+        async with nexus_db() as db:
+            report = await organization_allow_lists.migrate(
+                db, nexus.iam, universe=UNIVERSE, features=ENABLED
+            )
+        assert report is not None and not report.failed
+        assert report.converted[ACME]["added"]["jobs"] == ["acme.ops/Nightly"]
+        assert may_run()
 
 
 @pytest.mark.asyncio
