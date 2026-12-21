@@ -223,7 +223,8 @@
     "resource": "Ressource",
     "identityProvider": "Fournisseur d’identité",
     "denied": "Refusé",
-    "lastSeen": "Vu pour la dernière fois"
+    "lastSeen": "Vu pour la dernière fois",
+    "namespace": "Espace de noms"
   },
   "ui": {
     "dialogs": {
@@ -287,7 +288,6 @@
     },
     "databaseView": {
       "viewOptions": "Options de la vue",
-      "layout": "Disposition",
       "duplicate": "Dupliquer",
       "deleteView": "Supprimer la vue",
       "addView": "Ajouter une vue",
@@ -917,7 +917,6 @@
         "loadFailed": "Impossible de charger l’activité ({status})"
       },
       "maps": {
-        "title": "Cartes",
         "description": "Couches de données sur la carte",
         "activeLayers": "Couches actives",
         "onCount": "{on}/{total} affichées",
@@ -1036,7 +1035,6 @@
         "loading": "Chargement des collections…",
         "empty": "Aucune collection pour l’instant",
         "noMatch": "Aucune collection ne correspond",
-        "vectors": "Vecteurs",
         "allCollections": "Toutes les collections",
         "modelsNoun": "modèles",
         "dimensionsNoun": "dimensions",
@@ -8911,7 +8909,6 @@
               "agent": "Agent",
               "thread": "Fil",
               "copyThread": "Copier l’identifiant du fil",
-              "namespace": "Espace de noms",
               "checkpoint": "Point de contrôle",
               "copyCheckpoint": "Copier l’identifiant du point de contrôle",
               "stepBefore": "L’étape précédente",

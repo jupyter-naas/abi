@@ -332,6 +332,7 @@ export function MapsSection({
   const isMobilePanel = isMobile && !!detailOnly;
   const currentWorkspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
   const t = useTranslations('shell.sidebar.maps');
+  const tCommon = useTranslations('common');
 
   const openLibrary = () => {
     router.push(mapsLibraryPath(currentWorkspaceId));
@@ -341,7 +342,7 @@ export function MapsSection({
     <CollapsibleSection
       id="maps"
       icon={<Map size={18} />}
-      label={t('title')}
+      label={tCommon('maps')}
       description={t('description')}
       href={getWorkspacePath(currentWorkspaceId, '/maps')}
       collapsed={collapsed}

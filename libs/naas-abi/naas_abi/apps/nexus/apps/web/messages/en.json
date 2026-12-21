@@ -223,7 +223,8 @@
     "resource": "Resource",
     "identityProvider": "Identity provider",
     "denied": "Denied",
-    "lastSeen": "Last seen"
+    "lastSeen": "Last seen",
+    "namespace": "Namespace"
   },
   "ui": {
     "dialogs": {
@@ -287,7 +288,6 @@
     },
     "databaseView": {
       "viewOptions": "View options",
-      "layout": "Layout",
       "duplicate": "Duplicate",
       "deleteView": "Delete view",
       "addView": "Add a view",
@@ -917,7 +917,6 @@
         "loadFailed": "Activity could not be loaded ({status})"
       },
       "maps": {
-        "title": "Maps",
         "description": "Data layers on the map",
         "activeLayers": "Active layers",
         "onCount": "{on}/{total} on",
@@ -1036,7 +1035,6 @@
         "loading": "Loading collections…",
         "empty": "No collections yet",
         "noMatch": "No collection matches",
-        "vectors": "Vectors",
         "allCollections": "All collections",
         "modelsNoun": "models",
         "dimensionsNoun": "dimensions",
@@ -8911,7 +8909,6 @@
               "agent": "Agent",
               "thread": "Thread",
               "copyThread": "Copy thread id",
-              "namespace": "Namespace",
               "checkpoint": "Checkpoint",
               "copyCheckpoint": "Copy checkpoint id",
               "stepBefore": "The step before",

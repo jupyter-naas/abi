@@ -218,7 +218,7 @@ export function CheckpointView({ view, onOpen }: { view: Checkpoint; onOpen?: (i
         </div>
         {view.checkpoint_ns && (
           <div>
-            <dt>{t('namespace')}</dt>
+            <dt>{tCommon('namespace')}</dt>
             <dd>
               <code className="data-mono">{view.checkpoint_ns}</code>
             </dd>
