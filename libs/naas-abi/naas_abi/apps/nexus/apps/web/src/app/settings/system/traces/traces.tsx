@@ -10,6 +10,7 @@ import './traces.css';
 
 import { useEffect, useMemo, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import * as Tooltip from '@radix-ui/react-tooltip';
 import { AlertTriangle, ChevronRight, RefreshCw, Search } from 'lucide-react';
 import type { Failure } from '../data/data-api';
@@ -64,6 +65,7 @@ function encode(location: Location, params: URLSearchParams): URLSearchParams {
 }
 
 function ResultRow({ trace, longest, onOpen }: { trace: TraceSummary; longest: number; onOpen: () => void }) {
+  const t = useTranslations('settings.platform.system.traces');
   return (
     <div role="option" aria-selected={false} tabIndex={-1} className="trace-result" data-trace={trace.trace_id} onClick={onOpen}>
       <div className="trace-result-main">
@@ -73,7 +75,7 @@ function ResultRow({ trace, longest, onOpen }: { trace: TraceSummary; longest: n
           <span className="trace-result-name">{trace.root.name}</span>
           {trace.errors > 0 && (
             <Badge variant="destructive">
-              {trace.errors} error{trace.errors === 1 ? '' : 's'}
+              {t('errorCount', { count: trace.errors })}
             </Badge>
           )}
         </p>
@@ -93,7 +95,8 @@ function ResultRow({ trace, longest, onOpen }: { trace: TraceSummary; longest: n
           <span style={{ width: `${Math.max(2, (trace.duration_ms / Math.max(longest, 1e-6)) * 100)}%` }} />
         </span>
         <span className="data-muted trace-result-when" title={absoluteTime(trace.start)}>
-          {trace.spans} spans · <RelativeTime iso={trace.start} />
+          {t('spansAgo', { count: trace.spans })}
+          <RelativeTime iso={trace.start} />
         </span>
       </div>
     </div>
@@ -101,6 +104,7 @@ function ResultRow({ trace, longest, onOpen }: { trace: TraceSummary; longest: n
 }
 
 export function TracesTab({ api: injected, nonce = 0 }: { api?: TracesApi; nonce?: number }) {
+  const t = useTranslations('settings.platform.system.traces');
   const api = useMemo(() => injected ?? createTracesApi(), [injected]);
   const router = useRouter();
   const pathname = usePathname();
@@ -175,12 +179,12 @@ export function TracesTab({ api: injected, nonce = 0 }: { api?: TracesApi; nonce
   return (
     <Tooltip.Provider>
       <div className="data-explorer traces-root">
-        <section className="data-main" aria-label="Traces">
+        <section className="data-main" aria-label={t('list')}>
           <header className="data-service-header">
             {/* The page's frame holds the title; this line is the summary. */}
             <div className="data-service-heading">
               <p className="data-service-description">
-                Every request, NATS call, job and agent run, end to end across processes.
+                {t('intro')}
               </p>
             </div>
             <div className="data-service-actions">
@@ -196,16 +200,16 @@ export function TracesTab({ api: injected, nonce = 0 }: { api?: TracesApi; nonce
               >
                 <Input
                   className="h-8 text-xs"
-                  placeholder="Go to trace id"
-                  aria-label="Go to trace id"
+                  placeholder={t('goTo')}
+                  aria-label={t('goTo')}
                   value={jump}
                   onChange={(e) => setJump(e.target.value)}
                   spellCheck={false}
                 />
               </form>
               {!location.trace && (
-                <Hint label="Search again">
-                  <Button variant="secondary" size="icon" aria-label="Search again" onClick={() => setReloads((n) => n + 1)}>
+                <Hint label={t('searchAgain')}>
+                  <Button variant="secondary" size="icon" aria-label={t('searchAgain')} onClick={() => setReloads((n) => n + 1)}>
                     <RefreshCw size={14} aria-hidden="true" />
                   </Button>
                 </Hint>
@@ -213,14 +217,14 @@ export function TracesTab({ api: injected, nonce = 0 }: { api?: TracesApi; nonce
             </div>
           </header>
           <div className="data-toolbar">
-            <nav className="data-crumbs" aria-label="Path">
+            <nav className="data-crumbs" aria-label={t('path')}>
               <span className="data-crumb">
                 {location.trace ? (
                   <button type="button" className="data-crumb-link" onClick={() => go({ trace: null, span: null })}>
-                    Search
+                    {t('search')}
                   </button>
                 ) : (
-                  <span className="data-crumb-current">Search</span>
+                  <span className="data-crumb-current">{t('search')}</span>
                 )}
               </span>
               {location.trace && (
@@ -234,11 +238,11 @@ export function TracesTab({ api: injected, nonce = 0 }: { api?: TracesApi; nonce
               <div className="trace-filters">
                 <Select
                   className="h-8 w-auto max-w-[220px] text-xs"
-                  aria-label="Service"
+                  aria-label={t('service')}
                   value={location.service}
                   onChange={(e) => go({ service: e.target.value, operation: '' })}
                 >
-                  <option value="">All services</option>
+                  <option value="">{t('allServices')}</option>
                   {(services ?? []).map((s) => (
                     <option key={s} value={s}>
                       {s}
@@ -247,12 +251,12 @@ export function TracesTab({ api: injected, nonce = 0 }: { api?: TracesApi; nonce
                 </Select>
                 <Select
                   className="h-8 w-auto max-w-[220px] text-xs"
-                  aria-label="Operation"
+                  aria-label={t('operation')}
                   value={location.operation}
                   disabled={!location.service}
                   onChange={(e) => go({ operation: e.target.value })}
                 >
-                  <option value="">All operations</option>
+                  <option value="">{t('allOperations')}</option>
                   {operations.map((o) => (
                     <option key={o} value={o}>
                       {o}
@@ -261,13 +265,13 @@ export function TracesTab({ api: injected, nonce = 0 }: { api?: TracesApi; nonce
                 </Select>
                 <Select
                   className="h-8 w-auto max-w-[220px] text-xs"
-                  aria-label="Time window"
+                  aria-label={t('timeWindow')}
                   value={location.lookback}
                   onChange={(e) => go({ lookback: e.target.value })}
                 >
                   {LOOKBACKS.map((l) => (
                     <option key={l.id} value={l.id}>
-                      {l.label}
+                      {t(`lookbacks.${l.id}`)}
                     </option>
                   ))}
                 </Select>
@@ -275,14 +279,14 @@ export function TracesTab({ api: injected, nonce = 0 }: { api?: TracesApi; nonce
                   className="trace-min h-8 text-xs"
                   type="number"
                   min={0}
-                  placeholder="Min ms"
-                  aria-label="Minimum duration in ms"
+                  placeholder={t('minMs')}
+                  aria-label={t('minMsLabel')}
                   value={location.minMs}
                   onChange={(e) => go({ minMs: e.target.value })}
                 />
                 <Checkbox
                   className="trace-errors-toggle"
-                  label="Errors only"
+                  label={t('errorsOnly')}
                   checked={location.errors}
                   onCheckedChange={(errors) => go({ errors })}
                 />
@@ -314,14 +318,14 @@ export function TracesTab({ api: injected, nonce = 0 }: { api?: TracesApi; nonce
               !failure && (
                 <EmptyState
                   icon={<Search size={22} strokeWidth={1.5} />}
-                  title="No traces match"
-                  description="Widen the time window, pick another service, or clear the duration and error filters."
+                  title={t('noMatch')}
+                  description={t('noMatchDescription')}
                 />
               )
             ) : (
               <>
                 <Scatter traces={results} onOpen={open} />
-                <div className="trace-results" role="listbox" aria-label="Traces">
+                <div className="trace-results" role="listbox" aria-label={t('list')}>
                   {results.map((t) => (
                     <ResultRow key={t.trace_id} trace={t} longest={longest} onOpen={() => open(t.trace_id)} />
                   ))}

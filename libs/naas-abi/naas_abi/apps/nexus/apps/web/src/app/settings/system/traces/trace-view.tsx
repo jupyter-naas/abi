@@ -3,6 +3,7 @@
 /** A whole trace: header, waterfall, and the selected span's detail. */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ExternalLink, Maximize2, Waypoints } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import type { Failure } from '../data/data-api';
 import { absoluteTime } from '../data/data-model';
 import { Badge } from '@/components/ui/badge';
@@ -45,6 +46,7 @@ export function TraceHeader({
   uiUrl?: string | null;
   onExpand?: () => void;
 }) {
+  const t = useTranslations('settings.platform.system.traces');
   const root = useMemo(() => buildRows(trace)[0]?.span, [trace]);
   const errors = trace.services.reduce((n, s) => n + s.errors, 0);
   return (
@@ -59,31 +61,31 @@ export function TraceHeader({
               {root.name}
             </>
           ) : (
-            'Trace'
+            t('trace')
           )}
         </h2>
         <div className="trace-id">
           <code className="data-mono">{trace.trace_id}</code>
-          <CopyButton value={trace.trace_id} label="Copy trace id" />
+          <CopyButton value={trace.trace_id} label={t('copyTraceId')} />
         </div>
       </div>
       <dl className="trace-stats">
         <div>
-          <dt>Started</dt>
+          <dt>{t('started')}</dt>
           <dd title={absoluteTime(trace.start)}>
             <RelativeTime iso={trace.start} />
           </dd>
         </div>
         <div>
-          <dt>Duration</dt>
+          <dt>{t('duration')}</dt>
           <dd>{formatSpanMs(trace.duration_ms)}</dd>
         </div>
         <div>
-          <dt>Spans</dt>
+          <dt>{t('spans')}</dt>
           <dd>{trace.spans.length}</dd>
         </div>
         <div>
-          <dt>Errors</dt>
+          <dt>{t('errors')}</dt>
           <dd className={errors ? 'trace-stat-error' : undefined}>{errors}</dd>
         </div>
       </dl>
@@ -93,18 +95,18 @@ export function TraceHeader({
             <span className="trace-service-dot" style={{ backgroundColor: serviceColor(s.name) }} aria-hidden="true" />
             {s.name}
             <span className="data-muted">{s.spans}</span>
-            {s.errors > 0 && <Badge variant="destructive">{s.errors} err</Badge>}
+            {s.errors > 0 && <Badge variant="destructive">{t('errCount', { count: s.errors })}</Badge>}
           </span>
         ))}
         <span className="data-spacer" />
         {onExpand && (
           <button type="button" className="data-text-button" onClick={onExpand}>
-            <Maximize2 size={12} aria-hidden="true" /> Open in Traces
+            <Maximize2 size={12} aria-hidden="true" /> {t('openInTraces')}
           </button>
         )}
         {uiUrl && (
           <a className="data-text-button" href={`${uiUrl.replace(/\/$/, '')}/trace/${trace.trace_id}`} target="_blank" rel="noopener noreferrer">
-            Jaeger <ExternalLink size={11} aria-hidden="true" />
+            {t('jaeger')} <ExternalLink size={11} aria-hidden="true" />
           </a>
         )}
       </div>
@@ -131,6 +133,7 @@ export function TraceView({
   onOpenTrace?: (traceId: string) => void;
   onExpand?: () => void;
 }) {
+  const t = useTranslations('settings.platform.system.traces');
   const { trace, failure } = useTrace(api, traceId);
   const [localSpan, setLocalSpan] = useState<string | null>(null);
   const spanId = selectedSpan !== undefined ? selectedSpan : localSpan;
@@ -147,10 +150,10 @@ export function TraceView({
     return (
       <EmptyState
         icon={failure.status === 404 ? <Waypoints size={22} strokeWidth={1.5} /> : <AlertTriangle size={22} strokeWidth={1.5} />}
-        title={failure.status === 404 ? 'Trace not found' : 'Could not load the trace'}
+        title={failure.status === 404 ? t('notFound') : t('loadFailed')}
         description={
           failure.status === 404
-            ? 'It may not be exported yet (spans arrive within a second or two), or the tracing backend no longer keeps it.'
+            ? t('notFoundDescription')
             : failure.reason
         }
       />
@@ -166,7 +169,7 @@ export function TraceView({
           <Waterfall trace={trace} selected={spanId} onSelect={(id) => select(id === spanId ? null : id)} />
         </div>
         {span && (
-          <aside ref={side} className="trace-side" aria-label="Selected span">
+          <aside ref={side} className="trace-side" aria-label={t('selectedSpan')}>
             <SpanDetail span={span} trace={trace} onSelect={select} onOpenTrace={onOpenTrace} onClose={() => select(null)} />
           </aside>
         )}
