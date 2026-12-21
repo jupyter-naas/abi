@@ -1064,7 +1064,823 @@
     },
     "platform": {
       "system": {
-        "data": {}
+        "data": {
+          "browser": {
+            "newNoun": "Nouvel élément : {one}",
+            "readOnly": "Lecture seule",
+            "masked": "Valeurs masquées",
+            "count": "{count, plural, one {# {one}} other {# {many}}}{more, select, true {+} other {}}",
+            "recentChanges": "Modifications récentes",
+            "shortcuts": "Raccourcis clavier",
+            "upOneLevel": "Remonter d’un niveau",
+            "path": "Chemin",
+            "copyId": "Copier l’identifiant",
+            "deleteNamed": "Supprimer {name}",
+            "entries": "Entrées",
+            "noMatches": "Aucun résultat",
+            "noMatchesText": "Rien de ce qui est chargé ne correspond à « {search} ».{more, select, true { Chargez plus d’entrées pour chercher plus loin.} other {}}",
+            "emptyTitle": "Aucun élément pour l’instant ({many})",
+            "auditFailure": "Journal d’audit : {reason}",
+            "cannotList": "Ce service ne peut pas lister ces éléments ({many}). Ouvrez-en un par son identifiant.",
+            "idToOpen": "Identifiant à ouvrir",
+            "idPlaceholder": "Identifiant",
+            "dropToUpload": "Déposez ici pour importer"
+          },
+          "explorer": {
+            "loadFailed": "Cette page n’a pas pu être chargée. Rechargez-la pour réessayer.",
+            "auditUnavailable": "Journal d’audit indisponible",
+            "notUploaded": "{name} n’a pas été importé",
+            "alreadyExists": "{name} existe déjà",
+            "alreadyExistsHint": "Ouvrez-le et utilisez Modifier pour le remplacer.",
+            "uploaded": "{count, plural, one {# fichier importé} other {# fichiers importés}}",
+            "uploadedTo": "dans {parent}",
+            "serviceOff": "{service} est désactivé dans ce déploiement",
+            "noService": "Ce déploiement n’a pas de service {service}",
+            "searchNoun": "Rechercher ({many})",
+            "filterNoun": "Filtrer ({many})",
+            "created": "{name} créé",
+            "createdWith": "{label} : {name}",
+            "recorded": "Enregistré dans le journal d’audit",
+            "deleted": "{name} {verb, select, evict {évincé} other {supprimé}}"
+          },
+          "dialogs": {
+            "typeToConfirm": "Saisissez <id></id> pour {action, select, evict {l’évincer} replace {remplacer sa valeur} other {le supprimer}}",
+            "typeIdLabel": "Saisissez l’identifiant pour confirmer",
+            "deleteTitle": "{verb, select, evict {Évincer} other {Supprimer}} : {noun}",
+            "deleting": "{verb, select, evict {Éviction…} other {Suppression…}}",
+            "recorded": "Enregistré dans le journal d’audit",
+            "warningUndone": "{warning} Cette action est irréversible.",
+            "undone": "Cette action est irréversible.",
+            "copyId": "Copier l’identifiant",
+            "replaceConfirm": "{id} existe déjà. Saisissez son identifiant pour le remplacer.",
+            "editTitle": "Modifier {name}",
+            "newTitle": "Nouvel élément : {one}",
+            "inParent": "dans {parent}",
+            "format": "Format : {format}",
+            "savedAsText": "Enregistré en texte",
+            "saveKeys": "<keys></keys> pour enregistrer",
+            "replace": "Remplacer",
+            "namePlaceholder": "Nom ({one})",
+            "valueSource": "Source de la valeur",
+            "write": "Saisir",
+            "uploadFile": "Importer un fichier",
+            "value": "Valeur",
+            "hideValue": "Masquer la valeur",
+            "showValue": "Afficher la valeur",
+            "chooseFile": "Choisissez un fichier à importer",
+            "fileToUpload": "Fichier à importer",
+            "expiresAfter": "Expire après",
+            "never": "jamais",
+            "expiryUnit": "Unité d’expiration",
+            "ttlUnit": "{unit, select, seconds {secondes} minutes {minutes} hours {heures} other {jours}}",
+            "expiryInvalid": "L’expiration doit être un nombre entier supérieur à zéro."
+          },
+          "shortcuts": {
+            "title": "Raccourcis clavier",
+            "items": {
+              "search": "Rechercher",
+              "move": "Parcourir les entrées (aussi k et j)",
+              "open": "Ouvrir l’entrée sélectionnée",
+              "up": "Remonter d’un niveau",
+              "close": "Fermer l’inspecteur",
+              "new": "Nouvelle entrée",
+              "edit": "Modifier l’entrée ouverte",
+              "download": "Télécharger l’entrée ouverte",
+              "refresh": "Actualiser",
+              "delete": "Supprimer l’entrée ouverte",
+              "save": "Enregistrer dans l’éditeur",
+              "list": "Cette liste"
+            }
+          },
+          "inspector": {
+            "noHistory": "Aucune modification depuis l’application Système",
+            "noHistoryText": "Les modifications et les révélations faites ici sont enregistrées dans le journal d’audit et listées ici.",
+            "historyLine": "<actor>{name}</actor> {operation, select, create {l’a créé} replace {l’a remplacé} delete {l’a supprimé} reveal {l’a révélé} other {: {operation}}}",
+            "failed": "en échec",
+            "noOutcome": "aucun résultat enregistré",
+            "noValue": "Aucune valeur",
+            "valueHidden": "Valeur masquée",
+            "valueHiddenText": "Révélez-la pour voir la valeur brute.",
+            "binary": "Contenu binaire",
+            "binaryText": "{size}. Téléchargez-le, ou ouvrez l’aperçu pour un vidage hexadécimal.",
+            "id": "Identifiant",
+            "copyId": "Copier l’identifiant",
+            "copyName": "Copier le nom",
+            "copyKey": "Copier {key}",
+            "kind": "Nature",
+            "kindValue": "{kind, select, container {Conteneur} other {Élément}}",
+            "sizeValue": "{size} ({bytes, number} octets)",
+            "modified": "Modifié",
+            "noActions": "aucune",
+            "visibleFor": "Visible pendant <strong>{seconds} s</strong> · enregistré dans le journal d’audit",
+            "hideNow": "Masquer maintenant",
+            "selectedEntry": "Entrée sélectionnée",
+            "resize": "Redimensionner",
+            "notFound": "Introuvable",
+            "openFailed": "Impossible de l’ouvrir",
+            "readOnly": "Lecture seule",
+            "tabs": {
+              "preview": "Aperçu",
+              "raw": "Brut",
+              "details": "Détails",
+              "history": "Historique"
+            },
+            "views": "Vues",
+            "revealHint": "Affiche la valeur un moment ; enregistré dans le journal d’audit",
+            "revealing": "Révélation…",
+            "reveal": "Révéler",
+            "editValue": "Modifier la valeur",
+            "deleteVerb": "{verb, select, evict {Évincer} other {Supprimer}}"
+          },
+          "recent": {
+            "title": "Modifications récentes",
+            "description": "Modifications et révélations faites dans tous les services, depuis les paramètres de la plateforme",
+            "emptyTitle": "Rien pour l’instant",
+            "emptyText": "Chaque modification et révélation faite sur la page d’un service apparaît ici.",
+            "line": "<actor>{name}</actor> {operation, select, create {a créé} replace {a remplacé} delete {a supprimé} reveal {a révélé} other {: {operation}}} <link>{resource}</link>",
+            "failed": "en échec"
+          },
+          "nouns": {
+            "actor": {
+              "one": "acteur",
+              "many": "acteurs"
+            },
+            "checkpoint": {
+              "one": "point de contrôle",
+              "many": "points de contrôle"
+            },
+            "collection": {
+              "one": "collection",
+              "many": "collections"
+            },
+            "container": {
+              "one": "conteneur",
+              "many": "conteneurs"
+            },
+            "document": {
+              "one": "document",
+              "many": "documents"
+            },
+            "email": {
+              "one": "e-mail",
+              "many": "e-mails"
+            },
+            "entry": {
+              "one": "entrée",
+              "many": "entrées"
+            },
+            "environment": {
+              "one": "environnement",
+              "many": "environnements"
+            },
+            "eventType": {
+              "one": "type d’événement",
+              "many": "types d’événements"
+            },
+            "event": {
+              "one": "événement",
+              "many": "événements"
+            },
+            "file": {
+              "one": "fichier",
+              "many": "fichiers"
+            },
+            "folder": {
+              "one": "dossier",
+              "many": "dossiers"
+            },
+            "graph": {
+              "one": "graphe",
+              "many": "graphes"
+            },
+            "group": {
+              "one": "groupe",
+              "many": "groupes"
+            },
+            "instance": {
+              "one": "instance",
+              "many": "instances"
+            },
+            "item": {
+              "one": "élément",
+              "many": "éléments"
+            },
+            "key": {
+              "one": "clé",
+              "many": "clés"
+            },
+            "message": {
+              "one": "message",
+              "many": "messages"
+            },
+            "model": {
+              "one": "modèle",
+              "many": "modèles"
+            },
+            "module": {
+              "one": "module",
+              "many": "modules"
+            },
+            "namespace": {
+              "one": "espace de noms",
+              "many": "espaces de noms"
+            },
+            "owner": {
+              "one": "propriétaire",
+              "many": "propriétaires"
+            },
+            "repository": {
+              "one": "dépôt",
+              "many": "dépôts"
+            },
+            "request": {
+              "one": "requête",
+              "many": "requêtes"
+            },
+            "secret": {
+              "one": "secret",
+              "many": "secrets"
+            },
+            "stream": {
+              "one": "flux",
+              "many": "flux"
+            },
+            "table": {
+              "one": "table",
+              "many": "tables"
+            },
+            "template": {
+              "one": "modèle",
+              "many": "modèles"
+            },
+            "vector": {
+              "one": "vecteur",
+              "many": "vecteurs"
+            },
+            "write": {
+              "one": "écriture",
+              "many": "écritures"
+            }
+          },
+          "columns": {
+            "kind": "Nature",
+            "size": "Taille",
+            "modified": "Modifié",
+            "type": "Type",
+            "value": "Valeur",
+            "expiry": "Expiration"
+          },
+          "services": {
+            "generic": {
+              "description": "Données détenues par le service {service}."
+            },
+            "objectStorage": {
+              "folder": "Dossier",
+              "file": "Fichier",
+              "description": "Fichiers et blobs écrits par les modules, les fichiers Nexus et les imports.",
+              "emptyTitle": "Ce dossier est vide",
+              "emptyText": "Déposez des fichiers ici pour les importer, ou créez un fichier.",
+              "create": "Nouveau fichier",
+              "deleteWarning": "L’objet est retiré du stockage. Tout ce qui le lit obtient ensuite « introuvable »."
+            },
+            "secret": {
+              "description": "Identifiants que le moteur lit dans ses adaptateurs de secrets (.env, Naas).",
+              "hiddenValue": "Valeur masquée",
+              "emptyTitle": "Aucun secret",
+              "emptyText": "Créez-en un pour le rendre disponible à chaque module via le service des secrets.",
+              "storedIn": "Stocké dans",
+              "everyAdapter": "Chaque adaptateur de secrets configuré",
+              "create": "Nouveau secret",
+              "invalidName": "Lettres, chiffres, « _ », « . » et « - », sans commencer par un chiffre.",
+              "deleteWarning": "Retiré de chaque adaptateur de secrets configuré, y compris .env. Tout ce qui le lit échoue jusqu’à ce qu’il soit de nouveau défini."
+            },
+            "keyvalue": {
+              "family": "Famille de clés « {prefix} »",
+              "noExpiry": "sans expiration",
+              "expired": "expirée",
+              "expiresIn": "expire dans {duration}",
+              "encoding": "{encoding, select, json {JSON} text {Texte} other {Binaire}}",
+              "expires": "Expire <badge></badge> · {at}",
+              "familyNotes": {
+                "lock": "Cette clé ressemble à un verrou : sa valeur est le jeton de son détenteur. La supprimer libère le verrou alors que le détenteur travaille peut-être encore.",
+                "session": "Cette clé ressemble à une session ou à un jeton de connexion. La supprimer met fin à cette session.",
+                "job": "Cette clé ressemble au suivi d’un job. La modifier peut relancer un job ou le faire sauter."
+              },
+              "deleteWarnings": {
+                "lock": "Supprimer un verrou le libère aussitôt : un autre processus peut le prendre alors que le détenteur actuel croit encore le posséder.",
+                "session": "Supprimer une clé de session déconnecte cette session ; son détenteur doit s’authentifier à nouveau.",
+                "job": "Les jobs qui lisent cette clé perdent leur suivi et peuvent s’exécuter à nouveau.",
+                "other": "Les modules qui lisent cette clé obtiennent ensuite « introuvable », comme si elle avait expiré."
+              },
+              "description": "Petites valeurs, sessions et verrous que les modules gardent par clé, avec une expiration facultative.",
+              "binaryValue": "Valeur binaire",
+              "emptyTitle": "Aucune clé",
+              "emptyText": "Les clés apparaissent quand les modules stockent des valeurs, ouvrent des sessions ou prennent des verrous.",
+              "familyLabel": "Famille",
+              "create": "Nouvelle clé"
+            },
+            "cache": {
+              "type": "{type, select, json {JSON} text {Texte} binary {Binaire} other {Pickle}}",
+              "pickled": "Objet Python sérialisé (pickle)",
+              "cachedAt": "Mis en cache <time></time>",
+              "tiersLead": "{many, select, true {détenu par} other {dans}}",
+              "pickleNotice": "Un objet Python sérialisé (pickle). L’application Système ne charge jamais de pickles : les désérialiser exécute du code choisi par celui qui a écrit les octets. Téléchargez-le, ou inspectez les octets bruts ci-dessous.",
+              "description": "Résultats mis en cache par les modules, dans les niveaux chaud et froid.",
+              "tier": "Niveau",
+              "tiers": "Niveaux",
+              "cached": "Mis en cache",
+              "emptyTitle": "Le cache est vide",
+              "emptyText": "Les entrées apparaissent quand les modules mettent des résultats en cache : appels de modèles, recherches, pages rendues.",
+              "create": "Nouvelle entrée",
+              "deleteWarning": "Retiré de chaque niveau. La prochaine lecture échoue, et ce qui a produit la valeur la calcule à nouveau, ou échoue si rien ne le peut."
+            },
+            "document": {
+              "origins": {
+                "core": "Noyau",
+                "platform": "Plateforme",
+                "marketplace": "Marketplace",
+                "project": "Projet",
+                "module": "Module"
+              },
+              "purposes": {
+                "agentRuns": "Exécutions d’agents",
+                "agentEvents": "Événements d’agents",
+                "agentClaims": "Revendications d’agents",
+                "jobRuns": "Exécutions de jobs",
+                "checkpoints": "Points de contrôle LangGraph",
+                "writes": "Écritures LangGraph",
+                "values": "Valeurs LangGraph"
+              },
+              "threadLabel": "Fil {hasThread, select, true {{thread}} other {sans fil}}{hasAgent, select, true { · {agent}} other {}}",
+              "threadName": "{hasThread, select, true {{thread}} other {sans fil}}{hasAgent, select, true { · {agent}} other {}}",
+              "writeTo": "Écriture dans {channel}",
+              "step": "Étape {step}{hasSource, select, true { · {source}} other {}}",
+              "validation": {
+                "empty": "Un document est un objet JSON, par exemple {example}.",
+                "notJson": "JSON non valide : {error}",
+                "notObject": "Un document doit être un objet JSON ({braces}), pas un tableau ni une valeur seule.",
+                "tagged": "Le niveau supérieur ne peut pas être une valeur étiquetée ; placez-la dans un objet.",
+                "spaces": "Pas d’espace au début ni à la fin.",
+                "nul": "Un identifiant ne peut pas contenir de caractère NUL."
+              },
+              "specField": "{name} : {type}{unique, select, true {, unique} other {}}{indexed, select, true {, indexé} other {}}",
+              "specUnique": "uniques ensemble : {fields}",
+              "noneDeclared": "aucun déclaré",
+              "uniqueGroups": "{count, plural, one {# groupe unique} other {# groupes uniques}}",
+              "version": "Version",
+              "updated": "Mis à jour",
+              "task": "Tâche",
+              "writesNotice": "Ce que chaque étape a produit avant que LangGraph enregistre le point de contrôle suivant, groupé par fil.",
+              "writesEmptyTitle": "Aucune écriture en attente",
+              "writesEmptyText": "Les agents qui utilisent le checkpointer de documents les enregistrent ici pendant qu’une étape s’exécute.",
+              "messages": "Messages",
+              "saved": "Enregistré",
+              "checkpointsNotice": "Chaque ligne est l’état d’une conversation après une étape de son agent, les plus récentes d’abord, groupées par fil. Ouvrez-en une pour lire la conversation telle que l’agent la voyait.",
+              "checkpointsEmptyTitle": "Aucun point de contrôle pour l’instant",
+              "checkpointsEmptyText": "Les agents qui utilisent le checkpointer de documents en enregistrent un ici après chaque étape.",
+              "collections": "Collections",
+              "origin": "Origine",
+              "namespacesEmptyTitle": "Aucun espace de noms de documents pour l’instant",
+              "namespacesEmptyText": "Les modules reçoivent un espace de noms la première fois qu’ils créent une collection.",
+              "declaredFields": "Champs déclarés",
+              "collectionsEmptyTitle": "Aucune collection dans cet espace de noms",
+              "collectionsEmptyText": "Les collections sont créées par le module qui les possède, avec les champs et les index qu’il déclare.",
+              "documentsEmptyTitle": "Cette collection est vide",
+              "documentsEmptyText": "Créez un document pour en ajouter un à la main, ou laissez le module propriétaire écrire ici.",
+              "location": "Emplacement",
+              "fields": "Champs",
+              "description": "Documents JSON que les modules stockent par espace de noms et par collection.",
+              "openCollection": "Ouvrez une collection pour y créer des documents.",
+              "agentsWrite": "Les agents écrivent les points de contrôle ; créez-en en exécutant l’agent.",
+              "checkpointSummary": "{count, plural, one {# message} other {# messages}}{hasLast, select, true { · {last}} other {}}",
+              "thread": "Fil",
+              "create": "Nouveau document",
+              "dropCollectionAll": "Supprime la collection {name} avec tous ses documents. Le module qui la possède peut la recréer vide à sa prochaine écriture, ou échouer s’il y attend les données.",
+              "dropCollection": "Supprime la collection {name} avec {count, plural, one {son # document} other {ses # documents}}. Le module qui la possède peut la recréer vide à sa prochaine écriture, ou échouer s’il y attend les données.",
+              "removeDocument": "Supprime {name}. Le module propriétaire obtient « introuvable » à sa prochaine lecture ; pour un enregistrement d’exécution ou un point de contrôle, cet historique est perdu."
+            },
+            "bus": {
+              "kind": "{kind, select, kv {Bucket KV} jobs {Jobs} bus {Bus} other {Flux}}",
+              "kvReadOnly": "Ce flux sert de support à un bucket clé-valeur. Retirer une révision derrière le bucket corromprait son historique : ses messages sont donc en lecture seule ici. Modifiez les entrées via le service qui possède le bucket.",
+              "noSubjects": "Aucun sujet",
+              "readOnly": "Lecture seule",
+              "readOnlyBadge": "lecture seule",
+              "copySubject": "Copier le sujet",
+              "sequence": "Séquence",
+              "published": "Publié",
+              "stream": "Flux",
+              "payload": "Contenu",
+              "emptyPayload": "Contenu vide",
+              "headersOnly": "Ce message ne porte que des en-têtes.",
+              "truncated": "Premiers {shown} sur {size} affichés. Téléchargez pour la suite.",
+              "headers": "En-têtes{count, plural, =0 {} other { · #}}",
+              "noHeaders": "Aucun en-tête.",
+              "description": "Flux JetStream du réseau NATS (sujets du bus, jobs, buckets clé-valeur) et leurs messages stockés.",
+              "messages": "Messages",
+              "consumers": "Consommateurs",
+              "lastMessage": "Dernier message",
+              "streamsEmptyTitle": "Aucun flux JetStream",
+              "streamsEmptyText": "Les flux apparaissent à la première publication du bus, des jobs ou d’un bucket clé-valeur. Si NATS tourne sans JetStream, activez-le (-js) pour conserver les messages.",
+              "seq": "Séq.",
+              "noRevisions": "Aucune révision stockée",
+              "noMessages": "Aucun message stocké",
+              "noMessagesText": "Le flux ne contient aucun message : les consommateurs les ont acquittés, des limites les ont retirés, ou rien n’a encore été publié.",
+              "deleteWarning": "Retire le message #{seq} de {stream}. Les consommateurs qui ne l’ont pas encore lu ne le liront jamais, et il ne peut pas être restauré.",
+              "subject": "Sujet"
+            },
+            "email": {
+              "errors": {
+                "noRecipient": "Ajoutez au moins un destinataire.",
+                "notAddress": "Adresse non valide : {addresses}",
+                "noSubject": "Ajoutez un objet.",
+                "noBody": "Rédigez un message."
+              },
+              "to": "À",
+              "cc": "Cc",
+              "subject": "Objet",
+              "bodyPlaceholder": "Rédigez votre message…",
+              "message": "Message",
+              "withHtml": "Envoyer aussi une version HTML",
+              "htmlVersion": "Version HTML",
+              "html": "HTML",
+              "htmlPreview": "Aperçu HTML",
+              "htmlPlaceholder": "{open}Bonjour{close}",
+              "footer": "Envoyé par l’expéditeur de la plateforme · enregistré dans le journal d’audit",
+              "sending": "Envoi…",
+              "send": "Envoyer",
+              "attachments": "Pièces jointes · {count}",
+              "description": "Envoyez des e-mails au nom de la plateforme et lisez les e-mails envoyés que l’adaptateur conserve.",
+              "sent": "Envoyé",
+              "emptyTitle": "Aucun e-mail envoyé à afficher",
+              "emptyText": "Rédiger envoie via l’adaptateur d’e-mail configuré. Les messages envoyés ne sont listés ici que si l’adaptateur en garde une copie : l’adaptateur fichiers le fait, SMTP, SES et SendGrid non.",
+              "from": "De {from}",
+              "compose": "Rédiger",
+              "deleteWarning": "Seule la copie conservée est supprimée. Le message a déjà été remis et n’est pas rappelé."
+            },
+            "activityLog": {
+              "skipped": "Corps {why, select, PATH_SKIPPED {non enregistré pour ce chemin (il peut contenir des secrets ou des valeurs brutes)} MULTIPART {non enregistré (import multipart)} DISABLED {: la capture du corps est désactivée} other {: {marker}}}{hasSize, select, true { · {size} octets} other {}}.",
+              "nothingRecorded": "Rien d’enregistré",
+              "copyPath": "Copier le chemin",
+              "duration": "Durée",
+              "at": "À",
+              "client": "Client",
+              "signedIn": "Connecté",
+              "yes": "oui",
+              "no": "non",
+              "raised": "A levé {error}",
+              "correlation": "Corrélation",
+              "copyCorrelation": "Copier l’identifiant de corrélation",
+              "queryParameters": "Paramètres de requête",
+              "requestBody": "Corps de la requête",
+              "truncated": "Tronqué à l’enregistrement.",
+              "otherAttributes": "Autres attributs",
+              "label": "Journal d’activité",
+              "description": "Chaque requête d’API et action enregistrée, par acteur : qui a appelé quoi, la réponse obtenue, le temps pris.",
+              "lastActive": "Dernière activité",
+              "actorsEmptyTitle": "Aucune activité pour l’instant",
+              "actorsEmptyText": "Les requêtes à l’API sont enregistrées ici par acteur dès que quelqu’un se connecte ou l’appelle.",
+              "method": "Méthode",
+              "took": "Durée",
+              "when": "Quand",
+              "requestsEmptyTitle": "Aucune requête enregistrée",
+              "requestsEmptyText": "Cet acteur n’a encore aucune activité enregistrée."
+            },
+            "event": {
+              "copyIri": "Copier l’IRI",
+              "noPayload": "Aucun contenu",
+              "fields": "Champs",
+              "payload": "Contenu",
+              "label": "Magasin d’événements",
+              "description": "Le journal d’événements en ajout seul du moteur : chaque clé définie, objet écrit, graphe modifié et exécution d’agent, par type d’événement.",
+              "domain": "Domaine",
+              "events": "Événements",
+              "lastSeen": "Vu en dernier",
+              "typesEmptyTitle": "Aucun événement enregistré pour l’instant",
+              "typesEmptyText": "Les services publient ici en travaillant : clés définies, objets écrits, graphes modifiés, agents exécutés. Rien n’a encore été publié sur ce moteur.",
+              "actor": "Acteur",
+              "eventsEmptyTitle": "Aucun événement de ce type ne correspond",
+              "eventsEmptyText": "La recherche porte sur les contenus ; effacez-la pour voir tous les événements de ce type, les plus récents d’abord."
+            },
+            "discovery": {
+              "leaseExpired": "expiré il y a {duration}",
+              "leaseRenews": "renouvelé sous {duration}",
+              "statusCount": "{count} {status}",
+              "agents": "Agents",
+              "jobs": "Jobs",
+              "agentsCount": "Agents · {count}",
+              "noAgent": "Cette instance n’expose aucun agent.",
+              "jobsCount": "Jobs · {count}",
+              "concurrent": "×{count} en parallèle",
+              "attempts": "{count, plural, one {# tentative} other {# tentatives}}",
+              "timeout": "délai {duration}",
+              "noJob": "Aucun job planifié ou déclenché.",
+              "dependsOn": "Dépend de",
+              "descriptor": "Descripteur",
+              "description": "Modules distants enregistrés sur le réseau NATS, leurs instances et leurs baux.",
+              "instances": "Instances",
+              "lease": "Bail",
+              "version": "Version",
+              "modulesEmptyTitle": "Aucun module enregistré",
+              "modulesEmptyText": "Les modules SDK distants apparaissent ici dès qu’ils s’enregistrent auprès de la découverte sur le réseau NATS (run_module avec un projet de découverte).",
+              "instancesEmptyTitle": "Aucune instance active",
+              "instancesEmptyText": "Chaque instance de ce module s’est désenregistrée ou a laissé expirer son bail.",
+              "deleteWarning": "Ceci évince l’enregistrement de la découverte. Un module encore actif se réenregistre sous le même identifiant d’instance à son prochain battement : évincez les instances plantées ou bloquées."
+            },
+            "modelRegistry": {
+              "free": "gratuit",
+              "defaultTitle": "Le modèle {kind} par défaut du moteur",
+              "defaultBadge": "{kind} par défaut",
+              "dimensions": "Dimensions",
+              "context": "Contexte",
+              "tokens": "jetons",
+              "maxOutput": "Sortie max.",
+              "input": "Entrée",
+              "output": "Sortie",
+              "perMillion": "par M de jetons",
+              "providersCount": "Fournisseurs · {count}",
+              "provider": "Fournisseur",
+              "modelId": "Identifiant du modèle",
+              "inOutPerMillion": "Entrée / sortie par M",
+              "copyModelId": "Copier l’identifiant du modèle",
+              "modalities": "Modalités",
+              "parameters": "Paramètres pris en charge",
+              "registryEntry": "Entrée du registre",
+              "description": "Modèles de chat et d’embedding enregistrés dans ce moteur, par identifiant canonique, avec leurs fournisseurs et leurs limites.",
+              "contextOut": "Contexte · sortie",
+              "dims": "{count} dim.",
+              "inOutPrice": "Entrée / sortie $/M",
+              "emptyTitle": "Aucun modèle enregistré",
+              "emptyText": "Les modèles apparaissent ici dès que des modules les enregistrent au chargement (les modules de fournisseurs d’IA, par exemple).",
+              "providers": "Fournisseurs"
+            },
+            "dataset": {
+              "rows": "Lignes",
+              "columns": "Colonnes",
+              "key": "Clé",
+              "schema": "Schéma",
+              "columnCount": "{count, plural, one {# colonne} other {# colonnes}}",
+              "noRows": "Aucune ligne pour l’instant. Modifiez la table pour coller du CSV, ou importez un fichier.",
+              "queryIn": "Interroger dans <code>{namespace}</code>",
+              "copySql": "Copier le SQL",
+              "description": "Tables de l’entrepôt de jeux de données, par espace de noms.",
+              "cols": "{count} col.",
+              "partitionedBy": "Partitionné par",
+              "primaryKey": "Clé primaire",
+              "tables": "Tables",
+              "namespacesEmptyTitle": "Aucun jeu de données pour l’instant",
+              "namespacesEmptyText": "Les modules créent des tables quand ils synchronisent des données. Vous pouvez aussi en créer une depuis un CSV sous la forme espace/table.",
+              "tablesEmptyTitle": "Aucune table dans cet espace de noms",
+              "tablesEmptyText": "Créez-en une depuis un CSV : l’en-tête nomme les colonnes.",
+              "partitions": "Partitions",
+              "create": "Nouvelle table",
+              "dropHint": "Déposez des fichiers CSV nommés d’après une table, par exemple orders.csv, dans un espace de noms.",
+              "invalidName": "Lettres, chiffres et « _ », en commençant par une lettre (espace/table au niveau supérieur).",
+              "deleteWarningAll": "Supprime {name} et toutes ses lignes de l’entrepôt. Les jobs et requêtes qui la lisent échouent ensuite.",
+              "deleteWarning": "Supprime {name} et ses {count, number} lignes de l’entrepôt. Les jobs et requêtes qui la lisent échouent ensuite."
+            },
+            "tripleStore": {
+              "triplesCount": "{count, number} triplets",
+              "topOf": "{shown} premiers sur {total, number}",
+              "triples": "Triplets",
+              "predicates": "Prédicats",
+              "classes": "Classes",
+              "prefixes": "Préfixes",
+              "emptyGraph": "Ce graphe est vide. Modifiez-le pour ajouter des triplets en Turtle.",
+              "queryWithSparql": "Interrogez-le en SPARQL",
+              "copySparql": "Copier une requête SPARQL",
+              "description": "Graphes RDF nommés : ontologies, schéma et données d’instances.",
+              "schemaReadOnly": "Schéma · lecture seule",
+              "empty": "Vide",
+              "emptyTitle": "Aucun graphe nommé",
+              "emptyText": "Créez-en un en Turtle, ou laissez un module charger ses ontologies.",
+              "create": "Nouveau graphe",
+              "invalidName": "Un nom de graphe est un IRI absolu, par exemple {example} (sans espaces, <, >, guillemets ni accolades).",
+              "deleteWarning": "Supprime le graphe et tous ses triplets. Tout ce qui l’interroge, agents compris, ne voit plus rien ensuite.",
+              "deleteWarningCount": "Supprime le graphe et tous ses triplets ({count, number}). Tout ce qui l’interroge, agents compris, ne voit plus rien ensuite."
+            },
+            "sourceControl": {
+              "public": "public",
+              "private": "privé",
+              "empty": "vide",
+              "description": "Dépôts de la forge de la plateforme et les fichiers de leur branche par défaut.",
+              "openRepository": "Ouvrez un dépôt pour y ajouter des fichiers.",
+              "repositories": "Dépôts",
+              "ownersEmptyTitle": "Aucun dépôt sur la forge",
+              "ownersEmptyText": "Les dépôts apparaissent ici dès que des modules ou des utilisateurs les créent sur la forge de la plateforme.",
+              "noDescription": "Aucune description",
+              "repositoriesEmptyTitle": "Aucun dépôt",
+              "repositoriesEmptyText": "Ce propriétaire n’a plus aucun dépôt.",
+              "folderEmptyText": "Créez un fichier ou déposez des fichiers ici : chacun est commité sur la branche par défaut.",
+              "repository": "Dépôt",
+              "path": "Chemin",
+              "relativePath": "Utilisez un chemin relatif comme docs/notes.md.",
+              "deleteRepository": "Ceci supprime le dépôt et tout son historique sur la forge. Les clones existants gardent leur copie.",
+              "deleteFile": "Ceci commite la suppression du fichier sur la branche par défaut. Les versions antérieures restent dans l’historique du dépôt."
+            },
+            "vectorStore": {
+              "validation": {
+                "notObject": "Un vecteur est un objet JSON : {example}.",
+                "unknownFields": "Champs inconnus : {fields}. Utilisez vector, metadata, distance_metric.",
+                "emptyVector": "« vector » doit être une liste de nombres non vide.",
+                "notNumber": "L’élément {index} de « vector » n’est pas un nombre.",
+                "notJsonObject": "« {key} » doit être un objet JSON.",
+                "metric": "« distance_metric » doit valoir l’une de ces valeurs : {metrics}."
+              },
+              "sparkTitle": "Premières composantes d’un vecteur stocké",
+              "noVectorsYet": "Aucun vecteur pour l’instant",
+              "dimension": "Dimension",
+              "distance": "Distance",
+              "norm": "Norme",
+              "collectionsEmptyTitle": "Aucune collection de vecteurs",
+              "collectionsEmptyText": "Les collections apparaissent quand un module indexe des embeddings. Écrire un vecteur dans une nouvelle collection la crée.",
+              "vectorsEmptyTitle": "Cette collection ne contient aucun vecteur",
+              "vectorsEmptyText": "Ajoutez-en un avec son vecteur et ses métadonnées, ou laissez le module d’indexation écrire ici.",
+              "embeds": "Représente · {field}",
+              "copyText": "Copier le texte",
+              "description": "Embeddings et leurs métadonnées, par collection.",
+              "openCollection": "Ouvrez une collection pour y ajouter des vecteurs.",
+              "create": "Nouveau vecteur",
+              "deleteCollection": "Supprime la collection {name} avec {count, plural, one {son # vecteur} other {ses # vecteurs}} et leurs métadonnées. Les recherches sur elle échouent jusqu’à ce qu’un module la recrée et la remplisse.",
+              "deleteCollectionAll": "Supprime la collection {name} avec tous ses vecteurs et leurs métadonnées. Les recherches sur elle échouent jusqu’à ce qu’un module la recrée et la remplisse.",
+              "deleteVector": "Supprime {name} et ses métadonnées. Il cesse aussitôt de ressortir dans les recherches de similarité."
+            },
+            "codingEnvironment": {
+              "agentReady": "Agent prêt",
+              "agentNotReady": "Agent pas prêt",
+              "noOwner": "Aucun propriétaire enregistré",
+              "createdAt": "Créé <time></time>",
+              "owner": "Propriétaire",
+              "description": "Espaces de développement provisionnés sur l’orchestrateur, pour tous les utilisateurs, et les modèles dont ils partent.",
+              "template": "Modèle",
+              "environmentsEmptyTitle": "Aucun environnement de code",
+              "environmentsEmptyText": "Les espaces apparaissent ici dès qu’un utilisateur en provisionne un depuis un modèle.",
+              "activeVersion": "Version active",
+              "templatesEmptyTitle": "Aucun modèle",
+              "templatesEmptyText": "L’orchestrateur ne propose aucun modèle à partir duquel provisionner des espaces.",
+              "deleteWarning": "Ceci détruit l’espace sur l’orchestrateur : son disque, ses processus en cours et tout travail non poussé sont perdus."
+            },
+            "snapshots": {
+              "restoreTitle": "Restaurer depuis un instantané",
+              "snapshotOf": "Instantané du {date}",
+              "oneGraph": "Un graphe",
+              "graph": "Graphe",
+              "graphOption": "{iri} ({count, number} triplets)",
+              "everything": "Tout ({count} graphes)",
+              "started": "Instantané lancé (exécution {run}). Il apparaît ci-dessous une fois terminé.",
+              "restoreStarted": "Restauration lancée (exécution {run}).",
+              "unavailable": {
+                "off": "Les instantanés sont désactivés : ils nécessitent le stockage d’objets et {setting}.",
+                "unsupported": "Ce triple store ne garde pas de graphes nommés qu’il peut vider un par un : les instantanés ne sont pas disponibles.",
+                "noJobs": "L’hôte des jobs est indisponible : les instantanés s’exécutent comme des jobs d’Orchestrations."
+              },
+              "title": "Instantanés",
+              "intro": "Chaque graphe nommé, écrit dans le stockage d’objets{hasSchedule, select, true { selon le planning {schedule}{hasTimeZone, select, true { ({timeZone})} other {}}} other {}}{hasRetention, select, true { ; les {retention} plus récents sont conservés} other {}}.",
+              "snapshotNow": "Instantané maintenant",
+              "noSnapshot": "Aucun instantané pour l’instant.",
+              "graphs": "Graphes",
+              "triples": "Triplets",
+              "status": "{status, select, complete {Terminé} running {En cours} failed {En échec} other {Incomplet}}",
+              "restoreButton": "Restaurer…",
+              "latestRuns": "Dernières exécutions",
+              "runJob": "{job, select, triple_store_snapshot {Instantané} other {Restauration}}",
+              "confirmGraphTitle": "Restaurer ce graphe ?",
+              "confirmGraphText": "{graph} est vidé, puis rechargé depuis l’instantané du {date}. Les modifications faites depuis sont perdues. Les autres graphes ne sont pas touchés.",
+              "restoreGraph": "Restaurer le graphe",
+              "warnAllTitle": "Restaurer tout le magasin ?",
+              "warnAllText": "Chacun des {count} graphes de cet instantané, graphes système compris, est vidé et rechargé. Les modifications faites depuis le {date} sont perdues. Les graphes créés après l’instantané sont conservés.",
+              "confirmAllTitle": "Confirmer : tout restaurer",
+              "confirmAllText": "Ceci remplace chaque graphe de l’instantané. Cette action est irréversible.",
+              "restoreEverything": "Tout restaurer"
+            },
+            "readModel": {
+              "summary": "{graphs, plural, one {# graphe} other {# graphes}} · {counted, plural, one {# compté} other {# comptés}} · {indexed, plural, one {# indexé} other {# indexés}} · {ontologies, plural, one {# ontologie} other {# ontologies}}",
+              "startedInline": "Reconstruction lancée dans l’API (pas d’hôte de jobs). Les chiffres ci-dessous se mettent à jour à la fin.",
+              "started": "Reconstruction lancée (exécution {run}).",
+              "title": "Modèle de lecture",
+              "intro": "Ce que les pages Graphe de connaissances et Ontologie listent, comptent et recherchent, dérivé du triple store. Un graphe est recompté à chaque insertion ou suppression via le triple store, ou depuis le bouton Recompter de sa page.",
+              "recountEverything": "Tout recompter",
+              "rebuild": "Reconstruire",
+              "recount": "Recompter",
+              "noJobHost": "L’hôte des jobs est indisponible : la reconstruction s’exécute dans l’API.",
+              "rebuilding": "reconstruction en cours",
+              "lastRebuilt": "Dernière reconstruction ici {ago} : {counted, plural, one {# compté} other {# comptés}}, {removed, plural, one {# retiré} other {# retirés}}{failed, plural, =0 {} one {, # en échec} other {, # en échec}}.",
+              "latestRuns": "Dernières exécutions"
+            }
+          },
+          "model": {
+            "unknownTime": "Heure inconnue"
+          },
+          "dashboards": {
+            "datasetsSubtitle": "Tables de l’entrepôt de jeux de données, par espace de noms.",
+            "tableBrowseTitle": "Remplacez les lignes depuis un CSV, importez un fichier ou supprimez la table",
+            "browseAndEdit": "Parcourir et modifier",
+            "datasetsLoadFailed": "Impossible de charger les jeux de données",
+            "datasetsBrowseTitle": "Créez, importez et supprimez des tables",
+            "vectorsSubtitle": "Chaque collection de la base vectorielle, par emplacement.",
+            "collectionDeleted": "{name} supprimée",
+            "collectionBrowseTitle": "Écrivez des vecteurs en JSON, téléchargez-les ou supprimez-les un par un",
+            "collectionsLoadFailed": "Impossible de charger les collections",
+            "vectorsBrowseTitle": "Parcourez les collections et leurs vecteurs bruts",
+            "newCollection": "Nouvelle collection",
+            "collectionCreated": "{name} créée",
+            "graphSubtitle": "Graphes nommés du triple store, par rôle.",
+            "graphBrowseTitle": "Créez un graphe par IRI, remplacez son Turtle ou supprimez-le"
+          },
+          "viewers": {
+            "checkpoint": {
+              "showAll": "Afficher les {count, number} caractères",
+              "tool": "outil",
+              "toolNamed": "Outil · {name}",
+              "role": "{role, select, human {Utilisateur} ai {Assistant} tool {Outil} other {Système}}",
+              "error": "erreur",
+              "tokensTitle": "Jetons en entrée → en sortie",
+              "tokens": "{input, number} → {output, number} jetons",
+              "cut": "Coupé à {limit, number} sur {count, number} caractères.",
+              "noValue": "Aucune valeur (un signal pour l’étape suivante).",
+              "step": "Étape",
+              "sourceHint": "{source, select, input {Enregistré à l’arrivée de l’entrée, avant toute étape} loop {Enregistré après une étape du graphe} update {Enregistré par une mise à jour manuelle de l’état} other {Copié d’un autre point de contrôle}}",
+              "saved": "Enregistré",
+              "messages": "Messages",
+              "tokensLabel": "Jetons",
+              "agent": "Agent",
+              "thread": "Fil",
+              "copyThread": "Copier l’identifiant du fil",
+              "namespace": "Espace de noms",
+              "checkpoint": "Point de contrôle",
+              "copyCheckpoint": "Copier l’identifiant du point de contrôle",
+              "previous": "Précédent",
+              "stepBefore": "L’étape précédente",
+              "firstStep": "Première étape du fil",
+              "views": "Vues du point de contrôle",
+              "tabs": {
+                "conversation": "Conversation",
+                "state": "État",
+                "writes": "Écritures en attente",
+                "metadata": "Métadonnées"
+              },
+              "noMessagesTitle": "Aucun message à cette étape",
+              "noMessagesText": "L’état n’a pas encore de liste de messages ; l’étape d’entrée d’un fil est souvent vide.",
+              "noStateTitle": "Aucun autre état",
+              "noStateText": "Tout ce que cet agent garde est dans la conversation.",
+              "noWritesTitle": "Aucune écriture en attente",
+              "noWritesText": "Les écritures sont ce que l’étape suivante a produit avant que LangGraph enregistre le point de contrôle suivant."
+            },
+            "json": {
+              "moreChars": "{count} de plus",
+              "items": "{count, plural, one {# élément} other {# éléments}}",
+              "keys": "{count, plural, one {# clé} other {# clés}}",
+              "copyValue": "Copier la valeur",
+              "copyAsJson": "Copier en JSON",
+              "showMore": "Afficher {count} de plus sur {hidden}",
+              "expandAll": "Tout déplier",
+              "copyJson": "Copier le JSON"
+            },
+            "email": {
+              "noSubject": "(sans objet)",
+              "from": "De",
+              "to": "À",
+              "cc": "Cc",
+              "sent": "Envoyé",
+              "bodyFormat": "Format du corps",
+              "html": "HTML",
+              "text": "Texte",
+              "body": "Corps de l’e-mail"
+            },
+            "preview": {
+              "valueHidden": "Valeur masquée",
+              "revealing": "Révélation…",
+              "reveal": "Révéler",
+              "revealText": "La révélation affiche la valeur pendant {seconds} secondes et l’enregistre dans le journal d’audit.",
+              "nothing": "Rien à prévisualiser",
+              "truncated": "Affichage des premiers {shown}{hasSize, select, true { sur {size}} other {}}.{download, select, true { Téléchargez pour obtenir toute la valeur.} other {}}"
+            },
+            "binary": {
+              "unavailable": "Aperçu indisponible",
+              "title": "Contenu binaire",
+              "notText": "Pas du texte",
+              "showHex": "Afficher le vidage hexadécimal",
+              "firstShown": "Premiers {size} affichés."
+            },
+            "triples": {
+              "filter": "Filtrer les triplets",
+              "shownOfTotal": "{shown, number} affichés · {loaded, number} premiers sur {total, number}",
+              "shownOf": "{shown, number} sur {loaded, number}",
+              "subject": "Sujet",
+              "predicate": "Prédicat",
+              "object": "Objet"
+            },
+            "vector": {
+              "dimensions": "<strong>{count}</strong> dimensions",
+              "norm": "norme <strong>{value}</strong>",
+              "min": "min. <strong>{value}</strong>",
+              "max": "max. <strong>{value}</strong>",
+              "firstOf": "{shown} premières composantes sur {dimension}",
+              "shown": "{count} composantes affichées",
+              "metadata": "Métadonnées",
+              "components": "Composantes du vecteur"
+            }
+          }
+        }
       },
       "title": "Paramètres de la plateforme",
       "forbidden": {

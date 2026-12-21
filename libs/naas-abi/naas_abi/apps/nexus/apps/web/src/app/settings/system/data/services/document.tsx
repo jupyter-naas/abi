@@ -22,10 +22,14 @@ import {
   namespaceKind,
   namespaceLabel,
   threadLabel,
+  threadName,
   validateDocument,
   validateDocumentId,
   type FieldValue,
 } from './document-model';
+import { useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
+import { dm, navLabel, noun, Say } from '../data-text';
 import type { Column, Level, ServiceView } from './types';
 
 function count(value: string | undefined): number | null {
@@ -36,13 +40,15 @@ function count(value: string | undefined): number | null {
 /** A count from an attribute, or a dash when the API did not report it. */
 /** The fields a collection declares (types, indexes, uniqueness) on one line. */
 function DeclaredFields({ entry }: { entry: ResourceEntry }) {
+  const t = useTranslations('settings.platform.system.data.services.document');
+  const text = useText();
   const spec = collectionSpec(entry);
   if (!spec || (!spec.fields.length && !spec.unique_together.length)) {
-    return <span className="data-muted">none declared</span>;
+    return <span className="data-muted">{t('noneDeclared')}</span>;
   }
   return (
-    <span className="data-mono data-document-fields" title={describeSpec(spec).join('\n')}>
-      {spec.fields.map((f) => f.name).join(', ') || `${spec.unique_together.length} unique groups`}
+    <span className="data-mono data-document-fields" title={describeSpec(spec).map(text).join('\n')}>
+      {spec.fields.map((f) => f.name).join(', ') || t('uniqueGroups', { count: spec.unique_together.length })}
     </span>
   );
 }
@@ -98,7 +104,7 @@ function NamespaceCard({ entry }: { entry: ResourceEntry }) {
 
 const versionColumn: Column = {
   id: 'version',
-  label: 'Version',
+  label: dm('services.document.version'),
   width: '76px',
   align: 'end',
   render: (e) => (e.attributes.version ? <Badge mono>v{e.attributes.version}</Badge> : null),
@@ -106,7 +112,7 @@ const versionColumn: Column = {
 
 const updatedColumn: Column = {
   id: 'updated',
-  label: 'Updated',
+  label: dm('services.document.updated'),
   width: '112px',
   render: (e) => <RelativeTime iso={e.modified} />,
 };
@@ -125,35 +131,39 @@ export function derivedColumns(entries: ResourceEntry[]): Column[] {
 function checkpointLevel(kind: 'checkpoint' | 'write'): Level {
   if (kind === 'write') {
     return {
-      noun: { one: 'write', many: 'writes' },
+      noun: noun('write'),
       columns: [
         {
           id: 'task',
-          label: 'Task',
+          label: dm('services.document.task'),
           width: 'minmax(120px, 0.6fr)',
           render: (e) => <span className="data-document-cell data-mono">{e.attributes.task || '—'}</span>,
         },
         updatedColumn,
       ],
       groupBy: threadLabel,
-      notice: <Notice tone="info">What each step produced before LangGraph saved the next checkpoint, grouped by thread.</Notice>,
-      emptyTitle: 'No pending writes',
-      emptyText: 'Agents using the document checkpointer record them here while a step runs.',
+      notice: (
+        <Notice tone="info">
+          <Say text={dm('services.document.writesNotice')} />
+        </Notice>
+      ),
+      emptyTitle: dm('services.document.writesEmptyTitle'),
+      emptyText: dm('services.document.writesEmptyText'),
     };
   }
   return {
-    noun: { one: 'checkpoint', many: 'checkpoints' },
+    noun: noun('checkpoint'),
     columns: [
       {
         id: 'messages',
-        label: 'Messages',
+        label: dm('services.document.messages'),
         width: '92px',
         align: 'end',
         render: (e) => <Count value={e.attributes.messages} />,
       },
       {
         id: 'saved',
-        label: 'Saved',
+        label: dm('services.document.saved'),
         width: '112px',
         render: (e) => <RelativeTime iso={e.attributes.checkpoint_at ?? e.modified} />,
       },
@@ -161,12 +171,11 @@ function checkpointLevel(kind: 'checkpoint' | 'write'): Level {
     groupBy: threadLabel,
     notice: (
       <Notice tone="info">
-        Each row is a conversation&apos;s state after one step of its agent, newest first and grouped by thread. Open one
-        to read the conversation as the agent saw it.
+        <Say text={dm('services.document.checkpointsNotice')} />
       </Notice>
     ),
-    emptyTitle: 'No checkpoints yet',
-    emptyText: 'Agents using the document checkpointer save one here after every step.',
+    emptyTitle: dm('services.document.checkpointsEmptyTitle'),
+    emptyText: dm('services.document.checkpointsEmptyText'),
   };
 }
 
@@ -175,84 +184,87 @@ function level(depth: number, parent: string, entries?: ResourceEntry[]): Level 
   if (checkpoints) return checkpointLevel(checkpoints);
   if (depth === 0) {
     return {
-      noun: { one: 'namespace', many: 'namespaces' },
+      noun: noun('namespace'),
       layout: 'cards',
       card: (e) => <NamespaceCard entry={e} />,
       columns: [
         {
           id: 'collections',
-          label: 'Collections',
+          label: dm('services.document.collections'),
           width: '1fr',
           render: (e) => <Count value={e.attributes.collections} />,
         },
-        { id: 'kind', label: 'Origin', width: '1fr', render: (e) => namespaceKind(e.name) },
+        { id: 'kind', label: dm('services.document.origin'), width: '1fr', render: (e) => <Say text={namespaceKind(e.name)} /> },
       ],
-      emptyTitle: 'No document namespaces yet',
-      emptyText: 'Modules get a namespace the first time they create a collection.',
+      emptyTitle: dm('services.document.namespacesEmptyTitle'),
+      emptyText: dm('services.document.namespacesEmptyText'),
     };
   }
   if (depth === 1) {
     return {
-      noun: { one: 'collection', many: 'collections' },
+      noun: noun('collection'),
       columns: [
         {
           id: 'documents',
-          label: 'Documents',
+          label: navLabel('documents'),
           width: '104px',
           align: 'end',
           render: (e) => <Count value={e.attributes.documents} />,
         },
         {
           id: 'fields',
-          label: 'Declared fields',
+          label: dm('services.document.declaredFields'),
           width: 'minmax(160px, 1fr)',
           render: (e) => <DeclaredFields entry={e} />,
         },
       ],
-      emptyTitle: 'No collections in this namespace',
-      emptyText: 'Collections are created by the module that owns them, with the fields and indexes it declares.',
+      emptyTitle: dm('services.document.collectionsEmptyTitle'),
+      emptyText: dm('services.document.collectionsEmptyText'),
     };
   }
   return {
-    noun: { one: 'document', many: 'documents' },
+    noun: noun('document'),
     columns: [...(entries ? derivedColumns(entries) : []), versionColumn, updatedColumn],
-    emptyTitle: 'This collection is empty',
-    emptyText: 'Create a document to add one by hand, or let the owning module write here.',
+    emptyTitle: dm('services.document.documentsEmptyTitle'),
+    emptyText: dm('services.document.documentsEmptyText'),
   };
 }
 
 function DocumentPreview({ detail }: { detail: ResourceDetail }) {
+  const t = useTranslations('settings.platform.system.data.services.document');
+  const tc = useTranslations('common');
+  const text = useText();
   const view = detail.view;
   if (!view || view.type !== 'json') return null;
   const [namespace, collection] = detail.entry.id.split('/').map((s) => decodeURIComponent(s));
   const keys = view.value && typeof view.value === 'object' ? Object.keys(view.value as object).length : 0;
   return (
     <div className="data-document-preview">
-      <div className="data-document-path" aria-label="Location">
+      <div className="data-document-path" aria-label={t('location')}>
         <Package size={13} aria-hidden="true" />
         <span>{namespace}</span>
         <ChevronRight size={12} aria-hidden="true" />
         <FolderTree size={13} aria-hidden="true" />
         <span>{collection}</span>
-        {collectionPurpose(collection) && <Badge variant="info">{collectionPurpose(collection)}</Badge>}
+        {collectionPurpose(collection) && <Badge variant="info">{text(collectionPurpose(collection))}</Badge>}
       </div>
       <dl className="data-document-meta">
         <div>
-          <dt>Version</dt>
+          <dt>{t('version')}</dt>
           <dd>v{detail.entry.attributes.version ?? '—'}</dd>
         </div>
         <div>
-          <dt>Fields</dt>
+          <dt>{t('fields')}</dt>
           <dd>{formatCount(keys)}</dd>
         </div>
         <div>
-          <dt>Created</dt>
+          <dt>{tc('created')}</dt>
           <dd>
             <RelativeTime iso={detail.entry.attributes.created_at} />
           </dd>
         </div>
         <div>
-          <dt>Updated</dt>
+          <dt>{t('updated')}</dt>
           <dd>
             <RelativeTime iso={detail.entry.modified} />
           </dd>
@@ -265,10 +277,10 @@ function DocumentPreview({ detail }: { detail: ResourceDetail }) {
 
 export const documentView: ServiceView = {
   name: 'document',
-  label: 'Documents',
-  description: 'JSON documents modules store per namespace and collection.',
+  label: navLabel('documents'),
+  description: dm('services.document.description'),
   icon: Braces,
-  noun: { one: 'document', many: 'documents' },
+  noun: noun('document'),
   entryIcon: (e) => {
     const at = documentLevel(e.id);
     if (at === 'document' && checkpointKind(e.id)) return checkpointKind(e.id) === 'write' ? PenLine : History;
@@ -276,48 +288,67 @@ export const documentView: ServiceView = {
   },
   nounFor: (e) => {
     const at = documentLevel(e.id);
-    if (at === 'namespace') return { one: 'namespace', many: 'namespaces' };
-    if (at === 'collection') return { one: 'collection', many: 'collections' };
-    if (checkpointKind(e.id) === 'checkpoint') return { one: 'checkpoint', many: 'checkpoints' };
-    if (checkpointKind(e.id) === 'write') return { one: 'write', many: 'writes' };
-    return { one: 'document', many: 'documents' };
+    if (at === 'namespace') return noun('namespace');
+    if (at === 'collection') return noun('collection');
+    if (checkpointKind(e.id) === 'checkpoint') return noun('checkpoint');
+    if (checkpointKind(e.id) === 'write') return noun('write');
+    return noun('document');
   },
   level,
   canCreate: (depth, parent) => {
-    if (depth !== 2) return 'Open a collection to create documents in it.';
-    return checkpointKind(parent) ? 'Agents write checkpoints; create them by running the agent.' : true;
+    if (depth !== 2) return dm('services.document.openCollection');
+    return checkpointKind(parent) ? dm('services.document.agentsWrite') : true;
   },
   title: (e) => (documentLevel(e.id) === 'document' && checkpointKind(e.id) ? checkpointTitle(e) : null),
   summary: (e) => {
     if (documentLevel(e.id) !== 'document') return e.attributes.summary;
     const kind = checkpointKind(e.id);
     if (kind === 'checkpoint') {
-      const n = Number(e.attributes.messages ?? 0);
-      const count = `${formatCount(n)} ${n === 1 ? 'message' : 'messages'}`;
-      return e.attributes.last ? `${count} · ${e.attributes.last}` : count;
+      return (
+        <Say
+          text={dm('services.document.checkpointSummary', {
+            count: Number(e.attributes.messages ?? 0),
+            last: e.attributes.last ?? '',
+            hasLast: e.attributes.last ? 'true' : 'false',
+          })}
+        />
+      );
     }
     if (kind === 'write') return e.attributes.summary;
     return <FieldChips entry={e} />;
   },
   badges: (e) => {
-    if (documentLevel(e.id) === 'namespace') return <Badge>{namespaceKind(e.name)}</Badge>;
+    if (documentLevel(e.id) === 'namespace') {
+      return (
+        <Badge>
+          <Say text={namespaceKind(e.name)} />
+        </Badge>
+      );
+    }
     const purpose = documentLevel(e.id) === 'collection' ? collectionPurpose(e.name) : null;
-    return purpose ? <Badge variant="info">{purpose}</Badge> : null;
+    return purpose ? (
+      <Badge variant="info">
+        <Say text={purpose} />
+      </Badge>
+    ) : null;
   },
   facts: (detail) =>
     detail.view?.type === 'checkpoint'
       ? [
-          { label: 'Thread', value: threadLabel(detail.entry).replace(/^Thread /, '') },
-          { label: 'Saved', value: <RelativeTime iso={detail.entry.attributes.checkpoint_at ?? detail.entry.modified} /> },
+          { label: dm('services.document.thread'), value: <Say text={threadName(detail.entry)} /> },
+          {
+            label: dm('services.document.saved'),
+            value: <RelativeTime iso={detail.entry.attributes.checkpoint_at ?? detail.entry.modified} />,
+          },
         ]
       : [
-          { label: 'Version', value: `v${detail.entry.attributes.version ?? '—'}` },
-          { label: 'Fields', value: detail.entry.attributes.keys ?? '—' },
-          { label: 'Updated', value: <RelativeTime iso={detail.entry.modified} /> },
+          { label: dm('services.document.version'), value: `v${detail.entry.attributes.version ?? '—'}` },
+          { label: dm('services.document.fields'), value: detail.entry.attributes.keys ?? '—' },
+          { label: dm('services.document.updated'), value: <RelativeTime iso={detail.entry.modified} /> },
         ],
   // Too large for a structured view: the generic preview shows the text.
   preview: (detail) => (detail.view?.type === 'json' ? <DocumentPreview detail={detail} /> : null),
-  createLabel: 'New document',
+  createLabel: dm('services.document.create'),
   editor: {
     language: () => 'json',
     template: () => DOCUMENT_TEMPLATE,
@@ -328,9 +359,10 @@ export const documentView: ServiceView = {
   deleteWarning: (e) => {
     if (documentLevel(e.id) === 'collection') {
       const n = count(e.attributes.documents);
-      const what = n === null ? 'every document in it' : `its ${formatCount(n)} ${n === 1 ? 'document' : 'documents'}`;
-      return `Drops the ${e.name} collection with ${what}. The module that owns it may recreate it empty on its next write, or fail if it expects the data there.`;
+      return n === null
+        ? dm('services.document.dropCollectionAll', { name: e.name })
+        : dm('services.document.dropCollection', { name: e.name, count: n });
     }
-    return `Removes ${e.name}. The owning module gets "not found" the next time it reads it; for a run record or a checkpoint, that history is gone.`;
+    return dm('services.document.removeDocument', { name: e.name });
   },
 };

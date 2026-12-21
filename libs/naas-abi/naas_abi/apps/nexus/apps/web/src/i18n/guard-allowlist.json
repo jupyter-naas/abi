@@ -22,5 +22,10 @@
     "text": "Main branch",
     "file": "src/stores/workspace.ts",
     "reason": "Record data of a workspace branch (WorkspaceBranch.description) that no page renders."
+  },
+  {
+    "text": "ops@example.com, cto@example.com",
+    "file": "src/app/settings/system/data/services/email.tsx",
+    "reason": "Sample email addresses shown as the To field's placeholder: the same in every language."
   }
 ]

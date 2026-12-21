@@ -41,7 +41,8 @@ describe('service pages', () => {
       const view = views[index];
       expect(view.name).toBe(page.service);
       expect(loadedServiceView(page.service)).toBe(view);
-      expect([page.service, t(`settings.platform.nav.items.${page.labelKey}`)]).toEqual([page.service, view.label]);
+      const label = typeof view.label === 'string' ? view.label : t(view.label.key as never);
+      expect([page.service, t(`settings.platform.nav.items.${page.labelKey}`)]).toEqual([page.service, label]);
       expect(SERVICE_ICONS[page.service]).toBe(view.icon);
     }
   });
