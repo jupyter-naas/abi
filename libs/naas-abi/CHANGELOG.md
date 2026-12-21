@@ -121,6 +121,15 @@
 
 <!-- version list -->
 
+## v8.16.2 (2026-12-21)
+
+### Bug Fixes
+
+- **nexus**: Theme the floating chat launcher on feature pages (#2134)
+  ([#2135](https://github.com/jupyter-naas/abi/pull/2135),
+  [`6b5a8af`](https://github.com/jupyter-naas/abi/commit/6b5a8afe649dd0ca54e35a0f54cee06f759c5267))
+
+
 ## v8.16.1 (2026-12-21)
 
 ### Bug Fixes
