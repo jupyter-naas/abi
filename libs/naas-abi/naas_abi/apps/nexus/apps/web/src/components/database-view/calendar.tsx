@@ -108,7 +108,7 @@ export function CalendarView<R>({
 
       <div className="grid grid-cols-7 border-l border-t border-border/50">
         {WEEKDAYS.map((name) => (
-          <div key={name} className="border-b border-r border-border/50 px-1.5 py-1 text-[11px] font-medium text-muted-foreground">
+          <div key={name} className="border-b border-r border-border/50 px-1.5 py-1 text-caption font-medium text-muted-foreground">
             {name}
           </div>
         ))}
@@ -141,7 +141,7 @@ export function CalendarView<R>({
             >
               <span
                 className={cn(
-                  'self-end px-1 text-[11px]',
+                  'self-end px-1 text-caption',
                   day === today ? 'bg-workspace-accent font-semibold text-white' : 'text-muted-foreground',
                 )}
               >

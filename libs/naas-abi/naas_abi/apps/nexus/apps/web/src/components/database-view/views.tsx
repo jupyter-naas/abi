@@ -13,7 +13,7 @@ import '@/app/organizations/[orgId]/settings/users/users.css';
 import './database-view.css';
 import { CalendarView } from './calendar';
 import { isRecordDrag, readDraggedRecordId, startRowDrag } from './drag';
-import { useTableScrollFade } from './table-scroll';
+import { useScrollEdges } from '@/hooks/use-scroll-edges';
 
 export type ViewLayout = 'gallery' | 'table' | 'list' | 'board' | 'calendar';
 
@@ -247,13 +247,13 @@ function TableRows<R, K extends string, T extends ViewLayout>({
   records, view, schema, getId, onOpen, renderValue, renderLeading, renderTableTrailing, draggableRows,
   onViewChange, facetRecords, titleWidth,
 }: RowsProps<R, K, T>) {
-  const { ref, fadeProps } = useTableScrollFade();
+  const { ref, fadeProps } = useScrollEdges<HTMLDivElement>();
   // A phone reads the rows as cards (database-view.css): the title on its line, the values
   // under it. Wider, the table scrolls sideways when it does not fit, its hidden side faded.
   return (
     <div
       ref={ref}
-      className="database-view-table table-scroll-fade overflow-x-auto border border-border/50"
+      className="database-view-table scroll-fade overflow-x-auto border border-border/50"
       data-empty={records.length ? undefined : ''}
       {...fadeProps}
     >

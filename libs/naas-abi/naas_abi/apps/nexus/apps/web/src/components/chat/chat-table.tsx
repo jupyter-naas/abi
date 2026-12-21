@@ -2,7 +2,7 @@
 
 import type { ReactNode, TableHTMLAttributes, TdHTMLAttributes } from 'react';
 import { cn } from '@/lib/utils';
-import { useScrollEdges } from './use-scroll-edges';
+import { useScrollEdges } from '@/hooks/use-scroll-edges';
 
 /** A markdown (hast) node, as react-markdown hands it to a component. */
 type HastNode = { type?: string; value?: string; children?: HastNode[] };
@@ -37,7 +37,7 @@ export function ChatTable({
 }: TableHTMLAttributes<HTMLTableElement> & { children?: ReactNode; node?: unknown }) {
   const { ref, fadeProps } = useScrollEdges<HTMLDivElement>();
   return (
-    <div ref={ref} className="chat-table-scroll chat-scroll-fade" {...fadeProps}>
+    <div ref={ref} className="chat-table-scroll scroll-fade" {...fadeProps}>
       <table {...props}>{children}</table>
     </div>
   );

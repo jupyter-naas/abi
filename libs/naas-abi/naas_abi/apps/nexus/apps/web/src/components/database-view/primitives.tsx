@@ -34,7 +34,7 @@ export function PropertyTags({
           <span
             key={value}
             className={cn(
-              'inline-block px-1.5 py-0.5 text-[11px] font-medium',
+              'inline-block px-1.5 py-0.5 text-caption font-medium',
               tagClass?.(value) ?? 'bg-muted text-muted-foreground',
             )}
           >

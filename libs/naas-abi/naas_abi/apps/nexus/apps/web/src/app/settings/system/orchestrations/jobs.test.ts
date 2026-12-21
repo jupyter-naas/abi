@@ -401,7 +401,7 @@ describe('JobsTab', () => {
     // A narrow screen scrolls it sideways, the hidden end faded, the name column staying put.
     const runsTable = q('table[aria-label="Runs"]');
     expect(runsTable?.classList.contains('runs-table-by-job')).toBe(true);
-    expect(runsTable?.parentElement?.className).toContain('table-scroll-fade table-scroll-fade-end');
+    expect(runsTable?.parentElement?.className).toContain('scroll-fade scroll-fade-end');
     // The title's badge counts the rows the table shows.
     expect(q('h2')?.parentElement?.textContent).toContain('2 runs');
     const row = q('[data-run="ops.billing/sync:4"]') as HTMLElement;

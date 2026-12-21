@@ -3107,7 +3107,7 @@ export function ChatInterface({
                             {option.name}
                           </span>
                           {option.description && (
-                            <span className="block truncate text-[11px] text-muted-foreground">
+                            <span className="block truncate text-caption text-muted-foreground">
                               {option.description}
                             </span>
                           )}
@@ -3576,7 +3576,7 @@ function ToolCallsDropdown({
 
   return (
     <div className="mb-2 w-full">
-      <div className="flex w-full items-center gap-1.5 text-[11px] text-muted-foreground">
+      <div className="flex w-full items-center gap-1.5 text-caption text-muted-foreground">
         <button
           type="button"
           onClick={() => setIsOpen((v) => !v)}
@@ -3619,7 +3619,7 @@ function pprintLikeString(text: string): string {
 
 /** Fixed-height viewport; `overflow-auto` scrolls vertically and horizontally when content overflows. */
 const TOOL_DETAIL_PRE =
-  'mt-0.5 max-h-48 w-full min-h-0 min-w-0 max-w-full overflow-auto whitespace-pre-wrap font-mono text-[10px] leading-relaxed text-muted-foreground';
+  'mt-0.5 max-h-48 w-full min-h-0 min-w-0 max-w-full overflow-auto whitespace-pre-wrap font-mono text-micro leading-relaxed text-muted-foreground';
 
 function formatToolUsageForClipboard(tool: ToolCall): string {
   const lines: string[] = [formatToolCallLabel(tool.prefix, tool.toolName)];
@@ -3666,7 +3666,7 @@ function ToolCallRow({ tool }: { tool: ToolCall }) {
         disabled={!hasDetails}
         onClick={() => hasDetails && setExpanded((v) => !v)}
         className={cn(
-          'flex w-full items-center gap-1.5 text-[11px]',
+          'flex w-full items-center gap-1.5 text-caption',
           hasDetails ? 'cursor-pointer hover:text-foreground' : 'cursor-default',
           'text-muted-foreground transition-colors',
         )}
@@ -3694,7 +3694,7 @@ function ToolCallRow({ tool }: { tool: ToolCall }) {
                 e.stopPropagation();
                 void handleCopyToolUsage();
               }}
-              className="inline-flex items-center gap-1 rounded border border-border/70 px-2 py-0.5 text-[10px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              className="inline-flex items-center gap-1 rounded border border-border/70 px-2 py-0.5 text-micro text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
               title="Copy this step (name, input, output)"
             >
               <Copy size={10} className="shrink-0" aria-hidden />
@@ -3703,7 +3703,7 @@ function ToolCallRow({ tool }: { tool: ToolCall }) {
           </div>
           {!isToolCall && tool.input && (
             <div>
-              <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground/60">Input</p>
+              <p className="text-micro font-semibold uppercase tracking-wide text-muted-foreground/60">Input</p>
               <pre className={TOOL_DETAIL_PRE}>{tool.input}</pre>
             </div>
           )}
@@ -3712,7 +3712,7 @@ function ToolCallRow({ tool }: { tool: ToolCall }) {
           )}
           {!isToolCall && tool.output && (
             <div>
-              <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground/60">Output</p>
+              <p className="text-micro font-semibold uppercase tracking-wide text-muted-foreground/60">Output</p>
               <pre className={TOOL_DETAIL_PRE}>{tool.output}</pre>
             </div>
           )}
@@ -3966,14 +3966,14 @@ const MessageBubble = React.memo(function MessageBubble({
         return (
           <div className="my-5">
             <div className="mb-1 flex items-center justify-between gap-2">
-              <div className="text-[10px] uppercase tracking-wide text-muted-foreground">
+              <div className="text-micro uppercase tracking-wide text-muted-foreground">
                 {language || 'text'}
               </div>
               {codeContent && (
                 <button
                   type="button"
                   onClick={() => handleCopyCode(codeContent, copyKey)}
-                  className="rounded border border-border/70 px-2 py-0.5 text-[10px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                  className="rounded border border-border/70 px-2 py-0.5 text-micro text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
                   title="Copy code"
                 >
                   {copiedCodeKey === copyKey ? 'Copied' : 'Copy'}
@@ -4132,7 +4132,7 @@ const MessageBubble = React.memo(function MessageBubble({
             />
           )}
           {!isUser && !message.toolCalls && activityLine && (
-            <div className="mb-2 flex min-w-0 items-center gap-2 text-[11px] text-muted-foreground">
+            <div className="mb-2 flex min-w-0 items-center gap-2 text-caption text-muted-foreground">
               {activityLine ? (
                 <span className="truncate">{activityLine}</span>
               ) : (
@@ -4215,7 +4215,7 @@ const MessageBubble = React.memo(function MessageBubble({
               >
                 <polyline points="9 18 15 12 9 6" />
               </svg>
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+              <span className="text-micro font-semibold uppercase tracking-wider text-muted-foreground">
                 {sourcesExpanded ? 'Sources' : `Sources (${contentUrls.length})`}
               </span>
             </button>

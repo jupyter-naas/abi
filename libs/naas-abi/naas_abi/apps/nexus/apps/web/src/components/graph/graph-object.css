@@ -39,4 +39,4 @@
 .graph-object-notice, .graph-object-status { color: var(--muted-foreground-hex); }
 .graph-object-error { color: var(--destructive-hex, #b42318); }
 .graph-object-error button { text-decoration: underline; margin-left: 8px; }
-@media (max-width: 640px) { .graph-object-content { padding: 16px; } .graph-object-title h1 { font-size: 22px; } .graph-object-property-name { width: 36%; } }
+@media (max-width: 767px) { .graph-object-content { padding: 16px; } .graph-object-title h1 { font-size: 22px; } .graph-object-property-name { width: 36%; } }

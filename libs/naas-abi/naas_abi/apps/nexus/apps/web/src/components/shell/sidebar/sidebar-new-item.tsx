@@ -130,7 +130,7 @@ export function SidebarNewItem({
                   key={option.id}
                   role="presentation"
                   className={cn(
-                    'px-3 pb-0.5 text-[10px] font-medium text-muted-foreground',
+                    'px-3 pb-0.5 text-micro font-medium text-muted-foreground',
                     index === 0 ? 'pt-1' : 'pt-2',
                   )}
                 >
@@ -162,7 +162,7 @@ export function SidebarNewItem({
                     />
                   ) : null}
                   {option.prefix ? (
-                    <span className="flex-shrink-0 font-mono text-[10px] text-muted-foreground">
+                    <span className="flex-shrink-0 font-mono text-micro text-muted-foreground">
                       {option.prefix}/
                     </span>
                   ) : null}

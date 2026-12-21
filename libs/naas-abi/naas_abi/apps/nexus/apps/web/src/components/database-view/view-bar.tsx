@@ -176,7 +176,7 @@ function ViewTabs<K extends string, T extends string>({
               >
                 {(close) => (
                   <div className="space-y-1">
-                    <p className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                    <p className="px-2 pb-1 text-caption font-semibold uppercase tracking-wide text-muted-foreground">
                       Layout
                     </p>
                     {viewTypes.map(({ type, label, icon: TypeIcon }) => (
@@ -252,7 +252,7 @@ function ViewTabs<K extends string, T extends string>({
       >
         {(close) => (
           <div className="space-y-1">
-            <p className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+            <p className="px-2 pb-1 text-caption font-semibold uppercase tracking-wide text-muted-foreground">
               New view
             </p>
             {viewTypes.map(({ type, label, icon: TypeIcon }) => (
@@ -523,12 +523,12 @@ export function ViewBar<R, K extends string, T extends string>({
         <ToolbarButton onClick={toggle} active={activeFilters > 0} title="Filter" aria-label="Filter">
           <FilterIcon size={13} />
           {!iconOnly && 'Filter'}
-          {activeFilters > 0 && <span className="text-[10px]">({activeFilters})</span>}
+          {activeFilters > 0 && <span className="text-micro">({activeFilters})</span>}
         </ToolbarButton>
       )}
     >
       <div className="space-y-2">
-        <p className="px-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+        <p className="px-1 text-caption font-semibold uppercase tracking-wide text-muted-foreground">
           Filters
         </p>
         {view.filters.length === 0 && (
@@ -591,7 +591,7 @@ export function ViewBar<R, K extends string, T extends string>({
         )}
       >
         <div className="space-y-2">
-          <p className="px-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+          <p className="px-1 text-caption font-semibold uppercase tracking-wide text-muted-foreground">
             Sort by
           </p>
           <MenuSelect
@@ -650,7 +650,7 @@ export function ViewBar<R, K extends string, T extends string>({
       >
         {(close) => (
           <div className="space-y-1">
-            <p className="px-1 pb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+            <p className="px-1 pb-1 text-caption font-semibold uppercase tracking-wide text-muted-foreground">
               Group by
             </p>
             <button
@@ -686,7 +686,7 @@ export function ViewBar<R, K extends string, T extends string>({
               </button>
             ))}
             {alwaysGrouped && (
-              <p className="px-2 pt-1 text-[11px] text-muted-foreground">
+              <p className="px-2 pt-1 text-caption text-muted-foreground">
                 A board is always grouped.
               </p>
             )}
@@ -708,7 +708,7 @@ export function ViewBar<R, K extends string, T extends string>({
           )}
         >
           <div className="space-y-1">
-            <p className="px-1 pb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+            <p className="px-1 pb-1 text-caption font-semibold uppercase tracking-wide text-muted-foreground">
               Shown
             </p>
             {view.visible.length === 0 && (
@@ -746,7 +746,7 @@ export function ViewBar<R, K extends string, T extends string>({
             ))}
 
             <div className="my-1 border-t border-border/60" />
-            <p className="px-1 pb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+            <p className="px-1 pb-1 text-caption font-semibold uppercase tracking-wide text-muted-foreground">
               Hidden
             </p>
             {schema.optionalProperties

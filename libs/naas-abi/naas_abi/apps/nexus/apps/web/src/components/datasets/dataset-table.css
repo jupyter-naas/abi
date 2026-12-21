@@ -123,7 +123,7 @@
   padding: 0 5px;
   border-radius: 3px;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 10px;
+  font-size: var(--font-size-micro);
   line-height: 16px;
   color: var(--muted-foreground-hex);
   background-color: var(--muted-bg-hex);
@@ -153,7 +153,7 @@
   flex: none;
   align-items: center;
   gap: 3px;
-  font-size: 10px;
+  font-size: var(--font-size-micro);
   color: var(--color-primary);
 }
 

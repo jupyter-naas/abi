@@ -1,9 +1,10 @@
 'use client';
 
-import { Check, ChevronDown, ChevronRight, X } from 'lucide-react';
-import { createPortal } from 'react-dom';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Check, ChevronDown, ChevronRight } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { cn } from '@/lib/utils';
+import { Dialog } from '@/components/ui/dialog';
+import { useDismiss } from '@/hooks/use-dismiss';
 import { useIsMobile } from '@/hooks/use-is-mobile';
 import { useAgentList } from '@/components/chat/use-agent-list';
 import { useWorkspaceStore } from '@/stores/workspace';
@@ -21,6 +22,8 @@ function AutoToggle({
   onToggle: () => void;
   label: string;
 }) {
+  // data-autofocus: the phone sheet focuses the switch, not the search field, so opening the
+  // picker does not raise the keyboard over the list.
   return (
     <div className="chat-agent-selector-toggle-row">
       <span>{label}</span>
@@ -31,6 +34,7 @@ function AutoToggle({
         role="switch"
         aria-checked={on}
         aria-label={label}
+        data-autofocus=""
       >
         <span className="chat-agent-selector-toggle-knob" />
       </button>
@@ -44,7 +48,7 @@ export type ChatAgentSelectorSource = 'chat' | 'pane';
  * Compact agent picker for the chat composer.
  * Panel = Search + Auto toggle + agents list. Agents that declare more than
  * one ``modelIds`` expand in place so you pick the model without leaving.
- * Mobile: bottom sheet. Desktop: compact popover above the trigger.
+ * Phone: the kit's sheet (`Dialog`). Desktop: compact popover above the trigger.
  *
  * `source="pane"` binds to the right AI / compare surface (paneAgent).
  */
@@ -57,8 +61,6 @@ export function ChatAgentSelector({
   const [open, setOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedAgentId, setExpandedAgentId] = useState<string | null>(null);
-  const ref = useRef<HTMLDivElement>(null);
-  const sheetRef = useRef<HTMLDivElement>(null);
   const isMobile = useIsMobile();
   const isPane = source === 'pane';
 
@@ -107,58 +109,9 @@ export function ChatAgentSelector({
     setExpandedAgentId(null);
   }, []);
 
-  useEffect(() => {
-    if (!open || isMobile) return;
-    const handleClickOutside = (event: MouseEvent) => {
-      if (ref.current && !ref.current.contains(event.target as Node)) {
-        closePicker();
-      }
-    };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, [open, isMobile, closePicker]);
-
-  useEffect(() => {
-    if (!open) return;
-    const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') closePicker();
-    };
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, [open, closePicker]);
-
-  // Keep the mobile sheet glued to the visual viewport so iOS keyboard focus
-  // does not shove the page (fixed bottom is layout-viewport relative on Safari).
-  useEffect(() => {
-    if (!open || !isMobile) return;
-    const sheet = sheetRef.current;
-    const vv = window.visualViewport;
-    if (!sheet || !vv) return;
-
-    const sync = () => {
-      const inset = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
-      sheet.style.bottom = `${inset}px`;
-      sheet.style.maxHeight = `${Math.min(vv.height * 0.85, 560)}px`;
-    };
-    sync();
-    vv.addEventListener('resize', sync);
-    vv.addEventListener('scroll', sync);
-    return () => {
-      vv.removeEventListener('resize', sync);
-      vv.removeEventListener('scroll', sync);
-      sheet.style.bottom = '';
-      sheet.style.maxHeight = '';
-    };
-  }, [open, isMobile]);
-
-  useEffect(() => {
-    if (!open || !isMobile) return;
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = prev;
-    };
-  }, [open, isMobile]);
+  // The desktop popover closes on a click or focus outside it, and on Escape; the phone
+  // sheet is a dialog, which handles its own.
+  const { ref, triggerRef } = useDismiss(open && !isMobile, closePicker);
 
   const selectableModels = (agent: Agent | undefined): string[] =>
     (agent?.modelIds || []).map((id) => id.trim()).filter(Boolean);
@@ -337,45 +290,16 @@ export function ChatAgentSelector({
     </div>
   );
 
-  const mobileSheet =
-    open &&
-    isMobile &&
-    mounted &&
-    createPortal(
-      <>
-        <button
-          type="button"
-          className="chat-agent-selector-sheet-backdrop"
-          aria-label="Close agent picker"
-          onClick={closePicker}
-        />
-        <div
-          ref={sheetRef}
-          className="chat-agent-selector-sheet"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Agent picker"
-        >
-          <div className="chat-agent-selector-sheet-header">
-            <h2>Agents</h2>
-            <button
-              type="button"
-              className="chat-agent-selector-sheet-close"
-              aria-label="Close"
-              onClick={closePicker}
-            >
-              <X size={18} />
-            </button>
-          </div>
-          {agentListPanel}
-        </div>
-      </>,
-      document.body
-    );
+  const mobileSheet = open && isMobile && (
+    <Dialog title="Agents" flush onClose={closePicker}>
+      {agentListPanel}
+    </Dialog>
+  );
 
   return (
     <div ref={ref} className="chat-composer-selector relative min-w-0">
       <button
+        ref={triggerRef}
         type="button"
         className={cn('chat-agent-selector-trigger', open && 'is-open')}
         onClick={() => (open ? closePicker() : openPicker())}
