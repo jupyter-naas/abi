@@ -7,6 +7,7 @@
  * the canvas as it was left.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useFormatter, useTranslations } from 'next-intl';
 import type { BfoBucketDef } from '@/lib/bfo-buckets';
 import { explorerQuery, type ExplorerOverview, type KnowledgeGraphTarget } from '@/lib/graph-explorer';
 import { SHOWN_EXPLORATION_MODES, loadExploration, saveExploration, type ExplorationMode, type ExplorationState } from '@/lib/graph-exploration';
@@ -14,8 +15,8 @@ import { GraphClustersMode, GraphModePending } from './graph-clusters-mode';
 import { GraphExploreMode, exploreSeed } from './graph-explore-mode';
 import { NetworkBar, type BarTab, type NetworkBarSlots } from './graph-network-bar';
 
-/** When Paths and Timeline are planned. */
-const PLANNED = 'January 2027';
+/** When Paths and Timeline are planned: January 2027. */
+const PLANNED = new Date(Date.UTC(2027, 0, 15));
 
 export function networkMode(query: string): ExplorationMode {
   const mode = new URLSearchParams(query).get('mode');
@@ -47,6 +48,9 @@ export function GraphNetworkWorkspace({
   onNavigate: (query: string) => void;
   onOpenIndividual?: (uri: string) => void;
 }) {
+  const t = useTranslations('graph.networkWorkspace');
+  const format = useFormatter();
+  const planned = format.dateTime(PLANNED, { month: 'long', year: 'numeric', timeZone: 'UTC' });
   const key = `${target.scope === 'workspace' ? target.workspaceId : 'platform'}|${graphUri}`;
   const [state, setState] = useState<ExplorationState>(() => loadExploration(key, graphUri));
   useEffect(() => saveExploration(key, state), [key, state]);
@@ -96,36 +100,22 @@ export function GraphNetworkWorkspace({
     body = (
       <GraphModePending
         bar={bar()}
-        title="Paths"
+        title={t('paths.title')}
         issue={2027}
-        planned={PLANNED}
-        shows={[
-          'The chains of asserted relations between a source and a target instance, as a graph and as a list',
-          'Their intermediate instances, predicates, hops and the graph each triple comes from',
-          'Depth (3 by default), direction, predicates allowed or excluded, generic hubs left out',
-        ]}
-        needs={[
-          'A bounded path search on the server (depth, neighbour cap per step, timeout, at most 10 paths), limited to the graphs you may read',
-          'Today the server reads one instance\'s neighbours at a time (Explore): a path search built on it in the browser would be unbounded',
-        ]}
+        planned={planned}
+        shows={[t('paths.shows.chains'), t('paths.shows.details'), t('paths.shows.options')]}
+        needs={[t('paths.needs.search'), t('paths.needs.today')]}
       />
     );
   else if (mode === 'timeline')
     body = (
       <GraphModePending
         bar={bar()}
-        title="Timeline"
+        title={t('timeline.title')}
         issue={2028}
-        planned={PLANNED}
-        shows={[
-          'A process timeline: roles, mandates, projects, processes and events as rows and intervals',
-          'A temporal network: the relations active at a date or over a period',
-          'Relations with no known date in a group of their own, never read as active or inactive',
-        ]}
-        needs={[
-          'An inventory of the temporal properties the ontologies and this graph carry (event dates, process start and end, validity of relations)',
-          'Keeping event dates apart from import and assertion dates, which the graph does not record yet',
-        ]}
+        planned={planned}
+        shows={[t('timeline.shows.process'), t('timeline.shows.network'), t('timeline.shows.undated')]}
+        needs={[t('timeline.needs.inventory'), t('timeline.needs.dates')]}
       />
     );
   else

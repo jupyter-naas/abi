@@ -2,6 +2,7 @@ import type { DictionaryTerm } from './ontology-dictionary-tree';
 import type { TermGraph } from './ontology-term-graph';
 import { termKey } from './ontology-context';
 import { type BfoBucketDef } from './bfo-buckets';
+import { msg, translate, type Text } from '@/i18n/message';
 
 const ABI = 'http://ontology.naas.ai/abi/';
 const BFO = 'http://purl.obolibrary.org/obo/';
@@ -15,23 +16,36 @@ const PALETTE: Record<string, { color: string; fill: string }> = {
   WHY: { color: '#1A5276', fill: '#D0E3EE' },
   HOWWEKNOW: { color: '#BA4A00', fill: '#FDEBD0' },
 };
+type LedgerKey = 'what' | 'who' | 'where' | 'when' | 'howItIs' | 'why' | 'howWeKnow';
+const ledgerText = (key: LedgerKey) => ({
+  question: msg(`ontology.processGraph.buckets.${key}.question`),
+  description: msg(`ontology.processGraph.buckets.${key}.description`),
+});
 const BUCKETS = [
-  { key: 'WHO', label: 'Who', style: 'Material Entity', description: 'Actors and systems', relation: 'has participant', properties: [BFO + 'BFO_0000057', ABI + 'usesInformation'] },
-  { key: 'WHERE', label: 'Where', style: 'Site', description: 'Places and settings', relation: 'occurs in', properties: [BFO + 'BFO_0000066'] },
-  { key: 'WHEN', label: 'When', style: 'Temporal Region', description: 'Triggers and cadence', relation: 'occupies temporal region', properties: [ABI + 'hasExecutionCondition', BFO + 'BFO_0000199'] },
-  { key: 'HOWITIS', label: 'How it is', style: 'Quality', description: 'Status and indicators', relation: 'has quality', properties: [ABI + 'hasIndicatorRecord'] },
-  { key: 'WHY', label: 'Why', style: 'Realizable', description: 'Objectives and intended outcomes', relation: 'realizes', properties: [ABI + 'pursuesObjective', BFO + 'BFO_0000055'] },
-  { key: 'HOWWEKNOW', label: 'How we know', style: 'GDC', description: 'Records and evidence', relation: 'documented by', properties: [ABI + 'documentedBy', BFO + 'BFO_0000059'] },
+  { key: 'WHO', text: ledgerText('who'), style: 'Material Entity', relation: 'has participant', properties: [BFO + 'BFO_0000057', ABI + 'usesInformation'] },
+  { key: 'WHERE', text: ledgerText('where'), style: 'Site', relation: 'occurs in', properties: [BFO + 'BFO_0000066'] },
+  { key: 'WHEN', text: ledgerText('when'), style: 'Temporal Region', relation: 'occupies temporal region', properties: [ABI + 'hasExecutionCondition', BFO + 'BFO_0000199'] },
+  { key: 'HOWITIS', text: ledgerText('howItIs'), style: 'Quality', relation: 'has quality', properties: [ABI + 'hasIndicatorRecord'] },
+  { key: 'WHY', text: ledgerText('why'), style: 'Realizable', relation: 'realizes', properties: [ABI + 'pursuesObjective', BFO + 'BFO_0000055'] },
+  { key: 'HOWWEKNOW', text: ledgerText('howWeKnow'), style: 'GDC', relation: 'documented by', properties: [ABI + 'documentedBy', BFO + 'BFO_0000059'] },
 ];
+
+const ledgerZone = (key: string, text: ReturnType<typeof ledgerText>): BfoBucketDef => ({
+  uri: '', type: `ledger:${key}`, name: text.question, label: text.question, description: text.description,
+  color: PALETTE[key].color, border: PALETTE[key].color,
+});
 
 // These are presentation categories. Their identifiers deliberately are not BFO types.
 export const PROCESS_BUCKET_DEFS: BfoBucketDef[] = [
-  { uri: '', type: 'ledger:WHAT', label: 'What', description: 'The selected process', color: PALETTE.WHAT.color, border: PALETTE.WHAT.color },
-  ...BUCKETS.map(bucket => ({ uri: '', type: `ledger:${bucket.key}`, label: bucket.label, description: bucket.description, color: PALETTE[bucket.key].color, border: PALETTE[bucket.key].color })),
+  ledgerZone('WHAT', ledgerText('what')),
+  ...BUCKETS.map(bucket => ledgerZone(bucket.key, bucket.text)),
 ];
 
-/** Project source annotations only; no ancestors, inherited relations or fabricated classes. */
-export function buildProcessGraph(term: DictionaryTerm, terms: DictionaryTerm[]): TermGraph | null {
+/**
+ * Project source annotations only; no ancestors, inherited relations or fabricated classes. `text`
+ * writes the ledger's words in the page's language (the component's `useText()`).
+ */
+export function buildProcessGraph(term: DictionaryTerm, terms: DictionaryTerm[], text: (value: Text) => string = translate): TermGraph | null {
   if (term.type !== 'entity' || !term.processLedger || !Object.values(term.processLedger.buckets).some(values => values.length)) return null;
   const rootId = termKey(term);
   const graph: TermGraph = { rootId, nodes: [{
@@ -69,8 +83,8 @@ export function buildProcessGraph(term: DictionaryTerm, terms: DictionaryTerm[])
       graph.nodes.push({
         id, label: value, type: `ledger:${bucket.key}`, color,
         x: Math.cos(angle) * radius, y: Math.sin(angle) * radius,
-        properties: { overview_fill: PALETTE[bucket.key].fill, kind: 'Ledger entry', presentation_only: true, ledger_bucket: bucket.label,
-          definition: target?.description || `${bucket.label} in the source process ledger.`,
+        properties: { overview_fill: PALETTE[bucket.key].fill, kind: text(msg('ontology.processGraph.ledgerEntry')), presentation_only: true, ledger_bucket: text(bucket.text.question),
+          definition: target?.description || text(msg('ontology.processGraph.ledgerDefinition', { bucket: text(bucket.text.question) })),
           formal_term_id: target ? termKey(target) : undefined, iri: target?.id,
           source_files: sources },
       });

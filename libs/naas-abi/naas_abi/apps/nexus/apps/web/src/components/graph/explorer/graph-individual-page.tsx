@@ -26,6 +26,8 @@ import { Dialog } from '@/components/ui/dialog';
 import { Notice } from '@/components/ui/notice';
 import { Loading } from '@/components/ui/spinner';
 import { revalidateGraphReads, useGraphRequest } from '@/hooks/use-graph-request';
+import { useTranslations } from 'next-intl';
+import { msg, UserError, useText, type Message, type Text } from '@/i18n/message';
 import { bfoBucketName, type BfoBucketDef } from '@/lib/bfo-buckets';
 import { getApiUrl } from '@/lib/config';
 import { explorerRequest, type ExplorerCatalog, type ExplorerClass } from '@/lib/graph-explorer';
@@ -91,11 +93,18 @@ async function graphPost<T>(path: string, body: object): Promise<T> {
   });
   if (!response.ok) {
     const payload = await response.json().catch(() => null);
-    throw new Error(typeof payload?.detail === 'string' ? payload.detail : 'The change could not be saved. Please try again.');
+    // What the API says is shown as received; without it, our own message.
+    if (typeof payload?.detail === 'string') throw new Error(payload.detail);
+    throw new UserError(msg('graph.individualPage.saveFailed'));
   }
   return (await response.json()) as T;
 }
 
+/** What a failed write shows: our own message, else what the API said, else `fallback`. */
+function failureText(failure: unknown, fallback: Message): Text {
+  if (failure instanceof UserError) return failure.text;
+  return failure instanceof Error && failure.message ? failure.message : fallback;
+}
 
 /**
  * The Explore view of the graph (Network › Explore) with this instance at its centre: its
@@ -137,8 +146,9 @@ function InstanceExplore({
     (bucketType: string) => classes.filter((item) => item.count > 0 && bucketOf(item.uri).type === bucketType).map((item) => item.uri),
     [classes, bucketOf],
   );
+  const t = useTranslations('graph.individualPage');
   return (
-    <Card flush title="Explore" description="This instance at the centre of its graph: open a neighbour's links, filter, change the layout.">
+    <Card flush title={t('exploreTitle')} description={t('exploreDescription')}>
       <div className="graph-network-workspace graph-individual-explore" data-mode="explore" data-instance-explore>
         <GraphExploreMode
           bar={(slots: NetworkBarSlots = {}) => <NetworkBar mode="explore" onMode={() => undefined} modes={false} {...slots} />}
@@ -182,12 +192,13 @@ const READ_ONLY = 'account-profile-field-input account-profile-field-input-reado
 
 /** One value's box: an input, or a text area for a long one; read only without `onChange`. */
 function ValueBox({ id, value, label, title, onChange }: { id: string; value: string; label: string; title?: string; onChange?: (value: string) => void }) {
+  const t = useTranslations('graph.individualPage');
   const shared = {
     id,
     value,
     title,
     'aria-label': label,
-    placeholder: 'Not specified',
+    placeholder: t('notSpecified'),
     readOnly: !onChange,
     onChange: onChange ? (event: { target: { value: string } }) => onChange(event.target.value) : undefined,
     className: onChange ? INPUT : READ_ONLY,
@@ -206,6 +217,7 @@ type TypeOption = { uri: string; label: string; description?: string };
  * graph, when it has one) and its IRI; the list filters as one types.
  */
 function TypePicker({ id, value, options, onChange }: { id: string; value: string; options: TypeOption[]; onChange: (uri: string) => void }) {
+  const t = useTranslations('graph.individualPage');
   const [query, setQuery] = useState('');
   const current = options.find((item) => item.uri === value);
   const needle = query.trim().toLowerCase();
@@ -216,7 +228,7 @@ function TypePicker({ id, value, options, onChange }: { id: string; value: strin
     <DropdownMenu.Root onOpenChange={(open) => !open && setQuery('')}>
       <DropdownMenu.Trigger asChild>
         <button type="button" id={id} className={cn(INPUT, 'graph-individual-type-trigger')} data-field="type" title={value || undefined}>
-          <span className="min-w-0 flex-1 truncate text-left">{current ? current.label : value ? localName(value) : 'Not typed'}</span>
+          <span className="min-w-0 flex-1 truncate text-left">{current ? current.label : value ? localName(value) : t('notTyped')}</span>
           {value ? <span className="graph-individual-type-trigger-uri">{curie(value)}</span> : null}
           <ChevronDown size={16} aria-hidden className="shrink-0 text-muted-foreground" />
         </button>
@@ -227,8 +239,8 @@ function TypePicker({ id, value, options, onChange }: { id: string; value: strin
             <input
               type="search"
               className={cn(INPUT, 'mb-1')}
-              placeholder="Filter classes"
-              aria-label="Filter classes"
+              placeholder={t('filterClasses')}
+              aria-label={t('filterClasses')}
               value={query}
               autoFocus
               onChange={(event) => setQuery(event.target.value)}
@@ -256,7 +268,7 @@ function TypePicker({ id, value, options, onChange }: { id: string; value: strin
                 </span>
               </DropdownMenu.RadioItem>
             ))}
-            {!shown.length ? <p className={menuClasses.note}>No class matches “{query}”.</p> : null}
+            {!shown.length ? <p className={menuClasses.note}>{t('noClassMatches', { query })}</p> : null}
           </DropdownMenu.RadioGroup>
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
@@ -288,11 +300,12 @@ function FieldName({
   open: boolean;
   onToggle: () => void;
 }) {
+  const t = useTranslations('graph.individualPage');
   const after = (
     <>
       {' '}
       <FieldCurie iri={iri} />
-      {count && count > 1 ? <span className="text-xs font-normal text-muted-foreground"> · {count} values</span> : null}
+      {count && count > 1 ? <span className="text-xs font-normal text-muted-foreground"> · {t('valuesCount', { count })}</span> : null}
     </>
   );
   if (!expandable) {
@@ -310,7 +323,7 @@ function FieldName({
   }
   return (
     <span className="account-profile-field-label" id={id}>
-      <button type="button" className="graph-individual-field-name" aria-expanded={open} title={open ? 'Hide its definition' : 'Show its definition'} data-action="toggle-definition" onClick={onToggle}>
+      <button type="button" className="graph-individual-field-name" aria-expanded={open} title={open ? t('hideDefinition') : t('showDefinition')} data-action="toggle-definition" onClick={onToggle}>
         <ChevronRight size={14} aria-hidden className={cn('transition-transform', open && 'rotate-90')} />
         {label}
       </button>
@@ -321,6 +334,7 @@ function FieldName({
 
 /** A property's definition and examples in the schema graph, once its name is clicked. */
 function FieldNotes({ iri, definition, examples }: { iri: string; definition?: string; examples?: string[] }) {
+  const t = useTranslations('graph.individualPage');
   if (!definition && !examples?.length) return null;
   return (
     <div className="graph-individual-field-definition" data-field-definition={iri}>
@@ -329,7 +343,7 @@ function FieldNotes({ iri, definition, examples }: { iri: string; definition?: s
         <ul className="graph-individual-field-examples" data-field-examples={examples.length}>
           {examples.map((example) => (
             <li key={example}>
-              <span className="graph-individual-field-example-label">Example</span> {example}
+              <span className="graph-individual-field-example-label">{t('example')}</span> {example}
             </li>
           ))}
         </ul>
@@ -362,6 +376,8 @@ function InstancePicker({
   onPick: (item: RelatedInstance) => void;
   onCancel: () => void;
 }) {
+  const t = useTranslations('graph.individualPage');
+  const tc = useTranslations('common');
   const [text, setText] = useState('');
   const [search, setSearch] = useState('');
   useEffect(() => {
@@ -384,21 +400,21 @@ function InstancePicker({
           className={INPUT}
           autoFocus
           value={text}
-          placeholder="Search an instance of this graph by name…"
-          aria-label="Search an instance"
+          placeholder={t('searchInstancePlaceholder')}
+          aria-label={t('searchInstance')}
           onChange={(event) => setText(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === 'Escape') onCancel();
           }}
         />
-        <button type="button" className="graph-individual-value-action" aria-label="Cancel" data-action="cancel-pick" onClick={onCancel}>
+        <button type="button" className="graph-individual-value-action" aria-label={tc('cancel')} data-action="cancel-pick" onClick={onCancel}>
           <X size={14} aria-hidden />
         </button>
       </div>
       {search ? (
-        <ul className="graph-individual-instance-options" role="listbox" aria-label="Instances">
-          {found.loading ? <li className="text-xs text-muted-foreground">Searching…</li> : null}
-          {!found.loading && !items.length ? <li className="text-xs text-muted-foreground">No instance of this graph has this name.</li> : null}
+        <ul className="graph-individual-instance-options" role="listbox" aria-label={t('instances')}>
+          {found.loading ? <li className="text-xs text-muted-foreground">{t('searching')}</li> : null}
+          {!found.loading && !items.length ? <li className="text-xs text-muted-foreground">{t('noInstanceNamed')}</li> : null}
           {items.map((item) => (
             <li key={item.uri}>
               <button
@@ -417,7 +433,7 @@ function InstancePicker({
           ))}
         </ul>
       ) : (
-        <p className="text-xs text-muted-foreground">Type a name to find the instance to link.</p>
+        <p className="text-xs text-muted-foreground">{t('typeToFind')}</p>
       )}
     </div>
   );
@@ -456,6 +472,7 @@ function RelationField({
   onChange: (targets: string[]) => void;
   onPicked: (item: RelatedInstance) => void;
 }) {
+  const t = useTranslations('graph.individualPage');
   const [defined, setDefined] = useState(false);
   const [editing, setEditing] = useState<number | null>(null);
   const labelId = `relation-${group.uri}`;
@@ -508,8 +525,8 @@ function RelationField({
                 <button
                   type="button"
                   className="graph-individual-value-action"
-                  aria-label={`Link another instance instead of ${labelOf(target)}`}
-                  title="Link another instance instead"
+                  aria-label={t('relinkLabel', { name: labelOf(target) })}
+                  title={t('relinkTitle')}
                   data-action="edit-relation"
                   onClick={() => setEditing(at)}
                 >
@@ -518,8 +535,8 @@ function RelationField({
                 <button
                   type="button"
                   className="graph-individual-value-action"
-                  aria-label={`Remove the link to ${labelOf(target)}`}
-                  title="Remove this link"
+                  aria-label={t('unlinkLabel', { name: labelOf(target) })}
+                  title={t('unlinkTitle')}
                   data-action="remove-relation"
                   onClick={() => {
                     setEditing(null);
@@ -532,7 +549,7 @@ function RelationField({
             ) : null}
           </li>
         ))}
-        {!targets.length ? <li className="graph-individual-value text-muted-foreground">All links removed: saving deletes them.</li> : null}
+        {!targets.length ? <li className="graph-individual-value text-muted-foreground">{t('allLinksRemoved')}</li> : null}
       </ul>
     </div>
   );
@@ -570,6 +587,7 @@ function RelationDirection({
   onChange: (predicate: string, targets: string[]) => void;
   onPicked: (item: RelatedInstance) => void;
 }) {
+  const t = useTranslations('graph.individualPage');
   const links = groups.reduce((sum, group) => sum + draftTargets(group, direction, draft).length, 0);
   const self = <strong className="graph-individual-relation-self" title={title}>{shortenInstanceTitle(title, 40)}</strong>;
   const flow =
@@ -577,27 +595,27 @@ function RelationDirection({
       <>
         {self}
         <ArrowRight size={14} aria-hidden />
-        <span>property</span>
+        <span>{t('flowProperty')}</span>
         <ArrowRight size={14} aria-hidden />
-        <span>instance</span>
+        <span>{t('flowInstance')}</span>
       </>
     ) : (
       <>
-        <span>instance</span>
+        <span>{t('flowInstance')}</span>
         <ArrowRight size={14} aria-hidden />
-        <span>property</span>
+        <span>{t('flowProperty')}</span>
         <ArrowRight size={14} aria-hidden />
         {self}
       </>
     );
   return (
-    <section className="graph-individual-relations" data-relations={direction} aria-label={direction === 'outgoing' ? 'Outgoing relationships' : 'Incoming relationships'}>
+    <section className="graph-individual-relations" data-relations={direction} aria-label={t('relationsLabel', { direction })}>
       <header className="graph-individual-relations-head">
         <h3 className="graph-individual-relations-title">
           {direction === 'outgoing' ? <ArrowUpRight size={16} aria-hidden /> : <ArrowDownLeft size={16} aria-hidden />}
-          {direction === 'outgoing' ? 'Outgoing' : 'Incoming'}
+          {t('directionTitle', { direction })}
           <span className="text-xs font-normal text-muted-foreground">
-            {' '}· {groups.length} {groups.length === 1 ? 'property' : 'properties'}, {links} {links === 1 ? 'link' : 'links'}
+            {' '}· {t('directionCounts', { properties: groups.length, links })}
           </span>
         </h3>
         <p className="graph-individual-relations-flow" data-relations-flow>
@@ -625,7 +643,7 @@ function RelationDirection({
           ))}
         </div>
       ) : (
-        <p className="access-policy-muted">{direction === 'outgoing' ? 'This instance links to no other instance.' : 'No other instance links to this one.'}</p>
+        <p className="access-policy-muted">{direction === 'outgoing' ? t('noOutgoing') : t('noIncoming')}</p>
       )}
     </section>
   );
@@ -660,6 +678,7 @@ function PropertyField({
   examples?: string[];
   onChange: (values: string[]) => void;
 }) {
+  const t = useTranslations('graph.individualPage');
   const [editing, setEditing] = useState<number | null>(null);
   const [defined, setDefined] = useState(false);
   const name = (labelId?: string, count?: number) => (
@@ -699,12 +718,12 @@ function PropertyField({
               <ValueBox
                 id={`${id}-${at}`}
                 value={value}
-                label={`${group.label} ${at + 1}`}
+                label={t('valueLabel', { name: group.label, index: at + 1 })}
                 onChange={(next) => onChange(values.map((old, i) => (i === at ? next : old)))}
               />
             ) : (
               <span className="graph-individual-value-text" title={value}>
-                {value || <span className="text-muted-foreground">Empty</span>}
+                {value || <span className="text-muted-foreground">{t('empty')}</span>}
               </span>
             )}
             {editable ? (
@@ -712,7 +731,7 @@ function PropertyField({
                 <button
                   type="button"
                   className="graph-individual-value-action"
-                  aria-label={editing === at ? `Done editing ${group.label} ${at + 1}` : `Edit ${group.label} ${at + 1}`}
+                  aria-label={editing === at ? t('doneEditingValue', { name: group.label, index: at + 1 }) : t('editValue', { name: group.label, index: at + 1 })}
                   aria-pressed={editing === at}
                   data-action="edit-value"
                   onClick={() => setEditing(editing === at ? null : at)}
@@ -722,7 +741,7 @@ function PropertyField({
                 <button
                   type="button"
                   className="graph-individual-value-action"
-                  aria-label={`Remove ${group.label} ${at + 1}`}
+                  aria-label={t('removeValue', { name: group.label, index: at + 1 })}
                   data-action="remove-value"
                   onClick={() => {
                     setEditing(null);
@@ -735,7 +754,7 @@ function PropertyField({
             ) : null}
           </li>
         ))}
-        {!values.length ? <li className="graph-individual-value text-muted-foreground">All values removed: saving deletes them.</li> : null}
+        {!values.length ? <li className="graph-individual-value text-muted-foreground">{t('allValuesRemoved')}</li> : null}
       </ul>
     </div>
   );
@@ -743,6 +762,7 @@ function PropertyField({
 
 /** A logo value's image, small, beside it in its field; a broken one says it does not load. */
 function LogoThumb({ workspaceId, source, holder }: { workspaceId: string; source: LogoSource; holder?: { graphUri: string; uri: string; revision?: number } }) {
+  const t = useTranslations('graph.individualPage');
   const [failed, setFailed] = useState<string | null>(null);
   const src = useLogoSrc(workspaceId, source, (value) => setFailed(value), holder);
   const resolved = src ? browserInstanceImageSrc(src) : undefined;
@@ -754,13 +774,13 @@ function LogoThumb({ workspaceId, source, holder }: { workspaceId: string; sourc
       title={
         broken
           ? source.kind === 'path'
-            ? 'No image at this path in the storage (a new path shows once saved).'
-            : 'This image does not load (the link is dead or refuses this site).'
+            ? t('noImageAtPath')
+            : t('imageDead')
           : source.value
       }
     >
       {broken ? (
-        <ImageOff size={16} aria-label="Image does not load" />
+        <ImageOff size={16} aria-label={t('imageBroken')} />
       ) : resolved ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img key={resolved} src={resolved} alt="" onError={() => setFailed(source.value)} />
@@ -844,8 +864,11 @@ function RemoveInstanceDialog({
   onClose: () => void;
   onRemoved: () => void;
 }) {
+  const t = useTranslations('graph.individualPage');
+  const tc = useTranslations('common');
+  const text = useText();
   const [read, setRead] = useState<TriplesRead | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Text | null>(null);
   const [typed, setTyped] = useState('');
   const [busy, setBusy] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -854,7 +877,7 @@ function RemoveInstanceDialog({
     setRead(null);
     graphPost<TriplesRead>('nodes/triples', { workspace_id: workspaceId, graph_uri: graphUri, individual_uri: uri })
       .then((data) => active && setRead(data))
-      .catch((failure: unknown) => active && setError(failure instanceof Error ? failure.message : 'Could not read its triples.'));
+      .catch((failure: unknown) => active && setError(failureText(failure, msg('graph.individualPage.readTriplesFailed'))));
     return () => {
       active = false;
     };
@@ -868,7 +891,7 @@ function RemoveInstanceDialog({
       await graphPost('nodes/delete', { workspace_id: workspaceId, graph_uri: graphUri, individual_uri: uri, expected_triples: read.count });
       onRemoved();
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Could not remove the instance.');
+      setError(failureText(failure, msg('graph.individualPage.removeFailed')));
       setTyped('');
       setAttempt((value) => value + 1);
     } finally {
@@ -885,8 +908,8 @@ function RemoveInstanceDialog({
     );
   return (
     <Dialog
-      title={`Remove ${shortenInstanceTitle(title, 60)}`}
-      description="Removes every triple of this graph the instance is in: its own, and those that mention it as their object."
+      title={t('removeTitle', { name: shortenInstanceTitle(title, 60) })}
+      description={t('removeDescription')}
       tone="danger"
       size="lg"
       dismissible={!busy}
@@ -895,27 +918,27 @@ function RemoveInstanceDialog({
       footer={
         <>
           <Button variant="ghost" disabled={busy} onClick={onClose}>
-            Cancel
+            {tc('cancel')}
           </Button>
           <Button variant="destructive" data-action="confirm-remove-instance" disabled={!confirmed || busy} onClick={() => void remove()}>
             <Trash2 size={16} aria-hidden />
-            {busy ? 'Removing…' : `Remove ${read?.count ?? ''} triples`}
+            {busy ? t('removing') : t('removeTriples', { count: read?.count ?? 0 })}
           </Button>
         </>
       }
     >
-      {error ? <Notice tone="error">{error}</Notice> : null}
+      {error ? <Notice tone="error">{text(error)}</Notice> : null}
       {!read ? (
-        error ? null : <Loading label="Reading its triples…" />
+        error ? null : <Loading label={t('readingTriples')} />
       ) : (
         <div className="space-y-3">
           <div className="graph-individual-remove-triples" data-remove-triples={read.count}>
             <table className="access-policy-table ontology-term-table">
               <thead>
                 <tr>
-                  <th>Subject</th>
-                  <th>Predicate</th>
-                  <th>Object</th>
+                  <th>{t('subject')}</th>
+                  <th>{t('predicate')}</th>
+                  <th>{t('object')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -931,9 +954,9 @@ function RemoveInstanceDialog({
           </div>
           <label className="account-profile-field">
             <span className="account-profile-field-label">
-              Type <strong>{read.count}</strong>, the number of triples, to remove them
+              {t.rich('typeCount', { count: read.count, strong: (chunks) => <strong>{chunks}</strong> })}
             </span>
-            <input className={INPUT} inputMode="numeric" value={typed} data-autofocus aria-label="Number of triples" onChange={(event) => setTyped(event.target.value)} />
+            <input className={INPUT} inputMode="numeric" value={typed} data-autofocus aria-label={t('triplesCount')} onChange={(event) => setTyped(event.target.value)} />
           </label>
         </div>
       )}
@@ -967,6 +990,9 @@ export function GraphIndividualPage({
   /** The address of an instance's page: its relationships link there (a new tab on Ctrl/Cmd-click). */
   individualHref?: (uri: string) => string;
 }) {
+  const t = useTranslations('graph.individualPage');
+  const tc = useTranslations('common');
+  const text = useText();
   const detail = useGraphRequest<InstanceDetail>('discovery/instance-detail', {
     workspace_id: workspaceId,
     graph_uri: graphUri,
@@ -1004,7 +1030,7 @@ export function GraphIndividualPage({
   const [type, setType] = useState('');
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<Text | null>(null);
   const [removing, setRemoving] = useState(false);
   // A new read of the instance (after Save, or another) starts a new draft.
   useEffect(() => {
@@ -1094,7 +1120,7 @@ export function GraphIndividualPage({
       revalidateGraphReads();
       detail.refresh();
     } catch (failure) {
-      setSaveError(failure instanceof Error ? failure.message : 'The change could not be saved. Please try again.');
+      setSaveError(failureText(failure, msg('graph.individualPage.saveFailed')));
     } finally {
       setSaving(false);
     }
@@ -1107,13 +1133,13 @@ export function GraphIndividualPage({
   };
 
   let body: ReactNode;
-  if (detail.loading && !data) body = <Loading label="Loading instance…" />;
+  if (detail.loading && !data) body = <Loading label={t('loadingInstance')} />;
   else if (detail.error || !data)
     body = (
       <Notice tone="error">
-        {detail.error || 'This instance could not be read.'}{' '}
+        {detail.error || t('unreadable')}{' '}
         <button type="button" className="underline" onClick={detail.retry}>
-          Retry
+          {tc('retry')}
         </button>
       </Notice>
     );
@@ -1121,21 +1147,21 @@ export function GraphIndividualPage({
     body = (
       <article className="min-w-0 flex-1" aria-label={title}>
         <div className="access-policy-page access-instance-page ontology-term-page" data-individual-page={uri}>
-          <section className="access-policy-editor access-policy-editor-sections" aria-label={`Instance ${title}`}>
+          <section className="access-policy-editor access-policy-editor-sections" aria-label={t('instanceSection', { name: title })}>
             <InstanceHeader
               name={<span title={shortenInstanceTitle(title) === title ? undefined : title}>{shortenInstanceTitle(title)}</span>}
               id={uri}
               showId
               badge={
                 <>
-                  <span className="platform-users-badge access-policy-badge">Instance</span>
+                  <span className="platform-users-badge access-policy-badge">{t('instanceBadge')}</span>
                   {canWrite ? null : (
                     <span
                       className="platform-users-badge access-policy-badge"
                       data-read-only=""
-                      title="This workspace reads this graph but does not write it: its graph settings list the graphs it writes."
+                      title={t('readOnlyTitle')}
                     >
-                      Read only
+                      {t('readOnly')}
                     </span>
                   )}
                 </>
@@ -1143,21 +1169,21 @@ export function GraphIndividualPage({
               meta={
                 <span className="flex flex-wrap items-center gap-2" data-instance-bucket="">
                   <span className="h-2.5 w-2.5 shrink-0 rounded-full border" style={{ backgroundColor: bucket.color, borderColor: bucket.border }} aria-hidden />
-                  <span title={bucket.uri || bucket.description}>{bfoBucketName(bucket)}</span>
+                  <span title={bucket.uri || text(bucket.description)}>{bfoBucketName(bucket, text)}</span>
                 </span>
               }
               avatar={
                 <div className="account-profile-avatar-wrapper ontology-term-avatar">
                   <ImageSquare
                     src={logoSrc}
-                    alt={`${title} logo`}
+                    alt={t('logoAlt', { name: title })}
                     label={title}
                     fallback={<OntologyTopicIcon subject={{ id: typeChange.to, name: classLabel || title, type: 'entity' }} />}
                     currentPath={logo?.kind === 'path' ? logo.value : null}
                     sources={['upload', 'url', 'path']}
-                    description="Saved in this instance's logo (a URL) or logo_path (a file path), with Save changes."
+                    description={t('logoDescription')}
                     disabled={!canWrite}
-                    disabledReason="Your role in this graph cannot change this instance"
+                    disabledReason={t('logoDisabled')}
                     onCommit={canWrite ? async (value) => setLogo(value ? 'url' : null, value ?? '') : undefined}
                     onCommitPath={canWrite ? async (path) => setLogo('path', path) : undefined}
                     onUpload={canWrite ? (file) => uploadObjectImage(workspaceId, file) : undefined}
@@ -1170,7 +1196,7 @@ export function GraphIndividualPage({
                   <>
                     <button type="button" className="org-member-detail-remove-button" data-action="remove-individual" onClick={() => setRemoving(true)}>
                       <Trash2 size={16} aria-hidden />
-                      Remove instance
+                      {t('removeInstance')}
                     </button>
                     <button
                       type="button"
@@ -1180,18 +1206,18 @@ export function GraphIndividualPage({
                       className={saved ? 'org-settings-primary-button org-settings-primary-button-saved' : 'org-settings-primary-button'}
                     >
                       <Save size={16} aria-hidden />
-                      {saved ? 'Saved!' : saving ? 'Saving...' : 'Save changes'}
+                      {saved ? t('savedBang') : saving ? tc('saving') : t('saveChanges')}
                     </button>
                   </>
                 ) : undefined
               }
             />
-            {saveError ? <Notice tone="error">{saveError}</Notice> : null}
+            {saveError ? <Notice tone="error">{text(saveError)}</Notice> : null}
             {dirty ? (
               <div className="org-settings-general-draft" role="status">
-                <p className="org-settings-general-draft-text">Unsaved changes.</p>
+                <p className="org-settings-general-draft-text">{t('unsaved')}</p>
                 <button type="button" onClick={discard} className="org-settings-general-draft-discard">
-                  Discard changes
+                  {t('discard')}
                 </button>
               </div>
             ) : null}
@@ -1199,9 +1225,9 @@ export function GraphIndividualPage({
               <div className="account-profile-form-grid graph-individual-fields">
                 <div className="account-profile-field">
                   <label className="account-profile-field-label" htmlFor="individual-graph" title={graphUri}>
-                    Graph
+                    {t('graph')}
                   </label>
-                  <ValueBox id="individual-graph" value={graphLabel || localName(graphUri)} label="Graph" title={graphUri} />
+                  <ValueBox id="individual-graph" value={graphLabel || localName(graphUri)} label={t('graph')} title={graphUri} />
                 </div>
                 {fields.label ? (
                   <PropertyField
@@ -1220,20 +1246,20 @@ export function GraphIndividualPage({
                 {canWrite ? (
                   <div className="account-profile-field">
                     <label className="account-profile-field-label" htmlFor="individual-type" title={RDF_TYPE}>
-                      Type <FieldCurie iri={RDF_TYPE} />
+                      {tc('type')} <FieldCurie iri={RDF_TYPE} />
                     </label>
                     <TypePicker id="individual-type" value={typeChange.to} options={classes} onChange={setType} />
                   </div>
                 ) : (
                   field(
                     'individual-type',
-                    'Type',
+                    tc('type'),
                     classUri ? (
                       <Link className="text-workspace-accent hover:underline" href={classDefinitionHref(workspaceId, classUri)} title={classUri}>
                         {classLabel}
                       </Link>
                     ) : (
-                      <span className="text-muted-foreground">Not typed</span>
+                      <span className="text-muted-foreground">{t('notTyped')}</span>
                     ),
                     false,
                     RDF_TYPE,
@@ -1256,8 +1282,8 @@ export function GraphIndividualPage({
               </div>
             </Card>
             <Card
-              title="Data Properties"
-              description={`${fields.rest.length} ${fields.rest.length === 1 ? 'property' : 'properties'} of this instance, by name.`}
+              title={t('dataProperties')}
+              description={t('dataPropertiesDescription', { count: fields.rest.length })}
             >
               {fields.rest.length ? (
                 <div className="account-profile-form-grid graph-individual-fields" data-data-properties>
@@ -1278,12 +1304,12 @@ export function GraphIndividualPage({
                 ))}
                 </div>
               ) : (
-                <p className="access-policy-muted">No other data property recorded for this instance.</p>
+                <p className="access-policy-muted">{t('noDataProperty')}</p>
               )}
             </Card>
             <Card
-              title="Relationships"
-              description={relations.length ? 'Its links to other instances of this graph: the ones it points to, then the ones pointing to it.' : 'No relationships recorded for this instance.'}
+              title={t('relationships')}
+              description={relations.length ? t('relationshipsDescription') : t('noRelationships')}
             >
               {relations.length ? (
                 <div className="graph-individual-relations-groups" data-relationships>
@@ -1357,7 +1383,7 @@ export function GraphIndividualPage({
           <button type="button" className="access-policy-back shrink-0" data-action="back" onClick={onBack}>
             <ArrowLeft size={14} aria-hidden /> {backLabel}
           </button>
-          <button type="button" className="ontology-page-close shrink-0" aria-label="Close" onClick={onClose}>
+          <button type="button" className="ontology-page-close shrink-0" aria-label={tc('close')} onClick={onClose}>
             <X size={18} aria-hidden />
           </button>
         </div>

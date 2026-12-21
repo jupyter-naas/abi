@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import dynamic from 'next/dynamic';
+import { useFormatter, useTranslations } from 'next-intl';
 import { GraphHeader as Header } from '@/components/graph/graph-header';
 import {
   AlertCircle,
@@ -34,6 +35,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { errorText, msg, UserError, useText, type Text } from '@/i18n/message';
 import { getApiUrl } from '@/lib/config';
 import { BFO_BUCKET_DEFS, getBfoBucket } from '@/lib/bfo-buckets';
 import { CheckboxFilter } from '@/components/graph/checkbox-filter';
@@ -65,22 +67,28 @@ type PreviewType = 'network' | 'sparql' | 'table' | 'flat';
 
 const COUNT_BADGE = 'inline-flex shrink-0 items-center bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary';
 
-const PREVIEW_TYPE_DEFS: { id: PreviewType; label: string; icon: LucideIcon }[] = [
-  { id: 'network', label: 'Network', icon: Share2 },
-  { id: 'sparql', label: 'Sparql Query', icon: Code },
-  { id: 'table', label: 'Triples', icon: Braces },
-  { id: 'flat', label: 'Table', icon: LayoutList },
+/** The preview panes; their names are `graph.explore.page.previewTypes.<id>`. */
+const PREVIEW_TYPE_DEFS: { id: PreviewType; icon: LucideIcon }[] = [
+  { id: 'network', icon: Share2 },
+  { id: 'sparql', icon: Code },
+  { id: 'table', icon: Braces },
+  { id: 'flat', icon: LayoutList },
 ];
+
+function GraphLoading() {
+  const t = useTranslations('graph.explore.page');
+  return (
+    <div className="flex h-full items-center justify-center">
+      <span className="text-muted-foreground">{t('loadingGraph')}</span>
+    </div>
+  );
+}
 
 const VisNetwork = dynamic(
   () => import('@/components/graph/vis-network').then((mod) => mod.VisNetwork),
   {
     ssr: false,
-    loading: () => (
-      <div className="flex h-full items-center justify-center">
-        <span className="text-muted-foreground">Loading graph...</span>
-      </div>
-    ),
+    loading: () => <GraphLoading />,
   }
 );
 
@@ -234,6 +242,10 @@ function getTripleColValue(triple: SparqlTriple, col: string): string {
 // ── Discovery Page ───────────────────────────────────────────────────────────
 
 export default function DiscoveryPage() {
+  const t = useTranslations('graph.explore.page');
+  const tc = useTranslations('common');
+  const text = useText();
+  const format = useFormatter();
   const params = useParams();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -265,7 +277,7 @@ export default function DiscoveryPage() {
 
   const [graphPacks, setGraphPacks] = useState<ApiGraphPack[]>([]);
   const [graphsLoading, setGraphsLoading] = useState(true);
-  const [graphsError, setGraphsError] = useState<string | null>(null);
+  const [graphsError, setGraphsError] = useState<Text | null>(null);
 
   const allGraphs = useMemo<ApiGraphInfo[]>(() => {
     const seen = new Set<string>();
@@ -299,11 +311,11 @@ export default function DiscoveryPage() {
       const res = await authFetch(
         `${getApiUrl()}/api/graph/list?workspace_id=${encodeURIComponent(workspaceId)}`
       );
-      if (!res.ok) throw new Error(`Failed to load graphs (${res.status})`);
+      if (!res.ok) throw new UserError(msg('graph.explore.page.loadGraphsFailedStatus', { status: res.status }));
       const data = (await res.json()) as ApiGraphPack[];
       setGraphPacks(Array.isArray(data) ? data : []);
     } catch (err) {
-      setGraphsError(err instanceof Error ? err.message : 'Failed to load graphs');
+      setGraphsError(errorText(err, msg('graph.explore.page.loadGraphsFailed')));
       setGraphPacks([]);
     } finally {
       setGraphsLoading(false);
@@ -322,13 +334,13 @@ export default function DiscoveryPage() {
   const [propertiesLoading, setPropertiesLoading] = useState(false);
   const [instances, setInstances] = useState<ApiDiscoveryInstance[]>([]);
   const [instancesLoading, setInstancesLoading] = useState(false);
-  const [instancesError, setInstancesError] = useState<string | null>(null);
+  const [instancesError, setInstancesError] = useState<Text | null>(null);
   const [instanceLimit, setInstanceLimit] = useState(INSTANCE_PAGE_SIZE);
   // True iff the server returned exactly `instanceLimit` rows — there may be more.
   const [instancesTruncated, setInstancesTruncated] = useState(false);
   const [relationsLoading, setRelationsLoading] = useState(false);
   const [relations, setRelations] = useState<ApiDiscoveryRelationRow[]>([]);
-  const [relationsError, setRelationsError] = useState<string | null>(null);
+  const [relationsError, setRelationsError] = useState<Text | null>(null);
 
   const [selectedClassUris, setSelectedClassUris] = useState<string[]>([]);
   const [selectedPropertyUris, setSelectedPropertyUris] =
@@ -544,7 +556,7 @@ export default function DiscoveryPage() {
             limit: instanceLimit,
           }),
         });
-        if (!res.ok) throw new Error(`Search failed (${res.status})`);
+        if (!res.ok) throw new UserError(msg('graph.explore.page.searchFailedStatus', { status: res.status }));
         const data = (await res.json()) as ApiDiscoveryInstance[];
         if (!cancelled) {
           setInstances(data);
@@ -558,7 +570,7 @@ export default function DiscoveryPage() {
         }
       } catch (err) {
         if (!cancelled) {
-          setInstancesError(err instanceof Error ? err.message : 'Search failed');
+          setInstancesError(errorText(err, msg('graph.explore.page.searchFailed')));
           setInstances([]);
           setInstancesTruncated(false);
         }
@@ -764,7 +776,7 @@ export default function DiscoveryPage() {
             relation_uris: selectedRelationUris,
           }),
         });
-        if (!res.ok) throw new Error(`Relations failed (${res.status})`);
+        if (!res.ok) throw new UserError(msg('graph.explore.page.relationsFailedStatus', { status: res.status }));
         const data = (await res.json()) as ApiDiscoveryRelationRow[];
         if (!cancelled) {
           setRelations(data);
@@ -779,7 +791,7 @@ export default function DiscoveryPage() {
         }
       } catch (err) {
         if (!cancelled) {
-          setRelationsError(err instanceof Error ? err.message : 'Relations failed');
+          setRelationsError(errorText(err, msg('graph.explore.page.relationsFailed')));
           setRelations([]);
         }
       } finally {
@@ -970,12 +982,12 @@ export default function DiscoveryPage() {
     if (q) {
       const params = { type: 'search' as const, search: q, graphUri };
       setSparqlSteps((prev) =>
-        upsertStep(prev, { type: 'search', label: `Search: "${q}"`, sparql: generateSparql(params), params })
+        upsertStep(prev, { type: 'search', label: t('steps.search', { query: q }), sparql: generateSparql(params), params })
       );
     } else {
       setSparqlSteps((prev) => removeStepsByType(prev, 'search'));
     }
-  }, [debouncedSearch, graphUri]);
+  }, [debouncedSearch, graphUri, t]);
 
   // Step 2 — class filter (only when it's a real subset, not all-selected)
   useEffect(() => {
@@ -987,8 +999,8 @@ export default function DiscoveryPage() {
       );
       const labelStr =
         classLabels.length <= 2
-          ? classLabels.join(', ')
-          : `${classLabels.slice(0, 2).join(', ')} +${classLabels.length - 2}`;
+          ? format.list(classLabels)
+          : t('steps.classesMore', { names: format.list(classLabels.slice(0, 2)), count: classLabels.length - 2 });
       const params = {
         type: 'class_filter' as const,
         classUris: selectedClassUris,
@@ -996,12 +1008,12 @@ export default function DiscoveryPage() {
         graphUri,
       };
       setSparqlSteps((prev) =>
-        upsertStep(prev, { type: 'class_filter', label: `Classes: ${labelStr}`, sparql: generateSparql(params), params })
+        upsertStep(prev, { type: 'class_filter', label: t('steps.classes', { names: labelStr }), sparql: generateSparql(params), params })
       );
     } else {
       setSparqlSteps((prev) => removeStepsByType(prev, 'class_filter'));
     }
-  }, [selectedClassUris.join(','), classes.length, graphUri]);
+  }, [selectedClassUris.join(','), classes.length, graphUri, t, format]);
 
   // Step 3 — property filter (only when non-default)
   useEffect(() => {
@@ -1014,7 +1026,7 @@ export default function DiscoveryPage() {
       setSparqlSteps((prev) =>
         upsertStep(prev, {
           type: 'property_filter',
-          label: `Properties: ${selectedPropertyUris.length} selected`,
+          label: t('steps.properties', { count: selectedPropertyUris.length }),
           sparql: generateSparql(params),
           params,
         })
@@ -1022,7 +1034,7 @@ export default function DiscoveryPage() {
     } else {
       setSparqlSteps((prev) => removeStepsByType(prev, 'property_filter'));
     }
-  }, [selectedPropertyUris.join(','), graphUri]);
+  }, [selectedPropertyUris.join(','), graphUri, t]);
 
   // Step 4 — instance select + exclusion
   useEffect(() => {
@@ -1038,7 +1050,7 @@ export default function DiscoveryPage() {
         setSparqlSteps((p) =>
           appendStep(p, {
             type: 'exclusion',
-            label: `Exclude ${removed.length} individual${removed.length > 1 ? 's' : ''}`,
+            label: t('steps.excludeIndividuals', { count: removed.length }),
             sparql: generateSparql(params),
             params,
           })
@@ -1054,7 +1066,7 @@ export default function DiscoveryPage() {
         setSparqlSteps((p) =>
           upsertStepById(p, MANUAL_INSTANCE_SELECT_ID, {
             type: 'instance_select',
-            label: `Select ${manualUris.length} individual${manualUris.length > 1 ? 's' : ''}`,
+            label: t('steps.selectIndividuals', { count: manualUris.length }),
             sparql: generateSparql(params),
             params,
           })
@@ -1066,7 +1078,7 @@ export default function DiscoveryPage() {
     }
 
     prevSelectedInstanceUrisRef.current = new Set(curr);
-  }, [selectedInstanceUris, graphUri]);
+  }, [selectedInstanceUris, graphUri, t]);
 
   // Step 5 — relation select (driven by selectedRelationRowKeys growing)
   useEffect(() => {
@@ -1082,7 +1094,7 @@ export default function DiscoveryPage() {
         setSparqlSteps((p) =>
           appendStep(p, {
             type: 'exclusion',
-            label: `Exclude ${removed.length} relation row${removed.length > 1 ? 's' : ''}`,
+            label: t('steps.excludeRelationRows', { count: removed.length }),
             sparql: generateSparql(params),
             params,
           })
@@ -1113,7 +1125,7 @@ export default function DiscoveryPage() {
       setSparqlSteps((p) =>
         upsertStep(p, {
           type: 'relation_select',
-          label: `Relations: ${rowKeys.length} row${rowKeys.length > 1 ? 's' : ''} · ${selectedRelationUris.length} type${selectedRelationUris.length > 1 ? 's' : ''}`,
+          label: t('steps.relations', { rows: rowKeys.length, types: selectedRelationUris.length }),
           sparql: generateSparql(params),
           params,
         })
@@ -1124,7 +1136,7 @@ export default function DiscoveryPage() {
     }
 
     prevSelectedRelationRowKeysRef.current = new Set(curr);
-  }, [selectedRelationRowKeys, graphUri]);
+  }, [selectedRelationRowKeys, graphUri, t]);
 
   // Clear all steps when both individuals and relations are deselected.
   useEffect(() => {
@@ -1143,7 +1155,7 @@ export default function DiscoveryPage() {
         const without = removeStepsByType(p, 'default_properties');
         return appendStep(without, {
           type: 'default_properties',
-          label: 'Default properties (rdf:type, rdfs:label)',
+          label: t('steps.defaultProperties'),
           sparql: generateSparql(params),
           params,
         });
@@ -1151,7 +1163,7 @@ export default function DiscoveryPage() {
     } else {
       setSparqlSteps((p) => removeStepsByType(p, 'default_properties'));
     }
-  }, [selectedInstanceUris.size > 0, graphUri]);
+  }, [selectedInstanceUris.size > 0, graphUri, t]);
 
   // Step 7 — property projections: one per selected class when a non-default
   // property filter is active. Re-appended at the end on every change.
@@ -1179,14 +1191,14 @@ export default function DiscoveryPage() {
         };
         next = appendStep(next, {
           type: 'property_projection',
-          label: `${classLabel} → ${selectedPropertyUris.length} prop${selectedPropertyUris.length > 1 ? 's' : ''}`,
+          label: t('steps.projection', { name: classLabel, count: selectedPropertyUris.length }),
           sparql: generateSparql(params),
           params,
         });
       }
       return next;
     });
-  }, [selectedClassUris.join(','), selectedPropertyUris.join(','), classes.length, graphUri]);
+  }, [selectedClassUris.join(','), selectedPropertyUris.join(','), classes.length, graphUri, t]);
 
   // Called by DiscoveryPane when individuals are auto-checked from relation rows.
   // Appends a dedicated step instead of editing the manual instance_select step.
@@ -1200,12 +1212,12 @@ export default function DiscoveryPage() {
     setSparqlSteps((prev) =>
       appendStep(prev, {
         type: 'instance_select',
-        label: `Data properties of ${newUris.length} individual${newUris.length > 1 ? 's' : ''} found via relations`,
+        label: t('steps.relationIndividuals', { count: newUris.length }),
         sparql: generateSparql(params),
         params,
       })
     );
-  }, []);
+  }, [t]);
 
   const handleSelectNode = (nodeId: string | null) => {
     setHighlightedNodeUri(nodeId);
@@ -1225,7 +1237,7 @@ export default function DiscoveryPage() {
 
   return (
     <div className="flex h-full flex-col">
-      <Header title="Explore Graph" />
+      <Header title={t('title')} />
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -1249,20 +1261,20 @@ export default function DiscoveryPage() {
               <div className="flex flex-1 items-center justify-center">
                 <div className="max-w-md text-center">
                   <AlertCircle size={32} className="mx-auto mb-3 text-red-500" />
-                  <p className="mb-2 text-sm">{graphsError}</p>
+                  <p className="mb-2 text-sm">{text(graphsError)}</p>
                   <button
                     onClick={() => void loadGraphs()}
                     className="mx-auto flex items-center gap-2 rounded-md border px-3 py-1.5 text-sm hover:bg-muted"
                   >
                     <RefreshCw size={14} />
-                    Retry
+                    {tc('retry')}
                   </button>
                 </div>
               </div>
             ) : !activeGraph ? (
               <div className="flex flex-1 items-center justify-center">
                 <p className="text-sm text-muted-foreground">
-                  No graphs available in this workspace.
+                  {t('noGraphsInWorkspace')}
                 </p>
               </div>
             ) : (
@@ -1380,7 +1392,7 @@ interface DiscoveryPaneProps {
   instances: ApiDiscoveryInstance[];
   filteredInstances: ApiDiscoveryInstance[];
   instancesLoading: boolean;
-  instancesError: string | null;
+  instancesError: Text | null;
   instancesTruncated: boolean;
   instanceLimit: number;
   instanceMaxLimit: number;
@@ -1391,7 +1403,7 @@ interface DiscoveryPaneProps {
   relations: ApiDiscoveryRelationRow[];
   filteredRelations: ApiDiscoveryRelationRow[];
   relationsLoading: boolean;
-  relationsError: string | null;
+  relationsError: Text | null;
   selectedRelationRowKeys: Set<string>;
   onToggleRelationRow: (key: string) => void;
   onSetSelectedRelationRows: (keys: Set<string>) => void;
@@ -1426,6 +1438,10 @@ interface DiscoveryPaneProps {
 }
 
 function DiscoveryPane(props: DiscoveryPaneProps) {
+  const t = useTranslations('graph.explore.page');
+  const tc = useTranslations('common');
+  const text = useText();
+  const format = useFormatter();
   const params = useParams();
   const workspaceId = params.workspaceId as string;
   const {
@@ -1843,7 +1859,7 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
     { id: 'uri', label: 'uri' },
     { id: RDFS_LABEL, label: 'rdfs:label' },
     { id: 'class', label: 'rdf:type' },
-    { id: 'bfo_bucket', label: 'BFO bucket' },
+    { id: 'bfo_bucket', label: t('columns.bfoBucket') },
     { id: 'domain_relations', label: '→' },
     { id: 'range_relations', label: '←' },
     { id: 'properties', label: 'properties' },
@@ -2071,15 +2087,15 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
           <header className="relative z-10 shrink-0 border-b bg-muted/40 px-4 py-2">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <Share2 size={14} className="shrink-0 text-muted-foreground" />
-              <h3 className="text-sm font-semibold">Network</h3>
+              <h3 className="text-sm font-semibold">{t('previewTypes.network')}</h3>
               {/* Counts sit beside the title, as PageHeader badges. */}
-              <span className={COUNT_BADGE}>{classGraphNodes.length.toLocaleString()} {classGraphNodes.length === 1 ? 'class' : 'classes'}</span>
-              <span className={COUNT_BADGE}>{displayInstances.length.toLocaleString()} {displayInstances.length === 1 ? 'individual' : 'individuals'}</span>
-              <span className={COUNT_BADGE}>{uniqueFilteredRelationCount.toLocaleString()} {uniqueFilteredRelationCount === 1 ? 'relation' : 'relations'}</span>
+              <span className={COUNT_BADGE}>{t('counts.classes', { count: classGraphNodes.length })}</span>
+              <span className={COUNT_BADGE}>{t('counts.individuals', { count: displayInstances.length })}</span>
+              <span className={COUNT_BADGE}>{t('counts.relations', { count: uniqueFilteredRelationCount })}</span>
               {/* The graph's quick filter: which nodes it draws. Hidden when there are
                   too many individuals to draw legibly. */}
               {individualsViewAvailable && (
-                <div className="ml-auto flex items-center gap-1" role="group" aria-label="Draw">
+                <div className="ml-auto flex items-center gap-1" role="group" aria-label={t('draw')}>
                   {(['classes', 'individuals'] as const).map((mode) => (
                     <button
                       key={mode}
@@ -2093,23 +2109,21 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
                           : 'bg-workspace-accent-15 text-workspace-accent hover:opacity-80'
                       )}
                     >
-                      {mode}
+                      {t(`drawModes.${mode}`)}
                     </button>
                   ))}
                 </div>
               )}
             </div>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              {networkViewMode === 'individuals'
-                ? 'The individuals the search found, and the relations between them; ticked rows stand out.'
-                : 'The classes of the individuals the search found, joined by the relations between their individuals.'}
+              {networkViewMode === 'individuals' ? t('networkIndividualsHint') : t('networkClassesHint')}
             </p>
           </header>
           <div className="relative min-h-0 flex-1 overflow-hidden">
             {graphNodes.length === 0 ? (
               <EmptyState
                 icon={Filter}
-                text="Run a search in the Individuals table to populate the network. Tick rows to highlight them."
+                text={t('networkEmpty')}
               />
             ) : networkViewMode === 'individuals' ? (
               <VisNetwork
@@ -2166,13 +2180,13 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
         <header className="flex items-center justify-between border-b bg-muted/40 px-4 py-2">
           <div className="flex items-center gap-2">
             <Braces size={14} className="text-muted-foreground" />
-            <h3 className="text-sm font-semibold">Triples</h3>
+            <h3 className="text-sm font-semibold">{t('previewTypes.table')}</h3>
             {allTriples.length > 0 && (
-              <span className="text-xs text-muted-foreground">· {allTriples.length} triple{allTriples.length !== 1 ? 's' : ''}</span>
+              <span className="text-xs text-muted-foreground">· {t('counts.triples', { count: allTriples.length })}</span>
             )}
             {allTriples.length >= MAX_TRIPLES && (
               <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:bg-amber-950/40 dark:text-amber-400">
-                capped at {MAX_TRIPLES.toLocaleString()}
+                {t('cappedAt', { count: MAX_TRIPLES })}
               </span>
             )}
           </div>
@@ -2210,11 +2224,11 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
         <header className="flex items-center justify-between border-b bg-muted/40 px-4 py-2">
           <div className="flex items-center gap-2">
             <LayoutList size={14} className="text-muted-foreground" />
-            <h3 className="text-sm font-semibold">Table</h3>
+            <h3 className="text-sm font-semibold">{t('previewTypes.flat')}</h3>
             {allFlatTableRows.length > 0 && (
               <span className="text-xs text-muted-foreground">
-                · {allFlatTableRows.length} row{allFlatTableRows.length !== 1 ? 's' : ''}
-                {selectedInstanceUris.size > 0 && ` (${selectedInstanceUris.size} selected)`}
+                · {t('counts.rows', { count: allFlatTableRows.length })}
+                {selectedInstanceUris.size > 0 && ` ${t('counts.selected', { count: selectedInstanceUris.size })}`}
               </span>
             )}
           </div>
@@ -2225,7 +2239,7 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
               className="flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs hover:bg-muted"
             >
               <Download size={12} />
-              Export CSV
+              {t('exportCsv')}
             </button>
           )}
         </header>
@@ -2274,7 +2288,7 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
                   onSubmitSearch(search);
                 }
               }}
-              placeholder="Search instances — press Enter"
+              placeholder={t('searchPlaceholder')}
               className="flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
             />
             {(search || submittedSearch) && (
@@ -2283,7 +2297,7 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
                   onSearchChange('');
                   onSubmitSearch('');
                 }}
-                title="Clear search"
+                title={t('clearSearch')}
               >
                 <X size={14} className="text-muted-foreground hover:text-foreground" />
               </button>
@@ -2292,7 +2306,7 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
           <div className="flex gap-2">
             <div className="flex-1">
               <CheckboxFilter
-                label="Graph"
+                label={t('graph')}
                 loading={graphsLoading}
                 options={graphs.map((g) => ({ uri: g.uri, label: g.label, hint: g.role_label }))}
                 selected={activeGraph ? [activeGraph.uri] : []}
@@ -2309,12 +2323,12 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
                     if (g) onGraphChange(g);
                   }
                 }}
-                emptyMessage="No graphs available."
+                emptyMessage={t('noGraphs')}
               />
             </div>
             <div className="flex-1">
               <CheckboxFilter
-                label="Properties"
+                label={t('properties')}
                 loading={propertiesLoading}
                 options={properties.map((p) => ({
                   uri: p.uri,
@@ -2325,8 +2339,8 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
                 onToggle={onToggleProperty}
                 onSetSelected={onSetSelectedProperties}
                 minSelected={1}
-                minSelectedWarning="Select at least one property for search to work."
-                emptyMessage="No properties found."
+                minSelectedWarning={t('selectProperty')}
+                emptyMessage={t('noProperties')}
               />
             </div>
           </div>
@@ -2348,10 +2362,10 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
                 onClearAll();
               }}
               className="flex shrink-0 items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs text-muted-foreground hover:bg-muted"
-              title="Clear all filters, selections, and previews"
+              title={t('clearAllHint')}
             >
               <X size={14} />
-              Clear filters
+              {t('clearFilters')}
             </button>
           </div>
         </div>
@@ -2362,7 +2376,7 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
                 type="button"
                 onClick={() => toggleSection('instances')}
                 className="flex items-center gap-2 text-left hover:text-workspace-accent"
-                title={instancesCollapsed ? 'Expand' : 'Collapse'}
+                title={instancesCollapsed ? tc('expand') : tc('collapse')}
               >
                 {instancesCollapsed ? (
                   <ChevronRight size={14} className="text-muted-foreground" />
@@ -2370,7 +2384,7 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
                   <ChevronDown size={14} className="text-muted-foreground" />
                 )}
                 <Database size={14} className="text-muted-foreground" />
-                <h3 className="text-sm font-semibold">Individuals</h3>
+                <h3 className="text-sm font-semibold">{t('individuals')}</h3>
                 {displayInstances.length > 0 && (
                   <span className="rounded-full bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground">
                     {selectedInstanceUris.size > 0
@@ -2398,21 +2412,21 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
               {selectedPropertyUris.length === 0 ? (
                 <EmptyState
                   icon={AlertCircle}
-                  text="Select at least one property for search to work."
+                  text={t('selectProperty')}
                 />
               ) : submittedSearch.length === 0 && selectedClassUris.length === 0 ? (
                 <EmptyState
                   icon={Search}
-                  text="Type a search and press Enter, or tick a class to load individuals."
+                  text={t('searchHint')}
                 />
               ) : instancesError ? (
-                <EmptyState icon={AlertCircle} text={instancesError} />
+                <EmptyState icon={AlertCircle} text={text(instancesError)} />
               ) : instancesLoading ? (
-                <EmptyState icon={Loader2} text="Searching..." spinning />
+                <EmptyState icon={Loader2} text={t('searching')} spinning />
               ) : instances.length === 0 ? (
                 <EmptyState
                   icon={Search}
-                  text="No matching individuals. Try selecting fewer classes or clear the search."
+                  text={t('noIndividuals')}
                 />
               ) : (
                 <InstancesTable
@@ -2445,10 +2459,7 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
             )}
             {instancesTruncated && instances.length >= instanceLimit && (
               <div className="flex items-center justify-between gap-3 border-t bg-muted/30 px-4 py-2 text-xs text-muted-foreground">
-                <span>
-                  Showing first {instanceLimit.toLocaleString()} individuals — more may
-                  exist. Refine filters or search to narrow the set.
-                </span>
+                <span>{t('truncated', { count: instanceLimit })}</span>
                 {instanceLimit < instanceMaxLimit && (
                   <button
                     type="button"
@@ -2456,7 +2467,7 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
                     disabled={instancesLoading}
                     className="shrink-0 rounded-md border px-2.5 py-1 text-xs hover:bg-muted disabled:opacity-50"
                   >
-                    {instancesLoading ? 'Loading…' : 'Load more'}
+                    {instancesLoading ? tc('loading') : tc('loadMore')}
                   </button>
                 )}
               </div>
@@ -2472,7 +2483,7 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
                 type="button"
                 onClick={() => toggleSection('relations')}
                 className="flex items-center gap-2 text-left hover:text-workspace-accent"
-                title={relationsCollapsed ? 'Expand' : 'Collapse'}
+                title={relationsCollapsed ? tc('expand') : tc('collapse')}
               >
                 {relationsCollapsed ? (
                   <ChevronRight size={14} className="text-muted-foreground" />
@@ -2480,7 +2491,7 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
                   <ChevronDown size={14} className="text-muted-foreground" />
                 )}
                 <ArrowRight size={14} className="text-muted-foreground" />
-                <h3 className="text-sm font-semibold">Relations</h3>
+                <h3 className="text-sm font-semibold">{t('relations')}</h3>
                 {uniqueFilteredRelationCount > 0 && (
                   <span className="rounded-full bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground">
                     {selectedUniqueRelationCount > 0
@@ -2494,13 +2505,13 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
             <>
             <div className="min-h-0 flex-1 overflow-auto">
               {relationsError ? (
-                <EmptyState icon={AlertCircle} text={relationsError} />
+                <EmptyState icon={AlertCircle} text={text(relationsError)} />
               ) : relationsLoading ? (
-                <EmptyState icon={Loader2} text="Loading..." spinning />
+                <EmptyState icon={Loader2} text={tc('loading')} spinning />
               ) : instances.length === 0 ? (
-                <EmptyState icon={ArrowRight} text="Run a search in the Individuals table to see relations." />
+                <EmptyState icon={ArrowRight} text={t('relationsHint')} />
               ) : relations.length === 0 ? (
-                <EmptyState icon={ArrowRight} text="No relations for the current selection." />
+                <EmptyState icon={ArrowRight} text={t('noRelations')} />
               ) : (
                 <RelationsTable
                   rows={pagedRelations}
@@ -2538,7 +2549,7 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
             type="button"
             onClick={() => setPreviewSize('middle')}
             className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-            title="Restore preview"
+            title={t('restorePreview')}
           >
             <ChevronLeft size={14} />
           </button>
@@ -2546,7 +2557,7 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
             className="mt-3 text-[11px] font-medium text-muted-foreground"
             style={{ writingMode: 'vertical-rl', transform: 'rotate(180deg)' }}
           >
-            Preview
+            {tc('preview')}
           </span>
         </div>
       ) : (
@@ -2567,7 +2578,7 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
                       type="button"
                       onClick={() => setPreviewSize((s) => s === 'full' ? 'middle' : 'full')}
                       className={cn('rounded-l p-1 hover:bg-muted hover:text-foreground', previewSize === 'full' ? 'text-foreground' : 'text-muted-foreground')}
-                      title={previewSize === 'full' ? 'Restore to split' : 'Expand to full width'}
+                      title={previewSize === 'full' ? t('restoreSplit') : t('expandFull')}
                     >
                       <ChevronLeft size={14} />
                     </button>
@@ -2575,17 +2586,18 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
                       type="button"
                       onClick={() => setPreviewSize((s) => s === 'full' ? 'middle' : 'collapsed')}
                       className="rounded-r p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-                      title={previewSize === 'full' ? 'Restore to split' : 'Collapse preview'}
+                      title={previewSize === 'full' ? t('restoreSplit') : t('collapsePreview')}
                     >
                       <ChevronRight size={14} />
                     </button>
                   </div>
                   <Eye size={14} className="text-muted-foreground" />
-                  <h3 className="text-sm font-semibold">Preview</h3>
+                  <h3 className="text-sm font-semibold">{tc('preview')}</h3>
                 </div>
                 <div className="flex items-center gap-3">
                   <div className="flex items-center gap-3">
-                    {PREVIEW_TYPE_DEFS.map(({ id, label, icon: Icon }) => {
+                    {PREVIEW_TYPE_DEFS.map(({ id, icon: Icon }) => {
+                      const label = t(`previewTypes.${id}`);
                       const checked = selectedPreviews.includes(id);
                       const atMax = !checked && selectedPreviews.length >= 2;
                       return (
@@ -2597,8 +2609,8 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
                           )}
                           title={
                             atMax
-                              ? 'Up to two previews at a time'
-                              : `${checked ? 'Hide' : 'Show'} ${label}`
+                              ? t('maxPreviews')
+                              : checked ? t('hidePreview', { name: label }) : t('showPreview', { name: label })
                           }
                         >
                           <input
@@ -2626,7 +2638,7 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
                             ? 'bg-workspace-accent text-white'
                             : 'text-muted-foreground hover:bg-muted'
                         )}
-                        title="Split side by side"
+                        title={t('splitSideBySide')}
                       >
                         <Columns2 size={14} />
                       </button>
@@ -2639,7 +2651,7 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
                             ? 'bg-workspace-accent text-white'
                             : 'text-muted-foreground hover:bg-muted'
                         )}
-                        title="Split stacked"
+                        title={t('splitStacked')}
                       >
                         <Rows2 size={14} />
                       </button>
@@ -2651,7 +2663,7 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
                 <div className="flex min-h-0 flex-1 items-center justify-center p-6">
                   <EmptyState
                     icon={Eye}
-                    text="Select Network, Sparql Query, Triples or Table above to show a preview."
+                    text={t('noPreview')}
                   />
                 </div>
               ) : (
@@ -2741,6 +2753,7 @@ function PreviewExportMenu({
   triples: SparqlTriple[];
   workspaceId: string;
 }) {
+  const t = useTranslations('graph.explore.page');
   const [open, setOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -2761,16 +2774,16 @@ function PreviewExportMenu({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           workspace_id: workspaceId,
-          triples: triples.map((t) => ({
-            s: t.s,
-            p: t.p,
-            o: t.o,
-            is_literal: t.isLiteral,
+          triples: triples.map((triple) => ({
+            s: triple.s,
+            p: triple.p,
+            o: triple.o,
+            is_literal: triple.isLiteral,
           })),
           format,
         }),
       });
-      if (!res.ok) throw new Error(`Export failed (${res.status})`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = (await res.json()) as {
         content: string;
         filename: string;
@@ -2793,10 +2806,10 @@ function PreviewExportMenu({
         onClick={() => setOpen((p) => !p)}
         disabled={triples.length === 0 || exporting}
         className="flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
-        title="Export all triples (rdflib, grouped by subject URI)"
+        title={t('exportTriplesHint')}
       >
         {exporting ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />}
-        Export
+        {t('export')}
         <ChevronDown size={11} />
       </button>
       {open && (
@@ -2824,11 +2837,12 @@ function PreviewTable({
   instances: ApiDiscoveryInstance[];
   relations: ApiDiscoveryRelationRow[];
 }) {
+  const t = useTranslations('graph.explore.page');
   if (instances.length === 0 && relations.length === 0) {
     return (
       <EmptyState
         icon={LayoutList}
-        text="Check individuals or relations to populate the preview."
+        text={t('previewEmpty')}
       />
     );
   }
@@ -2838,15 +2852,15 @@ function PreviewTable({
       {instances.length > 0 && (
         <>
           <div className="border-b bg-muted/60 px-4 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-            Individuals · {instances.length}
+            {t('previewIndividuals', { count: instances.length })}
           </div>
           <table className="w-full text-xs">
             <thead className="sticky top-0 z-10 bg-muted">
               <tr>
                 <th className="border-b px-3 py-1.5 text-left font-medium">URI</th>
-                <th className="border-b px-3 py-1.5 text-left font-medium">Label</th>
-                <th className="border-b px-3 py-1.5 text-left font-medium">Class</th>
-                <th className="border-b px-3 py-1.5 text-left font-medium">BFO Bucket</th>
+                <th className="border-b px-3 py-1.5 text-left font-medium">{t('columns.label')}</th>
+                <th className="border-b px-3 py-1.5 text-left font-medium">{t('columns.class')}</th>
+                <th className="border-b px-3 py-1.5 text-left font-medium">{t('columns.bfoBucketTitle')}</th>
               </tr>
             </thead>
             <tbody>
@@ -2865,14 +2879,14 @@ function PreviewTable({
       {relations.length > 0 && (
         <>
           <div className={cn('border-b bg-muted/60 px-4 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground', instances.length > 0 && 'border-t')}>
-            Relations · {relations.length}
+            {t('previewRelations', { count: relations.length })}
           </div>
           <table className="w-full text-xs">
             <thead className="sticky top-0 z-10 bg-muted">
               <tr>
-                <th className="border-b px-3 py-1.5 text-left font-medium">Domain</th>
-                <th className="border-b px-3 py-1.5 text-left font-medium">Relation</th>
-                <th className="border-b px-3 py-1.5 text-left font-medium">Range</th>
+                <th className="border-b px-3 py-1.5 text-left font-medium">{t('columns.domain')}</th>
+                <th className="border-b px-3 py-1.5 text-left font-medium">{t('columns.relation')}</th>
+                <th className="border-b px-3 py-1.5 text-left font-medium">{t('columns.range')}</th>
               </tr>
             </thead>
             <tbody>
@@ -2914,10 +2928,11 @@ function TriplesTable({
   uniqueValues: { s: string[]; p: string[]; o: string[] };
   loading?: boolean;
 }) {
+  const t = useTranslations('graph.explore.page');
   const cols = [
-    { id: 's', label: 's (subject)' },
-    { id: 'p', label: 'p (predicate)' },
-    { id: 'o', label: 'o (object)' },
+    { id: 's', label: t('columns.subject') },
+    { id: 'p', label: t('columns.predicate') },
+    { id: 'o', label: t('columns.object') },
   ];
 
   const displayRows = useMemo(() => {
@@ -2932,14 +2947,14 @@ function TriplesTable({
   }, [rows, sortState]);
 
   if (loading) {
-    return <EmptyState icon={Loader2} text="Loading triples..." spinning />;
+    return <EmptyState icon={Loader2} text={t('loadingTriples')} spinning />;
   }
 
   if (allRows.length === 0) {
     return (
       <EmptyState
         icon={LayoutList}
-        text="No triples available. Select a graph with individuals to explore."
+        text={t('noTriples')}
       />
     );
   }
@@ -2962,11 +2977,11 @@ function TriplesTable({
         </tr>
       </thead>
       <tbody>
-        {displayRows.map((t, idx) => {
-          const isNewSubject = idx === 0 || t.s !== displayRows[idx - 1].s;
+        {displayRows.map((triple, idx) => {
+          const isNewSubject = idx === 0 || triple.s !== displayRows[idx - 1].s;
           return (
           <tr
-            key={`${t.s}|${t.p}|${t.o}|${idx}`}
+            key={`${triple.s}|${triple.p}|${triple.o}|${idx}`}
             className={cn(
               'border-b hover:bg-muted/50',
               isNewSubject && idx > 0 && 'border-t-2 border-t-border',
@@ -2977,23 +2992,23 @@ function TriplesTable({
                 'max-w-[260px] truncate px-3 py-1.5 font-mono text-[11px]',
                 !isNewSubject && 'text-muted-foreground/40',
               )}
-              title={t.s}
+              title={triple.s}
             >
-              {isNewSubject ? compactUri(t.s) : '↳'}
+              {isNewSubject ? compactUri(triple.s) : '↳'}
             </td>
-            <td className="max-w-[200px] truncate px-3 py-1.5 font-mono text-[11px]" title={t.p}>
-              {compactUri(t.p)}
+            <td className="max-w-[200px] truncate px-3 py-1.5 font-mono text-[11px]" title={triple.p}>
+              {compactUri(triple.p)}
             </td>
             <td
               className={cn(
                 'max-w-[260px] truncate px-3 py-1.5',
-                t.isLiteral
+                triple.isLiteral
                   ? 'text-green-700 dark:text-green-400'
                   : 'font-mono text-[11px]'
               )}
-              title={t.o}
+              title={triple.o}
             >
-              {t.isLiteral ? `"${t.o}"` : compactUri(t.o)}
+              {triple.isLiteral ? `"${triple.o}"` : compactUri(triple.o)}
             </td>
           </tr>
           );
@@ -3032,14 +3047,16 @@ function FlatInstancesTable({
   uniqueValues: Record<string, string[]>;
   loading?: boolean;
 }) {
+  const t = useTranslations('graph.explore.page');
+  const tc = useTranslations('common');
   if (loading) {
-    return <EmptyState icon={Loader2} text="Loading..." spinning />;
+    return <EmptyState icon={Loader2} text={tc('loading')} spinning />;
   }
   if (allRows.length === 0) {
     return (
       <EmptyState
         icon={LayoutList}
-        text="Select individuals or relations to populate this table."
+        text={t('flatEmpty')}
       />
     );
   }
@@ -3068,7 +3085,7 @@ function FlatInstancesTable({
               colSpan={columns.length}
               className="px-4 py-6 text-center text-xs text-muted-foreground"
             >
-              No rows match the current filters.
+              {t('noRowsMatch')}
             </td>
           </tr>
         )}
@@ -3100,11 +3117,12 @@ function FlatInstancesTable({
 // ── Tables ───────────────────────────────────────────────────────────────────
 
 function BfoBucketBadge({ uri, label }: { uri?: string; label?: string }) {
+  const text = useText();
   const bucket = getBfoBucket(uri);
   if (!bucket && !label) return <span className="text-muted-foreground">—</span>;
   const color = bucket?.color ?? '#9ca3af';
-  const shortLabel = bucket?.label ?? label ?? '—';
-  const typeName = bucket?.type ?? label ?? '';
+  const shortLabel = bucket ? text(bucket.label) : label ?? '—';
+  const typeName = bucket ? text(bucket.name) : label ?? '';
   return (
     <span className="inline-flex items-center gap-1.5">
       <span
@@ -3166,6 +3184,7 @@ function InstancesTable({
   sortState,
   onSortStateChange,
 }: InstancesTableProps) {
+  const t = useTranslations('graph.explore.page');
   const selectAllRef = useRef<HTMLInputElement>(null);
   const allSelectedCount = instances.reduce(
     (acc, r) => (selectedUris.has(r.uri) ? acc + 1 : acc),
@@ -3209,7 +3228,7 @@ function InstancesTable({
               onChange={handleToggleAll}
               disabled={instances.length === 0}
               className="h-3.5 w-3.5"
-              title={allSelected ? 'Deselect all rows' : 'Select all rows'}
+              title={allSelected ? t('deselectAllRows') : t('selectAllRows')}
             />
           </th>
           {columns.map((col) => (
@@ -3232,7 +3251,7 @@ function InstancesTable({
               colSpan={columns.length + 1}
               className="px-4 py-6 text-center text-xs text-muted-foreground"
             >
-              No rows match the current filters.
+              {t('noRowsMatch')}
             </td>
           </tr>
         )}
@@ -3303,6 +3322,8 @@ function ColumnHeader({
       | ((prev: Record<string, ColumnFilter>) => Record<string, ColumnFilter>)
   ) => void;
 }) {
+  const t = useTranslations('graph.explore.page');
+  const tc = useTranslations('common');
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLTableCellElement>(null);
   const selectAllRef = useRef<HTMLInputElement>(null);
@@ -3343,9 +3364,9 @@ function ColumnHeader({
   const hasFilter = filter.search.length > 0 || filter.included.size > 0;
 
   const displayedValues = useMemo(() => {
-    const t = filter.search.trim().toLowerCase();
-    if (!t) return uniqueValues;
-    return uniqueValues.filter((v) => v.toLowerCase().includes(t));
+    const needle = filter.search.trim().toLowerCase();
+    if (!needle) return uniqueValues;
+    return uniqueValues.filter((v) => v.toLowerCase().includes(needle));
   }, [uniqueValues, filter.search]);
 
   const checkedCount = displayedValues.filter((v) => filter.included.has(v)).length;
@@ -3376,7 +3397,7 @@ function ColumnHeader({
         <button
           onClick={toggleSort}
           className="flex items-center gap-1 hover:text-workspace-accent"
-          title="Sort"
+          title={tc('sort')}
         >
           <span>{column.label}</span>
           {sortDir === 'asc' && <ChevronUp size={12} />}
@@ -3388,7 +3409,7 @@ function ColumnHeader({
             'rounded p-0.5 hover:bg-muted-foreground/20',
             hasFilter && 'text-workspace-accent'
           )}
-          title="Filter"
+          title={tc('filter')}
         >
           <Filter size={11} />
         </button>
@@ -3399,7 +3420,7 @@ function ColumnHeader({
             <input
               value={filter.search}
               onChange={(e) => updateFilter({ search: e.target.value })}
-              placeholder="Filter..."
+              placeholder={t('filterPlaceholder')}
               className="w-full rounded border bg-background px-2 py-1 text-xs outline-none focus:ring-1 focus:ring-primary"
             />
           </div>
@@ -3412,15 +3433,15 @@ function ColumnHeader({
                 onChange={handleSelectAll}
                 className="h-3 w-3"
               />
-              <span className="flex-1">Select all</span>
+              <span className="flex-1">{tc('selectAll')}</span>
               <span className="text-[10px] text-muted-foreground">
-                {checkedCount} / {displayedValues.length}
+                {t('checkedCount', { checked: checkedCount, total: displayedValues.length })}
               </span>
             </label>
           )}
           <div className="max-h-48 overflow-y-auto py-1">
             {displayedValues.length === 0 ? (
-              <p className="px-2 py-1 text-xs text-muted-foreground">No values</p>
+              <p className="px-2 py-1 text-xs text-muted-foreground">{t('noValues')}</p>
             ) : (
               displayedValues.map((v) => {
                 const checked = filter.included.has(v);
@@ -3441,7 +3462,7 @@ function ColumnHeader({
                       className="h-3 w-3"
                     />
                     <span className="flex-1 truncate" title={v}>
-                      {v || <em className="text-muted-foreground">empty</em>}
+                      {v || <em className="text-muted-foreground">{t('emptyValue')}</em>}
                     </span>
                   </label>
                 );
@@ -3454,13 +3475,14 @@ function ColumnHeader({
   );
 }
 
-const RELATION_COLUMNS: { id: string; label: string }[] = [
-  { id: 'domain_uri', label: 'domain uri' },
-  { id: 'domain', label: 'domain' },
-  { id: 'relation', label: 'relation' },
-  { id: 'range_uri', label: 'range uri' },
-  { id: 'range', label: 'range' },
-];
+/** The relations table's columns; their names are `graph.explore.page.relationColumns.<id>`. */
+const RELATION_COLUMNS = [
+  { id: 'domain_uri' },
+  { id: 'domain' },
+  { id: 'relation' },
+  { id: 'range_uri' },
+  { id: 'range' },
+] as const;
 
 function getRelationColumnValue(
   row: ApiDiscoveryRelationRow,
@@ -3521,6 +3543,7 @@ function RelationsTable({
   sortState,
   onSortStateChange,
 }: RelationsTableProps) {
+  const t = useTranslations('graph.explore.page');
   const selectAllRef = useRef<HTMLInputElement>(null);
   const visibleKeys = useMemo(() => rows.map(relationRowKey), [rows]);
   const visibleSelectedCount = visibleKeys.reduce(
@@ -3573,15 +3596,15 @@ function RelationsTable({
               className="h-3.5 w-3.5"
               title={
                 allVisibleSelected
-                  ? 'Unselect all visible rows'
-                  : 'Select all visible rows'
+                  ? t('unselectVisibleRows')
+                  : t('selectVisibleRows')
               }
             />
           </th>
           {RELATION_COLUMNS.map((col) => (
             <ColumnHeader
               key={col.id}
-              column={col}
+              column={{ id: col.id, label: t(`relationColumns.${col.id}`) }}
               uniqueValues={uniqueValuesByColumn[col.id] ?? []}
               sortState={sortState}
               onSortStateChange={onSortStateChange}
@@ -3598,7 +3621,7 @@ function RelationsTable({
               colSpan={RELATION_COLUMNS.length + 1}
               className="px-4 py-6 text-center text-xs text-muted-foreground"
             >
-              No rows match the current filters.
+              {t('noRowsMatch')}
             </td>
           </tr>
         )}
@@ -3676,6 +3699,7 @@ function ColumnVisibilityMenu({
   hidden: Set<string>;
   onChange: (updater: Set<string> | ((prev: Set<string>) => Set<string>)) => void;
 }) {
+  const t = useTranslations('graph.explore.page');
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -3693,7 +3717,7 @@ function ColumnVisibilityMenu({
         onClick={() => setOpen((p) => !p)}
         className="flex items-center gap-1 rounded-md border px-2 py-1 text-xs hover:bg-muted"
       >
-        Columns
+        {t('columnsMenu')}
         <ChevronDown size={11} />
       </button>
       {open && (
@@ -3745,6 +3769,8 @@ function TablePagination({
   onPageChange: (p: number) => void;
   onPageSizeChange: (size: number) => void;
 }) {
+  const t = useTranslations('graph.explore.page');
+  const format = useFormatter();
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const start = total === 0 ? 0 : page * pageSize + 1;
   const end = Math.min((page + 1) * pageSize, total);
@@ -3752,35 +3778,35 @@ function TablePagination({
   return (
     <div className="flex shrink-0 items-center justify-between border-t bg-muted/20 px-4 py-1.5 text-xs text-muted-foreground">
       <div className="flex items-center gap-2">
-        <span>Rows per page:</span>
+        <span>{t('rowsPerPage')}</span>
         <select
           value={pageSize}
           onChange={(e) => onPageSizeChange(Number(e.target.value))}
           className="rounded border bg-background px-1.5 py-0.5 text-xs outline-none focus:ring-1 focus:ring-primary"
         >
           {PAGE_SIZE_OPTIONS.map((n) => (
-            <option key={n} value={n}>{n}</option>
+            <option key={n} value={n}>{format.number(n)}</option>
           ))}
         </select>
       </div>
       <div className="flex items-center gap-1">
-        <span className="mr-2">{start}–{end} of {total}</span>
+        <span className="mr-2">{t('range', { start, end, total })}</span>
         <button
           onClick={() => onPageChange(page - 1)}
           disabled={page === 0}
           className="rounded p-0.5 hover:bg-muted disabled:opacity-30 disabled:cursor-not-allowed"
-          title="Previous page"
+          title={t('previousPage')}
         >
           <ChevronLeft size={14} />
         </button>
         <span className="min-w-[80px] text-center">
-          Page {page + 1} of {totalPages}
+          {t('pageOf', { page: page + 1, pages: totalPages })}
         </span>
         <button
           onClick={() => onPageChange(page + 1)}
           disabled={page >= totalPages - 1}
           className="rounded p-0.5 hover:bg-muted disabled:opacity-30 disabled:cursor-not-allowed"
-          title="Next page"
+          title={t('nextPage')}
         >
           <ChevronRight size={14} />
         </button>
@@ -3821,11 +3847,15 @@ function ImportPane({
   activeGraph: ApiGraphInfo | null;
   onClose: () => void;
 }) {
+  const t = useTranslations('graph.explore.page.importPane');
+  const tc = useTranslations('common');
+  const text = useText();
+  const format = useFormatter();
   const [file, setFile] = useState<File | null>(null);
   const [analysis, setAnalysis] = useState<GraphImportAnalysis | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
   const [importing, setImporting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Text | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const analyze = async (f: File) => {
@@ -3842,12 +3872,13 @@ function ImportPane({
       });
       if (!response.ok) {
         const detail = await response.text().catch(() => '');
-        throw new Error(detail || `Analysis failed: ${response.status}`);
+        if (!detail) throw new UserError(msg('graph.explore.page.importPane.analysisFailedStatus', { status: response.status }));
+        throw new Error(detail);
       }
       const data: GraphImportAnalysis = await response.json();
       setAnalysis(data);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Analysis failed');
+      setError(err instanceof UserError ? err.text : err instanceof Error ? err.message : msg('graph.explore.page.importPane.analysisFailed'));
     } finally {
       setAnalyzing(false);
     }
@@ -3867,12 +3898,13 @@ function ImportPane({
         body: formData,
       });
       if (!response.ok) {
-        const text = await response.text().catch(() => '');
-        throw new Error(text || `Import failed: ${response.status}`);
+        const detail = await response.text().catch(() => '');
+        if (!detail) throw new UserError(msg('graph.explore.page.importPane.importFailedStatus', { status: response.status }));
+        throw new Error(detail);
       }
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Import failed');
+      setError(err instanceof UserError ? err.text : err instanceof Error ? err.message : msg('graph.explore.page.importPane.importFailed'));
     } finally {
       setImporting(false);
     }
@@ -3885,19 +3917,19 @@ function ImportPane({
           <div className="flex items-center gap-3">
             <FileUp size={24} className="text-workspace-accent" />
             <div>
-              <h2 className="text-lg font-semibold">Import Graph</h2>
+              <h2 className="text-lg font-semibold">{t('title')}</h2>
               <p className="text-sm text-muted-foreground">
-                Target:{' '}
-                <span className="font-medium text-foreground">
-                  {activeGraph?.label ?? 'No graph selected'}
-                </span>
+                {t.rich('target', {
+                  name: activeGraph?.label ?? t('noGraph'),
+                  strong: (chunks) => <span className="font-medium text-foreground">{chunks}</span>,
+                })}
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
             className="rounded p-2 text-muted-foreground hover:bg-muted"
-            title="Close"
+            title={tc('close')}
           >
             <X size={20} />
           </button>
@@ -3905,7 +3937,7 @@ function ImportPane({
 
         <div className="space-y-6">
           <div>
-            <label className="mb-2 block text-sm font-medium">Select file</label>
+            <label className="mb-2 block text-sm font-medium">{t('selectFile')}</label>
             <div
               className={cn(
                 'flex cursor-pointer items-center gap-3 rounded-lg border bg-background px-4 py-2.5 text-sm hover:bg-muted/50',
@@ -3924,7 +3956,7 @@ function ImportPane({
                   file ? 'text-foreground' : 'text-muted-foreground'
                 )}
               >
-                {analyzing ? 'Analysing…' : file ? file.name : 'Choose a file…'}
+                {analyzing ? t('analysing') : file ? file.name : t('chooseFile')}
               </span>
             </div>
             <input
@@ -3941,14 +3973,14 @@ function ImportPane({
               }}
             />
             <p className="mt-1.5 text-xs text-muted-foreground">
-              Supported: .ttl, .owl, .rdf, .nt, .n3
+              {t('supported', { formats: '.ttl, .owl, .rdf, .nt, .n3' })}
             </p>
           </div>
 
           {error && (
             <div className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive">
               <AlertCircle size={16} className="mt-0.5 shrink-0" />
-              {error}
+              {text(error)}
             </div>
           )}
 
@@ -3957,78 +3989,78 @@ function ImportPane({
               <div className="rounded-lg border bg-muted/30 p-4">
                 <div className="mb-3 flex items-center gap-2">
                   <CheckCircle2 size={16} className="text-green-500" />
-                  <p className="text-sm font-semibold">Analysis complete</p>
+                  <p className="text-sm font-semibold">{t('analysisComplete')}</p>
                 </div>
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b">
                       <th className="pb-2 text-left text-xs font-medium text-muted-foreground" />
                       <th className="pb-2 text-right text-xs font-medium text-muted-foreground">
-                        Subjects
+                        {t('subjects')}
                       </th>
                       <th className="pb-2 text-right text-xs font-medium text-muted-foreground">
-                        Triples
+                        {t('triples')}
                       </th>
                     </tr>
                   </thead>
                   <tbody>
                     <tr className="border-b font-medium">
-                      <td className="py-2">Total</td>
+                      <td className="py-2">{t('total')}</td>
                       <td className="py-2 text-right font-mono">
-                        {analysis.total_subjects.toLocaleString()}
+                        {format.number(analysis.total_subjects)}
                       </td>
                       <td className="py-2 text-right font-mono">
-                        {analysis.total_triples.toLocaleString()}
+                        {format.number(analysis.total_triples)}
                       </td>
                     </tr>
                     {(
                       [
                         {
-                          label: 'OWL Named Individuals',
+                          id: 'namedIndividuals',
                           s: analysis.named_individuals_subjects,
                           t: analysis.named_individuals_triples,
                           highlight: true,
                         },
                         {
-                          label: 'OWL Classes',
+                          id: 'classes',
                           s: analysis.classes_subjects,
                           t: analysis.classes_triples,
                           highlight: false,
                         },
                         {
-                          label: 'Object Properties',
+                          id: 'objectProperties',
                           s: analysis.object_properties_subjects,
                           t: analysis.object_properties_triples,
                           highlight: false,
                         },
                         {
-                          label: 'Datatype Properties',
+                          id: 'datatypeProperties',
                           s: analysis.datatype_properties_subjects,
                           t: analysis.datatype_properties_triples,
                           highlight: false,
                         },
                         {
-                          label: 'Restrictions',
+                          id: 'restrictions',
                           s: analysis.restrictions_subjects,
                           t: analysis.restrictions_triples,
                           highlight: false,
                         },
                         {
-                          label: 'Unknown',
+                          id: 'unknown',
                           s: analysis.unknown_subjects,
                           t: analysis.unknown_triples,
                           highlight: false,
                         },
                       ] as const
-                    ).map(({ label, s, t, highlight }) => (
-                      <tr key={label} className="border-b last:border-0">
+                    ).map(({ id, s, t: triples, highlight }) => (
+                      <tr key={id} className="border-b last:border-0">
                         <td
                           className={cn(
                             'py-1.5 pl-3 text-muted-foreground',
                             highlight && 'font-medium text-foreground'
                           )}
                         >
-                          {label}
+                          {t(`rows.${id}`)}
                         </td>
                         <td
                           className={cn(
@@ -4036,7 +4068,7 @@ function ImportPane({
                             highlight && 'font-semibold text-workspace-accent'
                           )}
                         >
-                          {s.toLocaleString()}
+                          {format.number(s)}
                         </td>
                         <td
                           className={cn(
@@ -4044,7 +4076,7 @@ function ImportPane({
                             highlight && 'font-semibold text-workspace-accent'
                           )}
                         >
-                          {t.toLocaleString()}
+                          {format.number(triples)}
                         </td>
                       </tr>
                     ))}
@@ -4055,8 +4087,8 @@ function ImportPane({
               <div className="flex items-center justify-between rounded-lg border bg-background px-4 py-3">
                 <p className="text-sm text-muted-foreground">
                   {analysis.named_individuals_subjects === 0
-                    ? 'No OWL Named Individuals found.'
-                    : `Ready to import ${analysis.named_individuals_subjects.toLocaleString()} individuals.`}
+                    ? t('noIndividuals')
+                    : t('ready', { count: analysis.named_individuals_subjects })}
                 </p>
                 <button
                   onClick={handleImport}
@@ -4071,7 +4103,7 @@ function ImportPane({
                   ) : (
                     <FileUp size={16} />
                   )}
-                  {importing ? 'Importing…' : 'Import'}
+                  {importing ? t('importing') : tc('import')}
                 </button>
               </div>
             </div>
