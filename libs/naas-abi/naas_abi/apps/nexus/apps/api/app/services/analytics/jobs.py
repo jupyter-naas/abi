@@ -33,6 +33,17 @@
 * **Heal** (every 10 minutes across processes): the log's last six hours are applied
   again, so a batch a killed process read but never wrote is counted after all.
 * **Purge** (daily across processes): the raw events past 45 days; the rollups stay.
+  The activity records past ``ACTIVITY_DETAIL_DAYS`` too; their counts stay.
+* **Activity** (#2136, ``drain_activity``): every stored EventService type, read in
+  ``seq`` order from the position ``ACTIVITY_CONSUMER`` keeps in the analytics
+  database (``analytics_consumers``), normalized (``event_log.normalize``) and, when
+  attributed to a person, applied to the activity projection. The position moves only
+  after the batch's records are committed, never back (a log that restarted its
+  ``seq`` aside): a process killed in between hands the batch out again, applied once
+  (by record key). A record refused by the database alone is skipped and logged as the
+  rollups' are. A type a module adds later is read like the others: nothing lists the
+  types. The heal replays the log's last six hours of every type too, so a record
+  committed after a later one (concurrent writers) is counted after all.
 
 A step that keeps failing is logged when it starts failing, then every
 ``FAILING_LOG_SECONDS`` with the count, and once when it works again.
@@ -51,6 +62,9 @@ from functools import partial
 from itertools import islice
 from typing import Any, Protocol
 
+from naas_abi.apps.nexus.apps.api.app.services.analytics.adapters.secondary.analytics__secondary_adapter__activity import (  # noqa: E501
+    ActivitySecondaryAdapterPostgres,
+)
 from naas_abi.apps.nexus.apps.api.app.services.analytics.adapters.secondary.analytics__secondary_adapter__postgres import (  # noqa: E501
     AnalyticsSecondaryAdapterPostgresEvents,
 )
@@ -68,6 +82,10 @@ from naas_abi.apps.nexus.apps.api.app.services.analytics.rollups import (
     AnalyticsRollups,
     applicable,
     payload_of_log_event,
+)
+from naas_abi.apps.nexus.apps.api.app.services.event_log.normalize import (
+    NormalizedEvent,
+    normalize,
 )
 from naas_abi_core.engine.call_context import as_service_account
 from sqlalchemy import text
@@ -93,6 +111,12 @@ HEAL_SECONDS = 600.0
 HEAL_WINDOW = timedelta(hours=6)
 UPKEEP_SECONDS = 300.0
 FAILING_LOG_SECONDS = 600.0
+# The activity projection's position in the log (``analytics_consumers``).
+ACTIVITY_CONSUMER = "nexus.analytics.activity"
+# How long the activity records (the feeds) are kept: a year's calendar and a margin.
+# A record older than this is not applied: its row would not say it was counted.
+ACTIVITY_DETAIL_DAYS = 400
+ACTIVITY_PURGE_JOB = "purge_activity_events"
 
 SessionFactory = Callable[[], Any]
 
@@ -144,6 +168,19 @@ def refused_by_data(exc: BaseException) -> bool:
     # The pool, the connection, a timeout: the database's. Python's own errors while
     # reading an event (ValueError, TypeError, OverflowError...): the event's.
     return not isinstance(exc, SQLAlchemyError | OSError)
+
+
+def _name_of(item: Any) -> Any:
+    """What a skipped item is logged as: a tracker event's id, a record's key."""
+    if isinstance(item, dict):
+        return item.get("event_id")
+    return getattr(item, "key", None)
+
+
+def attributed(records: list[Any]) -> list[NormalizedEvent]:
+    """The stored records the activity projection takes: readable and attributed."""
+    found = (normalize(record) for record in records)
+    return [event for event in found if event is not None and event.user_id]
 
 
 def _as_api(work: Callable[[], Any]) -> Any:
@@ -255,10 +292,7 @@ class AnalyticsJobs:
         if skipped:
             # One line per batch, however many: a flood of bad events is one warning.
             self.skipped_events += len(skipped)
-            names = [
-                str(payloads[i].get("event_id") if isinstance(payloads[i], dict) else None)[:80]
-                for i in skipped[:5]
-            ]
+            names = [str(_name_of(payloads[i]))[:80] for i in skipped[:5]]
             logger.warning(
                 "[analytics] %d %s(s) skipped, the rollups refuse them: %s%s (%s: %s); "
                 "%d skipped since start",
@@ -300,6 +334,102 @@ class AnalyticsJobs:
             read += len(records)
             if len(records) < BATCH:
                 return read
+
+    # -- activity (#2136) --------------------------------------------------------
+
+    def _activity_cutoff(self) -> datetime:
+        return self._naive_now() - timedelta(days=ACTIVITY_DETAIL_DAYS)
+
+    def _apply_activity(self) -> Apply:
+        not_before = self._activity_cutoff()
+
+        async def apply(rollups: AnalyticsRollups, events: list[Any]) -> int:
+            port = rollups.events
+            assert isinstance(port, AnalyticsSecondaryAdapterPostgresEvents)
+            return await ActivitySecondaryAdapterPostgres(port.db).apply_activity(
+                events, not_before=not_before
+            )
+
+        return apply
+
+    async def _position(self) -> int:
+        async with self._sessions() as db:
+            return await ActivitySecondaryAdapterPostgres(db).consumer_position(ACTIVITY_CONSUMER)
+
+    async def _move(self, last_seq: int, *, back: bool = False) -> None:
+        async with self._sessions() as db:
+            port = ActivitySecondaryAdapterPostgres(db)
+            if back:
+                await port.reset_consumer(ACTIVITY_CONSUMER, last_seq, now=self._naive_now())
+            else:
+                await port.advance_consumer(ACTIVITY_CONSUMER, last_seq, now=self._naive_now())
+            await db.commit()
+
+    def _read_after(self, position: int) -> list[Any]:
+        assert self._events is not None
+        return list(self._events.query_stored(since_seq=position, limit=BATCH))
+
+    async def _apply_records(self, records: list[Any]) -> int:
+        return (
+            await self._apply_isolated(
+                attributed(records), apply=self._apply_activity(), what="activity record"
+            )
+        )[0]
+
+    async def drain_activity(self) -> int:
+        """Apply every stored record past the projection's position; returns how many
+        records were read (attributed or not)."""
+        if self._events is None:
+            return 0
+        read = 0
+        while True:
+            position = await self._position()
+            records = await asyncio.to_thread(_as_api, partial(self._read_after, position))
+            if not records:
+                if position and read == 0:
+                    newest = await asyncio.to_thread(_as_api, self._events.max_seq)
+                    if newest < position:
+                        # The log was reset and its seq restarted: read it again from
+                        # the start (applying is idempotent).
+                        logger.warning(
+                            "[analytics] the event log restarted (seq %d < %d): "
+                            "the activity is read again from its start",
+                            newest,
+                            position,
+                        )
+                        await self._move(0, back=True)
+                        continue
+                return read
+            await self._apply_records(records)
+            seqs = [s for s in (getattr(r, "seq", None) for r in records) if isinstance(s, int)]
+            if seqs:
+                await self._move(max(seqs))
+            read += len(records)
+            if len(records) < BATCH:
+                return read
+
+    async def _replay_activity(self, since_moment: datetime) -> int:
+        """Apply again the stored records of every type since ``since_moment`` (naive
+        UTC), in bounded batches (idempotent)."""
+        if self._events is None:
+            return 0
+        since = since_moment.replace(tzinfo=UTC).isoformat()
+        events = self._events
+
+        def page(after: int | None) -> list[Any]:
+            return list(events.query_stored(since_timestamp=since, since_seq=after, limit=BATCH))
+
+        applied = 0
+        after: int | None = None
+        while True:
+            records = await asyncio.to_thread(_as_api, partial(page, after))
+            if not records:
+                return applied
+            applied += await self._apply_records(records)
+            seqs = [s for s in (getattr(r, "seq", None) for r in records) if isinstance(s, int)]
+            if len(records) < BATCH or not seqs:
+                return applied
+            after = max(seqs)
 
     # -- backfill ----------------------------------------------------------------
 
@@ -522,8 +652,9 @@ class AnalyticsJobs:
     async def heal(self) -> int | None:
         """Every ``HEAL_SECONDS`` across processes: replay the log's last
         ``HEAL_WINDOW`` (idempotent), so a batch a process read but never wrote
-        (killed between the two) is counted after all. None when not this
-        process's turn."""
+        (killed between the two) is counted after all; the activity projection's
+        records of every type too (logged). Returns the tracker events applied; None
+        when not this process's turn."""
         if self._events is None:
             return None
         async with self._sessions() as db:
@@ -532,9 +663,16 @@ class AnalyticsJobs:
             await db.commit()
         if not claimed:
             return None
-        applied = await self._replay_log(self._naive_now() - HEAL_WINDOW)
+        since = self._naive_now() - HEAL_WINDOW
+        applied = await self._replay_log(since)
         if applied:
             logger.info("[analytics] heal applied %d events the consumer had missed", applied)
+        recovered = await self._replay_activity(since)
+        if recovered:
+            logger.info(
+                "[analytics] heal applied %d activity records the consumer had missed",
+                recovered,
+            )
         return applied
 
     # -- purge -------------------------------------------------------------------
@@ -546,6 +684,23 @@ class AnalyticsJobs:
         if purged:
             logger.info(
                 "[analytics] purged %d raw events older than %d days", purged, RETENTION_DAYS
+            )
+        async with self._sessions() as db:
+            port = AnalyticsSecondaryAdapterPostgresEvents(db)
+            claimed = await port.claim_job(
+                ACTIVITY_PURGE_JOB, now=self._naive_now(), every=24 * 3600.0
+            )
+            removed = (
+                await ActivitySecondaryAdapterPostgres(db).purge_activity(self._activity_cutoff())
+                if claimed
+                else 0
+            )
+            await db.commit()
+        if removed:
+            logger.info(
+                "[analytics] purged %d activity records older than %d days",
+                removed,
+                ACTIVITY_DETAIL_DAYS,
             )
         return purged
 
@@ -598,6 +753,7 @@ class AnalyticsJobs:
                 await self.upkeep()
                 next_upkeep = time.monotonic() + UPKEEP_SECONDS
             await self._step("rollups", self.drain)
+            await self._step("activity", self.drain_activity)
             await asyncio.sleep(every)
 
 

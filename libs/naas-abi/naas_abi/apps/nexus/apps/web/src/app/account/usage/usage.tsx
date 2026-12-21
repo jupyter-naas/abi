@@ -5,12 +5,18 @@ import { Activity, Eye, FileText } from 'lucide-react';
 import { Card } from '@/components/analytics/card';
 import { KpiCard } from '@/components/analytics/kpi-card';
 import { CalendarPeriodControl } from '@/components/analytics/period-control';
-import { EventIcon, formatEventName } from '@/components/analytics/event-icon';
-import { formatDateTime } from '@/components/analytics/format';
+import {
+  ActivityFeedList,
+  ActivityFilterBar,
+  DEFAULT_ACTIVITY_SELECTION,
+  ShowMore,
+  activityParams,
+  type ActivitySelection,
+} from '@/components/analytics/activity';
 import { EmptyBlock, LoadingBlock } from '@/components/analytics/states';
 import { readAnalyticsJson } from '@/components/analytics/api';
 import { useAuthHydrated } from '@/components/analytics/use-analytics';
-import type { EventName } from '@/components/analytics/types';
+import type { ActivityEvent, ActivityFacets, ActivityFeed, ActivityFilters } from '@/components/analytics/types';
 import { LoadError } from '@/components/ui/notice';
 import { getApiUrl } from '@/lib/config';
 import { authFetch, useAuthStore } from '@/stores/auth';
@@ -32,38 +38,54 @@ interface UsageResponse {
   page_views: number;
   top_page: { path: string; title: string; views: number } | null;
   days: UsageDay[];
-  events: {
-    event_id: string;
-    event_name: EventName;
-    page_path: string;
-    workspace_name: string | null;
-    timestamp: string;
-  }[];
+  filters: ActivityFilters;
+  facets: ActivityFacets;
+  feed: ActivityFeed;
+  history_since: string | null;
+}
+
+function usageUrl(period: UsagePeriod, timeZone: string, selection: ActivitySelection, offset = 0): string {
+  const params = new URLSearchParams({ period, timezone: timeZone, ...activityParams(selection) });
+  if (offset) params.set('offset', String(offset));
+  return `${getApiUrl()}/api/auth/usage?${params}`;
+}
+
+function readUsage(url: string, signal?: AbortSignal): Promise<UsageResponse> {
+  return authFetch(url, { signal, cache: 'no-store' }, { settingsCache: false }).then((response) =>
+    readAnalyticsJson<UsageResponse>(response),
+  );
+}
+
+/** "since 18 December 2026" when the record starts within the calendar's year. */
+function historyNote(since: string | null, firstDay: string | undefined): string | null {
+  if (!since || !firstDay || since.slice(0, 10) <= firstDay) return null;
+  const date = new Date(since).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
+  return `Activity recorded since ${date}`;
 }
 
 export default function UsagePage() {
   const [period, setPeriod] = useState<UsagePeriod>('this_week');
+  const [selection, setSelection] = useState<ActivitySelection>(DEFAULT_ACTIVITY_SELECTION);
   const [timeZone, setTimeZone] = useState<string | null>(null);
   const authReady = useAuthHydrated();
   const userId = useAuthStore((s) => s.user?.id);
   const [retry, setRetry] = useState(0);
   const [result, setResult] = useState<{ key: string; data?: UsageResponse; error?: string } | null>(null);
+  const [more, setMore] = useState<{ key: string; events: ActivityEvent[]; loading: boolean }>({
+    key: '',
+    events: [],
+    loading: false,
+  });
 
   useEffect(() => {
     setTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC');
   }, []);
 
-  const key = JSON.stringify([userId, timeZone, period, retry]);
+  const key = JSON.stringify([userId, timeZone, period, selection, retry]);
   useEffect(() => {
     if (!authReady || !timeZone) return;
     const controller = new AbortController();
-    const params = new URLSearchParams({ period, timezone: timeZone });
-    authFetch(
-      `${getApiUrl()}/api/auth/usage?${params}`,
-      { signal: controller.signal, cache: 'no-store' },
-      { settingsCache: false },
-    )
-      .then((response) => readAnalyticsJson<UsageResponse>(response))
+    readUsage(usageUrl(period, timeZone, selection), controller.signal)
       .then((data) => {
         if (!controller.signal.aborted) setResult({ key, data });
       })
@@ -73,15 +95,31 @@ export default function UsagePage() {
         }
       });
     return () => controller.abort();
-  }, [authReady, timeZone, period, key]);
+  }, [authReady, timeZone, period, selection, key]);
 
   const current = result?.key === key ? result : null;
-  const data = current?.data;
+  // The last answer stays on screen while a filter or period change loads.
+  const data = current?.data ?? (current?.error ? undefined : result?.data);
   const displayZone = data?.timezone ?? timeZone ?? 'UTC';
+  const extra = more.key === key ? more.events : [];
+  const events = data ? [...data.feed.events, ...extra] : [];
+
+  const showMore = () => {
+    if (!data || !timeZone) return;
+    setMore({ key, events: extra, loading: true });
+    readUsage(usageUrl(period, timeZone, selection, events.length))
+      .then((page) => setMore({ key, events: [...extra, ...page.feed.events], loading: false }))
+      .catch(() => setMore({ key, events: extra, loading: false }));
+  };
+
+  const note = data ? historyNote(data.history_since, data.days[0]?.date) : null;
   return (
     <div className="space-y-6 text-foreground">
       <AccountPageHeader title="Usage" subtitle="Your activity across organizations and workspaces." />
-      <CalendarPeriodControl value={period} onChange={setPeriod} timeZone={displayZone} periods={PERIODS} />
+      <div className="space-y-3">
+        <CalendarPeriodControl value={period} onChange={setPeriod} timeZone={displayZone} periods={PERIODS} />
+        <ActivityFilterBar facets={data?.facets ?? null} value={selection} onChange={setSelection} />
+      </div>
       {current?.error ? (
         <LoadError onRetry={() => setRetry((n) => n + 1)}>{current.error}</LoadError>
       ) : !data ? (
@@ -101,28 +139,19 @@ export default function UsagePage() {
           </div>
           <Card
             title="Overview"
-            subtitle={`${data.total_events.toLocaleString()} ${data.total_events === 1 ? 'event' : 'events'} in highlighted days · Last year of activity`}
+            subtitle={`${data.total_events.toLocaleString()} ${data.total_events === 1 ? 'event' : 'events'} in highlighted days · Last year of activity${note ? ` · ${note}` : ''}`}
           >
             <ActivityCalendar days={data.days} periodStart={data.period_start} />
             {data.days.every((day) => day.events === 0) && <EmptyBlock>No activity yet</EmptyBlock>}
           </Card>
-          <Card title="Feed" subtitle="Your latest events">
-            {data.events.length === 0 ? <EmptyBlock>No activity yet</EmptyBlock> : (
-              <ul className="-mx-5 -my-5 divide-y divide-border/50">
-                {data.events.map((event) => (
-                  <li key={event.event_id} className="flex items-start gap-3 px-5 py-3 text-sm">
-                    <EventIcon name={event.event_name} />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                        <span className="font-medium text-foreground">{formatEventName(event.event_name)}</span>
-                        {event.page_path && <span className="break-all text-xs text-muted-foreground">{event.page_path}</span>}
-                      </div>
-                      {event.workspace_name && <div className="mt-0.5 text-xs text-muted-foreground">{event.workspace_name}</div>}
-                    </div>
-                    <div className="shrink-0 text-right text-xs text-muted-foreground">{formatDateTime(event.timestamp, displayZone)}</div>
-                  </li>
-                ))}
-              </ul>
+          <Card title="Feed" subtitle="Your events in the period, newest first">
+            {events.length === 0 ? (
+              <EmptyBlock>No activity in this period</EmptyBlock>
+            ) : (
+              <>
+                <ActivityFeedList events={events} timeZone={displayZone} />
+                <ShowMore shown={events.length} total={data.feed.total} loading={more.loading} onMore={showMore} />
+              </>
             )}
           </Card>
         </>

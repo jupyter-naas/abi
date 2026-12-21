@@ -37,6 +37,17 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from naas_abi.apps.nexus.apps.api.app.core.database import get_db
+from naas_abi.apps.nexus.apps.api.app.services.analytics.activity_service import (
+    FEED_PAGE,
+    MAX_FEED_PAGE,
+    ActivityReader,
+    InvalidActivityFilter,
+    filters_of,
+    selection_of,
+)
+from naas_abi.apps.nexus.apps.api.app.services.analytics.adapters.secondary.analytics__secondary_adapter__activity import (  # noqa: E501
+    ActivitySecondaryAdapterPostgres,
+)
 from naas_abi.apps.nexus.apps.api.app.services.analytics.adapters.secondary.analytics__secondary_adapter__postgres import (  # noqa: E501
     AnalyticsSecondaryAdapterPostgresQueries,
 )
@@ -53,6 +64,7 @@ from naas_abi.apps.nexus.apps.api.app.services.analytics.port import (
     OutOfScope,
     OverviewResponse,
     PagesResponse,
+    ScopedActivityResponse,
     SessionsResponse,
     UserDetail,
     UsersResponse,
@@ -61,6 +73,7 @@ from naas_abi.apps.nexus.apps.api.app.services.analytics.port import (
 from naas_abi.apps.nexus.apps.api.app.services.analytics.scoped_service import (
     ScopedAnalyticsService,
     iso,
+    series,
 )
 from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__primary_adapter__dependencies import (  # noqa: E501
     get_current_user_required,
@@ -476,6 +489,45 @@ def _register(
         service: ScopedAnalyticsService = Depends(get_scoped_analytics),
     ) -> EventsResponse:
         return await service.events(scope, service.window(scope, period), limit=limit)
+
+    @router.get(f"{base}/activity", response_model=ScopedActivityResponse, dependencies=guards)
+    async def activity(
+        period: PeriodParam = Query("today"),
+        categories: list[str] | None = Query(None),
+        types: list[str] | None = Query(None),
+        outcomes: list[str] | None = Query(None),
+        limit: int = Query(FEED_PAGE, ge=1, le=MAX_FEED_PAGE),
+        offset: int = Query(0, ge=0, le=100_000),
+        scope: AnalyticsScope = Depends(filtered),
+        service: ScopedAnalyticsService = Depends(get_scoped_analytics),
+        db: AsyncSession = Depends(get_db),
+    ) -> ScopedActivityResponse:
+        """The scope's members' attributed EventService records (#2136): the events
+        count, its series, the filters' choices and a page of the feed (labels, who,
+        where, when; never a payload)."""
+        try:
+            selection = selection_of(categories, types, outcomes)
+        except InvalidActivityFilter as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        window = service.window(scope, period)
+        read = await ActivityReader(ActivitySecondaryAdapterPostgres(db)).read(
+            scope,
+            counted=window,
+            listed=window,
+            selection=selection,
+            limit=limit,
+            offset=offset,
+            with_people=True,
+        )
+        return ScopedActivityResponse(
+            period=window.info(),
+            total=sum(read.counts),
+            series=series(window, read.counts),
+            filters=filters_of(selection),
+            facets=read.facets,
+            feed=read.feed,
+            history_since=read.history_since,
+        )
 
     @router.get(f"{base}/chats", response_model=ChatsResponse, dependencies=guards)
     async def chats(

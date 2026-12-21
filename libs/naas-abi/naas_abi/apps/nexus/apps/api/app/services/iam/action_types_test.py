@@ -224,12 +224,15 @@ def test_the_identity_events_realize_their_actions(graph: Graph):
         f"{nexus}CreateUser",
         f"{nexus}AddUserToOrganization",
     }
-    # Each is an abi:LogProcess, and stays NexusPlatformOntology's process.
+    # Each is an abi:LogProcess, and stays NexusPlatformOntology's process; beside
+    # them, the session Nexus opens after a sign-in (#2136), linked to no action.
+    from naas_abi.apps.nexus.apps.api.app.services.identity_events.session import OpenSession
+
     assert _select(
         graph,
         f"SELECT ?e WHERE {{ ?e rdfs:subClassOf abi:LogProcess . "
         f'FILTER(STRSTARTS(STR(?e), "{nexus}")) }}',
-    ) == {str(kind._class_uri) for kind in EVENT_CLASSES.values()}
+    ) == {str(kind._class_uri) for kind in EVENT_CLASSES.values()} | {OpenSession._class_uri}
 
 
 def test_the_system_and_account_records_are_admin_changes(graph: Graph):

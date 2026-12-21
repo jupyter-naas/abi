@@ -21,7 +21,7 @@ const optionClass = (active: boolean) =>
     active && 'bg-primary/10 text-primary'
   );
 
-interface FilterOption {
+export interface FilterOption {
   id: string;
   label: string;
   /** Shown before the label (the user's avatar). */
@@ -29,7 +29,7 @@ interface FilterOption {
 }
 
 /** A filter with a search box: "All …" or one of `options`, sorted by label. */
-function SearchableFilter({
+export function SearchableFilter({
   value,
   onChange,
   options,

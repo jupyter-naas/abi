@@ -17,8 +17,9 @@ What Nexus records itself, as the identity service's event types
 A revocation of every token (sign out everywhere) is IAM's ``iam:TokenRevocation``,
 published by ``IAMService.revoke_tokens``: Nexus records nothing more.
 
-Successful Nexus sign-ins and sign-outs also queue the analytics event for the
-person's Usage page, without recording credentials or session identifiers.
+- ``nexus:OpenSession``: Nexus opened a session for a person after a sign-in
+  (#2136): the provider, the user and the method, never the session's id or secret.
+  With ``identity:SignOut`` it is what Account Usage reads as signing in and out.
 
 Never a token, a secret, an email or an error's message: ids, the provider, the
 method, the outcome and the refusal's code.
@@ -35,13 +36,9 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable
-from datetime import UTC, datetime
-from typing import Any, Literal
-from uuid import uuid4
+from typing import Any
 
-from naas_abi.apps.nexus.apps.api.app.services.analytics.adapters.secondary.analytics__secondary_adapter__event_log import (  # noqa: E501
-    analytics_event_record,
-)
+from naas_abi.apps.nexus.apps.api.app.services.identity_events.session import OpenSession
 from naas_abi_core import logger
 from naas_abi_core.engine.call_context import as_service_account
 from naas_abi_core.services.event.EventService import stamp
@@ -164,27 +161,9 @@ def record(event: Any) -> None:
         logger.warning(f"A sign-in record was not queued: {exc}")
 
 
-def record_usage(user_id: str, event_name: Literal["login", "logout"]) -> None:
-    """The account's own successful sign-in/out in the analytics rollups.
-
-    Use a random analytics identifier, never the session's ID or secret.
-    """
-    event_id = str(uuid4())
-    try:
-        record(
-            analytics_event_record(
-                {
-                    "event_id": event_id,
-                    "event_name": event_name,
-                    "user_id": user_id,
-                    "session_id": event_id,
-                    "timestamp": datetime.now(UTC).isoformat(),
-                    "page_path": f"/auth/{event_name}",
-                }
-            )
-        )
-    except Exception as exc:  # noqa: BLE001 - analytics must not block authentication
-        logger.warning(f"An account usage event was not queued: {exc}")
+def session_opened(provider: str | None, user_id: str) -> OpenSession:
+    """A person's Nexus session opened after a successful sign-in."""
+    return OpenSession(provider=provider, user_id=user_id, method=METHOD_CODE)
 
 
 def sign_in_refused(provider: str | None, reason: str, *, user_id: str | None = None) -> SignIn:

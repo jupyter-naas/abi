@@ -318,6 +318,21 @@ _ENTRIES: list[PlatformTableEntry] = [
             "Analytics legacy replay",
             "The removed analytics app's events already counted by the rollups.",
         ),
+        (
+            "analytics_activity_events",
+            "Analytics activity records",
+            "Event log records attributed to a person, kept 400 days: the activity feeds.",
+        ),
+        (
+            "analytics_activity_quarters",
+            "Analytics activity counts",
+            "Attributed records per quarter hour, person, scope, type and outcome.",
+        ),
+        (
+            "analytics_consumers",
+            "Analytics consumers",
+            "Where each analytics projection is in the event log.",
+        ),
     ),
     *_section(
         "Search",
