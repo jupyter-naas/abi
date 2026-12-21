@@ -31,9 +31,9 @@ export function showsChatLauncher(params: { isMobile: boolean; paneOpen: boolean
   return getFeatureForWorkspacePath(params.pathname || '') !== 'chat';
 }
 
-/** Elsewhere, over a page's white surface: white in light mode, light in dark mode too. */
+/** On feature pages, follow the workspace theme like the other page controls. */
 const PAGE_BUTTON_CLASS =
-  'border border-border bg-white text-neutral-900 shadow-lg transition-colors hover:bg-neutral-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary/60 dark:border-transparent dark:bg-white/85 dark:hover:bg-white';
+  'border border-border bg-card text-card-foreground shadow-lg transition-colors hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary/60';
 
 const INTERACTIVE = 'button, a, input, select, textarea, [role="button"]';
 
