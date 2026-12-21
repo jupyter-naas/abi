@@ -8,10 +8,15 @@ import { address, cellInput, columnLabel, copyRange, parseAddress, parseClipboar
 import { sheetAxis } from './workbook-layout';
 import './workbook-grid.css';
 
-export function WorkbookGrid({ html, workspaceId, selectedIndex, onSelect, onChange, disabled = false }: {
+/**
+ * `readOnly`: a phone reads the workbook (D1, #2114): the cells and the sheet tabs, no tools,
+ * no formula bar, no resizing, and nothing a tap can change.
+ */
+export function WorkbookGrid({ html, workspaceId, selectedIndex, onSelect, onChange, disabled: locked = false, readOnly = false }: {
   html: string; workspaceId: string; selectedIndex: number; onSelect: (index: number) => void;
-  onChange: (html: string) => void; disabled?: boolean;
+  onChange: (html: string) => void; disabled?: boolean; readOnly?: boolean;
 }) {
+  const disabled = locked || readOnly;
   const model = useMemo(() => readWorkbook(html), [html]);
   const { confirm, dialog: confirmDialog } = useConfirm();
   const { prompt, dialog: promptDialog } = usePrompt();
@@ -176,6 +181,7 @@ export function WorkbookGrid({ html, workspaceId, selectedIndex, onSelect, onCha
     const column = axis === 'column_widths';
     const current = column ? horizontal.size(i) : vertical.size(i);
     const clamp = (value: number) => Math.round(Math.max(column ? 40 : 20, Math.min(column ? 1000 : 400, value)));
+    if (readOnly) return null;
     return <span role="separator" aria-label={`Resize ${column ? `column ${columnLabel(i)}` : `row ${i + 1}`}`} aria-orientation={column ? 'vertical' : 'horizontal'} aria-valuenow={current} aria-valuemin={column ? 40 : 20} aria-valuemax={column ? 1000 : 400} tabIndex={disabled ? -1 : 0}
       className={column ? 'sheets-column-resize' : 'sheets-row-resize'}
       onPointerDown={e => { if (disabled) return; e.preventDefault(); e.stopPropagation(); e.currentTarget.setPointerCapture?.(e.pointerId); const next = { axis, index: i, start: column ? e.clientX : e.clientY, original: current, value: current }; resizeRef.current = next; setResize(next); }}
@@ -214,9 +220,10 @@ export function WorkbookGrid({ html, workspaceId, selectedIndex, onSelect, onCha
       const value = displayModel.sheets[index]?.rows[r]?.[c]; if (typeof value === 'number') stats.push(value);
     }
   }
-  return <div className="sheets-grid-editor" onKeyDown={event => {
+  return <div className={`sheets-grid-editor ${readOnly ? 'is-read' : ''}`} onKeyDown={event => {
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z' && !editing && event.target === viewport.current) { event.preventDefault(); undo(event.shiftKey); }
   }}>
+    {!readOnly && <>
     <div className="sheets-grid-toolbar" role="toolbar" aria-label="Spreadsheet tools">
       <button aria-label="Undo" title="Undo (Ctrl/⌘ Z)" disabled={disabled || !history.past.length} onClick={() => undo()}><Undo2 size={16} /></button>
       <button aria-label="Redo" title="Redo (Ctrl/⌘ Shift Z)" disabled={disabled || !history.future.length} onClick={() => undo(true)}><Redo2 size={16} /></button>
@@ -237,6 +244,7 @@ export function WorkbookGrid({ html, workspaceId, selectedIndex, onSelect, onCha
       <span aria-hidden="true">ƒx</span>
       <input ref={formulaBar} aria-label="Cell value or formula" value={draft} disabled={disabled} onFocus={() => { cancelBlur.current = false; clearPoint(); setEditSource('bar'); setEditing(true); }} onChange={e => updateDraft(e.target.value)} onBlur={commit} onKeyDown={editKey} placeholder="Enter a value or formula, e.g. =SUM(A1:A10)" />
     </div>
+    </>}
     <div ref={viewport} className="sheets-grid-viewport" role="grid" aria-label={model.sheets[index].name} aria-rowcount={rows + 1} aria-colcount={cols + 1} aria-activedescendant={`sheet-cell-${active.row}-${active.col}`} tabIndex={0}
       onScroll={e => setScroll({ top: e.currentTarget.scrollTop, left: e.currentTarget.scrollLeft })}
       onCopy={e => { if (editing || e.target !== viewport.current) return; e.preventDefault(); e.clipboardData.setData('text/plain', copyRange(model, index, active, end)); }}
@@ -280,7 +288,7 @@ export function WorkbookGrid({ html, workspaceId, selectedIndex, onSelect, onCha
       </div>
     </div>
     <div className="sheets-grid-bottom">
-      <button className="sheets-grid-add" aria-label="Add sheet" title="Add sheet" onClick={() => void changeTab('add')} disabled={disabled}><Plus size={18} /></button>
+      {!readOnly && <button className="sheets-grid-add" aria-label="Add sheet" title="Add sheet" onClick={() => void changeTab('add')} disabled={disabled}><Plus size={18} /></button>}
       <div className="sheets-grid-tabs" role="tablist" aria-label="Workbook sheets">
         {model.sheets.map((sheet, i) => <button type="button" role="tab" aria-selected={i === index} key={sheet.name} className={i === index ? 'is-active' : ''} onClick={() => { if (editing) commit(); onSelect(i); }}>{sheet.name}</button>)}
       </div>
