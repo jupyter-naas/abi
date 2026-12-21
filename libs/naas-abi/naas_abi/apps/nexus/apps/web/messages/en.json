@@ -1272,6 +1272,35 @@
         "pseudo": "Pseudo-language (development)",
         "saveFailed": "Could not save your language to your account"
       }
+    },
+    "usage": {
+      "title": "Usage",
+      "subtitle": "Your activity across organizations and workspaces.",
+      "periods": {
+        "this_week": "This week",
+        "this_month": "This month",
+        "this_year": "This year"
+      },
+      "loadFailed": "Could not load usage.",
+      "loading": "Loading usage…",
+      "events": "Events",
+      "pageViews": "Page Views",
+      "topPage": "Top Page",
+      "views": "{count, plural, one {# view} other {# views}}",
+      "overview": "Overview",
+      "overviewSubtitle": "{count, plural, one {# event} other {# events}} in highlighted days · Last year of activity{hasNote, select, true { · {note}} other {}}",
+      "historyNote": "Activity recorded since {date}",
+      "noActivityYet": "No activity yet",
+      "feed": "Feed",
+      "feedSubtitle": "Your events in the period, newest first",
+      "noActivity": "No activity in this period",
+      "dayTooltip": "{count, plural, one {# event} other {# events}} on {date}",
+      "calendar": {
+        "label": "Daily activity over the last year",
+        "intensity": "Activity intensity",
+        "less": "Less",
+        "more": "More"
+      }
     }
   },
   "chat": {
@@ -4271,13 +4300,3018 @@
         }
       }
     },
-    "platform": {}
+    "platform": {
+      "system": {
+        "data": {
+          "browser": {
+            "newNoun": "New {one}",
+            "readOnly": "Read-only",
+            "masked": "Masked values",
+            "count": "{count, plural, one {# {one}} other {# {many}}}{more, select, true {+} other {}}",
+            "recentChanges": "Recent changes",
+            "shortcuts": "Keyboard shortcuts",
+            "upOneLevel": "Up one level",
+            "path": "Path",
+            "copyId": "Copy id",
+            "deleteNamed": "Delete {name}",
+            "entries": "Entries",
+            "noMatches": "No matches",
+            "noMatchesText": "Nothing loaded matches “{search}”.{more, select, true { Load more entries to search further.} other {}}",
+            "emptyTitle": "No {many} yet",
+            "auditFailure": "Audit log: {reason}",
+            "cannotList": "This service cannot list these {many}. Open one by its id.",
+            "idToOpen": "Id to open",
+            "idPlaceholder": "Id",
+            "dropToUpload": "Drop to upload here"
+          },
+          "explorer": {
+            "loadFailed": "This page could not be loaded. Reload to try again.",
+            "auditUnavailable": "Audit log unavailable",
+            "notUploaded": "{name} was not uploaded",
+            "alreadyExists": "{name} already exists",
+            "alreadyExistsHint": "Open it and use Edit to replace it.",
+            "uploaded": "Uploaded {count, plural, one {# file} other {# files}}",
+            "uploadedTo": "to {parent}",
+            "serviceOff": "{service} is off in this deployment",
+            "noService": "This deployment has no {service} service",
+            "searchNoun": "Search {many}",
+            "filterNoun": "Filter {many}",
+            "created": "Created {name}",
+            "createdWith": "{label}: {name}",
+            "recorded": "Recorded in the audit log",
+            "deleted": "{verb, select, evict {Evicted} other {Deleted}} {name}"
+          },
+          "dialogs": {
+            "typeToConfirm": "Type <id></id> to {action, select, evict {evict it} replace {replace its value} other {delete it}}",
+            "typeIdLabel": "Type the id to confirm",
+            "deleteTitle": "{verb, select, evict {Evict} other {Delete}} {noun}",
+            "deleting": "{verb, select, evict {Evicting…} other {Deleting…}}",
+            "recorded": "Recorded in the audit log",
+            "warningUndone": "{warning} This cannot be undone.",
+            "undone": "This cannot be undone.",
+            "copyId": "Copy id",
+            "replaceConfirm": "{id} already exists. Type its id to replace it.",
+            "editTitle": "Edit {name}",
+            "newTitle": "New {one}",
+            "inParent": "in {parent}",
+            "format": "Format: {format}",
+            "savedAsText": "Saved as text",
+            "saveKeys": "<keys></keys> to save",
+            "replace": "Replace",
+            "namePlaceholder": "{one} name",
+            "valueSource": "Value source",
+            "write": "Write",
+            "uploadFile": "Upload a file",
+            "value": "Value",
+            "hideValue": "Hide value",
+            "showValue": "Show value",
+            "chooseFile": "Choose a file to upload",
+            "fileToUpload": "File to upload",
+            "expiresAfter": "Expires after",
+            "never": "never",
+            "expiryUnit": "Expiry unit",
+            "ttlUnit": "{unit, select, seconds {seconds} minutes {minutes} hours {hours} other {days}}",
+            "expiryInvalid": "The expiry must be a whole number above zero."
+          },
+          "shortcuts": {
+            "title": "Keyboard shortcuts",
+            "items": {
+              "search": "Search",
+              "move": "Move through entries (also k and j)",
+              "open": "Open the selected entry",
+              "up": "Up one level",
+              "close": "Close the inspector",
+              "new": "New entry",
+              "edit": "Edit the open entry",
+              "download": "Download the open entry",
+              "refresh": "Refresh",
+              "delete": "Delete the open entry",
+              "save": "Save in the editor",
+              "list": "This list"
+            }
+          },
+          "inspector": {
+            "noHistory": "No changes from the System app",
+            "noHistoryText": "Changes and reveals made here are recorded in the audit log and listed here.",
+            "historyLine": "<actor>{name}</actor> {operation, select, create {created it} replace {replaced it} delete {deleted it} reveal {revealed it} other {{operation} it}}",
+            "failed": "failed",
+            "noOutcome": "no outcome recorded",
+            "noValue": "No value",
+            "valueHidden": "Value hidden",
+            "valueHiddenText": "Reveal it to see the raw value.",
+            "binary": "Binary content",
+            "binaryText": "{size}. Download it, or open Preview for a hex dump.",
+            "id": "Id",
+            "copyId": "Copy id",
+            "copyName": "Copy name",
+            "copyKey": "Copy {key}",
+            "kind": "Kind",
+            "kindValue": "{kind, select, container {Container} other {Item}}",
+            "sizeValue": "{size} ({bytes, number} bytes)",
+            "modified": "Modified",
+            "noActions": "none",
+            "visibleFor": "Visible for <strong>{seconds} s</strong> · recorded in the audit log",
+            "hideNow": "Hide now",
+            "selectedEntry": "Selected entry",
+            "resize": "Resize",
+            "notFound": "Not found",
+            "openFailed": "Could not open it",
+            "readOnly": "Read-only",
+            "tabs": {
+              "preview": "Preview",
+              "raw": "Raw",
+              "details": "Details",
+              "history": "History"
+            },
+            "views": "Views",
+            "revealHint": "Show the value for a while; recorded in the audit log",
+            "revealing": "Revealing…",
+            "reveal": "Reveal",
+            "editValue": "Edit the value",
+            "deleteVerb": "{verb, select, evict {Evict} other {Delete}}"
+          },
+          "recent": {
+            "title": "Recent changes",
+            "description": "Changes and reveals made in any service, from Platform Settings",
+            "emptyTitle": "Nothing yet",
+            "emptyText": "Every change and reveal made on a service’s page shows up here.",
+            "line": "<actor>{name}</actor> {operation, select, create {created} replace {replaced} delete {deleted} reveal {revealed} other {{operation}}} <link>{resource}</link>",
+            "failed": "failed"
+          },
+          "nouns": {
+            "actor": {
+              "one": "actor",
+              "many": "actors"
+            },
+            "checkpoint": {
+              "one": "checkpoint",
+              "many": "checkpoints"
+            },
+            "collection": {
+              "one": "collection",
+              "many": "collections"
+            },
+            "container": {
+              "one": "container",
+              "many": "containers"
+            },
+            "document": {
+              "one": "document",
+              "many": "documents"
+            },
+            "email": {
+              "one": "email",
+              "many": "emails"
+            },
+            "entry": {
+              "one": "entry",
+              "many": "entries"
+            },
+            "environment": {
+              "one": "environment",
+              "many": "environments"
+            },
+            "eventType": {
+              "one": "event type",
+              "many": "event types"
+            },
+            "event": {
+              "one": "event",
+              "many": "events"
+            },
+            "file": {
+              "one": "file",
+              "many": "files"
+            },
+            "folder": {
+              "one": "folder",
+              "many": "folders"
+            },
+            "graph": {
+              "one": "graph",
+              "many": "graphs"
+            },
+            "group": {
+              "one": "group",
+              "many": "groups"
+            },
+            "instance": {
+              "one": "instance",
+              "many": "instances"
+            },
+            "item": {
+              "one": "item",
+              "many": "items"
+            },
+            "key": {
+              "one": "key",
+              "many": "keys"
+            },
+            "message": {
+              "one": "message",
+              "many": "messages"
+            },
+            "model": {
+              "one": "model",
+              "many": "models"
+            },
+            "module": {
+              "one": "module",
+              "many": "modules"
+            },
+            "namespace": {
+              "one": "namespace",
+              "many": "namespaces"
+            },
+            "owner": {
+              "one": "owner",
+              "many": "owners"
+            },
+            "repository": {
+              "one": "repository",
+              "many": "repositories"
+            },
+            "request": {
+              "one": "request",
+              "many": "requests"
+            },
+            "secret": {
+              "one": "secret",
+              "many": "secrets"
+            },
+            "stream": {
+              "one": "stream",
+              "many": "streams"
+            },
+            "table": {
+              "one": "table",
+              "many": "tables"
+            },
+            "template": {
+              "one": "template",
+              "many": "templates"
+            },
+            "vector": {
+              "one": "vector",
+              "many": "vectors"
+            },
+            "write": {
+              "one": "write",
+              "many": "writes"
+            }
+          },
+          "columns": {
+            "kind": "Kind",
+            "size": "Size",
+            "modified": "Modified",
+            "type": "Type",
+            "value": "Value",
+            "expiry": "Expiry"
+          },
+          "services": {
+            "generic": {
+              "description": "Data held by the {service} service."
+            },
+            "objectStorage": {
+              "folder": "Folder",
+              "file": "File",
+              "description": "Files and blobs written by modules, Nexus files and uploads.",
+              "emptyTitle": "This folder is empty",
+              "emptyText": "Drop files here to upload them, or create a file.",
+              "create": "New file",
+              "deleteWarning": "The object is removed from storage. Anything reading it gets \"not found\" afterwards."
+            },
+            "secret": {
+              "description": "Credentials the engine reads from its secret adapters (.env, Naas).",
+              "hiddenValue": "Hidden value",
+              "emptyTitle": "No secrets",
+              "emptyText": "Create one to make it available to every module through the secret service.",
+              "storedIn": "Stored in",
+              "everyAdapter": "Every configured secret adapter",
+              "create": "New secret",
+              "invalidName": "Letters, digits, \"_\", \".\" and \"-\", not starting with a digit.",
+              "deleteWarning": "Removed from every configured secret adapter, including .env. Anything reading it fails until it is set again."
+            },
+            "keyvalue": {
+              "family": "Key family \"{prefix}\"",
+              "noExpiry": "no expiry",
+              "expired": "expired",
+              "expiresIn": "expires in {duration}",
+              "encoding": "{encoding, select, json {JSON} text {Text} other {Binary}}",
+              "expires": "Expires <badge></badge> · {at}",
+              "familyNotes": {
+                "lock": "This key looks like a lock: its value is the holder’s token. Deleting it releases the lock while the holder may still be working.",
+                "session": "This key looks like a session or a sign-in token. Deleting it ends that session.",
+                "job": "This key looks like job bookkeeping. Changing it can make a job run again or be skipped."
+              },
+              "deleteWarnings": {
+                "lock": "Deleting a lock releases it at once: another process can take it while the current holder still believes it owns it.",
+                "session": "Deleting a session key signs that session out; whoever holds it has to authenticate again.",
+                "job": "Jobs reading this key lose their bookkeeping and may run again.",
+                "other": "Modules reading this key get \"not found\" afterwards, as if it had expired."
+              },
+              "description": "Small values, sessions and locks modules keep by key, with optional expiry.",
+              "binaryValue": "Binary value",
+              "emptyTitle": "No keys",
+              "emptyText": "Keys appear when modules store values, open sessions or take locks.",
+              "familyLabel": "Family",
+              "create": "New key"
+            },
+            "cache": {
+              "type": "{type, select, json {JSON} text {Text} binary {Binary} other {Pickle}}",
+              "pickled": "Pickled Python object",
+              "cachedAt": "Cached <time></time>",
+              "tiersLead": "{many, select, true {held by} other {in}}",
+              "pickleNotice": "A pickled Python object. The System app never loads pickles: unpickling runs code chosen by whoever wrote the bytes. Download it, or inspect the raw bytes below.",
+              "description": "Results modules cached, across the hot and cold tiers.",
+              "tier": "Tier",
+              "tiers": "Tiers",
+              "cached": "Cached",
+              "emptyTitle": "The cache is empty",
+              "emptyText": "Entries appear as modules cache results: model calls, lookups, rendered pages.",
+              "create": "New entry",
+              "deleteWarning": "Removed from every tier. The next read misses, and whatever produced the value computes it again, or fails if nothing can."
+            },
+            "document": {
+              "origins": {
+                "core": "Core",
+                "platform": "Platform",
+                "marketplace": "Marketplace",
+                "project": "Project",
+                "module": "Module"
+              },
+              "purposes": {
+                "agentRuns": "Agent runs",
+                "agentEvents": "Agent events",
+                "agentClaims": "Agent claims",
+                "jobRuns": "Job runs",
+                "checkpoints": "LangGraph checkpoints",
+                "writes": "LangGraph writes",
+                "values": "LangGraph values"
+              },
+              "threadLabel": "Thread {hasThread, select, true {{thread}} other {no thread}}{hasAgent, select, true { · {agent}} other {}}",
+              "threadName": "{hasThread, select, true {{thread}} other {no thread}}{hasAgent, select, true { · {agent}} other {}}",
+              "writeTo": "Write to {channel}",
+              "step": "Step {step}{hasSource, select, true { · {source}} other {}}",
+              "validation": {
+                "empty": "A document is a JSON object, e.g. {example}.",
+                "notJson": "Not valid JSON: {error}",
+                "notObject": "A document must be a JSON object ({braces}), not an array or a single value.",
+                "tagged": "The top level cannot be a tagged value; wrap it in an object.",
+                "spaces": "No leading or trailing spaces.",
+                "nul": "An id cannot contain NUL characters."
+              },
+              "specField": "{name}: {type}{unique, select, true {, unique} other {}}{indexed, select, true {, indexed} other {}}",
+              "specUnique": "unique together: {fields}",
+              "noneDeclared": "none declared",
+              "uniqueGroups": "{count, plural, one {# unique groups} other {# unique groups}}",
+              "version": "Version",
+              "updated": "Updated",
+              "task": "Task",
+              "writesNotice": "What each step produced before LangGraph saved the next checkpoint, grouped by thread.",
+              "writesEmptyTitle": "No pending writes",
+              "writesEmptyText": "Agents using the document checkpointer record them here while a step runs.",
+              "messages": "Messages",
+              "saved": "Saved",
+              "checkpointsNotice": "Each row is a conversation’s state after one step of its agent, newest first and grouped by thread. Open one to read the conversation as the agent saw it.",
+              "checkpointsEmptyTitle": "No checkpoints yet",
+              "checkpointsEmptyText": "Agents using the document checkpointer save one here after every step.",
+              "collections": "Collections",
+              "origin": "Origin",
+              "namespacesEmptyTitle": "No document namespaces yet",
+              "namespacesEmptyText": "Modules get a namespace the first time they create a collection.",
+              "declaredFields": "Declared fields",
+              "collectionsEmptyTitle": "No collections in this namespace",
+              "collectionsEmptyText": "Collections are created by the module that owns them, with the fields and indexes it declares.",
+              "documentsEmptyTitle": "This collection is empty",
+              "documentsEmptyText": "Create a document to add one by hand, or let the owning module write here.",
+              "location": "Location",
+              "fields": "Fields",
+              "description": "JSON documents modules store per namespace and collection.",
+              "openCollection": "Open a collection to create documents in it.",
+              "agentsWrite": "Agents write checkpoints; create them by running the agent.",
+              "checkpointSummary": "{count, plural, one {# message} other {# messages}}{hasLast, select, true { · {last}} other {}}",
+              "thread": "Thread",
+              "create": "New document",
+              "dropCollectionAll": "Drops the {name} collection with every document in it. The module that owns it may recreate it empty on its next write, or fail if it expects the data there.",
+              "dropCollection": "Drops the {name} collection with its {count, plural, one {# document} other {# documents}}. The module that owns it may recreate it empty on its next write, or fail if it expects the data there.",
+              "removeDocument": "Removes {name}. The owning module gets \"not found\" the next time it reads it; for a run record or a checkpoint, that history is gone."
+            },
+            "bus": {
+              "kind": "{kind, select, kv {KV bucket} jobs {Jobs} bus {Bus} other {Stream}}",
+              "kvReadOnly": "This stream backs a key-value bucket. Removing a revision behind the bucket would corrupt its history, so its messages are read-only here. Change entries through the service that owns the bucket.",
+              "noSubjects": "No subjects",
+              "readOnly": "Read-only",
+              "readOnlyBadge": "read-only",
+              "copySubject": "Copy subject",
+              "sequence": "Sequence",
+              "published": "Published",
+              "stream": "Stream",
+              "payload": "Payload",
+              "emptyPayload": "Empty payload",
+              "headersOnly": "This message carries headers only.",
+              "truncated": "First {shown} of {size} shown. Download for the rest.",
+              "headers": "Headers{count, plural, =0 {} other { · #}}",
+              "noHeaders": "No headers.",
+              "description": "JetStream streams on the NATS network (bus topics, jobs, key-value buckets) and their stored messages.",
+              "messages": "Messages",
+              "consumers": "Consumers",
+              "lastMessage": "Last message",
+              "streamsEmptyTitle": "No JetStream streams",
+              "streamsEmptyText": "Streams appear when the bus, jobs or a key-value bucket first publish. If NATS runs without JetStream, enable it (-js) to persist messages.",
+              "seq": "Seq",
+              "noRevisions": "No revisions stored",
+              "noMessages": "No messages stored",
+              "noMessagesText": "The stream holds no messages: consumers acknowledged them, limits removed them, or nothing was published yet.",
+              "deleteWarning": "Removes message #{seq} from {stream}. Consumers that have not read it yet never will, and it cannot be restored.",
+              "subject": "Subject"
+            },
+            "email": {
+              "errors": {
+                "noRecipient": "Add at least one recipient.",
+                "notAddress": "Not an address: {addresses}",
+                "noSubject": "Add a subject.",
+                "noBody": "Write a message."
+              },
+              "to": "To",
+              "cc": "Cc",
+              "subject": "Subject",
+              "bodyPlaceholder": "Write your message…",
+              "message": "Message",
+              "withHtml": "Also send an HTML version",
+              "htmlVersion": "HTML version",
+              "html": "HTML",
+              "htmlPreview": "HTML preview",
+              "htmlPlaceholder": "{open}Hello{close}",
+              "footer": "Sent from the platform sender · recorded in the audit log",
+              "sending": "Sending…",
+              "send": "Send",
+              "attachments": "Attachments · {count}",
+              "description": "Send mail as the platform, and read the sent mail the email adapter keeps.",
+              "sent": "Sent",
+              "emptyTitle": "No sent mail to show",
+              "emptyText": "Compose sends through the configured email adapter. Sent messages are listed here only when the adapter keeps a copy: the filesystem adapter does, SMTP, SES and SendGrid do not.",
+              "from": "From {from}",
+              "compose": "Compose",
+              "deleteWarning": "This deletes the kept copy only. The message was already delivered and is not recalled."
+            },
+            "activityLog": {
+              "skipped": "Body {why, select, PATH_SKIPPED {not recorded for this path (it can carry secrets or raw values)} MULTIPART {not recorded (multipart upload)} DISABLED {body capture is disabled} other {{marker}}}{hasSize, select, true { · {size} bytes} other {}}.",
+              "nothingRecorded": "Nothing recorded",
+              "copyPath": "Copy path",
+              "duration": "Duration",
+              "at": "At",
+              "client": "Client",
+              "signedIn": "Signed in",
+              "yes": "yes",
+              "no": "no",
+              "raised": "Raised {error}",
+              "correlation": "Correlation",
+              "copyCorrelation": "Copy correlation id",
+              "queryParameters": "Query parameters",
+              "requestBody": "Request body",
+              "truncated": "Truncated when recorded.",
+              "otherAttributes": "Other attributes",
+              "label": "Activity log",
+              "description": "Every API request and recorded action, per actor: who called what, how it answered, how long it took.",
+              "lastActive": "Last active",
+              "actorsEmptyTitle": "No activity yet",
+              "actorsEmptyText": "Requests to the API are recorded here per actor as soon as anyone signs in or calls it.",
+              "method": "Method",
+              "took": "Took",
+              "when": "When",
+              "requestsEmptyTitle": "No requests recorded",
+              "requestsEmptyText": "This actor has no recorded activity yet."
+            },
+            "event": {
+              "copyIri": "Copy IRI",
+              "noPayload": "No payload",
+              "fields": "Fields",
+              "payload": "Payload",
+              "label": "Event store",
+              "description": "The engine’s append-only event log: every key set, object written, graph changed and agent run, by event type.",
+              "domain": "Domain",
+              "events": "Events",
+              "lastSeen": "Last seen",
+              "typesEmptyTitle": "No events recorded yet",
+              "typesEmptyText": "Services publish here as they work: keys set, objects written, graphs changed, agents run. Nothing has been published on this engine yet.",
+              "actor": "Actor",
+              "eventsEmptyTitle": "No event of this type matches",
+              "eventsEmptyText": "Search looks inside the payloads; clear it to see every event of this type, newest first."
+            },
+            "discovery": {
+              "leaseExpired": "expired {duration} ago",
+              "leaseRenews": "renews within {duration}",
+              "statusCount": "{count} {status}",
+              "agents": "Agents",
+              "jobs": "Jobs",
+              "agentsCount": "Agents · {count}",
+              "noAgent": "This instance exposes no agent.",
+              "jobsCount": "Jobs · {count}",
+              "concurrent": "×{count} concurrent",
+              "attempts": "{count, plural, one {# attempts} other {# attempts}}",
+              "timeout": "timeout {duration}",
+              "noJob": "No scheduled or triggered job.",
+              "dependsOn": "Depends on",
+              "descriptor": "Descriptor",
+              "description": "Remote modules registered on the NATS network, their instances and leases.",
+              "instances": "Instances",
+              "lease": "Lease",
+              "version": "Version",
+              "modulesEmptyTitle": "No module registered",
+              "modulesEmptyText": "Remote SDK modules appear here once they register with discovery on the NATS network (run_module with a discovery project).",
+              "instancesEmptyTitle": "No live instance",
+              "instancesEmptyText": "Every instance of this module has unregistered or let its lease expire.",
+              "deleteWarning": "This evicts the registration from discovery. A module that is still alive registers again under the same instance id on its next heartbeat, so evict crashed or stuck instances."
+            },
+            "modelRegistry": {
+              "free": "free",
+              "defaultTitle": "The engine’s default {kind} model",
+              "defaultBadge": "default {kind}",
+              "dimensions": "Dimensions",
+              "context": "Context",
+              "tokens": "tokens",
+              "maxOutput": "Max output",
+              "input": "Input",
+              "output": "Output",
+              "perMillion": "per M tokens",
+              "providersCount": "Providers · {count}",
+              "provider": "Provider",
+              "modelId": "Model id",
+              "inOutPerMillion": "In / out per M",
+              "copyModelId": "Copy model id",
+              "modalities": "Modalities",
+              "parameters": "Supported parameters",
+              "registryEntry": "Registry entry",
+              "description": "Chat and embedding models registered in this engine, by canonical id, with their providers and limits.",
+              "contextOut": "Context · out",
+              "dims": "{count} dims",
+              "inOutPrice": "In / out $/M",
+              "emptyTitle": "No model registered",
+              "emptyText": "Models appear here once modules register them at load (AI provider modules, for example).",
+              "providers": "Providers"
+            },
+            "dataset": {
+              "rows": "Rows",
+              "columns": "Columns",
+              "key": "Key",
+              "schema": "Schema",
+              "columnCount": "{count, plural, one {# columns} other {# columns}}",
+              "noRows": "No rows yet. Edit the table to paste CSV, or upload a file.",
+              "queryIn": "Query in <code>{namespace}</code>",
+              "copySql": "Copy the SQL",
+              "description": "Tables in the dataset warehouse, by namespace.",
+              "cols": "{count} cols",
+              "partitionedBy": "Partitioned by",
+              "primaryKey": "Primary key",
+              "tables": "Tables",
+              "namespacesEmptyTitle": "No datasets yet",
+              "namespacesEmptyText": "Modules create tables when they sync data. You can also create one from CSV as namespace/table.",
+              "tablesEmptyTitle": "No tables in this namespace",
+              "tablesEmptyText": "Create one from CSV: the header names the columns.",
+              "partitions": "Partitions",
+              "create": "New table",
+              "dropHint": "Drop CSV files named after a table, e.g. orders.csv, inside a namespace.",
+              "invalidName": "Letters, digits and \"_\", starting with a letter (namespace/table at the top level).",
+              "deleteWarningAll": "Drops {name} and all its rows from the warehouse. Jobs and queries reading it fail afterwards.",
+              "deleteWarning": "Drops {name} and all its {count, number} rows from the warehouse. Jobs and queries reading it fail afterwards."
+            },
+            "tripleStore": {
+              "triplesCount": "{count, number} triples",
+              "topOf": "top {shown} of {total, number}",
+              "triples": "Triples",
+              "predicates": "Predicates",
+              "classes": "Classes",
+              "prefixes": "Prefixes",
+              "emptyGraph": "This graph is empty. Edit it to add triples in Turtle.",
+              "queryWithSparql": "Query it with SPARQL",
+              "copySparql": "Copy a SPARQL query",
+              "description": "Named RDF graphs: ontologies, schema and instance data.",
+              "schemaReadOnly": "Schema · read-only",
+              "empty": "Empty",
+              "emptyTitle": "No named graphs",
+              "emptyText": "Create one from Turtle, or let a module load its ontologies.",
+              "create": "New graph",
+              "invalidName": "A graph name is an absolute IRI, e.g. {example} (no spaces, <, >, quotes or braces).",
+              "deleteWarning": "Drops the graph and every triple in it. Anything querying it, agents included, sees nothing afterwards.",
+              "deleteWarningCount": "Drops the graph and every triple in it ({count, number}). Anything querying it, agents included, sees nothing afterwards."
+            },
+            "sourceControl": {
+              "public": "public",
+              "private": "private",
+              "empty": "empty",
+              "description": "Repositories on the platform forge and the files on their default branch.",
+              "openRepository": "Open a repository to add files to it.",
+              "repositories": "Repositories",
+              "ownersEmptyTitle": "No repository on the forge",
+              "ownersEmptyText": "Repositories appear here once modules or users create them on the platform forge.",
+              "noDescription": "No description",
+              "repositoriesEmptyTitle": "No repository",
+              "repositoriesEmptyText": "This owner has no repository left.",
+              "folderEmptyText": "Create a file or drop files here: each one is committed to the default branch.",
+              "repository": "Repository",
+              "path": "Path",
+              "relativePath": "Use a relative path like docs/notes.md.",
+              "deleteRepository": "This deletes the repository and its whole history on the forge. Existing clones keep their copy.",
+              "deleteFile": "This commits the file’s removal on the default branch. Earlier versions stay in the repository history."
+            },
+            "vectorStore": {
+              "validation": {
+                "notObject": "A vector is a JSON object: {example}.",
+                "unknownFields": "Unknown fields: {fields}. Use vector, metadata, distance_metric.",
+                "emptyVector": "\"vector\" must be a non-empty list of numbers.",
+                "notNumber": "\"vector\" item {index} is not a number.",
+                "notJsonObject": "\"{key}\" must be a JSON object.",
+                "metric": "\"distance_metric\" must be one of {metrics}."
+              },
+              "sparkTitle": "First components of one stored vector",
+              "noVectorsYet": "No vectors yet",
+              "dimension": "Dimension",
+              "distance": "Distance",
+              "norm": "Norm",
+              "collectionsEmptyTitle": "No vector collections",
+              "collectionsEmptyText": "Collections appear when a module indexes embeddings. Writing a vector to a new collection creates it.",
+              "vectorsEmptyTitle": "This collection holds no vectors",
+              "vectorsEmptyText": "Add one with its vector and metadata, or let the indexing module write here.",
+              "embeds": "Embeds · {field}",
+              "copyText": "Copy text",
+              "description": "Embeddings and their metadata, by collection.",
+              "openCollection": "Open a collection to add vectors to it.",
+              "create": "New vector",
+              "deleteCollection": "Removes the {name} collection with its {count, plural, one {# vector} other {# vectors}} and their metadata. Searches against it fail until a module recreates and refills it.",
+              "deleteCollectionAll": "Removes the {name} collection with every vector and their metadata. Searches against it fail until a module recreates and refills it.",
+              "deleteVector": "Removes {name} and its metadata. It stops matching similarity searches at once."
+            },
+            "codingEnvironment": {
+              "agentReady": "Agent ready",
+              "agentNotReady": "Agent not ready",
+              "noOwner": "No owner recorded",
+              "createdAt": "Created <time></time>",
+              "owner": "Owner",
+              "description": "Developer workspaces provisioned on the orchestrator, across every user, and the templates they start from.",
+              "template": "Template",
+              "environmentsEmptyTitle": "No coding environment",
+              "environmentsEmptyText": "Workspaces show up here once a user provisions one from a template.",
+              "activeVersion": "Active version",
+              "templatesEmptyTitle": "No template",
+              "templatesEmptyText": "The orchestrator offers no template to provision workspaces from.",
+              "deleteWarning": "This destroys the workspace on the orchestrator: its disk, running processes and any work not pushed from it are lost."
+            },
+            "snapshots": {
+              "restoreTitle": "Restore from snapshot",
+              "snapshotOf": "Snapshot of {date}",
+              "oneGraph": "One graph",
+              "graph": "Graph",
+              "graphOption": "{iri} ({count, number} triples)",
+              "everything": "Everything ({count} graphs)",
+              "started": "Snapshot started (run {run}). It appears below when it finishes.",
+              "restoreStarted": "Restore started (run {run}).",
+              "unavailable": {
+                "off": "Snapshots are off: they need object storage and {setting}.",
+                "unsupported": "This triple store keeps no named graphs it can clear one by one: snapshots are not available.",
+                "noJobs": "The job host is unavailable: snapshots run as Orchestrations jobs."
+              },
+              "title": "Snapshots",
+              "intro": "Every named graph, written to object storage{hasSchedule, select, true { on schedule {schedule}{hasTimeZone, select, true { ({timeZone})} other {}}} other {}}{hasRetention, select, true {; the {retention} newest are kept} other {}}.",
+              "snapshotNow": "Snapshot now",
+              "noSnapshot": "No snapshot yet.",
+              "graphs": "Graphs",
+              "triples": "Triples",
+              "status": "{status, select, complete {Complete} running {Running} failed {Failed} other {Incomplete}}",
+              "restoreButton": "Restore…",
+              "latestRuns": "Latest runs",
+              "runJob": "{job, select, triple_store_snapshot {Snapshot} other {Restore}}",
+              "confirmGraphTitle": "Restore this graph?",
+              "confirmGraphText": "{graph} is cleared, then reloaded from the snapshot of {date}. Changes made since are lost. Other graphs are not touched.",
+              "restoreGraph": "Restore graph",
+              "warnAllTitle": "Restore the whole store?",
+              "warnAllText": "Every one of the {count} graphs of this snapshot, system graphs included, is cleared and reloaded. Changes made to them since {date} are lost. Graphs created after the snapshot are kept.",
+              "confirmAllTitle": "Confirm: restore everything",
+              "confirmAllText": "This replaces every graph of the snapshot. It cannot be undone.",
+              "restoreEverything": "Restore everything"
+            },
+            "readModel": {
+              "summary": "{graphs, plural, one {# graph} other {# graphs}} · {counted, plural, other {# counted}} · {indexed, plural, other {# indexed}} · {ontologies, plural, one {# ontology} other {# ontologies}}",
+              "startedInline": "Rebuild started in the API (no job host). The figures below update when it ends.",
+              "started": "Rebuild started (run {run}).",
+              "title": "Read model",
+              "intro": "What the Knowledge graph and Ontology pages list, count and search, derived from the triple store. A graph is counted again on every insert or delete through the triple store, or from its page’s Recount.",
+              "recountEverything": "Recount everything",
+              "rebuild": "Rebuild",
+              "recount": "Recount",
+              "noJobHost": "The job host is unavailable: Rebuild runs in the API.",
+              "rebuilding": "rebuilding",
+              "lastRebuilt": "Last rebuilt here {ago}: {counted, plural, other {# counted}}, {removed, plural, other {# removed}}{failed, plural, =0 {} other {, # failed}}.",
+              "latestRuns": "Latest runs"
+            }
+          },
+          "model": {
+            "unknownTime": "Unknown time"
+          },
+          "dashboards": {
+            "datasetsSubtitle": "Tables in the dataset warehouse, by namespace.",
+            "tableBrowseTitle": "Replace the rows from CSV, upload a file or delete the table",
+            "browseAndEdit": "Browse and edit",
+            "datasetsLoadFailed": "Failed to load datasets",
+            "datasetsBrowseTitle": "Create, upload and delete tables",
+            "vectorsSubtitle": "Every collection of the vector store, by placement.",
+            "collectionDeleted": "{name} deleted",
+            "collectionBrowseTitle": "Write vectors as JSON, download or delete them one by one",
+            "collectionsLoadFailed": "Failed to load collections",
+            "vectorsBrowseTitle": "Browse the collections and their raw vectors",
+            "newCollection": "New collection",
+            "collectionCreated": "{name} created",
+            "graphSubtitle": "Named graphs of the triple store, by role.",
+            "graphBrowseTitle": "Create a graph by IRI, replace its Turtle or delete it"
+          },
+          "viewers": {
+            "checkpoint": {
+              "showAll": "Show all {count, number} characters",
+              "tool": "tool",
+              "toolNamed": "Tool · {name}",
+              "role": "{role, select, human {User} ai {Assistant} tool {Tool} other {System}}",
+              "error": "error",
+              "tokensTitle": "Tokens in → out",
+              "tokens": "{input, number} → {output, number} tokens",
+              "cut": "Cut at {limit, number} of {count, number} characters.",
+              "noValue": "No value (a signal for the next step).",
+              "step": "Step",
+              "sourceHint": "{source, select, input {Saved when the input arrived, before any step ran} loop {Saved after a step of the graph} update {Saved by a manual state update} other {Copied from another checkpoint}}",
+              "saved": "Saved",
+              "messages": "Messages",
+              "tokensLabel": "Tokens",
+              "agent": "Agent",
+              "thread": "Thread",
+              "copyThread": "Copy thread id",
+              "namespace": "Namespace",
+              "checkpoint": "Checkpoint",
+              "copyCheckpoint": "Copy checkpoint id",
+              "previous": "Previous",
+              "stepBefore": "The step before",
+              "firstStep": "First step of the thread",
+              "views": "Checkpoint views",
+              "tabs": {
+                "conversation": "Conversation",
+                "state": "State",
+                "writes": "Pending writes",
+                "metadata": "Metadata"
+              },
+              "noMessagesTitle": "No messages at this step",
+              "noMessagesText": "The state has no message list yet; the Input step of a thread is often empty.",
+              "noStateTitle": "No other state",
+              "noStateText": "Everything this agent keeps is in the conversation.",
+              "noWritesTitle": "No pending writes",
+              "noWritesText": "Writes are what the next step produced before LangGraph saved the following checkpoint."
+            },
+            "json": {
+              "moreChars": "{count} more",
+              "items": "{count, plural, one {# items} other {# items}}",
+              "keys": "{count, plural, one {# key} other {# keys}}",
+              "copyValue": "Copy value",
+              "copyAsJson": "Copy as JSON",
+              "showMore": "Show {count} more of {hidden}",
+              "expandAll": "Expand all",
+              "copyJson": "Copy JSON"
+            },
+            "email": {
+              "noSubject": "(no subject)",
+              "from": "From",
+              "to": "To",
+              "cc": "Cc",
+              "sent": "Sent",
+              "bodyFormat": "Body format",
+              "html": "HTML",
+              "text": "Text",
+              "body": "Email body"
+            },
+            "preview": {
+              "valueHidden": "Value hidden",
+              "revealing": "Revealing…",
+              "reveal": "Reveal",
+              "revealText": "Revealing shows the value for {seconds} seconds and records it in the audit log.",
+              "nothing": "Nothing to preview",
+              "truncated": "Showing the first {shown}{hasSize, select, true { of {size}} other {}}.{download, select, true { Download for the whole value.} other {}}"
+            },
+            "binary": {
+              "unavailable": "Preview unavailable",
+              "title": "Binary content",
+              "notText": "Not text",
+              "showHex": "Show hex dump",
+              "firstShown": "First {size} shown."
+            },
+            "triples": {
+              "filter": "Filter triples",
+              "shownOfTotal": "{shown, number} shown · first {loaded, number} of {total, number}",
+              "shownOf": "{shown, number} of {loaded, number}",
+              "subject": "Subject",
+              "predicate": "Predicate",
+              "object": "Object"
+            },
+            "vector": {
+              "dimensions": "<strong>{count}</strong> dimensions",
+              "norm": "norm <strong>{value}</strong>",
+              "min": "min <strong>{value}</strong>",
+              "max": "max <strong>{value}</strong>",
+              "firstOf": "First {shown} of {dimension} components",
+              "shown": "{count} components shown",
+              "metadata": "Metadata",
+              "components": "Vector components"
+            }
+          }
+        },
+        "views": {
+          "overview": {
+            "title": "Overview",
+            "description": "Health of the kernel services, modules and the NATS network"
+          },
+          "services": {
+            "title": "Services",
+            "description": "Kernel services and their adapters"
+          },
+          "modules": {
+            "title": "Modules",
+            "description": "Engine and remote modules, their leases and readiness"
+          },
+          "agents": {
+            "title": "Agents",
+            "description": "Agents of the engine and of remote modules"
+          },
+          "orchestrations": {
+            "title": "Orchestrations",
+            "description": "Jobs and workflows of the modules: their schedules, runs and failures"
+          },
+          "nats": {
+            "title": "NATS",
+            "description": "The broker, its connections and JetStream"
+          },
+          "traces": {
+            "title": "Traces",
+            "description": "Search traces and read their spans, or follow calls live"
+          },
+          "events": {
+            "title": "Activity",
+            "description": "What happened on the platform: the event log, its figures and its types"
+          },
+          "requests": {
+            "title": "Requests",
+            "description": "Who called the API: every request, its status and duration, by actor"
+          }
+        },
+        "tracesModes": {
+          "search": "Search",
+          "live": "Live"
+        },
+        "failed": {
+          "access": "Access",
+          "thisView": "This view"
+        },
+        "ui": {
+          "sourceUnavailable": "<strong>{label} unavailable.</strong> {reason}",
+          "refresh": "Refresh",
+          "manual": "manual"
+        },
+        "format": {
+          "expired": "expired",
+          "expiresInMinutes": "in {minutes}m {seconds}s",
+          "expiresInSeconds": "in {seconds}s"
+        },
+        "sources": {
+          "engine": "Engine",
+          "nats": "NATS services",
+          "discovery": "Discovery",
+          "nats_monitor": "NATS monitoring"
+        },
+        "overview": {
+          "atAGlance": "At a glance",
+          "kernelServing": "Kernel services serving",
+          "natsInstances": "{count} NATS instances",
+          "requestsServed": "Requests served",
+          "sinceStarted": "since each instance started",
+          "engineModules": "Engine modules",
+          "remoteModules": "Remote modules",
+          "readyOf": "{ready} ready of {total}",
+          "natsHint": "{connections} connections · up {uptime}",
+          "monitoringUnavailable": "monitoring unavailable",
+          "tracing": "Tracing",
+          "on": "On",
+          "off": "Off",
+          "openJaeger": "Open Jaeger",
+          "telemetryOff": "telemetry.enabled is off",
+          "streams": "{count, plural, one {# stream} other {# streams}}",
+          "jetstreamHint": "{consumers} consumers · {messages} messages",
+          "sources": "Sources",
+          "sourcesDescription": "Where this dashboard reads from.",
+          "reachable": "Reachable"
+        },
+        "services": {
+          "status": {
+            "serving": "Serving",
+            "silent": "No responders",
+            "not_exposed": "Not on NATS"
+          },
+          "service": "Service",
+          "adapters": "Adapters",
+          "natsService": "NATS service",
+          "instances": "Instances",
+          "requests": "Requests",
+          "errors": "Errors",
+          "avgLatency": "Avg latency",
+          "started": "v{version} · started {started}",
+          "endpoint": "Endpoint",
+          "subject": "Subject",
+          "avg": "Avg",
+          "lastError": "Last error",
+          "footnote": "Counters are per instance since it started. Domain errors travel in the reply body and are not counted here."
+        },
+        "modules": {
+          "engineTitle": "Engine modules",
+          "engineDescription": "Loaded in the engine process this API runs in.",
+          "noEngine": "No modules loaded.",
+          "module": "Module",
+          "name": "Name",
+          "agents": "Agents",
+          "orchestrations": "Orchestrations",
+          "ontologies": "Ontologies",
+          "jobs": "Jobs",
+          "remoteTitle": "Remote modules",
+          "remoteDescription": "Registered in NATS discovery, one row per module.",
+          "noRemote": "No module instance is registered.",
+          "instances": "Instances",
+          "version": "Version",
+          "nextLeaseExpiry": "Next lease expiry",
+          "instance": "Instance",
+          "contract": "Contract",
+          "leaseExpiry": "Lease expiry",
+          "evictLabel": "Evict {instance}",
+          "evictTitle": "Remove this registration (crashed or stuck instances)",
+          "evict": "Evict",
+          "evictNoun": "instance",
+          "evictWarning": "Its registration is removed from discovery. A live process registers again under the same instance id on its next heartbeat, so evicting is for crashed or stuck registrations; runs it owns are not stopped."
+        },
+        "nats": {
+          "version": "Version",
+          "uptime": "Uptime",
+          "connections": "Connections",
+          "sinceStart": "{count} since start",
+          "subscriptions": "Subscriptions",
+          "messagesInOut": "Messages in / out",
+          "bytesInOut": "Bytes in / out",
+          "memoryCpu": "Memory / CPU",
+          "slowConsumers": "Slow consumers",
+          "maxPayload": "Max payload",
+          "jetstreamOn": "JetStream on",
+          "jetstreamOff": "JetStream off",
+          "name": "Name",
+          "address": "Address",
+          "client": "Client",
+          "subs": "Subs",
+          "msgsInOut": "Msgs in / out",
+          "pending": "Pending",
+          "unnamed": "(unnamed)",
+          "streams": "Streams",
+          "consumers": "Consumers",
+          "messages": "Messages",
+          "storage": "Storage",
+          "inMemory": "{size} in memory",
+          "apiRequests": "API requests",
+          "errors": "{count} errors",
+          "stream": "Stream",
+          "kind": "Kind",
+          "subjects": "Subjects",
+          "bytes": "Bytes",
+          "seq": "Seq",
+          "consumer": "Consumer",
+          "filter": "Filter",
+          "ackPending": "Ack pending",
+          "redelivered": "Redelivered",
+          "waiting": "Waiting",
+          "serverTitle": "Server",
+          "serverDescription": "From the broker’s monitoring endpoint (/varz).",
+          "connectionsDescription": "Every client connected to the broker (/connz).",
+          "jetstreamTitle": "JetStream",
+          "jetstreamDescription": "Streams and their consumers (/jsz): discovery KV, jobs, bus."
+        },
+        "traffic": {
+          "toolbar": "Live traffic",
+          "kind": "Kind",
+          "allKinds": "All kinds",
+          "filterPlaceholder": "Filter by subject, service, caller, error, trace…",
+          "errorsOnly": "Errors only",
+          "byService": "By service",
+          "callsInView": "{count, plural, one {# call in view} other {# calls in view}}",
+          "nothingYet": "Nothing yet",
+          "nothingYetDescription": "Start live traffic to see calls per service.",
+          "serviceMethod": "Service.method",
+          "calls": "Calls",
+          "errors": "Errors",
+          "avgLatency": "Avg latency",
+          "bytes": "Bytes",
+          "recentCalls": "Recent calls",
+          "recentCallsDescription": "Newest first. A call with a trace opens it.",
+          "noCalls": "No calls match",
+          "noCallsDescription": "Clear the filters, or wait for calls.",
+          "time": "Time",
+          "caller": "Caller",
+          "request": "Request",
+          "reply": "Reply",
+          "latency": "Latency",
+          "status": "Status",
+          "trace": "Trace",
+          "stop": "Stop",
+          "start": "Start live traffic",
+          "resume": "Resume",
+          "pause": "Pause",
+          "clear": "Clear",
+          "paused": "{label} (paused)",
+          "connecting": "Connecting…",
+          "stopped": "Stopped",
+          "ended": "Ended: {reason}",
+          "streamEnded": "stream ended",
+          "dropped": "{count} dropped (viewer too slow)",
+          "footnote": "Metadata only: payloads and tokens are never read. From traces, each call is its span (the caller is the process that made it; a file transfer is one row with its total size). From the NATS bus (fallback), the API receives every reply while this runs; stop it when you are done.",
+          "adminRequired": "Platform admin role required",
+          "live": "Live",
+          "liveFrom": "Live from {source, select, traces {traces} nats {the NATS bus} other {{source}}}",
+          "liveFromSkipped": "Live from {source, select, traces {traces} nats {the NATS bus} other {{source}}} (tracing unavailable: {why})"
+        },
+        "tracesPage": {
+          "modesLabel": "Traces modes"
+        },
+        "runStatus": {
+          "ACCEPTED": "Accepted",
+          "QUEUED": "Queued",
+          "RUNNING": "Running",
+          "RETRYING": "Retrying",
+          "CANCELLING": "Cancelling",
+          "SUCCEEDED": "Succeeded",
+          "SKIPPED": "Skipped",
+          "FAILED": "Failed",
+          "CANCELLED": "Cancelled",
+          "TIMED_OUT": "Timed out"
+        },
+        "agents": {
+          "filters": {
+            "all": "All",
+            "active": "Running",
+            "failed": "Failed",
+            "succeeded": "Succeeded",
+            "cancelled": "Cancelled"
+          },
+          "unknownCaller": "unknown",
+          "statusFilter": "Run status",
+          "noRuns": "No agent runs match",
+          "noRunsDescription": "Runs appear here when a caller (Nexus, another module) invokes an agent a module hosts over NATS.",
+          "runs": "Agent runs",
+          "agent": "Agent",
+          "invocation": "Invocation",
+          "caller": "Caller",
+          "submitted": "Submitted",
+          "duration": "Duration",
+          "selected": "Selected agent run",
+          "copyKey": "Copy run key",
+          "module": "Module",
+          "took": "Took",
+          "thread": "Thread",
+          "owner": "Owner instance",
+          "finished": "Finished",
+          "events": "Events",
+          "noEvents": "No events yet",
+          "noEventsDescription": "Streamed runs record each event as the agent emits it.",
+          "openTrace": "Open trace",
+          "cancelHint": "Ask the owning host to stop it",
+          "cancelTitle": "Cancel {agent}?",
+          "cancelling": "Cancelling…",
+          "cancelRun": "Cancel run",
+          "keepRunning": "Keep running",
+          "cancelBody": "<code>{invocation}</code>: the host that owns this run (<code>{owner}</code>) stops it at its next step and records it as cancelled. Whatever the agent already did (tool calls, writes) is not undone. Recorded in the audit log.",
+          "cancelSent": "Cancellation sent to {agent}",
+          "auditRecorded": "Recorded in the audit log",
+          "summary": "{count, plural, one {# run} other {# runs}} shown · {running} running",
+          "intro": "Remote agent runs across the modules that host agents.",
+          "allRuns": "All runs",
+          "loadOlder": "Load older runs"
+        },
+        "infrastructure": {
+          "loading": "Loading architecture…",
+          "diagramsTitle": "Diagrams",
+          "layersTitle": "Layers",
+          "diagramsSubtitle": "The ABI code as a graph of its components and dependencies.",
+          "layersSubtitle": "The ABI code as layered planes, from the kernel to the apps.",
+          "page": "ABI infrastructure",
+          "mobileNav": "Architecture & inspector",
+          "aside": "Architecture and inspector",
+          "entireSystem": "Entire system",
+          "exitFocus": "Exit focus",
+          "fitView": "Fit view",
+          "zoomIn": "Zoom in",
+          "zoomOut": "Zoom out",
+          "resetView": "Reset view",
+          "diagramsHelp": "Drag to pan · Scroll to zoom · Hover links for details",
+          "layersHelp": "Drag to orbit · Scroll to zoom · Hover links for details",
+          "snapshot": "Source snapshot · {count, plural, one {# component} other {# components}}{dependencies, select, true { · Dependencies shown} other {}}",
+          "menuFile": "File",
+          "menuExport": "Export architecture…",
+          "menuView": "View",
+          "decompose": "Decompose",
+          "dependencies": "Dependencies",
+          "sidebar": "Sidebar",
+          "tabArchitecture": "Architecture",
+          "tabInspector": "Inspector",
+          "searchComponents": "Search components",
+          "findComponent": "Find a component…",
+          "files": "{count, plural, one {# file} other {# files}}",
+          "filesFunctions": "{files, plural, one {# file} other {# files}} · {functions, plural, one {# function} other {# functions}}",
+          "noMatching": "No matching components.",
+          "noMatch": "No components match “{search}”.",
+          "eyebrowComponent": "COMPONENT",
+          "eyebrowLayer": "LAYER OVERVIEW",
+          "eyebrowSystem": "SYSTEM OVERVIEW",
+          "systemTitle": "ABI architecture",
+          "systemDescription": "Five logical layers, from applications to infrastructure adapters. Select a layer to bring its plane into focus.",
+          "metrics": {
+            "files": "Source files",
+            "lines": "Lines of code",
+            "classes": "Classes",
+            "functions": "Functions",
+            "tests": "Test files",
+            "components": "Components"
+          },
+          "metricNote": "Python only · lines include comments and blanks · test files are counted, not executed.",
+          "backToLayer": "← All components in this layer",
+          "dependsOn": "Depends on",
+          "noOutbound": "No cross-component dependencies resolved.",
+          "usedBy": "Used by",
+          "relationships": "{count, plural, one {# extracted relationship} other {# extracted relationships}}",
+          "noInbound": "No incoming dependencies resolved.",
+          "sourceFiles": "Source files ({count})",
+          "about": "About this map",
+          "aboutEdges": "{count, plural, one {# resolved component dependency} other {# resolved component dependencies}}. Dynamic wiring may be absent.",
+          "diagramLabel": "ABI architecture diagram",
+          "nodeLabel": "{component}, {layer}, {files, plural, one {# file} other {# files}}",
+          "sceneLabel": "Interactive ABI architecture. Use the layer and component buttons for keyboard navigation.",
+          "sceneUnavailable": "3D rendering is unavailable. You can still explore every layer, component and dependency in the panels."
+        },
+        "events": {
+          "gitAuthor": "git author {hash}",
+          "filter": {
+            "none": "None",
+            "all": "All {count}",
+            "some": "{visible} of {total}"
+          },
+          "views": {
+            "2d": "2D view",
+            "3d": "3D view"
+          },
+          "params": {
+            "processCount": {
+              "label": "Processes",
+              "hint": "How many of the most recent matching processes to draw. Each one fans out into its own BFO buckets; shared participants, sites and tools are drawn once."
+            },
+            "toolbarLayout": {
+              "label": "Toolbar layout",
+              "hint": "Arrange search and filters in a row or a column.",
+              "options": {
+                "row": "Horizontal",
+                "column": "Vertical"
+              }
+            },
+            "physics": {
+              "label": "Physics",
+              "hint": "Run the force simulation."
+            },
+            "clusterBy": {
+              "label": "Cluster by",
+              "hint": "Pull related nodes into groups.",
+              "options": {
+                "none": "Nothing",
+                "process": "Process",
+                "bucket": "BFO bucket"
+              }
+            },
+            "clusterPull": {
+              "label": "Cluster pull",
+              "hint": "How tightly each group is drawn together."
+            },
+            "linkDistance": {
+              "label": "Link length",
+              "hint": "Target distance between connected nodes."
+            },
+            "repulsion": {
+              "label": "Repulsion",
+              "hint": "How strongly nodes push away from one another."
+            },
+            "nodeMinGap": {
+              "label": "Node spacing",
+              "hint": "Minimum gap between nodes."
+            },
+            "settleMs": {
+              "label": "Settle time",
+              "hint": "How long nodes move before the layout freezes."
+            },
+            "legend": {
+              "label": "BFO legend",
+              "hint": "Show the BFO colour key."
+            },
+            "zoom": {
+              "label": "Default zoom",
+              "hint": "Initial and reset canvas scale."
+            }
+          },
+          "paramsButton": "Graph parameters",
+          "viewTabs": "Graph view",
+          "view3dHelp": "Every cluster gets its own depth, projected in perspective. Drag the background to orbit; nodes cannot be dragged while orbiting.",
+          "view2dHelp": "The flat view. Drag the background to pan, drag a node to move it.",
+          "resetDefaults": "Reset to defaults",
+          "nothingToFilter": "Nothing to filter",
+          "showInstances": "Show {type} instances",
+          "noInstances": "No instances",
+          "clearAll": "Clear all",
+          "temporal": "Temporal",
+          "noRange": "No range",
+          "rangeStart": "Range start",
+          "rangeEnd": "Range end",
+          "searchProcesses": "Search processes…",
+          "typeAtLeast": "Type at least {count} characters to search",
+          "noMatches": "No matches",
+          "processes": "Processes",
+          "classes": "Classes",
+          "bfoBuckets": "BFO buckets",
+          "help3d": "drag to orbit · double-click a process to focus · Ctrl + scroll to zoom",
+          "help2d": "drag to pan · drag a node to move it · double-click a process to focus · Ctrl + scroll to zoom",
+          "zoomIn": "Zoom in",
+          "zoomOut": "Zoom out",
+          "resetView": "Reset view",
+          "inspect": "Inspect",
+          "sharedBy": "· shared by {count} processes",
+          "noPayload": "No payload field maps to this bucket. The event is stored as a flat <code>LogProcess</code> record, so this gap is an ontology gap, not a rendering one.",
+          "focusProcess": "Focus this process"
+        },
+        "traces": {
+          "attributeGroups": {
+            "abi": "ABI",
+            "messaging": "Messaging",
+            "rpc": "RPC",
+            "http": "HTTP",
+            "db": "Database",
+            "otel": "OpenTelemetry",
+            "other": "Other"
+          },
+          "lookbacks": {
+            "15m": "Last 15 min",
+            "1h": "Last hour",
+            "6h": "Last 6 hours",
+            "24h": "Last 24 hours",
+            "7d": "Last 7 days"
+          },
+          "copyValue": "Copy value",
+          "closeSpan": "Close span",
+          "duration": "Duration",
+          "self": "Self",
+          "startsAt": "Starts at",
+          "ofTrace": "Of the trace",
+          "span": "Span",
+          "copySpanId": "Copy span id",
+          "parent": "Parent",
+          "notInTrace": "Not in this trace",
+          "root": "root",
+          "children": "Children",
+          "events": "Events · {count}",
+          "resource": "Resource",
+          "links": "Links · {count}",
+          "trace": "Trace",
+          "copyTraceId": "Copy trace id",
+          "started": "Started",
+          "spans": "Spans",
+          "errors": "Errors",
+          "errCount": "{count} err",
+          "openInTraces": "Open in Traces",
+          "jaeger": "Jaeger",
+          "notFound": "Trace not found",
+          "loadFailed": "Could not load the trace",
+          "notFoundDescription": "It may not be exported yet (spans arrive within a second or two), or the tracing backend no longer keeps it.",
+          "selectedSpan": "Selected span",
+          "errorCount": "{count, plural, one {# error} other {# errors}}",
+          "spansAgo": "{count, plural, one {# span} other {# spans}} · ",
+          "list": "Traces",
+          "intro": "Every request, NATS call, job and agent run, end to end across processes.",
+          "goTo": "Go to trace id",
+          "searchAgain": "Search again",
+          "path": "Path",
+          "search": "Search",
+          "service": "Service",
+          "allServices": "All services",
+          "operation": "Operation",
+          "allOperations": "All operations",
+          "timeWindow": "Time window",
+          "minMs": "Min ms",
+          "minMsLabel": "Minimum duration in ms",
+          "errorsOnly": "Errors only",
+          "noMatch": "No traces match",
+          "noMatchDescription": "Widen the time window, pick another service, or clear the duration and error filters.",
+          "scatter": "Traces by start time and duration",
+          "expand": "Expand",
+          "collapse": "Collapse",
+          "error": "Error",
+          "group": {
+            "calls": "{count} calls to {name}",
+            "totals": "{total} in total, {average} on average, {longest} at most",
+            "every": "one every {every}",
+            "range": "from +{start} to +{end}",
+            "failed": "{count} failed",
+            "fold": "Fold calls",
+            "unfold": "Unfold calls",
+            "total": "{total} total",
+            "everyShort": " · every {every}"
+          },
+          "filterPlaceholder": "Filter spans (name, service, attribute)",
+          "filterLabel": "Filter spans",
+          "countMatches": "{matches} of {total, plural, one {# span} other {# spans}}",
+          "count": "{total, plural, one {# span} other {# spans}}",
+          "folded": " · {count} folded",
+          "truncated": " (truncated)",
+          "resetZoom": "Reset zoom",
+          "unfoldHint": "Show repeated calls one by one",
+          "foldHint": "Fold repeated calls into one row",
+          "foldLabel": "Fold repeated calls",
+          "expandAll": "Expand all",
+          "collapseAllHint": "Collapse all (then open one level at a time)",
+          "collapseAll": "Collapse all",
+          "serviceOperation": "Service · operation"
+        },
+        "orchestrations": {
+          "paused": "Paused",
+          "pausedAutomatically": "Paused automatically",
+          "pauseReason": "{failures, plural, one {# failed run} other {# failed runs}}{since, select, none {} other { since {since}}}{reason, select, none {} other {: {reason}}}",
+          "trigger": {
+            "schedule": "Schedule",
+            "manual": "Manual",
+            "event": "Event",
+            "unknown": "Unknown"
+          },
+          "kind": {
+            "job": "orchestration",
+            "workflow": "workflow",
+            "pipeline": "pipeline"
+          },
+          "type": {
+            "automation": "Automation",
+            "event": "Event",
+            "manual": "Manual"
+          },
+          "typeFilter": {
+            "all": "All jobs",
+            "automation": "Automations",
+            "manual": "Manual",
+            "event": "Events"
+          },
+          "dueNow": "due now",
+          "inDuration": "in {duration}",
+          "inMinutesSeconds": "in {minutes} min {seconds} s",
+          "lastRuns": "Last {count} runs",
+          "runLabel": "{status} run {id}",
+          "views": {
+            "overview": "Overview",
+            "runs": "Runs",
+            "jobs": "Jobs"
+          },
+          "viewDescriptions": {
+            "overview": "At a glance: the figures, the timeline, what runs next and the last runs",
+            "jobs": "The jobs and workflows of the modules: their schedules, runs and failures",
+            "runs": "Every run of the last 7 days (how long runs are kept), newest first: open one for its timeline, logs and result"
+          },
+          "failures": {
+            "named": "{names}{more, plural, =0 {} other { and # more}}",
+            "summary": "{count, plural, one {# run} other {# runs}}{more, select, true {+} other {}} failed{since, select, none {} other { since {since}}} · {named}",
+            "show": "Show {count} failed {plural, select, one {run} other {runs}}"
+          },
+          "started": "Started {job}",
+          "auditRecorded": "Recorded in the audit log",
+          "cancelSent": "Cancellation sent to {job}",
+          "cancelSentDetail": "The run stops at its next check",
+          "allModules": "All modules",
+          "pauseFailed": "Could not {action, select, resume {resume} other {pause}} {name}",
+          "pausedToast": "{name} paused",
+          "resumedToast": "{name} resumed",
+          "pausedDetail": "Its ticks are recorded skipped, for the whole platform",
+          "resumedDetail": "Its schedule runs again",
+          "module": "Module",
+          "typePicker": "Type",
+          "badge": "{kind} · {type}",
+          "runNow": "Run now",
+          "countRuns": "{total, plural, one {# run} other {# runs}}",
+          "countRunsOf": "{shown} of {total, plural, one {# run} other {# runs}}",
+          "countJobs": "{total, plural, one {# orchestration} other {# orchestrations}}",
+          "countJobsOf": "{shown} of {total, plural, one {# orchestration} other {# orchestrations}}",
+          "viewsLabel": "Orchestrations views",
+          "notDeclared": "This job is not declared by any loaded or registered module anymore.",
+          "loading": "Loading orchestrations…",
+          "periodLast": "in the last {hours} h",
+          "periodFrame": "in this {hours} h frame",
+          "toolbar": "Orchestrations toolbar",
+          "search": "Search orchestrations…",
+          "runsToolbar": "Runs toolbar",
+          "onlyStatuses": "Only the {statuses} runs.",
+          "showEveryRun": "Show every run",
+          "table": {
+            "columns": {
+              "name": "Orchestration",
+              "module": "Module",
+              "kind": "Kind",
+              "type": "Schedules/Sensors",
+              "recent": "Recent runs",
+              "last": "Last run",
+              "next": "Next run",
+              "status": "Status"
+            },
+            "state": {
+              "running": "Running",
+              "queued": "Queued",
+              "failed": "Last run failed",
+              "idle": "Idle"
+            },
+            "none": "None",
+            "never": "Never",
+            "export": {
+              "name": "Orchestration",
+              "module": "Module",
+              "kind": "Kind",
+              "type": "Type",
+              "schedule": "Schedule",
+              "next": "Next run",
+              "status": "Status",
+              "last": "Last run",
+              "lastStatus": "Last run status"
+            },
+            "exportTitle": "Orchestrations",
+            "pauseSchedule": "Pause {name}’s schedule",
+            "resumeSchedule": "Resume {name}’s schedule",
+            "activeAdmin": "Active: a platform admin pauses it",
+            "pausedAdmin": "Paused: a platform admin resumes it",
+            "autoPaused": "{reason}. A test run every few hours resumes it once it succeeds. {hint}",
+            "active": "Active",
+            "paused": "Paused",
+            "empty": "No orchestrations yet",
+            "emptyDescription": "Modules declare jobs with JobDescriptor or the @job decorator, and workflows with @workflow; they show up here with their schedules and runs.",
+            "label": "Orchestrations",
+            "schedule": "Schedule",
+            "run": "Run",
+            "noun": "orchestrations",
+            "instances": "{count, plural, one {# live instance} other {# live instances}}",
+            "remote": "remote{count, plural, =1 {} other { ×#}}",
+            "stopLabel": "Stop {name}",
+            "stop": "Stop",
+            "runLabel": "Run {name} now",
+            "mayNotRun": "You may not start it here"
+          },
+          "runsTable": {
+            "columns": {
+              "job": "Orchestration",
+              "trigger": "Type",
+              "started": "Started",
+              "duration": "Duration",
+              "attempt": "Attempt",
+              "status": "Status",
+              "module": "Module",
+              "run": "Run"
+            },
+            "empty": "No runs yet",
+            "emptyDescription": "Runs appear here as soon as a host picks up a trigger: a schedule tick, an event, or Run now.",
+            "search": "Search runs...",
+            "label": "Runs",
+            "noun": "runs",
+            "waited": "{started} · waited {delay}"
+          },
+          "detail": {
+            "lastRun": "Last run {status}",
+            "openRun": "Open the run",
+            "autoPaused": "Paused automatically after {reason}. A test run every few hours resumes it once it succeeds.",
+            "lastSkipped": "Last had nothing to do",
+            "schedule": "Schedule",
+            "tickInput": "Each tick starts the run with this input",
+            "input": "input",
+            "next": "next",
+            "noTrigger": "No trigger: runs only when started (Run now, the SDK, or another job).",
+            "health": "Health",
+            "successOver": "success over the last {count} finished",
+            "noFinished": "no finished run yet",
+            "failures": "Failures",
+            "avgDuration": "Avg duration",
+            "running": "Running",
+            "queued": "Queued",
+            "pickedUp": "Picked up",
+            "pickedUpTitle": "Triggers a host took and has not finished or acknowledged yet",
+            "configuration": "Configuration",
+            "runsAtOnce": "Runs at once",
+            "attempts": "Attempts",
+            "timeout": "Timeout",
+            "none": "none",
+            "runsOn": "Runs on",
+            "remote": "remote · {count, plural, one {# instance} other {# instances}}",
+            "engine": "engine",
+            "inputSchema": "Input schema",
+            "inputNone": "Declares none: the input is any JSON object.",
+            "outputSchema": "Output schema",
+            "outputNone": "Declares none.",
+            "runs": "Runs"
+          },
+          "gantt": {
+            "frame": "Runs frame",
+            "kind": "Runs kind",
+            "window": "Timeline window",
+            "back": "Back one window",
+            "now": "Now",
+            "forward": "Forward one window",
+            "timeline": "Timeline",
+            "runs": "Runs",
+            "nowMark": "now",
+            "loading": "Loading the runs…",
+            "empty": "No run and no tick in this frame.",
+            "paused": "paused",
+            "nextTick": "Next tick · {at}",
+            "hours": "{hours} h"
+          },
+          "overview": {
+            "figures": "Figures",
+            "succeeded": "Succeeded",
+            "succeededHint": "Runs {period}",
+            "failing": "Failing",
+            "failingHint": "Failed or timed out {period}",
+            "rate": "Success rate",
+            "noFinished": "No finished run {period}",
+            "ofFinished": "Of {count} finished runs {period}",
+            "runTime": "Run time",
+            "noTimed": "No timed run {period}",
+            "medianLongest": "Median {median} · longest {longest}",
+            "upNext": "Up next",
+            "nothingScheduled": "Nothing scheduled.",
+            "lastRuns": "Last runs",
+            "noRun": "No run in this frame."
+          },
+          "panel": {
+            "triggered": "Triggered",
+            "timeNotRecorded": "Time not recorded",
+            "started": "Started",
+            "startedAttempt": "Started · attempt {attempt} of {max}",
+            "waitingHost": "Waiting for a host",
+            "waited": " · waited {delay}",
+            "on": "on {instance}",
+            "runningFor": "Running for ",
+            "finished": "Finished · ",
+            "stillRunning": "Still running",
+            "noLogs": "No log lines",
+            "noLogsDescription": "Lines a job writes with <code>ctx.log(...)</code> show up here (up to 200 per run).",
+            "lines": "{count, plural, one {# line} other {# lines}}",
+            "copyLogs": "Copy logs",
+            "tooLarge": "The result is too large to keep: the first {shown} are shown. A workflow should store large data in object storage and return a reference to it.",
+            "resultSize": "The result is {size}: the first {shown} are shown. A workflow should store large data in object storage and return a reference to it.",
+            "selected": "Selected run",
+            "queued": "Queued",
+            "queuedDescription": "The trigger is on the bus; the run appears as soon as a host picks it up.",
+            "notFound": "Run not found",
+            "openFailed": "Could not open the run",
+            "tabs": {
+              "steps": "Steps",
+              "logs": "Logs",
+              "input": "Input",
+              "payload": "Payload",
+              "result": "Result",
+              "output": "Output",
+              "trace": "Trace"
+            },
+            "copyKey": "Copy run key",
+            "module": "Module",
+            "attempt": "Attempt",
+            "retried": "retried",
+            "nothingToDo": "Nothing to do",
+            "nothingToDoReason": "Nothing to do: {reason}",
+            "restricted": "Its input, result and logs are shown to whoever started it, and to whoever may read every run of it.",
+            "views": "Run views",
+            "emptyInput": "Empty input",
+            "emptyPayload": "Empty payload",
+            "noInput": "This run was started with no input.",
+            "noPayload": "Schedules send none; Run now and events may.",
+            "noResult": "No result returned",
+            "noOutput": "No output",
+            "noResultDescription": "The handler returned nothing (or None).",
+            "noOutputDescription": "Only successful runs record what the handler returned.",
+            "noTrace": "No trace",
+            "noTraceDescription": "Tracing was off when this run started, or its host predates trace recording.",
+            "rerunHint": "Run the job again with the same payload",
+            "rerun": "Re-run",
+            "cancelHint": "Ask the host to stop it; the job sees ctx.cancelled",
+            "kilobytes": "{size} KB",
+            "bytes": "{count, plural, one {# byte} other {# bytes}}"
+          },
+          "schema": {
+            "enterNumber": "Enter a number.",
+            "enterWhole": "Enter a whole number.",
+            "noShape": "Does not match any of the allowed shapes.",
+            "mustBeOne": "Must be {type, select, integer {a whole number} other {a {type}}}.",
+            "mustBeTwo": "Must be {first, select, integer {a whole number} other {a {first}}} or {second, select, integer {a whole number} other {a {second}}}.",
+            "mustBeMany": "Must be one of the types {types}.",
+            "oneOf": "Must be one of: {options}.",
+            "const": "Must be {value}.",
+            "minLength": "At least {count, plural, one {# character} other {# characters}}.",
+            "maxLength": "At most {count, plural, one {# character} other {# characters}}.",
+            "pattern": "Must match {pattern}.",
+            "minimum": "At least {value}.",
+            "maximum": "At most {value}.",
+            "exclusiveMinimum": "Greater than {value}.",
+            "exclusiveMaximum": "Less than {value}.",
+            "minItems": "At least {count, plural, one {# item} other {# items}}.",
+            "maxItems": "At most {count, plural, one {# item} other {# items}}.",
+            "required": "Required.",
+            "notInput": "Not an input of this workflow."
+          },
+          "fields": {
+            "notSet": "Not set",
+            "choose": "Choose…",
+            "remove": "Remove {name}",
+            "add": "Add {name}",
+            "input": "Input"
+          },
+          "dialogs": {
+            "notObject": "The payload must be a JSON object.",
+            "notJson": "Not valid JSON.",
+            "fixJson": "{error} Fix the JSON before going back to the form.",
+            "problems": "Problems with the input",
+            "inputPath": "input",
+            "runAgain": "Run {job} again",
+            "runNow": "Run {job} now",
+            "audit": "Recorded in the audit log ·",
+            "starting": "Starting…",
+            "run": "Run",
+            "workflowIntro": "Starts a durable run of this workflow. The input is checked against its input schema first; if a host stops mid-run, the retry resumes after the steps that finished.",
+            "jobIntro": "Publishes one trigger for this job. A host picks it up like a schedule tick; it counts against the job’s concurrency and retries like any run. The payload reaches the handler as <code>ctx.payload</code>.",
+            "editor": "Input editor",
+            "form": "Form",
+            "json": "JSON",
+            "noForm": "This input schema has no generated form (it uses shapes a form cannot show). Edit the JSON: it is checked against the schema before it is sent.",
+            "cancelTitle": "Cancel {job}?",
+            "cancelling": "Cancelling…",
+            "cancelRun": "Cancel run",
+            "keepRunning": "Keep running",
+            "cancelBody": "<code>{run}</code>: cancelling is cooperative. The host sets <code>ctx.cancelled</code> and the job stops at its next check. Sync jobs are interrupted after the grace period; work already done is not rolled back. Recorded in the audit log."
+          },
+          "steps": {
+            "none": "No steps yet",
+            "noneActive": "The workflow has not started a step. Each ctx.step and ctx.call shows up here as it starts.",
+            "noneDone": "No step was recorded for this run. A workflow that never calls ctx.step or ctx.call has none, and a run’s journal goes with the run when its retention ends.",
+            "truncated": "Only the first {count} steps are shown.",
+            "label": "Steps",
+            "callTitle": "Starts a run of a workflow",
+            "call": "call",
+            "attempt": "attempt {attempt}"
+          },
+          "runsList": {
+            "filters": {
+              "all": "All statuses",
+              "active": "Running",
+              "failed": "Failed",
+              "succeeded": "Succeeded",
+              "cancelled": "Cancelled",
+              "skipped": "Skipped"
+            },
+            "status": "Status",
+            "loading": "Loading runs…",
+            "noMatch": "No runs match",
+            "description": "Runs appear here as soon as a host picks up a trigger: a schedule tick, an event, or Run now.",
+            "label": "Runs",
+            "job": "Job",
+            "run": "Run",
+            "trigger": "Trigger",
+            "started": "Started",
+            "duration": "Duration",
+            "attempt": "Attempt",
+            "waited": " · waited {delay}"
+          }
+        }
+      },
+      "title": "Platform settings",
+      "forbidden": {
+        "checkFailedTitle": "Your access could not be checked",
+        "checkFailedBody": "The permission service did not answer. Try again in a moment.",
+        "noAccessTitle": "You do not have access to this page",
+        "noAccessBody": "The platform shows what your permissions let you open. Ask a platform administrator for access."
+      },
+      "jobsBadgeTitle": "{more, select, true {{count}+ failed runs} other {{count, plural, one {# failed run} other {# failed runs}}}} since you last looked",
+      "nav": {
+        "groups": {
+          "access": "Access",
+          "features": "Features",
+          "system": "System",
+          "observability": "Observability",
+          "resources": "Resources",
+          "data": "Data"
+        },
+        "items": {
+          "general": "General",
+          "theme": "Theme",
+          "organizations": "Organizations",
+          "users": "Users",
+          "groups": "Groups",
+          "policies": "Policies",
+          "features": "Features",
+          "coreServices": "Core Services",
+          "modules": "Modules",
+          "serviceAccounts": "Service accounts",
+          "approvals": "Module approvals",
+          "simulator": "Simulator",
+          "models": "Models",
+          "agents": "Agents",
+          "apps": "Apps",
+          "datasets": "Datasets",
+          "files": "Files",
+          "ontologies": "Ontologies",
+          "orchestrations": "Orchestrations",
+          "search": "Search",
+          "vectors": "Vectors",
+          "overview": "Overview",
+          "services": "Services",
+          "discovery": "Discovery",
+          "nats": "NATS",
+          "bus": "Bus",
+          "layers": "Layers",
+          "diagrams": "Diagrams",
+          "traces": "Traces",
+          "activity": "Activity",
+          "requests": "Requests",
+          "workflows": "Workflows",
+          "drives": "Drives",
+          "tables": "Nexus tables",
+          "secrets": "Secrets",
+          "email": "Email",
+          "sourceControl": "Source control",
+          "codingEnvironments": "Coding environments",
+          "knowledgeGraph": "Knowledge graph",
+          "vectorStore": "Vector store",
+          "documents": "Documents",
+          "objectStorage": "Object storage",
+          "keyValue": "Key-value",
+          "cache": "Cache",
+          "unknownService": "Service"
+        }
+      },
+      "access": {
+        "features": {
+          "title": "Features",
+          "badge": "{count, plural, one {# feature} other {# features}}",
+          "columns": {
+            "feature": "Feature",
+            "description": "Description",
+            "offered": "Offered"
+          },
+          "offered": "Offered",
+          "notOffered": "Not offered",
+          "offer": "Offer",
+          "takeBack": "Take back",
+          "platform": {
+            "description": "What the platform offers every organization: an organization offers its workspaces only these",
+            "readFailed": "Could not read what the platform offers.",
+            "offerDetail": "Every organization may offer them to its workspaces, in one save.",
+            "takeBackDetail": "No organization offers them any more, and nobody uses them, in one save."
+          },
+          "newOrganizations": {
+            "description": "What a new organization starts offering its workspaces: copied once when it is made, organizations made before keep their own",
+            "readFailed": "Could not read what new organizations offer.",
+            "offerDetail": "Organizations made from now on offer them, in one save; those made before keep their own.",
+            "takeBackDetail": "Organizations made from now on do not offer them, in one save; those made before keep their own."
+          },
+          "offeredNotice": "{count, plural, one {# feature offered.} other {# features offered.}}",
+          "takenBackNotice": "{count, plural, one {# feature taken back.} other {# features taken back.}}",
+          "saveFailed": "Could not save.",
+          "loading": "Loading features…",
+          "empty": "No feature.",
+          "searchPlaceholder": "Search feature, offered, not offered…",
+          "configure": "Configure",
+          "offerRow": "Offer {name}",
+          "notOfferedByPlatform": "The platform does not offer it: offer it there (Platform) first.",
+          "configureRow": "Configure {name} →"
+        },
+        "noAccess": "You cannot manage access on the platform.",
+        "offer": {
+          "loading": "Loading organizations…",
+          "empty": "No organization to open.",
+          "platform": "Platform · every organization",
+          "newOrganizations": "New organizations · their first offer"
+        },
+        "subtitles": {
+          "policies": "Every policy, built-in roles included, and who holds each at which level",
+          "groups": "Groups of people, what each holds, and the sign-in claims that fill them",
+          "serviceAccounts": "The accounts modules and scripts act as, with their policies and keys",
+          "approvals": "What each module asks to do, approved or narrowed before it runs",
+          "simulator": "Ask IAM whether someone may do something, and which statement decides"
+        }
+      },
+      "api": {
+        "noAnswer": "The API did not answer.",
+        "answered": "The API answered {status}.",
+        "forbidden": "You may not do this."
+      },
+      "drives": {
+        "title": "Drives",
+        "count": "{count, plural, one {# drive} other {# drives}}",
+        "subtitle": "Where the platform stores files, as its configuration sets them, and whether each storage answers",
+        "loading": "Loading drives…",
+        "empty": "No drives configured",
+        "columns": {
+          "name": "Name",
+          "type": "Type",
+          "provider": "Provider",
+          "location": "Location",
+          "status": "Status"
+        },
+        "status": {
+          "reachable": "Reachable",
+          "unreachable": "Unreachable"
+        },
+        "forbidden": "Only a platform admin can list the drives.",
+        "footnote": "Drives are set in the platform's configuration (<code>services.object_storage</code>). Who opens which folder of a drive is decided by roles and policies. The status is one small read against the storage, made when the page opens."
+      },
+      "models": {
+        "title": "Models",
+        "subtitle": "Which models people chat with directly, by level. An agent's own model is always allowed.",
+        "sets": "Sets",
+        "setsHint": "A Viewer chats with no model, a Member with the members' default set, an admin with every model; every Member and Viewer embeds (search). Sets come from the configuration and are kept in step at each start: read-only here.",
+        "setNames": {
+          "member": "Members’ default set",
+          "all": "Every model",
+          "embeddings": "Embedding models"
+        },
+        "heldBy": {
+          "member": "Members (the level group), in the workspaces they belong to",
+          "all": "Workspace and organization admins, and the capability group Models · all",
+          "embeddings": "Every Member and Viewer, for search"
+        },
+        "policyLine": "{made, select, yes {<link>{name}</link>} other {{name} · not made yet (made at the next start)}} · held by {heldBy}",
+        "memberSetFrom": "From <code>nexus_config.models.member_set</code>.",
+        "everyModel": "Every model",
+        "memberEmpty": "Empty: Members chat with no model directly (their agents still use their own).",
+        "noModel": "No model.",
+        "group": "Group {name}",
+        "createGroup": "Create the group {name}",
+        "groupNotMade": "The group {name} is not made yet."
+      },
+      "workflows": {
+        "title": "Workflows",
+        "count": "{filtered, select, yes {{shown, number} of {total, plural, one {# workflow} other {# workflows}}} other {{total, plural, one {# workflow} other {# workflows}}}}",
+        "description": "Every workflow and pipeline of the platform's modules, and whether Orchestrations shows it. Workspaces enable them in their own settings.",
+        "loading": "Loading workflows…",
+        "emptyTitle": "No workflows",
+        "emptyDescription": "The platform's modules declare no workflow or pipeline.",
+        "searchPlaceholder": "Search workflows...",
+        "columns": {
+          "name": "Name",
+          "type": "Type",
+          "module": "Module",
+          "orchestration": "Orchestrations"
+        },
+        "exportColumns": {
+          "name": "Name",
+          "key": "Key",
+          "type": "Type",
+          "module": "Module",
+          "description": "Description",
+          "orchestration": "Orchestrations"
+        },
+        "shown": "Shown",
+        "apiOnly": "Agents and API only",
+        "loadFailed": "Could not load the workflows.",
+        "loadFailedStatus": "Could not load the workflows (HTTP {status})."
+      },
+      "tables": {
+        "title": "Nexus tables",
+        "badge": "{tables, plural, one {# table} other {# tables}} · {rows, plural, one {# row} other {# rows}}",
+        "subtitle": "Every table of the Nexus database, its rows and its schema",
+        "exporting": "Exporting {done}/{total}",
+        "excelPerTable": "Excel (.xlsx), one sheet per table",
+        "searchPlaceholder": "Search tables, sections and descriptions…",
+        "searchLabel": "Search tables",
+        "filteredCount": "{shown, number} of {total, plural, one {# table} other {# tables}}",
+        "clearFilters": "Clear search and filters",
+        "loading": "Loading tables…",
+        "columns": {
+          "table": "Table",
+          "section": "Section",
+          "description": "Description",
+          "rows": "Rows",
+          "columns": "Columns"
+        },
+        "noMatch": "No tables match the current search and filters",
+        "hideSchemaOf": "Hide the schema of {name}",
+        "showSchemaOf": "Show the schema of {name}",
+        "hideSchema": "Hide schema",
+        "showSchema": "Show schema",
+        "derivedTitle": "Derived from the triple store: rebuilt there, read-only here",
+        "derived": "Derived",
+        "loadFailedStatus": "Failed to load tables (HTTP {status}).",
+        "loadFailed": "Failed to load tables. Please try again.",
+        "exportTableFailed": "Failed to export {name} (HTTP {status}).",
+        "exportFailed": "Failed to export the tables.",
+        "schema": {
+          "loading": "Loading schema…",
+          "loadFailed": "Failed to load the schema of {name}.",
+          "columns": {
+            "column": "Column",
+            "type": "Type",
+            "nullable": "Nullable",
+            "default": "Default",
+            "keys": "Keys"
+          },
+          "maskedTitle": "Values are masked in the table view",
+          "masked": "masked",
+          "primary": "primary"
+        },
+        "table": {
+          "notAvailable": "This table is not available.",
+          "loadFailedStatus": "Failed to load {name} (HTTP {status}).",
+          "loadFailed": "Failed to load {name}. Please try again.",
+          "badge": "{name} · {rows, plural, one {# row} other {# rows}} · {columns, plural, one {# column} other {# columns}}",
+          "excel": "Excel (.xlsx)",
+          "closeLabel": "Close, back to Nexus tables",
+          "searchPlaceholder": "Search every column…",
+          "searchLabel": "Search {name}",
+          "truncated": "Showing the first {shown, number} of {total, number} rows.",
+          "filteredCount": "{shown, number} of {total, plural, one {# row} other {# rows}}",
+          "loading": "Loading {name}...",
+          "noRows": "No rows",
+          "columnsList": "Columns: {columns}",
+          "noMatch": "No rows match the current search and filters",
+          "pagesLabel": "Table pages",
+          "rowsRange": "Rows {from, number}–{to, number} of {total, number}",
+          "previousPage": "Previous page",
+          "nextPage": "Next page",
+          "pageOf": "Page {page, number} of {count, number}",
+          "footnote": "Read-only view of the database table. Click a row to open it. Credentials (password and token hashes, sign-in tokens, API keys, secrets) are masked, and long values are cut at {limit, number} characters."
+        },
+        "row": {
+          "removeAdminConfirm": "Remove platform admin access from {name}?",
+          "updateFailed": "Failed to update user",
+          "cannotRemoveSelf": "You cannot remove your own platform admin access",
+          "removeAdmin": "Remove platform admin",
+          "makeAdmin": "Make platform admin",
+          "loadFailedStatus": "Failed to load this row (HTTP {status}).",
+          "loadFailed": "Failed to load this row. Please try again.",
+          "loading": "Loading row…",
+          "usersFootnote": "Platform admins reach Platform Settings, platform services and the live event stream. Accounts listed under <code>users:</code> in the config are promoted again on every boot."
+        }
+      },
+      "organizations": {
+        "title": "Organizations",
+        "count": "{count, plural, one {# organization} other {# organizations}}",
+        "filteredCount": "{shown, number} of {total, plural, one {# organization} other {# organizations}}",
+        "subtitle": "Every organization of the platform: open its settings, rename it, delete it once it has no workspace left",
+        "create": "Create organization",
+        "searchPlaceholder": "Search name, slug, ID, legal name, location, website…",
+        "searchLabel": "Search organizations",
+        "loading": "Loading organizations…",
+        "empty": "No organizations yet",
+        "noMatch": "No organizations match the current search and filters",
+        "columns": {
+          "name": "Organization",
+          "id": "ID",
+          "legal_name": "Legal name",
+          "location": "Location",
+          "website": "Website",
+          "created": "Created"
+        },
+        "exportColumns": {
+          "name": "Name",
+          "slug": "Slug",
+          "id": "ID",
+          "legalName": "Legal name",
+          "city": "City",
+          "country": "Country",
+          "website": "Website",
+          "created": "Created"
+        },
+        "openSettings": "Open its settings",
+        "openSettingsOf": "Open the settings of {name}",
+        "renameOf": "Rename {name}",
+        "deleteOf": "Delete {name}",
+        "newNameOf": "New name of {name}",
+        "deleteConfirm": "Type <strong>{name}</strong> to delete it. An organization is deleted once it has no workspace left.",
+        "typeToConfirm": "Type {name} to confirm",
+        "deleteOrganization": "Delete organization",
+        "notFound": "Organization not found.",
+        "footnote": "A row opens the organization's own settings: its general information, branding, members and workspaces. An organization is deleted only once it has no workspace left.",
+        "new": {
+          "title": "New organization",
+          "subtitle": "Its name and general information; branding, members and workspaces follow in its settings",
+          "create": "Create organization",
+          "slug": "Slug *",
+          "slugInvalid": "Lowercase letters, digits and dashes, starting and ending with a letter or digit.",
+          "slugHint": "Names the organization in its sign-in address. It cannot be reused.",
+          "offer": "Offer",
+          "offerFrom": "Starts with the offer of",
+          "platformDefault": "Platform default for new organizations",
+          "offerHint": "A copy, made once: changing the source later changes nothing here. Its admins then narrow or widen it in Access.",
+          "contact": "Contact",
+          "address": "Address"
+        }
+      },
+      "users": {
+        "title": "Users",
+        "count": "{count, plural, one {# user} other {# users}}",
+        "filteredCount": "{shown, number} of {total, plural, one {# user} other {# users}}",
+        "subtitle": "Every account of the platform, and the people invited who have not signed in yet",
+        "holdersSubtitle": "The people who hold a role or a policy on the platform",
+        "exportWaitsForRoles": "Available once every role is read",
+        "create": "Create user",
+        "searchPlaceholder": "Search name, email, IAM ID, status, organization…",
+        "searchLabel": "Search users",
+        "loading": "Loading users…",
+        "empty": "No users yet",
+        "noMatch": "No users match the current search and filters",
+        "notFound": "User not found.",
+        "columns": {
+          "user": "User",
+          "iam": "IAM ID",
+          "status": "Status",
+          "organizations": "Organizations",
+          "role": "Role",
+          "created": "Created"
+        },
+        "exportColumns": {
+          "name": "Name",
+          "email": "Email",
+          "iamId": "IAM ID",
+          "status": "Status",
+          "deactivated": "Deactivated",
+          "organizations": "Organizations",
+          "role": "Role",
+          "created": "Created",
+          "provider": "Identity provider"
+        },
+        "words": {
+          "signedIn": "Signed in",
+          "invited": "Invited, not yet",
+          "deactivated": "Deactivated",
+          "active": "Active",
+          "noRole": "No role",
+          "noOrganization": "No organization",
+          "noDate": "No date",
+          "noIamId": "None yet"
+        },
+        "editName": "Edit name",
+        "editNameOf": "Edit the name of {email}",
+        "removeAdmin": "Remove platform admin",
+        "makeAdmin": "Make platform admin",
+        "removeAdminFrom": "Remove platform admin from {email}",
+        "makeAdminOf": "Make platform admin {email}",
+        "removeAdminConfirm": "Remove platform admin from {email}?",
+        "removeAdminDetail": "They lose every right on the platform that comes with it.",
+        "makeAdminConfirm": "Make {email} a platform admin?",
+        "makeAdminDetail": "They may then do everything, everywhere, on the platform.",
+        "reactivate": "Reactivate",
+        "reactivateOf": "Reactivate {email}",
+        "deactivate": "Deactivate",
+        "deactivateTitle": "Deactivate: no sign-in, no API call; data and memberships kept",
+        "deactivateOf": "Deactivate {email}",
+        "deactivateConfirm": "Deactivate {email}?",
+        "deactivateDetail": "They can no longer sign in nor call the API. Their data and memberships are kept.",
+        "deleteOf": "Delete {email}",
+        "openPerson": "Open their roles and permissions",
+        "noIamUser": "IAM has no user for them yet",
+        "you": "You",
+        "newNameOf": "New name of {email}",
+        "readingDeletion": "Reading what goes…",
+        "deleteConfirm": "Type <strong>{email}</strong> to delete the account.",
+        "typeToConfirm": "Type {email} to confirm",
+        "deleteAccount": "Delete account",
+        "footnote": "A row opens the person's page, where their roles, groups and policies at every level are seen, attached and detached, and where you may view Nexus as them. Deactivating stops their sign-in at the identity provider and every API call, and keeps their data and memberships. Nobody deactivates, deletes or demotes themselves, and the platform always keeps one administrator.",
+        "deletion": {
+          "heading": "Deleting {email} removes:",
+          "providerManaged": "Nothing at {provider}: its people are managed there, so delete the account there too.",
+          "providerAccount": "Their account at the identity provider, {provider}.",
+          "iamUser": "Their IAM user, <code>{user}</code>, with {attachments, plural, one {# policy attachment} other {# policy attachments}} and their membership of {groups, plural, one {# group} other {# groups}}.",
+          "memberships": "Their memberships:",
+          "membership": "{role} of {label}",
+          "noMembership": "No organization or workspace membership.",
+          "sessions": "{sessions, plural, one {# signed-in session} other {# signed-in sessions}} and {keys, plural, one {# API key} other {# API keys}}.",
+          "invitations": "{count, plural, one {# pending invitation} other {# pending invitations}}.",
+          "staysHeading": "What stays:",
+          "staysIn": "What they wrote in these workspaces (conversations, files, graphs, agents...) stays there:",
+          "staysAnywhere": "What they wrote anywhere stays: no workspace of theirs is deleted."
+        },
+        "invite": {
+          "invited": "{email} invited.",
+          "renewed": "Invitation to {email} renewed.",
+          "accountMade": "Their account was made at the identity provider.",
+          "provisioningSkipped": "No account was made at the identity provider (you may not create one there). The email tells them to sign in with an account they have there, or to ask an administrator to create one.",
+          "emailSent": "A sign-in link was emailed to them.",
+          "emailNotSent": "No email could be sent: send them the sign-in link yourself."
+        },
+        "new": {
+          "title": "Create user",
+          "subtitle": "Add someone to the platform: their account is made at the identity provider if it does not exist yet",
+          "backToUsers": "Back to users",
+          "email": "Email *",
+          "emailInvalid": "Enter an email address.",
+          "fullName": "Full name",
+          "fullNameHint": "Used for a new account; an existing account keeps its name",
+          "roleHint": "Platform admins manage the whole platform: every organization, workspace and user.",
+          "provider": "Identity provider",
+          "providerManaged": "This provider manages its people: the person signs in with the account they have there.",
+          "footnote": "Their organizations, workspaces and level are given on each organization's Users page.",
+          "roleIncomplete": "Their Role is not all made: {reason}. Open their page to finish it.",
+          "roleIncompleteUnknown": "Their Role is not all made: unknown error. Open their page to finish it."
+        },
+        "person": {
+          "noAccount": "They have no account yet.",
+          "organizations": "Organizations",
+          "organizationsHint": "The organizations they belong to. Their workspaces, groups and policies there are changed on their page in each.",
+          "noOrganization": "In no organization.",
+          "administers": "Administers it",
+          "member": "Member",
+          "theirPage": "Their page there"
+        }
+      },
+      "general": {
+        "title": "General",
+        "subtitle": "The identity every organization on this platform shares: colors, name, logo, sign-in page and addresses",
+        "readFailed": "The site identity could not be read.",
+        "saveFailed": "The colors could not be saved.",
+        "saved": "Saved!",
+        "saving": "Saving...",
+        "saveChanges": "Save changes",
+        "conflicts": "Changed elsewhere since you began editing: {fields}. Saving keeps your version.",
+        "conflictFields": {
+          "primary_color": "Primary",
+          "accent_color": "Accent",
+          "customized": "Reset"
+        },
+        "unsaved": "Unsaved changes.",
+        "discard": "Discard changes",
+        "logoAlt": "Platform logo",
+        "sharedAt": "{address} · Shared by every organization",
+        "shared": "Shared by every organization",
+        "identityHint": "Set in the platform configuration, under <code>tenant:</code>, and applied at the next start; the colors are set here, over the configuration's. An organization's own logo and colors, in its Branding settings, take over inside it, and a workspace's colors inside the workspace.",
+        "colors": "Colors",
+        "colorsHint": "The platform's own screens: Platform Settings, the sign-in page, the page with no workspace.",
+        "resetTitle": "Back to the configuration's colors (tenant:)",
+        "reset": "Reset to configuration",
+        "primaryColor": "Primary Color",
+        "accentColor": "Accent Color",
+        "current": "Current: {color}{configured, select, yes { (configuration)} other {}}",
+        "shown": "Shown",
+        "hidden": "Hidden",
+        "sections": {
+          "identity": "Site identity",
+          "logo": "Default logo",
+          "sign-in": "Sign-in page",
+          "addresses": "Addresses"
+        },
+        "rows": {
+          "name": "Name",
+          "domain": "Domain",
+          "tabTitle": "Tab title",
+          "favicon": "Favicon",
+          "ogTitle": "Link preview title",
+          "ogDescription": "Link preview description",
+          "ogImage": "Link preview image",
+          "logo": "Square logo",
+          "logoWide": "Wide logo",
+          "emoji": "Emoji",
+          "backgroundColor": "Background color",
+          "cardColor": "Card color",
+          "textColor": "Text color",
+          "fieldColor": "Field color",
+          "cornerRadius": "Corner radius",
+          "cardWidth": "Card width",
+          "cardPadding": "Card padding",
+          "font": "Font",
+          "backgroundImage": "Background image",
+          "footerText": "Footer text",
+          "termsLine": "Terms line",
+          "poweredByLine": "\"Powered by\" line",
+          "webAddress": "Web address",
+          "apiAddress": "API address",
+          "ontologyNamespace": "Ontology namespace"
+        }
+      },
+      "theme": {
+        "title": "Theme",
+        "sections": "{count, plural, one {# section} other {# sections}}",
+        "description": "The design kit every Nexus page is built from (components/ui). Use these; do not restyle them in a feature.",
+        "sectionsLabel": "Theme sections",
+        "kit": {
+          "button": {
+            "label": "Buttons",
+            "use": "Every action. Primary once per view; secondary, ghost, destructive; icon buttons in toolbars. 36px in headers (md), 32px inline (sm)."
+          },
+          "copy-button": {
+            "label": "Copy button",
+            "use": "Copies an id, a key or a value, and a check says it is done: the \"Copy id\" of a page that keeps the id off screen."
+          },
+          "badge": {
+            "label": "Badges",
+            "use": "A status, a kind, a count beside a label. Mono for identifiers."
+          },
+          "input": {
+            "label": "Inputs",
+            "use": "Input, Select, Textarea. Always inside a Field."
+          },
+          "checkbox": {
+            "label": "Checkbox",
+            "use": "A yes/no choice in a form or a table row; indeterminate in a select-all header."
+          },
+          "field": {
+            "label": "Field",
+            "use": "Label, control, hint or error. Replaces SettingsField, .org-settings-field, .account-profile-field."
+          },
+          "search-box": {
+            "label": "Search box",
+            "use": "The one search field: neutral border on focus, clear button, Escape clears."
+          },
+          "notice": {
+            "label": "Notice",
+            "use": "Inline success, error, warning or info line, with an optional action at its right; LoadError is the error line of a read that failed, with Try again. Replaces SettingsNotice and the Data explorer notice."
+          },
+          "empty-state": {
+            "label": "Empty state",
+            "use": "A list, table or pane with nothing in it. Framed on a page, plain in a pane."
+          },
+          "status-line": {
+            "label": "Status line",
+            "use": "The one-line status of a settings page (a change saved, said): one line tall from the first render, so a message never moves the content below."
+          },
+          "spinner": {
+            "label": "Loading",
+            "use": "Spinner inside buttons and rows; Loading for a pane or a page."
+          },
+          "progress": {
+            "label": "Progress",
+            "use": "How far along a long task is (an archive being prepared); without figures, that it is going on."
+          },
+          "card": {
+            "label": "Card",
+            "use": "A titled block of a page. Replaces SettingsSection and the System section."
+          },
+          "page-header": {
+            "label": "Page header",
+            "use": "Title, count, description, actions top-right."
+          },
+          "kpi-card": {
+            "label": "KPI card",
+            "use": "One number with its label and trend."
+          },
+          "toolbar": {
+            "label": "Toolbar",
+            "use": "The bar above a pane: search and filters left, actions right."
+          },
+          "tabs": {
+            "label": "Tabs",
+            "use": "Underline on a pane edge, segmented inside a toolbar. Arrow keys move."
+          },
+          "menu": {
+            "label": "Menus",
+            "use": "Menu bars (File / Edit / View), overflow (⋯) and row menus, one style, on Radix. Every app bar (Apps, Chat, Datasets, Documents, Events, Files, Graph, Home, Maps, Ontology, Search, Sheets, Slides, Tasks) is a MenuBar of Menus from data; testId + itemTestIdPrefix name the trigger, panel and rows."
+          },
+          "hover-tip": {
+            "label": "Hover tip",
+            "use": "A title and what it is for, beside a link or a picker, after a pause (a link 1 s, a picker 1.5 s): the Settings column, its pickers. Stays inside the screen."
+          },
+          "tree-row": {
+            "label": "List and tree rows",
+            "use": "Sidebar lists and trees: twisty, icon, label, hover actions."
+          },
+          "split-pane": {
+            "label": "Split pane",
+            "use": "The drag handle between two columns (sidebar, settings nav, AI pane)."
+          },
+          "dialog": {
+            "label": "Dialog",
+            "use": "Every modal, five widths: sm, md, lg, xl, full. Focus trapped, Escape closes, ⌘↵ submits; dismissible='{false}' keeps it open while an action runs."
+          },
+          "dialogs": {
+            "label": "Confirm and prompt",
+            "use": "useConfirm (with type-to-confirm) and usePrompt instead of window.confirm / prompt."
+          },
+          "toast": {
+            "label": "Toast",
+            "use": "toast.success / toast.error from anywhere; one stack for the whole app. One action at most (Download); duration 0 keeps it until dismissed."
+          }
+        },
+        "demo": {
+          "tipTitle": "Agents",
+          "tipDescription": "The agents you may use here, and those this workspace builds",
+          "hoverMe": "Hover me",
+          "menu": {
+            "newFile": "New file",
+            "open": "Open…",
+            "view": "View",
+            "export": "Export",
+            "csv": "CSV",
+            "excel": "Excel",
+            "spacing": "Spacing",
+            "compact": "Compact",
+            "spacious": "Spacious",
+            "pin": "Pin (keeps the menu open)",
+            "notAvailable": "Not available",
+            "disabledWhy": "A disabled row still shows why on hover",
+            "note": "A note says why the rows above are greyed.",
+            "file": "File",
+            "undo": "Undo",
+            "nothingToView": "Nothing to view"
+          },
+          "grid": "Grid",
+          "list": "List",
+          "archive": "Archive",
+          "leftPane": "Left pane · {width}px",
+          "dragToResize": "Drag to resize",
+          "rightPane": "Right pane",
+          "rows": {
+            "mdHeader": "md (header)",
+            "smInline": "sm (inline)",
+            "icon": "icon",
+            "copy": "copy",
+            "variants": "variants",
+            "statusLine": "status line",
+            "inline": "inline",
+            "progress": "progress",
+            "menuBar": "menu bar",
+            "overflow": "overflow",
+            "link": "link",
+            "sizes": "sizes",
+            "confirm": "confirm",
+            "tones": "tones"
+          },
+          "primary": "Primary",
+          "secondary": "Secondary",
+          "ghost": "Ghost",
+          "link": "Link",
+          "copyId": "Copy id",
+          "neutral": "Neutral",
+          "running": "Running",
+          "queued": "Queued",
+          "degraded": "Degraded",
+          "failed": "Failed",
+          "outline": "Outline",
+          "nameHint": "Shown to every member.",
+          "acme": "Acme",
+          "emailError": "Enter an email address.",
+          "member": "Member",
+          "admin": "Admin",
+          "readOnly": "Read-only",
+          "descriptionPlaceholder": "What this workspace is for",
+          "weeklyDigest": "Send a weekly digest",
+          "someRowsSelected": "Some rows selected",
+          "searchPeople": "Search people…",
+          "noticeSuccess": "Changes saved.",
+          "noticeError": "The workspace could not be loaded. Try again in a moment.",
+          "readAgain": "Read again",
+          "loadError": "Could not load the agents.",
+          "noticeWarning": "This key expires in 3 days.",
+          "noticeInfo": "Members see this page read-only.",
+          "statusLine": "Read all graphs: on.",
+          "emptyKeysTitle": "No API keys yet",
+          "emptyKeysDescription": "Create a key to call the API from a script.",
+          "createKey": "Create key",
+          "noMemberMatches": "No member matches “{query}”",
+          "clearSearch": "Clear the search to see everyone.",
+          "loadingMembers": "Loading members…",
+          "preparingArchive": "Preparing archive",
+          "waitingToStart": "Waiting to start",
+          "inWorkspaces": "in {count, plural, one {# workspace} other {# workspaces}}",
+          "vsLastWeek": "vs last week",
+          "failedRuns": "Failed runs",
+          "card": "Card",
+          "paddedBody": "Padded body",
+          "bodyText": "Body text.",
+          "membersDescription": "People who can open this workspace.",
+          "invite": "Invite",
+          "inSettings": "In settings",
+          "settingsHeaderDescription": "SettingsPageHeader adds Reload left of the actions.",
+          "demoToolbar": "Demo toolbar",
+          "searchFiles": "Search files",
+          "layout": "Layout",
+          "synced": "Synced",
+          "scope": "Scope",
+          "mine": "Mine",
+          "sharedWithMe": "Shared with me",
+          "demoMenus": "Demo menus",
+          "files": "Files",
+          "toggleProjects": "Toggle Projects",
+          "projects": "Projects",
+          "roadmapOpen": "Roadmap (open)",
+          "projectInert": "project.json (inert)",
+          "archiveConfirm": "Archive this page?",
+          "archiveDetail": "You can restore it from the archive.",
+          "deleteWorkspaceConfirm": "Delete workspace “{name}”?",
+          "deleteWorkspaceDetail": "Its files, chats and agents are deleted. This cannot be undone.",
+          "typeToConfirm": "Type to confirm",
+          "roadmap": "Roadmap",
+          "prompt": "Prompt",
+          "dialogTitle": "Dialog · {size}",
+          "dialogDescription": "Header, scrolling body, footer.",
+          "submitShortcut": "⌘↵ to save",
+          "notDismissible": "Not dismissible for 2 s",
+          "success": "Success",
+          "info": "Info",
+          "toastSavedDetail": "The workspace name is now “Acme”.",
+          "toastDeleteFailed": "Could not delete",
+          "toastDeleteFailedDetail": "The server answered 409: the key is in use.",
+          "toastExportStarted": "Export started",
+          "toastExportDetail": "You will get a link by email.",
+          "toastArchiveReady": "Archive reports.zip is ready (1.2 GB)",
+          "toastArchiveDetail": "Available until 14:30 (24 h).",
+          "toastDownloading": "Downloading reports.zip",
+          "withAction": "With an action"
+        }
+      }
+    }
   },
   "admin": {},
   "access": {},
   "people": {},
   "invitations": {},
-  "activity": {},
-  "analytics": {},
-  "requests": {}
+  "activity": {
+    "title": "Activity",
+    "typesBadge": "{count, plural, one {# event type} other {# event types}}",
+    "framePeriod": "{moved, select, true {in this {window} h frame} other {in the last {window} h}}",
+    "tabs": {
+      "label": "Activity views",
+      "overview": {
+        "label": "Overview",
+        "description": "What happened in a frame of time: its events, actors and errors, by service"
+      },
+      "events": {
+        "label": "Events",
+        "description": "The event log, newest first, as a table, a list or a graph: open an event for its fields, payload, graph and trace"
+      },
+      "types": {
+        "label": "Types",
+        "description": "Every event type, with its service, how many are stored and the last one"
+      }
+    },
+    "denied": {
+      "platform": {
+        "title": "The event log is not yours to read",
+        "description": "Reading the platform’s activity takes a platform administrator."
+      },
+      "admin": {
+        "title": "The administration changes are not yours to read",
+        "description": "Reading the changes made to access and to the platform takes a platform administrator."
+      }
+    },
+    "header": {
+      "liveOff": "Live follows the present: go back to now",
+      "adminOnTitle": "Administration: only the changes made to access and to the platform. Click for every event.",
+      "adminOffTitle": "Only the changes made to access and to the platform: who changed what, and how it ended",
+      "administration": "Administration",
+      "refreshTitle": "Refresh: read the frame and the events again"
+    },
+    "typesFailed": "The event types cannot be read: {reason}",
+    "frame": {
+      "label": "Frame",
+      "window": "{hours} h",
+      "back": "Back one window",
+      "now": "Now",
+      "forward": "Forward one window",
+      "bar": "Activity frame",
+      "type": "Event type",
+      "allTypes": "All event types"
+    },
+    "kpis": {
+      "label": "Figures",
+      "events": "Events",
+      "eventsHint": "Recorded {period}",
+      "actors": "Actors",
+      "actorsHint": "Users events happened for {period}",
+      "errors": "Errors",
+      "errorsHint": "Error events {period}",
+      "noErrorsHint": "No error event {period}"
+    },
+    "timeline": {
+      "label": "Timeline by service",
+      "legend": "Services",
+      "events": "{count, plural, one {# event} other {# events}}",
+      "barTitle": "{at}: {count}"
+    },
+    "overview": {
+      "lastEvents": "Last events",
+      "noEvent": "No event in this frame.",
+      "activeActors": "Most active actors",
+      "actorEvents": "{count, plural, one {# event} other {# events}}",
+      "noActor": "No event of this frame names a user.",
+      "logFailed": "The event log cannot be read: {reason}",
+      "reading": "Reading the frame…",
+      "truncated": "This frame holds more events than one summary reads: the figures are of its first {count, number}. Pick a shorter frame or a type.",
+      "emptyTitle": "No event {period}",
+      "emptyDescription": "Pick another frame, or every event type."
+    },
+    "events": {
+      "label": "Events",
+      "count": "{scope, select, admin {{count, plural, one {# change} other {# changes}}} other {{count, plural, one {# event} other {# events}}}}{loaded, select, true { loaded} other {}}",
+      "failed": "The event log cannot be read: {reason}",
+      "reading": "Reading the event log…",
+      "noMatch": "{scope, select, admin {No change matches} other {No event matches}}",
+      "noMatchDescription": "Change the filters or the search.",
+      "empty": {
+        "platform": {
+          "title": "No event recorded yet",
+          "description": "Events appear here as the platform records them."
+        },
+        "admin": {
+          "title": "No change recorded yet",
+          "description": "Changes to access and to the platform appear here as they are made."
+        }
+      },
+      "anError": "An error",
+      "loadOlder": "Load older",
+      "db": {
+        "properties": {
+          "type": "Type",
+          "time": "Time",
+          "service": "Service",
+          "actor": "Actor",
+          "workspace": "Workspace",
+          "seq": "Seq",
+          "operation": "Operation",
+          "target": "Changed service",
+          "resource": "Resource",
+          "outcome": "Outcome"
+        },
+        "viewTypes": {
+          "table": "Table",
+          "list": "List",
+          "graph": "Graph"
+        },
+        "views": {
+          "events": "Events",
+          "changes": "Changes",
+          "byService": "By service",
+          "byActor": "By actor"
+        }
+      }
+    },
+    "types": {
+      "never": "Never",
+      "count": "{count, plural, one {# type} other {# types}}",
+      "noMatch": "No event type matches this view. Change the search or the filters.",
+      "open": "Open {name}",
+      "db": {
+        "properties": {
+          "label": "Type",
+          "domain": "Domain",
+          "service": "Service",
+          "count": "Stored",
+          "lastAt": "Last seen",
+          "origin": "Origin"
+        },
+        "viewTypes": {
+          "table": "Table",
+          "list": "List",
+          "gallery": "Gallery"
+        },
+        "views": {
+          "table": "Table",
+          "byService": "By service",
+          "gallery": "Gallery"
+        },
+        "origins": {
+          "registered": "Registered",
+          "logOnly": "Log only"
+        }
+      }
+    },
+    "live": {
+      "live": "Live",
+      "paused": "Paused",
+      "unavailable": "Live unavailable",
+      "pausedHint": "Paused: new {noun, select, requests {requests} other {events}} wait for Live or Refresh",
+      "unavailableHint": "{reason}. Click to refresh and try live again.",
+      "liveHint": "Live: new {noun, select, requests {requests} other {events}} appear as they are stored. Click to pause.",
+      "connecting": "Connecting…",
+      "cannotStream": "The log cannot be streamed",
+      "adminRequired": "Platform admin role required"
+    },
+    "graph": {
+      "label": "Graph",
+      "drawing": "Drawing the graph…",
+      "count": "{drawn, number} of {matched, plural, one {# process} other {# processes}} drawn, from the {rows, plural, one {# newest event} other {# newest events}}"
+    },
+    "emits": {
+      "heartbeat": "No event: a heartbeat, only its refusals are recorded (ActionDenied)",
+      "performed": "No event of its own: IAM records it as ActionPerformed",
+      "read": "No event: an allowed read is not recorded",
+      "chipTitle": "{type}: open its events in Activity.",
+      "note": "Each action’s event types; open one in Activity to see its events."
+    },
+    "authorization": {
+      "allowed": "Allowed",
+      "denied": "Denied",
+      "deniedHidden": "Denied (hidden as not found)",
+      "sameCall": "In the same call",
+      "authorizedBy": "Authorized by",
+      "heading": "Authorization",
+      "noRecord": "No authorization record for this event. IAM records the write and admin actions it allowed and every refusal; an allowed read, the engine’s own account, a record sampled out or an event recorded before the log of actions has none.",
+      "noTrace": "This event names no trace, so its authorization cannot be found.",
+      "looking": "Looking for IAM’s record…",
+      "failed": "Its authorization cannot be read: {reason}",
+      "unavailable": "The event log cannot be read, so its authorization cannot be found.",
+      "askSimulator": "Ask the Simulator about {action}",
+      "others": "{count, plural, one {# more action} other {# more actions}} recorded in this call: {actions}",
+      "action": "Action",
+      "decision": "Decision",
+      "policy": "Policy",
+      "statement": "statement {statement}",
+      "decidedBy": "({owner}’s)",
+      "noneMatched": "None matched",
+      "principal": "Principal",
+      "resource": "Resource",
+      "simulate": "Simulate this decision",
+      "openRecord": "Open IAM’s record"
+    },
+    "inspector": {
+      "tabs": {
+        "fields": "Fields",
+        "payload": "Payload",
+        "graph": "Graph",
+        "trace": "Trace"
+      },
+      "label": "Selected event",
+      "copyIri": "Copy event IRI",
+      "service": "Service",
+      "when": "When",
+      "actor": "Actor",
+      "action": "Action",
+      "outcome": "Outcome",
+      "policy": "Policy",
+      "noneMatched": "none matched",
+      "seq": "Seq",
+      "views": "Event views",
+      "noFields": "This event carries no field of its own."
+    }
+  },
+  "analytics": {
+    "requestFailed": "Request failed ({status})",
+    "periods": {
+      "today": "Today",
+      "yesterday": "Yesterday",
+      "this_week": "This week",
+      "this_month": "This month"
+    },
+    "periodControl": {
+      "label": "Period",
+      "timeZone": "Times in {timeZone}"
+    },
+    "tabs": {
+      "overview": "Overview",
+      "users": "Users",
+      "sessions": "Sessions",
+      "pages": "Pages",
+      "workspaces": "Workspaces",
+      "chats": "Chats",
+      "events": "Events"
+    },
+    "section": {
+      "accessFailed": "The analytics access could not be read.",
+      "refusedTitle": "You cannot read these analytics",
+      "refusedDescription": "Your role and policies do not let you read this {scope, select, organization {organization’s} other {workspace’s}} analytics. Its owners and admins can.",
+      "includeAdmins": "Include admins",
+      "includeAdminsTitle": "Count the platform admins’ visits too (platform admins only)",
+      "views": "Analytics views"
+    },
+    "activity": {
+      "categories": {
+        "activity": "Actions",
+        "interaction": "Navigation",
+        "access": "Access checks",
+        "system": "System"
+      },
+      "outcomes": {
+        "denied": "Denied",
+        "failure": "Failed"
+      },
+      "services": {
+        "iam": "Access",
+        "identity": "Identity",
+        "object_storage": "Files",
+        "platform": "Platform",
+        "model_registry": "Models"
+      },
+      "categoriesLabel": "Event categories",
+      "allTypes": "All event types",
+      "searchTypes": "Search event types…",
+      "clearType": "Clear the event type filter",
+      "outcome": "Outcome",
+      "anyOutcome": "Any outcome",
+      "shownOf": "{shown, number} of {total, number}"
+    },
+    "filters": {
+      "dialog": "Filter: {label}",
+      "noMatches": "No matches.",
+      "allUsers": "All users",
+      "searchUsers": "Search by email…",
+      "clearUser": "Clear the user filter",
+      "allWorkspaces": "All workspaces",
+      "searchWorkspaces": "Search workspaces…",
+      "clearWorkspace": "Clear the workspace filter"
+    },
+    "chart": {
+      "noData": "No data",
+      "point": "<value>{count, number}</value> {unit, select, chats {{count, plural, one {chat} other {chats}}} messages {{count, plural, one {message} other {messages}}} sessions {{count, plural, one {session} other {sessions}}} users {{count, plural, one {user} other {users}}} other {{count, plural, one {event} other {events}}}}"
+    },
+    "common": {
+      "events": "{count, plural, one {# event} other {# events}}",
+      "views": "{count, plural, one {# view} other {# views}}",
+      "tryAnother": "Try another period or remove the filters."
+    },
+    "overview": {
+      "activeUsers": "Active users",
+      "sessions": "Sessions",
+      "sessionsPerUser": "Avg. sessions / user",
+      "pageViews": "Page views",
+      "sessionDuration": "Avg. session duration",
+      "returningUsers": "Returning users",
+      "workspacesUsed": "Workspaces used",
+      "mostActiveWorkspace": "Most active workspace",
+      "emptyTitle": "No activity in this period",
+      "sessionsOverTime": "Sessions over time",
+      "sessionsOverTimeHint": "Distinct sessions {granularity, select, hour {per hour} other {per day}}",
+      "usersOverTime": "Active users over time",
+      "usersOverTimeHint": "Users with at least one event {granularity, select, hour {per hour} other {per day}}",
+      "topUsers": "Top users by activity",
+      "topUsersHint": "Click a user to see their activity",
+      "admin": "{email} (admin)",
+      "userSublabel": "{sessions, plural, one {# session} other {# sessions}} · {views, plural, one {# view} other {# views}}",
+      "topPages": "Most viewed pages",
+      "workspaceActivity": "Workspace activity",
+      "workspaceSublabel": "{users, plural, one {# user} other {# users}} · {sessions, plural, one {# session} other {# sessions}}",
+      "recentActivity": "Recent activity",
+      "recentActivityHint": "Most recent events of the members",
+      "noRecentEvents": "No recent events.",
+      "anonymous": "anonymous"
+    },
+    "chats": {
+      "chats": "Chats",
+      "messages": "Messages",
+      "likes": "Likes",
+      "dislikes": "Dislikes",
+      "agentsUsed": "Agents used",
+      "mostUsedAgent": "Most used agent",
+      "toolsUsed": "Tools used",
+      "mostUsedTool": "Most used tool",
+      "emptyTitle": "No chat activity in this period",
+      "chatsOverTime": "Chats over time",
+      "chatsOverTimeHint": "Conversations {granularity, select, hour {per hour} other {per day}}",
+      "messagesOverTime": "Messages over time",
+      "messagesOverTimeHint": "Messages sent {granularity, select, hour {per hour} other {per day}}",
+      "agentUsage": "Agent usage",
+      "agentUsageHint": "Messages per agent — click to filter the conversations",
+      "agentChats": "{count, plural, one {# chat} other {# chats}}",
+      "messagesShort": "{count, plural, one {# msg} other {# msgs}}",
+      "noAgentData": "No agent data.",
+      "toolUsage": "Tool usage",
+      "toolUsageHint": "Most invoked tools — click to filter the conversations",
+      "uses": "{count, plural, one {# use} other {# uses}}",
+      "noToolData": "No tool data.",
+      "conversations": "Conversations",
+      "conversationsHint": "{count, plural, one {# conversation} other {# conversations}} in this period{readable, select, true { — click one to read it} other {}}",
+      "metadataOnlyTitle": "Reading or exporting messages needs the ReadAnalyticsConversation right",
+      "metadataOnly": "Metadata only"
+    },
+    "chatDetail": {
+      "backTitle": "Back to the conversations",
+      "conversation": "Conversation",
+      "copyTitle": "Copy as text",
+      "loading": "Loading conversation…",
+      "forbidden": "You may see this conversation’s figures, not its messages.",
+      "notInScope": "This conversation is not in this scope.",
+      "subtitle": "{count, plural, one {# message} other {# messages}} · agent: {agent}",
+      "noMessages": "Conversation has no stored messages.",
+      "liked": "Liked",
+      "disliked": "Disliked",
+      "empty": "(empty)",
+      "feedbackType": "Type:",
+      "severity": "Severity:",
+      "severityValue": "{severity}/5",
+      "detail": "Detail:",
+      "feedbackTypes": {
+        "inaccurate": "Inaccurate response",
+        "off_topic": "Off topic",
+        "hallucination": "Hallucination / made-up information",
+        "incomplete": "Incomplete response",
+        "unjustified_refusal": "Unjustified refusal",
+        "tone": "Inappropriate style or tone",
+        "harmful": "Harmful or problematic content",
+        "other": "Other"
+      }
+    },
+    "conversations": {
+      "columns": {
+        "title": "Conversation",
+        "user_email": "User",
+        "agents": "Agents",
+        "tools": "Tools",
+        "message_count": "Messages",
+        "likes": "Likes",
+        "dislikes": "Dislikes",
+        "last_message_at": "Last message"
+      },
+      "noUser": "(no user)",
+      "noAgent": "(no agent)",
+      "noTools": "(no tools)",
+      "noDate": "(no date)",
+      "searchValues": "Search values…",
+      "selectAll": "(Select All)",
+      "noValues": "No values",
+      "allSelected": "All selected",
+      "selectedOf": "{selected, number} / {total, number}",
+      "ok": "OK",
+      "rowsShown": "{shown, number} of {total, plural, one {# row} other {# rows}} shown",
+      "clearFilters": "Clear all filters",
+      "filterActive": "Filter active ({count, plural, one {# value} other {# values}})",
+      "filter": "Filter",
+      "noMatch": "No conversations match the current filters.",
+      "noResults": "No results",
+      "range": "{from, number}–{to, number} of {count, plural, one {# conversation} other {# conversations}}",
+      "rows": "Rows:"
+    },
+    "userDetail": {
+      "failed": "Could not load this user",
+      "clearFilter": "Clear the user filter",
+      "notInScope": "This user is not a member of this scope.",
+      "firstSeen": "First seen",
+      "lastSeen": "Last seen",
+      "sessions": "Sessions",
+      "pageViews": "Page views",
+      "mostVisitedPage": "Most visited page",
+      "workspacesUsed": "Workspaces used",
+      "pagesVisited": "Pages visited",
+      "noPages": "No pages visited.",
+      "noWorkspaces": "No workspaces.",
+      "sessionTimeline": "Session timeline",
+      "sessionTimelineHint": "Click a session to see its events",
+      "noSessions": "No sessions.",
+      "pageViewsCount": "{count, plural, one {# page view} other {# page views}}",
+      "noSessionEvents": "No events for this session in the period.",
+      "eventHistory": "Event history",
+      "showingFirst": "Showing the first {shown, number} of {count, plural, one {# event} other {# events}}."
+    },
+    "sessions": {
+      "title": "Sessions",
+      "subtitle": "{count, plural, one {# session} other {# sessions}} in this period",
+      "noMatch": "No sessions match these filters.",
+      "columns": {
+        "user": "User",
+        "workspace": "Workspace",
+        "started": "Started",
+        "duration": "Duration",
+        "pageViews": "Page views",
+        "events": "Events",
+        "device": "Device"
+      },
+      "showingFirst": "Showing the first {shown, number} of {count, plural, one {# session} other {# sessions}}."
+    },
+    "users": {
+      "emptyTitle": "No users",
+      "emptyDescription": "No member activity in this period.",
+      "title": "Users",
+      "subtitle": "Click a row to see that user’s activity",
+      "columns": {
+        "user": "User",
+        "sessions": "Sessions",
+        "pageViews": "Page views",
+        "workspaces": "Workspaces",
+        "events": "Events",
+        "lastSeen": "Last seen"
+      },
+      "adminTitle": "Platform admin, counted because the admins are included",
+      "admin": "Admin"
+    },
+    "workspaces": {
+      "title": "Workspaces",
+      "subtitle": "Activity per workspace in this period",
+      "empty": "No workspace activity.",
+      "figures": {
+        "users": "Users",
+        "sessions": "Sessions",
+        "events": "Events"
+      }
+    },
+    "pages": {
+      "title": "Pages",
+      "subtitle": "Page views and unique visitors",
+      "empty": "No page views in this period.",
+      "sublabel": "{path} · {count, plural, one {# unique user} other {# unique users}}"
+    },
+    "events": {
+      "overTime": "Events over time",
+      "matching": "{count, plural, one {# event} other {# events}} matching the filters",
+      "stream": "Event stream",
+      "streamHint": "Most recent events matching the filters",
+      "empty": "No events in this period."
+    },
+    "redirecting": "Redirecting…"
+  },
+  "requests": {
+    "title": "Requests",
+    "badge": "{count, plural, one {# request} other {# requests}}",
+    "refreshTitle": "Refresh: read the frame and the requests again",
+    "failed": "The request log cannot be read: {reason}",
+    "tabs": {
+      "label": "Requests views",
+      "overview": {
+        "label": "Overview",
+        "description": "The API calls of a frame of time: how many, how many failed, how fast, and by whom"
+      },
+      "requests": {
+        "label": "Requests",
+        "description": "Every API call, newest first: open one for what was asked and answered"
+      },
+      "actors": {
+        "label": "Actors",
+        "description": "Who called the API in the frame: users, services and anonymous calls"
+      }
+    },
+    "denied": {
+      "title": "The request log is not yours to read",
+      "description": "Reading who called the platform’s API takes a platform administrator."
+    },
+    "kpis": {
+      "requests": "Requests",
+      "requestsHint": "Served {period}",
+      "errorRate": "Error rate",
+      "errorRateHint": "{errors, plural, one {# server error} other {# server errors}} (5xx), {clientErrors, number} refused or not found (4xx)",
+      "p95": "p95",
+      "p95Hint": "95 % of the requests {period} took less",
+      "actors": "Actors",
+      "actorsHint": "Users and services that called {period}"
+    },
+    "overview": {
+      "frame": "Requests frame",
+      "lastRequests": "Last requests",
+      "noRequest": "No request in this frame.",
+      "actorRequests": "{count, plural, one {# request} other {# requests}}",
+      "actorFailed": "{count, number} failed",
+      "failed": "The request log cannot be read: {reason}",
+      "truncated": "This frame holds more requests than one summary reads: the figures are of its first {count, number}. Pick a shorter frame.",
+      "emptyTitle": "No request {period}",
+      "emptyDescription": "Pick another frame.",
+      "timeline": "Timeline by status",
+      "legend": "Status classes"
+    },
+    "table": {
+      "label": "Requests",
+      "toolbar": "Requests toolbar",
+      "searchPlaceholder": "Search method, path, status, actor…",
+      "searchLabel": "Search requests",
+      "everyActor": "Every actor (now {actor})",
+      "failed": "The request log cannot be read: {reason}",
+      "reading": "Reading the request log…",
+      "noMatch": "No request matches",
+      "emptyTitle": "No request in this frame",
+      "noMatchDescription": "Change the actor or the search.",
+      "emptyDescription": "Pick another frame.",
+      "columns": {
+        "time": "Time",
+        "method": "Method",
+        "path": "Path",
+        "duration": "Duration",
+        "actor": "Actor"
+      },
+      "loadOlder": "Load older"
+    },
+    "inspector": {
+      "tabs": {
+        "request": "Request",
+        "trace": "Trace"
+      },
+      "label": "Selected request",
+      "copyId": "Copy request id",
+      "duration": "Duration",
+      "when": "When",
+      "actor": "Actor",
+      "views": "Request views",
+      "noFields": "Nothing else was recorded with this request."
+    },
+    "actors": {
+      "count": "{count, plural, one {# actor} other {# actors}}",
+      "noMatch": "No actor in this frame matches this view.",
+      "open": "Open {name}",
+      "db": {
+        "properties": {
+          "name": "Actor",
+          "kind": "Kind",
+          "count": "Requests",
+          "errors": "Server errors",
+          "p95": "p95",
+          "lastAt": "Last call"
+        },
+        "viewTypes": {
+          "table": "Table",
+          "list": "List",
+          "gallery": "Gallery"
+        },
+        "views": {
+          "table": "Table",
+          "byKind": "By kind",
+          "gallery": "Gallery"
+        }
+      }
+    }
+  }
 }

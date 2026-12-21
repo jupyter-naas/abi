@@ -1,11 +1,13 @@
 'use client';
 
 /** Search results as dots: when they started (x) against how long they took (y, log scale). */
+import { useTranslations } from 'next-intl';
 import { absoluteTime } from '../data/data-model';
 import { formatSpanMs } from './traces-model';
 import type { TraceSummary } from './traces-types';
 
 export function Scatter({ traces, onOpen }: { traces: TraceSummary[]; onOpen: (traceId: string) => void }) {
+  const words = useTranslations('settings.platform.system.traces');
   if (traces.length < 2) return null;
   const times = traces.map((t) => Date.parse(t.start));
   const [t0, t1] = [Math.min(...times), Math.max(...times)];
@@ -19,7 +21,7 @@ export function Scatter({ traces, onOpen }: { traces: TraceSummary[]; onOpen: (t
         <span>{formatSpanMs(10 ** d1)}</span>
         <span>{formatSpanMs(10 ** d0)}</span>
       </div>
-      <div className="trace-scatter-plot" role="group" aria-label="Traces by start time and duration">
+      <div className="trace-scatter-plot" role="group" aria-label={words('scatter')}>
         {traces.map((t, i) => (
           <button
             key={t.trace_id}

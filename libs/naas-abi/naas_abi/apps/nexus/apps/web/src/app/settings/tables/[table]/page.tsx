@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
+import { msg, useText, type Text } from '@/i18n/message';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import {
   AlertCircle,
@@ -54,10 +56,6 @@ interface PlatformTable {
 
 type SortDir = 'asc' | 'desc';
 
-function plural(count: number, word: string): string {
-  return `${count} ${count === 1 ? word : `${word}s`}`;
-}
-
 /**
  * One table: every column and row, with sorting, per-column filters and
  * export. Secret columns arrive masked. Click a row to open its page; close
@@ -66,10 +64,13 @@ function plural(count: number, word: string): string {
 export default function PlatformTablePage() {
   const params = useParams<{ table: string }>();
   const tableName = safeDecode(params?.table ?? '');
+  const t = useTranslations('settings.platform.tables');
+  const tc = useTranslations('common');
+  const text = useText();
   const router = useRouter();
   const [table, setTable] = useState<PlatformTable | null>(null);
   const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState('');
+  const [loadError, setLoadError] = useState<Text>('');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(0);
   const tableWrapRef = useRef<HTMLDivElement>(null);
@@ -100,15 +101,15 @@ export default function PlatformTablePage() {
         if (!res.ok) {
           setLoadError(
             res.status === 404
-              ? await readApiError(res, 'This table is not available.')
-              : await readApiError(res, `Failed to load ${tableName} (HTTP ${res.status}).`)
+              ? await readApiError(res, msg('settings.platform.tables.table.notAvailable'))
+              : await readApiError(res, msg('settings.platform.tables.table.loadFailedStatus', { name: tableName, status: res.status }))
           );
           return;
         }
         const loaded: PlatformTable = await res.json();
         setTable(loaded);
       } catch {
-        if (!cancelled) setLoadError(`Failed to load ${tableName}. Please try again.`);
+        if (!cancelled) setLoadError(msg('settings.platform.tables.table.loadFailed', { name: tableName }));
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -207,7 +208,7 @@ export default function PlatformTablePage() {
           title={table?.label ?? tableName}
           badge={
             table
-              ? `${tableName} · ${plural(table.total, 'row')} · ${plural(columns.length, 'column')}`
+              ? t('table.badge', { name: tableName, rows: table.total, columns: columns.length })
               : tableName
           }
           subtitle={table?.description ?? ''}
@@ -221,7 +222,7 @@ export default function PlatformTablePage() {
                   disabled={visibleRows.length === 0}
                 >
                   <Download size={16} />
-                  Export
+                  {tc('export')}
                   <ChevronDown size={14} />
                 </button>
               </DropdownMenu.Trigger>
@@ -241,7 +242,7 @@ export default function PlatformTablePage() {
                     className="org-settings-users-export-item"
                     onSelect={() => exportVisibleRows('xlsx')}
                   >
-                    Excel (.xlsx)
+                    {t('table.excel')}
                   </DropdownMenu.Item>
                 </DropdownMenu.Content>
               </DropdownMenu.Portal>
@@ -250,8 +251,8 @@ export default function PlatformTablePage() {
               type="button"
               className="platform-table-close"
               onClick={() => router.push(PLATFORM_TABLES_PATH)}
-              aria-label="Close, back to Nexus tables"
-              title="Close"
+              aria-label={t('table.closeLabel')}
+              title={tc('close')}
             >
               <X size={16} />
             </button>
@@ -267,7 +268,7 @@ export default function PlatformTablePage() {
             aria-expanded={showSchema}
           >
             {showSchema ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-            {showSchema ? 'Hide schema' : 'Show schema'}
+            {showSchema ? t('hideSchema') : t('showSchema')}
           </button>
         </div>
 
@@ -280,26 +281,26 @@ export default function PlatformTablePage() {
         <SearchBox
           value={search}
           onChange={setSearch}
-          placeholder="Search every column…"
-          label={`Search ${tableName}`}
+          placeholder={t('table.searchPlaceholder')}
+          label={t('table.searchLabel', { name: tableName })}
         />
 
         {loadError && (
           <div className="org-settings-users-alert" role="alert">
             <AlertCircle size={16} />
-            <span>{loadError}</span>
+            <span>{text(loadError)}</span>
           </div>
         )}
 
         {table?.truncated && (
           <p className="org-settings-users-filter-meta">
-            Showing the first {rows.length} of {table.total} rows.
+            {t('table.truncated', { shown: rows.length, total: table.total })}
           </p>
         )}
 
         {(hasActiveFilters || search.trim()) && (
           <p className="org-settings-users-filter-meta">
-            {visibleRows.length} of {plural(rows.length, 'row')}
+            {t('table.filteredCount', { shown: visibleRows.length, total: rows.length })}
             <button
               type="button"
               className="org-settings-users-filter-clear"
@@ -308,23 +309,21 @@ export default function PlatformTablePage() {
                 setColumnFilters({});
               }}
             >
-              Clear search and filters
+              {t('clearFilters')}
             </button>
           </p>
         )}
 
         <div className="org-settings-users-table-wrap" ref={tableWrapRef}>
           {loading ? (
-            <div className="org-settings-loading">Loading {tableName}...</div>
+            <div className="org-settings-loading">{t('table.loading', { name: tableName })}</div>
           ) : !table ? null : rows.length === 0 ? (
             <div className="org-settings-empty">
               <div className="org-settings-empty-icon">
                 <Table2 size={24} />
               </div>
-              <p className="org-settings-empty-title">No rows</p>
-              <p className="org-settings-empty-body">
-                Columns: {columns.join(', ')}
-              </p>
+              <p className="org-settings-empty-title">{t('table.noRows')}</p>
+              <p className="org-settings-empty-body">{t('table.columnsList', { columns: columns.join(', ') })}</p>
             </div>
           ) : (
             <table className="org-settings-users-table">
@@ -340,7 +339,7 @@ export default function PlatformTablePage() {
                             type="button"
                             className="org-settings-users-sort"
                             onClick={() => toggleSort(column)}
-                            title="Sort"
+                            title={tc('sort')}
                           >
                             <span>{column}</span>
                             {sorted && sortDir === 'asc' && <ChevronUp size={12} />}
@@ -350,7 +349,7 @@ export default function PlatformTablePage() {
                             type="button"
                             className={`org-settings-users-filter${active ? ' is-active' : ''}`}
                             data-filter-trigger=""
-                            title="Filter"
+                            title={tc('filter')}
                             onClick={(event) => {
                               if (openFilter?.id === column) {
                                 setOpenFilter(null);
@@ -388,7 +387,7 @@ export default function PlatformTablePage() {
                 {visibleRows.length === 0 && (
                   <tr>
                     <td colSpan={columns.length} className="org-settings-users-no-match">
-                      No rows match the current search and filters
+                      {t('table.noMatch')}
                     </td>
                   </tr>
                 )}
@@ -407,16 +406,16 @@ export default function PlatformTablePage() {
                     role={open ? 'link' : undefined}
                   >
                     {columns.map((column) => {
-                      const text = cellText(row[column]);
+                      const cell = cellText(row[column]);
                       const className =
-                        text === NULL_LABEL && row[column] === null
+                        cell === NULL_LABEL && row[column] === null
                           ? 'platform-table-cell-null'
-                          : text === REDACTED_LABEL
+                          : cell === REDACTED_LABEL
                             ? 'platform-table-cell-redacted'
                             : undefined;
                       return (
-                        <td key={column} className={className} title={text}>
-                          {text}
+                        <td key={column} className={className} title={cell}>
+                          {cell}
                         </td>
                       );
                     })}
@@ -429,33 +428,28 @@ export default function PlatformTablePage() {
         </div>
 
         {visibleRows.length > TABLE_PAGE_SIZE && (
-          <nav className="platform-table-pager" aria-label="Table pages">
-            <span>
-              Rows {(pager.start + 1).toLocaleString()}–{pager.end.toLocaleString()} of{' '}
-              {visibleRows.length.toLocaleString()}
-            </span>
+          <nav className="platform-table-pager" aria-label={t('table.pagesLabel')}>
+            <span>{t('table.rowsRange', { from: pager.start + 1, to: pager.end, total: visibleRows.length })}</span>
             <span className="platform-table-pager-controls">
               <button
                 type="button"
                 className="org-settings-users-secondary-button"
                 onClick={() => goToPage(pager.page - 1)}
                 disabled={pager.page === 0}
-                aria-label="Previous page"
+                aria-label={t('table.previousPage')}
               >
                 <ChevronLeft size={14} />
-                Previous
+                {tc('previous')}
               </button>
-              <span>
-                Page {pager.page + 1} of {pager.pageCount}
-              </span>
+              <span>{t('table.pageOf', { page: pager.page + 1, count: pager.pageCount })}</span>
               <button
                 type="button"
                 className="org-settings-users-secondary-button"
                 onClick={() => goToPage(pager.page + 1)}
                 disabled={pager.page >= pager.pageCount - 1}
-                aria-label="Next page"
+                aria-label={t('table.nextPage')}
               >
-                Next
+                {tc('next')}
                 <ChevronRight size={14} />
               </button>
             </span>
@@ -463,9 +457,7 @@ export default function PlatformTablePage() {
         )}
 
         <p className="org-settings-footnote">
-          Read-only view of the database table. Click a row to open it. Credentials (password
-          and token hashes, sign-in tokens, API keys, secrets) are masked, and long values are
-          cut at 2,000 characters.
+          {t('table.footnote', { limit: 2000 })}
         </p>
       </div>
     </div>

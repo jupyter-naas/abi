@@ -9,6 +9,8 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { Pause, Play } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { msg, useText, UserError, type Text } from '@/i18n/message';
 import { Button } from '@/components/ui/button';
 import type { PlatformEvent } from '@/app/settings/system/events/bfo-event-projection';
 import type { LiveQuery, LiveStream } from './activity-live';
@@ -17,7 +19,7 @@ export type LiveState =
   | { state: 'paused' }
   | { state: 'connecting' }
   | { state: 'live' }
-  | { state: 'unavailable'; reason: string };
+  | { state: 'unavailable'; reason: Text };
 
 /** A live stream's frames, whatever it carries (events, requests): its state, and what came. */
 export type StreamFrame<E> =
@@ -75,14 +77,18 @@ export function useLiveStream<Q, E>({
                 setState({ state: 'live' });
               } else if (frame.state === 'unavailable') {
                 stopped = true;
-                setState({ state: 'unavailable', reason: frame.reason ?? 'The log cannot be streamed' });
+                setState({ state: 'unavailable', reason: frame.reason ?? msg('activity.live.cannotStream') });
               }
             },
             controller.signal,
           );
         } catch (error) {
           if (controller.signal.aborted) return;
-          setState({ state: 'unavailable', reason: error instanceof Error ? error.message : String(error) });
+          setState({
+            state: 'unavailable',
+            // The refusal it knows (`UserError`), else what the browser said.
+            reason: error instanceof UserError ? error.text : error instanceof Error ? error.message : String(error),
+          });
           return;
         }
       }
@@ -132,26 +138,28 @@ export function LiveToggle({
   /** Why live does not apply here (a frame in the past): the toggle is off, and says so. */
   off?: string;
   /** What arrives live, in its hints: events (Activity), requests (Requests). */
-  noun?: string;
+  noun?: 'events' | 'requests';
 }) {
+  const t = useTranslations('activity.live');
+  const text = useText();
   if (off) {
     return (
       <Button variant="secondary" size="sm" className="activity-live-toggle" data-live="off" aria-pressed={false} title={off} disabled>
         <Play size={13} aria-hidden="true" />
         <span className="activity-live-dot" aria-hidden="true" />
-        Live
+        {t('live')}
       </Button>
     );
   }
   const unavailable = live.state === 'unavailable';
-  const label = paused ? 'Paused' : unavailable ? 'Live unavailable' : 'Live';
+  const label = paused ? t('paused') : unavailable ? t('unavailable') : t('live');
   const hint = paused
-    ? `Paused: new ${noun} wait for Live or Refresh`
+    ? t('pausedHint', { noun })
     : unavailable
-      ? `${live.reason}. Click to refresh and try live again.`
+      ? t('unavailableHint', { reason: text(live.reason) })
       : live.state === 'live'
-        ? `Live: new ${noun} appear as they are stored. Click to pause.`
-        : 'Connecting…';
+        ? t('liveHint', { noun })
+        : t('connecting');
   return (
     <Button
       variant="secondary"

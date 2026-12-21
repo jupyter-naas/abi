@@ -165,7 +165,7 @@ describe('formatting and layout', () => {
   it('groups attributes by namespace in a stable order', () => {
     const groups = groupAttributes({ 'zz.custom': 1, 'http.method': 'GET', 'abi.job': 'digest', 'url.path': '/x' });
 
-    expect(groups.map((g) => g.label)).toEqual(['ABI', 'HTTP', 'Other']);
+    expect(groups.map((g) => g.id)).toEqual(['abi', 'http', 'other']);
     expect(groups[1].entries.map(([k]) => k)).toEqual(['http.method', 'url.path']);
   });
 

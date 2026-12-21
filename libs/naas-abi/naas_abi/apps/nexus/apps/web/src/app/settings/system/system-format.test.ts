@@ -1,4 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { testTranslator } from '@/i18n/testing';
+import type { Message } from '@/i18n/message';
+
+const t = testTranslator('en');
+const en = (m: Message | string) => (typeof m === 'string' ? m : t(m.key, m.values as never));
 import { formatBytes, formatCount, formatExpiry, formatMs, sourceLabel } from './system-format';
 
 describe('system format', () => {
@@ -10,7 +15,7 @@ describe('system format', () => {
 
   it('formats counts compactly', () => {
     expect(formatCount(999)).toBe('999');
-    expect(formatCount(12_345)).toBe('12.3k');
+    expect(formatCount(12_345)).toBe('12.3K');
     expect(formatCount(2_500_000)).toBe('2.5M');
   });
 
@@ -22,15 +27,15 @@ describe('system format', () => {
 
   it('formats a lease expiry relative to now', () => {
     const now = 1_000_000;
-    expect(formatExpiry(now + 130, now)).toBe('in 2m 10s');
-    expect(formatExpiry(now + 5, now)).toBe('in 5s');
-    expect(formatExpiry(now - 3, now)).toBe('expired');
+    expect(en(formatExpiry(now + 130, now))).toBe('in 2m 10s');
+    expect(en(formatExpiry(now + 5, now))).toBe('in 5s');
+    expect(en(formatExpiry(now - 3, now))).toBe('expired');
   });
 
   it('names every source the API reports', () => {
-    expect(sourceLabel('nats')).toBe('NATS services');
-    expect(sourceLabel('nats_monitor')).toBe('NATS monitoring');
-    expect(sourceLabel('discovery')).toBe('Discovery');
+    expect(en(sourceLabel('nats'))).toBe('NATS services');
+    expect(en(sourceLabel('nats_monitor'))).toBe('NATS monitoring');
+    expect(en(sourceLabel('discovery'))).toBe('Discovery');
     expect(sourceLabel('something_else')).toBe('something_else');
   });
 });

@@ -27,6 +27,10 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { RelativeTime } from '../data-ui';
 import { CopyButton } from '@/components/ui/copy-button';
 import { JsonTree } from '../viewers/json-tree';
+import { useTranslations } from 'next-intl';
+import { formatter } from '@/i18n/format';
+import { msg } from '@/i18n/message';
+import { dm, noun } from '../data-text';
 import type { ServiceView } from './types';
 
 const DOMAIN_ICONS: Record<string, LucideIcon> = {
@@ -86,7 +90,7 @@ export function Facets({ text }: { text: string }) {
 export function clock(iso: string): string {
   const at = Date.parse(iso);
   if (Number.isNaN(at)) return '';
-  return new Date(at).toLocaleTimeString('en-GB', { hour12: false });
+  return formatter().dateTime(new Date(at), { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
 }
 
 /** Relative time over the clock time, the full date on hover: logs are read both ways. */
@@ -114,6 +118,11 @@ const BOILERPLATE = new Set(['_uri', '_class_uri', '_property_uris', 'label', 'c
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
 
 function FieldValue({ value }: { value: unknown }): ReactNode {
+  return <FieldValueView value={value} />;
+}
+
+function FieldValueView({ value }: { value: unknown }) {
+  const t = useTranslations('settings.platform.system.data.services.event');
   if (typeof value === 'string') {
     if (ISO.test(value)) {
       return (
@@ -128,7 +137,7 @@ function FieldValue({ value }: { value: unknown }): ReactNode {
           <span className="data-event-iri" title={value}>
             {compactIri(value)}
           </span>
-          <CopyButton value={value} label="Copy IRI" />
+          <CopyButton value={value} label={t('copyIri')} />
         </span>
       );
     }
@@ -159,8 +168,9 @@ function payloadOf(detail: ResourceDetail): unknown {
 }
 
 export function EventPreview({ detail }: { detail: ResourceDetail }) {
+  const t = useTranslations('settings.platform.system.data.services.event');
   const payload = payloadOf(detail);
-  if (payload === undefined) return <EmptyState icon={<Radio size={22} strokeWidth={1.5} />} title="No payload" />;
+  if (payload === undefined) return <EmptyState icon={<Radio size={22} strokeWidth={1.5} />} title={t('noPayload')} />;
   const fields =
     payload && typeof payload === 'object' && !Array.isArray(payload)
       ? Object.entries(payload as Record<string, unknown>).filter(
@@ -171,7 +181,7 @@ export function EventPreview({ detail }: { detail: ResourceDetail }) {
     <div className="data-event-preview">
       {fields.length > 0 && (
         <section className="data-section data-event-fields-section">
-          <h4 className="data-section-title">Fields</h4>
+          <h4 className="data-section-title">{t('fields')}</h4>
           <dl className="data-event-fields">
             {fields.map(([key, value]) => (
               <div key={key} className="data-event-field">
@@ -185,7 +195,7 @@ export function EventPreview({ detail }: { detail: ResourceDetail }) {
         </section>
       )}
       <section className="data-section">
-        <h4 className="data-section-title">Payload</h4>
+        <h4 className="data-section-title">{t('payload')}</h4>
         <JsonTree value={payload} depth={1} />
       </section>
     </div>
@@ -194,14 +204,12 @@ export function EventPreview({ detail }: { detail: ResourceDetail }) {
 
 export const eventView: ServiceView = {
   name: 'event',
-  label: 'Event store',
-  description:
-    "The engine's append-only event log: every key set, object written, graph changed and agent run, by event type.",
+  label: dm('services.event.label'),
+  description: dm('services.event.description'),
   icon: History,
   readOnly: true,
-  noun: { one: 'event', many: 'events' },
-  nounFor: (entry) =>
-    entry.kind === 'container' ? { one: 'event type', many: 'event types' } : { one: 'event', many: 'events' },
+  noun: noun('event'),
+  nounFor: (entry) => (entry.kind === 'container' ? noun('eventType') : noun('event')),
   entryIcon: (entry) => domainIcon(entry.attributes.domain),
   badges: (entry) => (entry.kind === 'item' && entry.attributes.via ? <Badge>{entry.attributes.via}</Badge> : null),
   summary: (entry) =>
@@ -213,52 +221,51 @@ export const eventView: ServiceView = {
   level: (depth) =>
     depth === 0
       ? {
-          noun: { one: 'event type', many: 'event types' },
+          noun: noun('eventType'),
           columns: [
             {
               id: 'domain',
-              label: 'Domain',
+              label: dm('services.event.domain'),
               width: '112px',
               render: (e) => (e.attributes.domain ? <Badge mono>{e.attributes.domain}</Badge> : null),
             },
             {
               id: 'count',
-              label: 'Events',
+              label: dm('services.event.events'),
               width: '72px',
               align: 'end',
               render: (e) => <span className="data-num">{formatCount(Number(e.attributes.count ?? 0))}</span>,
             },
-            { id: 'last', label: 'Last seen', width: '96px', render: (e) => <RelativeTime iso={e.modified} /> },
+            { id: 'last', label: dm('services.event.lastSeen'), width: '96px', render: (e) => <RelativeTime iso={e.modified} /> },
           ],
-          emptyTitle: 'No events recorded yet',
-          emptyText:
-            'Services publish here as they work: keys set, objects written, graphs changed, agents run. Nothing has been published on this engine yet.',
+          emptyTitle: dm('services.event.typesEmptyTitle'),
+          emptyText: dm('services.event.typesEmptyText'),
         }
       : {
-          noun: { one: 'event', many: 'events' },
+          noun: noun('event'),
           columns: [
-            { id: 'when', label: 'When', width: '96px', render: (e) => <LogTime iso={e.modified} /> },
-            { id: 'actor', label: 'Actor', width: 'minmax(0, 128px)', render: (e) => <Actor value={e.attributes.actor} /> },
+            { id: 'when', label: dm('services.activityLog.when'), width: '96px', render: (e) => <LogTime iso={e.modified} /> },
+            { id: 'actor', label: dm('services.event.actor'), width: 'minmax(0, 128px)', render: (e) => <Actor value={e.attributes.actor} /> },
             {
               id: 'size',
-              label: 'Size',
+              label: dm('columns.size'),
               width: '64px',
               align: 'end',
               render: (e) => <span className="data-num">{formatBytes(e.size)}</span>,
             },
           ],
           groupBy: (e) => dayLabel(e.modified),
-          emptyTitle: 'No event of this type matches',
-          emptyText: 'Search looks inside the payloads; clear it to see every event of this type, newest first.',
+          emptyTitle: dm('services.event.eventsEmptyTitle'),
+          emptyText: dm('services.event.eventsEmptyText'),
         },
   facts: (detail) => {
     const e = detail.entry;
     if (e.kind === 'container') return [];
     return [
-      ...(e.attributes.type ? [{ label: 'Type', value: humanize(tail(e.attributes.type)) }] : []),
-      { label: 'Seq', value: <span className="data-mono">{e.attributes.seq ?? e.name}</span> },
-      { label: 'At', value: <RelativeTime iso={e.modified} /> },
-      ...(e.attributes.actor ? [{ label: 'Actor', value: <Actor value={e.attributes.actor} /> }] : []),
+      ...(e.attributes.type ? [{ label: msg('common.type'), value: humanize(tail(e.attributes.type)) }] : []),
+      { label: dm('services.bus.seq'), value: <span className="data-mono">{e.attributes.seq ?? e.name}</span> },
+      { label: dm('services.activityLog.at'), value: <RelativeTime iso={e.modified} /> },
+      ...(e.attributes.actor ? [{ label: dm('services.event.actor'), value: <Actor value={e.attributes.actor} /> }] : []),
     ];
   },
   preview: (detail) => (detail.entry.kind === 'item' ? <EventPreview detail={detail} /> : null),

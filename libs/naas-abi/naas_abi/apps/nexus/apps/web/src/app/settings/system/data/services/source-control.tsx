@@ -9,6 +9,9 @@ import { Badge } from '@/components/ui/badge';
 import { RelativeTime } from '../data-ui';
 import { fileIcon } from './object-storage';
 import { MarkdownView } from './source-control-markdown';
+import { useTranslations } from 'next-intl';
+import { msg } from '@/i18n/message';
+import { dm, navLabel, noun, Say } from '../data-text';
 import type { ServiceView } from './types';
 
 function depthOf(entry: ResourceEntry): number {
@@ -28,16 +31,17 @@ function extension(name: string): string {
 }
 
 function RepositoryBadges({ entry }: { entry: ResourceEntry }) {
+  const t = useTranslations('settings.platform.system.data.services.sourceControl');
   const a = entry.attributes;
   return (
     <>
       {a.visibility === 'public' ? (
         <Badge variant="info">
-          <Globe size={11} aria-hidden="true" /> public
+          <Globe size={11} aria-hidden="true" /> {t('public')}
         </Badge>
       ) : (
         <Badge>
-          <Lock size={11} aria-hidden="true" /> private
+          <Lock size={11} aria-hidden="true" /> {t('private')}
         </Badge>
       )}
       {a.default_branch && (
@@ -45,7 +49,7 @@ function RepositoryBadges({ entry }: { entry: ResourceEntry }) {
           <GitBranch size={11} aria-hidden="true" /> {a.default_branch}
         </Badge>
       )}
-      {a.empty === 'yes' && <Badge variant="warning">empty</Badge>}
+      {a.empty === 'yes' && <Badge variant="warning">{t('empty')}</Badge>}
     </>
   );
 }
@@ -60,10 +64,10 @@ function markdownPreview(detail: ResourceDetail) {
 
 export const sourceControlView: ServiceView = {
   name: 'source_control',
-  label: 'Source control',
-  description: 'Repositories on the platform forge and the files on their default branch.',
+  label: navLabel('sourceControl'),
+  description: dm('services.sourceControl.description'),
   icon: GitBranch,
-  noun: { one: 'file', many: 'files' },
+  noun: noun('file'),
   entryIcon: (entry) => {
     const depth = depthOf(entry);
     if (depth === 1) return Building2;
@@ -72,82 +76,90 @@ export const sourceControlView: ServiceView = {
   },
   nounFor: (entry) => {
     const depth = depthOf(entry);
-    if (depth === 1) return { one: 'owner', many: 'owners' };
-    if (isRepository(entry)) return { one: 'repository', many: 'repositories' };
-    return entry.kind === 'container' ? { one: 'folder', many: 'folders' } : { one: 'file', many: 'files' };
+    if (depth === 1) return noun('owner');
+    if (isRepository(entry)) return noun('repository');
+    return entry.kind === 'container' ? noun('folder') : noun('file');
   },
-  canCreate: (depth) => (depth >= 2 ? true : 'Open a repository to add files to it.'),
+  canCreate: (depth) => (depth >= 2 ? true : dm('services.sourceControl.openRepository')),
   level: (depth) => {
     if (depth === 0) {
       return {
-        noun: { one: 'owner', many: 'owners' },
+        noun: noun('owner'),
         layout: 'cards',
         columns: [
           {
             id: 'repositories',
-            label: 'Repositories',
+            label: dm('services.sourceControl.repositories'),
             width: '1fr',
             render: (e) => <span className="data-num">{e.attributes.repositories ?? '—'}</span>,
           },
         ],
-        emptyTitle: 'No repository on the forge',
-        emptyText: 'Repositories appear here once modules or users create them on the platform forge.',
+        emptyTitle: dm('services.sourceControl.ownersEmptyTitle'),
+        emptyText: dm('services.sourceControl.ownersEmptyText'),
       };
     }
     if (depth === 1) {
       return {
-        noun: { one: 'repository', many: 'repositories' },
+        noun: noun('repository'),
         layout: 'cards',
         card: (entry) =>
           entry.attributes.description ? (
             <p className="data-scm-description">{entry.attributes.description}</p>
           ) : (
-            <p className="data-scm-description data-muted">No description</p>
+            <p className="data-scm-description data-muted">
+              <Say text={dm('services.sourceControl.noDescription')} />
+            </p>
           ),
-        columns: [{ id: 'updated', label: 'Updated', width: '1fr', render: (e) => <RelativeTime iso={e.modified} /> }],
-        emptyTitle: 'No repository',
-        emptyText: 'This owner has no repository left.',
+        columns: [{ id: 'updated', label: msg('common.updated'), width: '1fr', render: (e) => <RelativeTime iso={e.modified} /> }],
+        emptyTitle: dm('services.sourceControl.repositoriesEmptyTitle'),
+        emptyText: dm('services.sourceControl.repositoriesEmptyText'),
       };
     }
     return {
-      noun: { one: 'item', many: 'items' },
+      noun: noun('item'),
       columns: [
         {
           id: 'kind',
-          label: 'Kind',
+          label: dm('columns.kind'),
           width: '80px',
-          render: (e) => <span className="data-muted">{e.kind === 'container' ? 'Folder' : extension(e.name) || 'File'}</span>,
+          render: (e) => (
+            <span className="data-muted">
+              {e.kind === 'container' ? (
+                <Say text={dm('services.objectStorage.folder')} />
+              ) : (
+                extension(e.name) || <Say text={dm('services.objectStorage.file')} />
+              )}
+            </span>
+          ),
         },
         {
           id: 'size',
-          label: 'Size',
+          label: dm('columns.size'),
           width: '88px',
           align: 'end',
           render: (e) => <span className="data-num">{e.kind === 'item' ? formatBytes(e.size) : ''}</span>,
         },
       ],
-      emptyTitle: 'This folder is empty',
-      emptyText: 'Create a file or drop files here: each one is committed to the default branch.',
+      emptyTitle: dm('services.objectStorage.emptyTitle'),
+      emptyText: dm('services.sourceControl.folderEmptyText'),
     };
   },
   badges: (entry) => (isRepository(entry) ? <RepositoryBadges entry={entry} /> : null),
   facts: (detail) => [
-    { label: 'Repository', value: <span className="data-mono">{detail.entry.id.split('/').slice(0, 2).join('/')}</span> },
-    { label: 'Path', value: <span className="data-mono">{pathInRepo(detail.entry.id)}</span> },
-    { label: 'Size', value: formatBytes(detail.entry.size) },
+    { label: dm('services.sourceControl.repository'), value: <span className="data-mono">{detail.entry.id.split('/').slice(0, 2).join('/')}</span> },
+    { label: dm('services.sourceControl.path'), value: <span className="data-mono">{pathInRepo(detail.entry.id)}</span> },
+    { label: dm('columns.size'), value: formatBytes(detail.entry.size) },
   ],
   preview: (detail) => markdownPreview(detail),
-  createLabel: 'New file',
+  createLabel: dm('services.objectStorage.create'),
   acceptsDrops: true,
   editor: {
     language: (id) => detectLanguage(id),
     namePlaceholder: 'docs/notes.md',
     allowUpload: true,
     validateName: (name) =>
-      /(^\/)|(\/$)|(^|\/)\.\.?(\/|$)|\\/.test(name.trim()) ? 'Use a relative path like docs/notes.md.' : null,
+      /(^\/)|(\/$)|(^|\/)\.\.?(\/|$)|\\/.test(name.trim()) ? dm('services.sourceControl.relativePath') : null,
   },
   deleteWarning: (entry) =>
-    isRepository(entry)
-      ? 'This deletes the repository and its whole history on the forge. Existing clones keep their copy.'
-      : "This commits the file's removal on the default branch. Earlier versions stay in the repository history.",
+    isRepository(entry) ? dm('services.sourceControl.deleteRepository') : dm('services.sourceControl.deleteFile'),
 };

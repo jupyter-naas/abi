@@ -24,6 +24,51 @@
     "reason": "Record data of a workspace branch (WorkspaceBranch.description) that no page renders."
   },
   {
+    "text": "Material entity",
+    "file": "src/app/settings/system/events/bfo-event-projection.ts",
+    "reason": "A BFO 7 bucket's name (the Basic Formal Ontology's class), as the ontology names it (D6); its key is the column id."
+  },
+  {
+    "text": "Process",
+    "file": "src/app/settings/system/events/bfo-event-projection.ts",
+    "reason": "A BFO 7 bucket's name (the Basic Formal Ontology's class), as the ontology names it (D6); its key is the column id."
+  },
+  {
+    "text": "Site",
+    "file": "src/app/settings/system/events/bfo-event-projection.ts",
+    "reason": "A BFO 7 bucket's name (the Basic Formal Ontology's class), as the ontology names it (D6); its key is the column id."
+  },
+  {
+    "text": "Quality",
+    "file": "src/app/settings/system/events/bfo-event-projection.ts",
+    "reason": "A BFO 7 bucket's name (the Basic Formal Ontology's class), as the ontology names it (D6); its key is the column id."
+  },
+  {
+    "text": "Realizable",
+    "file": "src/app/settings/system/events/bfo-event-projection.ts",
+    "reason": "A BFO 7 bucket's name (the Basic Formal Ontology's class), as the ontology names it (D6); its key is the column id."
+  },
+  {
+    "text": "Temporal region",
+    "file": "src/app/settings/system/events/bfo-event-projection.ts",
+    "reason": "A BFO 7 bucket's name (the Basic Formal Ontology's class), as the ontology names it (D6); its key is the column id."
+  },
+  {
+    "text": "JetStream",
+    "file": "src/app/settings/system/system-overview.tsx",
+    "reason": "The name of NATS's persistence layer, a brand name."
+  },
+  {
+    "text": "min s",
+    "file": "src/app/settings/system/orchestrations/jobs-model.ts",
+    "reason": "The unit symbols of a duration (min, s), the same in every language Nexus has; the numbers go through the formatter."
+  },
+  {
+    "text": "ops@example.com, cto@example.com",
+    "file": "src/app/settings/system/data/services/email.tsx",
+    "reason": "Sample email addresses shown as the To field's placeholder: the same in every language."
+  },
+  {
     "text": "N-Triples (.nt)",
     "file": "src/app/workspace/[workspaceId]/graph/explore/page.tsx",
     "reason": "The name and extension of an RDF serialization format (export menu), the same in every language."

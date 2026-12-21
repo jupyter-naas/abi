@@ -10,6 +10,7 @@
  * with anything else (unions, arrays of objects, free-form objects) has no form:
  * ``buildForm`` returns null and the dialog shows the raw JSON editor.
  */
+import { msg, type Text } from '@/i18n/message';
 import type { JsonSchema } from './jobs-types';
 
 type Schema = Record<string, unknown>;
@@ -17,7 +18,8 @@ type Schema = Record<string, unknown>;
 export interface Issue {
   /** A JSON pointer: ``/window/days``; empty for the whole input. */
   path: string;
-  message: string;
+  /** Ours: a message of the catalog; the API's (a 422's ``errors``): as it says it. */
+  message: Text;
 }
 
 export type Scalar = string | number | boolean;
@@ -307,12 +309,12 @@ export function formIssues(schema: JsonSchema, fields: FormField[], state: FormS
 }
 
 /** What a typed number is: its value (undefined when blank), or why it is not one. */
-export function parseNumber(text: string, integer: boolean): { value: number | undefined } | { error: string } {
+export function parseNumber(text: string, integer: boolean): { value: number | undefined } | { error: Text } {
   const trimmed = text.trim();
   if (!trimmed) return { value: undefined };
   const value = Number(trimmed);
-  if (!Number.isFinite(value)) return { error: 'Enter a number.' };
-  if (integer && !Number.isInteger(value)) return { error: 'Enter a whole number.' };
+  if (!Number.isFinite(value)) return { error: msg('settings.platform.system.orchestrations.schema.enterNumber') };
+  if (integer && !Number.isInteger(value)) return { error: msg('settings.platform.system.orchestrations.schema.enterWhole') };
   return { value };
 }
 
@@ -347,7 +349,7 @@ function check(schema: unknown, value: unknown, path: string, root: Schema, issu
   if (!isObject(schema) || depth > 20 || issues.length >= MAX_ISSUES) return;
   const s = deref(schema, root);
   if (!s) return;
-  const add = (message: string, at = path): void => {
+  const add = (message: Text, at = path): void => {
     issues.push({ path: at, message });
   };
 
@@ -360,50 +362,57 @@ function check(schema: unknown, value: unknown, path: string, root: Schema, issu
       check(sub, value, path, root, found, depth + 1);
       return found.length === 0;
     });
-    if (!fits) add('Does not match any of the allowed shapes.');
+    if (!fits) add(msg('settings.platform.system.orchestrations.schema.noShape'));
   }
 
   const types = Array.isArray(s.type) ? s.type : s.type ? [s.type] : [];
   if (types.length && !types.some((t) => matchesType(t, value))) {
-    return add(`Must be ${types.map((t) => (t === 'integer' ? 'a whole number' : `a ${t}`)).join(' or ')}.`);
+    const names = types.map(String);
+    return add(
+      names.length === 1
+        ? msg('settings.platform.system.orchestrations.schema.mustBeOne', { type: names[0] })
+        : names.length === 2
+          ? msg('settings.platform.system.orchestrations.schema.mustBeTwo', { first: names[0], second: names[1] })
+          : msg('settings.platform.system.orchestrations.schema.mustBeMany', { types: names.join(', ') }),
+    );
   }
   if (Array.isArray(s.enum) && !s.enum.some((option) => same(option, value))) {
-    return add(`Must be one of: ${s.enum.map((o) => JSON.stringify(o)).join(', ')}.`);
+    return add(msg('settings.platform.system.orchestrations.schema.oneOf', { options: s.enum.map((o) => JSON.stringify(o)).join(', ') }));
   }
-  if ('const' in s && !same(s.const, value)) return add(`Must be ${JSON.stringify(s.const)}.`);
+  if ('const' in s && !same(s.const, value)) return add(msg('settings.platform.system.orchestrations.schema.const', { value: JSON.stringify(s.const) }));
 
   if (typeof value === 'string') {
-    if (typeof s.minLength === 'number' && value.length < s.minLength) add(`At least ${s.minLength} characters.`);
-    if (typeof s.maxLength === 'number' && value.length > s.maxLength) add(`At most ${s.maxLength} characters.`);
+    if (typeof s.minLength === 'number' && value.length < s.minLength) add(msg('settings.platform.system.orchestrations.schema.minLength', { count: s.minLength }));
+    if (typeof s.maxLength === 'number' && value.length > s.maxLength) add(msg('settings.platform.system.orchestrations.schema.maxLength', { count: s.maxLength }));
     if (typeof s.pattern === 'string') {
       try {
-        if (!new RegExp(s.pattern, 'u').test(value)) add(`Must match ${s.pattern}.`);
+        if (!new RegExp(s.pattern, 'u').test(value)) add(msg('settings.platform.system.orchestrations.schema.pattern', { pattern: s.pattern }));
       } catch {
         // A pattern this engine cannot read is the API's to check.
       }
     }
   }
   if (typeof value === 'number') {
-    if (typeof s.minimum === 'number' && value < s.minimum) add(`At least ${s.minimum}.`);
-    if (typeof s.maximum === 'number' && value > s.maximum) add(`At most ${s.maximum}.`);
-    if (typeof s.exclusiveMinimum === 'number' && value <= s.exclusiveMinimum) add(`Greater than ${s.exclusiveMinimum}.`);
-    if (typeof s.exclusiveMaximum === 'number' && value >= s.exclusiveMaximum) add(`Less than ${s.exclusiveMaximum}.`);
+    if (typeof s.minimum === 'number' && value < s.minimum) add(msg('settings.platform.system.orchestrations.schema.minimum', { value: String(s.minimum) }));
+    if (typeof s.maximum === 'number' && value > s.maximum) add(msg('settings.platform.system.orchestrations.schema.maximum', { value: String(s.maximum) }));
+    if (typeof s.exclusiveMinimum === 'number' && value <= s.exclusiveMinimum) add(msg('settings.platform.system.orchestrations.schema.exclusiveMinimum', { value: String(s.exclusiveMinimum) }));
+    if (typeof s.exclusiveMaximum === 'number' && value >= s.exclusiveMaximum) add(msg('settings.platform.system.orchestrations.schema.exclusiveMaximum', { value: String(s.exclusiveMaximum) }));
   }
   if (Array.isArray(value)) {
-    if (typeof s.minItems === 'number' && value.length < s.minItems) add(`At least ${s.minItems} items.`);
-    if (typeof s.maxItems === 'number' && value.length > s.maxItems) add(`At most ${s.maxItems} items.`);
+    if (typeof s.minItems === 'number' && value.length < s.minItems) add(msg('settings.platform.system.orchestrations.schema.minItems', { count: s.minItems }));
+    if (typeof s.maxItems === 'number' && value.length > s.maxItems) add(msg('settings.platform.system.orchestrations.schema.maxItems', { count: s.maxItems }));
     if (isObject(s.items)) value.forEach((item, i) => check(s.items, item, pointer(path, i), root, issues, depth + 1));
   }
   if (isObject(value)) {
     const properties = isObject(s.properties) ? s.properties : {};
     for (const name of Array.isArray(s.required) ? s.required : []) {
-      if (typeof name === 'string' && value[name] === undefined) add('Required.', pointer(path, name));
+      if (typeof name === 'string' && value[name] === undefined) add(msg('settings.platform.system.orchestrations.schema.required'), pointer(path, name));
     }
     for (const [name, sub] of Object.entries(properties)) {
       if (value[name] !== undefined) check(sub, value[name], pointer(path, name), root, issues, depth + 1);
     }
     if (s.additionalProperties === false) {
-      for (const name of Object.keys(value)) if (!(name in properties)) add('Not an input of this workflow.', pointer(path, name));
+      for (const name of Object.keys(value)) if (!(name in properties)) add(msg('settings.platform.system.orchestrations.schema.notInput'), pointer(path, name));
     }
   }
 }

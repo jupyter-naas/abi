@@ -1,4 +1,8 @@
 /** Pure helpers for the Jobs tab. */
+import { useCallback } from 'react';
+import { useTranslations } from 'next-intl';
+import { formatter } from '@/i18n/format';
+import { msg, type Message, type MessageKey, type Text } from '@/i18n/message';
 import { absoluteTime } from '../data/data-model';
 import type { Tone } from '../data/data-ui';
 import type { JobPause, JobView, RunStep, RunSummary } from './jobs-types';
@@ -6,33 +10,62 @@ import type { JobPause, JobView, RunStep, RunSummary } from './jobs-types';
 export const ACTIVE = ['RUNNING', 'RETRYING'];
 export const FAILED = ['FAILED', 'TIMED_OUT'];
 
-export const STATUS_LABELS: Record<string, string> = {
-  QUEUED: 'Queued',
-  RUNNING: 'Running',
-  RETRYING: 'Retrying',
-  SUCCEEDED: 'Succeeded',
-  SKIPPED: 'Skipped',
-  FAILED: 'Failed',
-  TIMED_OUT: 'Timed out',
-  CANCELLED: 'Cancelled',
-};
+/** The run statuses the catalog names (`settings.platform.system.runStatus`): jobs' and agents'. */
+export const RUN_STATUSES = [
+  'ACCEPTED',
+  'QUEUED',
+  'RUNNING',
+  'RETRYING',
+  'CANCELLING',
+  'SUCCEEDED',
+  'SKIPPED',
+  'FAILED',
+  'CANCELLED',
+  'TIMED_OUT',
+];
 
-export function statusLabel(status: string): string {
-  return STATUS_LABELS[status] ?? status.charAt(0) + status.slice(1).toLowerCase();
+/** The catalog key of a run status, or null for one the web app does not know yet. */
+export function runStatusKey(status: string): MessageKey | null {
+  return RUN_STATUSES.includes(status) ? (`settings.platform.system.runStatus.${status}` as MessageKey) : null;
+}
+
+/** A run status's name; one the web app does not know yet reads as the API spells it, capitalized. */
+export function statusLabel(status: string): Text {
+  const key = runStatusKey(status);
+  return key ? msg(key) : status.charAt(0) + status.slice(1).toLowerCase();
+}
+
+/**
+ * A run status's name, in a component. The workspace sidebar and Datasets › Lineage show it outside
+ * Settings: where the page did not receive `settings`, it reads as the API spells it, capitalized.
+ */
+export function useRunStatusText(): (status: string) => string {
+  const t = useTranslations();
+  return useCallback(
+    (status: string) => {
+      const key = runStatusKey(status);
+      return key && t.has(key) ? t(key) : status.charAt(0) + status.slice(1).toLowerCase();
+    },
+    [t],
+  );
 }
 
 /** A paused schedule's state, one label: whether a person or its failures paused it. */
-export function pauseLabel(job: Pick<JobView, 'paused' | 'pause'>): string | null {
+export function pauseLabel(job: Pick<JobView, 'paused' | 'pause'>): Message | null {
   if (!job.paused) return null;
-  return job.pause?.automatic ? 'Paused automatically' : 'Paused';
+  return job.pause?.automatic
+    ? msg('settings.platform.system.orchestrations.pausedAutomatically')
+    : msg('settings.platform.system.orchestrations.paused');
 }
 
 /** Why an automatic pause happened, in one line:
  *  "5 failed runs since Dec 11, 2026, 09:00: RuntimeError: 402 Payment Required". */
-export function autoPauseReason(pause: JobPause, timeZone?: string): string {
-  const runs = pause.failures === 1 ? '1 failed run' : `${pause.failures} failed runs`;
-  const since = pause.since ? ` since ${absoluteTime(pause.since, timeZone)}` : '';
-  return `${runs}${since}${pause.reason ? `: ${pause.reason}` : ''}`;
+export function autoPauseReason(pause: JobPause, timeZone?: string): Message {
+  return msg('settings.platform.system.orchestrations.pauseReason', {
+    failures: pause.failures,
+    since: pause.since ? absoluteTime(pause.since, timeZone) : 'none',
+    reason: pause.reason || 'none',
+  });
 }
 
 export function statusTone(status: string): Tone {
@@ -45,19 +78,19 @@ export function statusTone(status: string): Tone {
 
 export const isActive = (status: string) => ACTIVE.includes(status);
 
-export function triggerLabel(kind: string): string {
-  if (kind === 'schedule') return 'Schedule';
-  if (kind === 'manual') return 'Manual';
-  if (kind === 'event') return 'Event';
-  return kind || 'Unknown';
+export function triggerLabel(kind: string): Text {
+  if (kind === 'schedule' || kind === 'manual' || kind === 'event') {
+    return msg(`settings.platform.system.orchestrations.trigger.${kind}`);
+  }
+  return kind || msg('settings.platform.system.orchestrations.trigger.unknown');
 }
 
-/** Milliseconds as "820 ms", "4.2 s", "3 min 05 s", "1 h 12 min". */
+/** Milliseconds as "820 ms", "4.2 s", "3 min 05 s", "1 h 12 min" (the decimal mark of the page's language). */
 export function formatMs(ms: number | null | undefined): string {
   if (ms === null || ms === undefined || Number.isNaN(ms)) return '—';
   if (ms < 1000) return `${Math.max(0, Math.round(ms))} ms`;
   const s = ms / 1000;
-  if (s < 60) return `${s < 10 ? s.toFixed(1) : Math.round(s)} s`;
+  if (s < 60) return `${s < 10 ? formatter().number(s, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : Math.round(s)} s`;
   const m = Math.floor(s / 60);
   const rest = Math.round(s % 60);
   if (m < 60) return rest ? `${m} min ${String(rest).padStart(2, '0')} s` : `${m} min`;
@@ -130,10 +163,10 @@ export const isWorkflow = (job: Pick<JobView, 'kind'>) => job.kind === 'workflow
 export type JobKind = 'job' | 'workflow' | 'pipeline';
 
 /** What the Kind column and a job's page say of it: a plain job is an "orchestration". */
-export const KIND_LABELS: Record<JobKind, string> = {
-  job: 'orchestration',
-  workflow: 'workflow',
-  pipeline: 'pipeline',
+export const KIND_LABELS: Record<JobKind, Message> = {
+  job: msg('settings.platform.system.orchestrations.kind.job'),
+  workflow: msg('settings.platform.system.orchestrations.kind.workflow'),
+  pipeline: msg('settings.platform.system.orchestrations.kind.pipeline'),
 };
 
 export function jobKind(job: Pick<JobView, 'kind' | 'name'>): JobKind {
@@ -156,18 +189,18 @@ export function triggerClass(job: Pick<JobView, 'triggers'>): TriggerClass {
   return job.triggers.length ? 'event' : 'manual';
 }
 
-export const TYPE_LABELS: Record<TriggerClass, string> = {
-  automation: 'Automation',
-  event: 'Event',
-  manual: 'Manual',
+export const TYPE_LABELS: Record<TriggerClass, Message> = {
+  automation: msg('settings.platform.system.orchestrations.type.automation'),
+  event: msg('settings.platform.system.orchestrations.type.event'),
+  manual: msg('settings.platform.system.orchestrations.type.manual'),
 };
 
 // Events is not offered as a filter for now: jobs started by another job read "manual"
 // (#1678: record a job-triggered run as such). A `?type=event` link still reads.
-export const TYPE_FILTERS: { value: TypeFilter; label: string }[] = [
-  { value: 'all', label: 'All jobs' },
-  { value: 'automation', label: 'Automations' },
-  { value: 'manual', label: 'Manual' },
+export const TYPE_FILTERS: { value: TypeFilter; label: Message }[] = [
+  { value: 'all', label: msg('settings.platform.system.orchestrations.typeFilter.all') },
+  { value: 'automation', label: msg('settings.platform.system.orchestrations.typeFilter.automation') },
+  { value: 'manual', label: msg('settings.platform.system.orchestrations.typeFilter.manual') },
 ];
 
 /** The run trigger (`RunSummary.trigger.kind`, the runs API's `trigger`) a type stands for. */

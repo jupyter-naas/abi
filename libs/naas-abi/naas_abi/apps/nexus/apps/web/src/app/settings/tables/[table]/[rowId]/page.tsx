@@ -3,6 +3,8 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
+import { useTranslations } from 'next-intl';
+import { msg, UserError, useText, type Text } from '@/i18n/message';
 import { AlertCircle, ArrowLeft, ShieldCheck, ShieldOff } from 'lucide-react';
 import { authFetch, useAuthStore } from '@/stores/auth';
 import { useConfirm } from '@/components/ui/dialogs';
@@ -31,8 +33,10 @@ function SuperadminAction({
 }: {
   row: Record<string, CellValue>;
   onChange: (isSuperadmin: boolean) => void;
-  onError: (message: string) => void;
+  onError: (message: Text) => void;
 }) {
+  const t = useTranslations('settings.platform.tables.row');
+  const tc = useTranslations('common');
   const authUserId = useAuthStore((s) => s.user?.id);
   const { confirm, dialog } = useConfirm();
   const [pending, setPending] = useState(false);
@@ -44,7 +48,7 @@ function SuperadminAction({
     const who = String(row.name || row.email || userId);
     if (
       isSuperadmin &&
-      !(await confirm({ title: `Remove platform admin access from ${who}?`, confirmLabel: 'Remove' }))
+      !(await confirm({ title: t('removeAdminConfirm', { name: who }), confirmLabel: tc('remove') }))
     ) {
       return;
     }
@@ -56,11 +60,20 @@ function SuperadminAction({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ is_superadmin: !isSuperadmin }),
       });
-      if (!res.ok) throw new Error(await readApiError(res, 'Failed to update user'));
+      if (!res.ok) {
+        const reason = await readApiError(res, msg('settings.platform.tables.row.updateFailed'));
+        throw typeof reason === 'string' ? new Error(reason) : new UserError(reason);
+      }
       const updated: { is_superadmin: boolean } = await res.json();
       onChange(updated.is_superadmin);
     } catch (error) {
-      onError(error instanceof Error ? error.message : 'Failed to update user');
+      onError(
+        error instanceof UserError
+          ? error.text
+          : error instanceof Error
+            ? error.message
+            : msg('settings.platform.tables.row.updateFailed')
+      );
     } finally {
       setPending(false);
     }
@@ -72,11 +85,11 @@ function SuperadminAction({
         type="button"
         className="org-settings-users-secondary-button"
         disabled={pending || (isSuperadmin && isSelf)}
-        title={isSuperadmin && isSelf ? 'You cannot remove your own platform admin access' : undefined}
+        title={isSuperadmin && isSelf ? t('cannotRemoveSelf') : undefined}
         onClick={() => void toggle()}
       >
         {isSuperadmin ? <ShieldOff size={16} /> : <ShieldCheck size={16} />}
-        {isSuperadmin ? 'Remove platform admin' : 'Make platform admin'}
+        {isSuperadmin ? t('removeAdmin') : t('makeAdmin')}
       </button>
       {dialog}
     </>
@@ -92,10 +105,13 @@ export default function PlatformTableRowPage() {
   const tableName = safeDecode(params?.table ?? '');
   const rowId = safeDecode(params?.rowId ?? '');
   const tablePath = platformTablePath(tableName);
+  const t = useTranslations('settings.platform.tables.row');
+  const tTables = useTranslations('settings.platform.tables');
+  const text = useText();
   const [data, setData] = useState<PlatformTableRow | null>(null);
   const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState('');
-  const [actionError, setActionError] = useState('');
+  const [loadError, setLoadError] = useState<Text>('');
+  const [actionError, setActionError] = useState<Text>('');
 
   useEffect(() => {
     let cancelled = false;
@@ -110,13 +126,13 @@ export default function PlatformTableRowPage() {
         );
         if (cancelled) return;
         if (!res.ok) {
-          setLoadError(await readApiError(res, `Failed to load this row (HTTP ${res.status}).`));
+          setLoadError(await readApiError(res, msg('settings.platform.tables.row.loadFailedStatus', { status: res.status })));
           return;
         }
         const loaded: PlatformTableRow = await res.json();
         setData(loaded);
       } catch {
-        if (!cancelled) setLoadError('Failed to load this row. Please try again.');
+        if (!cancelled) setLoadError(msg('settings.platform.tables.row.loadFailed'));
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -161,23 +177,23 @@ export default function PlatformTableRowPage() {
         {(loadError || actionError) && (
           <div className="org-settings-users-alert" role="alert">
             <AlertCircle size={16} />
-            <span>{loadError || actionError}</span>
+            <span>{text(loadError || actionError)}</span>
           </div>
         )}
 
         <div className="org-settings-users-table-wrap">
           {loading ? (
-            <div className="org-settings-loading">Loading row…</div>
+            <div className="org-settings-loading">{t('loading')}</div>
           ) : !data ? null : (
             <table className="org-settings-users-table platform-row-table">
               <tbody>
                 {data.columns.map((column) => {
                   const value = data.row[column];
-                  const text = cellText(value);
+                  const cell = cellText(value);
                   const className =
-                    text === NULL_LABEL && value === null
+                    cell === NULL_LABEL && value === null
                       ? 'platform-table-cell-null'
-                      : text === REDACTED_LABEL
+                      : cell === REDACTED_LABEL
                         ? 'platform-table-cell-redacted'
                         : undefined;
                   return (
@@ -185,10 +201,10 @@ export default function PlatformTableRowPage() {
                       <th scope="row" className="platform-row-field">
                         {column}
                         {data.primary_key.includes(column) && (
-                          <span className="platform-schema-tag">primary</span>
+                          <span className="platform-schema-tag">{tTables('schema.primary')}</span>
                         )}
                       </th>
-                      <td className={className}>{text}</td>
+                      <td className={className}>{cell}</td>
                     </tr>
                   );
                 })}
@@ -199,9 +215,7 @@ export default function PlatformTableRowPage() {
 
         {tableName === 'users' && (
           <p className="org-settings-footnote">
-            Platform admins reach Platform Settings, platform services and the live event stream.
-            Accounts listed under <code>users:</code> in the config are promoted again on every
-            boot.
+            {t.rich('usersFootnote', { code: (chunks) => <code>{chunks}</code> })}
           </p>
         )}
       </div>

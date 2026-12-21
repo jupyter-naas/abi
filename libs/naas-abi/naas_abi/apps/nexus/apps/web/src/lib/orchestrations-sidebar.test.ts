@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { job, workflowJob } from '@/app/settings/system/orchestrations/jobs-fixtures';
+import { job, workflowJob } from '@/app/settings/system/orchestrations/jobs-fixtures.testkit';
 import {
   awayFromDashboard,
   dashboardHref,
