@@ -9008,6 +9008,12 @@
               "metadata": "Métadonnées",
               "components": "Composantes du vecteur"
             }
+          },
+          "failure": {
+            "tooLarge": "Trop volumineux : la limite est de {limit}.",
+            "http": "HTTP {status}",
+            "network": "La requête n’a pas pu être envoyée.",
+            "noService": "Aucun service sélectionné"
           }
         },
         "views": {

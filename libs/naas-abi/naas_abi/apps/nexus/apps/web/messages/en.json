@@ -9008,6 +9008,12 @@
               "metadata": "Metadata",
               "components": "Vector components"
             }
+          },
+          "failure": {
+            "tooLarge": "Too large: the limit is {limit}.",
+            "http": "HTTP {status}",
+            "network": "The request could not be sent.",
+            "noService": "No service selected"
           }
         },
         "views": {
