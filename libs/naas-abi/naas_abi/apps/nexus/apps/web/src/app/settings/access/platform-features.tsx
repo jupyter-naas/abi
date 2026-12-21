@@ -32,10 +32,10 @@ import {
   type FeatureAccessApi,
 } from '@/app/workspace/[workspaceId]/settings/features/feature-access-api';
 import {
-  featureDescription,
   type FeatureAccessState,
   type FeatureRow,
 } from '@/app/workspace/[workspaceId]/settings/features/feature-access-model';
+import { useFeatureDescription } from '@/app/workspace/[workspaceId]/settings/features/feature-access';
 import '@/app/organizations/[orgId]/settings/users/users.css';
 
 const DEFAULT_API = createFeatureAccessApi();
@@ -87,6 +87,7 @@ export function PlatformFeatures({
   pickerPrefix?: ReactNode;
   target?: FeaturesTarget;
 }) {
+  const featureDescription = useFeatureDescription();
   const wording = WORDING[target];
   const [state, setState] = useState<FeatureAccessState | null>(null);
   const [error, setError] = useState('');

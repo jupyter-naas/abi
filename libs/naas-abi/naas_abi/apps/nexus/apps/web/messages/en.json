@@ -1054,6 +1054,542 @@
     "workspace": {
       "layout": {
         "desktopOnly": "Workspace settings"
+      },
+      "features": {
+        "loading": "Loading features…",
+        "empty": "No features.",
+        "badge": "{count, plural, one {# feature} other {# features}}",
+        "descriptionGrant": "What <link>{name}</link> grants whoever holds it, within the workspace's offer.",
+        "descriptionOffer": "What {target, select, organization {the workspaces of this organization may offer} other {this workspace offers}}{policy, select, yes { (<link>{name}</link>)} other {}}: None takes a feature out.",
+        "draft": {
+          "unsaved": "Unsaved changes.",
+          "refused": "Some changes were refused: see the rows marked.",
+          "discard": "Discard changes"
+        },
+        "errors": {
+          "read": "Could not read who uses the features.",
+          "save": "Could not save.",
+          "levels": "Could not read the access levels: the features cannot be changed. Reload to try again."
+        },
+        "searchPlaceholder": "Search feature, description, not offered…",
+        "noun": "feature",
+        "plural": "features",
+        "configureColumn": "Configure",
+        "configure": "Configure {feature} →",
+        "agentNote": "Its {agent} agent comes with it, used once Agents is at least Read.",
+        "names": {
+          "agents": "Agents",
+          "skills": "Skills"
+        },
+        "columns": {
+          "feature": "Feature",
+          "access": "Access",
+          "key": "Key",
+          "offeredHere": "Offered here"
+        },
+        "search": {
+          "notOffered": "not offered",
+          "handEdited": "changed by hand"
+        },
+        "choices": {
+          "offer": {
+            "everyone": {
+              "label": "Everyone",
+              "hint": "Offered by the workspace: everyone in it, newcomers included."
+            },
+            "nobody": {
+              "label": "Nobody",
+              "hint": "Not offered by the workspace: nobody in it uses it, admins included."
+            }
+          },
+          "grant": {
+            "everyone": {
+              "label": "Granted",
+              "hint": "Whoever holds this policy uses it here, within the workspace’s offer."
+            },
+            "nobody": {
+              "label": "Not granted",
+              "hint": "This policy does not grant it."
+            }
+          }
+        },
+        "notes": {
+          "notOfferedBy": "Not offered in this workspace: {name} does not allow it.",
+          "notOffered": "Not offered in this workspace.",
+          "widen": "Widen {name}",
+          "handEdited": "{name} was changed on its policy page: read-only here.",
+          "openIt": "Open it",
+          "also": "{effect, select, deny {Also denied by} other {Also granted by}} {name}{attached, select, yes {} other { (attached nowhere)}}"
+        },
+        "descriptions": {
+          "agents": "The agents people chat with and build here.",
+          "apps": "The apps opened in the workspace (embedded pages and tools).",
+          "chat": "Conversations with the agents.",
+          "code": "The code workspace.",
+          "datasets": "The datasets read and queried here.",
+          "documents": "Documents written and edited here.",
+          "files": "The workspace’s own files (Workspace Files), and My Files.",
+          "graph": "The knowledge graph: its views and graph explorer.",
+          "maps": "Maps, their feeds and layers.",
+          "marketplace": "The modules people browse and add.",
+          "ontology": "The ontologies and their entities.",
+          "orchestrations": "The jobs and workflows of the modules: their schedules, runs and failures.",
+          "search": "The search across the workspace and the web.",
+          "settings": "The workspace settings pages.",
+          "sheets": "Spreadsheets.",
+          "skills": "Saved prompts run as commands.",
+          "slides": "Slide decks.",
+          "tasks": "Tasks and their runs.",
+          "vectors": "The vector collections inspected and searched here."
+        }
+      },
+      "general": {
+        "noWorkspace": "No workspace selected",
+        "subtitle": "The workspace's name, group, logo, description, desktop wallpaper, colors and config preseeding.",
+        "saveButton": "{state, select, saved {Saved!} saving {Saving...} other {Save changes}}",
+        "noOrganization": "No organization",
+        "moved": "{workspace} moved to {organization}",
+        "yourRole": "Your role: {role}",
+        "errors": {
+          "emptyName": "The name cannot be empty.",
+          "wallpaper": "The wallpaper could not be saved: see the Desktop wallpaper section.",
+          "save": "Failed to save the workspace",
+          "logoType": "Please choose a PNG, JPG, GIF, WEBP or SVG image.",
+          "logoSize": "The logo must be less than 5MB.",
+          "upload": "Failed to upload the logo",
+          "removeLogo": "Failed to remove the logo"
+        },
+        "draft": {
+          "conflicts": "Changed elsewhere since you began editing: {fields}. Saving keeps your version.",
+          "unsaved": "Unsaved changes.",
+          "discard": "Discard changes"
+        },
+        "logo": {
+          "alt": "Workspace logo",
+          "upload": "Upload a logo",
+          "hint": "Logo: PNG, JPG, GIF, WEBP or SVG, max 5MB. Without a logo, the first letter of the name is shown.",
+          "remove": "Remove logo"
+        },
+        "fields": {
+          "slug": "Slug",
+          "organizationHint": "Choose another organization to move this workspace there.",
+          "group": "Workspace Group",
+          "descriptionPlaceholder": "What is this workspace for?"
+        },
+        "wallpaper": {
+          "title": "Desktop wallpaper",
+          "hint": "The Home desk background. PNG, JPEG, GIF, WEBP or AVIF, up to 10 MB. Drag to move, Ctrl + scroll to zoom (50% to 400%); Save changes saves it with the rest of the page.",
+          "readOnly": "Only workspace owners and admins can change the wallpaper."
+        },
+        "colors": {
+          "title": "Colors",
+          "reset": "Reset colors",
+          "primary": "Primary Color",
+          "accent": "Accent Color",
+          "current": "Current: {color}",
+          "notSet": "Not set"
+        },
+        "configuration": {
+          "title": "Config preseeding",
+          "description": "Loaded from the deployment config on API boot. Read-only here: change the config and restart the API.",
+          "loading": "Loading seeds...",
+          "loadFailed": "Could not load the workspace configuration.",
+          "loadFailedStatus": "Could not load the workspace configuration (HTTP {status}).",
+          "empty": {
+            "title": "No config preseeding",
+            "description": "The deployment config does not preload this workspace."
+          },
+          "columns": {
+            "seeded": "Seeded",
+            "path": "Config path"
+          },
+          "kinds": {
+            "default_agent": "Default agent",
+            "agent": "Agent",
+            "app": "App",
+            "ontology": "Ontology",
+            "graph_read_all": "Graph (read all)",
+            "graph_read": "Graph (read)",
+            "graph_write": "Graph (write)",
+            "map_feed": "Map feed",
+            "basemap": "Basemap"
+          }
+        },
+        "move": {
+          "title": "Move {workspace} to {organization}",
+          "confirm": "Move workspace",
+          "intro": "The workspace leaves {from} for {to}. Its people, content and settings move with it. What {from} gave it does not.",
+          "reading": "Reading what the move changes…",
+          "losingTitle": "Reach it through {organization} only",
+          "losingHint": "Ticked, they stay as members of this workspace in {organization}. No mail is sent.",
+          "losingPerson": "{who}{hasEmail, select, yes { · {email}} other {}} ({role} of {organization})",
+          "nothingElse": "Nothing else changes.",
+          "planFailed": "The plan could not be read. Try again.",
+          "blockers": {
+            "forbidden": "Only the platform admin, or an owner or admin of both organizations, can move this workspace.",
+            "unknown_workspace": "This workspace no longer exists.",
+            "unknown_organization": "This organization no longer exists.",
+            "same_organization": "The workspace is already in this organization.",
+            "organization_not_ready": "This organization is not set up yet: open its settings once, then move the workspace.",
+            "move_failed": "The workspace could not be moved. Nothing was changed.",
+            "other": "The workspace cannot be moved."
+          },
+          "sections": {
+            "dropped": "No longer given by {organization}",
+            "trimmed": "Not offered by the new organization",
+            "detached": "Policies of {organization} removed from this workspace",
+            "invitations": "Pending invitations cancelled",
+            "kept": "Stays with {organization}",
+            "views": "Ended"
+          },
+          "item": "{section, select, org_files {Organization files} graphs_read {Graphs (read)} graphs_write {Graphs (write)} graphs_all {Every graph of the organization} maps {Maps} agents {Agents} apps {Apps} workflows {Workflows} pipelines {Pipelines} jobs {Jobs} features {Features} search_sources {Search sources} ontologies {Ontologies} models {Models} default_model {Default model} other {{section}}}: {item}",
+          "invitationKept": "{email} (keeps the invitation to {organization})",
+          "skill": "Skill: {name}",
+          "analyticsHistory": "The analytics history of this workspace",
+          "viewSessions": "{count, plural, one {# view-as session} other {# view-as sessions}} on this workspace"
+        }
+      },
+      "maps": {
+        "description": "The feeds and layers drawn on Maps. A hidden layer is hidden for every member",
+        "badge": "{count, plural, one {# feed} other {# feeds}}",
+        "newFeed": "New feed",
+        "newLayer": "New layer",
+        "draft": "Draft",
+        "openInMaps": "Open in Maps",
+        "readOnly": "Only workspace owners and admins can change feeds and layers.",
+        "feedNotFound": "There is no feed “{id}”.",
+        "layerNotFound": "There is no editable layer “{id}”. Built-in and graph layers are hidden or recolored from the table.",
+        "exportSheet": "Feeds",
+        "seeded": "seeded",
+        "shared": "shared",
+        "builtIn": "Built into Maps: available in every workspace",
+        "enabledLabel": "{name} enabled",
+        "shownLabel": "{name} shown",
+        "colorLabel": "{name} color",
+        "editLabel": "Edit {name}",
+        "deleteLabel": "Delete {name}",
+        "access": {
+          "sharedFrom": "Shared from {name}",
+          "allWorkspaces": "All workspaces"
+        },
+        "sources": {
+          "builtin": "Built-in",
+          "api": "API feed",
+          "stored": "Stored feed",
+          "sparql": "SPARQL feed",
+          "graph": "Graph"
+        },
+        "columns": {
+          "group": "Group",
+          "layers": "Layers",
+          "access": "Access",
+          "id": "Id",
+          "source": "Source",
+          "layer": "Layer",
+          "types": "Feature types",
+          "order": "Order",
+          "color": "Color",
+          "shown": "Shown"
+        },
+        "noGroup": "No group",
+        "everyFeature": "Every feature",
+        "notAvailable": "Not available in this workspace",
+        "shown": "Shown",
+        "hidden": "Hidden",
+        "hints": {
+          "seededFeed": "Provided by the deployment: hide its layers, or narrow its Access, instead of deleting it",
+          "seededLayer": "Provided by the deployment: hide it instead of deleting it",
+          "lastLayer": "A feed needs at least one layer: delete the feed instead",
+          "shared": "Shared from another workspace",
+          "deleteFeed": "Delete the feed and its layers"
+        },
+        "bulk": {
+          "enable": "Enable",
+          "disable": "Disable",
+          "feedsOnDetail": "Their layers come back in Maps for every member of this workspace, in one save.",
+          "feedsOffDetail": "Their layers disappear from Maps for every member of this workspace ({count, plural, one {it} other {they}} can be enabled again here), in one save.",
+          "layersOnDetail": "They come back in Maps for every member of this workspace.",
+          "layersOffDetail": "They disappear from Maps for every member of this workspace.",
+          "feed": "feed",
+          "feeds": "feeds",
+          "layer": "layer",
+          "layers": "layers",
+          "change": "this change"
+        },
+        "errors": {
+          "layer": "Could not change the layer",
+          "feed": "Could not change the feed",
+          "layers": "Could not {state, select, shown {show} other {hide}} the layers",
+          "feeds": "Could not {state, select, on {enable} other {disable}} the feeds",
+          "color": "Could not change the layer color",
+          "deleteLayer": "Could not delete the layer",
+          "deleteFeed": "Could not delete the feed",
+          "addLayer": "Could not add the layer"
+        },
+        "notice": {
+          "layer": "{name} {state, select, shown {shown} other {hidden}}.",
+          "feed": "{name} {state, select, on {enabled} other {disabled}}.",
+          "layers": "{count, plural, one {# layer} other {# layers}} {state, select, shown {shown} other {hidden}}.",
+          "feeds": "{count, plural, one {# feed} other {# feeds}} {state, select, on {enabled} other {disabled}}."
+        },
+        "deleteLayer": {
+          "title": "Delete the layer “{name}”?",
+          "description": "It is removed from Maps for every member of this workspace. Its feed stays."
+        },
+        "deleteFeed": {
+          "title": "Delete the feed “{name}”?",
+          "description": "Its {count, plural, one {# layer} other {# layers}} go with it, for every member of this workspace."
+        },
+        "layer": {
+          "kind": "{kind, select, seeded {Seeded layer} layer {Layer} other {Draft}}",
+          "meta": "A view on the feed “{feed}”.{shared, select, yes { Shared from another workspace: read-only here.} other {}}",
+          "newMeta": "Draws a feed: every feature, or the feature types you pick.",
+          "feedButton": "Feed: {name}",
+          "readOnly": "Only workspace owners and admins can edit layers.",
+          "card": "Layer"
+        },
+        "feeds": {
+          "title": "Feed Layers",
+          "description": "Each row is a feed (data source) and the layers drawn from it. Open a feed to edit its layers; switch it off to hide all its layers for every member of this workspace. Built-in feeds (Environment, SIGINT, Situation) are listed with the others.",
+          "searchPlaceholder": "Search feeds…",
+          "empty": "No feeds yet",
+          "unavailable": "seeded · not available in this workspace"
+        },
+        "feed": {
+          "kind": "{seeded, select, yes {Seeded {source}} other {{source}}}",
+          "meta": "{state, select, new {A data source: SPARQL over the workspace graphs, or a Nexus API path. It starts with one layer of every feature (GeoJSON: kept in this browser only).} shared {Shared from another workspace: read-only here.} seeded {Provided by this deployment: its availability is set in Access.} other {Shared with every member of this workspace.}}",
+          "readOnly": "Only workspace owners and admins can edit feeds.",
+          "card": "Feed"
+        },
+        "layers": {
+          "searchPlaceholder": "Search layers…",
+          "uncovered": "Feature types in this feed with no layer of their own{all, select, yes { (an “every feature” layer still shows them)} other {}}:"
+        }
+      },
+      "search": {
+        "description": "What Search looks into: its sources and topics. A disabled entry is gone from search for every member",
+        "badge": "{count, plural, one {# entry} other {# entries}}",
+        "newTopic": "New topic",
+        "newTopicPrompt": {
+          "title": "New search topic",
+          "description": "Topic id: lowercase letters, digits, \"-\" or \"_\" (e.g. \"project\"). It cannot be changed later."
+        },
+        "readOnly": "Only workspace owners and admins can change search topics.",
+        "loading": "Loading search…",
+        "searchPlaceholder": "Search topics, features and engines...",
+        "topicNotFound": "There is no topic “{id}” in this workspace.",
+        "enabledLabel": "{name} enabled",
+        "bulk": {
+          "enable": "Enable",
+          "disable": "Disable",
+          "noun": "entry",
+          "plural": "entries",
+          "change": "this change"
+        },
+        "notice": {
+          "toggled": "{name} {state, select, on {enabled} other {disabled}}.",
+          "bulk": "{count, plural, one {# entry} other {# entries}} {state, select, on {enabled} other {disabled}}."
+        },
+        "errors": {
+          "change": "Could not change the entry",
+          "changeMany": "Could not change the entries",
+          "bulkPartial": "{error} ({done} of {total} changed)"
+        },
+        "columns": {
+          "group": "Group",
+          "id": "Id"
+        },
+        "types": {
+          "builtin": "Built-in",
+          "override": "Customized",
+          "custom": "Custom",
+          "draft": "Draft",
+          "feature": "Nexus feature",
+          "engine": "Web engine"
+        },
+        "featureOff": "{description} — the {feature} feature is off in this workspace",
+        "leavesNexus": "{description} — the query leaves Nexus",
+        "topic": {
+          "saveFailed": "Save failed",
+          "resetFailed": "Reset failed",
+          "reset": {
+            "title": "Reset {name}?",
+            "description": "The shipped definition replaces this workspace’s changes."
+          },
+          "delete": {
+            "title": "Delete {name}?",
+            "description": "The topic disappears from the search page of this workspace."
+          },
+          "openInSearch": "Open in search",
+          "moveUp": "Move up",
+          "moveDown": "Move down",
+          "fields": {
+            "id": "Id",
+            "label": "Label",
+            "query": "Query",
+            "singular": "Label (singular)",
+            "plural": "Label (plural, tab name)",
+            "detailLabel": "Detail tab label",
+            "detailLabelHint": "The tab that shows one individual, after Results and Ontology (e.g. Profile, Card).",
+            "classIri": "Ontology class IRI",
+            "classIriHint": "Shown in the Ontology tab of the topic.",
+            "icon": "Icon",
+            "order": "Order"
+          },
+          "graphs": {
+            "legend": "Graphs",
+            "all": "All graphs this workspace can read",
+            "default": "(default)",
+            "only": "Only these graphs",
+            "unreadable": "{uri} is not readable in this workspace: the topic skips it here."
+          },
+          "queries": {
+            "title": "How queries are filled in",
+            "help": "<code>{q}</code> is the text typed in the search box (write it inside quotes), <code>{uri}</code> the selected individual as an IRI, <code>{limit}</code>/<code>{offset}</code> paging, <code>{uris}</code> the page of results for the image and row queries (write <code>{values}</code>). Do not use <code>FROM</code>, <code>SERVICE</code> or a fixed <code>GRAPH</code>: queries read the graphs this workspace can read."
+          },
+          "testIndividual": "Test individual",
+          "testIndividualPlaceholder": "IRI used by Test on the image, row, header and section queries — Test the results query to pick one",
+          "resultsQuery": "Results query",
+          "imageQuery": "Image query",
+          "imageQueryHint": "The picture of each result, e.g. a person's portrait. Leave empty to use ?image from the results query, or initials.",
+          "headerQuery": "Detail header query",
+          "resultRows": {
+            "title": "Result rows",
+            "help": "Each row is one labelled line of metadata under every result. Several values are joined.",
+            "empty": "No rows: results show their title and subtitle only.",
+            "new": "New row",
+            "add": "Add row",
+            "remove": "Remove row"
+          },
+          "detailFacts": {
+            "title": "Detail facts",
+            "help": "Facts added to the detail header, in order, after the header query's own (e.g. a service line or a grade). {uris} is the individual shown.",
+            "empty": "No extra facts: the header shows the header query only.",
+            "new": "New fact",
+            "add": "Add fact",
+            "remove": "Remove fact"
+          },
+          "sections": {
+            "title": "Detail sections",
+            "new": "New section",
+            "newEmptyText": "Nothing recorded.",
+            "add": "Add section",
+            "empty": "No sections: the detail shows the header only.",
+            "linkTopic": "?item opens topic",
+            "noTopic": "— none —",
+            "remove": "Remove section",
+            "emptyText": "Text when empty"
+          }
+        },
+        "query": {
+          "failed": "Query failed",
+          "needs": "needs {variables}",
+          "mayUse": "may use {variables}",
+          "extraAsFacts": "other variables show as facts",
+          "testText": "Test text for {q} (empty lists all)",
+          "setTestIndividual": "Set a test individual first",
+          "test": "Test",
+          "noRows": "No rows.",
+          "useAsTestIndividual": "Use as test individual"
+        },
+        "sourcesOffer": {
+          "errors": {
+            "read": "Could not read the search sources.",
+            "save": "Could not save."
+          },
+          "bulk": {
+            "offer": "Offer",
+            "takeBack": "Take back",
+            "offerDetail": "Their workspaces may offer them to their search, in one save.",
+            "takeBackDetail": "No workspace searches them any more, in one save.",
+            "noun": "source",
+            "plural": "sources"
+          },
+          "notice": {
+            "toggled": "{name}: {state, select, on {offered} other {not offered}}.",
+            "bulk": "{count, plural, one {# source} other {# sources}} {state, select, on {offered} other {taken back}}."
+          },
+          "badge": "{offered} of {total} sources",
+          "description": "The search sources {target, select, new {a new organization starts offering its workspaces (a copy, made once)} other {the workspaces of this organization may offer}}{policy, select, yes { (<link>{name}</link>)} other {}}. Each workspace picks among them, and keeps its own topics.",
+          "readOnly": "Read-only: IAM does not let you change {name}.",
+          "noPolicy": "No access policy yet.",
+          "loading": "Loading search sources…",
+          "searchPlaceholder": "Search features and engines...",
+          "offerLabel": "Offer {name}",
+          "columns": {
+            "offered": "Offered",
+            "closedBy": "Closed by"
+          },
+          "offered": "Offered",
+          "notOffered": "Not offered",
+          "closedAbove": "closed above",
+          "closedOffered": "Not offered by {policy}: no workspace uses it.",
+          "closed": "Not offered by {policy}: open it there first."
+        }
+      },
+      "users": {
+        "description": "The members of this workspace and their role",
+        "loading": "Loading members…",
+        "loadingWorkspace": "Loading workspace…",
+        "adminsOnly": "Only workspace admins can add members.",
+        "badge": "{invited, plural, =0 {{active} active} other {{active} active · {invited} invited}}",
+        "exportPending": "Available once every role is read",
+        "addReadOnly": "Only workspace owners and admins can add members",
+        "invite": "Invite user",
+        "added": "{name} was added to this workspace.{emailed, select, yes { They were emailed that they have access.} other {}}",
+        "empty": "No members yet.",
+        "searchPlaceholder": "Search name, email, level, admin, invited…",
+        "noun": "member",
+        "plural": "members",
+        "clearFilters": "Clear search and filters",
+        "noMatch": "No members match the current search and filters",
+        "roles": {
+          "policy": "Policy attached to them{hasScope, select, yes { at {scope}} other {}}",
+          "implied": "They reach this workspace through their admins group",
+          "group": "Group"
+        },
+        "editRoles": "Edit their roles",
+        "editRolesOf": "Edit the roles of {name}",
+        "removeMember": "Remove member",
+        "remove": {
+          "title": "Remove this member?"
+        },
+        "errors": {
+          "load": "Failed to load members",
+          "remove": "Failed to remove member"
+        },
+        "columns": {
+          "member": "Member",
+          "joined": "Joined"
+        },
+        "noRole": "No role",
+        "noDate": "No date",
+        "invited": "Invited",
+        "joinedBefore": "before {day}"
+      },
+      "workspaceAccess": {
+        "thisWorkspace": "This workspace",
+        "subtitles": {
+          "policies": "The policies of this workspace, and who holds each",
+          "groups": "Groups of people of this workspace, and what each holds"
+        },
+        "profile": {
+          "organization": "Organization",
+          "job_title": "Job title",
+          "service_line": "Service line",
+          "country": "Country",
+          "interest": "Interest",
+          "bio": "Bio"
+        },
+        "remove": {
+          "title": "Remove {named, select, yes {{name}} other {them}} from this workspace?",
+          "description": "They leave it: its groups, their level and the policies attached to them here. Their account and their other workspaces stay.",
+          "confirm": "Remove from workspace",
+          "removing": "Removing...",
+          "failed": "Could not remove them from the workspace.",
+          "self": "You cannot remove yourself",
+          "adminsOnly": "Only the workspace’s admins remove someone from it"
+        }
       }
     },
     "organization": {
@@ -1075,6 +1611,72 @@
       "admin": "Admin",
       "member": "Member",
       "viewer": "Viewer"
+    },
+    "searchSources": {
+      "features": {
+        "chat": {
+          "label": "Chats",
+          "description": "Conversation titles"
+        },
+        "apps": {
+          "label": "Apps",
+          "description": "Apps in the workspace catalog"
+        },
+        "slides": {
+          "label": "Slides",
+          "description": "Presentation titles"
+        },
+        "documents": {
+          "label": "Documents",
+          "description": "Document titles"
+        },
+        "sheets": {
+          "label": "Sheets",
+          "description": "Workbook titles"
+        },
+        "files": {
+          "label": "Files",
+          "description": "File names in Workspace Files"
+        },
+        "datasets": {
+          "label": "Datasets",
+          "description": "Dataset names and columns"
+        },
+        "vectors": {
+          "label": "Vectors",
+          "description": "Vector collection names"
+        },
+        "ontology": {
+          "label": "Ontology",
+          "description": "Classes, properties and individuals of the workspace ontologies"
+        },
+        "graph": {
+          "label": "Knowledge graph",
+          "description": "Labels and definitions in the graphs this workspace can read"
+        },
+        "maps": {
+          "label": "Maps",
+          "description": "Map layers"
+        },
+        "agents": {
+          "label": "Agents",
+          "description": "Agents available in the workspace"
+        }
+      },
+      "engines": {
+        "wikipedia": "Wikipedia articles (free API)",
+        "duckduckgo": "DuckDuckGo instant answers (free API)"
+      },
+      "web": {
+        "label": "Web",
+        "description": "Web engines and private sources — the query leaves Nexus"
+      },
+      "groups": {
+        "topic": "Custom",
+        "feature": "Workspace",
+        "web": "Web"
+      },
+      "loadTopicsFailed": "Could not load search topics"
     }
   },
   "people": {},

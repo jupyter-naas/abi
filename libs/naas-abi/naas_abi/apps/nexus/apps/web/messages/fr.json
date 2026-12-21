@@ -1054,6 +1054,542 @@
     "workspace": {
       "layout": {
         "desktopOnly": "Paramètres de l’espace de travail"
+      },
+      "features": {
+        "loading": "Chargement des fonctionnalités…",
+        "empty": "Aucune fonctionnalité.",
+        "badge": "{count, plural, one {# fonctionnalité} other {# fonctionnalités}}",
+        "descriptionGrant": "Ce que <link>{name}</link> accorde à qui la détient, dans les limites de l’offre de l’espace de travail.",
+        "descriptionOffer": "Ce {target, select, organization {que les espaces de travail de cette organisation peuvent proposer} other {que cet espace de travail propose}}{policy, select, yes { (<link>{name}</link>)} other {}} : Aucun retire une fonctionnalité.",
+        "draft": {
+          "unsaved": "Modifications non enregistrées.",
+          "refused": "Certaines modifications ont été refusées : voir les lignes signalées.",
+          "discard": "Annuler les modifications"
+        },
+        "errors": {
+          "read": "Impossible de lire qui utilise les fonctionnalités.",
+          "save": "Impossible d’enregistrer.",
+          "levels": "Impossible de lire les niveaux d’accès : les fonctionnalités ne peuvent pas être modifiées. Rechargez pour réessayer."
+        },
+        "searchPlaceholder": "Rechercher une fonctionnalité, une description, non proposée…",
+        "noun": "fonctionnalité",
+        "plural": "fonctionnalités",
+        "configureColumn": "Configurer",
+        "configure": "Configurer {feature} →",
+        "agentNote": "Son agent {agent} l’accompagne, utilisé dès que Agents est au moins en Lecture.",
+        "names": {
+          "agents": "Agents",
+          "skills": "Compétences"
+        },
+        "columns": {
+          "feature": "Fonctionnalité",
+          "access": "Accès",
+          "key": "Clé",
+          "offeredHere": "Proposée ici"
+        },
+        "search": {
+          "notOffered": "non proposée",
+          "handEdited": "modifiée à la main"
+        },
+        "choices": {
+          "offer": {
+            "everyone": {
+              "label": "Tout le monde",
+              "hint": "Proposée par l’espace de travail : tout le monde y a accès, nouveaux venus compris."
+            },
+            "nobody": {
+              "label": "Personne",
+              "hint": "Non proposée par l’espace de travail : personne ne l’utilise, administrateurs compris."
+            }
+          },
+          "grant": {
+            "everyone": {
+              "label": "Accordée",
+              "hint": "Qui détient cette stratégie l’utilise ici, dans les limites de l’offre de l’espace de travail."
+            },
+            "nobody": {
+              "label": "Non accordée",
+              "hint": "Cette stratégie ne l’accorde pas."
+            }
+          }
+        },
+        "notes": {
+          "notOfferedBy": "Non proposée dans cet espace de travail : {name} ne l’autorise pas.",
+          "notOffered": "Non proposée dans cet espace de travail.",
+          "widen": "Élargir {name}",
+          "handEdited": "{name} a été modifiée sur la page de la stratégie : lecture seule ici.",
+          "openIt": "L’ouvrir",
+          "also": "{effect, select, deny {Également refusée par} other {Également accordée par}} {name}{attached, select, yes {} other { (attachée nulle part)}}"
+        },
+        "descriptions": {
+          "agents": "Les agents avec lesquels on discute et que l’on construit ici.",
+          "apps": "Les applications ouvertes dans l’espace de travail (pages et outils intégrés).",
+          "chat": "Les conversations avec les agents.",
+          "code": "L’espace de code.",
+          "datasets": "Les jeux de données lus et interrogés ici.",
+          "documents": "Les documents rédigés et modifiés ici.",
+          "files": "Les fichiers propres à l’espace de travail (Fichiers de l’espace de travail), et Mes fichiers.",
+          "graph": "Le graphe de connaissances : ses vues et l’explorateur de graphe.",
+          "maps": "Les cartes, leurs flux et leurs calques.",
+          "marketplace": "Les modules que l’on parcourt et ajoute.",
+          "ontology": "Les ontologies et leurs entités.",
+          "orchestrations": "Les tâches et workflows des modules : leurs planifications, exécutions et échecs.",
+          "search": "La recherche dans l’espace de travail et sur le web.",
+          "settings": "Les pages de paramètres de l’espace de travail.",
+          "sheets": "Les feuilles de calcul.",
+          "skills": "Les invites enregistrées exécutées comme commandes.",
+          "slides": "Les présentations.",
+          "tasks": "Les tâches et leurs exécutions.",
+          "vectors": "Les collections de vecteurs inspectées et interrogées ici."
+        }
+      },
+      "general": {
+        "noWorkspace": "Aucun espace de travail sélectionné",
+        "subtitle": "Le nom, le groupe, le logo, la description, le fond d’écran du bureau, les couleurs et le préremplissage de configuration de l’espace de travail.",
+        "saveButton": "{state, select, saved {Enregistré !} saving {Enregistrement...} other {Enregistrer les modifications}}",
+        "noOrganization": "Aucune organisation",
+        "moved": "{workspace} déplacé vers {organization}",
+        "yourRole": "Votre rôle : {role}",
+        "errors": {
+          "emptyName": "Le nom ne peut pas être vide.",
+          "wallpaper": "Le fond d’écran n’a pas pu être enregistré : voir la section Fond d’écran du bureau.",
+          "save": "Échec de l’enregistrement de l’espace de travail",
+          "logoType": "Veuillez choisir une image PNG, JPG, GIF, WEBP ou SVG.",
+          "logoSize": "Le logo doit faire moins de 5 Mo.",
+          "upload": "Échec de l’importation du logo",
+          "removeLogo": "Échec de la suppression du logo"
+        },
+        "draft": {
+          "conflicts": "Modifié ailleurs depuis que vous avez commencé : {fields}. Enregistrer conserve votre version.",
+          "unsaved": "Modifications non enregistrées.",
+          "discard": "Annuler les modifications"
+        },
+        "logo": {
+          "alt": "Logo de l’espace de travail",
+          "upload": "Importer un logo",
+          "hint": "Logo : PNG, JPG, GIF, WEBP ou SVG, 5 Mo maximum. Sans logo, la première lettre du nom est affichée.",
+          "remove": "Supprimer le logo"
+        },
+        "fields": {
+          "slug": "Slug",
+          "organizationHint": "Choisissez une autre organisation pour y déplacer cet espace de travail.",
+          "group": "Groupe d’espaces de travail",
+          "descriptionPlaceholder": "À quoi sert cet espace de travail ?"
+        },
+        "wallpaper": {
+          "title": "Fond d’écran du bureau",
+          "hint": "L’arrière-plan du bureau d’Accueil. PNG, JPEG, GIF, WEBP ou AVIF, jusqu’à 10 Mo. Faites glisser pour déplacer, Ctrl + molette pour zoomer (de 50 % à 400 %) ; Enregistrer les modifications l’enregistre avec le reste de la page.",
+          "readOnly": "Seuls les propriétaires et les administrateurs de l’espace de travail peuvent modifier le fond d’écran."
+        },
+        "colors": {
+          "title": "Couleurs",
+          "reset": "Réinitialiser les couleurs",
+          "primary": "Couleur principale",
+          "accent": "Couleur d’accent",
+          "current": "Actuelle : {color}",
+          "notSet": "Non définie"
+        },
+        "configuration": {
+          "title": "Préremplissage de configuration",
+          "description": "Chargé depuis la configuration du déploiement au démarrage de l’API. Lecture seule ici : modifiez la configuration et redémarrez l’API.",
+          "loading": "Chargement des éléments préremplis...",
+          "loadFailed": "Impossible de charger la configuration de l’espace de travail.",
+          "loadFailedStatus": "Impossible de charger la configuration de l’espace de travail (HTTP {status}).",
+          "empty": {
+            "title": "Aucun préremplissage de configuration",
+            "description": "La configuration du déploiement ne précharge pas cet espace de travail."
+          },
+          "columns": {
+            "seeded": "Prérempli",
+            "path": "Chemin dans la configuration"
+          },
+          "kinds": {
+            "default_agent": "Agent par défaut",
+            "agent": "Agent",
+            "app": "Application",
+            "ontology": "Ontologie",
+            "graph_read_all": "Graphe (lecture de tout)",
+            "graph_read": "Graphe (lecture)",
+            "graph_write": "Graphe (écriture)",
+            "map_feed": "Flux de carte",
+            "basemap": "Fond de carte"
+          }
+        },
+        "move": {
+          "title": "Déplacer {workspace} vers {organization}",
+          "confirm": "Déplacer l’espace de travail",
+          "intro": "L’espace de travail quitte {from} pour {to}. Ses personnes, son contenu et ses paramètres le suivent. Ce que {from} lui donnait, non.",
+          "reading": "Lecture de ce que le déplacement change…",
+          "losingTitle": "Y accèdent uniquement par {organization}",
+          "losingHint": "Cochées, ces personnes restent membres de cet espace de travail dans {organization}. Aucun e-mail n’est envoyé.",
+          "losingPerson": "{who}{hasEmail, select, yes { · {email}} other {}} ({role} de {organization})",
+          "nothingElse": "Rien d’autre ne change.",
+          "planFailed": "Le plan n’a pas pu être lu. Réessayez.",
+          "blockers": {
+            "forbidden": "Seul l’administrateur de la plateforme, ou un propriétaire ou administrateur des deux organisations, peut déplacer cet espace de travail.",
+            "unknown_workspace": "Cet espace de travail n’existe plus.",
+            "unknown_organization": "Cette organisation n’existe plus.",
+            "same_organization": "L’espace de travail est déjà dans cette organisation.",
+            "organization_not_ready": "Cette organisation n’est pas encore configurée : ouvrez ses paramètres une fois, puis déplacez l’espace de travail.",
+            "move_failed": "L’espace de travail n’a pas pu être déplacé. Rien n’a été modifié.",
+            "other": "L’espace de travail ne peut pas être déplacé."
+          },
+          "sections": {
+            "dropped": "N’est plus donné par {organization}",
+            "trimmed": "Non proposé par la nouvelle organisation",
+            "detached": "Stratégies de {organization} retirées de cet espace de travail",
+            "invitations": "Invitations en attente annulées",
+            "kept": "Reste à {organization}",
+            "views": "Terminé"
+          },
+          "item": "{section, select, org_files {Fichiers de l’organisation} graphs_read {Graphes (lecture)} graphs_write {Graphes (écriture)} graphs_all {Tous les graphes de l’organisation} maps {Cartes} agents {Agents} apps {Applications} workflows {Workflows} pipelines {Pipelines} jobs {Tâches planifiées} features {Fonctionnalités} search_sources {Sources de recherche} ontologies {Ontologies} models {Modèles} default_model {Modèle par défaut} other {{section}}} : {item}",
+          "invitationKept": "{email} (garde l’invitation à {organization})",
+          "skill": "Compétence : {name}",
+          "analyticsHistory": "L’historique des analyses de cet espace de travail",
+          "viewSessions": "{count, plural, one {# session « voir en tant que »} other {# sessions « voir en tant que »}} sur cet espace de travail"
+        }
+      },
+      "maps": {
+        "description": "Les flux et les calques dessinés sur Cartes. Un calque masqué l’est pour tous les membres",
+        "badge": "{count, plural, one {# flux} other {# flux}}",
+        "newFeed": "Nouveau flux",
+        "newLayer": "Nouveau calque",
+        "draft": "Brouillon",
+        "openInMaps": "Ouvrir dans Cartes",
+        "readOnly": "Seuls les propriétaires et les administrateurs de l’espace de travail peuvent modifier les flux et les calques.",
+        "feedNotFound": "Il n’y a pas de flux « {id} ».",
+        "layerNotFound": "Il n’y a pas de calque modifiable « {id} ». Les calques intégrés et de graphe se masquent ou se recolorent depuis le tableau.",
+        "exportSheet": "Flux",
+        "seeded": "fourni",
+        "shared": "partagé",
+        "builtIn": "Intégré à Cartes : disponible dans tous les espaces de travail",
+        "enabledLabel": "{name} activé",
+        "shownLabel": "{name} affiché",
+        "colorLabel": "Couleur de {name}",
+        "editLabel": "Modifier {name}",
+        "deleteLabel": "Supprimer {name}",
+        "access": {
+          "sharedFrom": "Partagé depuis {name}",
+          "allWorkspaces": "Tous les espaces de travail"
+        },
+        "sources": {
+          "builtin": "Intégré",
+          "api": "Flux d’API",
+          "stored": "Flux enregistré",
+          "sparql": "Flux SPARQL",
+          "graph": "Graphe"
+        },
+        "columns": {
+          "group": "Groupe",
+          "layers": "Calques",
+          "access": "Accès",
+          "id": "Identifiant",
+          "source": "Source",
+          "layer": "Calque",
+          "types": "Types d’entités",
+          "order": "Ordre",
+          "color": "Couleur",
+          "shown": "Affiché"
+        },
+        "noGroup": "Aucun groupe",
+        "everyFeature": "Toutes les entités",
+        "notAvailable": "Non disponible dans cet espace de travail",
+        "shown": "Affiché",
+        "hidden": "Masqué",
+        "hints": {
+          "seededFeed": "Fourni par le déploiement : masquez ses calques ou restreignez son accès au lieu de le supprimer",
+          "seededLayer": "Fourni par le déploiement : masquez-le au lieu de le supprimer",
+          "lastLayer": "Un flux a besoin d’au moins un calque : supprimez plutôt le flux",
+          "shared": "Partagé depuis un autre espace de travail",
+          "deleteFeed": "Supprimer le flux et ses calques"
+        },
+        "bulk": {
+          "enable": "Activer",
+          "disable": "Désactiver",
+          "feedsOnDetail": "Leurs calques reviennent dans Cartes pour tous les membres de cet espace de travail, en un seul enregistrement.",
+          "feedsOffDetail": "Leurs calques disparaissent de Cartes pour tous les membres de cet espace de travail ({count, plural, one {il peut être réactivé} other {ils peuvent être réactivés}} ici), en un seul enregistrement.",
+          "layersOnDetail": "Ils reviennent dans Cartes pour tous les membres de cet espace de travail.",
+          "layersOffDetail": "Ils disparaissent de Cartes pour tous les membres de cet espace de travail.",
+          "feed": "flux",
+          "feeds": "flux",
+          "layer": "calque",
+          "layers": "calques",
+          "change": "ce changement"
+        },
+        "errors": {
+          "layer": "Impossible de modifier le calque",
+          "feed": "Impossible de modifier le flux",
+          "layers": "Impossible {state, select, shown {d’afficher} other {de masquer}} les calques",
+          "feeds": "Impossible {state, select, on {d’activer} other {de désactiver}} les flux",
+          "color": "Impossible de modifier la couleur du calque",
+          "deleteLayer": "Impossible de supprimer le calque",
+          "deleteFeed": "Impossible de supprimer le flux",
+          "addLayer": "Impossible d’ajouter le calque"
+        },
+        "notice": {
+          "layer": "{name} {state, select, shown {affiché} other {masqué}}.",
+          "feed": "{name} {state, select, on {activé} other {désactivé}}.",
+          "layers": "{count, plural, one {# calque {state, select, shown {affiché} other {masqué}}} other {# calques {state, select, shown {affichés} other {masqués}}}}.",
+          "feeds": "{count, plural, one {# flux {state, select, on {activé} other {désactivé}}} other {# flux {state, select, on {activés} other {désactivés}}}}."
+        },
+        "deleteLayer": {
+          "title": "Supprimer le calque « {name} » ?",
+          "description": "Il est retiré de Cartes pour tous les membres de cet espace de travail. Son flux reste."
+        },
+        "deleteFeed": {
+          "title": "Supprimer le flux « {name} » ?",
+          "description": "{count, plural, one {Son # calque part} other {Ses # calques partent}} avec lui, pour tous les membres de cet espace de travail."
+        },
+        "layer": {
+          "kind": "{kind, select, seeded {Calque fourni} layer {Calque} other {Brouillon}}",
+          "meta": "Une vue sur le flux « {feed} ».{shared, select, yes { Partagé depuis un autre espace de travail : lecture seule ici.} other {}}",
+          "newMeta": "Dessine un flux : toutes les entités, ou les types d’entités que vous choisissez.",
+          "feedButton": "Flux : {name}",
+          "readOnly": "Seuls les propriétaires et les administrateurs de l’espace de travail peuvent modifier les calques.",
+          "card": "Calque"
+        },
+        "feeds": {
+          "title": "Calques des flux",
+          "description": "Chaque ligne est un flux (source de données) et les calques qui en sont tirés. Ouvrez un flux pour modifier ses calques ; désactivez-le pour masquer tous ses calques pour tous les membres de cet espace de travail. Les flux intégrés (Environment, SIGINT, Situation) sont listés avec les autres.",
+          "searchPlaceholder": "Rechercher des flux…",
+          "empty": "Aucun flux pour l’instant",
+          "unavailable": "fourni · non disponible dans cet espace de travail"
+        },
+        "feed": {
+          "kind": "{seeded, select, yes {{source} fourni} other {{source}}}",
+          "meta": "{state, select, new {Une source de données : SPARQL sur les graphes de l’espace de travail, ou un chemin de l’API Nexus. Il commence avec un calque de toutes les entités (GeoJSON : conservé dans ce navigateur uniquement).} shared {Partagé depuis un autre espace de travail : lecture seule ici.} seeded {Fourni par ce déploiement : sa disponibilité se règle dans Accès.} other {Partagé avec tous les membres de cet espace de travail.}}",
+          "readOnly": "Seuls les propriétaires et les administrateurs de l’espace de travail peuvent modifier les flux.",
+          "card": "Flux"
+        },
+        "layers": {
+          "searchPlaceholder": "Rechercher des calques…",
+          "uncovered": "Types d’entités de ce flux sans calque propre{all, select, yes { (un calque « toutes les entités » les affiche quand même)} other {}} :"
+        }
+      },
+      "search": {
+        "description": "Ce que la recherche consulte : ses sources et ses sujets. Une entrée désactivée disparaît de la recherche pour tous les membres",
+        "badge": "{count, plural, one {# entrée} other {# entrées}}",
+        "newTopic": "Nouveau sujet",
+        "newTopicPrompt": {
+          "title": "Nouveau sujet de recherche",
+          "description": "Identifiant du sujet : lettres minuscules, chiffres, « - » ou « _ » (p. ex. « project »). Il ne pourra plus être modifié."
+        },
+        "readOnly": "Seuls les propriétaires et les administrateurs de l’espace de travail peuvent modifier les sujets de recherche.",
+        "loading": "Chargement de la recherche…",
+        "searchPlaceholder": "Rechercher des sujets, des fonctionnalités et des moteurs...",
+        "topicNotFound": "Il n’y a pas de sujet « {id} » dans cet espace de travail.",
+        "enabledLabel": "{name} activé",
+        "bulk": {
+          "enable": "Activer",
+          "disable": "Désactiver",
+          "noun": "entrée",
+          "plural": "entrées",
+          "change": "ce changement"
+        },
+        "notice": {
+          "toggled": "{name} {state, select, on {activé} other {désactivé}}.",
+          "bulk": "{count, plural, one {# entrée {state, select, on {activée} other {désactivée}}} other {# entrées {state, select, on {activées} other {désactivées}}}}."
+        },
+        "errors": {
+          "change": "Impossible de modifier l’entrée",
+          "changeMany": "Impossible de modifier les entrées",
+          "bulkPartial": "{error} ({done} sur {total} modifiées)"
+        },
+        "columns": {
+          "group": "Groupe",
+          "id": "Identifiant"
+        },
+        "types": {
+          "builtin": "Intégré",
+          "override": "Personnalisé",
+          "custom": "Personnalisé",
+          "draft": "Brouillon",
+          "feature": "Fonctionnalité Nexus",
+          "engine": "Moteur web"
+        },
+        "featureOff": "{description} — la fonctionnalité {feature} est désactivée dans cet espace de travail",
+        "leavesNexus": "{description} — la requête quitte Nexus",
+        "topic": {
+          "saveFailed": "Échec de l’enregistrement",
+          "resetFailed": "Échec de la réinitialisation",
+          "reset": {
+            "title": "Réinitialiser {name} ?",
+            "description": "La définition fournie remplace les modifications de cet espace de travail."
+          },
+          "delete": {
+            "title": "Supprimer {name} ?",
+            "description": "Le sujet disparaît de la page de recherche de cet espace de travail."
+          },
+          "openInSearch": "Ouvrir dans la recherche",
+          "moveUp": "Monter",
+          "moveDown": "Descendre",
+          "fields": {
+            "id": "Identifiant",
+            "label": "Libellé",
+            "query": "Requête",
+            "singular": "Libellé (singulier)",
+            "plural": "Libellé (pluriel, nom de l’onglet)",
+            "detailLabel": "Libellé de l’onglet de détail",
+            "detailLabelHint": "L’onglet qui montre un individu, après Résultats et Ontologie (p. ex. Profil, Fiche).",
+            "classIri": "IRI de la classe d’ontologie",
+            "classIriHint": "Affichée dans l’onglet Ontologie du sujet.",
+            "icon": "Icône",
+            "order": "Ordre"
+          },
+          "graphs": {
+            "legend": "Graphes",
+            "all": "Tous les graphes que cet espace de travail peut lire",
+            "default": "(par défaut)",
+            "only": "Seulement ces graphes",
+            "unreadable": "{uri} n’est pas lisible dans cet espace de travail : le sujet l’ignore ici."
+          },
+          "queries": {
+            "title": "Comment les requêtes sont remplies",
+            "help": "<code>{q}</code> est le texte saisi dans le champ de recherche (à écrire entre guillemets), <code>{uri}</code> l’individu sélectionné sous forme d’IRI, <code>{limit}</code>/<code>{offset}</code> la pagination, <code>{uris}</code> la page de résultats pour les requêtes d’image et de lignes (écrivez <code>{values}</code>). N’utilisez pas <code>FROM</code>, <code>SERVICE</code> ni un <code>GRAPH</code> fixe : les requêtes lisent les graphes que cet espace de travail peut lire."
+          },
+          "testIndividual": "Individu de test",
+          "testIndividualPlaceholder": "IRI utilisée par Tester sur les requêtes d’image, de ligne, d’en-tête et de section — testez la requête de résultats pour en choisir une",
+          "resultsQuery": "Requête de résultats",
+          "imageQuery": "Requête d’image",
+          "imageQueryHint": "L’image de chaque résultat, p. ex. le portrait d’une personne. Laissez vide pour utiliser ?image de la requête de résultats, ou les initiales.",
+          "headerQuery": "Requête d’en-tête du détail",
+          "resultRows": {
+            "title": "Lignes de résultat",
+            "help": "Chaque ligne est une ligne de métadonnées avec un libellé sous chaque résultat. Plusieurs valeurs sont jointes.",
+            "empty": "Aucune ligne : les résultats n’affichent que leur titre et leur sous-titre.",
+            "new": "Nouvelle ligne",
+            "add": "Ajouter une ligne",
+            "remove": "Supprimer la ligne"
+          },
+          "detailFacts": {
+            "title": "Faits du détail",
+            "help": "Faits ajoutés à l’en-tête du détail, dans l’ordre, après ceux de la requête d’en-tête (p. ex. une ligne de service ou un grade). {uris} est l’individu affiché.",
+            "empty": "Aucun fait supplémentaire : l’en-tête n’affiche que la requête d’en-tête.",
+            "new": "Nouveau fait",
+            "add": "Ajouter un fait",
+            "remove": "Supprimer le fait"
+          },
+          "sections": {
+            "title": "Sections du détail",
+            "new": "Nouvelle section",
+            "newEmptyText": "Rien d’enregistré.",
+            "add": "Ajouter une section",
+            "empty": "Aucune section : le détail n’affiche que l’en-tête.",
+            "linkTopic": "?item ouvre le sujet",
+            "noTopic": "— aucun —",
+            "remove": "Supprimer la section",
+            "emptyText": "Texte si vide"
+          }
+        },
+        "query": {
+          "failed": "Échec de la requête",
+          "needs": "requiert {variables}",
+          "mayUse": "peut utiliser {variables}",
+          "extraAsFacts": "les autres variables s’affichent comme des faits",
+          "testText": "Texte de test pour {q} (vide pour tout lister)",
+          "setTestIndividual": "Définissez d’abord un individu de test",
+          "test": "Tester",
+          "noRows": "Aucune ligne.",
+          "useAsTestIndividual": "Utiliser comme individu de test"
+        },
+        "sourcesOffer": {
+          "errors": {
+            "read": "Impossible de lire les sources de recherche.",
+            "save": "Impossible d’enregistrer."
+          },
+          "bulk": {
+            "offer": "Proposer",
+            "takeBack": "Retirer",
+            "offerDetail": "Leurs espaces de travail peuvent les proposer à leur recherche, en un seul enregistrement.",
+            "takeBackDetail": "Plus aucun espace de travail ne les consulte, en un seul enregistrement.",
+            "noun": "source",
+            "plural": "sources"
+          },
+          "notice": {
+            "toggled": "{name} : {state, select, on {proposée} other {non proposée}}.",
+            "bulk": "{count, plural, one {# source {state, select, on {proposée} other {retirée}}} other {# sources {state, select, on {proposées} other {retirées}}}}."
+          },
+          "badge": "{offered} sur {total} sources",
+          "description": "Les sources de recherche {target, select, new {qu’une nouvelle organisation commence par proposer à ses espaces de travail (une copie, faite une fois)} other {que les espaces de travail de cette organisation peuvent proposer}}{policy, select, yes { (<link>{name}</link>)} other {}}. Chaque espace de travail choisit parmi elles et garde ses propres sujets.",
+          "readOnly": "Lecture seule : l’IAM ne vous permet pas de modifier {name}.",
+          "noPolicy": "Pas encore de stratégie d’accès.",
+          "loading": "Chargement des sources de recherche…",
+          "searchPlaceholder": "Rechercher des fonctionnalités et des moteurs...",
+          "offerLabel": "Proposer {name}",
+          "columns": {
+            "offered": "Proposée",
+            "closedBy": "Fermée par"
+          },
+          "offered": "Proposée",
+          "notOffered": "Non proposée",
+          "closedAbove": "fermée au-dessus",
+          "closedOffered": "Non proposée par {policy} : aucun espace de travail ne l’utilise.",
+          "closed": "Non proposée par {policy} : ouvrez-la d’abord là-bas."
+        }
+      },
+      "users": {
+        "description": "Les membres de cet espace de travail et leur rôle",
+        "loading": "Chargement des membres…",
+        "loadingWorkspace": "Chargement de l’espace de travail…",
+        "adminsOnly": "Seuls les administrateurs de l’espace de travail peuvent ajouter des membres.",
+        "badge": "{invited, plural, =0 {Actifs : {active}} other {Actifs : {active} · invités : {invited}}}",
+        "exportPending": "Disponible une fois tous les rôles lus",
+        "addReadOnly": "Seuls les propriétaires et les administrateurs de l’espace de travail peuvent ajouter des membres",
+        "invite": "Inviter un utilisateur",
+        "added": "{name} a été ajouté à cet espace de travail.{emailed, select, yes { Un e-mail l’a informé de son accès.} other {}}",
+        "empty": "Aucun membre pour l’instant.",
+        "searchPlaceholder": "Rechercher un nom, un e-mail, un niveau, admin, invité…",
+        "noun": "membre",
+        "plural": "membres",
+        "clearFilters": "Effacer la recherche et les filtres",
+        "noMatch": "Aucun membre ne correspond à la recherche et aux filtres",
+        "roles": {
+          "policy": "Stratégie qui lui est attachée{hasScope, select, yes { sur {scope}} other {}}",
+          "implied": "Accède à cet espace de travail par son groupe d’administrateurs",
+          "group": "Groupe"
+        },
+        "editRoles": "Modifier ses rôles",
+        "editRolesOf": "Modifier les rôles de {name}",
+        "removeMember": "Retirer le membre",
+        "remove": {
+          "title": "Retirer ce membre ?"
+        },
+        "errors": {
+          "load": "Échec du chargement des membres",
+          "remove": "Échec du retrait du membre"
+        },
+        "columns": {
+          "member": "Membre",
+          "joined": "Arrivée"
+        },
+        "noRole": "Aucun rôle",
+        "noDate": "Aucune date",
+        "invited": "Invité",
+        "joinedBefore": "avant le {day}"
+      },
+      "workspaceAccess": {
+        "thisWorkspace": "Cet espace de travail",
+        "subtitles": {
+          "policies": "Les stratégies de cet espace de travail, et qui détient chacune",
+          "groups": "Les groupes de personnes de cet espace de travail, et ce que chacun détient"
+        },
+        "profile": {
+          "organization": "Organisation",
+          "job_title": "Fonction",
+          "service_line": "Ligne de service",
+          "country": "Pays",
+          "interest": "Centre d’intérêt",
+          "bio": "Bio"
+        },
+        "remove": {
+          "title": "Retirer {named, select, yes {{name}} other {cette personne}} de cet espace de travail ?",
+          "description": "La personne le quitte : ses groupes, son niveau et les stratégies qui lui sont attachées ici. Son compte et ses autres espaces de travail restent.",
+          "confirm": "Retirer de l’espace de travail",
+          "removing": "Retrait...",
+          "failed": "Impossible de retirer cette personne de l’espace de travail.",
+          "self": "Vous ne pouvez pas vous retirer vous-même",
+          "adminsOnly": "Seuls les administrateurs de l’espace de travail peuvent en retirer quelqu’un"
+        }
       }
     },
     "organization": {
@@ -1075,6 +1611,72 @@
       "admin": "Administrateur",
       "member": "Membre",
       "viewer": "Lecteur"
+    },
+    "searchSources": {
+      "features": {
+        "chat": {
+          "label": "Chats",
+          "description": "Titres des conversations"
+        },
+        "apps": {
+          "label": "Applications",
+          "description": "Applications du catalogue de l’espace de travail"
+        },
+        "slides": {
+          "label": "Présentations",
+          "description": "Titres des présentations"
+        },
+        "documents": {
+          "label": "Documents",
+          "description": "Titres des documents"
+        },
+        "sheets": {
+          "label": "Feuilles de calcul",
+          "description": "Titres des classeurs"
+        },
+        "files": {
+          "label": "Fichiers",
+          "description": "Noms des fichiers dans les fichiers de l’espace de travail"
+        },
+        "datasets": {
+          "label": "Jeux de données",
+          "description": "Noms et colonnes des jeux de données"
+        },
+        "vectors": {
+          "label": "Vecteurs",
+          "description": "Noms des collections de vecteurs"
+        },
+        "ontology": {
+          "label": "Ontologie",
+          "description": "Classes, propriétés et individus des ontologies de l’espace de travail"
+        },
+        "graph": {
+          "label": "Graphe de connaissances",
+          "description": "Libellés et définitions des graphes que cet espace de travail peut lire"
+        },
+        "maps": {
+          "label": "Cartes",
+          "description": "Calques des cartes"
+        },
+        "agents": {
+          "label": "Agents",
+          "description": "Agents disponibles dans l’espace de travail"
+        }
+      },
+      "engines": {
+        "wikipedia": "Articles Wikipedia (API gratuite)",
+        "duckduckgo": "Réponses instantanées DuckDuckGo (API gratuite)"
+      },
+      "web": {
+        "label": "Web",
+        "description": "Moteurs web et sources privées — la requête quitte Nexus"
+      },
+      "groups": {
+        "topic": "Personnalisé",
+        "feature": "Espace de travail",
+        "web": "Web"
+      },
+      "loadTopicsFailed": "Impossible de charger les sujets de recherche"
     }
   },
   "people": {},

@@ -20,6 +20,7 @@ import {
   type OntologyRow,
 } from '@/lib/access-model/workspace-offer';
 import { workspaceGroupName } from '@/lib/access-model/levels';
+import { useText, type Text } from '@/i18n/message';
 import { FEATURE_SCOPES, WEB_ENGINES, webEngineScopeId } from '@/lib/search-scopes';
 import { createIamAdminApi, type IamAdminApi } from '@/lib/iam-admin/api';
 import type { PublishersView } from '@/lib/iam-admin/types';
@@ -57,7 +58,7 @@ const ALL_PARTS: readonly OfferPart[] = [
 ];
 
 /** The sources of the search, in the search page's order: its features, then the web engines. */
-const SEARCH_SOURCE_ROWS: { id: string; label: string }[] = [
+const SEARCH_SOURCE_ROWS: { id: string; label: Text }[] = [
   ...FEATURE_SCOPES.map((s) => ({ id: s.id, label: s.label })),
   ...WEB_ENGINES.map((e) => ({ id: webEngineScopeId(e.id), label: `Web · ${e.label}` })),
 ];
@@ -169,6 +170,7 @@ export function WorkspaceOfferEditor({
   parts = ALL_PARTS,
   bare = false,
 }: WorkspaceOfferEditorProps) {
+  const text = useText();
   // A string, so that a page's new array of the same parts reads nothing again.
   const partsKey = parts.join(',');
   const [offer, setOffer] = useState<OfferState | null>(null);
@@ -643,7 +645,8 @@ export function WorkspaceOfferEditor({
           What the search reads here. A web engine sends the query outside the platform.
         </p>
         <ul className="access-offer-list">
-          {SEARCH_SOURCE_ROWS.map(({ id, label }) => {
+          {SEARCH_SOURCE_ROWS.map(({ id, label: sourceLabel }) => {
+            const label = text(sourceLabel);
             const on = (offer.offered.search_sources ?? []).includes(id);
             return (
               <li key={id} className="access-offer-row" data-offer-source={id}>

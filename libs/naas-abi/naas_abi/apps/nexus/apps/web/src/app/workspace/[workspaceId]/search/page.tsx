@@ -23,6 +23,7 @@ import { TopicScopeView } from '@/components/search/topic-scope-view';
 import { useSearchScopes } from '@/components/search/use-search-scopes';
 import { WebSearchPanel } from '@/components/search/web-search-panel';
 import { SearchMenuBar } from '@/components/search/search-menu-bar';
+import { useText } from '@/i18n/message';
 import { cn } from '@/lib/utils';
 import { readSearchRoute, resolveScope, searchHref, type SearchRoute } from '@/lib/search-topics';
 import { topicsApi } from '@/lib/search-topics-api';
@@ -45,6 +46,7 @@ function Search() {
   const searchParams = useSearchParams();
   const route = useMemo(() => readSearchRoute(searchParams), [searchParams]);
   const { scopes, isOn, topics, canEdit, error: topicsError } = useSearchScopes(workspaceId);
+  const text = useText();
 
   const activeId = resolveScope(scopes, route.scope);
   const active = scopes.find(s => s.id === activeId) || null;
@@ -67,7 +69,7 @@ function Search() {
     return () => clearTimeout(id);
   }, [input, go]);
 
-  const placeholder = active ? `Search ${active.label.toLowerCase()}…` : `Search ${onScopes.length} scopes…`;
+  const placeholder = active ? `Search ${text(active.label).toLowerCase()}…` : `Search ${onScopes.length} scopes…`;
   // Nothing asked yet: the landing, search box in the middle. The same form
   // moves to the top once there is a query, so typing never loses focus.
   const landing = !active && !route.q;
@@ -94,7 +96,7 @@ function Search() {
     <div className="flex h-full flex-col">
       <Header
         title="Search"
-        subtitle={active?.description || 'People, organizations, apps, files, chats, ontology and more'}
+        subtitle={(active && text(active.description)) || 'People, organizations, apps, files, chats, ontology and more'}
         nav={<SearchMenuBar workspaceId={workspaceId} canEdit={canEdit} />}
         actions={
           <button
@@ -157,10 +159,10 @@ function Search() {
                 <Link
                   key={scope.id}
                   href={searchHref(workspaceId, { scope: scope.id })}
-                  title={scope.description}
+                  title={text(scope.description)}
                   className="inline-flex items-center gap-1.5 border bg-secondary px-3 py-1 text-sm text-foreground transition-colors hover:border-workspace-accent hover:bg-workspace-accent-10 hover:text-workspace-accent"
                 >
-                  <TopicIcon name={scope.icon} /> {scope.label}
+                  <TopicIcon name={scope.icon} /> {text(scope.label)}
                 </Link>
               ))}
             </nav>
@@ -170,11 +172,11 @@ function Search() {
               <ScopeChip active={!active} href={searchHref(workspaceId, { q: route.q })}><LayoutGrid size={14} /> All</ScopeChip>
               {onScopes.map(scope => (
                 <ScopeChip key={scope.id} active={scope.id === activeId} href={searchHref(workspaceId, { scope: scope.id, q: route.q })}>
-                  <TopicIcon name={scope.icon} /> {scope.label}
+                  <TopicIcon name={scope.icon} /> {text(scope.label)}
                 </ScopeChip>
               ))}
               {active && !isOn(active) && (
-                <ScopeChip active href={searchHref(workspaceId, { scope: active.id, q: route.q })}><TopicIcon name={active.icon} /> {active.label}</ScopeChip>
+                <ScopeChip active href={searchHref(workspaceId, { scope: active.id, q: route.q })}><TopicIcon name={active.icon} /> {text(active.label)}</ScopeChip>
               )}
               {canEdit && (
                 <Link href={`/workspace/${encodeURIComponent(workspaceId)}/settings/search${topic ? `?topic=${encodeURIComponent(topic.id)}` : ''}`}
@@ -185,7 +187,7 @@ function Search() {
             </nav>
           )}
 
-          {topicsError && <div role="alert" className="rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-500">{topicsError}</div>}
+          {topicsError && <div role="alert" className="rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-500">{text(topicsError)}</div>}
 
           {landing ? null : !active ? (
             <AllScopesView workspaceId={workspaceId} scopes={onScopes} q={route.q} onScopes={onScopes.length} highlight={highlight} />

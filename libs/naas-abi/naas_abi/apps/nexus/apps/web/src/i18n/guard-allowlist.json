@@ -22,5 +22,15 @@
     "text": "Main branch",
     "file": "src/stores/workspace.ts",
     "reason": "Record data of a workspace branch (WorkspaceBranch.description) that no page renders."
+  },
+  {
+    "text": "Wikipedia",
+    "file": "src/lib/search-scopes.ts",
+    "reason": "A web engine's brand name (WEB_ENGINES label), the same in every language."
+  },
+  {
+    "text": "DuckDuckGo",
+    "file": "src/lib/search-scopes.ts",
+    "reason": "A web engine's brand name (WEB_ENGINES label), the same in every language."
   }
 ]
