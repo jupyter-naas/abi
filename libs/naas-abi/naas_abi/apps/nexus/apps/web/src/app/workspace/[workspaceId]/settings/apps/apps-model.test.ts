@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AppItem } from '@/stores/apps';
 import {
-  APP_EXPORT_HEADERS,
+  APP_EXPORT_COLUMNS,
   appCellValues,
   appExportRow,
   appSearchTexts,
@@ -11,6 +11,9 @@ import {
   installedApps,
 } from './apps-model';
 import type { ModuleItem } from '@/components/settings/module-items-model';
+
+/** The Enabled column's words, in English. */
+const enabled = (item: { offered: boolean } | null) => (!item || item.offered ? 'Enabled' : 'Disabled');
 
 const app = (over: Partial<AppItem>): AppItem => ({
   module_path: 'acme.apps',
@@ -38,15 +41,15 @@ describe('the apps table', () => {
 
   it('gives each column the values its filter sees, and the search its texts', () => {
     const crm = app({ maintainer: 'Acme' });
-    expect(appCellValues(crm, 'app')).toEqual(['CRM']);
-    expect(appCellValues(crm, 'category')).toEqual(['core']);
-    expect(appCellValues(crm, 'source')).toEqual(['Acme']);
+    expect(appCellValues(crm, 'app', enabled)).toEqual(['CRM']);
+    expect(appCellValues(crm, 'category', enabled)).toEqual(['core']);
+    expect(appCellValues(crm, 'source', enabled)).toEqual(['Acme']);
     expect(appSearchTexts(crm)).toEqual(['CRM', 'Clients and deals', 'core', 'Acme']);
   });
 
   it('exports a row as the table shows it, with its URL', () => {
-    expect(APP_EXPORT_HEADERS).toEqual(['App', 'Description', 'Category', 'Source', 'URL', 'Enabled']);
-    expect(appExportRow(app({}))).toEqual([
+    expect(APP_EXPORT_COLUMNS).toEqual(['app', 'description', 'category', 'source', 'url', 'enabled']);
+    expect(appExportRow(app({}), enabled)).toEqual([
       'CRM',
       'Clients and deals',
       'core',
@@ -83,10 +86,10 @@ describe('the apps table and the module items', () => {
       ['apps|acme.apps|wiki', false, 'wiki'],
     ]);
     const wiki = rows[1];
-    expect(appCellValues(wiki, 'app')).toEqual(['WIKI']);
-    expect(appCellValues(wiki, 'category')).toEqual([]);
-    expect(appCellValues(wiki, 'source')).toEqual(['acme.apps']);
-    expect(appCellValues(wiki, 'enabled')).toEqual(['Disabled']);
-    expect(appCellValues(rows[0], 'enabled')).toEqual(['Enabled']);
+    expect(appCellValues(wiki, 'app', enabled)).toEqual(['WIKI']);
+    expect(appCellValues(wiki, 'category', enabled)).toEqual([]);
+    expect(appCellValues(wiki, 'source', enabled)).toEqual(['acme.apps']);
+    expect(appCellValues(wiki, 'enabled', enabled)).toEqual(['Disabled']);
+    expect(appCellValues(rows[0], 'enabled', enabled)).toEqual(['Enabled']);
   });
 });

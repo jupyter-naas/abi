@@ -1931,6 +1931,486 @@
             "description": "Hot and cold cache tiers"
           }
         }
+      },
+      "agents": {
+        "count": "{count, plural, one {# agent} other {# agents}}",
+        "noun": "agent",
+        "plural": "agents",
+        "create": "Create agent",
+        "loading": "Loading agents…",
+        "loadError": "Could not load the agents.",
+        "empty": {
+          "title": "No agents configured",
+          "description": "Use Create agent at the top right to create your first agent."
+        },
+        "search": "Search agents...",
+        "deleteConfirm": {
+          "title": "Delete agent?",
+          "description": "Are you sure you want to delete this agent?"
+        },
+        "columns": {
+          "agent": "Agent",
+          "models": "Models",
+          "module": "Module"
+        },
+        "noModel": {
+          "notExposed": "Not exposed",
+          "notAssigned": "Not assigned"
+        },
+        "detail": {
+          "loadServiceFailed": "Failed to load agent from service",
+          "notFoundInService": "Agent not found in service",
+          "loadFailed": "Failed to load agent",
+          "saveFailed": "Failed to save agent",
+          "loading": "Loading agent…",
+          "notFound": "Agent not found.",
+          "fromModule": "From the module <module></module>",
+          "builtHere": "Built in this workspace",
+          "fields": {
+            "systemPrompt": "System Prompt",
+            "provider": "Provider",
+            "modelId": "Model ID",
+            "logoUrl": "Logo URL"
+          },
+          "cards": {
+            "general": "General",
+            "logoPreview": "Logo Preview",
+            "suggestions": "Suggestions",
+            "intents": "Intents",
+            "tools": "Tools",
+            "subagents": "Subagents",
+            "metadata": "Service Metadata"
+          },
+          "noLogo": "No logo defined",
+          "noSuggestions": "No suggestions",
+          "noIntents": "No intents",
+          "noTools": "No tools configured",
+          "noSubagents": "No subagents configured",
+          "intent": {
+            "value": "Value:",
+            "type": "Type:",
+            "target": "Target:",
+            "scope": "Scope:"
+          },
+          "metadata": {
+            "id": "ID",
+            "class": "Class",
+            "model": "Model"
+          }
+        },
+        "new": {
+          "createFailed": "Could not create the agent.",
+          "untitled": "New agent",
+          "meta": "An agent this workspace builds: a model and a prompt.",
+          "create": "Create agent",
+          "nameRequired": "Name *",
+          "namePlaceholder": "Agent name",
+          "icon": "Icon",
+          "descriptionPlaceholder": "Brief description",
+          "promptPlaceholder": "You are a helpful AI assistant..."
+        }
+      },
+      "skills": {
+        "count": "{count, plural, one {# skill} other {# skills}}",
+        "noun": "skill",
+        "plural": "skills",
+        "description": "Reusable prompts, run in the chat with /'<slug>'; /create-skill writes one for you",
+        "create": "Create skill",
+        "search": "Search skills...",
+        "empty": "No skills yet. Type /create-skill in the chat, or create one here.",
+        "enable": "Enable",
+        "disable": "Disable",
+        "thisChange": "this change",
+        "never": "Never",
+        "toggled": "/{slug} {on, select, true {enabled} other {disabled}}.",
+        "bulkDone": "{count, plural, one {# skill} other {# skills}} {on, select, true {enabled} other {disabled}}.",
+        "bulkFailed": "{reason} ({done} of {total} changed)",
+        "updateFailed": "Failed to update skill",
+        "deleteFailed": "Failed to delete skill",
+        "deleteConfirm": "Delete skill \"/{slug}\"?",
+        "scopes": {
+          "user": "Private",
+          "workspace": "Workspace",
+          "organization": "Organization"
+        },
+        "scopeOptions": {
+          "user": "Private (only me)"
+        },
+        "columns": {
+          "skill": "Skill",
+          "command": "Command",
+          "visibility": "Visibility",
+          "lastUsed": "Last used"
+        },
+        "fields": {
+          "slug": "Slug",
+          "prompt": "Prompt",
+          "visibility": "Visibility"
+        },
+        "detail": {
+          "saveFailed": "Failed to save skill",
+          "loading": "Loading skill…",
+          "creatorOnly": "Only the creator can modify this private skill."
+        },
+        "new": {
+          "createFailed": "Could not create the skill.",
+          "untitled": "New skill",
+          "meta": "A reusable prompt, run in the chat with /'<slug>'.",
+          "nameRequired": "Name *",
+          "namePlaceholder": "Weekly report",
+          "slugPlaceholder": "weekly-report (defaults from name)",
+          "descriptionPlaceholder": "One sentence describing what this skill does",
+          "promptRequired": "Prompt *",
+          "promptPlaceholder": "The reusable prompt the agent will apply when this skill is invoked"
+        }
+      },
+      "models": {
+        "everyModel": "Every model",
+        "count": "{count, plural, one {# model} other {# models}}",
+        "loading": "Loading models…",
+        "catalog": "Model catalog",
+        "catalogHint": "Every model the platform's AI modules bring, each with its page",
+        "offerDescription": "{target, select, newOrganizations {The chat models a new organization starts offering its workspaces (a copy, made once)} other {The chat models the workspaces of this organization may use, within each person’s model set}}",
+        "offeredTo": "{target, select, newOrganizations {Offered to a new organization} other {Offered to its workspaces}}",
+        "detail": {
+          "notFound": "Model \"{id}\" was not found.",
+          "loadFailed": "Failed to load model ({status}).",
+          "saveFailed": "Failed to save changes ({status}).",
+          "back": "Back to the catalog",
+          "loading": "Loading model…",
+          "configured": "Configured",
+          "notConfigured": "Not configured",
+          "displayProperties": "Display properties",
+          "namePlaceholder": "Model display name",
+          "descriptionPlaceholder": "Short description shown in the model list",
+          "imageUrl": "Image URL",
+          "imagePlaceholder": "https://… or a relative asset path",
+          "contextWindow": "Context window",
+          "contextWindowPlaceholder": "e.g. 200000",
+          "contextWindowInvalid": "Context window must be a number.",
+          "sourceIdentity": "Source identity (read-only)",
+          "modelId": "Model ID",
+          "provider": "Provider",
+          "providerId": "Provider ID",
+          "modulePath": "Module path",
+          "saveChanges": "Save changes",
+          "saved": "Saved."
+        }
+      },
+      "modules": {
+        "count": "{count, plural, one {# module} other {# modules}}",
+        "noun": "module",
+        "plural": "modules",
+        "loading": "Loading modules…",
+        "empty": "No module you may offer here.",
+        "search": "Search module, agents, apps, workflows, offered…",
+        "readOnly": "Read-only: IAM does not let you change {name}.",
+        "descriptionGrant": "What <link>{name}</link> grants whoever holds it of each module, whole or item by item, within the workspace's offer{access, select, yes { ({accessName})} other {}}.",
+        "descriptionOffer": "{target, select, newOrganizations {What a new organization starts offering of each module (a copy, made once), whole or item by item} organization {What the workspaces of this organization may offer of each module, whole or item by item} other {What this workspace offers of each module, whole or item by item}}",
+        "columns": {
+          "module": "Module",
+          "kind": "Contents",
+          "offer": "Offered",
+          "items": "Items"
+        },
+        "offer": {
+          "whole": "Whole module",
+          "items": "Item by item",
+          "none": "Not offered"
+        },
+        "group": {
+          "whole": "Whole module",
+          "partial": "In part",
+          "none": "Not offered"
+        },
+        "itemsSummary": "{count, plural, one {# item} other {# items}}: {names}",
+        "kindPart": "{kind}: {whole, select, true {whole} other {{count, plural, one {# item} other {# items}}}}",
+        "bulk": {
+          "offer": "Offer",
+          "offerQuestion": "Offer {count} {noun} whole?",
+          "offerDetail": "{count, plural, one {Every kind of it is offered, what it adds later too, in one save.} other {Every kind of each is offered, what they add later too, in one save.}}",
+          "takeBack": "Take back",
+          "takeBackQuestion": "Take back {count} {noun}?",
+          "takeBackDetail": "Every kind and every item offered one by one is taken back, in one save."
+        },
+        "errors": {
+          "read": "Could not read what this workspace offers.",
+          "list": "Could not list them.",
+          "save": "Could not save the offer."
+        },
+        "saved": "{label} {on, select, true {added to} other {removed from}} {target, select, offer {the offer} named {{policy}} other {the policy}}.",
+        "foldKind": "{open, select, true {Fold} other {Unfold}} the {kind, select, agents {agents} apps {apps} workflows {workflows} pipelines {pipelines} other {jobs}} of {module}",
+        "foldContents": "{open, select, true {Fold} other {Unfold}} the contents of {module}",
+        "offerEvery": "Offer every {kind, select, agents {agent} apps {app} workflows {workflow} pipelines {pipeline} other {job}} of {module}",
+        "every": "Every {kind, select, agents {agent} apps {app} workflows {workflow} pipelines {pipeline} other {job}} of {module}",
+        "offerItem": "Offer {name}",
+        "offerAll": "Offer all of {module}",
+        "notListed": "Its items are not listed: offer them all."
+      },
+      "apps": {
+        "count": "{count, plural, one {# app} other {# apps}}",
+        "noun": "app",
+        "plural": "apps",
+        "loading": "Loading apps…",
+        "empty": {
+          "title": "No apps in this workspace",
+          "description": "No module of this workspace has an app you may open. Policies, in Access › Policies, decide who opens which app."
+        },
+        "search": "Search apps...",
+        "openInNewTab": "Open in new tab",
+        "columns": {
+          "app": "App",
+          "category": "Category",
+          "source": "Source",
+          "url": "URL"
+        }
+      },
+      "coreServices": {
+        "title": "Core Services",
+        "count": "{count, plural, one {# service} other {# services}}",
+        "noun": "service",
+        "plural": "services",
+        "exportSheet": "Services",
+        "loading": "Loading services…",
+        "empty": "No core service has levels here.",
+        "search": "Search service, level, action…",
+        "descriptionOrganization": "How far people go with each engine service in every workspace of this organization, admins included",
+        "descriptionWorkspace": "How far everyone here goes with each engine service, admins included; each person’s level applies below",
+        "descriptionGrant": "What <link>{name}</link> grants whoever holds it of each core service, up to a level, within the workspace's offer{access, select, yes { ({accessName})} other {}}.",
+        "columns": {
+          "service": "Service",
+          "access": "Access"
+        },
+        "saved": "{label}: {level}.",
+        "bulkSaved": "{count, plural, one {# service} other {# services}}: {level}.",
+        "errors": {
+          "read": "Could not read the core services.",
+          "save": "Could not save."
+        }
+      },
+      "orchestrations": {
+        "count": "{count, plural, one {# orchestration} other {# orchestrations}}",
+        "noun": "orchestration",
+        "plural": "orchestrations",
+        "loading": "Loading orchestrations…",
+        "empty": {
+          "title": "No orchestrations in this workspace",
+          "description": "The modules this workspace offers run no job, workflow or pipeline."
+        },
+        "search": "Search orchestrations...",
+        "hidden": "Only the modules this workspace offers are listed: {count} more {count, plural, one {orchestration belongs} other {orchestrations belong}} to others.",
+        "offerModule": "Offer a module in Modules",
+        "columns": {
+          "module": "Module",
+          "key": "Key"
+        },
+        "errors": {
+          "load": "Could not load the orchestrations (HTTP {status}).",
+          "loadWorkflows": "Could not load the workflows."
+        }
+      },
+      "datasets": {
+        "count": "{count, plural, one {# namespace} other {# namespaces}}",
+        "loading": "Loading datasets…",
+        "empty": "No dataset namespace.",
+        "search": {
+          "offered": "offered",
+          "notOffered": "not offered",
+          "closedAbove": "closed by the organization",
+          "gone": "gone"
+        },
+        "description": "The datasets {target, select, newOrganizations {a new organization starts offering its workspaces (a copy, made once)} organization {the workspaces of this organization may use} other {this workspace uses}}, by namespace{access, select, yes { (<link>{name}</link>)} other {}}.",
+        "columns": {
+          "namespace": "Namespace",
+          "tables": "Datasets",
+          "source": "Source",
+          "offered": "Offered",
+          "closedAbove": "Closed by the organization"
+        },
+        "sources": {
+          "own": "Its own",
+          "shared": "Shared",
+          "given": "Given",
+          "person": "A person's own",
+          "workspace": "Another workspace's",
+          "notGiven": "Not given"
+        },
+        "notes": {
+          "goneGiven": "No longer in the deployment: given here only.",
+          "goneClosed": "No longer in the deployment: closed here only.",
+          "holderGives": "Only who holds it gives it (the platform admin)."
+        },
+        "offered": "Offered",
+        "notOffered": "Not offered",
+        "wholeNamespace": "Whole namespace",
+        "someOf": "{offered} of {count, plural, one {# dataset} other {# datasets}}",
+        "bulk": {
+          "offer": "Offer",
+          "takeBack": "Take back",
+          "onDetail": "Their datasets come back, in one save.",
+          "offDetail": "Their datasets are hidden, agents included, in one save."
+        },
+        "errors": {
+          "read": "Could not read the datasets.",
+          "save": "Could not save."
+        },
+        "saved": "{name}: {state, select, givenWhole {given whole} offeredWhole {offered whole} takenBack {taken back} offered {offered} other {not offered}}.",
+        "bulkSaved": "{count, plural, one {# namespace} other {# namespaces}} {on, select, true {offered} other {taken back}}.",
+        "nouns": {
+          "namespace": "namespace",
+          "dataset": "dataset",
+          "item": "item"
+        },
+        "plurals": {
+          "namespace": "namespaces",
+          "dataset": "datasets",
+          "item": "items"
+        },
+        "thisChange": "this change",
+        "fold": "{open, select, true {Fold} other {Unfold}} the datasets of {name}",
+        "offerAll": "Offer all of {name}",
+        "offerItem": "Offer {name}",
+        "searchPlaceholder": "Search namespace, offered, not offered…"
+      },
+      "vectors": {
+        "count": "{count, plural, one {# collection} other {# collections}}",
+        "noun": "collection",
+        "plural": "collections",
+        "loading": "Loading collections…",
+        "empty": {
+          "title": "No platform vector collection.",
+          "description": "Collections placed in a workspace are its own: no offer closes them."
+        },
+        "searchPlaceholder": "Search collection, offered, not offered…",
+        "description": "The platform's vector collections {target, select, newOrganizations {a new organization starts offering its workspaces (a copy, made once)} organization {the workspaces of this organization may use} other {this workspace uses}}{access, select, yes { (<link>{name}</link>)} other {}}. {target, select, workspace {This workspace} other {A workspace}} always uses its own.",
+        "columns": {
+          "collection": "Collection",
+          "offered": "Offered",
+          "closedAbove": "Closed by the organization"
+        },
+        "notes": {
+          "goneGiven": "No longer in the vector store: given here only.",
+          "goneClosed": "No longer in the vector store: closed here only.",
+          "holderGives": "Only who holds it gives it (the platform admin)."
+        },
+        "offered": "Offered",
+        "notOffered": "Not offered",
+        "search": {
+          "offered": "offered",
+          "notOffered": "not offered",
+          "closedAbove": "closed by the organization",
+          "gone": "gone"
+        },
+        "bulk": {
+          "offer": "Offer",
+          "takeBack": "Take back",
+          "onDetail": "They show in Vectors again, in one save.",
+          "offDetail": "They are hidden from Vectors, agents included, in one save."
+        },
+        "errors": {
+          "read": "Could not read the collections.",
+          "save": "Could not save."
+        },
+        "saved": "{name}: {state, select, given {given} offered {offered} takenBack {taken back} other {not offered}}.",
+        "bulkSaved": "{count, plural, one {# collection} other {# collections}} {on, select, true {offered} other {taken back}}.",
+        "thisChange": "this change",
+        "offerItem": "Offer {name}"
+      },
+      "ontologies": {
+        "noun": "ontology",
+        "plural": "ontologies",
+        "badgeEvery": "Every file · {count}",
+        "badgeSome": "{offered} of {count, plural, one {# file} other {# files}}",
+        "loading": "Loading ontologies…",
+        "empty": "No ontology file is listed on this deployment.",
+        "searchPlaceholder": "Search ontologies, modules…",
+        "description": "The ontology files {target, select, newOrganizations {a new organization starts offering its workspaces (a copy, made once)} other {the workspaces of this organization may offer}}{access, select, yes { (<link>{name}</link>)} other {}}. {every, select, yes {Every file, the ones added later too: taking one back names the others.} other {Each workspace picks among them.}}",
+        "readOnly": "Read-only: IAM does not let you change {name}.",
+        "noAccessPolicy": "No access policy yet.",
+        "columns": {
+          "name": "Ontology",
+          "id": "Id",
+          "module": "Module",
+          "offered": "Offered",
+          "closedAbove": "Closed above"
+        },
+        "notes": {
+          "unavailable": "Unavailable in the current catalog: offered here only."
+        },
+        "offered": "Offered",
+        "notOffered": "Not offered",
+        "search": {
+          "closedAbove": "closed above"
+        },
+        "bulk": {
+          "offer": "Offer",
+          "takeBack": "Take back",
+          "onDetail": "Their workspaces may offer them, in one save.",
+          "offDetail": "No workspace reads them any more, in one save."
+        },
+        "errors": {
+          "read": "Could not read the ontology files.",
+          "save": "Could not save."
+        },
+        "saved": "{name}: {on, select, true {offered} other {not offered}}.",
+        "bulkSaved": "{count, plural, one {# ontology} other {# ontologies}} {on, select, true {offered} other {taken back}}.",
+        "thisChange": "this change",
+        "offerItem": "Offer {name}"
+      },
+      "files": {
+        "count": "{count, plural, one {# kind of files} other {# kinds of files}}",
+        "plural": "files",
+        "loading": "Loading files…",
+        "searchPlaceholder": "Search files, access…",
+        "saveButton": "{state, select, saved {Saved!} saving {Saving...} other {Save changes}}",
+        "columns": {
+          "files": "Files",
+          "access": "Access"
+        },
+        "workspaceFiles": {
+          "label": "Workspace Files",
+          "disabled": "The Files feature is not enabled on this deployment",
+          "above": "Each workspace’s own files: whether its workspaces may offer them",
+          "description": "The workspace's own files",
+          "everyone": "Everyone",
+          "nobody": "Nobody"
+        },
+        "descriptions": {
+          "org_files": "The organization's shared files",
+          "platform_files": "Files shared across the platform",
+          "system_files": "The deployment's own files, read only"
+        },
+        "givenByEach": "{what}, given by each workspace within what its admins hold",
+        "givenHere": "{label}, given to this workspace",
+        "setInEach": "Set in each workspace",
+        "setByDeployment": "Set by the deployment",
+        "modes": {
+          "off": "Off",
+          "read": "Read",
+          "write": "Read and write"
+        },
+        "modeHints": {
+          "off": "The people of this workspace do not get these files from it",
+          "read": "They list and read these files",
+          "write": "Members also write and delete them; Viewers read them"
+        },
+        "myFiles": {
+          "label": "My Files",
+          "description": "Every Member writes theirs; Viewers {viewers, select, read {read theirs} other {have none}}. A setting of the deployment, not of the workspace"
+        },
+        "errors": {
+          "read": "Could not read the files of this workspace.",
+          "save": "Could not save."
+        },
+        "draft": {
+          "conflicts": "Changed elsewhere since you began editing: saving keeps your choices.",
+          "unsaved": "Unsaved changes.",
+          "discard": "Discard changes"
+        }
+      },
+      "notInWorkspace": {
+        "title": "{label} is not available to you in this workspace",
+        "description": "Policies decide what you may use here, in Access › Policies."
       }
     },
     "organization": {

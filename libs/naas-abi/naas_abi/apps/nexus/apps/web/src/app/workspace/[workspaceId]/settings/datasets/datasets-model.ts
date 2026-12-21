@@ -10,6 +10,8 @@
  * `datasets.tsx`.
  */
 
+import { msg, type Message, type Text } from '@/i18n/message';
+
 export type PolicyRef = { id: string; name: string; owner_scope: string };
 
 /** Why a workspace may use a namespace: its own, shared by the deployment, given by its offer; a
@@ -85,17 +87,10 @@ export function datasetSwitchable(row: DatasetRow, dataset: DatasetEntry): boole
   return dataset.editable && (dataset.offered || opens(row.source, dataset.givable) || row.given === true);
 }
 
-const SOURCE_LABELS: Record<Exclude<DatasetSource, null>, string> = {
-  own: 'Its own',
-  shared: 'Shared',
-  given: 'Given',
-  person: "A person's own",
-  workspace: "Another workspace's",
-};
-
-/** What the Source column says. */
-export function sourceLabel(row: DatasetRow): string {
-  return row.source ? SOURCE_LABELS[row.source] : row.source === null ? 'Not given' : '';
+/** What the Source column says (a message of the catalog; nothing for a row with no source). */
+export function sourceLabel(row: DatasetRow): Text {
+  if (row.source) return msg(`settings.workspace.datasets.sources.${row.source}`);
+  return row.source === null ? msg('settings.workspace.datasets.sources.notGiven') : '';
 }
 
 /** What a save sends: each namespace whose draft is not what it holds (`{namespace: offered}`). */
@@ -135,10 +130,10 @@ export function bulkDatasetChanges(rows: DatasetRow[], keys: Iterable<string>, o
 }
 
 /** What a row says under its switch: why it cannot change, or that the deployment lost it. */
-export function rowNote(row: DatasetRow): string | null {
+export function rowNote(row: DatasetRow): Text | null {
   if (row.reason) return row.reason;
-  if (!row.available) return row.given ? 'No longer in the deployment: given here only.' : 'No longer in the deployment: closed here only.';
-  if (row.editable && !row.offered && !opens(row.source, row.givable)) return 'Only who holds it gives it (the platform admin).';
+  if (!row.available) return row.given ? msg('settings.workspace.datasets.notes.goneGiven') : msg('settings.workspace.datasets.notes.goneClosed');
+  if (row.editable && !row.offered && !opens(row.source, row.givable)) return msg('settings.workspace.datasets.notes.holderGives');
   return null;
 }
 
@@ -148,53 +143,54 @@ export function datasetKey(namespace: string, name: string): string {
 }
 
 /** What the namespace's row says beside its switch: whole, how many of its datasets, or none. */
-export function namespaceSummary(row: DatasetRow): string {
-  if (row.source === 'own') return 'Its own';
-  if (!row.offered) return 'Not offered';
+export function namespaceSummary(row: DatasetRow): Message {
+  if (row.source === 'own') return msg('settings.workspace.datasets.sources.own');
+  if (!row.offered) return msg('settings.workspace.datasets.notOffered');
   const datasets = row.datasets ?? [];
   const offered = datasets.filter((dataset) => dataset.offered).length;
-  if (datasets.length === 0 || offered === datasets.length) return 'Whole namespace';
-  return `${offered} of ${datasets.length} datasets`;
+  if (datasets.length === 0 || offered === datasets.length) return msg('settings.workspace.datasets.wholeNamespace');
+  return msg('settings.workspace.datasets.someOf', { offered, count: datasets.length });
 }
 
 /** The columns of the table: each sorts and filters, as Settings › Users. */
 export type DatasetColumnId = 'namespace' | 'tables' | 'source' | 'offered';
-export const DATASET_COLUMNS: { id: DatasetColumnId; label: string }[] = [
-  { id: 'namespace', label: 'Namespace' },
-  { id: 'tables', label: 'Datasets' },
-  { id: 'source', label: 'Source' },
-  { id: 'offered', label: 'Offered' },
-];
+/** The table's columns, headed in the page's words (`columns.<id>`). */
+export const DATASET_COLUMN_IDS: readonly DatasetColumnId[] = ['namespace', 'tables', 'source', 'offered'];
+
+/** Shows a `Text` in the page's language (`useText()`). */
+export type Translate = (text: Text) => string;
 
 /** What a column filter sees of a row (what it holds, not an unsaved draft). */
-export function datasetCellValues(row: DatasetRow, column: DatasetColumnId): string[] {
+export function datasetCellValues(row: DatasetRow, column: DatasetColumnId, tr: Translate): string[] {
   if (column === 'namespace') return [row.namespace];
   if (column === 'tables') return [String(row.tables)];
-  if (column === 'source') return [sourceLabel(row)];
-  return [row.offered ? 'Offered' : 'Not offered'];
+  if (column === 'source') return [tr(sourceLabel(row))];
+  return [tr(row.offered ? msg('settings.workspace.datasets.offered') : msg('settings.workspace.datasets.notOffered'))];
 }
 
 /** What a column sorts on: the number of datasets as a number. */
-export function datasetSortValue(row: DatasetRow, column: DatasetColumnId): string | number {
-  return column === 'tables' ? row.tables : datasetCellValues(row, column)[0];
+export function datasetSortValue(row: DatasetRow, column: DatasetColumnId, tr: Translate): string | number {
+  return column === 'tables' ? row.tables : datasetCellValues(row, column, tr)[0];
 }
 
 /** What the search bar reads of a row. */
-export function datasetSearchTexts(row: DatasetRow): string[] {
+export function datasetSearchTexts(row: DatasetRow, tr: Translate): string[] {
   return [
     row.namespace,
     row.label ?? '',
     row.description ?? '',
     ...(row.datasets ?? []).map((dataset) => dataset.name),
-    row.offered ? 'offered' : 'not offered',
-    sourceLabel(row).toLowerCase(),
-    row.closed_above ? 'closed by the organization' : '',
-    row.available ? '' : 'gone',
+    tr(row.offered ? msg('settings.workspace.datasets.search.offered') : msg('settings.workspace.datasets.search.notOffered')),
+    tr(sourceLabel(row)).toLowerCase(),
+    row.closed_above ? tr(msg('settings.workspace.datasets.search.closedAbove')) : '',
+    row.available ? '' : tr(msg('settings.workspace.datasets.search.gone')),
   ];
 }
 
-export const DATASET_EXPORT_HEADERS = ['Namespace', 'Datasets', 'Source', 'Offered', 'Closed by the organization'];
+/** The export's columns, headed in the page's words (`columns.<id>`). */
+export const DATASET_EXPORT_COLUMNS = ['namespace', 'tables', 'source', 'offered', 'closedAbove'] as const;
 
-export function datasetExportRow(row: DatasetRow): string[] {
-  return [row.namespace, String(row.tables), sourceLabel(row), row.offered ? 'Yes' : 'No', row.closed_above ? 'Yes' : 'No'];
+export function datasetExportRow(row: DatasetRow, tr: Translate): string[] {
+  const yesNo = (value: boolean) => tr(value ? msg('common.yes') : msg('common.no'));
+  return [row.namespace, String(row.tables), tr(sourceLabel(row)), yesNo(row.offered), yesNo(!!row.closed_above)];
 }

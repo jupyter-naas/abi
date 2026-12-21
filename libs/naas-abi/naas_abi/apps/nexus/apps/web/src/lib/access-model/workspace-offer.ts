@@ -22,16 +22,17 @@ import { authFetch } from '@/stores/auth';
 
 export type OfferKind = 'agents' | 'apps' | 'workflows' | 'pipelines' | 'jobs';
 
-export const OFFER_KINDS: { kind: OfferKind; label: string; type: string }[] = [
-  { kind: 'agents', label: 'Agents', type: 'agent' },
-  { kind: 'apps', label: 'Apps', type: 'app' },
-  { kind: 'workflows', label: 'Workflows', type: 'workflow' },
-  { kind: 'pipelines', label: 'Pipelines', type: 'pipeline' },
-  { kind: 'jobs', label: 'Jobs', type: 'job' },
+/** The kinds, in order, and the resource type each lists (`agent`, `app`…). A kind's name is
+ *  `useOfferKindLabel()`'s. */
+export const OFFER_KINDS: { kind: OfferKind; type: string }[] = [
+  { kind: 'agents', type: 'agent' },
+  { kind: 'apps', type: 'app' },
+  { kind: 'workflows', type: 'workflow' },
+  { kind: 'pipelines', type: 'pipeline' },
+  { kind: 'jobs', type: 'job' },
 ];
 
-/** A kind's name in the page's language (`access.workspaceOffer.kinds`). `OFFER_KINDS`' `label`
- *  is its English, kept for the pure models that still build their texts from it. */
+/** A kind's name in the page's language (`access.workspaceOffer.kinds`). */
 export function useOfferKindLabel(): (kind: OfferKind) => string {
   const t = useTranslations('access.workspaceOffer.kinds');
   return useMemo(() => (kind: OfferKind) => t(kind), [t]);

@@ -5,7 +5,7 @@
  * Users) and its links. Pure: the view is `module-items-page.tsx`.
  */
 import { PLATFORM_ACCESS_PATH } from '@/components/access/access-paths';
-import { enabledLabel, type ModuleItem } from '@/components/settings/module-items-model';
+import type { ModuleItem } from '@/components/settings/module-items-model';
 import { OFFER_KINDS, type OfferKind } from '@/lib/access-model/workspace-offer';
 import { orgIdOf } from '@/lib/access-model/target';
 
@@ -48,7 +48,7 @@ export type EnabledText = (item: ModuleItem) => string;
 export function moduleItemCellValues(
   item: ModuleItem,
   column: ModuleItemColumnId,
-  enabled: EnabledText = enabledLabel
+  enabled: EnabledText
 ): string[] {
   if (column === 'name') return [item.label];
   if (column === 'type') return [itemType(item.kind)];
@@ -65,7 +65,7 @@ export function moduleItemSearchTexts(item: ModuleItem): string[] {
 export const MODULE_ITEM_EXPORT_COLUMNS = ['name', 'key', 'type', 'module', 'enabled'] as const;
 
 /** A row of the CSV / Excel export. */
-export function moduleItemExportRow(item: ModuleItem, enabled: EnabledText = enabledLabel): string[] {
+export function moduleItemExportRow(item: ModuleItem, enabled: EnabledText): string[] {
   return [item.label, item.name, itemType(item.kind), item.module, enabled(item)];
 }
 

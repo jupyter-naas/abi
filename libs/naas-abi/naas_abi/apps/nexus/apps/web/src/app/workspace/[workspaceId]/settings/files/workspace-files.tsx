@@ -3,6 +3,9 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { isOrgOfferTarget } from '@/lib/access-model/target';
 import { Save } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { msg, useText, type Message, type Text } from '@/i18n/message';
+import { useWorkspaceSettingsText } from '@/components/shell/settings-nav';
 import { usePageDraft } from '@/hooks/use-page-state';
 import { SettingsPageHeader, SettingsTableToolbar } from '@/components/settings/settings-ui';
 import { Notice } from '@/components/ui/notice';
@@ -17,13 +20,13 @@ import { TablePager } from '@/components/settings/users-table/table-pager';
 import { UsersExportMenu } from '@/components/settings/users-table/users-table-actions';
 import { downloadTableExport, type UsersExportFormat } from '@/components/settings/users-table/users-table-export';
 import {
-  FILES_COLUMNS,
-  FILES_EXPORT_HEADERS,
+  FILES_COLUMN_IDS,
+  FILES_EXPORT_COLUMNS,
   filesCellValues,
   filesExportRow,
   filesSearchTexts,
   filesSortValue,
-  FILES_DESCRIPTIONS,
+  isDescribedFiles,
   type FilesRow,
 } from './files-model';
 import {
@@ -47,14 +50,7 @@ const DEFAULT_FEATURE_API = createFeatureAccessApi();
 /** The feature that is the workspace's own files (Workspace Files). */
 export const FILES_FEATURE = 'files';
 
-const MODE_LABELS: Record<FileMode, string> = { off: 'Off', read: 'Read', write: 'Read and write' };
-const MODE_HINTS: Record<FileMode, string> = {
-  off: 'The people of this workspace do not get these files from it',
-  read: 'They list and read these files',
-  write: 'Members also write and delete them; Viewers read them',
-};
-
-function message(error: unknown, fallback: string): string {
+function message(error: unknown, fallback: Message): Text {
   return error instanceof Error && error.message ? error.message : fallback;
 }
 
@@ -90,9 +86,13 @@ export function WorkspaceFiles({
   /** The page's line under its title. */
   description?: string;
 }) {
+  const t = useTranslations('settings.workspace.files');
+  const tc = useTranslations('common');
+  const text = useText();
+  const pages = useWorkspaceSettingsText();
   const [offer, setOffer] = useState<OfferState | null>(null);
   const [features, setFeatures] = useState<FeatureAccessState | null>(null);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<Text>('');
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
 
@@ -106,7 +106,7 @@ export function WorkspaceFiles({
       setFeatures(nextFeatures);
       setError('');
     } catch (e) {
-      setError(message(e, 'Could not read the files of this workspace.'));
+      setError(message(e, msg('settings.workspace.files.errors.read')));
     }
   }, [offerApi, featureApi, workspaceId, policyId]);
 
@@ -167,7 +167,7 @@ export function WorkspaceFiles({
       setSaved(true);
       setTimeout(() => setSaved(false), 2000);
     } catch (e) {
-      setError(message(e, 'Could not save.'));
+      setError(message(e, msg('settings.workspace.files.errors.save')));
     } finally {
       setSaving(false);
     }
@@ -179,17 +179,17 @@ export function WorkspaceFiles({
     const list: FilesRow[] = [
       {
         key: 'workspace',
-        label: 'Workspace Files',
+        label: t('workspaceFiles.label'),
         description: !workspaceFiles
-          ? 'The Files feature is not enabled on this deployment'
+          ? t('workspaceFiles.disabled')
           : above
-            ? 'Each workspace’s own files: whether its workspaces may offer them'
-            : "The workspace's own files",
+            ? t('workspaceFiles.above')
+            : t('workspaceFiles.description'),
         value: workspaceFiles ? (values.workspace ?? null) : null,
         choices: workspaceFiles
           ? [
-              { value: 'everyone', label: 'Everyone' },
-              { value: 'nobody', label: 'Nobody' },
+              { value: 'everyone', label: t('workspaceFiles.everyone') },
+              { value: 'nobody', label: t('workspaceFiles.nobody') },
             ]
           : [],
         editable: !!workspaceFiles?.editable,
@@ -201,23 +201,27 @@ export function WorkspaceFiles({
           ? {
               key: row.key,
               label: row.label,
-              description: `${FILES_DESCRIPTIONS[row.key] ?? row.label}, given by each workspace within what its admins hold`,
+              description: t('givenByEach', {
+                what: isDescribedFiles(row.key) ? t(`descriptions.${row.key}`) : row.label,
+              }),
               value: null,
               choices: [],
               editable: false,
               reason: null,
               order: index + 1,
-              setBy: 'Set in each workspace',
+              setBy: t('setInEach'),
             }
           : {
               key: row.key,
               label: row.label,
-              description: FILES_DESCRIPTIONS[row.key] ?? `${row.label}, given to this workspace`,
+              description: isDescribedFiles(row.key)
+                ? t(`descriptions.${row.key}`)
+                : t('givenHere', { label: row.label }),
               value: values[row.key] ?? null,
               choices: row.modes.map((mode) => ({
                 value: mode,
-                label: MODE_LABELS[mode],
-                hint: MODE_HINTS[mode],
+                label: t(`modes.${mode}`),
+                hint: t(`modeHints.${mode}`),
                 disabled: !row.choices.includes(mode),
               })),
               editable: row.editable,
@@ -229,10 +233,8 @@ export function WorkspaceFiles({
     if (offer.my_files) {
       list.push({
         key: 'my_files',
-        label: 'My Files',
-        description: `Every Member writes theirs; Viewers ${
-          offer.my_files.viewers === 'read' ? 'read theirs' : 'have none'
-        }. A setting of the deployment, not of the workspace`,
+        label: t('myFiles.label'),
+        description: t('myFiles.description', { viewers: offer.my_files.viewers === 'read' ? 'read' : 'none' }),
         value: null,
         choices: [],
         editable: false,
@@ -241,10 +243,11 @@ export function WorkspaceFiles({
       });
     }
     return list;
-  }, [offer, workspaceFiles, values, above]);
+  }, [offer, workspaceFiles, values, above, t]);
+  const columns = useMemo(() => FILES_COLUMN_IDS.map((id) => ({ id, label: t(`columns.${id}`) })), [t]);
   const table = useSettingsTable({
     rows,
-    columns: FILES_COLUMNS,
+    columns,
     cellValues: filesCellValues,
     sortValue: filesSortValue,
     searchTexts: filesSearchTexts,
@@ -252,7 +255,8 @@ export function WorkspaceFiles({
   });
   const exportShown = (format: UsersExportFormat) => {
     const date = new Date().toISOString().slice(0, 10);
-    downloadTableExport(FILES_EXPORT_HEADERS, table.shown.map(filesExportRow), format, `files_${date}`, 'Files');
+    const headers = FILES_EXPORT_COLUMNS.map((id) => (id === 'description' ? tc('description') : t(`columns.${id}`)));
+    downloadTableExport(headers, table.shown.map(filesExportRow), format, `files_${date}`, pages.item('files'));
   };
 
   // One total: the kinds of files listed (Workspace, Organization, Platform, System, My Files).
@@ -261,8 +265,8 @@ export function WorkspaceFiles({
   return (
     <>
     <SettingsPageHeader
-      title="Files"
-      badge={kinds === null ? undefined : `${kinds} kind${kinds === 1 ? '' : 's'} of files`}
+      title={pages.item('files')}
+      badge={kinds === null ? undefined : t('count', { count: kinds })}
       description={description}
       actions={
         <>
@@ -276,7 +280,7 @@ export function WorkspaceFiles({
           className={saved ? 'org-settings-primary-button org-settings-primary-button-saved' : 'org-settings-primary-button'}
         >
           <Save size={16} />
-          {saved ? 'Saved!' : saving ? 'Saving...' : 'Save changes'}
+          {t('saveButton', { state: saved ? 'saved' : saving ? 'saving' : 'idle' })}
         </button>
         </>
       }
@@ -286,22 +290,22 @@ export function WorkspaceFiles({
         {pickerPrefix}
       </div>
     ) : null}
-    {error && <Notice tone="error">{error}</Notice>}
+    {error && <Notice tone="error">{text(error)}</Notice>}
     {!offer ? (
-      !error && <Loading label="Loading files…" />
+      !error && <Loading label={t('loading')} />
     ) : (
       <div className="space-y-4">
         <SettingsTableToolbar
           search={table.search}
           onSearchChange={table.setSearch}
-          searchPlaceholder="Search files, access…"
+          searchPlaceholder={t('searchPlaceholder')}
           meta={<SettingsTableClear table={table} />}
         />
         <div className="org-settings-users-table-wrap">
           <table className="org-settings-users-table">
             <SettingsTableHead table={table} />
             <tbody>
-              {table.shown.length === 0 && <SettingsTableNoMatch colSpan={FILES_COLUMNS.length} noun="files" />}
+              {table.shown.length === 0 && <SettingsTableNoMatch colSpan={FILES_COLUMN_IDS.length} noun={t('plural')} />}
               {table.paged.pageRows.map((row) => (
                 <tr key={row.key} data-files={row.key} className="align-top">
                   <td>
@@ -331,7 +335,7 @@ export function WorkspaceFiles({
                         {row.reason && <p className="workspace-features-note">{row.reason}</p>}
                       </>
                     ) : (
-                      <span className="text-xs text-muted-foreground">{row.setBy ?? 'Set by the deployment'}</span>
+                      <span className="text-xs text-muted-foreground">{row.setBy ?? t('setByDeployment')}</span>
                     )}
                   </td>
                 </tr>
@@ -346,7 +350,7 @@ export function WorkspaceFiles({
     {dirty ? (
       <div className="org-settings-general-draft" role="status">
         <p className="org-settings-general-draft-text">
-          {draft.conflicts.length > 0 ? 'Changed elsewhere since you began editing: saving keeps your choices.' : 'Unsaved changes.'}
+          {draft.conflicts.length > 0 ? t('draft.conflicts') : t('draft.unsaved')}
         </p>
         <button
           type="button"
@@ -357,7 +361,7 @@ export function WorkspaceFiles({
           disabled={saving}
           className="org-settings-general-draft-discard"
         >
-          Discard changes
+          {t('draft.discard')}
         </button>
       </div>
     ) : null}

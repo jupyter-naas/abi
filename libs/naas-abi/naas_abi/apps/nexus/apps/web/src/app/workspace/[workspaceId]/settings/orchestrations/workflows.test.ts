@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  WORKFLOW_EXPORT_HEADERS,
+  WORKFLOW_EXPORT_COLUMNS,
   fetchWorkflowSettings,
   sortedWorkflows,
   workflowCellValues,
@@ -11,6 +11,9 @@ import {
   type WorkflowSetting,
 } from './workflows-model';
 import type { ModuleItem } from '@/components/settings/module-items-model';
+
+/** The Enabled column's words, in English. */
+const enabled = (item: { offered: boolean } | null) => (!item || item.offered ? 'Enabled' : 'Disabled');
 
 const item = (over: Partial<WorkflowSetting>): WorkflowSetting => ({
   type: 'workflow',
@@ -33,15 +36,15 @@ describe('orchestration settings', () => {
   });
 
   it('gives each column the values its filter sees, and the search its texts', () => {
-    expect(workflowCellValues(ITEMS[1], 'name')).toEqual(['Import']);
-    expect(workflowCellValues(ITEMS[1], 'type')).toEqual(['pipeline']);
-    expect(workflowCellValues(ITEMS[2], 'module')).toEqual(['acme.market']);
+    expect(workflowCellValues(ITEMS[1], 'name', enabled)).toEqual(['Import']);
+    expect(workflowCellValues(ITEMS[1], 'type', enabled)).toEqual(['pipeline']);
+    expect(workflowCellValues(ITEMS[2], 'module', enabled)).toEqual(['acme.market']);
     expect(workflowSearchTexts(ITEMS[0])).toEqual(['Sync', 'sync', 'acme.people', 'Syncs the directory']);
   });
 
   it('exports a row with its key, type, module and description', () => {
-    expect(WORKFLOW_EXPORT_HEADERS).toEqual(['Name', 'Key', 'Type', 'Module', 'Description', 'Enabled']);
-    expect(workflowExportRow(ITEMS[0])).toEqual(['Sync', 'sync', 'workflow', 'acme.people', 'Syncs the directory', 'Enabled']);
+    expect(WORKFLOW_EXPORT_COLUMNS).toEqual(['name', 'key', 'type', 'module', 'description', 'enabled']);
+    expect(workflowExportRow(ITEMS[0], enabled)).toEqual(['Sync', 'sync', 'workflow', 'acme.people', 'Syncs the directory', 'Enabled']);
   });
 
   it('lists the orchestrations alone, each with its module item; an agent tool alone is left to Workflows', () => {
@@ -55,7 +58,7 @@ describe('orchestration settings', () => {
     expect(rows.map((row) => [workflowKey(row), row.listed, row.item?.label])).toEqual([
       ['workflow/acme.people/sync', true, 'sync'],
     ]);
-    expect(workflowCellValues(rows[0], 'enabled')).toEqual(['Disabled']);
+    expect(workflowCellValues(rows[0], 'enabled', enabled)).toEqual(['Disabled']);
   });
 
   it('keys an item by its type, module and name', () => {
