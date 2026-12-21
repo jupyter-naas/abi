@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useRef, useCallback, useId, type ReactNode } from 'react';
+import { useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
@@ -19,8 +20,8 @@ export function PromptDialog({
   description,
   placeholder,
   defaultValue = '',
-  confirmLabel = 'Create',
-  cancelLabel = 'Cancel',
+  confirmLabel,
+  cancelLabel,
   onConfirm,
   onCancel,
   validate,
@@ -36,6 +37,7 @@ export function PromptDialog({
   onCancel: () => void;
   validate?: (value: string) => string | null; // returns error message or null
 }) {
+  const t = useTranslations();
   const fieldId = useId();
   const [value, setValue] = useState(defaultValue);
   const [error, setError] = useState<string | null>(null);
@@ -51,10 +53,10 @@ export function PromptDialog({
 
   const handleSubmit = useCallback(() => {
     const trimmed = value.trim();
-    const err = !trimmed ? 'Name cannot be empty' : (validate?.(trimmed) ?? null);
+    const err = !trimmed ? t('ui.dialogs.nameEmpty') : (validate?.(trimmed) ?? null);
     if (err) setError(err);
     else onConfirm(trimmed);
-  }, [value, validate, onConfirm]);
+  }, [value, validate, onConfirm, t]);
 
   return (
     <Dialog
@@ -66,9 +68,9 @@ export function PromptDialog({
       footer={
         <>
           <Button variant="ghost" onClick={onCancel}>
-            {cancelLabel}
+            {cancelLabel ?? t('common.cancel')}
           </Button>
-          <Button onClick={handleSubmit}>{confirmLabel}</Button>
+          <Button onClick={handleSubmit}>{confirmLabel ?? t('common.create')}</Button>
         </>
       }
     >
@@ -108,8 +110,8 @@ export function ConfirmDialog({
   open,
   title,
   description,
-  confirmLabel = 'Delete',
-  cancelLabel = 'Cancel',
+  confirmLabel,
+  cancelLabel,
   destructive = true,
   confirmText,
   busy = false,
@@ -131,6 +133,7 @@ export function ConfirmDialog({
   onConfirm: () => void;
   onCancel: () => void;
 }) {
+  const t = useTranslations();
   const fieldId = useId();
   const [typed, setTyped] = useState('');
   useEffect(() => {
@@ -151,11 +154,11 @@ export function ConfirmDialog({
       footer={
         <>
           <Button variant="ghost" onClick={onCancel}>
-            {cancelLabel}
+            {cancelLabel ?? t('common.cancel')}
           </Button>
           <Button variant={destructive ? 'destructive' : 'primary'} disabled={!ready} onClick={confirm}>
             {busy ? <Spinner size={14} /> : null}
-            {confirmLabel}
+            {confirmLabel ?? t('common.delete')}
           </Button>
         </>
       }
@@ -163,7 +166,13 @@ export function ConfirmDialog({
       {description ? <p className="whitespace-pre-line text-muted-foreground">{description}</p> : null}
       {children}
       {confirmText ? (
-        <Field label={<>Type <code className="font-mono">{confirmText}</code> to confirm</>} htmlFor={fieldId}>
+        <Field
+          label={t.rich('ui.dialogs.typeToConfirm', {
+            text: confirmText,
+            code: (chunks) => <code className="font-mono">{chunks}</code>,
+          })}
+          htmlFor={fieldId}
+        >
           <Input
             id={fieldId}
             value={typed}
@@ -192,7 +201,8 @@ interface PromptState {
   description?: string;
   placeholder?: string;
   defaultValue: string;
-  confirmLabel: string;
+  /** Unset: the dialog's own (Create). */
+  confirmLabel?: string;
   resolve: ((value: string | null) => void) | null;
 }
 
@@ -201,7 +211,6 @@ export function usePrompt() {
     open: false,
     title: '',
     defaultValue: '',
-    confirmLabel: 'Create',
     resolve: null,
   });
 
@@ -223,7 +232,7 @@ export function usePrompt() {
           description: opts.description,
           placeholder: opts.placeholder,
           defaultValue: opts.defaultValue || '',
-          confirmLabel: opts.confirmLabel || 'Create',
+          confirmLabel: opts.confirmLabel || undefined,
           resolve,
           };
         });
@@ -259,7 +268,8 @@ interface ConfirmState {
   title: string;
   description?: string;
   confirmText?: string;
-  confirmLabel: string;
+  /** Unset: the dialog's own (Delete). */
+  confirmLabel?: string;
   destructive: boolean;
   resolve: ((value: boolean) => void) | null;
 }
@@ -268,7 +278,6 @@ export function useConfirm() {
   const [state, setState] = useState<ConfirmState>({
     open: false,
     title: '',
-    confirmLabel: 'Delete',
     destructive: true,
     resolve: null,
   });
@@ -289,7 +298,7 @@ export function useConfirm() {
           open: true,
           title: opts.title,
           description: opts.description,
-          confirmLabel: opts.confirmLabel || 'Delete',
+          confirmLabel: opts.confirmLabel || undefined,
           destructive: opts.destructive ?? true,
           confirmText: opts.confirmText,
           resolve,

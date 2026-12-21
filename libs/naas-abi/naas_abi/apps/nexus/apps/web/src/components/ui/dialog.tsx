@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, type HTMLAttributes, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { useTranslations } from 'next-intl';
 import { X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -84,6 +85,7 @@ export function Dialog({
   /** The body has no padding and does not scroll: the children lay out and scroll themselves. */
   flush?: boolean;
 }) {
+  const t = useTranslations('common');
   const panel = useRef<HTMLDivElement>(null);
   const overlay = useRef<HTMLDivElement>(null);
   const titleId = useId();
@@ -210,7 +212,7 @@ export function Dialog({
               </div>
               <button
                 type="button"
-                aria-label="Close"
+                aria-label={t('close')}
                 data-action="close"
                 disabled={!dismissible}
                 onClick={onClose}
