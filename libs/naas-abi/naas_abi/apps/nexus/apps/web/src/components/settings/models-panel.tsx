@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
+import { msg, useText, type Text } from '@/i18n/message';
 import { AlertCircle, CheckCircle, Cloud, SlidersHorizontal, XCircle } from 'lucide-react';
 import { readAvailableProviders, readProviderModels } from '@/stores/models';
 import { getApiUrl } from '@/lib/config';
@@ -9,7 +11,8 @@ import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
-import { SettingsPageHeader, SettingsTableToolbar, countLabel } from '@/components/settings/settings-ui';
+import { SettingsPageHeader, SettingsTableToolbar } from '@/components/settings/settings-ui';
+import { useWorkspaceSettingsText } from '@/components/shell/settings-nav';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Loading } from '@/components/ui/spinner';
 import { Notice } from '@/components/ui/notice';
@@ -23,9 +26,8 @@ import { TablePager } from '@/components/settings/users-table/table-pager';
 import { UsersExportMenu } from '@/components/settings/users-table/users-table-actions';
 import { downloadTableExport, type UsersExportFormat } from '@/components/settings/users-table/users-table-export';
 import {
-  CONFIGURED,
   MODEL_COLUMNS,
-  MODEL_EXPORT_HEADERS,
+  MODEL_EXPORT_COLUMNS,
   formatContext,
   modelCellValues,
   modelExportRow,
@@ -53,6 +55,9 @@ const COLUMN_STORAGE_KEY = 'models-panel-visible-columns-v2';
  */
 export function ModelsPanel() {
   // Links keep the policy picked (`?policy=`).
+  const t = useTranslations('settings.workspace.shared.models');
+  const text = useText();
+  const title = useWorkspaceSettingsText().item('models');
   const policyHref = usePolicyHref();
   const router = useRouter();
   const params = useParams();
@@ -61,7 +66,7 @@ export function ModelsPanel() {
   const [providers, setProviders] = useState<Provider[]>([]);
   const [models, setModels] = useState<Model[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Text | null>(null);
 
   const [visibleColumns, setVisibleColumns] = useState<Set<ModelColumnId>>(() => {
     if (typeof window !== 'undefined') {
@@ -108,12 +113,18 @@ export function ModelsPanel() {
     try {
       // The catalogs the chat and the store read too: one request each.
       const [providersRes, modelsRes] = await Promise.all([readAvailableProviders(), readProviderModels()]);
-      if (!providersRes.ok) throw new Error(`Providers: HTTP ${providersRes.status}`);
-      if (!modelsRes.ok) throw new Error(`Models: HTTP ${modelsRes.status}`);
+      if (!providersRes.ok) {
+        setError(msg('settings.workspace.shared.models.providersHttp', { status: providersRes.status }));
+        return;
+      }
+      if (!modelsRes.ok) {
+        setError(msg('settings.workspace.shared.models.modelsHttp', { status: modelsRes.status }));
+        return;
+      }
       setProviders(await providersRes.json());
       setModels(await modelsRes.json());
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load models');
+      setError(err instanceof Error ? err.message : msg('settings.workspace.shared.models.loadFailed'));
     } finally {
       setLoading(false);
     }
@@ -128,21 +139,26 @@ export function ModelsPanel() {
   const rows = useMemo(() => modelRows(models, providers), [models, providers]);
   const configuredCount = useMemo(() => models.filter((m) => m.configured).length, [models]);
 
+  const status = useMemo(
+    () => (configured: boolean) => (configured ? t('configured') : t('notConfigured')),
+    [t]
+  );
+  const columns = useMemo(() => MODEL_COLUMNS.map((c) => ({ ...c, label: t(`columns.${c.id}`) })), [t]);
   // Every column filters, shown or not; the header draws the columns shown.
   const table = useSettingsTable({
     rows,
-    columns: MODEL_COLUMNS,
-    cellValues: modelCellValues,
+    columns,
+    cellValues: (row, column) => modelCellValues(row, column, status),
     searchTexts: modelSearchTexts,
-    sortValue: modelSortValue,
+    sortValue: (row, column) => modelSortValue(row, column, status),
     initialSort: 'name',
     // The configured models at first, as the Status filter did.
-    initialFilters: { status: { selected: [CONFIGURED] } },
+    initialFilters: { status: { selected: [status(true)] } },
   });
   const shown = table.shown;
   const orderedVisibleColumns = useMemo(
-    () => MODEL_COLUMNS.filter((c) => visibleColumns.has(c.id)),
-    [visibleColumns]
+    () => columns.filter((c) => visibleColumns.has(c.id)),
+    [columns, visibleColumns]
   );
 
   const toggleColumn = (key: ModelColumnId) => {
@@ -167,7 +183,13 @@ export function ModelsPanel() {
 
   const exportShown = (format: UsersExportFormat) => {
     const date = new Date().toISOString().slice(0, 10);
-    downloadTableExport(MODEL_EXPORT_HEADERS, shown.map(modelExportRow), format, `models_${date}`, 'Models');
+    downloadTableExport(
+      MODEL_EXPORT_COLUMNS.map((id) => t(`columns.${id}`)),
+      shown.map((row) => modelExportRow(row, status)),
+      format,
+      `models_${date}`,
+      title
+    );
   };
 
   const renderImage = (model: Model, provider: Provider | undefined) => {
@@ -222,12 +244,12 @@ export function ModelsPanel() {
         return model.configured ? (
           <Badge variant="primary">
             <CheckCircle size={12} />
-            Configured
+            {t('configured')}
           </Badge>
         ) : (
           <Badge variant="warning">
             <XCircle size={12} />
-            Not configured
+            {t('notConfigured')}
           </Badge>
         );
       default:
@@ -236,37 +258,37 @@ export function ModelsPanel() {
   };
 
   if (loading) {
-    return <Loading label="Loading models…" />;
+    return <Loading label={t('loading')} />;
   }
 
   return (
     <div className="space-y-6">
       <SettingsPageHeader
-        title="Models"
-        badge={`${configuredCount} configured`}
-        description="The models of the marketplace AI modules"
+        title={title}
+        badge={t('badge', { count: configuredCount })}
+        description={t('description')}
         actions={<UsersExportMenu onExport={exportShown} disabled={shown.length === 0} />}
       />
 
       {error && (
         <Notice tone="error" icon={<AlertCircle size={14} />}>
-          <p className="font-medium">Failed to load models</p>
-          <p>{error}</p>
+          <p className="font-medium">{t('loadFailed')}</p>
+          <p>{text(error)}</p>
         </Notice>
       )}
 
       {models.length === 0 ? (
         <EmptyState framed
           icon={<Cloud size={40} className="opacity-40" />}
-          title="No models discovered"
-          description="The naas_abi_marketplace.ai catalog is empty or unreachable."
+          title={t('emptyTitle')}
+          description={t('emptyDescription')}
         />
       ) : (
         <div className="space-y-4">
           <SettingsTableToolbar
             search={table.search}
             onSearchChange={table.setSearch}
-            searchPlaceholder="Search by model, provider, or canonical id..."
+            searchPlaceholder={t('search')}
             filters={
               <div className="relative" ref={columnsMenuRef}>
                 <Button
@@ -275,15 +297,15 @@ export function ModelsPanel() {
                   className={cn(columnsMenuOpen && 'bg-muted')}
                 >
                   <SlidersHorizontal size={16} />
-                  Columns
+                  {t('columnsButton')}
                   <Badge>{orderedVisibleColumns.length}</Badge>
                 </Button>
                 {columnsMenuOpen && (
                   <div className="absolute right-0 z-20 mt-2 w-56 border border-border bg-popover p-1 shadow-lg">
                     <div className="px-2 py-1.5 text-xs font-medium text-muted-foreground">
-                      Toggle columns
+                      {t('toggleColumns')}
                     </div>
-                    {MODEL_COLUMNS.map((col) => {
+                    {columns.map((col) => {
                       const checked = visibleColumns.has(col.id);
                       const isLast = checked && visibleColumns.size === 1;
                       return (
@@ -303,7 +325,13 @@ export function ModelsPanel() {
             }
             meta={
               <>
-                {`${countLabel(shown.length, models.length, 'model')} · ${configuredCount} configured · ${providers.length} providers`}
+                {t('meta', {
+                  filtered: String(shown.length !== models.length),
+                  shown: shown.length,
+                  total: models.length,
+                  configured: configuredCount,
+                  providers: providers.length,
+                })}
                 <SettingsTableClear table={table} />
               </>
             }
@@ -314,7 +342,7 @@ export function ModelsPanel() {
               <SettingsTableHead table={{ ...table, columns: orderedVisibleColumns }} />
               <tbody>
                 {shown.length === 0 && (
-                  <SettingsTableNoMatch colSpan={orderedVisibleColumns.length} noun="models" />
+                  <SettingsTableNoMatch colSpan={orderedVisibleColumns.length} noun={t('noun')} />
                 )}
                 {table.paged.pageRows.map((model) => {
                   const provider = providersById.get(model.provider_id);
@@ -342,11 +370,12 @@ export function ModelsPanel() {
 
       <Notice icon={<AlertCircle size={14} />}>
         <div>
-          <p className="font-medium text-foreground">Models come from the marketplace catalog</p>
+          <p className="font-medium text-foreground">{t('noticeTitle')}</p>
           <p>
-            Every provider module in <code>naas_abi_marketplace.ai.*</code> is listed here. Models tagged
-            <strong> Not configured</strong> are visible but unusable until the owning module is enabled in
-            <code> config.yaml</code> and its API key is present in <strong>Settings → Secrets</strong>.
+            {t.rich('noticeBody', {
+              code: (chunks) => <code>{chunks}</code>,
+              strong: (chunks) => <strong>{chunks}</strong>,
+            })}
           </p>
         </div>
       </Notice>

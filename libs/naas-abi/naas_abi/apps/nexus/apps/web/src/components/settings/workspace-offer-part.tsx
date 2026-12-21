@@ -5,6 +5,7 @@
  * Workflows (and pipelines) or Models it offers, each switch saved at once as the caller. The
  * policy's page shows the document only; the offer is changed from these pages.
  */
+import { useTranslations } from 'next-intl';
 import { Card } from '@/components/ui/card';
 import { WorkspaceOfferEditor, type OfferPart } from '@/components/access/offer/offer-editor';
 
@@ -28,9 +29,10 @@ export function WorkspaceOfferPart({
    *  organization's access, or the platform's, says its own (#1913). */
   title?: string;
 }) {
+  const t = useTranslations('settings.workspace.shared.workspaceOfferPart');
   return (
     <Card
-      title={title ?? (policyId ? 'Granted by the policy picked' : 'Offered in this workspace')}
+      title={title ?? (policyId ? t('granted') : t('offered'))}
       description={description}
     >
       <div data-offer-part={parts.join(' ')}>

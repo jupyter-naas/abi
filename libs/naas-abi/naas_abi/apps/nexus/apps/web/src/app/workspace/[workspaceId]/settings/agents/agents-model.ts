@@ -4,7 +4,7 @@
  */
 import type { Agent } from '@/stores/agents';
 import type { ProviderConfig } from '@/stores/integrations';
-import { enabledLabel, moduleItemKey, type ModuleItem } from '@/components/settings/module-items-model';
+import { moduleItemKey, type ModuleItem } from '@/components/settings/module-items-model';
 
 export type AgentProvider = Pick<ProviderConfig, 'id' | 'type' | 'enabled' | 'model'>;
 
@@ -105,10 +105,18 @@ export function agentRows(
   return [...listed, ...unlisted].sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** What the Models cell says when an agent has none: an ABI agent's model is not exposed. */
-export function noModelLabel(agent: Agent): string {
-  return agent.provider === 'abi' ? 'Not exposed' : 'Not assigned';
+/** Why the Models cell shows no model: an ABI agent's model is not exposed, another's is not assigned. */
+export type NoModelReason = 'notExposed' | 'notAssigned';
+
+export function noModelReason(agent: Agent): NoModelReason {
+  return agent.provider === 'abi' ? 'notExposed' : 'notAssigned';
 }
+
+/** The page's words for the cells it reads as text (filters, search, export). */
+export type AgentCellText = {
+  noModel: (reason: NoModelReason) => string;
+  enabled: (item: ModuleItem | null) => string;
+};
 
 /** The module an agent's class comes from, as its row shows it under the name. */
 export function agentModule(agent: Agent): string {
@@ -116,37 +124,35 @@ export function agentModule(agent: Agent): string {
 }
 
 export type AgentColumnId = 'agent' | 'models' | 'enabled';
-export const AGENT_COLUMNS: { id: AgentColumnId; label: string }[] = [
-  { id: 'agent', label: 'Agent' },
-  { id: 'models', label: 'Models' },
-  { id: 'enabled', label: 'Enabled' },
-];
+/** The table's columns, headed by `label` (the page's words). */
+export const AGENT_COLUMN_IDS: readonly AgentColumnId[] = ['agent', 'models', 'enabled'];
 
 /**
  * What a column filter sees of a row: the agent's name, its model names (or why it has none;
  * nothing for a module agent the roster does not hold), Enabled or Disabled.
  */
-export function agentCellValues(row: AgentRow, column: AgentColumnId): string[] {
+export function agentCellValues(row: AgentRow, column: AgentColumnId, text: AgentCellText): string[] {
   if (column === 'agent') return [row.name];
-  if (column === 'enabled') return [enabledLabel(row.item)];
+  if (column === 'enabled') return [text.enabled(row.item)];
   if (!row.agent) return [];
-  return row.models.length === 0 ? [noModelLabel(row.agent)] : row.models.map((model) => model.label);
+  return row.models.length === 0 ? [text.noModel(noModelReason(row.agent))] : row.models.map((model) => model.label);
 }
 
 /** What the search bar reads of a row: name, description, module and models. */
-export function agentSearchTexts(row: AgentRow): string[] {
-  return [row.name, row.description, row.module, ...agentCellValues(row, 'models')];
+export function agentSearchTexts(row: AgentRow, text: AgentCellText): string[] {
+  return [row.name, row.description, row.module, ...agentCellValues(row, 'models', text)];
 }
 
-export const AGENT_EXPORT_HEADERS = ['Agent', 'Module', 'Description', 'Models', 'Enabled'];
+/** The export's columns, headed in the page's words. */
+export const AGENT_EXPORT_COLUMNS = ['agent', 'module', 'description', 'models', 'enabled'] as const;
 
 /** A row of the CSV / Excel export, as the table shows it. */
-export function agentExportRow(row: AgentRow): string[] {
+export function agentExportRow(row: AgentRow, text: AgentCellText): string[] {
   return [
     row.name,
     row.module,
     row.description,
-    agentCellValues(row, 'models').join('; '),
-    enabledLabel(row.item),
+    agentCellValues(row, 'models', text).join('; '),
+    text.enabled(row.item),
   ];
 }

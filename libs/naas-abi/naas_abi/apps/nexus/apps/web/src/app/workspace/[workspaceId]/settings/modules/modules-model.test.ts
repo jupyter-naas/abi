@@ -12,7 +12,20 @@ import {
   moduleRowHref,
   moduleSearchTexts,
   offerSummary,
+  type ModuleText,
 } from './modules-model';
+import { testTranslator } from '@/i18n/testing';
+
+const t = testTranslator('en');
+/** The page's words, in English (`useModuleText`). */
+const text: ModuleText = {
+  kind: (kind) => t(`access.workspaceOffer.kinds.${kind}`),
+  offer: (offer) => t(`settings.workspace.modules.offer.${offer}`),
+  group: (offer) => t(`settings.workspace.modules.group.${offer}`),
+  items: (names) => t('settings.workspace.modules.itemsSummary', { count: names.length, names: names.join(', ') }),
+  kindPart: (kind, whole, count) =>
+    t('settings.workspace.modules.kindPart', { kind: t(`access.workspaceOffer.kinds.${kind}`), whole: String(whole), count }),
+};
 
 describe('moduleRowHref', () => {
   it("opens Access › Modules on a module's row, through its search", () => {
@@ -58,12 +71,12 @@ describe('the modules of the offer', () => {
   });
 
   it('filters, searches, sums up and exports a row as the table shows it', () => {
-    expect(moduleCellValues(rows[0], 'offer')).toEqual(['Whole module']);
-    expect(moduleCellValues(rows[1], 'kind')).toEqual(['Apps']);
-    expect(moduleSearchTexts(rows[1])).toContain('Roster');
-    expect(offerSummary(rows[1])).toBe('2 items: Hiring, Roster');
-    expect(offerSummary(rows[0])).toBe('Whole module');
-    expect(moduleExportRow(rows[1])).toEqual(['acme.people', 'Apps', 'Item by item', 'Hiring; Roster']);
+    expect(moduleCellValues(rows[0], 'offer', text)).toEqual(['Whole module']);
+    expect(moduleCellValues(rows[1], 'kind', text)).toEqual(['Apps']);
+    expect(moduleSearchTexts(rows[1], text)).toContain('Roster');
+    expect(offerSummary(rows[1], text)).toBe('2 items: Hiring, Roster');
+    expect(offerSummary(rows[0], text)).toBe('Whole module');
+    expect(moduleExportRow(rows[1], text)).toEqual(['acme.people', 'Apps', 'Item by item', 'Hiring; Roster']);
   });
 
   it('says Not offered for a module that may be given but is not', () => {
@@ -79,17 +92,17 @@ describe('one row per module, its contents unfolded under it', () => {
     expect(people.kinds.map((k) => k.kind)).toEqual(['agents', 'apps']);
     // Agents whole, apps item by item: the module is offered in part.
     expect(people.offer).toBe('partial');
-    expect(groupSummary(people)).toBe('Agents: whole · Apps: 2 items');
-    expect(groupCellValues(people, 'kind')).toEqual(['Agents', 'Apps']);
-    expect(groupCellValues(people, 'offer')).toEqual(['In part']);
-    expect(groupSearchTexts(people)).toEqual(expect.arrayContaining(['acme.people', 'Agents', 'Apps', 'Roster', 'Hiring']));
+    expect(groupSummary(people, text)).toBe('Agents: whole · Apps: 2 items');
+    expect(groupCellValues(people, 'kind', text)).toEqual(['Agents', 'Apps']);
+    expect(groupCellValues(people, 'offer', text)).toEqual(['In part']);
+    expect(groupSearchTexts(people, text)).toEqual(expect.arrayContaining(['acme.people', 'Agents', 'Apps', 'Roster', 'Hiring']));
 
     const whole = moduleGroups(PUBLISHERS, { ...OFFERED, apps: [{ module: 'acme.people', name: '*' }] })[0];
     expect(whole.offer).toBe('whole');
-    expect(groupSummary(whole)).toBe('Whole module');
+    expect(groupSummary(whole, text)).toBe('Whole module');
     const none = moduleGroups(PUBLISHERS, { agents: [], apps: [], workflows: [], pipelines: [] })[0];
     expect(none.offer).toBe('none');
-    expect(groupSummary(none)).toBe('Not offered');
+    expect(groupSummary(none, text)).toBe('Not offered');
   });
 
   it('offers a whole module (every kind) or takes all of it back, its items included', () => {

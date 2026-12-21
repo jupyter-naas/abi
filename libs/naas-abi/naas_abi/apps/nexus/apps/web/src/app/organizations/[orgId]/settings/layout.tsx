@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { usePathname, useParams, useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import { useIsMobile } from '@/hooks/use-is-mobile';
 import { useOpenableOrganizations } from '@/hooks/use-openable-organizations';
 import { useRememberSettingsPath } from '@/hooks/use-remember-settings-scope';
@@ -21,6 +22,7 @@ import {
   orgSettingsAccess,
   orgSettingsNavForRole,
   orgSettingsSectionPath,
+  useOrgSettingsNavLabel,
 } from './lib/nav';
 import { parseOrgSettingsRoute } from './lib/org-settings-route';
 import './org-settings-layout.css';
@@ -30,7 +32,8 @@ const MEMBER_PAGE = /^\/organizations\/[^/]+\/settings\/users\/(?!new(?:[/?#]|$)
 export default function OrganizationSettingsLayout({ children }: { children: React.ReactNode }) {
   // A phone opens Account alone (#2100, D3): none of the settings' reads start.
   const isMobile = useIsMobile();
-  if (isMobile) return <SettingsDesktopOnly label="Organization settings" />;
+  const t = useTranslations('settings.organization.layout');
+  if (isMobile) return <SettingsDesktopOnly label={t('desktopOnly')} />;
   return <OrganizationSettingsShell>{children}</OrganizationSettingsShell>;
 }
 
@@ -38,6 +41,8 @@ function OrganizationSettingsShell({ children }: { children: React.ReactNode }) 
   const pathname = usePathname();
   const router = useRouter();
   const params = useParams();
+  const t = useTranslations('settings.organization.layout');
+  const orgLabel = useOrgSettingsNavLabel();
   const orgId = params.orgId as string;
   // The list already carries the caller's role: the tabs use it without waiting for this
   // organization's own read (colours, and a role the list does not have yet).
@@ -73,12 +78,13 @@ function OrganizationSettingsShell({ children }: { children: React.ReactNode }) 
         readsAnalytics,
         accessKnown: listReady && !!orgId && !accessLoading,
         analyticsKnown: !!analyticsScope && analyticsEntry.status !== 'checking',
+        label: orgLabel,
       }),
-    [viewerRole, access, readsAnalytics, listReady, orgId, accessLoading, analyticsScope, analyticsEntry.status]
+    [viewerRole, access, readsAnalytics, listReady, orgId, accessLoading, analyticsScope, analyticsEntry.status, orgLabel]
   );
   const navOrganization = useMemo(() => ({ id: orgId, items: visibleNav }), [orgId, visibleNav]);
   const { tabs, level, pagesReady } = useSettingsTabs({ organization: navOrganization });
-  const { section, sectionLabel } = parseOrgSettingsRoute(pathname);
+  const { section, knownSection } = parseOrgSettingsRoute(pathname);
   // A member's page (`users/<id>`): whoever opens Access here sees what they hold there.
   const memberPage = section === 'users' && MEMBER_PAGE.test(pathname ?? '');
   const currentWorkspaceId = useWorkspaceStore((state) => state.currentWorkspaceId);
@@ -93,7 +99,7 @@ function OrganizationSettingsShell({ children }: { children: React.ReactNode }) 
   // Reopened only once its section opens: not while the role or the access is read, not
   // refused, not the index, nor a section that sends the caller to Access.
   const sectionOpens =
-    !!sectionLabel &&
+    !!knownSection &&
     (settingsAccess === 'admin' || settingsAccess === 'iam') &&
     !orgSectionRedirect({ section, memberPage, role: viewerRole, roleKnown, access, accessSettled: !accessLoading });
   useRememberSettingsPath(sectionOpens ? pathname : null);
@@ -158,7 +164,7 @@ function OrganizationSettingsShell({ children }: { children: React.ReactNode }) 
   return (
     <SettingsLayoutRoot brand={orgColors} borderRadius={borderRadius}>
       <div className="org-settings-layout-left">
-      <SettingsShellHeader tabs={tabs} tabsPending={!pagesReady} onBack={handleBack} backAriaLabel="Back to workspace" />
+      <SettingsShellHeader tabs={tabs} tabsPending={!pagesReady} onBack={handleBack} backAriaLabel={t('backToWorkspace')} />
 
       <div data-org-settings-body="" className="org-settings-layout-body">
         <SettingsLevelsNav level={level} />

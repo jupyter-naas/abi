@@ -8,8 +8,11 @@
 // they are in (each with "admin" or not), may be an org admin, and may be in capability groups
 // that add one thing to their level. No role and no policy is given to a person, and no Owner.
 
+import { useMemo } from 'react';
+import { useTranslations } from 'next-intl';
+import { msg, UserError, type Message } from '@/i18n/message';
 import type { InviteProvider } from '@/lib/invitations';
-import { readApiError } from '@/lib/invitations';
+import { apiFailure } from '@/lib/invitations';
 import { groupKind, CAPABILITY_GROUPS, type Level as AccessLevel } from '@/lib/access-model/levels';
 
 export type Fetcher = (url: string, options?: RequestInit) => Promise<Response>;
@@ -24,13 +27,26 @@ export type OrganizationRole = 'admin' | 'member' | 'viewer';
 /** A person's level: one choice, in all their workspaces. */
 export type Level = Exclude<AccessLevel, 'admin'>;
 export const LEVELS: Level[] = ['member', 'viewer', 'external_viewer'];
+/**
+ * A level's name in English, for the pure models that still sort or export by it; a component
+ * shows it in the page's language with `usePersonLevelLabel` (`people.levels`).
+ */
 export const LEVEL_LABELS: Record<Level, string> = {
   member: 'Member',
   viewer: 'Viewer',
   external_viewer: 'External viewer',
 };
-/** Said beside every level field: a level is the person's, not the workspace's. */
-export const LEVEL_EVERYWHERE_NOTE = "A level applies in all of this person's workspaces.";
+
+/** The catalog key of a level's name, for a message built outside components. */
+export function personLevelKey(level: Level) {
+  return `people.levels.${level}` as const;
+}
+
+/** A person's level (Member, Viewer, External viewer) in the page's language. */
+export function usePersonLevelLabel(): (level: Level) => string {
+  const t = useTranslations('people.levels');
+  return useMemo(() => (level: Level) => t(level), [t]);
+}
 
 /** A level from an answer; anything else is none. */
 export function readLevel(raw: unknown): Level | null {
@@ -38,10 +54,8 @@ export function readLevel(raw: unknown): Level | null {
 }
 
 /** Why a level cannot go with the admin toggles picked, or null: a workspace admin is a Member. */
-export function levelConflict(level: Level | null | undefined, anyAdmin: boolean): string | null {
-  return level === 'viewer' && anyAdmin
-    ? 'A workspace admin is a Member: pick Member, or untick admin.'
-    : null;
+export function levelConflict(level: Level | null | undefined, anyAdmin: boolean): Message | null {
+  return level === 'viewer' && anyAdmin ? msg('people.levelConflict') : null;
 }
 
 /** A workspace a person works in, and whether they administer it. */
@@ -162,12 +176,9 @@ export function memberStatus(raw: unknown): MemberStatus {
 }
 
 /** The badge a member's status shows: invited only, active people show none. */
-export function statusBadge(status: MemberStatus | undefined): { label: string; title: string } | null {
+export function statusBadge(status: MemberStatus | undefined): { label: Message; title: Message } | null {
   if (status !== 'invited') return null;
-  return {
-    label: 'Invited',
-    title: 'Created and given access, has not signed in yet. Resend emails them a sign-in link again.',
-  };
+  return { label: msg('people.status.invited'), title: msg('people.status.invitedTitle') };
 }
 
 // -- the request bodies ------------------------------------------------------------
@@ -295,17 +306,19 @@ export function readCreatedPerson(data: unknown): CreatedPerson | null {
  * What the admin is told once someone is created or linked. It never says which: the answer
  * is the same either way, so an email's account is not revealed.
  */
-export function createdMessage(created: CreatedPerson, where: string): string {
-  const who = created.user.email || created.user.name || 'They';
-  const via = created.provider?.display_name ? ` with ${created.provider.display_name}` : '';
-  const mail =
-    created.notified === false
-      ? ` No email was sent, as asked: Resend sends them the invitation when they should sign in${via}.`
-    : created.emailSent
-      ? ` They were emailed a link to sign in${via}.`
-      : ` No email could be sent: tell them to sign in${via} using this email.`;
-  const warning = created.warning ? ` Warning: ${created.warning}.` : '';
-  return `${who} was added to ${where}.${mail}${warning}`;
+export function createdMessage(created: CreatedPerson, where: string): Message {
+  const who = created.user.email || created.user.name || '';
+  const provider = created.provider?.display_name ?? '';
+  return msg('people.created', {
+    hasWho: who ? 'yes' : 'no',
+    who,
+    where,
+    mail: created.notified === false ? 'off' : created.emailSent ? 'sent' : 'failed',
+    via: provider ? 'yes' : 'no',
+    provider,
+    hasWarning: created.warning ? 'yes' : 'no',
+    warning: created.warning ?? '',
+  });
 }
 
 /**
@@ -319,21 +332,17 @@ export function membersAddedHref(membersPath: string, created: CreatedPerson): s
 }
 
 /** The notice Members shows for `?added=<email>&mailed=1|0|off`; null without one. */
-export function addedNotice(params: { get(name: string): string | null }): string | null {
+export function addedNotice(params: { get(name: string): string | null }): Message | null {
   const email = params.get('added')?.trim();
   if (!email || !looksLikeEmail(email)) return null;
   const mailed = params.get('mailed');
-  if (mailed === 'off') {
-    return `${email} was added to this workspace. No email was sent, as asked: Resend sends them the invitation when they should sign in.`;
-  }
-  return mailed === '1'
-    ? `${email} was added to this workspace. They were emailed a link to sign in.`
-    : `${email} was added to this workspace. No email could be sent: tell them to sign in using this email.`;
+  if (mailed === 'off') return msg('people.added.off', { email });
+  return mailed === '1' ? msg('people.added.sent', { email }) : msg('people.added.failed', { email });
 }
 
 /** What Resend tells the admin. */
-export function resentMessage(email: string, sent: boolean): string {
-  return sent ? `Sign-in email sent again to ${email}.` : `No email could be sent to ${email}.`;
+export function resentMessage(email: string, sent: boolean): Message {
+  return sent ? msg('people.resent.sent', { email }) : msg('people.resent.failed', { email });
 }
 
 // -- the API -----------------------------------------------------------------------
@@ -343,8 +352,8 @@ async function defaultFetcher(url: string, options?: RequestInit): Promise<Respo
   return authFetch(url, options);
 }
 
-async function json<T>(response: Response, fallback: string): Promise<T> {
-  if (!response.ok) throw new Error(await readApiError(response, fallback));
+async function json<T>(response: Response, fallback: Message): Promise<T> {
+  if (!response.ok) throw await apiFailure(response, fallback);
   return (await response.json()) as T;
 }
 
@@ -388,9 +397,9 @@ const send = (method: string, body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 });
 
-function created(data: unknown, fallback: string): CreatedPerson {
+function created(data: unknown, fallback: Message): CreatedPerson {
   const person = readCreatedPerson(data);
-  if (!person) throw new Error(fallback);
+  if (!person) throw new UserError(fallback);
   return person;
 }
 
@@ -408,49 +417,49 @@ export function createPeopleApi(fetcher: Fetcher = defaultFetcher): PeopleApi {
       if (!query) return [];
       const data = await json<{ items?: MemberCandidate[] }>(
         await fetcher(candidatesUrl(workspaceId, query), signal ? { signal } : undefined),
-        'Failed to search people'
+        msg('people.api.searchFailed')
       );
       return Array.isArray(data.items) ? data.items.map((c) => ({ ...c, status: memberStatus(c.status) })) : [];
     },
     async addMember(workspaceId, add) {
       const data = await json<{ member: Record<string, unknown>; sign_in_email_sent?: boolean }>(
         await fetcher(ws(workspaceId), post(addMemberBody(add))),
-        'Failed to add the member'
+        msg('people.api.addFailed')
       );
       return { member: data.member, emailSent: data.sign_in_email_sent === true };
     },
     async createInWorkspace(workspaceId, create) {
       const data = await json<unknown>(
         await fetcher(`${ws(workspaceId)}/invite`, post(workspaceCreateBody(create))),
-        'Failed to create the user'
+        msg('people.api.createFailed')
       );
-      return withNotify(created(data, 'Failed to create the user'), create.notify);
+      return withNotify(created(data, msg('people.api.createFailed')), create.notify);
     },
     async createInOrganization(organizationId, create) {
       const data = await json<unknown>(
         await fetcher(`${org(organizationId)}/invite`, post(organizationCreateBody(create))),
-        'Failed to create the user'
+        msg('people.api.createFailed')
       );
-      return withNotify(created(data, 'Failed to create the user'), create.notify);
+      return withNotify(created(data, msg('people.api.createFailed')), create.notify);
     },
     async resendWorkspace(workspaceId, userId) {
       const data = await json<{ sign_in_email_sent?: boolean }>(
         await fetcher(`${ws(workspaceId)}/${encodeURIComponent(userId)}/resend`, post()),
-        'Failed to resend the sign-in email'
+        msg('people.api.resendFailed')
       );
       return data.sign_in_email_sent === true;
     },
     async resendOrganization(organizationId, userId) {
       const data = await json<{ sign_in_email_sent?: boolean }>(
         await fetcher(`${org(organizationId)}/${encodeURIComponent(userId)}/resend`, post()),
-        'Failed to resend the sign-in email'
+        msg('people.api.resendFailed')
       );
       return data.sign_in_email_sent === true;
     },
     async capabilityGroups(at) {
       const data = await json<{ items?: CapabilityGroup[] }>(
         await fetcher(capabilityGroupsUrl(at), undefined),
-        'Failed to list the capability groups'
+        msg('people.api.capabilityGroupsFailed')
       );
       return offeredCapabilityGroups(Array.isArray(data.items) ? data.items : []);
     },
@@ -460,7 +469,7 @@ export function createPeopleApi(fetcher: Fetcher = defaultFetcher): PeopleApi {
       if (change.admin !== undefined) body.admin = change.admin;
       const data = await json<{ level?: unknown; admin?: unknown }>(
         await fetcher(`${ws(workspaceId)}/${encodeURIComponent(userId)}`, send('PATCH', body)),
-        'Failed to change this member'
+        msg('people.api.changeFailed')
       );
       return { level: readLevel(data.level), admin: data.admin === true };
     },
@@ -471,7 +480,7 @@ export function createPeopleApi(fetcher: Fetcher = defaultFetcher): PeopleApi {
       if (change.capabilities) body.capabilities = [...change.capabilities];
       return json<Record<string, unknown>>(
         await fetcher(`${org(organizationId)}/${encodeURIComponent(userId)}`, send('PATCH', body)),
-        'Failed to change this member'
+        msg('people.api.changeFailed')
       );
     },
     async setOrganizationWorkspaces(organizationId, userId, workspaces) {
@@ -480,7 +489,7 @@ export function createPeopleApi(fetcher: Fetcher = defaultFetcher): PeopleApi {
           `${org(organizationId)}/${encodeURIComponent(userId)}/workspaces`,
           send('PUT', { workspaces: workspaces.map((w) => ({ id: w.id, admin: w.admin })) })
         ),
-        'Failed to change their workspaces'
+        msg('people.api.workspacesFailed')
       );
     },
   };

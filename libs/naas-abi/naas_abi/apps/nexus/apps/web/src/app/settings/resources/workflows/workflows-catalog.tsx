@@ -111,7 +111,7 @@ export function WorkflowCatalog({ load = fetchWorkflowCatalog }: { load?: () => 
             <table className="org-settings-users-table" aria-label={t('title')}>
               <SettingsTableHead table={table} />
               <tbody>
-                {table.shown.length === 0 && <SettingsTableNoMatch colSpan={columns.length} noun="workflows" />}
+                {table.shown.length === 0 && <SettingsTableNoMatch colSpan={columns.length} />}
                 {table.paged.pageRows.map((row) => (
                   <tr key={catalogKey(row)} data-workflow={catalogKey(row)}>
                     <td className="align-top">

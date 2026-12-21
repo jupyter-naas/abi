@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { Checkbox } from '@/components/ui/checkbox';
 import { createPeopleApi, type CapabilityGroup } from '@/lib/people';
 import { cn } from '@/lib/utils';
@@ -34,6 +35,7 @@ export function CapabilityGroupPicker({
   /** Tests pass a fake. */
   load?: (at: CapabilityGroupsAt) => Promise<CapabilityGroup[]>;
 }) {
+  const t = useTranslations('invitations.capabilityGroups');
   const [groups, setGroups] = useState<CapabilityGroup[]>([]);
   const key = at ? ('organizationId' in at ? `org:${at.organizationId}` : `ws:${at.workspaceId}`) : null;
 
@@ -61,10 +63,10 @@ export function CapabilityGroupPicker({
   return (
     <fieldset className={cn('space-y-1.5', className)} data-capability-groups>
       <legend className="text-sm font-medium">
-        Capability groups <span className="font-normal text-muted-foreground">(optional)</span>
+        {t('legend')} <span className="font-normal text-muted-foreground">{t('optional')}</span>
       </legend>
       <p className="text-xs text-muted-foreground">
-        Each adds one thing to their level, in their workspaces: running workflows, every model, a seat.
+        {t('hint')}
       </p>
       <div className="max-h-36 space-y-1.5 overflow-y-auto border border-border p-2">
         {groups.map((group) => (
@@ -76,7 +78,7 @@ export function CapabilityGroupPicker({
                 {group.name}
               </span>
             }
-            aria-label={`Add to ${group.name}`}
+            aria-label={t('addTo', { name: group.name })}
             data-capability={group.id}
             checked={picked.has(group.id)}
             disabled={disabled}

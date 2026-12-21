@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { testTranslator } from '@/i18n/testing';
 import {
   DEFAULT_VISIBLE_COLUMNS,
-  MODEL_EXPORT_HEADERS,
+  MODEL_EXPORT_COLUMNS,
   formatContext,
   modelCellValues,
   modelExportRow,
@@ -12,6 +13,11 @@ import {
   type Model,
   type Provider,
 } from './models-panel-model';
+
+const en = testTranslator('en');
+/** The Status column's words, as the panel gives them. */
+const status = (configured: boolean) =>
+  en(configured ? 'settings.workspace.shared.models.configured' : 'settings.workspace.shared.models.notConfigured');
 
 const model = (over: Partial<Model>): Model => ({
   canonical_id: 'openai/gpt-x',
@@ -45,15 +51,15 @@ describe('the models table', () => {
 
   it('gives each column the values its filter sees', () => {
     const [row] = modelRows([model({})], [OPENAI]);
-    expect(modelCellValues(row, 'name')).toEqual(['GPT X']);
-    expect(modelCellValues(row, 'provider')).toEqual(['OpenAI']);
-    expect(modelCellValues(row, 'context_window')).toEqual(['128K']);
-    expect(modelCellValues(row, 'status')).toEqual(['Configured']);
-    expect(modelCellValues(row, 'image')).toEqual([]);
+    expect(modelCellValues(row, 'name', status)).toEqual(['GPT X']);
+    expect(modelCellValues(row, 'provider', status)).toEqual(['OpenAI']);
+    expect(modelCellValues(row, 'context_window', status)).toEqual(['128K']);
+    expect(modelCellValues(row, 'status', status)).toEqual(['Configured']);
+    expect(modelCellValues(row, 'image', status)).toEqual([]);
     const [bare] = modelRows([model({ name: null, configured: false, description: null })], [OPENAI]);
-    expect(modelCellValues(bare, 'name')).toEqual(['openai/gpt-x']);
-    expect(modelCellValues(bare, 'status')).toEqual(['Not configured']);
-    expect(modelCellValues(bare, 'description')).toEqual(['']);
+    expect(modelCellValues(bare, 'name', status)).toEqual(['openai/gpt-x']);
+    expect(modelCellValues(bare, 'status', status)).toEqual(['Not configured']);
+    expect(modelCellValues(bare, 'description', status)).toEqual(['']);
   });
 
   it('sorts the context by size, an unknown one first', () => {
@@ -61,8 +67,8 @@ describe('the models table', () => {
       [model({ context_window: 128000 }), model({ context_window: 8000 }), model({ context_window: null })],
       [OPENAI],
     );
-    expect([big, small, none].map((row) => modelSortValue(row, 'context_window'))).toEqual([128000, 8000, -1]);
-    expect(modelSortValue(big, 'provider')).toBe('OpenAI');
+    expect([big, small, none].map((row) => modelSortValue(row, 'context_window', status))).toEqual([128000, 8000, -1]);
+    expect(modelSortValue(big, 'provider', status)).toBe('OpenAI');
   });
 
   it('searches the ids, the name and the provider', () => {
@@ -84,7 +90,7 @@ describe('the models table', () => {
 
   it('exports every column but the image, the context as a number', () => {
     const [row] = modelRows([model({})], [OPENAI]);
-    expect(MODEL_EXPORT_HEADERS).toEqual([
+    expect(MODEL_EXPORT_COLUMNS.map((id) => en(`settings.workspace.shared.models.columns.${id}`))).toEqual([
       'Name',
       'Model ID',
       'Canonical ID',
@@ -95,7 +101,7 @@ describe('the models table', () => {
       'Context',
       'Status',
     ]);
-    expect(modelExportRow(row)).toEqual([
+    expect(modelExportRow(row, status)).toEqual([
       'GPT X',
       'gpt-x',
       'openai/gpt-x',

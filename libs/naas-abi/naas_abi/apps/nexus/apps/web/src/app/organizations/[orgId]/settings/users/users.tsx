@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useParams, useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import {
   Plus,
   UserCircle,
@@ -17,6 +18,7 @@ import {
   Mail,
 } from 'lucide-react';
 import { getApiUrl } from '@/lib/config';
+import { useText } from '@/i18n/message';
 import { authFetch, useAuthStore } from '@/stores/auth';
 import { useOrganizationStore, type OrganizationMember } from '@/stores/organization';
 import { RoleChips } from '@/components/people/role-chips';
@@ -79,9 +81,10 @@ type WorkspaceMembership = {
 
 const peopleApi = createPeopleApi();
 
+/** `label` null: none (the page says "No workspaces"). */
 function summarizeWorkspaces(names: string[], visible = 2) {
   if (names.length === 0) {
-    return { label: 'No workspaces', extra: 0, count: 0 };
+    return { label: null, extra: 0, count: 0 };
   }
   return {
     label: names.slice(0, visible).join(', '),
@@ -110,6 +113,9 @@ export default function OrgUsersPage() {
   const params = useParams();
   const router = useRouter();
   const orgId = params.orgId as string;
+  const t = useTranslations('settings.organization.users');
+  const tc = useTranslations('common');
+  const text = useText();
   const authUser = useAuthStore((s) => s.user);
   const {
     fetchMembers,
@@ -229,21 +235,18 @@ export default function OrgUsersPage() {
         `/api/organizations/${orgId}/member-workspaces`
       );
       if (!response.ok) {
-        throw new Error('Failed to load workspace memberships');
+        setActionError(t('loadMembershipsFailed'));
+        return;
       }
       const data = await response.json();
       setWorkspaces(data.workspaces || []);
       setMemberships(data.memberships || []);
-    } catch (error: unknown) {
-      const message =
-        error instanceof Error
-          ? error.message
-          : 'Failed to load workspace memberships';
-      setActionError(message);
+    } catch {
+      setActionError(t('loadMembershipsFailed'));
     } finally {
       setWorkspacesLoading(false);
     }
-  }, [orgId]);
+  }, [orgId, t]);
 
   useEffect(() => {
     if (orgId) {
@@ -325,7 +328,8 @@ export default function OrgUsersPage() {
     );
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));
-      throw new Error(data.detail || 'Failed to update workspaces');
+      // What the API says (D6), else ours.
+      throw new Error(data.detail || t('updateWorkspacesFailed'));
     }
   };
 
@@ -338,10 +342,13 @@ export default function OrgUsersPage() {
 
   const handleRemove = async (user: OrganizationMember) => {
     if (!orgId || !canManage) return;
+    const removal = removalConfirmation(user.name || user.email || t('thisUser'), assignedNamesByUser[user.userId] || []);
     if (
-      !(await confirmAction(
-        removalConfirmation(user.name || user.email || 'this user', assignedNamesByUser[user.userId] || [])
-      ))
+      !(await confirmAction({
+        title: text(removal.title),
+        description: text(removal.description),
+        confirmLabel: text(removal.confirmLabel),
+      }))
     ) {
       return;
     }
@@ -353,9 +360,7 @@ export default function OrgUsersPage() {
       await Promise.all([fetchMembers(orgId, { roles: false }), loadMemberWorkspaces()]);
       setRolesGeneration((n) => n + 1);
     } catch (error: unknown) {
-      const message =
-        error instanceof Error ? error.message : 'Failed to remove user';
-      setActionError(message);
+      setActionError(error instanceof Error && error.message ? error.message : t('removeFailed'));
     }
   };
 
@@ -378,8 +383,8 @@ export default function OrgUsersPage() {
         .join(', ');
       if (
         !(await confirmAction({
-          title: `Remove this user from workspace${removed.length > 1 ? 's' : ''}: ${names}?`,
-          confirmLabel: 'Remove',
+          title: t('removeFromWorkspaces', { count: removed.length, names }),
+          confirmLabel: tc('remove'),
         }))
       ) {
         return;
@@ -392,9 +397,7 @@ export default function OrgUsersPage() {
       await loadMemberWorkspaces();
       closePane();
     } catch (error: unknown) {
-      const message =
-        error instanceof Error ? error.message : 'Failed to update workspaces';
-      setActionError(message);
+      setActionError(error instanceof Error && error.message ? error.message : t('updateWorkspacesFailed'));
     } finally {
       setSaving(false);
     }
@@ -405,18 +408,18 @@ export default function OrgUsersPage() {
       const user = members.find((row) => row.userId === userId);
       if (!user) return [];
       if (columnId === 'user') {
-        return [user.name || 'Unknown', user.email || user.userId].filter(
+        return [user.name || tc('unknown'), user.email || user.userId].filter(
           (value, index, all) => all.indexOf(value) === index
         );
       }
       if (columnId === 'role') {
         const names = [...new Set(user.roles.map((r) => r.name))];
-        return names.length > 0 ? names : ['No role'];
+        return names.length > 0 ? names : [t('noRole')];
       }
       const names = assignedNamesByUser[user.userId] || [];
-      return names.length > 0 ? names : ['No workspaces'];
+      return names.length > 0 ? names : [t('noWorkspaces')];
     },
-    [members, assignedNamesByUser]
+    [members, assignedNamesByUser, t, tc]
   );
 
   const filteredMembers = useMemo(() => {
@@ -496,9 +499,9 @@ export default function OrgUsersPage() {
   };
 
   const columns: { id: ColumnId; label: string }[] = [
-    { id: 'user', label: 'User' },
-    { id: 'workspaces', label: 'Workspaces' },
-    { id: 'role', label: 'Role' },
+    { id: 'user', label: tc('user') },
+    { id: 'workspaces', label: tc('workspaces') },
+    { id: 'role', label: tc('role') },
   ];
 
   const hasActiveFilters = columns.some((column) => !isBlank(columnFilters[column.id]));
@@ -506,13 +509,19 @@ export default function OrgUsersPage() {
   // The table's columns: User (name, email), Workspaces, Role.
   const exportVisibleUsers = (format: UsersExportFormat) => {
     const rows = visibleMembers.map((user) => [
-      user.name || 'Unknown',
+      user.name || tc('unknown'),
       user.email || user.userId,
       (assignedNamesByUser[user.userId] || []).join('; '),
       user.roles.map((r) => r.name).join('; '),
     ]);
     const date = new Date().toISOString().slice(0, 10);
-    downloadTableExport(['Name', 'Email', 'Workspaces', 'Role'], rows, format, `users_${date}`, 'Users');
+    downloadTableExport(
+      [tc('name'), tc('email'), tc('workspaces'), tc('role')],
+      rows,
+      format,
+      `users_${date}`,
+      tc('users'),
+    );
   };
 
   const reloadUsers = async () => {
@@ -530,16 +539,16 @@ export default function OrgUsersPage() {
     <div className="org-settings-users-page">
       <div className="org-settings-users-main">
         <OrgSettingsPageHeader
-          title="Users"
-          badge={`${members.length} ${members.length === 1 ? 'user' : 'users'}`}
-          subtitle="Manage who has access to this organization and its workspaces"
+          title={tc('users')}
+          badge={t('badge', { count: members.length })}
+          subtitle={t('subtitle')}
           actions={
             <>
               <UsersReloadButton onReload={() => void reloadUsers()} busy={reloading} />
               <UsersExportMenu
                 onExport={exportVisibleUsers}
                 disabled={visibleMembers.length === 0 || !roles.done}
-                title={roles.done ? undefined : 'Available once every role is read'}
+                title={roles.done ? undefined : t('exportPending')}
               />
               {canManage ? (
                 <button
@@ -548,17 +557,17 @@ export default function OrgUsersPage() {
                   onClick={() => router.push(`/organizations/${orgId}/settings/users/new`)}
                 >
                   <Plus size={16} />
-                  Create user
+                  {t('create')}
                 </button>
               ) : (
                 <button
                   type="button"
                   className="org-settings-primary-button"
                   disabled
-                  title="Only organization admins can create users"
+                  title={t('createForbidden')}
                 >
                   <Plus size={16} />
-                  Create user
+                  {t('create')}
                 </button>
               )}
             </>
@@ -582,15 +591,14 @@ export default function OrgUsersPage() {
         <SearchBox
           value={search}
           onChange={setSearch}
-          placeholder="Search name, email, role, workspace, organization, country..."
-          label="Search users"
+          placeholder={t('searchPlaceholder')}
+          label={t('searchLabel')}
         />
         <RolesLoadingNote roles={roles} />
 
         {(hasActiveFilters || search.trim()) && (
           <p className="org-settings-users-filter-meta">
-            {visibleMembers.length} of {members.length}{' '}
-            {members.length === 1 ? 'user' : 'users'}
+            {t('filtered', { shown: visibleMembers.length, count: members.length })}
             <button
               type="button"
               className="org-settings-users-filter-clear"
@@ -599,24 +607,22 @@ export default function OrgUsersPage() {
                 setColumnFilters({});
               }}
             >
-              Clear search and filters
+              {t('clearFilters')}
             </button>
           </p>
         )}
 
         <div className="org-settings-users-table-wrap">
           {membersLoading && members.length === 0 ? (
-            <div className="org-settings-loading">Loading users...</div>
+            <div className="org-settings-loading">{t('loading')}</div>
           ) : members.length === 0 ? (
             <div className="org-settings-empty">
               <div className="org-settings-empty-icon">
                 <UserCircle size={24} />
               </div>
-              <p className="org-settings-empty-title">No users yet</p>
+              <p className="org-settings-empty-title">{t('emptyTitle')}</p>
               <p className="org-settings-empty-body">
-                {canManage
-                  ? 'Add an existing account by email to grant organization access.'
-                  : 'Ask an organization admin to add users.'}
+                {canManage ? t('emptyBodyAdmin') : t('emptyBody')}
               </p>
             </div>
           ) : (
@@ -633,7 +639,7 @@ export default function OrgUsersPage() {
                             type="button"
                             className="org-settings-users-sort"
                             onClick={() => toggleSort(column.id)}
-                            title="Sort"
+                            title={tc('sort')}
                           >
                             <span>{column.label}</span>
                             {sorted && sortDir === 'asc' && <ChevronUp size={12} />}
@@ -643,7 +649,7 @@ export default function OrgUsersPage() {
                             type="button"
                             className={`org-settings-users-filter${active ? ' is-active' : ''}`}
                             data-filter-trigger=""
-                            title="Filter"
+                            title={tc('filter')}
                             onClick={(event) => {
                               if (openFilter?.id === column.id) {
                                 setOpenFilter(null);
@@ -677,14 +683,14 @@ export default function OrgUsersPage() {
                       </th>
                     );
                   })}
-                  <th aria-label="Actions" />
+                  <th aria-label={tc('actions')} />
                 </tr>
               </thead>
               <tbody>
                 {visibleMembers.length === 0 && (
                   <tr>
                     <td colSpan={4} className="org-settings-users-no-match">
-                      No users match the current search and filters
+                      {t('noMatch')}
                     </td>
                   </tr>
                 )}
@@ -696,8 +702,8 @@ export default function OrgUsersPage() {
                     canManage && removableFromOrganization(user.userId, authUser?.id);
                   const summaryLabel =
                     workspacesLoading && assignedNames.length === 0
-                      ? 'Loading...'
-                      : summary.label;
+                      ? t('loadingShort')
+                      : (summary.label ?? t('noWorkspaces'));
                   return (
                     <tr
                       key={user.id}
@@ -802,8 +808,8 @@ export default function OrgUsersPage() {
                               <button
                                 type="button"
                                 className="org-settings-users-edit"
-                                title="Open user"
-                                aria-label={`Edit ${user.name || user.email || 'user'}`}
+                                title={t('openUser')}
+                                aria-label={t('editUser', { name: user.name || user.email || t('userFallback') })}
                                 onClick={() =>
                                   router.push(
                                     `/organizations/${orgId}/settings/users/${user.userId}`
@@ -818,8 +824,8 @@ export default function OrgUsersPage() {
                                     type="button"
                                     className="org-settings-users-remove"
                                     onClick={() => void handleRemove(user)}
-                                    title="Remove from organization"
-                                    aria-label={`Remove ${user.name || user.email || 'user'} from the organization`}
+                                    title={t('removeTitle')}
+                                    aria-label={t('removeUser', { name: user.name || user.email || t('userFallback') })}
                                   >
                                     <Trash2 size={16} />
                                   </button>
@@ -839,10 +845,7 @@ export default function OrgUsersPage() {
         <TablePager total={visibleMembers.length} paged={paged} />
 
         <p className="org-settings-footnote">
-          Click a user to open their organization profile. Create user adds the
-          person at once, invited until they first sign in; their account is made
-          at the identity provider if it does not exist yet. Each person has one level (Member or Viewer) in all their
-          workspaces; org admins reach every workspace of the organization.
+          {t('footnote')}
         </p>
 
         {/* Invitations made before people were created at once: listed until they are migrated. */}
@@ -862,7 +865,7 @@ export default function OrgUsersPage() {
             {!isMobile && (
               <ColumnResizeHandle
                 onMouseDown={handlePaneDragStart}
-                label="Drag to resize workspaces pane"
+                label={t('pane.resize')}
                 isActive={isDragging}
               />
             )}
@@ -881,17 +884,17 @@ export default function OrgUsersPage() {
                   id="org-assign-workspaces-title"
                   className="min-w-0 flex-1 truncate text-xs font-medium text-foreground"
                 >
-                  {pickerUser?.name || pickerUser?.email || 'Workspaces'}
+                  {pickerUser?.name || pickerUser?.email || tc('workspaces')}
                 </h3>
                 <span className="mr-1 shrink-0 text-[11px] text-muted-foreground">
-                  {draftWorkspaceIds.length} selected
+                  {t('pane.selected', { count: draftWorkspaceIds.length })}
                 </span>
                 <button
                   type="button"
                   className="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
                   style={{ borderRadius: 'var(--org-border-radius, 0px)' }}
-                  title="Close pane"
-                  aria-label="Close pane"
+                  title={t('pane.close')}
+                  aria-label={t('pane.close')}
                   onClick={closePane}
                 >
                   <X size={16} />
@@ -908,7 +911,7 @@ export default function OrgUsersPage() {
                       type="text"
                       value={sheetQuery}
                       onChange={(event) => setSheetQuery(event.target.value)}
-                      placeholder="Search workspaces..."
+                      placeholder={t('pane.searchPlaceholder')}
                       className="org-settings-users-pane-search w-full bg-transparent py-1 pl-5 pr-2 text-xs placeholder:text-muted-foreground"
                       autoFocus
                     />
@@ -920,24 +923,24 @@ export default function OrgUsersPage() {
                       setDraftWorkspaceIds(sortedWorkspaces.map((ws) => ws.id))
                     }
                   >
-                    All
+                    {tc('all')}
                   </button>
                   <button
                     type="button"
                     className="shrink-0 text-[11px] text-muted-foreground hover:text-foreground"
                     onClick={() => setDraftWorkspaceIds([])}
                   >
-                    None
+                    {tc('none')}
                   </button>
                 </div>
                 <div className="min-h-0 flex-1 overflow-auto py-1">
                   {sortedWorkspaces.length === 0 ? (
                     <p className="px-3 py-2 text-xs text-muted-foreground">
-                      No organization workspaces yet.
+                      {t('pane.empty')}
                     </p>
                   ) : sheetWorkspaces.length === 0 ? (
                     <p className="px-3 py-2 text-xs text-muted-foreground">
-                      {`No workspaces match "${sheetQuery.trim()}"`}
+                      {t('pane.noMatch', { query: sheetQuery.trim() })}
                     </p>
                   ) : (
                     <ul className="m-0 list-none p-0">
@@ -969,7 +972,7 @@ export default function OrgUsersPage() {
                     style={{ borderRadius: 'var(--org-border-radius, 0px)' }}
                     onClick={closePane}
                   >
-                    Cancel
+                    {tc('cancel')}
                   </button>
                   <button
                     type="button"
@@ -978,7 +981,7 @@ export default function OrgUsersPage() {
                     disabled={saving}
                     onClick={() => void saveWorkspaceAssignments(openPickerUserId)}
                   >
-                    {saving ? 'Saving...' : 'Apply'}
+                    {saving ? t('pane.saving') : tc('apply')}
                   </button>
                 </div>
               </div>

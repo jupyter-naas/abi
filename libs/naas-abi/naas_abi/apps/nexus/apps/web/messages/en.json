@@ -6399,7 +6399,1369 @@
     }
   },
   "settings": {
-    "workspace": {},
+    "workspace": {
+      "layout": {
+        "desktopOnly": "Workspace settings"
+      },
+      "features": {
+        "loading": "Loading features…",
+        "empty": "No features.",
+        "badge": "{count, plural, one {# feature} other {# features}}",
+        "descriptionGrant": "What <link>{name}</link> grants whoever holds it, within the workspace's offer.",
+        "descriptionOffer": "What {target, select, organization {the workspaces of this organization may offer} other {this workspace offers}}{policy, select, yes { (<link>{name}</link>)} other {}}: None takes a feature out.",
+        "draft": {
+          "unsaved": "Unsaved changes.",
+          "refused": "Some changes were refused: see the rows marked.",
+          "discard": "Discard changes"
+        },
+        "errors": {
+          "read": "Could not read who uses the features.",
+          "save": "Could not save.",
+          "levels": "Could not read the access levels: the features cannot be changed. Reload to try again."
+        },
+        "searchPlaceholder": "Search feature, description, not offered…",
+        "noun": "feature",
+        "plural": "features",
+        "configureColumn": "Configure",
+        "configure": "Configure {feature} →",
+        "agentNote": "Its {agent} agent comes with it, used once Agents is at least Read.",
+        "names": {
+          "agents": "Agents",
+          "skills": "Skills"
+        },
+        "columns": {
+          "feature": "Feature",
+          "access": "Access",
+          "key": "Key",
+          "offeredHere": "Offered here"
+        },
+        "search": {
+          "notOffered": "not offered",
+          "handEdited": "changed by hand"
+        },
+        "choices": {
+          "offer": {
+            "everyone": {
+              "label": "Everyone",
+              "hint": "Offered by the workspace: everyone in it, newcomers included."
+            },
+            "nobody": {
+              "label": "Nobody",
+              "hint": "Not offered by the workspace: nobody in it uses it, admins included."
+            }
+          },
+          "grant": {
+            "everyone": {
+              "label": "Granted",
+              "hint": "Whoever holds this policy uses it here, within the workspace’s offer."
+            },
+            "nobody": {
+              "label": "Not granted",
+              "hint": "This policy does not grant it."
+            }
+          }
+        },
+        "notes": {
+          "notOfferedBy": "Not offered in this workspace: {name} does not allow it.",
+          "notOffered": "Not offered in this workspace.",
+          "widen": "Widen {name}",
+          "handEdited": "{name} was changed on its policy page: read-only here.",
+          "openIt": "Open it",
+          "also": "{effect, select, deny {Also denied by} other {Also granted by}} {name}{attached, select, yes {} other { (attached nowhere)}}"
+        },
+        "descriptions": {
+          "agents": "The agents people chat with and build here.",
+          "apps": "The apps opened in the workspace (embedded pages and tools).",
+          "chat": "Conversations with the agents.",
+          "code": "The code workspace.",
+          "datasets": "The datasets read and queried here.",
+          "documents": "Documents written and edited here.",
+          "files": "The workspace’s own files (Workspace Files), and My Files.",
+          "graph": "The knowledge graph: its views and graph explorer.",
+          "maps": "Maps, their feeds and layers.",
+          "marketplace": "The modules people browse and add.",
+          "ontology": "The ontologies and their entities.",
+          "orchestrations": "The jobs and workflows of the modules: their schedules, runs and failures.",
+          "search": "The search across the workspace and the web.",
+          "settings": "The workspace settings pages.",
+          "sheets": "Spreadsheets.",
+          "skills": "Saved prompts run as commands.",
+          "slides": "Slide decks.",
+          "tasks": "Tasks and their runs.",
+          "vectors": "The vector collections inspected and searched here."
+        }
+      },
+      "general": {
+        "noWorkspace": "No workspace selected",
+        "subtitle": "The workspace's name, group, logo, description, desktop wallpaper, colors and config preseeding.",
+        "saveButton": "{state, select, saved {Saved!} saving {Saving...} other {Save changes}}",
+        "noOrganization": "No organization",
+        "moved": "{workspace} moved to {organization}",
+        "yourRole": "Your role: {role}",
+        "errors": {
+          "emptyName": "The name cannot be empty.",
+          "wallpaper": "The wallpaper could not be saved: see the Desktop wallpaper section.",
+          "save": "Failed to save the workspace",
+          "logoType": "Please choose a PNG, JPG, GIF, WEBP or SVG image.",
+          "logoSize": "The logo must be less than 5MB.",
+          "upload": "Failed to upload the logo",
+          "removeLogo": "Failed to remove the logo"
+        },
+        "draft": {
+          "conflicts": "Changed elsewhere since you began editing: {fields}. Saving keeps your version.",
+          "unsaved": "Unsaved changes.",
+          "discard": "Discard changes"
+        },
+        "logo": {
+          "alt": "Workspace logo",
+          "upload": "Upload a logo",
+          "hint": "Logo: PNG, JPG, GIF, WEBP or SVG, max 5MB. Without a logo, the first letter of the name is shown.",
+          "remove": "Remove logo"
+        },
+        "fields": {
+          "slug": "Slug",
+          "organizationHint": "Choose another organization to move this workspace there.",
+          "group": "Workspace Group",
+          "descriptionPlaceholder": "What is this workspace for?"
+        },
+        "wallpaper": {
+          "title": "Desktop wallpaper",
+          "hint": "The Home desk background. PNG, JPEG, GIF, WEBP or AVIF, up to 10 MB. Drag to move, Ctrl + scroll to zoom (50% to 400%); Save changes saves it with the rest of the page.",
+          "readOnly": "Only workspace owners and admins can change the wallpaper."
+        },
+        "colors": {
+          "title": "Colors",
+          "reset": "Reset colors",
+          "primary": "Primary Color",
+          "accent": "Accent Color",
+          "current": "Current: {color}",
+          "notSet": "Not set"
+        },
+        "configuration": {
+          "title": "Config preseeding",
+          "description": "Loaded from the deployment config on API boot. Read-only here: change the config and restart the API.",
+          "loading": "Loading seeds...",
+          "loadFailed": "Could not load the workspace configuration.",
+          "loadFailedStatus": "Could not load the workspace configuration (HTTP {status}).",
+          "empty": {
+            "title": "No config preseeding",
+            "description": "The deployment config does not preload this workspace."
+          },
+          "columns": {
+            "seeded": "Seeded",
+            "path": "Config path"
+          },
+          "kinds": {
+            "default_agent": "Default agent",
+            "agent": "Agent",
+            "app": "App",
+            "ontology": "Ontology",
+            "graph_read_all": "Graph (read all)",
+            "graph_read": "Graph (read)",
+            "graph_write": "Graph (write)",
+            "map_feed": "Map feed",
+            "basemap": "Basemap"
+          }
+        },
+        "move": {
+          "title": "Move {workspace} to {organization}",
+          "confirm": "Move workspace",
+          "intro": "The workspace leaves {from} for {to}. Its people, content and settings move with it. What {from} gave it does not.",
+          "reading": "Reading what the move changes…",
+          "losingTitle": "Reach it through {organization} only",
+          "losingHint": "Ticked, they stay as members of this workspace in {organization}. No mail is sent.",
+          "losingPerson": "{who}{hasEmail, select, yes { · {email}} other {}} ({role} of {organization})",
+          "nothingElse": "Nothing else changes.",
+          "planFailed": "The plan could not be read. Try again.",
+          "blockers": {
+            "forbidden": "Only the platform admin, or an owner or admin of both organizations, can move this workspace.",
+            "unknown_workspace": "This workspace no longer exists.",
+            "unknown_organization": "This organization no longer exists.",
+            "same_organization": "The workspace is already in this organization.",
+            "organization_not_ready": "This organization is not set up yet: open its settings once, then move the workspace.",
+            "move_failed": "The workspace could not be moved. Nothing was changed.",
+            "other": "The workspace cannot be moved."
+          },
+          "sections": {
+            "dropped": "No longer given by {organization}",
+            "trimmed": "Not offered by the new organization",
+            "detached": "Policies of {organization} removed from this workspace",
+            "invitations": "Pending invitations cancelled",
+            "kept": "Stays with {organization}",
+            "views": "Ended"
+          },
+          "item": "{section, select, org_files {Organization files} graphs_read {Graphs (read)} graphs_write {Graphs (write)} graphs_all {Every graph of the organization} maps {Maps} agents {Agents} apps {Apps} workflows {Workflows} pipelines {Pipelines} jobs {Jobs} features {Features} search_sources {Search sources} ontologies {Ontologies} models {Models} default_model {Default model} other {{section}}}: {item}",
+          "invitationKept": "{email} (keeps the invitation to {organization})",
+          "skill": "Skill: {name}",
+          "analyticsHistory": "The analytics history of this workspace",
+          "viewSessions": "{count, plural, one {# view-as session} other {# view-as sessions}} on this workspace"
+        }
+      },
+      "maps": {
+        "description": "The feeds and layers drawn on Maps. A hidden layer is hidden for every member",
+        "badge": "{count, plural, one {# feed} other {# feeds}}",
+        "newFeed": "New feed",
+        "newLayer": "New layer",
+        "draft": "Draft",
+        "openInMaps": "Open in Maps",
+        "readOnly": "Only workspace owners and admins can change feeds and layers.",
+        "feedNotFound": "There is no feed “{id}”.",
+        "layerNotFound": "There is no editable layer “{id}”. Built-in and graph layers are hidden or recolored from the table.",
+        "exportSheet": "Feeds",
+        "seeded": "seeded",
+        "shared": "shared",
+        "builtIn": "Built into Maps: available in every workspace",
+        "enabledLabel": "{name} enabled",
+        "shownLabel": "{name} shown",
+        "colorLabel": "{name} color",
+        "editLabel": "Edit {name}",
+        "deleteLabel": "Delete {name}",
+        "access": {
+          "sharedFrom": "Shared from {name}",
+          "allWorkspaces": "All workspaces"
+        },
+        "sources": {
+          "builtin": "Built-in",
+          "api": "API feed",
+          "stored": "Stored feed",
+          "sparql": "SPARQL feed",
+          "graph": "Graph"
+        },
+        "columns": {
+          "group": "Group",
+          "layers": "Layers",
+          "access": "Access",
+          "id": "Id",
+          "source": "Source",
+          "layer": "Layer",
+          "types": "Feature types",
+          "order": "Order",
+          "color": "Color",
+          "shown": "Shown"
+        },
+        "noGroup": "No group",
+        "everyFeature": "Every feature",
+        "notAvailable": "Not available in this workspace",
+        "shown": "Shown",
+        "hidden": "Hidden",
+        "hints": {
+          "seededFeed": "Provided by the deployment: hide its layers, or narrow its Access, instead of deleting it",
+          "seededLayer": "Provided by the deployment: hide it instead of deleting it",
+          "lastLayer": "A feed needs at least one layer: delete the feed instead",
+          "shared": "Shared from another workspace",
+          "deleteFeed": "Delete the feed and its layers"
+        },
+        "bulk": {
+          "enable": "Enable",
+          "disable": "Disable",
+          "feedsOnDetail": "Their layers come back in Maps for every member of this workspace, in one save.",
+          "feedsOffDetail": "Their layers disappear from Maps for every member of this workspace ({count, plural, one {it} other {they}} can be enabled again here), in one save.",
+          "layersOnDetail": "They come back in Maps for every member of this workspace.",
+          "layersOffDetail": "They disappear from Maps for every member of this workspace.",
+          "feed": "feed",
+          "feeds": "feeds",
+          "layer": "layer",
+          "layers": "layers",
+          "change": "this change"
+        },
+        "errors": {
+          "layer": "Could not change the layer",
+          "feed": "Could not change the feed",
+          "layers": "Could not {state, select, shown {show} other {hide}} the layers",
+          "feeds": "Could not {state, select, on {enable} other {disable}} the feeds",
+          "color": "Could not change the layer color",
+          "deleteLayer": "Could not delete the layer",
+          "deleteFeed": "Could not delete the feed",
+          "addLayer": "Could not add the layer"
+        },
+        "notice": {
+          "layer": "{name} {state, select, shown {shown} other {hidden}}.",
+          "feed": "{name} {state, select, on {enabled} other {disabled}}.",
+          "layers": "{count, plural, one {# layer} other {# layers}} {state, select, shown {shown} other {hidden}}.",
+          "feeds": "{count, plural, one {# feed} other {# feeds}} {state, select, on {enabled} other {disabled}}."
+        },
+        "deleteLayer": {
+          "title": "Delete the layer “{name}”?",
+          "description": "It is removed from Maps for every member of this workspace. Its feed stays."
+        },
+        "deleteFeed": {
+          "title": "Delete the feed “{name}”?",
+          "description": "Its {count, plural, one {# layer} other {# layers}} go with it, for every member of this workspace."
+        },
+        "layer": {
+          "kind": "{kind, select, seeded {Seeded layer} layer {Layer} other {Draft}}",
+          "meta": "A view on the feed “{feed}”.{shared, select, yes { Shared from another workspace: read-only here.} other {}}",
+          "newMeta": "Draws a feed: every feature, or the feature types you pick.",
+          "feedButton": "Feed: {name}",
+          "readOnly": "Only workspace owners and admins can edit layers.",
+          "card": "Layer"
+        },
+        "feeds": {
+          "title": "Feed Layers",
+          "description": "Each row is a feed (data source) and the layers drawn from it. Open a feed to edit its layers; switch it off to hide all its layers for every member of this workspace. Built-in feeds (Environment, SIGINT, Situation) are listed with the others.",
+          "searchPlaceholder": "Search feeds…",
+          "empty": "No feeds yet",
+          "unavailable": "seeded · not available in this workspace"
+        },
+        "feed": {
+          "kind": "{seeded, select, yes {Seeded {source}} other {{source}}}",
+          "meta": "{state, select, new {A data source: SPARQL over the workspace graphs, or a Nexus API path. It starts with one layer of every feature (GeoJSON: kept in this browser only).} shared {Shared from another workspace: read-only here.} seeded {Provided by this deployment: its availability is set in Access.} other {Shared with every member of this workspace.}}",
+          "readOnly": "Only workspace owners and admins can edit feeds.",
+          "card": "Feed"
+        },
+        "layers": {
+          "searchPlaceholder": "Search layers…",
+          "uncovered": "Feature types in this feed with no layer of their own{all, select, yes { (an “every feature” layer still shows them)} other {}}:"
+        }
+      },
+      "search": {
+        "description": "What Search looks into: its sources and topics. A disabled entry is gone from search for every member",
+        "badge": "{count, plural, one {# entry} other {# entries}}",
+        "newTopic": "New topic",
+        "newTopicPrompt": {
+          "title": "New search topic",
+          "description": "Topic id: lowercase letters, digits, \"-\" or \"_\" (e.g. \"project\"). It cannot be changed later."
+        },
+        "readOnly": "Only workspace owners and admins can change search topics.",
+        "loading": "Loading search…",
+        "searchPlaceholder": "Search topics, features and engines...",
+        "topicNotFound": "There is no topic “{id}” in this workspace.",
+        "enabledLabel": "{name} enabled",
+        "bulk": {
+          "enable": "Enable",
+          "disable": "Disable",
+          "noun": "entry",
+          "plural": "entries",
+          "change": "this change"
+        },
+        "notice": {
+          "toggled": "{name} {state, select, on {enabled} other {disabled}}.",
+          "bulk": "{count, plural, one {# entry} other {# entries}} {state, select, on {enabled} other {disabled}}."
+        },
+        "errors": {
+          "change": "Could not change the entry",
+          "changeMany": "Could not change the entries",
+          "bulkPartial": "{error} ({done} of {total} changed)"
+        },
+        "columns": {
+          "group": "Group",
+          "id": "Id"
+        },
+        "types": {
+          "builtin": "Built-in",
+          "override": "Customized",
+          "custom": "Custom",
+          "draft": "Draft",
+          "feature": "Nexus feature",
+          "engine": "Web engine"
+        },
+        "featureOff": "{description} — the {feature} feature is off in this workspace",
+        "leavesNexus": "{description} — the query leaves Nexus",
+        "topic": {
+          "saveFailed": "Save failed",
+          "resetFailed": "Reset failed",
+          "reset": {
+            "title": "Reset {name}?",
+            "description": "The shipped definition replaces this workspace’s changes."
+          },
+          "delete": {
+            "title": "Delete {name}?",
+            "description": "The topic disappears from the search page of this workspace."
+          },
+          "openInSearch": "Open in search",
+          "moveUp": "Move up",
+          "moveDown": "Move down",
+          "fields": {
+            "id": "Id",
+            "label": "Label",
+            "query": "Query",
+            "singular": "Label (singular)",
+            "plural": "Label (plural, tab name)",
+            "detailLabel": "Detail tab label",
+            "detailLabelHint": "The tab that shows one individual, after Results and Ontology (e.g. Profile, Card).",
+            "classIri": "Ontology class IRI",
+            "classIriHint": "Shown in the Ontology tab of the topic.",
+            "icon": "Icon",
+            "order": "Order"
+          },
+          "graphs": {
+            "legend": "Graphs",
+            "all": "All graphs this workspace can read",
+            "default": "(default)",
+            "only": "Only these graphs",
+            "unreadable": "{uri} is not readable in this workspace: the topic skips it here."
+          },
+          "queries": {
+            "title": "How queries are filled in",
+            "help": "<code>{q}</code> is the text typed in the search box (write it inside quotes), <code>{uri}</code> the selected individual as an IRI, <code>{limit}</code>/<code>{offset}</code> paging, <code>{uris}</code> the page of results for the image and row queries (write <code>{values}</code>). Do not use <code>FROM</code>, <code>SERVICE</code> or a fixed <code>GRAPH</code>: queries read the graphs this workspace can read."
+          },
+          "testIndividual": "Test individual",
+          "testIndividualPlaceholder": "IRI used by Test on the image, row, header and section queries — Test the results query to pick one",
+          "resultsQuery": "Results query",
+          "imageQuery": "Image query",
+          "imageQueryHint": "The picture of each result, e.g. a person's portrait. Leave empty to use ?image from the results query, or initials.",
+          "headerQuery": "Detail header query",
+          "resultRows": {
+            "title": "Result rows",
+            "help": "Each row is one labelled line of metadata under every result. Several values are joined.",
+            "empty": "No rows: results show their title and subtitle only.",
+            "new": "New row",
+            "add": "Add row",
+            "remove": "Remove row"
+          },
+          "detailFacts": {
+            "title": "Detail facts",
+            "help": "Facts added to the detail header, in order, after the header query's own (e.g. a service line or a grade). {uris} is the individual shown.",
+            "empty": "No extra facts: the header shows the header query only.",
+            "new": "New fact",
+            "add": "Add fact",
+            "remove": "Remove fact"
+          },
+          "sections": {
+            "title": "Detail sections",
+            "new": "New section",
+            "newEmptyText": "Nothing recorded.",
+            "add": "Add section",
+            "empty": "No sections: the detail shows the header only.",
+            "linkTopic": "?item opens topic",
+            "noTopic": "— none —",
+            "remove": "Remove section",
+            "emptyText": "Text when empty"
+          }
+        },
+        "query": {
+          "failed": "Query failed",
+          "needs": "needs {variables}",
+          "mayUse": "may use {variables}",
+          "extraAsFacts": "other variables show as facts",
+          "testText": "Test text for {q} (empty lists all)",
+          "setTestIndividual": "Set a test individual first",
+          "test": "Test",
+          "noRows": "No rows.",
+          "useAsTestIndividual": "Use as test individual"
+        },
+        "sourcesOffer": {
+          "errors": {
+            "read": "Could not read the search sources.",
+            "save": "Could not save."
+          },
+          "bulk": {
+            "offer": "Offer",
+            "takeBack": "Take back",
+            "offerDetail": "Their workspaces may offer them to their search, in one save.",
+            "takeBackDetail": "No workspace searches them any more, in one save.",
+            "noun": "source",
+            "plural": "sources"
+          },
+          "notice": {
+            "toggled": "{name}: {state, select, on {offered} other {not offered}}.",
+            "bulk": "{count, plural, one {# source} other {# sources}} {state, select, on {offered} other {taken back}}."
+          },
+          "badge": "{offered} of {total} sources",
+          "description": "The search sources {target, select, new {a new organization starts offering its workspaces (a copy, made once)} other {the workspaces of this organization may offer}}{policy, select, yes { (<link>{name}</link>)} other {}}. Each workspace picks among them, and keeps its own topics.",
+          "readOnly": "Read-only: IAM does not let you change {name}.",
+          "noPolicy": "No access policy yet.",
+          "loading": "Loading search sources…",
+          "searchPlaceholder": "Search features and engines...",
+          "offerLabel": "Offer {name}",
+          "columns": {
+            "offered": "Offered",
+            "closedBy": "Closed by"
+          },
+          "offered": "Offered",
+          "notOffered": "Not offered",
+          "closedAbove": "closed above",
+          "closedOffered": "Not offered by {policy}: no workspace uses it.",
+          "closed": "Not offered by {policy}: open it there first."
+        }
+      },
+      "users": {
+        "description": "The members of this workspace and their role",
+        "loading": "Loading members…",
+        "loadingWorkspace": "Loading workspace…",
+        "adminsOnly": "Only workspace admins can add members.",
+        "badge": "{invited, plural, =0 {{active} active} other {{active} active · {invited} invited}}",
+        "exportPending": "Available once every role is read",
+        "addReadOnly": "Only workspace owners and admins can add members",
+        "invite": "Invite user",
+        "added": "{name} was added to this workspace.{emailed, select, yes { They were emailed that they have access.} other {}}",
+        "empty": "No members yet.",
+        "searchPlaceholder": "Search name, email, level, admin, invited…",
+        "noun": "member",
+        "plural": "members",
+        "clearFilters": "Clear search and filters",
+        "noMatch": "No members match the current search and filters",
+        "roles": {
+          "policy": "Policy attached to them{hasScope, select, yes { at {scope}} other {}}",
+          "implied": "They reach this workspace through their admins group",
+          "group": "Group"
+        },
+        "editRoles": "Edit their roles",
+        "editRolesOf": "Edit the roles of {name}",
+        "removeMember": "Remove member",
+        "remove": {
+          "title": "Remove this member?"
+        },
+        "errors": {
+          "load": "Failed to load members",
+          "remove": "Failed to remove member"
+        },
+        "columns": {
+          "member": "Member",
+          "joined": "Joined"
+        },
+        "noRole": "No role",
+        "noDate": "No date",
+        "invited": "Invited",
+        "joinedBefore": "before {day}",
+        "filteredCount": "{shown} of {total, plural, one {# member} other {# members}}"
+      },
+      "workspaceAccess": {
+        "thisWorkspace": "This workspace",
+        "subtitles": {
+          "policies": "The policies of this workspace, and who holds each",
+          "groups": "Groups of people of this workspace, and what each holds"
+        },
+        "profile": {
+          "organization": "Organization",
+          "job_title": "Job title",
+          "service_line": "Service line",
+          "country": "Country",
+          "interest": "Interest",
+          "bio": "Bio"
+        },
+        "remove": {
+          "title": "Remove {named, select, yes {{name}} other {them}} from this workspace?",
+          "description": "They leave it: its groups, their level and the policies attached to them here. Their account and their other workspaces stay.",
+          "confirm": "Remove from workspace",
+          "removing": "Removing...",
+          "failed": "Could not remove them from the workspace.",
+          "self": "You cannot remove yourself",
+          "adminsOnly": "Only the workspace’s admins remove someone from it"
+        }
+      },
+      "shared": {
+        "accessLevelChoice": {
+          "accessTo": "Access to {label}",
+          "levelHeading": "{level}:"
+        },
+        "colorChoices": {
+          "custom": "Custom color",
+          "tooLight": "{color} is too light to read: {ratio}:1 on white, {min}:1 is needed.",
+          "use": "Use {color}"
+        },
+        "instanceForm": {
+          "saveChanges": "Save changes",
+          "saved": "Saved!",
+          "saving": "Saving...",
+          "conflicts": "Changed elsewhere since you began editing: {fields}. Saving keeps your version.",
+          "unsaved": "Unsaved changes.",
+          "discard": "Discard changes"
+        },
+        "models": {
+          "columns": {
+            "image": "Image",
+            "name": "Name",
+            "model_id": "Model ID",
+            "canonical_id": "Canonical ID",
+            "provider": "Provider",
+            "provider_id": "Provider ID",
+            "module_path": "Module path",
+            "description": "Description",
+            "context_window": "Context",
+            "status": "Status"
+          },
+          "configured": "Configured",
+          "notConfigured": "Not configured",
+          "badge": "{count, plural, other {# configured}}",
+          "description": "The models of the marketplace AI modules",
+          "loadFailed": "Failed to load models",
+          "providersHttp": "Providers: HTTP {status}",
+          "modelsHttp": "Models: HTTP {status}",
+          "loading": "Loading models…",
+          "emptyTitle": "No models discovered",
+          "emptyDescription": "The naas_abi_marketplace.ai catalog is empty or unreachable.",
+          "search": "Search by model, provider, or canonical id...",
+          "columnsButton": "Columns",
+          "toggleColumns": "Toggle columns",
+          "meta": "{filtered, select, true {{shown} of {total}} other {{total}}} {total, plural, one {model} other {models}} · {configured, plural, other {# configured}} · {providers, plural, other {# providers}}",
+          "noun": "models",
+          "noticeTitle": "Models come from the marketplace catalog",
+          "noticeBody": "Every provider module in <code>naas_abi_marketplace.ai.*</code> is listed here. Models tagged<strong> Not configured</strong> are visible but unusable until the owning module is enabled in<code> config.yaml</code> and its API key is present in <strong>Settings → Secrets</strong>."
+        },
+        "moduleItems": {
+          "enable": "Enable",
+          "disable": "Disable",
+          "onDetail": "They are enabled in one save.",
+          "offDetail": "They are disabled in one save; a module enabled whole goes item by item, its other items kept.",
+          "readOnly": "Read-only: IAM does not let you change {name}.",
+          "alwaysEnabled": "Always enabled",
+          "isEnabled": "{label} is enabled",
+          "notSet": "Not among the module items this policy sets",
+          "enableItem": "Enable {label}",
+          "savedOne": "{label} {on, select, true {enabled} other {disabled}}.",
+          "savedMany": "{count} {noun} {on, select, true {enabled} other {disabled}}.",
+          "thisChange": "this change"
+        },
+        "moduleItemsPage": {
+          "pages": {
+            "agents": {
+              "noun": "agent",
+              "plural": "agents",
+              "nameLabel": "Agent",
+              "count": "{count, plural, one {# agent} other {# agents}}",
+              "newOrganizations": "The agents a new organization starts offering its workspaces (a copy, made once)",
+              "empty": "No agents",
+              "loading": "Loading agents…",
+              "emptyDescription": "No module listed in Access › Modules brings agents here.",
+              "search": "Search agents..."
+            },
+            "apps": {
+              "noun": "app",
+              "plural": "apps",
+              "nameLabel": "App",
+              "count": "{count, plural, one {# app} other {# apps}}",
+              "newOrganizations": "The apps a new organization starts offering its workspaces (a copy, made once)",
+              "empty": "No apps",
+              "loading": "Loading apps…",
+              "emptyDescription": "No module listed in Access › Modules brings apps here.",
+              "search": "Search apps..."
+            },
+            "orchestrations": {
+              "noun": "orchestration",
+              "plural": "orchestrations",
+              "nameLabel": "Name",
+              "count": "{count, plural, one {# orchestration} other {# orchestrations}}",
+              "newOrganizations": "The orchestrations a new organization starts offering its workspaces (a copy, made once)",
+              "empty": "No orchestrations",
+              "loading": "Loading orchestrations…",
+              "emptyDescription": "No module listed in Access › Modules brings orchestrations here.",
+              "search": "Search orchestrations..."
+            }
+          },
+          "module": "Module",
+          "key": "Key",
+          "moduleLink": "What this policy allows of {module}: Access › Modules"
+        },
+        "moduleLink": {
+          "title": "What this workspace offers of {module}: Access › Modules"
+        },
+        "policyPicker": {
+          "label": "Policy",
+          "title": "The policy edited"
+        },
+        "workspaceOfferPart": {
+          "granted": "Granted by the policy picked",
+          "offered": "Offered in this workspace"
+        },
+        "noAccess": {
+          "title": "You have no access to these settings",
+          "description": "Your role and policies give you nothing to manage in this {of, select, workspace {workspace} other {organization}}'s settings. Its owners and admins manage them."
+        },
+        "roles": {
+          "readFailed": "Could not read their roles",
+          "couldNotRead": "Roles could not be read: {error}",
+          "loading": "Roles loading {loaded}/{total}: a search or filter on Role sees those read so far.",
+          "pending": "Loading roles"
+        },
+        "yamlEditor": {
+          "invalid": "Invalid YAML format",
+          "intro": "Edit provider configuration as YAML. For full editing, use the Lab module.",
+          "saved": "Saved!",
+          "note": "Note: API keys are partially hidden for security. Edit individual models in table view to update keys."
+        },
+        "resourceAccess": {
+          "columns": {
+            "ontology": "Ontology",
+            "namedGraph": "Named graph",
+            "availability": "Availability",
+            "read": "Read",
+            "edit": "Edit",
+            "id": "Id"
+          },
+          "available": "Available",
+          "unavailable": "Unavailable",
+          "access": {
+            "enabled": "Enabled",
+            "disabled": "Disabled",
+            "edit": "Read & edit",
+            "read": "Read only",
+            "none": "No access"
+          },
+          "graphLevels": {
+            "read": "Read",
+            "edit": "Read and edit",
+            "none": "No access"
+          },
+          "kinds": {
+            "ontologies": {
+              "noun": "ontology",
+              "plural": "ontologies",
+              "count": "{count, plural, one {# ontology} other {# ontologies}}",
+              "nouns": "{count, plural, one {ontology} other {ontologies}}",
+              "loading": "Loading ontologies…",
+              "search": "Search ontologies…",
+              "policyNote": "Ontologies are given to the workspace as a whole: this page sets them for everyone in it, whatever policy is picked above."
+            },
+            "graphs": {
+              "noun": "graph",
+              "plural": "graphs",
+              "count": "{count, plural, one {# graph} other {# graphs}}",
+              "nouns": "{count, plural, one {graph} other {graphs}}",
+              "loading": "Loading graphs…",
+              "search": "Search graphs…",
+              "policyNote": "Graphs are given to the workspace as a whole: this page sets them for everyone in it, whatever policy is picked above."
+            }
+          },
+          "conflict": "Another admin saved changes. Reload the assignments before editing again.",
+          "forbidden": "Only workspace owners and admins can manage assignments.",
+          "saveOrLoadFailed": "Could not save or load assignments.",
+          "loadFailed": "Could not load assignments.",
+          "saveFailed": "Could not save assignments.",
+          "giveLevel": "Give {level} to {count} {noun}?",
+          "levelDetail": "Their access changes in one save.",
+          "toggled": "{name} {on, select, true {enabled} other {disabled}}.",
+          "graphLevelSet": "{name}: {level}.",
+          "bulkToggled": "{count} {noun} {on, select, true {enabled} other {disabled}}.",
+          "bulkLevel": "{count} {noun}: {level}.",
+          "options": "Options",
+          "everyOn": "Every ontology is enabled, including future ontologies.",
+          "everyOff": "Every ontology is off: enable the ones this workspace uses.",
+          "every": "Every ontology, including future ontologies",
+          "readAllDone": "Read all graphs: {on, select, true {on} other {off}}.",
+          "readAll": "Read all graphs, including future graphs",
+          "editAllDone": "Edit all graphs: {on, select, true {on} other {off}}.",
+          "editAll": "Edit all graphs, including future graphs (the schema graph excepted)",
+          "includeOwnedDone": "Graphs created in this workspace: {on, select, true {included} other {excluded}}.",
+          "includeOwned": "Include graphs created in this workspace",
+          "allowCreateDone": "Members {on, select, true {may} other {may not}} create graphs.",
+          "allowCreate": "Allow members to create graphs",
+          "noResources": "No resources available.",
+          "organizationShared": "Shared by the organization with all its workspaces",
+          "unavailableNote": "Unavailable · remove the assignment if no longer needed",
+          "enableItem": "Enable {name}",
+          "readItem": "Read {name}",
+          "editItem": "Edit {name}",
+          "includedByReadAll": "Included by Read all graphs",
+          "includedOwned": "Included as a workspace-owned graph",
+          "sharedByOrganization": "Shared by the organization: its admins change it",
+          "schemaReadOnly": "The schema graph is read-only",
+          "includedByEditAll": "Included by Edit all graphs",
+          "footer": "{saved, select, true {Admin changes are saved for this workspace.} other {Initial assignments come from configuration.}} Each change is saved at once. Configuration changes do not overwrite saved assignments.{graphs, select, true { Viewers retain read-only access.} other {}}"
+        },
+        "servers": {
+          "types": {
+            "ollama": "Run open-source models locally",
+            "vllm": "High-throughput serving",
+            "llamacpp": "Efficient CPU/GPU inference",
+            "custom": "OpenAI-compatible server"
+          },
+          "custom": "Custom",
+          "abiType": "ABI Server (not used)",
+          "status": {
+            "online": "Online",
+            "offline": "Offline",
+            "checking": "Checking...",
+            "unknown": "Unknown"
+          },
+          "addFailed": "Failed to add server. Please try again.",
+          "deleteFailed": "Failed to delete server. Please try again.",
+          "updateFailed": "Failed to update server. Please try again.",
+          "deleteTitle": "Delete server?",
+          "deleteDescription": "Are you sure you want to delete this server?",
+          "loading": "Loading servers…",
+          "title": "Servers",
+          "badge": "{count, plural, other {# enabled}}",
+          "description": "The inference servers that run AI models",
+          "checkAll": "Check All",
+          "add": "Add Server",
+          "addTitle": "Add New Server",
+          "type": "Server Type",
+          "nameRequired": "Name *",
+          "namePlaceholder": "e.g., Local Ollama",
+          "endpointRequired": "Endpoint *",
+          "descriptionPlaceholder": "Optional description",
+          "apiKeyOptional": "API Key (optional)",
+          "apiKeyPlaceholder": "For authenticated servers",
+          "healthPathOptional": "Health Check Path (optional)",
+          "example": "e.g., {path}",
+          "modelsPathOptional": "Models List Path (optional)",
+          "emptyTitle": "No servers configured",
+          "emptyDescription": "Use Add Server at the top right to run AI models locally or remotely.",
+          "search": "Search servers by name, endpoint or description...",
+          "health": "Health",
+          "allTypes": "All types",
+          "allHealth": "All health",
+          "enabledAndDisabled": "Enabled & disabled",
+          "meta": "{filtered, select, true {{shown} of {total}} other {{total}}} {total, plural, one {server} other {servers}} · {online} online · {enabled, plural, other {# enabled}}",
+          "server": "Server",
+          "endpoint": "Endpoint",
+          "noMatch": "No servers match the current search and filters",
+          "descriptionOptional": "Description (optional)",
+          "apiKey": "API Key",
+          "healthPath": "Health Path",
+          "modelsPath": "Models Path",
+          "toggle": "{enabled, select, true {Disable server} other {Enable server}}",
+          "checkStatus": "Check status",
+          "openEndpoint": "Open endpoint",
+          "supportedTypes": "Supported Server Types"
+        },
+        "dockerServices": {
+          "dagster": "Data pipeline orchestration & scheduling",
+          "fuseki": "Triple store admin & SPARQL endpoint",
+          "qdrant": "Vector store dashboard",
+          "minio": "Object storage console",
+          "rabbitmq": "Message bus management UI",
+          "redis-commander": "Redis key-value browser",
+          "streamlit": "ABI Streamlit application",
+          "forgejo": "Git repositories",
+          "coder": "Cloud coding workspaces",
+          "yasgui": "SPARQL query editor"
+        },
+        "platformServices": {
+          "model_registry": {
+            "label": "Model registry",
+            "description": "Default chat and embedding models"
+          },
+          "secret": {
+            "label": "Secrets",
+            "description": "Where API keys and passwords are read from"
+          },
+          "object_storage": {
+            "label": "Object storage",
+            "description": "Files, drives and datasets"
+          },
+          "triple_store": {
+            "label": "Triple store",
+            "description": "Knowledge graph (RDF) storage and SPARQL endpoint"
+          },
+          "vector_store": {
+            "label": "Vector store",
+            "description": "Embeddings for semantic search"
+          },
+          "bus": {
+            "label": "Message bus",
+            "description": "Events between the API, agents and workers"
+          },
+          "kv": {
+            "label": "Key-value store",
+            "description": "Fast shared state: sessions, locks and cache"
+          },
+          "email": {
+            "label": "Email",
+            "description": "Outgoing email: invitations and notifications"
+          },
+          "source_control": {
+            "label": "Source control",
+            "description": "Git repositories for apps and code"
+          },
+          "coding_environment": {
+            "label": "Coding environment",
+            "description": "Workspaces to edit and run code"
+          },
+          "document": {
+            "label": "Documents",
+            "description": "Document parsing and conversion"
+          },
+          "dataset": {
+            "label": "Datasets",
+            "description": "Tabular datasets"
+          },
+          "activity_log": {
+            "label": "Activity log",
+            "description": "Record of user and agent actions"
+          },
+          "event": {
+            "label": "Events",
+            "description": "Platform event store"
+          },
+          "cache": {
+            "label": "Cache",
+            "description": "Hot and cold cache tiers"
+          }
+        }
+      },
+      "agents": {
+        "count": "{count, plural, one {# agent} other {# agents}}",
+        "noun": "agent",
+        "plural": "agents",
+        "create": "Create agent",
+        "loading": "Loading agents…",
+        "loadError": "Could not load the agents.",
+        "empty": {
+          "title": "No agents configured",
+          "description": "Use Create agent at the top right to create your first agent."
+        },
+        "search": "Search agents...",
+        "deleteConfirm": {
+          "title": "Delete agent?",
+          "description": "Are you sure you want to delete this agent?"
+        },
+        "columns": {
+          "agent": "Agent",
+          "models": "Models",
+          "module": "Module"
+        },
+        "noModel": {
+          "notExposed": "Not exposed",
+          "notAssigned": "Not assigned"
+        },
+        "detail": {
+          "loadServiceFailed": "Failed to load agent from service",
+          "notFoundInService": "Agent not found in service",
+          "loadFailed": "Failed to load agent",
+          "saveFailed": "Failed to save agent",
+          "loading": "Loading agent…",
+          "notFound": "Agent not found.",
+          "fromModule": "From the module <module></module>",
+          "builtHere": "Built in this workspace",
+          "fields": {
+            "systemPrompt": "System Prompt",
+            "provider": "Provider",
+            "modelId": "Model ID",
+            "logoUrl": "Logo URL"
+          },
+          "cards": {
+            "general": "General",
+            "logoPreview": "Logo Preview",
+            "suggestions": "Suggestions",
+            "intents": "Intents",
+            "tools": "Tools",
+            "subagents": "Subagents",
+            "metadata": "Service Metadata"
+          },
+          "noLogo": "No logo defined",
+          "noSuggestions": "No suggestions",
+          "noIntents": "No intents",
+          "noTools": "No tools configured",
+          "noSubagents": "No subagents configured",
+          "intent": {
+            "value": "Value:",
+            "type": "Type:",
+            "target": "Target:",
+            "scope": "Scope:"
+          },
+          "metadata": {
+            "id": "ID",
+            "class": "Class",
+            "model": "Model"
+          }
+        },
+        "new": {
+          "createFailed": "Could not create the agent.",
+          "untitled": "New agent",
+          "meta": "An agent this workspace builds: a model and a prompt.",
+          "create": "Create agent",
+          "nameRequired": "Name *",
+          "namePlaceholder": "Agent name",
+          "icon": "Icon",
+          "descriptionPlaceholder": "Brief description",
+          "promptPlaceholder": "You are a helpful AI assistant..."
+        }
+      },
+      "skills": {
+        "count": "{count, plural, one {# skill} other {# skills}}",
+        "noun": "skill",
+        "plural": "skills",
+        "description": "Reusable prompts, run in the chat with /'<slug>'; /create-skill writes one for you",
+        "create": "Create skill",
+        "search": "Search skills...",
+        "empty": "No skills yet. Type /create-skill in the chat, or create one here.",
+        "enable": "Enable",
+        "disable": "Disable",
+        "thisChange": "this change",
+        "never": "Never",
+        "toggled": "/{slug} {on, select, true {enabled} other {disabled}}.",
+        "bulkDone": "{count, plural, one {# skill} other {# skills}} {on, select, true {enabled} other {disabled}}.",
+        "bulkFailed": "{reason} ({done} of {total} changed)",
+        "updateFailed": "Failed to update skill",
+        "deleteFailed": "Failed to delete skill",
+        "deleteConfirm": "Delete skill \"/{slug}\"?",
+        "scopes": {
+          "user": "Private",
+          "workspace": "Workspace",
+          "organization": "Organization"
+        },
+        "scopeOptions": {
+          "user": "Private (only me)"
+        },
+        "columns": {
+          "skill": "Skill",
+          "command": "Command",
+          "visibility": "Visibility",
+          "lastUsed": "Last used"
+        },
+        "fields": {
+          "slug": "Slug",
+          "prompt": "Prompt",
+          "visibility": "Visibility"
+        },
+        "detail": {
+          "saveFailed": "Failed to save skill",
+          "loading": "Loading skill…",
+          "creatorOnly": "Only the creator can modify this private skill."
+        },
+        "new": {
+          "createFailed": "Could not create the skill.",
+          "untitled": "New skill",
+          "meta": "A reusable prompt, run in the chat with /'<slug>'.",
+          "nameRequired": "Name *",
+          "namePlaceholder": "Weekly report",
+          "slugPlaceholder": "weekly-report (defaults from name)",
+          "descriptionPlaceholder": "One sentence describing what this skill does",
+          "promptRequired": "Prompt *",
+          "promptPlaceholder": "The reusable prompt the agent will apply when this skill is invoked"
+        }
+      },
+      "models": {
+        "everyModel": "Every model",
+        "count": "{count, plural, one {# model} other {# models}}",
+        "loading": "Loading models…",
+        "catalog": "Model catalog",
+        "catalogHint": "Every model the platform's AI modules bring, each with its page",
+        "offerDescription": "{target, select, newOrganizations {The chat models a new organization starts offering its workspaces (a copy, made once)} other {The chat models the workspaces of this organization may use, within each person’s model set}}",
+        "offeredTo": "{target, select, newOrganizations {Offered to a new organization} other {Offered to its workspaces}}",
+        "detail": {
+          "notFound": "Model \"{id}\" was not found.",
+          "loadFailed": "Failed to load model ({status}).",
+          "saveFailed": "Failed to save changes ({status}).",
+          "back": "Back to the catalog",
+          "loading": "Loading model…",
+          "configured": "Configured",
+          "notConfigured": "Not configured",
+          "displayProperties": "Display properties",
+          "namePlaceholder": "Model display name",
+          "descriptionPlaceholder": "Short description shown in the model list",
+          "imageUrl": "Image URL",
+          "imagePlaceholder": "https://… or a relative asset path",
+          "contextWindow": "Context window",
+          "contextWindowPlaceholder": "e.g. 200000",
+          "contextWindowInvalid": "Context window must be a number.",
+          "sourceIdentity": "Source identity (read-only)",
+          "modelId": "Model ID",
+          "provider": "Provider",
+          "providerId": "Provider ID",
+          "modulePath": "Module path",
+          "saveChanges": "Save changes",
+          "saved": "Saved."
+        }
+      },
+      "modules": {
+        "count": "{count, plural, one {# module} other {# modules}}",
+        "noun": "module",
+        "plural": "modules",
+        "loading": "Loading modules…",
+        "empty": "No module you may offer here.",
+        "search": "Search module, agents, apps, workflows, offered…",
+        "readOnly": "Read-only: IAM does not let you change {name}.",
+        "descriptionGrant": "What <link>{name}</link> grants whoever holds it of each module, whole or item by item, within the workspace's offer{access, select, yes { ({accessName})} other {}}.",
+        "descriptionOffer": "{target, select, newOrganizations {What a new organization starts offering of each module (a copy, made once), whole or item by item} organization {What the workspaces of this organization may offer of each module, whole or item by item} other {What this workspace offers of each module, whole or item by item}}",
+        "columns": {
+          "module": "Module",
+          "kind": "Contents",
+          "offer": "Offered",
+          "items": "Items"
+        },
+        "offer": {
+          "whole": "Whole module",
+          "items": "Item by item",
+          "none": "Not offered"
+        },
+        "group": {
+          "whole": "Whole module",
+          "partial": "In part",
+          "none": "Not offered"
+        },
+        "itemsSummary": "{count, plural, one {# item} other {# items}}: {names}",
+        "kindPart": "{kind}: {whole, select, true {whole} other {{count, plural, one {# item} other {# items}}}}",
+        "bulk": {
+          "offer": "Offer",
+          "offerQuestion": "Offer {count} {noun} whole?",
+          "offerDetail": "{count, plural, one {Every kind of it is offered, what it adds later too, in one save.} other {Every kind of each is offered, what they add later too, in one save.}}",
+          "takeBack": "Take back",
+          "takeBackQuestion": "Take back {count} {noun}?",
+          "takeBackDetail": "Every kind and every item offered one by one is taken back, in one save."
+        },
+        "errors": {
+          "read": "Could not read what this workspace offers.",
+          "list": "Could not list them.",
+          "save": "Could not save the offer."
+        },
+        "saved": "{label} {on, select, true {added to} other {removed from}} {target, select, offer {the offer} named {{policy}} other {the policy}}.",
+        "foldKind": "{open, select, true {Fold} other {Unfold}} the {kind, select, agents {agents} apps {apps} workflows {workflows} pipelines {pipelines} other {jobs}} of {module}",
+        "foldContents": "{open, select, true {Fold} other {Unfold}} the contents of {module}",
+        "offerEvery": "Offer every {kind, select, agents {agent} apps {app} workflows {workflow} pipelines {pipeline} other {job}} of {module}",
+        "every": "Every {kind, select, agents {agent} apps {app} workflows {workflow} pipelines {pipeline} other {job}} of {module}",
+        "offerItem": "Offer {name}",
+        "offerAll": "Offer all of {module}",
+        "notListed": "Its items are not listed: offer them all."
+      },
+      "apps": {
+        "count": "{count, plural, one {# app} other {# apps}}",
+        "noun": "app",
+        "plural": "apps",
+        "loading": "Loading apps…",
+        "empty": {
+          "title": "No apps in this workspace",
+          "description": "No module of this workspace has an app you may open. Policies, in Access › Policies, decide who opens which app."
+        },
+        "search": "Search apps...",
+        "openInNewTab": "Open in new tab",
+        "columns": {
+          "app": "App",
+          "category": "Category",
+          "source": "Source",
+          "url": "URL"
+        }
+      },
+      "coreServices": {
+        "title": "Core Services",
+        "count": "{count, plural, one {# service} other {# services}}",
+        "noun": "service",
+        "plural": "services",
+        "exportSheet": "Services",
+        "loading": "Loading services…",
+        "empty": "No core service has levels here.",
+        "search": "Search service, level, action…",
+        "descriptionOrganization": "How far people go with each engine service in every workspace of this organization, admins included",
+        "descriptionWorkspace": "How far everyone here goes with each engine service, admins included; each person’s level applies below",
+        "descriptionGrant": "What <link>{name}</link> grants whoever holds it of each core service, up to a level, within the workspace's offer{access, select, yes { ({accessName})} other {}}.",
+        "columns": {
+          "service": "Service",
+          "access": "Access"
+        },
+        "saved": "{label}: {level}.",
+        "bulkSaved": "{count, plural, one {# service} other {# services}}: {level}.",
+        "errors": {
+          "read": "Could not read the core services.",
+          "save": "Could not save."
+        }
+      },
+      "orchestrations": {
+        "count": "{count, plural, one {# orchestration} other {# orchestrations}}",
+        "noun": "orchestration",
+        "plural": "orchestrations",
+        "loading": "Loading orchestrations…",
+        "empty": {
+          "title": "No orchestrations in this workspace",
+          "description": "The modules this workspace offers run no job, workflow or pipeline."
+        },
+        "search": "Search orchestrations...",
+        "hidden": "Only the modules this workspace offers are listed: {count} more {count, plural, one {orchestration belongs} other {orchestrations belong}} to others.",
+        "offerModule": "Offer a module in Modules",
+        "columns": {
+          "module": "Module",
+          "key": "Key"
+        },
+        "errors": {
+          "load": "Could not load the orchestrations (HTTP {status}).",
+          "loadWorkflows": "Could not load the workflows."
+        }
+      },
+      "datasets": {
+        "count": "{count, plural, one {# namespace} other {# namespaces}}",
+        "loading": "Loading datasets…",
+        "empty": "No dataset namespace.",
+        "search": {
+          "offered": "offered",
+          "notOffered": "not offered",
+          "closedAbove": "closed by the organization",
+          "gone": "gone"
+        },
+        "description": "The datasets {target, select, newOrganizations {a new organization starts offering its workspaces (a copy, made once)} organization {the workspaces of this organization may use} other {this workspace uses}}, by namespace{access, select, yes { (<link>{name}</link>)} other {}}.",
+        "columns": {
+          "namespace": "Namespace",
+          "tables": "Datasets",
+          "source": "Source",
+          "offered": "Offered",
+          "closedAbove": "Closed by the organization"
+        },
+        "sources": {
+          "own": "Its own",
+          "shared": "Shared",
+          "given": "Given",
+          "person": "A person's own",
+          "workspace": "Another workspace's",
+          "notGiven": "Not given"
+        },
+        "notes": {
+          "goneGiven": "No longer in the deployment: given here only.",
+          "goneClosed": "No longer in the deployment: closed here only.",
+          "holderGives": "Only who holds it gives it (the platform admin)."
+        },
+        "offered": "Offered",
+        "notOffered": "Not offered",
+        "wholeNamespace": "Whole namespace",
+        "someOf": "{offered} of {count, plural, one {# dataset} other {# datasets}}",
+        "bulk": {
+          "offer": "Offer",
+          "takeBack": "Take back",
+          "onDetail": "Their datasets come back, in one save.",
+          "offDetail": "Their datasets are hidden, agents included, in one save."
+        },
+        "errors": {
+          "read": "Could not read the datasets.",
+          "save": "Could not save."
+        },
+        "saved": "{name}: {state, select, givenWhole {given whole} offeredWhole {offered whole} takenBack {taken back} offered {offered} other {not offered}}.",
+        "bulkSaved": "{count, plural, one {# namespace} other {# namespaces}} {on, select, true {offered} other {taken back}}.",
+        "nouns": {
+          "namespace": "namespace",
+          "dataset": "dataset",
+          "item": "item"
+        },
+        "plurals": {
+          "namespace": "namespaces",
+          "dataset": "datasets",
+          "item": "items"
+        },
+        "thisChange": "this change",
+        "fold": "{open, select, true {Fold} other {Unfold}} the datasets of {name}",
+        "offerAll": "Offer all of {name}",
+        "offerItem": "Offer {name}",
+        "searchPlaceholder": "Search namespace, offered, not offered…"
+      },
+      "vectors": {
+        "count": "{count, plural, one {# collection} other {# collections}}",
+        "noun": "collection",
+        "plural": "collections",
+        "loading": "Loading collections…",
+        "empty": {
+          "title": "No platform vector collection.",
+          "description": "Collections placed in a workspace are its own: no offer closes them."
+        },
+        "searchPlaceholder": "Search collection, offered, not offered…",
+        "description": "The platform's vector collections {target, select, newOrganizations {a new organization starts offering its workspaces (a copy, made once)} organization {the workspaces of this organization may use} other {this workspace uses}}{access, select, yes { (<link>{name}</link>)} other {}}. {target, select, workspace {This workspace} other {A workspace}} always uses its own.",
+        "columns": {
+          "collection": "Collection",
+          "offered": "Offered",
+          "closedAbove": "Closed by the organization"
+        },
+        "notes": {
+          "goneGiven": "No longer in the vector store: given here only.",
+          "goneClosed": "No longer in the vector store: closed here only.",
+          "holderGives": "Only who holds it gives it (the platform admin)."
+        },
+        "offered": "Offered",
+        "notOffered": "Not offered",
+        "search": {
+          "offered": "offered",
+          "notOffered": "not offered",
+          "closedAbove": "closed by the organization",
+          "gone": "gone"
+        },
+        "bulk": {
+          "offer": "Offer",
+          "takeBack": "Take back",
+          "onDetail": "They show in Vectors again, in one save.",
+          "offDetail": "They are hidden from Vectors, agents included, in one save."
+        },
+        "errors": {
+          "read": "Could not read the collections.",
+          "save": "Could not save."
+        },
+        "saved": "{name}: {state, select, given {given} offered {offered} takenBack {taken back} other {not offered}}.",
+        "bulkSaved": "{count, plural, one {# collection} other {# collections}} {on, select, true {offered} other {taken back}}.",
+        "thisChange": "this change",
+        "offerItem": "Offer {name}"
+      },
+      "ontologies": {
+        "noun": "ontology",
+        "plural": "ontologies",
+        "badgeEvery": "Every file · {count}",
+        "badgeSome": "{offered} of {count, plural, one {# file} other {# files}}",
+        "loading": "Loading ontologies…",
+        "empty": "No ontology file is listed on this deployment.",
+        "searchPlaceholder": "Search ontologies, modules…",
+        "description": "The ontology files {target, select, newOrganizations {a new organization starts offering its workspaces (a copy, made once)} other {the workspaces of this organization may offer}}{access, select, yes { (<link>{name}</link>)} other {}}. {every, select, yes {Every file, the ones added later too: taking one back names the others.} other {Each workspace picks among them.}}",
+        "readOnly": "Read-only: IAM does not let you change {name}.",
+        "noAccessPolicy": "No access policy yet.",
+        "columns": {
+          "name": "Ontology",
+          "id": "Id",
+          "module": "Module",
+          "offered": "Offered",
+          "closedAbove": "Closed above"
+        },
+        "notes": {
+          "unavailable": "Unavailable in the current catalog: offered here only."
+        },
+        "offered": "Offered",
+        "notOffered": "Not offered",
+        "search": {
+          "closedAbove": "closed above"
+        },
+        "bulk": {
+          "offer": "Offer",
+          "takeBack": "Take back",
+          "onDetail": "Their workspaces may offer them, in one save.",
+          "offDetail": "No workspace reads them any more, in one save."
+        },
+        "errors": {
+          "read": "Could not read the ontology files.",
+          "save": "Could not save."
+        },
+        "saved": "{name}: {on, select, true {offered} other {not offered}}.",
+        "bulkSaved": "{count, plural, one {# ontology} other {# ontologies}} {on, select, true {offered} other {taken back}}.",
+        "thisChange": "this change",
+        "offerItem": "Offer {name}"
+      },
+      "files": {
+        "count": "{count, plural, one {# kind of files} other {# kinds of files}}",
+        "plural": "files",
+        "loading": "Loading files…",
+        "searchPlaceholder": "Search files, access…",
+        "saveButton": "{state, select, saved {Saved!} saving {Saving...} other {Save changes}}",
+        "columns": {
+          "files": "Files",
+          "access": "Access"
+        },
+        "workspaceFiles": {
+          "label": "Workspace Files",
+          "disabled": "The Files feature is not enabled on this deployment",
+          "above": "Each workspace’s own files: whether its workspaces may offer them",
+          "description": "The workspace's own files",
+          "everyone": "Everyone",
+          "nobody": "Nobody"
+        },
+        "descriptions": {
+          "org_files": "The organization's shared files",
+          "platform_files": "Files shared across the platform",
+          "system_files": "The deployment's own files, read only"
+        },
+        "givenByEach": "{what}, given by each workspace within what its admins hold",
+        "givenHere": "{label}, given to this workspace",
+        "setInEach": "Set in each workspace",
+        "setByDeployment": "Set by the deployment",
+        "modes": {
+          "off": "Off",
+          "read": "Read",
+          "write": "Read and write"
+        },
+        "modeHints": {
+          "off": "The people of this workspace do not get these files from it",
+          "read": "They list and read these files",
+          "write": "Members also write and delete them; Viewers read them"
+        },
+        "myFiles": {
+          "label": "My Files",
+          "description": "Every Member writes theirs; Viewers {viewers, select, read {read theirs} other {have none}}. A setting of the deployment, not of the workspace"
+        },
+        "errors": {
+          "read": "Could not read the files of this workspace.",
+          "save": "Could not save."
+        },
+        "draft": {
+          "conflicts": "Changed elsewhere since you began editing: saving keeps your choices.",
+          "unsaved": "Unsaved changes.",
+          "discard": "Discard changes"
+        }
+      },
+      "notInWorkspace": {
+        "title": "{label} is not available to you in this workspace",
+        "description": "Policies decide what you may use here, in Access › Policies."
+      }
+    },
     "organization": {
       "general": {
         "language": {
@@ -6407,7 +7769,576 @@
           "label": "Default language",
           "platformDefault": "The platform’s default",
           "hint": "The language of Nexus in the organization’s workspaces for people who have not chosen one in Account › Appearance."
+        },
+        "identity": {
+          "fields": {
+            "name": "Name",
+            "legal_name": "Legal name",
+            "registration_number": "Registration number",
+            "vat_number": "VAT number",
+            "website": "Website",
+            "contact_email": "Contact email",
+            "address_line1": "Address",
+            "address_line2": "Address, line 2",
+            "postal_code": "Postal code",
+            "city": "City",
+            "country": "Country"
+          },
+          "placeholders": {
+            "name": "Acme",
+            "legal_name": "Acme Holding SAS",
+            "registration_number": "SIREN, company number…",
+            "vat_number": "FR12345678901",
+            "website": "https://acme.com",
+            "contact_email": "contact@acme.com",
+            "address_line1": "Street and number",
+            "address_line2": "Building, floor…"
+          },
+          "hints": {
+            "name": "How the organization is shown in Nexus"
+          }
+        },
+        "saveError": {
+          "forbidden": "Only the organization’s administrators can change its details.",
+          "website": "The website is an http(s) address, such as https://example.com.",
+          "contactEmail": "The contact email is not an email address.",
+          "timezone": "The timezone is not one the server knows.",
+          "check": "Check {fields}.",
+          "generic": "The changes could not be saved."
+        },
+        "loading": "Loading...",
+        "title": "General",
+        "subtitle": "The organization’s identity, contact details, timezone and verified domains",
+        "saved": "Saved!",
+        "saving": "Saving...",
+        "save": "Save Changes",
+        "readFailed": "The organization could not be read.",
+        "draft": {
+          "conflicts": "Changed elsewhere since you began editing: {fields}. Saving keeps your version.",
+          "unsaved": "Unsaved changes.",
+          "discard": "Discard changes"
+        },
+        "logoAlt": "Organization logo",
+        "yourRole": " · Your role: {role}",
+        "brandingHint": "The logo and colors are set in <link>Branding</link>.",
+        "slug": {
+          "label": "Slug",
+          "hint": "Names the organization in its sign-in address"
+        },
+        "contact": "Contact",
+        "address": "Address",
+        "timezone": {
+          "title": "Timezone",
+          "label": "Timezone",
+          "hint": "Analytics periods (Today, Yesterday, This week, This month) start at midnight in this timezone, for the organization and each of its workspaces."
+        },
+        "domains": {
+          "title": "Verified domains",
+          "hint": "Email domains the organization proved it owns: people with these addresses are recognized as its own and sign in through its identity provider.",
+          "hidden": "Only the organization’s administrators see its domains.",
+          "readFailed": "The domains could not be read.",
+          "empty": "No verified domain yet.",
+          "pending": "{count} waiting for verification. ",
+          "manage": "Manage domains"
         }
+      },
+      "nav": {
+        "sections": {
+          "general": "General",
+          "branding": "Branding",
+          "workspaces": "Workspaces",
+          "users": "Users",
+          "groups": "Groups",
+          "analytics": "Analytics",
+          "policies": "Policies",
+          "features": "Features",
+          "core-services": "Core Services",
+          "modules": "Modules",
+          "agents": "Agents",
+          "apps": "Apps",
+          "datasets": "Datasets",
+          "files": "Files",
+          "models": "Models",
+          "ontologies": "Ontologies",
+          "orchestrations": "Orchestrations",
+          "search": "Search",
+          "vectors": "Vectors",
+          "domains": "Domains",
+          "servers": "Servers",
+          "services": "Services",
+          "billing": "Billing"
+        }
+      },
+      "layout": {
+        "desktopOnly": "Organization settings",
+        "backToWorkspace": "Back to workspace"
+      },
+      "analytics": {
+        "title": "Analytics",
+        "subtitle": "How the organization’s members use Nexus, across its workspaces"
+      },
+      "access": {
+        "thisOrganization": "This organization",
+        "workspaceScope": "Workspace: {name}",
+        "subtitle": {
+          "policies": "The policies of the organization and its workspaces, and who holds each",
+          "groups": "Groups of people here and in its workspaces, and what each holds"
+        }
+      },
+      "servers": {
+        "loadFailedStatus": "Failed to load the workspaces (HTTP {status}).",
+        "loadFailed": "Failed to load the workspaces.",
+        "empty": "No workspace in this organization."
+      },
+      "userNew": {
+        "subtitle": "Add someone to this organization. They are created at once and invited until they first sign in; an email that already has an account is linked to it. Their account is created at the identity provider if it does not exist yet.",
+        "theOrganization": "the organization"
+      },
+      "users": {
+        "inviteFailed": "Failed to invite member",
+        "remove": {
+          "title": "Remove {name} from the organization?",
+          "descriptionIn": "They leave every workspace of this organization ({workspaces}), its people, its org admins and its capability groups. Their account and level stay, with what they hold elsewhere.",
+          "description": "They leave every workspace of this organization, its people, its org admins and its capability groups. Their account and level stay, with what they hold elsewhere."
+        },
+        "loadMembershipsFailed": "Failed to load workspace memberships",
+        "updateWorkspacesFailed": "Failed to update workspaces",
+        "thisUser": "this user",
+        "removeFailed": "Failed to remove user",
+        "removeFromWorkspaces": "{count, plural, one {Remove this user from workspace: {names}?} other {Remove this user from workspaces: {names}?}}",
+        "noRole": "No role",
+        "noWorkspaces": "No workspaces",
+        "badge": "{count, plural, one {# user} other {# users}}",
+        "subtitle": "Manage who has access to this organization and its workspaces",
+        "exportPending": "Available once every role is read",
+        "create": "Create user",
+        "createForbidden": "Only organization admins can create users",
+        "searchPlaceholder": "Search name, email, role, workspace, organization, country...",
+        "searchLabel": "Search users",
+        "filtered": "{shown} of {count, plural, one {# user} other {# users}}",
+        "clearFilters": "Clear search and filters",
+        "loading": "Loading users...",
+        "emptyTitle": "No users yet",
+        "emptyBodyAdmin": "Add an existing account by email to grant organization access.",
+        "emptyBody": "Ask an organization admin to add users.",
+        "noMatch": "No users match the current search and filters",
+        "loadingShort": "Loading...",
+        "openUser": "Open user",
+        "editUser": "Edit {name}",
+        "userFallback": "user",
+        "removeTitle": "Remove from organization",
+        "removeUser": "Remove {name} from the organization",
+        "footnote": "Click a user to open their organization profile. Create user adds the person at once, invited until they first sign in; their account is made at the identity provider if it does not exist yet. Each person has one level (Member or Viewer) in all their workspaces; org admins reach every workspace of the organization.",
+        "pane": {
+          "resize": "Drag to resize workspaces pane",
+          "selected": "{count} selected",
+          "close": "Close pane",
+          "searchPlaceholder": "Search workspaces...",
+          "empty": "No organization workspaces yet.",
+          "noMatch": "No workspaces match \"{query}\"",
+          "saving": "Saving..."
+        }
+      },
+      "domains": {
+        "title": "Domains",
+        "subtitle": "Manage custom domains for your organization",
+        "add": "Add Domain",
+        "emptyTitle": "No custom domains configured",
+        "emptyBody": "Add a custom domain to use your own URL for the login page instead of nexus.app/org/your-slug/auth/login",
+        "comingSoon": "Custom domain management coming soon"
+      },
+      "services": {
+        "forbidden": {
+          "title": "Forbidden",
+          "body": "Platform admin role required. Ask a platform admin to grant it in Platform Settings > Users, or list the account under<code>users:</code>with <code>is_superadmin: true</code>in the config and restart the API."
+        },
+        "checkingAccess": "Checking access...",
+        "allServices": "All services",
+        "notFound": "Service not found.",
+        "embeddedFrom": ", embedded from {url}",
+        "openInNewTab": "Open in new tab",
+        "notEmbeddable": "<strong>{name}</strong> can’t be embedded here, it refuses to load inside a frame (<code>X-Frame-Options: DENY</code>). Open it in a new tab instead.",
+        "title": "Services",
+        "subtitle": "Platform services with a web UI, opened inside Nexus",
+        "error": {
+          "missing": "The API does not list services yet. Restart ABI to load the new endpoint.",
+          "status": "Failed to load services (HTTP {status}).",
+          "network": "Failed to load services. Please try again."
+        },
+        "searchPlaceholder": "Search services...",
+        "provider": "Provider",
+        "allProviders": "All providers",
+        "webUi": "Web UI",
+        "withWebUi": "With web UI",
+        "withoutWebUi": "Without web UI",
+        "meta": "{filtered, select, all {{total, plural, one {# service} other {# services}}} other {{shown} of {total, plural, one {# service} other {# services}}}} · {web} with a web UI",
+        "column": {
+          "service": "Service"
+        },
+        "empty": "No services",
+        "noMatch": "No services match the current search and filters",
+        "open": "Open {name}",
+        "openInTab": "Open {name} in a new tab"
+      },
+      "list": {
+        "loading": "Loading organizations...",
+        "redirecting": "Redirecting...",
+        "backToWorkspace": "Back to workspace",
+        "title": "Organizations",
+        "subtitle": "Select an organization to manage",
+        "emptyTitle": "No organizations found",
+        "emptyBody": "You have no organization to manage."
+      },
+      "branding": {
+        "loading": "Loading...",
+        "title": "Branding",
+        "subtitle": "Logos, colors, login page, and default theme for your organization",
+        "previewLogin": "Preview Login Page",
+        "saved": "Saved!",
+        "saving": "Saving...",
+        "save": "Save Changes",
+        "saveFailed": "Failed to save branding.",
+        "loadingBranding": "Loading branding...",
+        "upload": {
+          "tooLarge": "File too large (max 5MB)",
+          "failed": "Upload failed",
+          "uploading": "Uploading…"
+        },
+        "square": {
+          "title": "Square logo",
+          "upload": "Upload square logo",
+          "urlPlaceholder": "https://... or /organizations/Acme.png",
+          "hint": "The icon: the sidebar, the workspace lists, the settings."
+        },
+        "emoji": {
+          "label": "Emoji fallback",
+          "placeholder": "e.g. 🏢",
+          "hint": "Shown when there is no square logo."
+        },
+        "wide": {
+          "title": "Wide logo",
+          "empty": "No wide logo: the login page shows the square one.",
+          "upload": "Upload wide logo",
+          "urlPlaceholder": "https://... or /organizations/AcmeWide.png",
+          "hint": "The full logo: the login page header."
+        },
+        "colors": {
+          "title": "Brand colors",
+          "primary": "Primary color",
+          "primaryHint": "Buttons, links, focus border. e.g. #171C8F",
+          "accent": "Accent color",
+          "accentHint": "Hover state for primary button, and text and icons on light surfaces: it must read on white (4.5:1). e.g. #0072CE"
+        },
+        "font": {
+          "family": "Font family",
+          "familyHint": "CSS font-family (e.g. from reference login)",
+          "url": "Font URL",
+          "urlPlaceholder": "https://p.typekit.net/... or Google Fonts CSS URL",
+          "urlHint": "Optional: stylesheet URL to load the font (Typekit, Google Fonts)"
+        },
+        "background": {
+          "title": "Login page background",
+          "color": "Page background color",
+          "colorHint": "Fallback when no background image",
+          "image": "Background image URL",
+          "imageHint": "Full-page cover image",
+          "alt": "Background"
+        },
+        "card": {
+          "title": "Login card and inputs",
+          "background": "Card background",
+          "backgroundHint": "e.g. #FFFFFF (white)",
+          "text": "Card text color",
+          "textHint": "e.g. #25282A (dark). Auto if empty",
+          "input": "Input background",
+          "inputHint": "e.g. #F4F4F4 (light grey, reference) or #B1B3B3 (darker)",
+          "maxWidth": "Card max width",
+          "maxWidthHint": "Width of the login block (e.g. 440px)",
+          "padding": "Card padding",
+          "paddingHint": "CSS padding (top right bottom left)",
+          "radius": "Border radius (px)",
+          "radiusHint": "0 = sharp corners, 16 = corners"
+        },
+        "theme": {
+          "title": "Default workspace theme",
+          "description": "Force a theme for every workspace of this organization. Saved at once.",
+          "options": {
+            "light": {
+              "label": "Light",
+              "description": "Always light mode"
+            },
+            "dark": {
+              "label": "Dark",
+              "description": "Always dark mode"
+            },
+            "system": {
+              "label": "System",
+              "description": "Follow user preference"
+            }
+          },
+          "hint": "Open a workspace of this organization to see the theme applied."
+        },
+        "footer": {
+          "title": "Login page footer",
+          "text": "Custom footer text",
+          "textPlaceholder": "e.g. © 2026 Acme Corp - Confidential",
+          "textHint": "Optional line below the login card (e.g. copyright, disclaimer)",
+          "terms": "Show Terms & Privacy",
+          "termsHint": "By signing in, you agree to our Terms of Service and Privacy Policy",
+          "poweredBy": "Show \"Powered by NEXUS\"",
+          "poweredByHint": "Attribution below the login card"
+        }
+      },
+      "userProfile": {
+        "saveFailed": {
+          "profile": "The profile was not saved: {given, select, yes {{reason}} other {Failed to save}}",
+          "access": "{saved, select, profile {The profile was saved, but their access was not changed} other {Their access was not changed}}: {given, select, yes {{reason}} other {Failed to change it}}"
+        },
+        "fields": {
+          "organization": {
+            "label": "Organization",
+            "placeholder": "Organization"
+          },
+          "job_title": {
+            "label": "Job title",
+            "placeholder": "Job title"
+          },
+          "service_line": {
+            "label": "Service line",
+            "placeholder": "Service line"
+          },
+          "country": {
+            "label": "Country",
+            "placeholder": "Country"
+          },
+          "interest": {
+            "label": "Interest",
+            "placeholder": "Interests"
+          }
+        },
+        "loadFailedStatus": "Failed to load this user (HTTP {status}).",
+        "loadFailed": "Failed to load this user. Please try again.",
+        "loading": "Loading user...",
+        "refused": "Only the organization’s admins see its people.",
+        "notFound": "User not found.",
+        "removeFailed": "Failed to remove this user",
+        "picture": {
+          "invalidType": "Please upload a valid image file (PNG, JPG, GIF, or WEBP)",
+          "tooLarge": "File size must be less than 2MB",
+          "uploadFailed": "Failed to upload the picture",
+          "removeFailed": "Failed to remove the picture",
+          "upload": "Upload a picture for this organization",
+          "hint": "Organization picture (max 2MB): their account shows it when it has none.",
+          "remove": "Remove picture"
+        },
+        "saved": "Saved!",
+        "saving": "Saving...",
+        "save": "Save changes",
+        "cannotRemoveSelf": "You cannot remove yourself",
+        "removing": "Removing...",
+        "remove": "Remove from organization",
+        "draft": {
+          "conflicts": "Changed elsewhere since you began editing: {fields}. Saving keeps your version.",
+          "unsaved": "Unsaved changes.",
+          "discard": "Discard changes"
+        },
+        "accountNameHint": "The account name (Account Settings > Profile)",
+        "bio": "Bio",
+        "bioPlaceholder": "Bio in this organization"
+      },
+      "workspaces": {
+        "columns": {
+          "workspace": "Workspace",
+          "group": "Group",
+          "owner": "Owner",
+          "members": "Members",
+          "features": "Features",
+          "created": "Created"
+        },
+        "export": {
+          "slug": "Slug",
+          "excel": "Excel (.xlsx)"
+        },
+        "loadFailedStatus": "Failed to load workspaces (HTTP {status}).",
+        "loadFailed": "Failed to load workspaces. Please try again.",
+        "bulkFailed": "Failed to update (HTTP {status}).",
+        "badge": "{count, plural, one {# workspace} other {# workspaces}}",
+        "subtitle": "Workspaces of this organization. Click a row to open its settings.",
+        "edit": "Edit ({count})",
+        "createForbidden": "Only organization owners and admins can create workspaces",
+        "create": "Create workspace",
+        "searchPlaceholder": "Search name, slug, group, owner...",
+        "searchLabel": "Search workspaces",
+        "filtered": "{shown} of {count, plural, one {# workspace} other {# workspaces}}",
+        "clearFilters": "Clear search and filters",
+        "loading": "Loading workspaces...",
+        "emptyTitle": "No workspaces yet",
+        "emptyBody": "Use Create workspace at the top right to get started.",
+        "deselectAll": "Deselect all",
+        "noMatch": "No workspaces match the current search and filters",
+        "select": "Select {name}",
+        "noFeatures": "No features",
+        "footnote": "Members counts workspace members; org owners and admins reach every workspace anyway. Workspaces inherit the organization branding unless they set their own logo. Features lists the features the deployment enables; who may use each module and feature in a workspace is decided by policies, on Roles & permissions.",
+        "bulk": {
+          "property": {
+            "workspace_group": "Group"
+          },
+          "propertyLower": {
+            "workspace_group": "group"
+          },
+          "failed": "Failed to update workspaces",
+          "title": "Edit {count, plural, one {# workspace} other {# workspaces}}",
+          "description": "The value replaces the current one on every selected workspace.",
+          "applying": "Applying...",
+          "confirm": "Confirm on {count, plural, one {# workspace} other {# workspaces}}",
+          "validate": "Validate",
+          "set": "Set {property} to <strong>{value}</strong> on {count, plural, one {# workspace} other {# workspaces}}?",
+          "clear": "Clear the {property} of {count, plural, one {# workspace} other {# workspaces}}? They will list under <strong>{group}</strong>.",
+          "irreversible": "This cannot be undone in one step.",
+          "propertyLabel": "Property",
+          "newValue": "New {property}",
+          "emptyPlaceholder": "{group} when empty"
+        },
+        "groupSelect": {
+          "noGroup": "{others} (no group)",
+          "triggerLabel": "Workspace group: {group}",
+          "searchPlaceholder": "Search or create group…",
+          "searchLabel": "Search workspace groups",
+          "listLabel": "Workspace group",
+          "create": "Create “{name}”",
+          "hint": "Type a name to create a new group."
+        },
+        "instances": {
+          "kinds": {
+            "agents": "Agents",
+            "apps": "Apps",
+            "ontologies": "Ontologies",
+            "mapFeeds": "Map feeds",
+            "basemaps": "Basemaps"
+          },
+          "kindsLower": {
+            "agents": "agents",
+            "apps": "apps",
+            "ontologies": "ontologies",
+            "mapFeeds": "map feeds",
+            "basemaps": "basemaps"
+          },
+          "searchLabel": "Search {kind}",
+          "emptyKind": "No {kind} in the deployment catalog.",
+          "count": "({shown} of {total})",
+          "searchPlaceholder": "Search {kind}…",
+          "noMatch": "No matching {kind}.",
+          "title": "Instances",
+          "description": "Optional roster beyond platform defaults. Office agents still follow enabled features at sync; pick client agents, apps, ontologies and map layers here.",
+          "loadFailed": "Could not load the instance catalog. You can add instances later via config or settings.",
+          "loading": "Loading instance catalog…",
+          "defaultAgent": "Default chat agent"
+        },
+        "ownerSelect": {
+          "noun": {
+            "admin": "Workspace admin",
+            "owner": "Workspace owner"
+          },
+          "loading": "Loading members…",
+          "select": {
+            "admin": "Select the workspace admin…",
+            "owner": "Select owner…"
+          },
+          "triggerLabel": "{noun}: {value}",
+          "searchPlaceholder": "Search members…",
+          "searchLabel": "Search organization members",
+          "noMatch": "No matching members."
+        }
+      },
+      "workspaceNew": {
+        "logo": {
+          "invalidType": "Please choose a PNG, JPG, GIF, WEBP or SVG image.",
+          "tooLarge": "The logo must be less than 5MB.",
+          "uploadFailed": "Workspace created, but the logo could not be uploaded: {reason}. Upload it from the workspace settings.",
+          "choose": "Choose a logo",
+          "hint": "Logo: PNG, JPG, GIF, WEBP or SVG, max 5MB, uploaded when the workspace is created. Without a logo, the first letter of the name is shown.",
+          "remove": "Remove logo"
+        },
+        "failedStatus": "Failed to create the workspace (HTTP {status}).",
+        "failed": "Failed to create the workspace",
+        "title": "Create workspace",
+        "subtitle": "Add a workspace to this organization. Pick its workspace admin (you, by default) and optional instances; org admins reach every workspace.",
+        "creating": "Creating...",
+        "create": "Create workspace",
+        "placeholderName": "New workspace",
+        "slug": "Slug",
+        "slugInvalid": "Lowercase letters, digits and dashes; at least two characters, no dash at either end.",
+        "group": "Workspace Group",
+        "admin": "Workspace admin",
+        "descriptionPlaceholder": "What is this workspace for?",
+        "colors": {
+          "title": "Colors",
+          "primary": "Primary Color",
+          "current": "Current: {color}",
+          "custom": "Custom color",
+          "accent": "Accent Color",
+          "notSet": "Not set"
+        }
+      },
+      "billing": {
+        "plans": {
+          "free": {
+            "name": "Free",
+            "price": "$0",
+            "period": "/month",
+            "description": "For individuals getting started"
+          },
+          "pro": {
+            "name": "Pro",
+            "price": "$29",
+            "period": "/month",
+            "description": "For professionals and small teams"
+          },
+          "enterprise": {
+            "name": "Enterprise",
+            "price": "Custom",
+            "period": "",
+            "description": "For organizations at scale"
+          }
+        },
+        "features": {
+          "oneWorkspace": "1 workspace",
+          "aiMessages100": "100 AI messages/month",
+          "communitySupport": "Community support",
+          "basicIntegrations": "Basic integrations",
+          "fiveWorkspaces": "5 workspaces",
+          "unlimitedMessages": "Unlimited AI messages",
+          "prioritySupport": "Priority support",
+          "allIntegrations": "All integrations",
+          "apiAccess": "API access",
+          "customAgents": "Custom agents",
+          "unlimitedWorkspaces": "Unlimited workspaces",
+          "unlimitedEverything": "Unlimited everything",
+          "dedicatedSupport": "Dedicated support",
+          "customIntegrations": "Custom integrations",
+          "ssoSaml": "SSO & SAML",
+          "onPremise": "On-premise option",
+          "sla": "SLA guarantee"
+        },
+        "fetchFailed": "Failed to fetch billing info",
+        "upgradeFailed": "Failed to upgrade plan",
+        "paymentFailed": "Failed to add payment method",
+        "title": "Billing & Subscription",
+        "subtitle": "Manage your organization’s subscription and billing",
+        "unavailable": "Feature Not Available",
+        "currentPlan": "Current Plan",
+        "usage": "Usage this month",
+        "usageValue": "{used} / {limit} messages",
+        "available": "Available Plans",
+        "popular": "Popular",
+        "processing": "Processing...",
+        "upgrade": "Upgrade",
+        "paymentMethod": "Payment Method",
+        "noPaymentMethod": "No payment method",
+        "addPaymentHint": "Add a payment method to upgrade",
+        "addCard": "Add Card",
+        "history": "Billing History",
+        "noInvoices": "No invoices yet. Your billing history will appear here after you upgrade."
       }
     },
     "platform": {
@@ -8196,7 +10127,10 @@
           "configure": "Configure",
           "offerRow": "Offer {name}",
           "notOfferedByPlatform": "The platform does not offer it: offer it there (Platform) first.",
-          "configureRow": "Configure {name} →"
+          "configureRow": "Configure {name} →",
+          "noun": "feature",
+          "plural": "features",
+          "thisChange": "this change"
         },
         "noAccess": "You cannot manage access on the platform.",
         "offer": {
@@ -8833,9 +10767,1265 @@
     }
   },
   "admin": {},
-  "access": {},
-  "people": {},
-  "invitations": {},
+  "access": {
+    "roles": {
+      "owner": "Owner",
+      "admin": "Admin",
+      "member": "Member",
+      "viewer": "Viewer"
+    },
+    "searchSources": {
+      "features": {
+        "chat": {
+          "label": "Chats",
+          "description": "Conversation titles"
+        },
+        "apps": {
+          "label": "Apps",
+          "description": "Apps in the workspace catalog"
+        },
+        "slides": {
+          "label": "Slides",
+          "description": "Presentation titles"
+        },
+        "documents": {
+          "label": "Documents",
+          "description": "Document titles"
+        },
+        "sheets": {
+          "label": "Sheets",
+          "description": "Workbook titles"
+        },
+        "files": {
+          "label": "Files",
+          "description": "File names in Workspace Files"
+        },
+        "datasets": {
+          "label": "Datasets",
+          "description": "Dataset names and columns"
+        },
+        "vectors": {
+          "label": "Vectors",
+          "description": "Vector collection names"
+        },
+        "ontology": {
+          "label": "Ontology",
+          "description": "Classes, properties and individuals of the workspace ontologies"
+        },
+        "graph": {
+          "label": "Knowledge graph",
+          "description": "Labels and definitions in the graphs this workspace can read"
+        },
+        "maps": {
+          "label": "Maps",
+          "description": "Map layers"
+        },
+        "agents": {
+          "label": "Agents",
+          "description": "Agents available in the workspace"
+        }
+      },
+      "engines": {
+        "wikipedia": "Wikipedia articles (free API)",
+        "duckduckgo": "DuckDuckGo instant answers (free API)"
+      },
+      "web": {
+        "label": "Web",
+        "description": "Web engines and private sources — the query leaves Nexus"
+      },
+      "groups": {
+        "topic": "Custom",
+        "feature": "Workspace",
+        "web": "Web"
+      },
+      "loadTopicsFailed": "Could not load search topics"
+    },
+    "levels": {
+      "label": {
+        "none": "None",
+        "read": "Read",
+        "write": "Write",
+        "admin": "Admin"
+      },
+      "hint": {
+        "cap": {
+          "none": "Denied: nobody under this policy uses it, admins included, whatever another policy grants.",
+          "admin": "No cap: each person’s level decides.",
+          "other": "Nobody in the workspace goes beyond {level, select, read {Read} write {Write} other {Admin}}, admins included; each person’s level still applies below."
+        },
+        "grant": {
+          "none": "This policy grants nothing of it.",
+          "other": "Whoever holds this policy goes up to {level, select, read {Read} write {Write} other {Admin}}, within the workspace’s offer."
+        }
+      }
+    },
+    "workspaceOffer": {
+      "kinds": {
+        "agents": "Agents",
+        "apps": "Apps",
+        "workflows": "Workflows",
+        "pipelines": "Pipelines",
+        "jobs": "Jobs"
+      },
+      "graphs": {
+        "none": "No graph of another workspace or of the platform is given.",
+        "given": "{read, plural, one {# graph} other {# graphs}} given to read, {write} of them to write.",
+        "readAll": "Every graph of its organization is read, the ones made later too.",
+        "writeAll": "Every graph of its organization is written too.",
+        "ownExcluded": "Its own graphs are excluded.",
+        "createClosed": "Creating graphs is closed."
+      },
+      "maps": {
+        "feeds": {
+          "every": "Every map feed of the platform, the ones added later too.",
+          "named": "{count, plural, one {# map feed} other {# map feeds}} of the platform.",
+          "none": "No map feed of the platform.",
+          "closed": "{count, plural, one {# map feed} other {# map feeds}} of the platform not used here.",
+          "shared": "{count, plural, one {# map feed} other {# map feeds}} shared by other workspaces."
+        },
+        "basemaps": {
+          "every": "Every basemap of the platform, the ones added later too.",
+          "named": "{count, plural, one {# basemap} other {# basemaps}} of the platform.",
+          "none": "No basemap of the platform.",
+          "closed": "{count, plural, one {# basemap} other {# basemaps}} of the platform not used here.",
+          "shared": "{count, plural, one {# basemap} other {# basemaps}} shared by other workspaces."
+        }
+      }
+    },
+    "offer": {
+      "fileModes": {
+        "off": "Off",
+        "read": "Read",
+        "write": "Read and write"
+      },
+      "noAnswer": "the platform did not answer",
+      "timeout": "the platform did not answer in time",
+      "featuresRefused": "You may not read the features of this workspace.",
+      "featuresFailed": "The features could not be read: {reason}.",
+      "readFailed": "Could not read what this workspace offers.",
+      "listFailed": "Could not list them.",
+      "saveFailed": "Could not save the offer.",
+      "loading": "Loading the workspace’s offer…",
+      "thisWorkspace": "this workspace",
+      "added": "{label} added to the offer.",
+      "removed": "{label} removed from the offer.",
+      "fileModeDone": "{label}: {mode}.",
+      "offerItem": "Offer {label}",
+      "aria": "Workspace offer",
+      "title": "What this workspace offers",
+      "intro": "Everyone in {who} reaches what is on here; their level (Viewer, Member, Workspace admin) decides what they may do with it. It is also the workspace’s ceiling: nothing given here reaches beyond it. A module added to the platform is offered nowhere until it is turned on here.",
+      "readOnly": "Read-only: IAM does not let you change {name}.",
+      "noPolicy": "This workspace has no access policy yet.",
+      "features": {
+        "heading": "Features",
+        "loading": "Loading the features…",
+        "none": "No feature is enabled on this deployment.",
+        "notOffered": "Not offered by the organization"
+      },
+      "files": {
+        "heading": "Files",
+        "intro": "What the people of this workspace open beside its own files. Read and write lets a Member write; a Viewer still only reads.",
+        "workspaceFiles": "Workspace Files",
+        "myFiles": "My Files: every Member writes theirs; Viewers {viewers, select, read {read theirs} other {have none}} (a setting of the deployment)."
+      },
+      "graphs": {
+        "heading": "Graphs",
+        "intro": "The graphs of other workspaces or of the platform its people read, or write (a Viewer still only reads), and what it closes of its own.",
+        "link": "Change them in Settings › Graphs"
+      },
+      "maps": {
+        "heading": "Maps",
+        "intro": "The feeds and basemaps of the platform its people read on its map, and those other workspaces share with it. Its admins still hide any of them in the workspace.",
+        "link": "Change them in Settings › Maps"
+      },
+      "models": {
+        "heading": "Models",
+        "intro": "The chat models used here, within each person’s model set. An agent built on another model runs on the default; one with a provider of its own on another model is refused.",
+        "every": "Every model",
+        "everyOn": "Every model is used here.",
+        "everyOff": "Limited to some models.",
+        "everyClosed": "{name} names some models only",
+        "use": "Use {model}",
+        "added": "{model} added to the models.",
+        "removed": "{model} removed from the models.",
+        "closed": "Not offered by {name}: open it there first",
+        "last": "The last model: use every model instead",
+        "default": "Default model",
+        "defaultDone": "{model} is the default model."
+      },
+      "ontologies": {
+        "heading": "Ontologies",
+        "intro": "The ontology files its people read here, as in Settings › Ontologies. An administrator of its organization adds one; a workspace admin may take one back.",
+        "none": "No ontology file is listed on this deployment.",
+        "every": "Every ontology",
+        "everyLabel": "Every ontology, including future ontologies",
+        "everyOn": "Every ontology is offered, including future ontologies.",
+        "everyOff": "Every ontology is off: switch on the ones this workspace uses.",
+        "everyClosed": "{name} names some ontologies only",
+        "unavailable": "Unavailable in the current catalog"
+      },
+      "search": {
+        "heading": "Search sources",
+        "intro": "What the search reads here. A web engine sends the query outside the platform.",
+        "web": "Web · {engine}",
+        "offer": "Offer {label} to the search"
+      },
+      "kinds": {
+        "agents": {
+          "none": "No module has agents you may offer here.",
+          "offerEvery": "Offer every agent of {module}",
+          "every": "Every agent of {module}",
+          "of": "Agents of {module}"
+        },
+        "apps": {
+          "none": "No module has apps you may offer here.",
+          "offerEvery": "Offer every app of {module}",
+          "every": "Every app of {module}",
+          "of": "Apps of {module}"
+        },
+        "workflows": {
+          "none": "No module has workflows you may offer here.",
+          "offerEvery": "Offer every workflow of {module}",
+          "every": "Every workflow of {module}",
+          "of": "Workflows of {module}"
+        },
+        "pipelines": {
+          "none": "No module has pipelines you may offer here.",
+          "offerEvery": "Offer every pipeline of {module}",
+          "every": "Every pipeline of {module}",
+          "of": "Pipelines of {module}"
+        },
+        "jobs": {
+          "none": "No module has jobs you may offer here.",
+          "offerEvery": "Offer every job of {module}",
+          "every": "Every job of {module}",
+          "of": "Jobs of {module}"
+        }
+      },
+      "wholeModule": "Whole module",
+      "itemByItem": "Item by item",
+      "notListed": "Its items are not listed: offer the whole module."
+    },
+    "groups": {
+      "columns": {
+        "name": "Group",
+        "kind": "Kind",
+        "owner": "Owner",
+        "members": "Members"
+      },
+      "back": "Groups",
+      "create": "Create group",
+      "searchPlaceholder": "Search name, id, owner…",
+      "searchLabel": "Search groups",
+      "tableAria": "Groups",
+      "rowTitle": "Open its members and what it holds",
+      "openNamed": "Open {name}",
+      "deleteNamed": "Delete {name}",
+      "noMatch": "No groups match the current search and filters",
+      "empty": "No groups.",
+      "deleteConfirm": {
+        "title": "Delete {name}?",
+        "thisGroup": "this group",
+        "description": "Its members lose what it gave them. Its policies stay, attached to no one through it.",
+        "confirm": "Delete group"
+      },
+      "page": {
+        "memberKind": "{kind, select, service_account {Service account} group {Group} other {Person}}",
+        "memberAdded": "{name} added to the group.",
+        "memberRemoved": "{name} removed from the group.",
+        "policiesAttached": "{count, plural, one {{name} attached at {where}.} other {# policies attached at {where}.}}",
+        "createdBut": "The group was created, but: {error}",
+        "saved": "Saved.",
+        "openGroup": "Open the group",
+        "newGroup": "New group",
+        "ownedBy": "Owned by {name}",
+        "readOnlyHere": "· read-only here: it changes at its level",
+        "newIntro": "Name the group, then attach its policies and add its members below.",
+        "nameAria": "Group name",
+        "namePlaceholder": "Its name, e.g. Analysts",
+        "descriptionAria": "Group description",
+        "descriptionPlaceholder": "What the group is for, e.g. The analysts of the sales team",
+        "policies": {
+          "title": "Policies",
+          "descNew": "The policies it will hold, at {where}.",
+          "descAbove": "Owned above: its policies change at its level.",
+          "descHeld": "The policies it holds, at every level you may list.",
+          "attach": "Attach policies",
+          "none": "No policy yet.",
+          "policy": "Policy",
+          "scope": "Scope",
+          "scopeTitle": "Where it applies",
+          "removeNamed": "Remove {name}",
+          "empty": "Nothing you may list is attached to this group."
+        },
+        "members": {
+          "descOwned": "Who is in the group: each holds what it holds.",
+          "descElsewhere": "Owned elsewhere: its members change at its level.",
+          "add": "Add member",
+          "noneYet": "No members yet.",
+          "none": "No members.",
+          "member": "Member",
+          "kind": "Kind",
+          "joined": "Joined at",
+          "joinedUnknown": "Joined before IAM kept the date",
+          "openNamed": "Open {name}",
+          "removeNamed": "Remove {name}"
+        },
+        "idp": {
+          "intro": "Identity provider group claims: people whose provider sends one of them join this group when they sign in.",
+          "from": "<mono>{claim}</mono> from {provider}",
+          "unmapNamed": "Unmap {claim}",
+          "unmapTitle": "Remove the claim {claim} from {provider}?",
+          "unmapDescription": "People whose provider sends it no longer join this group when they sign in.",
+          "none": "No mapping.",
+          "providerAria": "Identity provider",
+          "noProvider": "No provider configured",
+          "claimAria": "Group claim value",
+          "claimPlaceholder": "Value of the group claim",
+          "map": "Map group"
+        },
+        "addMembers": {
+          "title": "Add members",
+          "whereNew": "the new group",
+          "description": "Type a name, an email or an id: whom you pick joins the group."
+        }
+      }
+    },
+    "serviceAccounts": {
+      "columns": {
+        "name": "Service account",
+        "kind": "Kind",
+        "status": "Status",
+        "keys": "Active keys"
+      },
+      "accountKind": "{kind, select, module {module} builtin {builtin} custom {custom} other {{kind}}}",
+      "status": "{status, select, active {active} suspended {suspended} deleted {deleted} other {{status}}}",
+      "create": "Create service account",
+      "nameAria": "Service account name",
+      "namePlaceholder": "Name of a new service account (a script, CI)",
+      "searchPlaceholder": "Search name, kind, status…",
+      "searchLabel": "Search service accounts",
+      "tableAria": "Service accounts",
+      "rowTitle": "Show its keys",
+      "hideKeys": "Hide keys",
+      "showKeys": "Show keys",
+      "keysOf": "Keys of {name}",
+      "suspend": "Suspend",
+      "suspendNamed": "Suspend {name}",
+      "suspendTitle": "Suspend {name}?",
+      "suspendBuiltin": "{name} is one of the platform's own accounts: what runs as it stops at once, until it is resumed.",
+      "suspendCustom": "Its keys stop working at once, until it is resumed.",
+      "resume": "Resume",
+      "resumeNamed": "Resume {name}",
+      "deleteNamed": "Delete {name}",
+      "noMatch": "No service accounts match the current search and filters",
+      "empty": "No service accounts.",
+      "deleteConfirm": {
+        "title": "Delete service account?",
+        "description": "Deleting <strong>{name}</strong> revokes its keys and detaches its policies.",
+        "confirm": "Delete service account"
+      },
+      "policies": {
+        "title": "Service-account policies",
+        "intro": "What IAM's own accounts and each module act with. Managed by IAM and the module approvals: read-only, and shown nowhere else.",
+        "policy": "Policy",
+        "statements": "Statements"
+      },
+      "keys": {
+        "newTitle": "New key for {name}",
+        "rotatedTitle": "Rotated key for {name}",
+        "descriptionAria": "Key description",
+        "descriptionPlaceholder": "What the key is for (prod, ci)",
+        "create": "Create key",
+        "key": "Key",
+        "expires": "Expires",
+        "lastUsed": "Last used",
+        "status": "{status, select, active {active} revoked {revoked} expired {expired} other {{status}}}",
+        "rotate": "Rotate",
+        "rotateNamed": "Rotate {prefix}",
+        "rotateTitle": "Rotate the key {prefix}…?",
+        "rotateDescription": "A new key is shown once; this one stops working at once. Whatever uses it must take the new one.",
+        "revoke": "Revoke",
+        "revokeNamed": "Revoke {prefix}",
+        "revokeTitle": "Revoke the key {prefix}…?",
+        "revokeDescription": "It stops working at once, for good.",
+        "none": "No keys."
+      },
+      "secret": {
+        "warning": "Copy this key now. It is shown only once: IAM keeps a hash, so it cannot be shown again.",
+        "done": "I have copied it"
+      }
+    },
+    "people": {
+      "membersFailed": "The members could not be read ({error}): roles are shown from what is attached here, and cannot be changed.",
+      "groupMembersFailed": "The members of {name} could not be read ({error}): what the group gives them is not shown.",
+      "filterLabel": "Filter people",
+      "findPlaceholder": "Find a person by name, email or id",
+      "filterPlaceholder": "Filter by name, email or id",
+      "columns": {
+        "who": "Who",
+        "policies": "Policies here",
+        "viaGroups": "Through groups"
+      },
+      "openNamed": "Open {name}",
+      "kind": "{kind, select, group {group} service_account {service account} other {{kind}}}",
+      "roleOf": "Role of {name}",
+      "noRole": "No role",
+      "inheritedTitle": "Organization owners and admins reach every workspace of the organization. Change it in the organization's settings.",
+      "fromOrganization": "from organization",
+      "withRoleTitle": "IAM attaches these with the role and removes them with it.",
+      "withRole": "With the role: {name}",
+      "confirmDetach": "Confirm detach",
+      "keep": "Keep",
+      "detachNamed": "Detach {policy} from {name}",
+      "nobodyMatches": "Nobody matches.",
+      "nobodyHolds": "Nobody holds a role or a policy here.",
+      "othersAria": "Others found",
+      "othersHeading": "Others found: they hold nothing at the platform",
+      "person": {
+        "heldFailed": "What they hold could not be read ({error}).",
+        "groupsFailed": "Their groups could not be read ({error}).",
+        "groupFailed": "What {name} gives could not be read ({error}).",
+        "rolesAria": "Roles and policies",
+        "rolesHeading": "Roles and policies, at every level",
+        "empty": "They hold nothing you may list.",
+        "attachAria": "Attach a policy to them",
+        "attachHeading": "Attach a policy",
+        "at": "At",
+        "attachAt": "Attach at",
+        "groups": "Groups",
+        "noGroup": "In no group you may see."
+      },
+      "accessUnavailable": "<strong>Access unavailable.</strong> {error}"
+    },
+    "viewAs": {
+      "button": "View as {name}",
+      "description": "Open a workspace as {name} sees it: what they may use and read there. A banner lets you stop the view.",
+      "start": "Start",
+      "starting": "Starting…",
+      "workspaceAria": "Workspace to view",
+      "unavailable": {
+        "notSignedIn": "{name} has not signed in to Nexus yet: a view needs their first sign-in.",
+        "noWorkspace": "{name} is in no workspace to view.",
+        "refused": "You may not view as {name} in any of their workspaces."
+      },
+      "readFailed": "Could not read the workspaces to view.",
+      "startFailed": "Could not start the view.",
+      "noDescription": "The server did not describe the view."
+    },
+    "kit": {
+      "tablePager": {
+        "nav": "Table pages",
+        "rowsPerPage": "Rows per page",
+        "previousPage": "Previous page",
+        "nextPage": "Next page",
+        "rows": "Rows {start}–{end} of {total}",
+        "rowsOpen": "Rows {start}–{end}",
+        "page": "Page {page} of {count}",
+        "pageOpen": "Page {page}",
+        "loading": "Loading rows…",
+        "empty": "No rows on this page"
+      },
+      "settingsTable": {
+        "clear": "Clear search and filters",
+        "noMatch": "No {noun} match the current search and filters",
+        "noMatchRows": "No result matches the current search and filters"
+      },
+      "settingsUi": {
+        "backTo": "Back to {label}"
+      },
+      "settingsReload": {
+        "title": "Reload: skip the 24h cache and fetch this page's data again"
+      },
+      "bulkAccess": {
+        "selectNone": "Select no {noun}",
+        "selectEvery": "Select every {noun}",
+        "selectRow": "Select {label}",
+        "skipped": "{skipped} of the {total} {noun} cannot take {change} and {skipped, plural, one {stays as it is} other {stay as they are}}.",
+        "thisLevel": "this level",
+        "selected": "{count} {noun} selected",
+        "clearSelection": "Clear selection",
+        "oneSave": "The change is made in one save.",
+        "onOffQuestion": "{word} {count} {noun}?",
+        "setAccessTo": "Set access to",
+        "levelQuestion": "Set access to {level} for {count} {noun}?",
+        "levelDetail": "Their access changes in one save.",
+        "levelDetailNone": "Their access changes in one save: None takes {count, plural, one {it} other {them}} out.",
+        "setTo": "Set to {level}",
+        "selectNoneRows": "Deselect all rows",
+        "selectEveryRow": "Select all rows"
+      },
+      "accessLevels": {
+        "none": "None",
+        "read": "Read",
+        "write": "Write",
+        "admin": "Admin"
+      },
+      "levels": {
+        "platform": "Platform",
+        "organization": "Organization",
+        "organizations": "Organizations",
+        "workspace": "Workspace",
+        "account": "Account",
+        "groups": {
+          "access": "Access",
+          "features": "Features",
+          "otherOrganizations": "Other organizations"
+        },
+        "featuresPages": "the Features pages",
+        "noMatch": "No page matches.",
+        "search": "Search settings",
+        "searchPlaceholder": "Search settings…",
+        "resizeNav": "Drag to resize settings navigation",
+        "subgroupToggle": "{open, select, true {Fold} other {Unfold}} {label}"
+      },
+      "settingsHeader": {
+        "logOut": "Log out",
+        "levels": "Settings levels",
+        "backToWorkspace": "Back to workspace",
+        "tabTitle": "{label}: {name}"
+      },
+      "pageDescriptions": {
+        "workspace": {
+          "general": "Name, slug, group and wallpaper of this workspace",
+          "users": "The members of this workspace and their role",
+          "groups": "Groups of people, to give rights to many at once",
+          "analytics": "How members use this workspace",
+          "policies": "The policies that decide who may do what here",
+          "features": "The Nexus features a policy grants, and up to which level",
+          "core-services": "How far people go with each engine service: graphs, files, vectors…",
+          "modules": "What a policy grants of each module: its agents, apps and workflows",
+          "agents": "The agents you may use here, and those this workspace builds",
+          "apps": "The module apps you may open here",
+          "datasets": "The datasets this workspace uses, by namespace",
+          "files": "The files and drives this workspace uses",
+          "graphs": "The knowledge graphs this workspace reads and writes",
+          "maps": "The feeds and layers drawn on Maps",
+          "models": "The chat models used here, and the default one",
+          "ontologies": "The ontologies available in this workspace",
+          "search": "What Search looks into: its sources and topics",
+          "skills": "Reusable prompts, run in the chat with /{slug}",
+          "vectors": "The vector collections this workspace uses",
+          "workflows": "The module workflows and pipelines of this workspace",
+          "orchestrations": "Jobs, workflows and pipelines of the modules this workspace offers"
+        },
+        "organization": {
+          "general": "Name and identity of the organization",
+          "branding": "Logos and colours of the organization",
+          "workspaces": "The workspaces of this organization",
+          "users": "The members of the organization and their role",
+          "groups": "Groups of people, to give rights to many at once",
+          "analytics": "How members use the organization’s workspaces",
+          "policies": "The policies that decide who may do what, here and in its workspaces",
+          "features": "The Nexus features its workspaces may offer, and up to which level",
+          "core-services": "How far people go with each engine service, in every workspace",
+          "modules": "What its workspaces may offer of each module",
+          "agents": "The module agents its workspaces may offer",
+          "apps": "The module apps its workspaces may offer",
+          "orchestrations": "Jobs, workflows and pipelines of the modules its workspaces may offer",
+          "datasets": "The dataset namespaces it closes for its workspaces",
+          "vectors": "The vector collections it closes for its workspaces",
+          "models": "The chat models its workspaces may use",
+          "search": "The search sources its workspaces may offer",
+          "files": "The files its workspaces may give their people",
+          "ontologies": "The ontology files its workspaces may offer",
+          "domains": "The email domains of the organization",
+          "servers": "The servers of the organization",
+          "services": "Platform services with a web UI",
+          "billing": "Plan and invoices"
+        },
+        "platform": {
+          "general": "Name and identity every organization shares",
+          "theme": "Every component of the design kit, in its states",
+          "organizations": "Every organization on the platform",
+          "users": "Every account, and what each holds at every level",
+          "workflows": "Every workflow and pipeline of the modules, read only",
+          "access-groups": "Groups of people, to give rights to many at once",
+          "access-policies": "The policies that decide who may do what, at every level",
+          "access-features": "The Nexus features an organization offers its workspaces",
+          "access-core-services": "How far an organization’s people go with each engine service",
+          "access-modules": "What an organization offers of each module",
+          "features-agents": "The module agents the workspaces of an organization may offer",
+          "features-apps": "The module apps the workspaces of an organization may offer",
+          "features-orchestrations": "The jobs, workflows and pipelines an organization’s workspaces may offer",
+          "features-datasets": "The dataset namespaces an organization closes for its workspaces",
+          "features-files": "The files the workspaces of an organization may give their people",
+          "features-models": "The chat models the workspaces of an organization may use",
+          "features-ontologies": "The ontology files the workspaces of an organization may offer",
+          "features-search": "The search sources the workspaces of an organization may offer",
+          "features-vectors": "The vector collections an organization closes for its workspaces",
+          "access-service-accounts": "The accounts modules and scripts act as",
+          "access-approvals": "What each module asks to do, approved before it runs",
+          "access-simulator": "Ask whether someone may do something, and why",
+          "models": "Who may chat with which model",
+          "system-layers": "The ABI code as layered planes",
+          "system-diagrams": "The ABI code as a diagram",
+          "drives": "Where the platform stores files",
+          "tables": "The raw tables of the Nexus database",
+          "system-overview": "Health of the kernel services, modules and the NATS network",
+          "system-services": "Kernel services and their adapters",
+          "system-modules": "Engine and remote modules, their leases and readiness",
+          "system-agents": "Agents of the engine and of remote modules",
+          "system-orchestrations": "Jobs and workflows of the modules: their schedules, runs and failures",
+          "system-nats": "The broker, its connections and JetStream",
+          "system-traces": "Search traces and read their spans, or follow calls live",
+          "system-events": "What happened on the platform: the event log, its figures and its types",
+          "system-requests": "Who called the API: every request, its status and duration, by actor",
+          "service-discovery": "Modules found on the network, and their endpoints",
+          "service-bus": "Messages between the engine’s services",
+          "service-event": "The events the platform stores",
+          "service-model_registry": "Model providers and the models they serve",
+          "service-secret": "The secrets modules use",
+          "service-email": "The email service and what it sent",
+          "service-source_control": "The repositories connected to the platform",
+          "service-coding_environment": "Remote coding environments",
+          "service-triple_store": "The triple store and its graphs",
+          "service-vector_store": "Collections of embeddings",
+          "service-document": "The document store and its collections",
+          "service-dataset": "The dataset store and its namespaces",
+          "service-object_storage": "Buckets and files of the object store",
+          "service-keyvalue": "Keys of the key-value store",
+          "service-cache": "What the engine keeps in cache"
+        },
+        "account": {
+          "profile": "Your name, photo and contact details",
+          "appearance": "Light or dark theme",
+          "api-keys": "Your keys to call the API",
+          "usage": "Your activity across organizations and workspaces"
+        },
+        "scope": {
+          "workspaceOrganization": "The organization of the workspace below. Another one opens its first workspace",
+          "workspace": "The workspace every page below sets. Another one opens the same page there",
+          "organization": "The organization every page below sets. Another one opens the same page there"
+        },
+        "other": {
+          "organization": "Open the settings of this organization"
+        }
+      },
+      "scopeSwitcher": {
+        "Organization": {
+          "title": "Organization",
+          "switch": "Switch organization",
+          "plural": "organizations"
+        },
+        "Workspace": {
+          "title": "Workspace",
+          "switch": "Switch workspace",
+          "plural": "workspaces"
+        }
+      }
+    },
+    "picker": {
+      "giveAccess": "Give {label} access",
+      "accessFor": "Access for {label}",
+      "legend": "Access",
+      "ownAlways": "This workspace always has access",
+      "ownTitle": "The {noun} is made in this workspace: it always has access.",
+      "thisWorkspace": "This workspace",
+      "thisWorkspaceTag": "(this workspace)",
+      "everyoneIn": "Everyone in {name}",
+      "loading": "Loading who else may have access…",
+      "onlyThis": "Only this workspace. Admins of other workspaces give it access in their Settings.",
+      "orgReads": "Every workspace of {name} reads this {noun}, the ones made later too.",
+      "resource": "resource",
+      "levels": {
+        "read": "Read",
+        "write": "Read and edit"
+      }
+    },
+    "page": {
+      "manage": "Manage",
+      "scope": "Scope",
+      "unavailable": "Access unavailable.",
+      "refused": "You cannot manage {section, select, groups {groups} policies {policies} serviceAccounts {service accounts} approvals {module approvals} other {simulator}} here."
+    },
+    "sections": {
+      "groups": "Groups",
+      "policies": "Policies",
+      "serviceAccounts": "Service accounts",
+      "approvals": "Module approvals",
+      "simulator": "Simulator"
+    },
+    "scope": {
+      "platform": "Platform",
+      "organization": "Organization",
+      "workspace": "Workspace",
+      "everywhere": "Everywhere",
+      "myWorkspaces": "Each workspace they belong to",
+      "owner": "{kind, select, platform {Platform} organization {Organization {name}} workspace {Workspace {name}} other {{type} {name}}}{hasAbove, select, yes { ({above})} other {}}{below, select, yes {, and all below it} other {}}",
+      "ownedBy": "{kind, select, platform {Owned by the platform} organization {Owned by organization {name}} workspace {Owned by workspace {name}} raw {Owned by {name}} other {Owned by {type} {name}}}{hasAbove, select, yes { ({above})} other {}}"
+    },
+    "directory": {
+      "loadFailed": "Could not load the members (HTTP {status})."
+    },
+    "instanceHeader": {
+      "copyId": "Copy id"
+    },
+    "builtins": {
+      "platformAccess": "Platform access (automatic)"
+    },
+    "list": {
+      "badge": "{kind, select, group {{count, plural, one {# group} other {# groups}}} policy {{count, plural, one {# policy} other {# policies}}} other {{count, plural, one {# service account} other {# service accounts}}}}",
+      "badgeMore": "{kind, select, group {{count}+ groups} policy {{count}+ policies} other {{count}+ service accounts}}",
+      "shown": "{shown} of {kind, select, group {{total, plural, one {# group} other {# groups}}} policy {{total, plural, one {# policy} other {# policies}}} other {{total, plural, one {# service account} other {# service accounts}}}}",
+      "clear": "Clear search and filters",
+      "sort": "Sort",
+      "filter": "Filter",
+      "filterColumn": "Filter {column}",
+      "actions": "Actions"
+    },
+    "holdings": {
+      "verb": "{verb, select, remove {Remove} other {Detach}}",
+      "confirmVerb": "{verb, select, remove {Confirm remove} other {Confirm detach}}",
+      "keep": "Keep",
+      "columns": {
+        "policy": "Role or policy",
+        "scopeHint": "Where it applies",
+        "scope": "Scope",
+        "through": "Through",
+        "actions": "Actions"
+      },
+      "roleBadge": "role",
+      "comesWith": "Comes with {roles}",
+      "roleAt": "{role} at {level}",
+      "comesWithRole": "Comes with a role at a workspace",
+      "direct": "Direct",
+      "roleAtLevel": "Role at {level}",
+      "detachAt": "Detach {name} at {level}"
+    },
+    "attachments": {
+      "scope": {
+        "everywhere": "Everywhere",
+        "platform": "Platform",
+        "container": "{kind, select, organization {Organization {id}} workspace {Workspace {id}} other {{type} {id}}}{hasParent, select, yes { of {parent}} other {}}{below, select, organization { and its workspaces} yes { and everything in it} other {}}"
+      },
+      "form": {
+        "aria": "Attach a policy",
+        "policy": "Policy",
+        "policyAria": "Policy to attach",
+        "choose": "Choose a policy",
+        "none": "No policy can be attached here",
+        "to": "To",
+        "principalAria": "Principal to attach to",
+        "principalPlaceholder": "A person, a group or a service account id",
+        "submit": "Attach policy"
+      }
+    },
+    "simulator": {
+      "reason": {
+        "allow": "A statement allows it and no Deny excludes it.",
+        "explicitDeny": "A Deny statement matches: an explicit Deny always wins.",
+        "implicitDeny": "No statement allows it: everything is denied unless a policy allows it.",
+        "suspended": "The principal is suspended or deleted: it is denied everything.",
+        "sealed": "The resource is sealed: only its owner opens it, whatever the policies say."
+      },
+      "allowed": "Allowed",
+      "denied": "Denied",
+      "side": {
+        "actor": "the principal itself",
+        "user": "the user it acts for",
+        "token": "the scope of its token"
+      },
+      "facts": {
+        "effect": "Effect",
+        "heldBy": "Held by",
+        "policy": "Policy",
+        "statement": "Statement",
+        "attachment": "Attachment",
+        "attachedAt": "Attached at",
+        "throughGroup": "Through group"
+      },
+      "theToken": "the token",
+      "formAria": "Access simulator",
+      "askPrincipal": "Can this principal…",
+      "principal": "Principal",
+      "principalPlaceholder": "User or service account id",
+      "principalOption": "{name} ({kind, select, user {user} group {group} service_account {service account} other {{kind}}})",
+      "askAction": "…do this action…",
+      "action": "Action",
+      "actionPlaceholder": "service:Action, e.g. triple_store:Query",
+      "askResource": "…on this resource?",
+      "resource": "Resource",
+      "asking": "Asking IAM…",
+      "simulate": "Simulate",
+      "decision": "Decision",
+      "sentence": "{allowed, select, yes {<strong>{name}</strong> may <code>{action}</code> on <code>{resource}</code>.} other {<strong>{name}</strong> may not <code>{action}</code> on <code>{resource}</code>.}}",
+      "decidingStatement": "Deciding statement",
+      "noStatement": "No statement decided this: nothing names it."
+    },
+    "approvals": {
+      "statusName": "{status, select, pending {pending} approved {approved} rejected {rejected} superseded {superseded} all {all} other {{status}}}",
+      "empty": "{status, select, pending {No pending manifests.} approved {No approved manifests.} rejected {No rejected manifests.} superseded {No superseded manifests.} other {No manifests.}}",
+      "submitted": "submitted {when}",
+      "decided": "decided {when}",
+      "confirm": {
+        "title": "Approve the manifest of {name}?",
+        "description": "The module gets what it asks for: {count, plural, one {# statement} other {# statements}}, at once. Narrow it first to give less."
+      },
+      "approve": "Approve",
+      "narrow": "Narrow…",
+      "reject": "Reject…",
+      "approveAsSubmitted": "Approve as submitted",
+      "approveNarrowed": "Approve narrowed",
+      "reason": "Reason",
+      "reasonPlaceholder": "Why it is rejected (the module’s owner reads this)",
+      "rejectManifest": "Reject manifest",
+      "staysAsSubmitted": "(stays as submitted)",
+      "actions": "Actions",
+      "resources": "Resources",
+      "declared": {
+        "aria": "Declared actions",
+        "title": "Declares <mono>{service}</mono> (version {version}), approved as submitted",
+        "action": "({level}, on {types})"
+      },
+      "summary": {
+        "asSubmitted": "Approved as submitted.",
+        "narrowed": "{actionsRemoved} of {actionsTotal} actions removed, {resourcesRemoved} of {resourcesTotal} resources removed{dropped, plural, =0 {} one {, # statement dropped} other {, # statements dropped}}"
+      },
+      "nothingGranted": "Nothing would be granted: reject the manifest instead."
+    },
+    "policies": {
+      "kind": "{kind, select, builtin {built-in} module {module} managed {managed} other {custom}}",
+      "columns": {
+        "policy": "Policy",
+        "kind": "Kind",
+        "statements": "Statements",
+        "revision": "Revision",
+        "heldBy": "Held by"
+      },
+      "back": "Policies",
+      "heldOnly": "You may list who holds this policy here, not read what it allows.",
+      "levelGrants": "What {name} grants",
+      "levelNote": "A generic level policy, written once and held by its level group: it applies only in the workspaces each person belongs to. Read-only.",
+      "subPolicy": "Sub-policy",
+      "managedHint": "Managed: IAM writes this policy, read-only",
+      "levelBadge": "level",
+      "offerHint": "What the workspace offers: edited with toggles on its page",
+      "offerBadge": "workspace offer",
+      "fromGeneralHint": "Set from Workspace settings › General › Features. Changed here, General shows it read-only.",
+      "fromGeneralBadge": "managed from General",
+      "create": "Create policy",
+      "searchPlaceholder": "Search name, id, owner…",
+      "searchLabel": "Search policies",
+      "loadingMore": "Loading policies: {count} so far; a search or filter sees those read.",
+      "tableLabel": "Policies",
+      "openRow": "Open the policy",
+      "deleteAsk": "Delete {name}?",
+      "confirmDelete": "Confirm delete",
+      "keep": "Keep",
+      "openNamed": "Open {name}",
+      "deleteNamed": "Delete {name}",
+      "noMatch": "No policies match the current search and filters.",
+      "empty": "No policies.",
+      "heldTable": "Policies held here",
+      "openHeld": "Open who holds it",
+      "noneHeld": "No policy is held here.",
+      "createOnly": "You may create policies here, not list them.",
+      "sectionLabel": "Policy {name}",
+      "text": {
+        "format": "Format",
+        "formatLabel": "Text format",
+        "document": "Policy document"
+      },
+      "attachDialog": {
+        "failed": "Could not attach it",
+        "description": "Type a name, an email or an id. The policy is attached to whom you pick, at {where}.",
+        "searchPlaceholder": "Search a person, a group or a service account",
+        "searchLabel": "Search whom to attach it to",
+        "nobody": "Nobody it may be attached to here.",
+        "noMatch": "Nobody matches.",
+        "kind": "{kind, select, group {Group} other {Service account}}",
+        "attaching": "Attaching…"
+      },
+      "attachments": {
+        "title": "Held by",
+        "description": "Who holds it, at every level you may list.",
+        "region": "Who holds it",
+        "bound": "Everyone in {name} reaches what is offered here: this is the workspace’s offer, changed in the workspace’s settings (Features, Files, Agents, Apps, Workflows, Models, Search, Graphs, Maps, Ontologies). Read-only.",
+        "none": "Attached nowhere you may list.",
+        "columns": {
+          "who": "Who",
+          "scopeHint": "Where it applies",
+          "scope": "Scope",
+          "actions": "Actions"
+        },
+        "kind": "{kind, select, group {group} service_account {service account} other {{kind}}}",
+        "detachFrom": "Detach from {name} at {level}",
+        "attached": "Attached to {name} at {where}.",
+        "attach": "Attach",
+        "attachRole": "Attach this role",
+        "attachPolicy": "Attach this policy"
+      },
+      "suggest": {
+        "matches": "{count, plural, one {matches 1 action} other {matches # actions}}",
+        "everyService": "every {service} action",
+        "scopeHolds": "what the scope the policy is attached at holds",
+        "scopeItself": "the scope the policy is attached at, itself",
+        "variable": "a variable",
+        "grantableBadge": "grantable",
+        "grantableDetail": "what you may grant it on",
+        "resourceName": "a resource name: {pattern}, in its containers",
+        "everyUnder": "every {type} under {dir}",
+        "everyType": "every {type}: {hint, select, container {a container: what it holds comes after it} path {a path: {path}} singleton {the only one} other {an id}}",
+        "moduleItems": "the {type}s of {module}",
+        "aType": "a {type}",
+        "everything": "everything in it",
+        "anyContainer": "in any container",
+        "resourceTypes": "{count, plural, one {# resource types} other {# resource types}}"
+      },
+      "editor": {
+        "fixBeforeLeaving": "Fix the errors before leaving the text view.",
+        "fixBeforeConverting": "Fix the errors before converting to {format}.",
+        "sectionLabel": "Policy {name}",
+        "newPolicy": "New policy",
+        "managed": "Managed: IAM writes this policy",
+        "readOnly": "Read only",
+        "parentLabel": "Parent policy",
+        "subPolicyOf": "Sub-policy of <parent></parent>: it never grants more than its parent does.",
+        "ownerLabel": "Policy owner",
+        "readOnlyThere": "You may not change policies there, so it is read-only here.",
+        "editAtOwner": "You edit it at its owner: the builder offers what you may grant there.",
+        "openAtOwner": "Open it at its owner",
+        "nameLabel": "Policy name",
+        "parentField": "Sub-policy of",
+        "noParent": "No parent",
+        "startFrom": "Start from",
+        "startFromLabel": "Start from a built-in role",
+        "nothing": "Nothing",
+        "theRole": "The {role} role",
+        "descriptionLabel": "Policy description",
+        "subPolicies": "Sub-policies",
+        "subsHint": "Each never grants more than this one",
+        "subsTitle": "Subpolicies",
+        "askingParent": "Asking IAM about this parent…",
+        "parentOffers": "The builder offers only what the parent allows and you may grant.",
+        "discard": "Discard changes",
+        "saveChanges": "Save changes",
+        "create": "Create policy",
+        "configuration": "Configuration",
+        "checking": "Checking with IAM…",
+        "valid": "Valid policy.",
+        "configurationHint": "What it allows and denies: its statements, as a form, built from a listing, or as code.",
+        "views": "Editor view",
+        "advanced": "Advanced",
+        "builder": "Builder",
+        "code": "Code",
+        "loadingGrantable": "Loading what you may grant…",
+        "noBuilder": "No builder or suggestions: {error}",
+        "errors": "Validation errors",
+        "conflict": "Someone else changed this policy since you opened it.",
+        "reloadTheirs": "Reload their version"
+      }
+    },
+    "statements": {
+      "removeValue": "Remove {value}",
+      "noneYet": "None yet",
+      "statement": "Statement {n}",
+      "effect": "Effect",
+      "effectOf": "Effect of statement {n}",
+      "allow": "Allow",
+      "deny": "Deny",
+      "sid": "Sid (optional)",
+      "sidOf": "Sid of statement {n}",
+      "moveUp": "Move statement {n} up",
+      "moveDown": "Move statement {n} down",
+      "remove": "Remove statement {n}",
+      "actions": "Actions",
+      "actionsOf": "Actions of statement {n}",
+      "addToActions": "Add to actions of statement {n}",
+      "grantable": "{count, plural, one {# actions you may grant} other {# actions you may grant}}",
+      "actionPlaceholder": "service:Action, e.g. triple_store:Query",
+      "resources": "Resources",
+      "resourcesOf": "Resources of statement {n}",
+      "addToResources": "Add to resources of statement {n}",
+      "resourcePlaceholder": "{scoped} or {absolute}",
+      "none": "No statements: this policy allows nothing.",
+      "add": "Add statement"
+    },
+    "builder": {
+      "wildcard": {
+        "empty": "Write a pattern after {prefix}, such as {example}",
+        "spaces": "A pattern has no spaces.",
+        "notOfType": "A pattern of {label} ends with {ending}, such as {example}",
+        "refused": "IAM refuses this pattern."
+      },
+      "note": {
+        "thisItself": "this {type} itself",
+        "scopeItself": "the scope itself",
+        "all": "all you may grant"
+      },
+      "wildcardOf": "Wildcard of {title}",
+      "addPattern": "Add pattern",
+      "checking": "Checking with IAM…",
+      "validPattern": "Valid pattern.",
+      "toggle": "{open, select, yes {Close {name}} other {Open {name}}}",
+      "chosenCounts": "{actions, plural, one {# action} other {# actions}} · {resources, plural, one {# resource} other {# resources}}",
+      "actions": "Actions",
+      "resources": "Resources",
+      "grantableOf": "What you may grant of {title}",
+      "searchType": "Search {title}",
+      "existing": "Existing {title}",
+      "nothingMatches": "Nothing matches.",
+      "noneListed": "None you may list here.",
+      "notListed": "Not listed: write a wildcard.",
+      "chosenPatterns": "Chosen patterns of {title}",
+      "remove": "Remove {value}",
+      "pickResources": "Pick the resources these actions are on.",
+      "pickActions": "Pick the actions allowed on these resources.",
+      "nothingToGrant": "You hold nothing here that you could grant: write statements in the Statements view instead.",
+      "label": "Policy builder",
+      "searchLabel": "Search the builder",
+      "searchPlaceholder": "Search publishers, resource types and actions",
+      "kept": "{count, plural, one {# other statement stays as written (Statements view).} other {# other statements stay as written (Statements view).}}",
+      "publisherCount": "{kind, select, module {module} engine {kernel services} other {Nexus}} · {chosen} of {total} chosen",
+      "groupCount": "{types, plural, one {# type} other {# types}}{chosen, plural, =0 {} other { · # chosen}}"
+    }
+  },
+  "people": {
+    "levels": {
+      "member": "Member",
+      "viewer": "Viewer",
+      "external_viewer": "External viewer"
+    },
+    "levelConflict": "A workspace admin is a Member: pick Member, or untick admin.",
+    "status": {
+      "invited": "Invited",
+      "invitedTitle": "Created and given access, has not signed in yet. Resend emails them a sign-in link again."
+    },
+    "created": "{hasWho, select, yes {{who}} other {They}} was added to {where}.{mail, select, off { No email was sent, as asked: Resend sends them the invitation when they should sign in{via, select, yes { with {provider}} other {}}.} sent { They were emailed a link to sign in{via, select, yes { with {provider}} other {}}.} other { No email could be sent: tell them to sign in{via, select, yes { with {provider}} other {}} using this email.}}{hasWarning, select, yes { Warning: {warning}.} other {}}",
+    "added": {
+      "off": "{email} was added to this workspace. No email was sent, as asked: Resend sends them the invitation when they should sign in.",
+      "sent": "{email} was added to this workspace. They were emailed a link to sign in.",
+      "failed": "{email} was added to this workspace. No email could be sent: tell them to sign in using this email."
+    },
+    "resent": {
+      "sent": "Sign-in email sent again to {email}.",
+      "failed": "No email could be sent to {email}."
+    },
+    "api": {
+      "searchFailed": "Failed to search people",
+      "addFailed": "Failed to add the member",
+      "createFailed": "Failed to create the user",
+      "resendFailed": "Failed to resend the sign-in email",
+      "capabilityGroupsFailed": "Failed to list the capability groups",
+      "changeFailed": "Failed to change this member",
+      "workspacesFailed": "Failed to change their workspaces"
+    },
+    "addPeople": {
+      "dialogTitle": "Invite user",
+      "dialogDescription": "Type their name or email. Someone of this workspace's organization is added to it, with or without an invitation; anyone else can be created.",
+      "label": "Add people",
+      "placeholder": "Search the organization by name or email ({min}+ characters)",
+      "listLabel": "People",
+      "searching": "Searching…",
+      "excluded": "{count, plural, one {# match is already a member here.} other {# matches are already members here.}}",
+      "notInOrganization": "''{text}'' is not in this organization yet.",
+      "noMatch": "No one in this organization matches ''{text}''.",
+      "createUser": "Create user",
+      "createOption": "Create user ''{text}''",
+      "hint": "Suggests people of this workspace's organization who are not members here yet. For someone else, type their email, then Create user.",
+      "addToWorkspace": "Add to workspace",
+      "invite": "Invite & send invitation",
+      "adding": "Adding {name}…"
+    },
+    "createUser": {
+      "title": "Create user",
+      "creating": "Creating...",
+      "chooseAvatar": "Choose a picture",
+      "newUser": "New user",
+      "avatarHint": "Organization picture (max 2MB), uploaded when the user is created. Their account shows it when it has no picture.",
+      "removeAvatar": "Remove picture",
+      "fullName": "Full name",
+      "namePlaceholder": "Used for a new account; an existing account keeps its name",
+      "noOrganization": "No organization",
+      "level": "Level",
+      "adminOf": "Admin of {name}",
+      "provider": "Identity provider",
+      "profile": {
+        "organization": "Organization",
+        "job_title": "Job title",
+        "service_line": "Service line",
+        "country": "Country",
+        "interest": "Interest"
+      },
+      "bio": "Bio",
+      "bioPlaceholder": "Bio in this organization",
+      "roleNote": "Members and the organization's people to start with. Add its admins group, a workspace's groups to place them there, or a policy.",
+      "invitation": "Invitation",
+      "notify": "Send them an invitation email now",
+      "notifyNote": "Unchecked: Nexus sends no email; they are created and given access, and Resend on their row sends the invitation when they should sign in. An identity provider that mails its own verification link (Keycloak) still sends it when it creates the account.",
+      "workspaceSubtitle": "Add someone to {workspace}. They are created at once and invited until they first sign in; an email that already has an account is linked to it.",
+      "workspaceRoleIncomplete": "{who} was added to {workspace}, but their Role is not all made: {reason}. Open their page to finish it.",
+      "errors": {
+        "invalidEmail": "Enter a valid email address.",
+        "noWorkspace": "No workspace to add them to.",
+        "pickOrganization": "Pick an organization.",
+        "loadRoles": "Could not load the roles",
+        "avatarType": "Please choose a PNG, JPG, GIF or WEBP image.",
+        "avatarSize": "The picture must be less than 2MB.",
+        "roleIncomplete": "User created, but their Role is not all made: {reason}. Finish it from their page.",
+        "avatarFailed": "User created, but the picture could not be uploaded: {reason}. Upload it from their page.",
+        "unknown": "unknown error",
+        "createFailed": "Failed to create the user"
+      },
+      "levelNote": "A level applies in all of this person's workspaces."
+    },
+    "memberRoles": {
+      "groupsHelp": {
+        "workspace": "The groups they are in that bear on this workspace. A level (Members, Viewers) applies in all their workspaces.",
+        "organization": "The organization's groups they are in. A level (Members, Viewers) applies in all their workspaces.",
+        "platform": "The platform's groups they are in. A level applies in all their workspaces."
+      },
+      "policiesHelp": {
+        "workspace": "The policies attached to them here.",
+        "organization": "The policies attached to them in this organization.",
+        "platform": "The policies attached to them everywhere (without a scope)."
+      },
+      "workspacesHelp": "The organization's workspaces they work in, and those they administer.",
+      "managed": {
+        "admins": {
+          "label": "Comes with their admins group",
+          "title": "They reach it as an admin"
+        },
+        "organization": {
+          "label": "Managed in the organization's Users",
+          "title": "Change it in the organization's settings › Users"
+        },
+        "platform": {
+          "label": "Managed in the platform's Users",
+          "title": "Change it in Platform settings › Users"
+        }
+      },
+      "loadFailed": "Could not load their roles",
+      "leave": {
+        "title": "Remove {name} from this workspace?",
+        "titleNoName": "Remove them from this workspace?",
+        "description": "They leave it: its groups, their level and the policies attached to them here. Their account and their other workspaces stay.",
+        "confirm": "Remove from workspace",
+        "failed": "Could not remove them from the workspace."
+      },
+      "detach": {
+        "title": "Detach {name}?",
+        "description": "{hasWho, select, yes {{who}} other {They}} will lose what the policy {name} gives them.",
+        "confirm": "Detach"
+      },
+      "removeGroup": {
+        "title": "Remove from {name}?",
+        "description": "{hasWho, select, yes {{who}} other {They}} will leave the group {name} and lose what it gives them."
+      },
+      "removed": "{name} removed.",
+      "added": "{count, plural, one {{name} added.} other {# added.}}",
+      "changeFailed": "Could not change their roles",
+      "removeFromWorkspace": "Remove from workspace",
+      "ownHint": {
+        "workspace": "Remove from workspace, at the top right, takes them out",
+        "other": "Remove them from Users to take them out"
+      },
+      "kept": "Kept while they are here",
+      "removeAria": "Remove {name}",
+      "nothingMore": "Nothing more you may add",
+      "add": {
+        "workspaces": "Add workspaces",
+        "groups": "Add groups",
+        "policies": "Add policies"
+      },
+      "groups": "Groups",
+      "policies": "Policies",
+      "empty": {
+        "workspaces": "In none of its workspaces.",
+        "groups": "In no group here.",
+        "policies": "No policy attached to them here."
+      }
+    },
+    "memberStatus": {
+      "resendTitle": "Email {email} a sign-in link again",
+      "resendAria": "Resend the sign-in email to {email}",
+      "sending": "Sending…",
+      "resend": "Resend"
+    },
+    "roleChips": {
+      "policy": "{hasScope, select, yes {Policy attached to them at {scope}} other {Policy attached to them}}",
+      "implied": "They reach it through their admins group",
+      "group": "Group"
+    },
+    "roleEditor": {
+      "noRole": "No role",
+      "removeAria": "Remove {name}",
+      "addAria": "Add a group or policy",
+      "addPlaceholder": "Add a group or policy…",
+      "groups": "Groups",
+      "policies": "Policies",
+      "levelOption": "{name} (level, in all their workspaces)"
+    },
+    "rolePicker": {
+      "hints": {
+        "administersWorkspace": "Administers this workspace",
+        "worksInWorkspace": "Works in this workspace",
+        "level": "Level, in all their workspaces",
+        "own": "Their membership here",
+        "admins": "Administers it"
+      },
+      "addFailed": "Could not add them",
+      "adding": "Adding…",
+      "addCount": "Add {count}",
+      "searchPlaceholder": "Search by name",
+      "nothingMore": "Nothing more to add.",
+      "nothingMatches": "Nothing matches."
+    }
+  },
+  "invitations": {
+    "api": {
+      "loadFailed": "Failed to load invitations",
+      "resendFailed": "Failed to resend the invitation",
+      "revokeFailed": "Failed to revoke the invitation",
+      "groupsLoadFailed": "Failed to load identity provider groups",
+      "bindFailed": "Failed to bind the group",
+      "unbindFailed": "Failed to unbind the group"
+    },
+    "providerHint": {
+      "managed": "People of {provider} are managed in the identity provider. The invitation grants access once they sign in with this email; if they have no account there yet, it must be created in {provider}.",
+      "builtin": "{provider} creates the account if needed; they sign in with an emailed code."
+    },
+    "success": {
+      "managed": "{renewed, select, yes {Invitation renewed for} other {Invitation sent to}} {email}. Access is granted once they sign in with this email. People of {provider} are managed in the identity provider: their account must exist there.{emailed, select, yes { They were emailed.} other {}}{hasWarning, select, yes { Warning: {warning}.} other {}}",
+      "direct": "{renewed, select, yes {Invitation renewed for} other {Invitation sent to}} {email}.{emailed, select, yes { They were emailed, and sign in with {provider} using this email.} other { No email could be sent: tell them to sign in with {provider} using this email.}}{hasWarning, select, yes { Warning: {warning}.} other {}}"
+    },
+    "roles": {
+      "organization": "{role, select, owner {Organization owner} admin {Organization admin} member {Organization member} viewer {Organization viewer} other {Organization {role}}}",
+      "workspace": "{role, select, owner {Workspace owner} admin {Workspace admin} member {Workspace member} viewer {Workspace viewer} other {Workspace {role}}}"
+    },
+    "pending": {
+      "title": "Pending invitations",
+      "description": "Invited people who have not signed in yet. Their roles apply the first time they sign in with this email.",
+      "emailedAgain": "Invitation emailed again to {email}.",
+      "notSent": "No email could be sent to {email}.",
+      "revokeConfirm": "Revoke the invitation of {email}?",
+      "revoke": "Revoke",
+      "provider": "Provider",
+      "invited": "Invited",
+      "resendTitle": "Resend the invitation",
+      "revokeTitle": "Revoke the invitation"
+    },
+    "groupBindings": {
+      "title": "Identity provider groups",
+      "description": "Everyone in a group of your identity provider gets the role here when they sign in. Group names are the ones the provider sends.",
+      "loadFailed": "Failed to load groups",
+      "changeFailed": "The change failed",
+      "provider": "Provider",
+      "group": "Group",
+      "removeTitle": "Remove this binding",
+      "providerAria": "Identity provider",
+      "groupPlaceholder": "Group name, e.g. data-team",
+      "groupAria": "Group name",
+      "bind": "Bind group"
+    },
+    "capabilityGroups": {
+      "legend": "Capability groups",
+      "optional": "(optional)",
+      "hint": "Each adds one thing to their level, in their workspaces: running workflows, every model, a seat.",
+      "addTo": "Add to {name}"
+    }
+  },
   "activity": {
     "title": "Activity",
     "typesBadge": "{count, plural, one {# event type} other {# event types}}",

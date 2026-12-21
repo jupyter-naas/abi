@@ -33,10 +33,10 @@ import {
   type FeatureAccessApi,
 } from '@/app/workspace/[workspaceId]/settings/features/feature-access-api';
 import {
-  featureDescription,
   type FeatureAccessState,
   type FeatureRow,
 } from '@/app/workspace/[workspaceId]/settings/features/feature-access-model';
+import { useFeatureDescription } from '@/app/workspace/[workspaceId]/settings/features/feature-access';
 import '@/app/organizations/[orgId]/settings/users/users.css';
 
 const DEFAULT_API = createFeatureAccessApi();
@@ -62,6 +62,7 @@ export function PlatformFeatures({
   pickerPrefix?: ReactNode;
   target?: FeaturesTarget;
 }) {
+  const featureDescription = useFeatureDescription();
   const t = useTranslations('settings.platform.access.features');
   const wordingKey = WORDING_KEYS[target];
   const wording = useMemo(
@@ -166,11 +167,12 @@ export function PlatformFeatures({
           />
           <BulkBar
             selection={selection}
-            noun="feature"
+            noun={t('noun')}
+            plural={t('plural')}
             actions={wording.actions}
             onApply={(id) => save([...selection.selected], id === 'on')}
             skippedFor={() => rows.filter((row) => selection.selected.has(row.key) && !row.editable).length}
-            change="this change"
+            change={t('thisChange')}
             disabled={saving}
           />
           <div className="org-settings-users-table-wrap">
@@ -181,7 +183,7 @@ export function PlatformFeatures({
                   <SelectAllCell
                     selection={selection}
                     keys={table.shown.filter((row) => row.editable).map((row) => row.key)}
-                    noun="feature"
+                    noun={t('noun')}
                     disabled={saving}
                   />
                 }
@@ -189,7 +191,7 @@ export function PlatformFeatures({
               />
               <tbody>
                 {table.shown.length === 0 && (
-                  <SettingsTableNoMatch colSpan={columns.length + (hasPages ? 2 : 1)} noun="features" />
+                  <SettingsTableNoMatch colSpan={columns.length + (hasPages ? 2 : 1)} noun={t('plural')} />
                 )}
                 {table.paged.pageRows.map((row) => (
                   <tr key={row.key} data-feature={row.key} className="align-top">

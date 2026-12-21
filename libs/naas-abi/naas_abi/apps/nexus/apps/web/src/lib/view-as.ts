@@ -4,6 +4,7 @@
  * as the person; the web starts and stops the view, reloads around it, and keeps nothing of it.
  */
 import { platformPersonPath, workspacePersonPath } from '@/components/access/access-paths';
+import { msg, type Text } from '@/i18n/message';
 import { getApiUrl } from '@/lib/config';
 import { getWorkspaceHomePath } from '@/lib/feature-access';
 import { authFetch } from '@/stores/auth';
@@ -17,15 +18,18 @@ export const VIEW_AS_API = '/api/iam/view-as';
 
 export class ViewAsError extends Error {
   readonly status: number;
-  constructor(message: string, status: number) {
-    super(message);
+  /** What to show: the server's words, or a message of the catalog (`useText`). */
+  readonly text: Text;
+  constructor(text: Text, status: number) {
+    super(typeof text === 'string' ? text : text.key);
     this.name = 'ViewAsError';
     this.status = status;
+    this.text = text;
   }
 }
 
 /** The server's words for a refusal: its `detail`, else a sentence for the status. */
-async function failure(response: Response, fallback: string): Promise<ViewAsError> {
+async function failure(response: Response, fallback: Text): Promise<ViewAsError> {
   let detail = '';
   try {
     const body = await response.json();
@@ -42,7 +46,7 @@ export async function listViewableWorkspaces(
   fetcher: typeof authFetch = authFetch,
 ): Promise<ViewableWorkspace[]> {
   const response = await fetcher(`${VIEW_AS_API}/workspaces?principal_id=${encodeURIComponent(personId)}`);
-  if (!response.ok) throw await failure(response, 'Could not read the workspaces to view.');
+  if (!response.ok) throw await failure(response, msg('access.viewAs.readFailed'));
   const data = await response.json();
   return Array.isArray(data) ? (data as ViewableWorkspace[]) : [];
 }
@@ -62,7 +66,7 @@ export async function viewAsEligibility(
   fetcher: typeof authFetch = authFetch,
 ): Promise<ViewAsEligibility> {
   const response = await fetcher(`${VIEW_AS_API}/eligibility?principal_id=${encodeURIComponent(personId)}`);
-  if (!response.ok) throw await failure(response, 'Could not read the workspaces to view.');
+  if (!response.ok) throw await failure(response, msg('access.viewAs.readFailed'));
   const data = await response.json();
   return {
     workspaces: Array.isArray(data?.workspaces) ? (data.workspaces as ViewableWorkspace[]) : [],
@@ -72,14 +76,14 @@ export async function viewAsEligibility(
 }
 
 /** What a disabled View as says, by the reason no workspace may be viewed. */
-export function viewAsUnavailable(name: string, eligibility: Pick<ViewAsEligibility, 'reason' | 'detail'>): string | null {
+export function viewAsUnavailable(name: string, eligibility: Pick<ViewAsEligibility, 'reason' | 'detail'>): Text | null {
   switch (eligibility.reason) {
     case 'not_signed_in':
-      return `${name} has not signed in to Nexus yet: a view needs their first sign-in.`;
+      return msg('access.viewAs.unavailable.notSignedIn', { name });
     case 'no_workspace':
-      return `${name} is in no workspace to view.`;
+      return msg('access.viewAs.unavailable.noWorkspace', { name });
     case 'refused':
-      return eligibility.detail || `You may not view as ${name} in any of their workspaces.`;
+      return eligibility.detail || msg('access.viewAs.unavailable.refused', { name });
     default:
       return null;
   }
@@ -95,14 +99,15 @@ export async function startView(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ principal_id: personId, workspace_id: workspaceId }),
   });
-  if (!response.ok) throw await failure(response, 'Could not start the view.');
+  if (!response.ok) throw await failure(response, msg('access.viewAs.startFailed'));
   const view = parseView(await response.json());
-  if (!view) throw new ViewAsError('The server did not describe the view.', response.status);
+  if (!view) throw new ViewAsError(msg('access.viewAs.noDescription'), response.status);
   return view;
 }
 
 export async function stopView(fetcher: typeof authFetch = authFetch): Promise<void> {
   const response = await fetcher(VIEW_AS_API, { method: 'DELETE' });
+  // Its words stay English: the View as banner shows them, on pages that receive no `access`.
   if (!response.ok) throw await failure(response, 'Could not stop the view.');
 }
 

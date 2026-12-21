@@ -1,5 +1,7 @@
 'use client';
 
+import { useTranslations } from 'next-intl';
+
 /**
  * Which policy of the workspace a page edits (Access › Features, Services, Modules): "<W> access",
  * the workspace's offer, first; or another policy the workspace owns, what it grants its holders.
@@ -27,14 +29,15 @@ export function PolicyPicker({
   onChange: (policyId: string) => void;
   disabled?: boolean;
 }) {
+  const t = useTranslations('settings.workspace.shared.policyPicker');
   const listed = policies && policies.length > 0 ? policies : current ? [current] : [];
   if (listed.length === 0) return null;
   return (
     <label className={PICKER_LABEL_CLASS}>
-      <span className="text-muted-foreground">Policy</span>
+      <span className="text-muted-foreground">{t('label')}</span>
       <select
-        aria-label="Policy"
-        title="The policy edited"
+        aria-label={t('label')}
+        title={t('title')}
         data-field="policy"
         className={PICKER_SELECT_CLASS}
         value={value ?? listed[0].id}

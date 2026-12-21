@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { ORG, WS } from '../access-fixtures';
-import { ownedBy, ownerHref, ownerLabel } from './policy-owners';
+import { ownedByText, ownerHref, ownerText } from './policy-owners';
+import { say } from '../text.testkit';
+
+const ownerLabel = (scope: string | null, names?: Record<string, string>) => say(ownerText(scope, names));
 
 describe('policy owners', () => {
   it('names an owner by its containers, what it sits in between parentheses', () => {
@@ -10,8 +13,9 @@ describe('policy owners', () => {
     expect(ownerLabel(WS)).toBe('Workspace ws-1 (acme)');
     expect(ownerLabel(WS, { [WS]: 'Alpha', [ORG]: 'Acme' })).toBe('Workspace Alpha (Acme)');
     expect(ownerLabel(`${WS}/crm:project/p1`, { [WS]: 'Alpha' })).toBe('Project p1 (Alpha, acme)');
-    expect(ownedBy('Workspace Alpha (Acme)')).toBe('Owned by workspace Alpha (Acme)');
-    expect(ownedBy('Platform')).toBe('Owned by the platform');
+    expect(say(ownedByText(WS, { [WS]: 'Alpha', [ORG]: 'Acme' }))).toBe('Owned by workspace Alpha (Acme)');
+    expect(say(ownedByText('abi:'))).toBe('Owned by the platform');
+    expect(say(ownedByText(`${WS}/crm:project/p1`, { [WS]: 'Alpha' }))).toBe('Owned by project p1 (Alpha, acme)');
   });
 
   it('links to the policy’s page at its owner, Policies with none named', () => {

@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, Plus, Trash2, X } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import type { IamAdminApi } from '@/lib/iam-admin/api';
 import type { Effect, Publisher } from '@/lib/iam-admin/types';
 import {
@@ -29,6 +30,7 @@ import { SuggestInput } from './suggest-input';
  *  ``list``, the ids of the step being typed come from the listing as it is typed. */
 function PatternList({
   label,
+  addLabel,
   values,
   onChange,
   suggest,
@@ -38,6 +40,8 @@ function PatternList({
   disabled,
 }: {
   label: string;
+  /** What the field to add one says: "Add to actions of statement 2". */
+  addLabel: string;
   values: string[];
   onChange: (next: string[]) => void;
   suggest: (text: string, listed: ListedIds | null) => Suggestion[];
@@ -46,6 +50,7 @@ function PatternList({
   placeholder: string;
   disabled?: boolean;
 }) {
+  const t = useTranslations('access.statements');
   const [text, setText] = useState('');
   const [listed, setListed] = useState<ListedIds | null>(null);
   useEffect(() => {
@@ -84,7 +89,7 @@ function PatternList({
               <button
                 type="button"
                 className="access-policy-icon-button"
-                aria-label={`Remove ${value}`}
+                aria-label={t('removeValue', { value })}
                 onClick={() => onChange(removeAt(values, index))}
               >
                 <X size={12} />
@@ -92,11 +97,11 @@ function PatternList({
             )}
           </li>
         ))}
-        {values.length === 0 && <li className="access-policy-muted">None yet</li>}
+        {values.length === 0 && <li className="access-policy-muted">{t('noneYet')}</li>}
       </ul>
       {!disabled && (
         <SuggestInput
-          label={`Add to ${label.toLowerCase()}`}
+          label={addLabel}
           value={text}
           onChange={setText}
           suggestions={suggestions}
@@ -132,6 +137,7 @@ export function StatementEditor({
   publishers?: Publisher[] | null;
   readOnly?: boolean;
 }) {
+  const t = useTranslations('access.statements');
   const catalogList = useMemo(() => grantableCatalogs(publishers ?? []), [publishers]);
   const modules = useMemo(
     () => [...new Set((publishers ?? []).flatMap((p) => p.types.flatMap((t) => (t.module ? [t.module] : []))))],
@@ -177,28 +183,28 @@ export function StatementEditor({
       {statements.map((statement, index) => {
         const n = index + 1;
         return (
-          <fieldset key={statement.key} className="access-policy-statement" aria-label={`Statement ${n}`}>
-            <legend className="access-policy-legend">Statement {n}</legend>
+          <fieldset key={statement.key} className="access-policy-statement" aria-label={t('statement', { n })}>
+            <legend className="access-policy-legend">{t('statement', { n })}</legend>
             <div className="access-policy-row">
               <label className="access-policy-field">
-                <span>Effect</span>
+                <span>{t('effect')}</span>
                 <select
                   className="access-policy-input"
-                  aria-label={`Effect of statement ${n}`}
+                  aria-label={t('effectOf', { n })}
                   value={statement.effect}
                   disabled={readOnly}
                   onChange={(event) => update(index, { effect: event.target.value as Effect })}
                 >
-                  <option value="Allow">Allow</option>
-                  <option value="Deny">Deny</option>
+                  <option value="Allow">{t('allow')}</option>
+                  <option value="Deny">{t('deny')}</option>
                 </select>
               </label>
               <label className="access-policy-field access-policy-field-grow">
-                <span>Sid (optional)</span>
+                <span>{t('sid')}</span>
                 <input
                   type="text"
                   className="access-policy-input"
-                  aria-label={`Sid of statement ${n}`}
+                  aria-label={t('sidOf', { n })}
                   value={statement.sid}
                   disabled={readOnly}
                   onChange={(event) => update(index, { sid: event.target.value })}
@@ -209,7 +215,7 @@ export function StatementEditor({
                   <button
                     type="button"
                     className="access-policy-icon-button"
-                    aria-label={`Move statement ${n} up`}
+                    aria-label={t('moveUp', { n })}
                     disabled={index === 0}
                     onClick={() => onChange(moveStatement(statements, index, -1))}
                   >
@@ -218,7 +224,7 @@ export function StatementEditor({
                   <button
                     type="button"
                     className="access-policy-icon-button"
-                    aria-label={`Move statement ${n} down`}
+                    aria-label={t('moveDown', { n })}
                     disabled={index === statements.length - 1}
                     onClick={() => onChange(moveStatement(statements, index, 1))}
                   >
@@ -227,7 +233,7 @@ export function StatementEditor({
                   <button
                     type="button"
                     className="access-policy-icon-button"
-                    aria-label={`Remove statement ${n}`}
+                    aria-label={t('remove', { n })}
                     onClick={() => onChange(removeAt(statements, index))}
                   >
                     <Trash2 size={14} />
@@ -236,23 +242,25 @@ export function StatementEditor({
               )}
             </div>
             <div className="access-policy-field">
-              <span>Actions</span>
+              <span>{t('actions')}</span>
               <PatternList
-                label={`Actions of statement ${n}`}
+                label={t('actionsOf', { n })}
+                addLabel={t('addToActions', { n })}
                 values={statement.actions}
                 onChange={(actions) => update(index, { actions })}
                 suggest={(text) => suggestActions(text, catalogList)}
                 note={(value) =>
-                  !readOnly && hasWildcard(value) ? `${matchingActions(value, catalogList).length} actions you may grant` : null
+                  !readOnly && hasWildcard(value) ? t('grantable', { count: matchingActions(value, catalogList).length }) : null
                 }
-                placeholder="service:Action, e.g. triple_store:Query"
+                placeholder={t('actionPlaceholder')}
                 disabled={readOnly}
               />
             </div>
             <div className="access-policy-field">
-              <span>Resources</span>
+              <span>{t('resources')}</span>
               <PatternList
-                label={`Resources of statement ${n}`}
+                label={t('resourcesOf', { n })}
+                addLabel={t('addToResources', { n })}
                 values={statement.resources}
                 onChange={(resources) => update(index, { resources })}
                 suggest={(text, listed) =>
@@ -266,21 +274,21 @@ export function StatementEditor({
                   })
                 }
                 list={list}
-                placeholder="${scope}/<service>:<type>/<id> or abi:<service>:<type>/<id>"
+                placeholder={t('resourcePlaceholder', { scoped: '${scope}/<service>:<type>/<id>', absolute: 'abi:<service>:<type>/<id>' })}
                 disabled={readOnly}
               />
             </div>
           </fieldset>
         );
       })}
-      {statements.length === 0 && <p className="access-policy-muted">No statements: this policy allows nothing.</p>}
+      {statements.length === 0 && <p className="access-policy-muted">{t('none')}</p>}
       {!readOnly && (
         <button
           type="button"
           className="access-policy-button"
           onClick={() => onChange([...statements, emptyStatement()])}
         >
-          <Plus size={14} /> Add statement
+          <Plus size={14} /> {t('add')}
         </button>
       )}
     </div>

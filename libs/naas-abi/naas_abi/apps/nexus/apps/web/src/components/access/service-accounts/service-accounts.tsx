@@ -2,6 +2,8 @@
 
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { KeyRound, Pause, Play, Plus, Trash2 } from 'lucide-react';
+import { useFormatter, useTranslations } from 'next-intl';
+import { parseDate } from '@/i18n/format';
 import { IamAdminError } from '@/lib/iam-admin/api';
 import { ConfirmDialog, useConfirm } from '@/components/ui/dialogs';
 import type { KeyView, PolicyView, ServiceAccountView } from '@/lib/iam-admin/types';
@@ -22,11 +24,12 @@ import { isServiceAccountPolicy } from '../builtins';
 import { OneTimeSecretPanel, useOneTimeSecret } from './one-time-secret';
 import './service-accounts.css';
 
-const when = (value: string | null) => (value ? new Date(value).toLocaleDateString() : '–');
 const message = (e: unknown) => (e instanceof IamAdminError ? e.message : String(e));
 
 /** Service accounts (modules, scripts, CI) and their keys. A key's value appears once, when made. */
 export function ServiceAccountsView({ api, can, nonce }: PlatformViewProps) {
+  const t = useTranslations('access.serviceAccounts');
+  const tc = useTranslations('common');
   const [accounts, setAccounts] = useState<ServiceAccountView[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
@@ -71,24 +74,29 @@ export function ServiceAccountsView({ api, can, nonce }: PlatformViewProps) {
   const columns: ListColumn<ServiceAccountView>[] = [
     {
       id: 'name',
-      label: 'Service account',
+      label: t('columns.name'),
       sortBy: (a) => (a.name ?? a.id).toLowerCase(),
       values: (a) => [a.name ?? a.id],
     },
-    { id: 'kind', label: 'Kind', sortBy: (a) => a.account_kind, values: (a) => [a.account_kind] },
-    { id: 'status', label: 'Status', sortBy: (a) => a.status, values: (a) => [a.status] },
-    { id: 'keys', label: 'Active keys', sortBy: (a) => a.active_keys, values: (a) => [String(a.active_keys)] },
+    {
+      id: 'kind',
+      label: t('columns.kind'),
+      sortBy: (a) => a.account_kind,
+      values: (a) => [t('accountKind', { kind: a.account_kind })],
+    },
+    { id: 'status', label: t('columns.status'), sortBy: (a) => a.status, values: (a) => [t('status', { status: a.status })] },
+    { id: 'keys', label: t('columns.keys'), sortBy: (a) => a.active_keys, values: (a) => [String(a.active_keys)] },
   ];
   const list = useListControls(accounts, {
-    searchText: (a) => [a.name, a.id, a.account_kind, a.status],
+    searchText: (a) => [a.name, a.id, a.account_kind, a.status, t('accountKind', { kind: a.account_kind }), t('status', { status: a.status })],
     columns,
     initialSort: 'name',
   });
-  useAccessBadge(accounts?.length ?? null, 'service account');
+  useAccessBadge(accounts?.length ?? null, 'serviceAccount');
   const paged = usePagedRows(list.visible, list.pageKey);
 
   if (accounts === null) {
-    return error ? <p className="access-source-note" role="alert">{error}</p> : <p className="access-empty">Loading…</p>;
+    return error ? <p className="access-source-note" role="alert">{error}</p> : <p className="access-empty">{tc('loading')}</p>;
   }
 
   return (
@@ -103,7 +111,7 @@ export function ServiceAccountsView({ api, can, nonce }: PlatformViewProps) {
             onClick={() => setCreating(true)}
           >
             <Plus size={16} />
-            Create service account
+            {t('create')}
           </button>
         </AccessHeaderAction>
       )}
@@ -128,33 +136,33 @@ export function ServiceAccountsView({ api, can, nonce }: PlatformViewProps) {
         >
           <input
             className="platform-users-input access-input-grow"
-            aria-label="Service account name"
-            placeholder="Name of a new service account (a script, CI)"
+            aria-label={t('nameAria')}
+            placeholder={t('namePlaceholder')}
             value={name}
             autoFocus
             onChange={(e) => setName(e.target.value)}
           />
           <button type="submit" className="platform-users-button platform-users-button-primary" disabled={!name.trim()}>
-            Create
+            {tc('create')}
           </button>
           <button type="button" className="platform-users-button" onClick={() => setCreating(false)}>
-            Cancel
+            {tc('cancel')}
           </button>
         </form>
       )}
       <ListSearch
         value={list.search}
         onChange={list.setSearch}
-        placeholder="Search name, kind, status…"
-        label="Search service accounts"
+        placeholder={t('searchPlaceholder')}
+        label={t('searchLabel')}
         shown={list.visible.length}
         total={accounts.length}
-        noun="service account"
+        kind="serviceAccount"
         filtered={list.filtered}
         onClear={list.clear}
       />
       <div className="org-settings-users-table-wrap">
-        <table className="org-settings-users-table" aria-label="Service accounts">
+        <table className="org-settings-users-table" aria-label={t('tableAria')}>
           <ListHead columns={columns} controls={list} />
           <tbody>
             {paged.pageRows.map((account) => (
@@ -162,19 +170,19 @@ export function ServiceAccountsView({ api, can, nonce }: PlatformViewProps) {
                 <tr
                   data-service-account={account.name ?? account.id}
                   aria-expanded={open === account.id}
-                  title="Show its keys"
+                  title={t('rowTitle')}
                   {...rowOpener(() => openAccount(account.id))}
                 >
                   <td>
                     <NameCell name={account.name ?? account.id} detail={account.name ? account.id : undefined} />
                   </td>
-                  <td>{account.account_kind}</td>
+                  <td>{t('accountKind', { kind: account.account_kind })}</td>
                   <td>
                     <span
                       className={`platform-users-badge${account.status === 'suspended' ? ' is-deactivated' : ''}`}
                       data-field="status"
                     >
-                      {account.status}
+                      {t('status', { status: account.status })}
                     </span>
                   </td>
                   <td>{account.active_keys}</td>
@@ -183,8 +191,8 @@ export function ServiceAccountsView({ api, can, nonce }: PlatformViewProps) {
                         type="button"
                         className="org-settings-users-edit"
                         data-action="keys"
-                        title={open === account.id ? 'Hide keys' : 'Show keys'}
-                        aria-label={`Keys of ${account.name ?? account.id}`}
+                        title={open === account.id ? t('hideKeys') : t('showKeys')}
+                        aria-label={t('keysOf', { name: account.name ?? account.id })}
                         aria-expanded={open === account.id}
                         onClick={() => openAccount(account.id)}
                       >
@@ -194,18 +202,18 @@ export function ServiceAccountsView({ api, can, nonce }: PlatformViewProps) {
                         <button
                           type="button"
                           className="org-settings-users-edit"
-                          title="Suspend"
-                          aria-label={`Suspend ${account.name ?? account.id}`}
+                          title={t('suspend')}
+                          aria-label={t('suspendNamed', { name: account.name ?? account.id })}
                           onClick={() =>
                             void (async () => {
                               const name = account.name ?? account.id;
                               const ok = await confirm({
-                                title: `Suspend ${name}?`,
+                                title: t('suspendTitle', { name }),
                                 description:
                                   account.account_kind === 'builtin'
-                                    ? `${name} is one of the platform's own accounts: what runs as it stops at once, until it is resumed.`
-                                    : 'Its keys stop working at once, until it is resumed.',
-                                confirmLabel: 'Suspend',
+                                    ? t('suspendBuiltin', { name })
+                                    : t('suspendCustom'),
+                                confirmLabel: t('suspend'),
                               });
                               if (ok) await act(() => api.suspend(account.id));
                             })()
@@ -218,8 +226,8 @@ export function ServiceAccountsView({ api, can, nonce }: PlatformViewProps) {
                         <button
                           type="button"
                           className="org-settings-users-edit"
-                          title="Resume"
-                          aria-label={`Resume ${account.name ?? account.id}`}
+                          title={t('resume')}
+                          aria-label={t('resumeNamed', { name: account.name ?? account.id })}
                           onClick={() => void act(() => api.resume(account.id))}
                         >
                           <Play size={16} />
@@ -229,8 +237,8 @@ export function ServiceAccountsView({ api, can, nonce }: PlatformViewProps) {
                         <button
                           type="button"
                           className="org-settings-users-remove"
-                          title="Delete"
-                          aria-label={`Delete ${account.name ?? account.id}`}
+                          title={tc('delete')}
+                          aria-label={t('deleteNamed', { name: account.name ?? account.id })}
                           onClick={() => setDeleting(account)}
                         >
                           <Trash2 size={16} />
@@ -259,14 +267,14 @@ export function ServiceAccountsView({ api, can, nonce }: PlatformViewProps) {
             {accounts.length > 0 && list.visible.length === 0 && (
               <tr>
                 <td colSpan={columns.length + 1} className="org-settings-users-no-match">
-                  No service accounts match the current search and filters
+                  {t('noMatch')}
                 </td>
               </tr>
             )}
             {accounts.length === 0 && (
               <tr>
                 <td colSpan={columns.length + 1} className="org-settings-users-no-match">
-                  No service accounts.
+                  {t('empty')}
                 </td>
               </tr>
             )}
@@ -276,14 +284,13 @@ export function ServiceAccountsView({ api, can, nonce }: PlatformViewProps) {
       <TablePager total={list.visible.length} paged={paged} />
       <ConfirmDialog
         open={deleting !== null}
-        title="Delete service account?"
-        description={
-          <>
-            Deleting <strong>{deletingName}</strong> revokes its keys and detaches its policies.
-          </>
-        }
+        title={t('deleteConfirm.title')}
+        description={t.rich('deleteConfirm.description', {
+          name: deletingName,
+          strong: (chunks) => <strong>{chunks}</strong>,
+        })}
         confirmText={deletingName}
-        confirmLabel="Delete service account"
+        confirmLabel={t('deleteConfirm.confirm')}
         onCancel={() => setDeleting(null)}
         onConfirm={() => {
           if (!deleting) return;
@@ -306,6 +313,7 @@ const MAX_POLICY_PAGES = 10;
  * listed here only, never on Policies nor as a policy to attach to a person or a group.
  */
 export function ServiceAccountPolicies({ api, can, nonce }: PlatformViewProps) {
+  const t = useTranslations('access.serviceAccounts.policies');
   const [policies, setPolicies] = useState<PolicyView[] | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const lists = can('iam:ListPolicies');
@@ -334,17 +342,14 @@ export function ServiceAccountPolicies({ api, can, nonce }: PlatformViewProps) {
 
   if (!lists || !policies || policies.length === 0) return null;
   return (
-    <section className="access-sa-policies" aria-label="Service-account policies" data-service-account-policies="">
-      <h3 className="access-sa-policies-title">Service-account policies</h3>
-      <p className="access-empty">
-        What IAM&apos;s own accounts and each module act with. Managed by IAM and the module approvals: read-only,
-        and shown nowhere else.
-      </p>
-      <table className="org-settings-users-table" aria-label="Service-account policies">
+    <section className="access-sa-policies" aria-label={t('title')} data-service-account-policies="">
+      <h3 className="access-sa-policies-title">{t('title')}</h3>
+      <p className="access-empty">{t('intro')}</p>
+      <table className="org-settings-users-table" aria-label={t('title')}>
         <thead>
           <tr>
-            <th>Policy</th>
-            <th>Statements</th>
+            <th>{t('policy')}</th>
+            <th>{t('statements')}</th>
           </tr>
         </thead>
         <tbody>
@@ -387,6 +392,13 @@ function KeysPane({
   dismiss: () => void;
   onChanged: () => Promise<void>;
 }) {
+  const t = useTranslations('access.serviceAccounts.keys');
+  const tc = useTranslations('common');
+  const format = useFormatter();
+  const when = (value: string | null) => {
+    const date = parseDate(value);
+    return date ? format.dateTime(date, { dateStyle: 'short' }) : '–';
+  };
   const [keys, setKeys] = useState<KeyView[] | null>(null);
   const [description, setDescription] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -435,31 +447,31 @@ function KeysPane({
             e.preventDefault();
             void run(
               () => api.createKey(account.id, { description: description.trim() }),
-              `New key for ${label}`,
+              t('newTitle', { name: label }),
             ).then(() => setDescription(''));
           }}
         >
           <input
             className="access-input access-input-grow"
-            aria-label="Key description"
-            placeholder="What the key is for (prod, ci)"
+            aria-label={t('descriptionAria')}
+            placeholder={t('descriptionPlaceholder')}
             value={description}
             onChange={(e) => setDescription(e.target.value)}
           />
           <button type="submit" className="access-button access-button-primary">
-            Create key
+            {t('create')}
           </button>
         </form>
       )}
       <table className="access-table access-table-nested">
         <thead>
           <tr>
-            <th>Key</th>
-            <th>Description</th>
-            <th>Created</th>
-            <th>Expires</th>
-            <th>Last used</th>
-            <th>Status</th>
+            <th>{t('key')}</th>
+            <th>{tc('description')}</th>
+            <th>{tc('created')}</th>
+            <th>{t('expires')}</th>
+            <th>{t('lastUsed')}</th>
+            <th>{tc('status')}</th>
             <th />
           </tr>
         </thead>
@@ -471,44 +483,44 @@ function KeysPane({
               <td>{when(key.created_at)}</td>
               <td>{when(key.expires_at)}</td>
               <td>{when(key.last_used_at)}</td>
-              <td>{key.status}</td>
+              <td>{t('status', { status: key.status })}</td>
               <td className="access-sa-row-actions">
                 {key.status === 'active' && can('iam:CreateKey') && can('iam:RevokeKey') && (
                   <button
                     type="button"
                     className="access-button"
-                    aria-label={`Rotate ${key.prefix}`}
+                    aria-label={t('rotateNamed', { prefix: key.prefix })}
                     onClick={() =>
                       void (async () => {
                         const ok = await confirm({
-                          title: `Rotate the key ${key.prefix}…?`,
-                          description: 'A new key is shown once; this one stops working at once. Whatever uses it must take the new one.',
-                          confirmLabel: 'Rotate',
+                          title: t('rotateTitle', { prefix: key.prefix }),
+                          description: t('rotateDescription'),
+                          confirmLabel: t('rotate'),
                         });
-                        if (ok) await run(() => api.rotateKey(account.id, key.id), `Rotated key for ${label}`);
+                        if (ok) await run(() => api.rotateKey(account.id, key.id), t('rotatedTitle', { name: label }));
                       })()
                     }
                   >
-                    Rotate
+                    {t('rotate')}
                   </button>
                 )}
                 {key.status === 'active' && can('iam:RevokeKey') && (
                   <button
                     type="button"
                     className="access-button"
-                    aria-label={`Revoke ${key.prefix}`}
+                    aria-label={t('revokeNamed', { prefix: key.prefix })}
                     onClick={() =>
                       void (async () => {
                         const ok = await confirm({
-                          title: `Revoke the key ${key.prefix}…?`,
-                          description: 'It stops working at once, for good.',
-                          confirmLabel: 'Revoke',
+                          title: t('revokeTitle', { prefix: key.prefix }),
+                          description: t('revokeDescription'),
+                          confirmLabel: t('revoke'),
                         });
                         if (ok) await run(() => api.revokeKey(account.id, key.id));
                       })()
                     }
                   >
-                    Revoke
+                    {t('revoke')}
                   </button>
                 )}
               </td>
@@ -516,7 +528,7 @@ function KeysPane({
           ))}
           {keys !== null && keys.length === 0 && (
             <tr>
-              <td colSpan={7} className="access-empty">No keys.</td>
+              <td colSpan={7} className="access-empty">{t('none')}</td>
             </tr>
           )}
         </tbody>

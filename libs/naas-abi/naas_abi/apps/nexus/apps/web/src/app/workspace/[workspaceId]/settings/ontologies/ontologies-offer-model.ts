@@ -5,13 +5,13 @@
  * ones added later too) or those named. A file a policy above closes stays closed: never offered
  * here, still taken back. Pure: the view is `ontologies-offer.tsx`.
  */
-import type { SettingsColumn } from '@/components/settings/users-table/settings-table';
+import { msg, type Text } from '@/i18n/message';
 import type { OntologyRow } from '@/lib/access-model/workspace-offer';
 
 /** What a row says under its switch: why it cannot change, or that the catalog lost it. */
-export function ontologyNote(row: OntologyRow): string | null {
+export function ontologyNote(row: OntologyRow): Text | null {
   if (row.reason) return row.reason;
-  if (!row.available) return 'Unavailable in the current catalog: offered here only.';
+  if (!row.available) return msg('settings.workspace.ontologies.notes.unavailable');
   return null;
 }
 
@@ -31,26 +31,32 @@ export function ontologyBulkChanges(rows: OntologyRow[], keys: Iterable<string>,
 }
 
 export type OntologyColumnId = 'name' | 'module' | 'offered';
-export const ONTOLOGY_COLUMNS: SettingsColumn<OntologyColumnId>[] = [
-  { id: 'name', label: 'Ontology' },
-  { id: 'module', label: 'Module' },
-  { id: 'offered', label: 'Offered', className: 'w-28' },
+/** The table's columns, headed in the page's words (`columns.<id>`). */
+export const ONTOLOGY_COLUMN_SPECS: readonly { id: OntologyColumnId; className?: string }[] = [
+  { id: 'name' },
+  { id: 'module' },
+  { id: 'offered', className: 'w-28' },
 ];
 
-const offeredLabel = (row: OntologyRow) => (row.offered ? 'Offered' : 'Not offered');
+/** Shows a `Text` in the page's language (`useText()`). */
+export type Translate = (text: Text) => string;
 
-export function ontologyCellValues(row: OntologyRow, column: OntologyColumnId): string[] {
+const offeredLabel = (row: OntologyRow) => row.offered ? msg('settings.workspace.ontologies.offered') : msg('settings.workspace.ontologies.notOffered');
+
+export function ontologyCellValues(row: OntologyRow, column: OntologyColumnId, tr: Translate): string[] {
   if (column === 'name') return [row.label];
   if (column === 'module') return [row.module ?? ''];
-  return [offeredLabel(row)];
+  return [tr(offeredLabel(row))];
 }
 
-export function ontologySearchTexts(row: OntologyRow): string[] {
-  return [row.label, row.id, row.module ?? '', offeredLabel(row), row.closed_above ? 'closed above' : ''];
+export function ontologySearchTexts(row: OntologyRow, tr: Translate): string[] {
+  return [row.label, row.id, row.module ?? '', tr(offeredLabel(row)), row.closed_above ? tr(msg('settings.workspace.ontologies.search.closedAbove')) : ''];
 }
 
-export const ONTOLOGY_EXPORT_HEADERS = ['Ontology', 'Id', 'Module', 'Offered', 'Closed above'];
+/** The export's columns, headed in the page's words (`columns.<id>`). */
+export const ONTOLOGY_EXPORT_COLUMNS = ['name', 'id', 'module', 'offered', 'closedAbove'] as const;
 
-export function ontologyExportRow(row: OntologyRow): string[] {
-  return [row.label, row.id, row.module ?? '', row.offered ? 'Yes' : 'No', row.closed_above ? 'Yes' : 'No'];
+export function ontologyExportRow(row: OntologyRow, tr: Translate): string[] {
+  const yesNo = (value: boolean) => tr(value ? msg('common.yes') : msg('common.no'));
+  return [row.label, row.id, row.module ?? '', yesNo(row.offered), yesNo(!!row.closed_above)];
 }

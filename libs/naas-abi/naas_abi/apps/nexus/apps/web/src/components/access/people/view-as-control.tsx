@@ -2,8 +2,10 @@
 
 import { useEffect, useState } from 'react';
 import { Eye } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { useText, type Text } from '@/i18n/message';
 import { Dialog } from '@/components/ui/dialog';
-import { beginView, viewAsEligibility, viewAsUnavailable, type ViewAsEligibility } from '@/lib/view-as';
+import { ViewAsError, beginView, viewAsEligibility, viewAsUnavailable, type ViewAsEligibility } from '@/lib/view-as';
 import type { ViewableWorkspace } from '@/lib/view-model';
 import { viewFlagActive } from '@/lib/view-flag';
 // The buttons of the person page's header (Reload, Remove) and of the settings pages (Save).
@@ -44,13 +46,16 @@ export function ViewAsControl({
   viewable = (id) => viewAsEligibility(id),
   start = beginView,
 }: Props) {
+  const t = useTranslations('access.viewAs');
+  const tc = useTranslations('common');
+  const text = useText();
   const [workspaces, setWorkspaces] = useState<ViewableWorkspace[]>([]);
   // Why no workspace may be viewed (shown on a disabled button); null: nothing to say, nothing shown.
-  const [unavailable, setUnavailable] = useState<string | null>(null);
+  const [unavailable, setUnavailable] = useState<Text | null>(null);
   const [open, setOpen] = useState(false);
   const [pick, setPick] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Text | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -98,10 +103,10 @@ export function ViewAsControl({
           data-action="view-as"
         >
           <Eye size={16} aria-hidden="true" />
-          View as {name}
+          {t('button', { name })}
         </button>
         <span id="view-as-unavailable" role="tooltip" className="access-view-as-tooltip">
-          {unavailable}
+          {text(unavailable)}
         </span>
       </div>
     );
@@ -117,7 +122,7 @@ export function ViewAsControl({
     try {
       await start(personId, chosen, returnTo());
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(e instanceof ViewAsError ? e.text : e instanceof Error ? e.message : String(e));
       setStarting(false);
     }
   };
@@ -137,32 +142,32 @@ export function ViewAsControl({
         data-action="view-as"
       >
         <Eye size={16} aria-hidden="true" />
-        View as {name}
+        {t('button', { name })}
       </button>
       <Dialog
         open={open}
         onClose={close}
         dismissible={!starting}
-        title={`View as ${name}`}
-        description={`Open a workspace as ${name} sees it: what they may use and read there. A banner lets you stop the view.`}
+        title={t('button', { name })}
+        description={t('description', { name })}
         className="access-view-as-dialog"
         onSubmit={() => void go()}
         footer={
           <>
             <button type="button" className="org-settings-users-secondary-button" disabled={starting} onClick={close}>
-              Cancel
+              {tc('cancel')}
             </button>
             <button type="button" className="org-settings-primary-button" disabled={starting} onClick={() => void go()}>
-              {starting ? 'Starting…' : 'Start'}
+              {starting ? t('starting') : t('start')}
             </button>
           </>
         }
       >
           <label className="flex flex-col gap-2">
-            <span className="org-settings-field-label">Workspace</span>
+            <span className="org-settings-field-label">{tc('workspace')}</span>
             <select
               className="org-settings-input"
-              aria-label="Workspace to view"
+              aria-label={t('workspaceAria')}
               value={chosen}
               onChange={(event) => setPick(event.target.value)}
               disabled={starting}
@@ -176,7 +181,7 @@ export function ViewAsControl({
           </label>
           {error && (
             <p className="access-source-note mt-3" role="alert">
-              {error}
+              {text(error)}
             </p>
           )}
       </Dialog>

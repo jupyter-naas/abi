@@ -3,6 +3,8 @@
 import { useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
 import { ArrowLeft, HelpCircle, LogOut, Settings } from 'lucide-react';
 import { getWorkspacePath } from '@/components/shell/sidebar/utils';
 import { DesktopOnlyGate } from '@/components/shell/desktop-only-gate';
@@ -29,6 +31,9 @@ export function SettingsShellHeader({
   onBack: () => void;
   backAriaLabel: string;
 }) {
+  const t = useTranslations('access.kit.settingsHeader');
+  const tc = useTranslations('common');
+  const text = useText();
   const router = useRouter();
   const logout = useAuthStore((s) => s.logout);
   const helpHref = getWorkspacePath(useWorkspaceStore((s) => s.currentWorkspaceId), '/help');
@@ -57,13 +62,13 @@ export function SettingsShellHeader({
           </button>
           <div className="org-settings-layout-header-meta">
             <Settings size={16} className="org-settings-layout-header-icon" />
-            <h1 className="org-settings-layout-header-title">{detailTitle ?? 'Settings'}</h1>
+            <h1 className="org-settings-layout-header-title">{detailTitle ?? tc('settings')}</h1>
           </div>
           {/* The session's actions, at every level (a phone shows their icons alone). */}
           <div className="settings-header-actions">
-            <Link href={helpHref} className="settings-header-action" aria-label="Help">
+            <Link href={helpHref} className="settings-header-action" aria-label={tc('help')}>
               <HelpCircle size={16} />
-              <span className="settings-header-action-label">Help</span>
+              <span className="settings-header-action-label">{tc('help')}</span>
             </Link>
             <button
               type="button"
@@ -72,16 +77,16 @@ export function SettingsShellHeader({
                 router.push('/auth/login');
               }}
               className="settings-header-action settings-header-logout"
-              aria-label="Log out"
+              aria-label={t('logOut')}
             >
               <LogOut size={16} />
-              <span className="settings-header-action-label">Log out</span>
+              <span className="settings-header-action-label">{t('logOut')}</span>
             </button>
           </div>
         </div>
       </header>
       {tabs.length === 0 && tabsPending && (
-        <nav className="settings-tabs" aria-label="Settings levels" aria-busy="true">
+        <nav className="settings-tabs" aria-label={t('levels')} aria-busy="true">
           {/* A tab's height, nothing to read: the bar the tabs take once read. */}
           <span className="settings-tab settings-tab-placeholder" aria-hidden="true">
             &nbsp;
@@ -89,16 +94,16 @@ export function SettingsShellHeader({
         </nav>
       )}
       {tabs.length > 0 && (
-        <nav className="settings-tabs" aria-label="Settings levels">
+        <nav className="settings-tabs" aria-label={t('levels')}>
           {tabs.map((tab) => (
             <Link
               key={tab.id}
               href={tab.href}
-              title={tab.name ? `${tab.label}: ${tab.name}` : tab.label}
+              title={tab.name ? t('tabTitle', { label: text(tab.label), name: tab.name }) : text(tab.label)}
               aria-current={tab.active ? 'true' : undefined}
               className={tab.active ? 'settings-tab settings-tab-active' : 'settings-tab'}
             >
-              {tab.label}
+              {text(tab.label)}
               {tab.name && <span className="settings-tab-name">{tab.name}</span>}
             </Link>
           ))}
@@ -114,13 +119,14 @@ export function SettingsShellHeader({
  * layout returns it before mounting its own reads.
  */
 export function SettingsDesktopOnly({ label, brand }: { label: string; brand?: SettingsBrand | null }) {
+  const t = useTranslations('access.kit.settingsHeader');
   const router = useRouter();
   const workspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
   const workspaceHref = useWorkspaceReturnPath(workspaceId ? getWorkspaceHomePath(workspaceId) : '/', workspaceId);
   return (
     <SettingsLayoutRoot brand={brand}>
       <div className="org-settings-layout-left">
-        <SettingsShellHeader onBack={() => router.push(workspaceHref)} backAriaLabel="Back to workspace" />
+        <SettingsShellHeader onBack={() => router.push(workspaceHref)} backAriaLabel={t('backToWorkspace')} />
         <DesktopOnlyGate feature={{ label, icon: Settings }} />
       </div>
     </SettingsLayoutRoot>
