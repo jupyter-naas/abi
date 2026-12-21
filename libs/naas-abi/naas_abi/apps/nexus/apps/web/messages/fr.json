@@ -1063,7 +1063,576 @@
           "label": "Langue par défaut",
           "platformDefault": "Celle de la plateforme",
           "hint": "La langue de Nexus dans les espaces de travail de l’organisation, pour les personnes qui n’en ont pas choisi dans Compte › Apparence."
+        },
+        "identity": {
+          "fields": {
+            "name": "Nom",
+            "legal_name": "Raison sociale",
+            "registration_number": "Numéro d’immatriculation",
+            "vat_number": "Numéro de TVA",
+            "website": "Site web",
+            "contact_email": "E-mail de contact",
+            "address_line1": "Adresse",
+            "address_line2": "Adresse, ligne 2",
+            "postal_code": "Code postal",
+            "city": "Ville",
+            "country": "Pays"
+          },
+          "placeholders": {
+            "name": "Acme",
+            "legal_name": "Acme Holding SAS",
+            "registration_number": "SIREN, numéro d’entreprise…",
+            "vat_number": "FR12345678901",
+            "website": "https://acme.com",
+            "contact_email": "contact@acme.com",
+            "address_line1": "Numéro et rue",
+            "address_line2": "Bâtiment, étage…"
+          },
+          "hints": {
+            "name": "Comment l’organisation est affichée dans Nexus"
+          }
+        },
+        "saveError": {
+          "forbidden": "Seuls les administrateurs de l’organisation peuvent modifier ses informations.",
+          "website": "Le site web est une adresse http(s), comme https://example.com.",
+          "contactEmail": "L’e-mail de contact n’est pas une adresse e-mail.",
+          "timezone": "Le serveur ne connaît pas ce fuseau horaire.",
+          "check": "Vérifiez {fields}.",
+          "generic": "Les modifications n’ont pas pu être enregistrées."
+        },
+        "loading": "Chargement...",
+        "title": "Général",
+        "subtitle": "L’identité de l’organisation, ses coordonnées, son fuseau horaire et ses domaines vérifiés",
+        "saved": "Enregistré !",
+        "saving": "Enregistrement...",
+        "save": "Enregistrer les modifications",
+        "readFailed": "L’organisation n’a pas pu être lue.",
+        "draft": {
+          "conflicts": "Modifié ailleurs depuis le début de votre modification : {fields}. L’enregistrement conserve votre version.",
+          "unsaved": "Modifications non enregistrées.",
+          "discard": "Annuler les modifications"
+        },
+        "logoAlt": "Logo de l’organisation",
+        "yourRole": " · Votre rôle : {role}",
+        "brandingHint": "Le logo et les couleurs se définissent dans <link>Image de marque</link>.",
+        "slug": {
+          "label": "Identifiant",
+          "hint": "Désigne l’organisation dans son adresse de connexion"
+        },
+        "contact": "Contact",
+        "address": "Adresse",
+        "timezone": {
+          "title": "Fuseau horaire",
+          "label": "Fuseau horaire",
+          "hint": "Les périodes de l’analytique (Aujourd’hui, Hier, Cette semaine, Ce mois-ci) commencent à minuit dans ce fuseau horaire, pour l’organisation et chacun de ses espaces de travail."
+        },
+        "domains": {
+          "title": "Domaines vérifiés",
+          "hint": "Les domaines e-mail dont l’organisation a prouvé la propriété : les personnes ayant ces adresses sont reconnues comme les siennes et se connectent via son fournisseur d’identité.",
+          "hidden": "Seuls les administrateurs de l’organisation voient ses domaines.",
+          "readFailed": "Les domaines n’ont pas pu être lus.",
+          "empty": "Aucun domaine vérifié pour l’instant.",
+          "pending": "{count} en attente de vérification. ",
+          "manage": "Gérer les domaines"
         }
+      },
+      "nav": {
+        "sections": {
+          "general": "Général",
+          "branding": "Image de marque",
+          "workspaces": "Espaces de travail",
+          "users": "Utilisateurs",
+          "groups": "Groupes",
+          "analytics": "Analytique",
+          "policies": "Stratégies",
+          "features": "Fonctionnalités",
+          "core-services": "Services principaux",
+          "modules": "Modules",
+          "agents": "Agents",
+          "apps": "Applications",
+          "datasets": "Jeux de données",
+          "files": "Fichiers",
+          "models": "Modèles",
+          "ontologies": "Ontologies",
+          "orchestrations": "Orchestrations",
+          "search": "Recherche",
+          "vectors": "Vecteurs",
+          "domains": "Domaines",
+          "servers": "Serveurs",
+          "services": "Services",
+          "billing": "Facturation"
+        }
+      },
+      "layout": {
+        "desktopOnly": "Paramètres de l’organisation",
+        "backToWorkspace": "Retour à l’espace de travail"
+      },
+      "analytics": {
+        "title": "Analytique",
+        "subtitle": "Comment les membres de l’organisation utilisent Nexus, dans ses espaces de travail"
+      },
+      "access": {
+        "thisOrganization": "Cette organisation",
+        "workspaceScope": "Espace de travail : {name}",
+        "subtitle": {
+          "policies": "Les stratégies de l’organisation et de ses espaces de travail, et qui détient chacune",
+          "groups": "Les groupes de personnes ici et dans ses espaces de travail, et ce que chacun détient"
+        }
+      },
+      "servers": {
+        "loadFailedStatus": "Échec du chargement des espaces de travail (HTTP {status}).",
+        "loadFailed": "Échec du chargement des espaces de travail.",
+        "empty": "Aucun espace de travail dans cette organisation."
+      },
+      "userNew": {
+        "subtitle": "Ajoutez une personne à cette organisation. Elle est créée immédiatement et reste invitée jusqu’à sa première connexion ; une adresse e-mail qui a déjà un compte y est liée. Son compte est créé auprès du fournisseur d’identité s’il n’existe pas encore.",
+        "theOrganization": "l’organisation"
+      },
+      "users": {
+        "inviteFailed": "Échec de l’invitation du membre",
+        "remove": {
+          "title": "Retirer {name} de l’organisation ?",
+          "descriptionIn": "Cette personne quitte chaque espace de travail de cette organisation ({workspaces}), ses membres, ses administrateurs et ses groupes de capacités. Son compte et son niveau restent, avec ce qu’elle détient ailleurs.",
+          "description": "Cette personne quitte chaque espace de travail de cette organisation, ses membres, ses administrateurs et ses groupes de capacités. Son compte et son niveau restent, avec ce qu’elle détient ailleurs."
+        },
+        "loadMembershipsFailed": "Échec du chargement des appartenances aux espaces de travail",
+        "updateWorkspacesFailed": "Échec de la mise à jour des espaces de travail",
+        "thisUser": "cet utilisateur",
+        "removeFailed": "Échec du retrait de l’utilisateur",
+        "removeFromWorkspaces": "{count, plural, one {Retirer cet utilisateur de l’espace de travail : {names} ?} other {Retirer cet utilisateur des espaces de travail : {names} ?}}",
+        "noRole": "Aucun rôle",
+        "noWorkspaces": "Aucun espace de travail",
+        "badge": "{count, plural, one {# utilisateur} other {# utilisateurs}}",
+        "subtitle": "Gérez qui a accès à cette organisation et à ses espaces de travail",
+        "exportPending": "Disponible une fois tous les rôles lus",
+        "create": "Créer un utilisateur",
+        "createForbidden": "Seuls les administrateurs de l’organisation peuvent créer des utilisateurs",
+        "searchPlaceholder": "Rechercher un nom, une adresse e-mail, un rôle, un espace de travail, une organisation, un pays...",
+        "searchLabel": "Rechercher des utilisateurs",
+        "filtered": "{shown} sur {count, plural, one {# utilisateur} other {# utilisateurs}}",
+        "clearFilters": "Effacer la recherche et les filtres",
+        "loading": "Chargement des utilisateurs...",
+        "emptyTitle": "Aucun utilisateur pour l’instant",
+        "emptyBodyAdmin": "Ajoutez un compte existant par son adresse e-mail pour lui donner accès à l’organisation.",
+        "emptyBody": "Demandez à un administrateur de l’organisation d’ajouter des utilisateurs.",
+        "noMatch": "Aucun utilisateur ne correspond à la recherche et aux filtres",
+        "loadingShort": "Chargement...",
+        "openUser": "Ouvrir l’utilisateur",
+        "editUser": "Modifier {name}",
+        "userFallback": "l’utilisateur",
+        "removeTitle": "Retirer de l’organisation",
+        "removeUser": "Retirer {name} de l’organisation",
+        "footnote": "Cliquez sur un utilisateur pour ouvrir son profil dans l’organisation. Créer un utilisateur ajoute la personne immédiatement, invitée jusqu’à sa première connexion ; son compte est créé auprès du fournisseur d’identité s’il n’existe pas encore. Chaque personne a un seul niveau (Membre ou Lecteur) dans tous ses espaces de travail ; les administrateurs de l’organisation accèdent à tous ses espaces de travail.",
+        "pane": {
+          "resize": "Faire glisser pour redimensionner le panneau des espaces de travail",
+          "selected": "{count} sélectionné(s)",
+          "close": "Fermer le panneau",
+          "searchPlaceholder": "Rechercher des espaces de travail...",
+          "empty": "Aucun espace de travail dans l’organisation pour l’instant.",
+          "noMatch": "Aucun espace de travail ne correspond à « {query} »",
+          "saving": "Enregistrement..."
+        }
+      },
+      "domains": {
+        "title": "Domaines",
+        "subtitle": "Gérez les domaines personnalisés de votre organisation",
+        "add": "Ajouter un domaine",
+        "emptyTitle": "Aucun domaine personnalisé configuré",
+        "emptyBody": "Ajoutez un domaine personnalisé pour utiliser votre propre URL pour la page de connexion au lieu de nexus.app/org/your-slug/auth/login",
+        "comingSoon": "La gestion des domaines personnalisés arrive bientôt"
+      },
+      "services": {
+        "forbidden": {
+          "title": "Accès refusé",
+          "body": "Rôle d’administrateur de la plateforme requis. Demandez à un administrateur de la plateforme de vous l’accorder dans Paramètres de la plateforme > Utilisateurs, ou ajoutez le compte sous<code>users:</code>avec <code>is_superadmin: true</code>dans la configuration, puis redémarrez l’API."
+        },
+        "checkingAccess": "Vérification de l’accès...",
+        "allServices": "Tous les services",
+        "notFound": "Service introuvable.",
+        "embeddedFrom": ", intégré depuis {url}",
+        "openInNewTab": "Ouvrir dans un nouvel onglet",
+        "notEmbeddable": "<strong>{name}</strong> ne peut pas être intégré ici, il refuse de se charger dans un cadre (<code>X-Frame-Options: DENY</code>). Ouvrez-le plutôt dans un nouvel onglet.",
+        "title": "Services",
+        "subtitle": "Les services de la plateforme dotés d’une interface web, ouverts dans Nexus",
+        "error": {
+          "missing": "L’API ne liste pas encore les services. Redémarrez ABI pour charger le nouveau point d’accès.",
+          "status": "Échec du chargement des services (HTTP {status}).",
+          "network": "Échec du chargement des services. Veuillez réessayer."
+        },
+        "searchPlaceholder": "Rechercher des services...",
+        "provider": "Fournisseur",
+        "allProviders": "Tous les fournisseurs",
+        "webUi": "Interface web",
+        "withWebUi": "Avec interface web",
+        "withoutWebUi": "Sans interface web",
+        "meta": "{filtered, select, all {{total, plural, one {# service} other {# services}}} other {{shown} sur {total, plural, one {# service} other {# services}}}} · {web} avec une interface web",
+        "column": {
+          "service": "Service"
+        },
+        "empty": "Aucun service",
+        "noMatch": "Aucun service ne correspond à la recherche et aux filtres",
+        "open": "Ouvrir {name}",
+        "openInTab": "Ouvrir {name} dans un nouvel onglet"
+      },
+      "list": {
+        "loading": "Chargement des organisations...",
+        "redirecting": "Redirection...",
+        "backToWorkspace": "Retour à l’espace de travail",
+        "title": "Organisations",
+        "subtitle": "Sélectionnez une organisation à gérer",
+        "emptyTitle": "Aucune organisation trouvée",
+        "emptyBody": "Vous n’avez aucune organisation à gérer."
+      },
+      "branding": {
+        "loading": "Chargement...",
+        "title": "Image de marque",
+        "subtitle": "Logos, couleurs, page de connexion et thème par défaut de votre organisation",
+        "previewLogin": "Aperçu de la page de connexion",
+        "saved": "Enregistré !",
+        "saving": "Enregistrement...",
+        "save": "Enregistrer les modifications",
+        "saveFailed": "Échec de l’enregistrement de l’image de marque.",
+        "loadingBranding": "Chargement de l’image de marque...",
+        "upload": {
+          "tooLarge": "Fichier trop volumineux (5 Mo max.)",
+          "failed": "Échec de l’importation",
+          "uploading": "Importation…"
+        },
+        "square": {
+          "title": "Logo carré",
+          "upload": "Importer le logo carré",
+          "urlPlaceholder": "https://... ou /organizations/Acme.png",
+          "hint": "L’icône : la barre latérale, les listes d’espaces de travail, les paramètres."
+        },
+        "emoji": {
+          "label": "Emoji de remplacement",
+          "placeholder": "p. ex. 🏢",
+          "hint": "Affiché en l’absence de logo carré."
+        },
+        "wide": {
+          "title": "Logo large",
+          "empty": "Pas de logo large : la page de connexion affiche le logo carré.",
+          "upload": "Importer le logo large",
+          "urlPlaceholder": "https://... ou /organizations/AcmeWide.png",
+          "hint": "Le logo complet : l’en-tête de la page de connexion."
+        },
+        "colors": {
+          "title": "Couleurs de la marque",
+          "primary": "Couleur principale",
+          "primaryHint": "Boutons, liens, bordure de focus. p. ex. #171C8F",
+          "accent": "Couleur d’accent",
+          "accentHint": "Survol du bouton principal, et texte et icônes sur les surfaces claires : elle doit être lisible sur du blanc (4,5:1). p. ex. #0072CE"
+        },
+        "font": {
+          "family": "Famille de police",
+          "familyHint": "font-family CSS (p. ex. tirée de la page de connexion de référence)",
+          "url": "URL de la police",
+          "urlPlaceholder": "https://p.typekit.net/... ou URL CSS Google Fonts",
+          "urlHint": "Facultatif : URL de la feuille de style qui charge la police (Typekit, Google Fonts)"
+        },
+        "background": {
+          "title": "Arrière-plan de la page de connexion",
+          "color": "Couleur d’arrière-plan de la page",
+          "colorHint": "Utilisée en l’absence d’image d’arrière-plan",
+          "image": "URL de l’image d’arrière-plan",
+          "imageHint": "Image couvrant toute la page",
+          "alt": "Arrière-plan"
+        },
+        "card": {
+          "title": "Carte de connexion et champs",
+          "background": "Arrière-plan de la carte",
+          "backgroundHint": "p. ex. #FFFFFF (blanc)",
+          "text": "Couleur du texte de la carte",
+          "textHint": "p. ex. #25282A (foncé). Automatique si vide",
+          "input": "Arrière-plan des champs",
+          "inputHint": "p. ex. #F4F4F4 (gris clair, référence) ou #B1B3B3 (plus foncé)",
+          "maxWidth": "Largeur maximale de la carte",
+          "maxWidthHint": "Largeur du bloc de connexion (p. ex. 440px)",
+          "padding": "Marge intérieure de la carte",
+          "paddingHint": "padding CSS (haut droite bas gauche)",
+          "radius": "Rayon des angles (px)",
+          "radiusHint": "0 = angles droits, 16 = angles arrondis"
+        },
+        "theme": {
+          "title": "Thème par défaut des espaces de travail",
+          "description": "Impose un thème à chaque espace de travail de cette organisation. Enregistré immédiatement.",
+          "options": {
+            "light": {
+              "label": "Clair",
+              "description": "Toujours en mode clair"
+            },
+            "dark": {
+              "label": "Sombre",
+              "description": "Toujours en mode sombre"
+            },
+            "system": {
+              "label": "Système",
+              "description": "Suivre la préférence de l’utilisateur"
+            }
+          },
+          "hint": "Ouvrez un espace de travail de cette organisation pour voir le thème appliqué."
+        },
+        "footer": {
+          "title": "Pied de page de la page de connexion",
+          "text": "Texte de pied de page personnalisé",
+          "textPlaceholder": "p. ex. © 2026 Acme Corp - Confidentiel",
+          "textHint": "Ligne facultative sous la carte de connexion (p. ex. droits d’auteur, avertissement)",
+          "terms": "Afficher Conditions et confidentialité",
+          "termsHint": "En vous connectant, vous acceptez nos Conditions d’utilisation et notre Politique de confidentialité",
+          "poweredBy": "Afficher « Powered by NEXUS »",
+          "poweredByHint": "Mention sous la carte de connexion"
+        }
+      },
+      "userProfile": {
+        "saveFailed": {
+          "profile": "Le profil n’a pas été enregistré : {given, select, yes {{reason}} other {Échec de l’enregistrement}}",
+          "access": "{saved, select, profile {Le profil a été enregistré, mais son accès n’a pas été modifié} other {Son accès n’a pas été modifié}} : {given, select, yes {{reason}} other {Échec de la modification}}"
+        },
+        "fields": {
+          "organization": {
+            "label": "Organisation",
+            "placeholder": "Organisation"
+          },
+          "job_title": {
+            "label": "Poste",
+            "placeholder": "Poste"
+          },
+          "service_line": {
+            "label": "Ligne de service",
+            "placeholder": "Ligne de service"
+          },
+          "country": {
+            "label": "Pays",
+            "placeholder": "Pays"
+          },
+          "interest": {
+            "label": "Centre d’intérêt",
+            "placeholder": "Centres d’intérêt"
+          }
+        },
+        "loadFailedStatus": "Échec du chargement de cet utilisateur (HTTP {status}).",
+        "loadFailed": "Échec du chargement de cet utilisateur. Veuillez réessayer.",
+        "loading": "Chargement de l’utilisateur...",
+        "refused": "Seuls les administrateurs de l’organisation voient ses membres.",
+        "notFound": "Utilisateur introuvable.",
+        "removeFailed": "Échec du retrait de cet utilisateur",
+        "picture": {
+          "invalidType": "Veuillez importer un fichier image valide (PNG, JPG, GIF ou WEBP)",
+          "tooLarge": "La taille du fichier doit être inférieure à 2 Mo",
+          "uploadFailed": "Échec de l’importation de la photo",
+          "removeFailed": "Échec de la suppression de la photo",
+          "upload": "Importer une photo pour cette organisation",
+          "hint": "Photo dans l’organisation (2 Mo max.) : son compte l’affiche lorsqu’il n’en a pas.",
+          "remove": "Supprimer la photo"
+        },
+        "saved": "Enregistré !",
+        "saving": "Enregistrement...",
+        "save": "Enregistrer les modifications",
+        "cannotRemoveSelf": "Vous ne pouvez pas vous retirer vous-même",
+        "removing": "Retrait...",
+        "remove": "Retirer de l’organisation",
+        "draft": {
+          "conflicts": "Modifié ailleurs depuis le début de votre modification : {fields}. L’enregistrement conserve votre version.",
+          "unsaved": "Modifications non enregistrées.",
+          "discard": "Annuler les modifications"
+        },
+        "accountNameHint": "Le nom du compte (Paramètres du compte > Profil)",
+        "bio": "Biographie",
+        "bioPlaceholder": "Biographie dans cette organisation"
+      },
+      "workspaces": {
+        "columns": {
+          "workspace": "Espace de travail",
+          "group": "Groupe",
+          "owner": "Propriétaire",
+          "members": "Membres",
+          "features": "Fonctionnalités",
+          "created": "Créé"
+        },
+        "export": {
+          "slug": "Identifiant",
+          "excel": "Excel (.xlsx)"
+        },
+        "loadFailedStatus": "Échec du chargement des espaces de travail (HTTP {status}).",
+        "loadFailed": "Échec du chargement des espaces de travail. Veuillez réessayer.",
+        "bulkFailed": "Échec de la mise à jour (HTTP {status}).",
+        "badge": "{count, plural, one {# espace de travail} other {# espaces de travail}}",
+        "subtitle": "Les espaces de travail de cette organisation. Cliquez sur une ligne pour ouvrir ses paramètres.",
+        "edit": "Modifier ({count})",
+        "createForbidden": "Seuls les propriétaires et administrateurs de l’organisation peuvent créer des espaces de travail",
+        "create": "Créer un espace de travail",
+        "searchPlaceholder": "Rechercher un nom, un identifiant, un groupe, un propriétaire...",
+        "searchLabel": "Rechercher des espaces de travail",
+        "filtered": "{shown} sur {count, plural, one {# espace de travail} other {# espaces de travail}}",
+        "clearFilters": "Effacer la recherche et les filtres",
+        "loading": "Chargement des espaces de travail...",
+        "emptyTitle": "Aucun espace de travail pour l’instant",
+        "emptyBody": "Utilisez Créer un espace de travail en haut à droite pour commencer.",
+        "deselectAll": "Tout désélectionner",
+        "noMatch": "Aucun espace de travail ne correspond à la recherche et aux filtres",
+        "select": "Sélectionner {name}",
+        "noFeatures": "Aucune fonctionnalité",
+        "footnote": "Membres compte les membres de l’espace de travail ; les propriétaires et administrateurs de l’organisation accèdent de toute façon à chaque espace de travail. Les espaces de travail héritent de l’image de marque de l’organisation, sauf s’ils définissent leur propre logo. Fonctionnalités liste les fonctionnalités activées par le déploiement ; qui peut utiliser chaque module et chaque fonctionnalité dans un espace de travail est décidé par les stratégies, dans Rôles et autorisations.",
+        "bulk": {
+          "property": {
+            "workspace_group": "Groupe"
+          },
+          "propertyLower": {
+            "workspace_group": "groupe"
+          },
+          "failed": "Échec de la mise à jour des espaces de travail",
+          "title": "Modifier {count, plural, one {# espace de travail} other {# espaces de travail}}",
+          "description": "La valeur remplace la valeur actuelle sur chaque espace de travail sélectionné.",
+          "applying": "Application...",
+          "confirm": "Confirmer sur {count, plural, one {# espace de travail} other {# espaces de travail}}",
+          "validate": "Valider",
+          "set": "Définir le {property} sur <strong>{value}</strong> pour {count, plural, one {# espace de travail} other {# espaces de travail}} ?",
+          "clear": "Effacer le {property} de {count, plural, one {# espace de travail} other {# espaces de travail}} ? Ils seront listés sous <strong>{group}</strong>.",
+          "irreversible": "Cette opération ne peut pas être annulée en une seule étape.",
+          "propertyLabel": "Propriété",
+          "newValue": "Nouveau {property}",
+          "emptyPlaceholder": "{group} si vide"
+        },
+        "groupSelect": {
+          "noGroup": "{others} (aucun groupe)",
+          "triggerLabel": "Groupe d’espaces de travail : {group}",
+          "searchPlaceholder": "Rechercher ou créer un groupe…",
+          "searchLabel": "Rechercher des groupes d’espaces de travail",
+          "listLabel": "Groupe d’espaces de travail",
+          "create": "Créer « {name} »",
+          "hint": "Saisissez un nom pour créer un nouveau groupe."
+        },
+        "instances": {
+          "kinds": {
+            "agents": "Agents",
+            "apps": "Applications",
+            "ontologies": "Ontologies",
+            "mapFeeds": "Flux de cartes",
+            "basemaps": "Fonds de carte"
+          },
+          "kindsLower": {
+            "agents": "agents",
+            "apps": "applications",
+            "ontologies": "ontologies",
+            "mapFeeds": "flux de cartes",
+            "basemaps": "fonds de carte"
+          },
+          "searchLabel": "Rechercher : {kind}",
+          "emptyKind": "Aucun élément ({kind}) dans le catalogue du déploiement.",
+          "count": "({shown} sur {total})",
+          "searchPlaceholder": "Rechercher : {kind}…",
+          "noMatch": "Aucun résultat ({kind}).",
+          "title": "Instances",
+          "description": "Liste facultative au-delà des valeurs par défaut de la plateforme. Les agents de bureau suivent toujours les fonctionnalités activées lors de la synchronisation ; choisissez ici les agents clients, applications, ontologies et couches de carte.",
+          "loadFailed": "Impossible de charger le catalogue des instances. Vous pourrez ajouter des instances plus tard via la configuration ou les paramètres.",
+          "loading": "Chargement du catalogue des instances…",
+          "defaultAgent": "Agent de chat par défaut"
+        },
+        "ownerSelect": {
+          "noun": {
+            "admin": "Administrateur de l’espace de travail",
+            "owner": "Propriétaire de l’espace de travail"
+          },
+          "loading": "Chargement des membres…",
+          "select": {
+            "admin": "Sélectionnez l’administrateur de l’espace de travail…",
+            "owner": "Sélectionnez le propriétaire…"
+          },
+          "triggerLabel": "{noun} : {value}",
+          "searchPlaceholder": "Rechercher des membres…",
+          "searchLabel": "Rechercher des membres de l’organisation",
+          "noMatch": "Aucun membre correspondant."
+        }
+      },
+      "workspaceNew": {
+        "logo": {
+          "invalidType": "Veuillez choisir une image PNG, JPG, GIF, WEBP ou SVG.",
+          "tooLarge": "Le logo doit faire moins de 5 Mo.",
+          "uploadFailed": "Espace de travail créé, mais le logo n’a pas pu être importé : {reason}. Importez-le depuis les paramètres de l’espace de travail.",
+          "choose": "Choisir un logo",
+          "hint": "Logo : PNG, JPG, GIF, WEBP ou SVG, 5 Mo max., importé à la création de l’espace de travail. Sans logo, la première lettre du nom est affichée.",
+          "remove": "Supprimer le logo"
+        },
+        "failedStatus": "Échec de la création de l’espace de travail (HTTP {status}).",
+        "failed": "Échec de la création de l’espace de travail",
+        "title": "Créer un espace de travail",
+        "subtitle": "Ajoutez un espace de travail à cette organisation. Choisissez son administrateur (vous, par défaut) et des instances facultatives ; les administrateurs de l’organisation accèdent à tous les espaces de travail.",
+        "creating": "Création...",
+        "create": "Créer un espace de travail",
+        "placeholderName": "Nouvel espace de travail",
+        "slug": "Identifiant",
+        "slugInvalid": "Lettres minuscules, chiffres et tirets ; au moins deux caractères, sans tiret au début ni à la fin.",
+        "group": "Groupe d’espaces de travail",
+        "admin": "Administrateur de l’espace de travail",
+        "descriptionPlaceholder": "À quoi sert cet espace de travail ?",
+        "colors": {
+          "title": "Couleurs",
+          "primary": "Couleur principale",
+          "current": "Actuelle : {color}",
+          "custom": "Couleur personnalisée",
+          "accent": "Couleur d’accent",
+          "notSet": "Non définie"
+        }
+      },
+      "billing": {
+        "plans": {
+          "free": {
+            "name": "Gratuit",
+            "price": "0 $",
+            "period": "/mois",
+            "description": "Pour les particuliers qui débutent"
+          },
+          "pro": {
+            "name": "Pro",
+            "price": "29 $",
+            "period": "/mois",
+            "description": "Pour les professionnels et les petites équipes"
+          },
+          "enterprise": {
+            "name": "Entreprise",
+            "price": "Sur mesure",
+            "period": "",
+            "description": "Pour les organisations à grande échelle"
+          }
+        },
+        "features": {
+          "oneWorkspace": "1 espace de travail",
+          "aiMessages100": "100 messages IA/mois",
+          "communitySupport": "Support communautaire",
+          "basicIntegrations": "Intégrations de base",
+          "fiveWorkspaces": "5 espaces de travail",
+          "unlimitedMessages": "Messages IA illimités",
+          "prioritySupport": "Support prioritaire",
+          "allIntegrations": "Toutes les intégrations",
+          "apiAccess": "Accès à l’API",
+          "customAgents": "Agents personnalisés",
+          "unlimitedWorkspaces": "Espaces de travail illimités",
+          "unlimitedEverything": "Tout illimité",
+          "dedicatedSupport": "Support dédié",
+          "customIntegrations": "Intégrations personnalisées",
+          "ssoSaml": "SSO et SAML",
+          "onPremise": "Option sur site",
+          "sla": "Garantie de SLA"
+        },
+        "fetchFailed": "Échec de la récupération des informations de facturation",
+        "upgradeFailed": "Échec du changement d’offre",
+        "paymentFailed": "Échec de l’ajout du moyen de paiement",
+        "title": "Facturation et abonnement",
+        "subtitle": "Gérez l’abonnement et la facturation de votre organisation",
+        "unavailable": "Fonctionnalité non disponible",
+        "currentPlan": "Offre actuelle",
+        "usage": "Utilisation ce mois-ci",
+        "usageValue": "{used} / {limit} messages",
+        "available": "Offres disponibles",
+        "popular": "Populaire",
+        "processing": "Traitement...",
+        "upgrade": "Passer à cette offre",
+        "paymentMethod": "Moyen de paiement",
+        "noPaymentMethod": "Aucun moyen de paiement",
+        "addPaymentHint": "Ajoutez un moyen de paiement pour changer d’offre",
+        "addCard": "Ajouter une carte",
+        "history": "Historique de facturation",
+        "noInvoices": "Aucune facture pour l’instant. Votre historique de facturation apparaîtra ici après votre changement d’offre."
       }
     },
     "platform": {}

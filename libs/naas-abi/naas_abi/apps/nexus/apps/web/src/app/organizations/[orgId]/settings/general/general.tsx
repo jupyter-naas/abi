@@ -14,14 +14,13 @@ import { usePageDraft } from '@/hooks/use-page-state';
 import { OrgSettingsPageHeader } from '../components/org-settings-page-header';
 import { OrgSettingsSectionCard } from '../components/org-settings-section-card';
 import { pendingDomainCount, verifiedDomains, type OrgDomain } from './domain';
+import { useText } from '@/i18n/message';
 import {
-  ADDRESS_FIELDS,
-  CONTACT_FIELDS,
-  ORGANIZATION_FIELDS,
   identityChanges,
   identityFrom,
   identitySaveError,
   normalizeWebsite,
+  useIdentityFields,
   type IdentityFieldSpec,
   type OrganizationIdentity,
 } from './identity';
@@ -53,12 +52,6 @@ const generalFrom = (body: Record<string, unknown>): GeneralFields => ({
   timezone: timezoneFrom(body),
   language: languageFrom(body),
 });
-
-const FIELD_LABELS: Record<string, string> = Object.fromEntries([
-  ...[...ORGANIZATION_FIELDS, ...CONTACT_FIELDS, ...ADDRESS_FIELDS].map(({ field, label }) => [field, label]),
-  ['timezone', 'Timezone'],
-  ['language', 'Language'],
-]);
 
 /** What heads the page, as last read or saved (not the unsaved name): as Workspace › General. */
 type OrgSummary = {
@@ -95,6 +88,14 @@ export default function OrganizationGeneralPage() {
   const params = useParams();
   const orgId = params.orgId as string;
   const tLanguage = useTranslations('settings.organization.general.language');
+  const t = useTranslations('settings.organization.general');
+  const text = useText();
+  const { organization: ORGANIZATION_FIELDS, contact: CONTACT_FIELDS, address: ADDRESS_FIELDS } = useIdentityFields();
+  const fieldLabels: Record<string, string> = Object.fromEntries([
+    ...[...ORGANIZATION_FIELDS, ...CONTACT_FIELDS, ...ADDRESS_FIELDS].map(({ field, label }) => [field, label]),
+    ['timezone', t('timezone.title')],
+    ['language', tLanguage('title')],
+  ]);
   const authReady = usePersistedAuthReady();
   const token = useAuthStore(selectSession);
 
@@ -201,18 +202,18 @@ export default function OrganizationGeneralPage() {
         setTimeout(() => setSaved(false), 2000);
       } else {
         const payload = await response.json().catch(() => null);
-        setSaveError(identitySaveError(response.status, payload?.detail));
+        setSaveError(text(identitySaveError(response.status, payload?.detail)));
       }
     } catch (error) {
       console.error('Failed to update organization:', error);
-      setSaveError('The changes could not be saved.');
+      setSaveError(t('saveError.generic'));
     } finally {
       setSaving(false);
     }
   };
 
   if (!authReady || loading) {
-    return <div className="org-settings-loading">Loading...</div>;
+    return <div className="org-settings-loading">{t('loading')}</div>;
   }
 
   const renderField = ({ field, label, placeholder, hint, type = 'text', autoComplete }: IdentityFieldSpec) => (
@@ -240,8 +241,8 @@ export default function OrganizationGeneralPage() {
   return (
     <div className="org-settings-general-page">
       <OrgSettingsPageHeader
-        title="General"
-        subtitle="The organization's identity, contact details, timezone and verified domains"
+        title={t('title')}
+        subtitle={t('subtitle')}
         actions={
           <button
             type="button"
@@ -254,24 +255,24 @@ export default function OrganizationGeneralPage() {
             }
           >
             <Save size={16} />
-            {saved ? 'Saved!' : saving ? 'Saving...' : 'Save Changes'}
+            {saved ? t('saved') : saving ? t('saving') : t('save')}
           </button>
         }
       />
 
       {saveError ? <p className="org-settings-footnote org-settings-general-error">{saveError}</p> : null}
       {!server ? (
-        <p className="org-settings-footnote org-settings-general-error">The organization could not be read.</p>
+        <p className="org-settings-footnote org-settings-general-error">{t('readFailed')}</p>
       ) : null}
       {draft.dirty.length > 0 ? (
         <div className="org-settings-general-draft" role="status">
           <p className="org-settings-general-draft-text">
             {draft.conflicts.length > 0
-              ? `Changed elsewhere since you began editing: ${draft.conflicts.map((f) => FIELD_LABELS[f] ?? f).join(', ')}. Saving keeps your version.`
-              : 'Unsaved changes.'}
+              ? t('draft.conflicts', { fields: draft.conflicts.map((f) => fieldLabels[f] ?? f).join(', ') })
+              : t('draft.unsaved')}
           </p>
           <button type="button" onClick={draft.discard} className="org-settings-general-draft-discard">
-            Discard changes
+            {t('draft.discard')}
           </button>
         </div>
       ) : null}
@@ -283,7 +284,7 @@ export default function OrganizationGeneralPage() {
               // eslint-disable-next-line @next/next/no-img-element
               <img
                 src={assetUrl(summary.logoUrl)}
-                alt="Organization logo"
+                alt={t('logoAlt')}
                 className="account-profile-avatar-image org-settings-general-logo"
               />
             ) : (
@@ -301,14 +302,16 @@ export default function OrganizationGeneralPage() {
             <p className="account-profile-avatar-info-email">
               {summary.slug ? `/${summary.slug} · ` : ''}
               {orgId}
-              {summary.role ? ` · Your role: ${summary.role}` : ''}
+              {summary.role ? t('yourRole', { role: summary.role }) : ''}
             </p>
             <p className="account-profile-avatar-info-hint">
-              The logo and colors are set in{' '}
-              <Link href={`/organizations/${orgId}/settings/branding`} className="org-settings-general-link">
-                Branding
-              </Link>
-              .
+              {t.rich('brandingHint', {
+                link: (chunks) => (
+                  <Link href={`/organizations/${orgId}/settings/branding`} className="org-settings-general-link">
+                    {chunks}
+                  </Link>
+                ),
+              })}
             </p>
           </div>
         </div>
@@ -321,7 +324,7 @@ export default function OrganizationGeneralPage() {
             {renderField(ORGANIZATION_FIELDS[0])}
             <div className="org-settings-field">
               <label className="org-settings-field-label" htmlFor="org-slug">
-                Slug
+                {t('slug.label')}
               </label>
               <input
                 id="org-slug"
@@ -332,7 +335,7 @@ export default function OrganizationGeneralPage() {
                 data-org-slug=""
                 className="org-settings-input org-settings-input-readonly"
               />
-              <p className="org-settings-field-hint">Names the organization in its sign-in address</p>
+              <p className="org-settings-field-hint">{t('slug.hint')}</p>
             </div>
           </div>
           <div className="org-settings-general-grid">
@@ -345,7 +348,7 @@ export default function OrganizationGeneralPage() {
         title={
           <span className="flex items-center gap-2">
             <Mail size={16} className="text-muted-foreground" />
-            Contact
+            {t('contact')}
           </span>
         }
       >
@@ -356,7 +359,7 @@ export default function OrganizationGeneralPage() {
         title={
           <span className="flex items-center gap-2">
             <MapPin size={16} className="text-muted-foreground" />
-            Address
+            {t('address')}
           </span>
         }
       >
@@ -372,13 +375,13 @@ export default function OrganizationGeneralPage() {
         title={
           <span className="flex items-center gap-2">
             <Clock size={16} className="text-muted-foreground" />
-            Timezone
+            {t('timezone.title')}
           </span>
         }
       >
         <div className="org-settings-field">
           <label className="org-settings-field-label" htmlFor="org-timezone">
-            Timezone
+            {t('timezone.label')}
           </label>
           <select
             id="org-timezone"
@@ -393,8 +396,7 @@ export default function OrganizationGeneralPage() {
             ))}
           </select>
           <p className="org-settings-field-hint">
-            Analytics periods (Today, Yesterday, This week, This month) start at midnight in this timezone,
-            for the organization and each of its workspaces.
+            {t('timezone.hint')}
           </p>
         </div>
       </Card>
@@ -433,21 +435,20 @@ export default function OrganizationGeneralPage() {
         title={
           <span className="flex items-center gap-2">
             <BadgeCheck size={16} className="text-muted-foreground" />
-            Verified domains
+            {t('domains.title')}
           </span>
         }
       >
         <div className="org-settings-section-card-stack">
           <p className="org-settings-field-hint">
-            Email domains the organization proved it owns: people with these addresses are
-            recognized as its own and sign in through its identity provider.
+            {t('domains.hint')}
           </p>
           {domains.status === 'hidden' ? (
-            <p className="org-settings-field-hint">Only the organization&apos;s administrators see its domains.</p>
+            <p className="org-settings-field-hint">{t('domains.hidden')}</p>
           ) : domains.status === 'error' ? (
-            <p className="org-settings-field-hint">The domains could not be read.</p>
+            <p className="org-settings-field-hint">{t('domains.readFailed')}</p>
           ) : verified.length === 0 ? (
-            <p className="org-settings-general-empty">No verified domain yet.</p>
+            <p className="org-settings-general-empty">{t('domains.empty')}</p>
           ) : (
             <ul className="org-settings-general-domains">
               {verified.map((domain) => (
@@ -460,9 +461,9 @@ export default function OrganizationGeneralPage() {
           )}
           {domains.status === 'ready' ? (
             <p className="org-settings-field-hint">
-              {pending > 0 ? `${pending} waiting for verification. ` : null}
+              {pending > 0 ? t('domains.pending', { count: pending }) : null}
               <Link href={`/organizations/${orgId}/settings/domains`} className="org-settings-general-link">
-                Manage domains
+                {t('domains.manage')}
               </Link>
             </p>
           ) : null}

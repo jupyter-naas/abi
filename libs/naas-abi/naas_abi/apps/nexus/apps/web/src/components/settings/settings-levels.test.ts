@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { accountSettingsNav } from '@/app/account/lib/nav';
 import { testTranslator } from '@/i18n/testing';
-import { orgSettingsNavForRole } from '@/app/organizations/[orgId]/settings/lib/nav';
+import { orgSettingsNavForRole, type OrgSettingsSlug } from '@/app/organizations/[orgId]/settings/lib/nav';
 import { visiblePlatformSettingsGroups } from '@/app/settings/lib/nav';
 import { labelSettingsGroups, SETTINGS_GROUPS } from '@/components/shell/settings-nav';
 import {
@@ -26,6 +26,7 @@ const member: SettingsLevelsInput = {
   platform: [],
 };
 
+const orgLabel = (slug: OrgSettingsSlug) => tAccount(`settings.organization.nav.sections.${slug}`);
 const titles = (input: SettingsLevelsInput) => settingsLevels(input).map((level) => level.label);
 const labels = (input: SettingsLevelsInput, id: string) =>
   settingsLevels(input)
@@ -35,7 +36,7 @@ const labels = (input: SettingsLevelsInput, id: string) =>
 const all: SettingsLevelsInput = {
   ...member,
   workspace: { id: 'ws-1', name: 'Support', groups: WORKSPACE_GROUPS },
-  organization: { id: 'acme', name: 'Acme', items: orgSettingsNavForRole('admin', { access: { actions: { 'iam:ListPolicies': true, 'iam:ListGroups': true } } }), current: true },
+  organization: { id: 'acme', name: 'Acme', items: orgSettingsNavForRole('admin', { label: orgLabel, access: { actions: { 'iam:ListPolicies': true, 'iam:ListGroups': true } } }), current: true },
   platform: visiblePlatformSettingsGroups({ 'nexus:ReadSystem': true, 'nexus:ListUsers': true }),
 };
 
@@ -143,7 +144,7 @@ describe('the levels of Settings', () => {
   it('links the other organizations when the caller opens several, the tab staying unnamed', () => {
     const input: SettingsLevelsInput = {
       ...member,
-      organization: { id: 'acme', name: 'Acme', items: orgSettingsNavForRole('admin', { access: null }), current: true },
+      organization: { id: 'acme', name: 'Acme', items: orgSettingsNavForRole('admin', { label: orgLabel, access: null }), current: true },
       otherOrganizations: [{ id: 'beta', name: 'Beta' }],
     };
     const organization = settingsLevels(input).find((level) => level.id === 'organization');
@@ -155,7 +156,7 @@ describe('the levels of Settings', () => {
   });
 
   it('calls the tab Organization whichever organization it opens', () => {
-    const items = orgSettingsNavForRole('admin', { access: null });
+    const items = orgSettingsNavForRole('admin', { label: orgLabel, access: null });
     const elsewhere = { ...member, organization: { id: 'acme', name: 'Acme', items, current: false } };
     const here = { ...member, organization: { id: 'acme', name: 'Acme', items, current: true } };
     expect(titles(elsewhere)).toEqual(['Organization', 'Account']);

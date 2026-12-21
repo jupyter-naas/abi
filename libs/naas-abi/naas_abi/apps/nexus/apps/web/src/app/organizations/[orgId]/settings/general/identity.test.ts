@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { testTranslator } from '@/i18n/testing';
 
 import {
   identityChanges,
@@ -50,11 +51,18 @@ describe('normalizeWebsite', () => {
 
 describe('identitySaveError', () => {
   it('names the refusal', () => {
-    expect(identitySaveError(403, 'Only admins can update organization branding')).toMatch(/administrators/);
-    expect(identitySaveError(422, [{ loc: ['body', 'website'] }])).toMatch(/website/);
-    expect(identitySaveError(422, [{ loc: ['body', 'contact_email'] }])).toMatch(/contact email/);
-    expect(identitySaveError(422, [{ loc: ['body', 'postal_code'] }])).toBe('Check postal code.');
-    expect(identitySaveError(500, null)).toBe('The changes could not be saved.');
+    const t = testTranslator('en');
+    const english = (status: number, detail: unknown) => {
+      const text = identitySaveError(status, detail);
+      return typeof text === 'string' ? text : t(text.key, text.values);
+    };
+    expect(english(403, 'Only admins can update organization branding')).toMatch(/administrators/);
+    expect(english(422, [{ loc: ['body', 'website'] }])).toMatch(/website/);
+    expect(english(422, [{ loc: ['body', 'contact_email'] }])).toMatch(/contact email/);
+    expect(english(422, [{ loc: ['body', 'postal_code'] }])).toBe('Check postal code.');
+    expect(english(500, null)).toBe('The changes could not be saved.');
+    // What the API says is shown as received (D6).
+    expect(english(400, 'Slug taken')).toBe('Slug taken');
   });
 });
 

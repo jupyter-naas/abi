@@ -3,6 +3,7 @@
  * admins, its people, and those who reach it through one of its workspaces only.
  */
 import { LEVEL_LABELS } from '@/lib/people';
+import { msg, type Message } from '@/i18n/message';
 import type { OrganizationMember } from '@/stores/organization';
 
 /** What a row with no level nor org admin says: linked through a workspace. */
@@ -35,15 +36,14 @@ export function removableFromOrganization(userId: string, selfId: string | null 
 export function removalConfirmation(
   name: string,
   workspaceNames: string[]
-): { title: string; description: string; confirmLabel: string } {
-  const where =
-    workspaceNames.length > 0
-      ? `every workspace of this organization (${workspaceNames.join(', ')})`
-      : 'every workspace of this organization';
+): { title: Message; description: Message; confirmLabel: Message } {
   return {
-    title: `Remove ${name} from the organization?`,
-    description: `They leave ${where}, its people, its org admins and its capability groups. Their account and level stay, with what they hold elsewhere.`,
-    confirmLabel: 'Remove',
+    title: msg('settings.organization.users.remove.title', { name }),
+    description:
+      workspaceNames.length > 0
+        ? msg('settings.organization.users.remove.descriptionIn', { workspaces: workspaceNames.join(', ') })
+        : msg('settings.organization.users.remove.description'),
+    confirmLabel: msg('common.remove'),
   };
 }
 

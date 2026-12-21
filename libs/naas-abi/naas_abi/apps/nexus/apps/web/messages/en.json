@@ -1063,7 +1063,576 @@
           "label": "Default language",
           "platformDefault": "The platform’s default",
           "hint": "The language of Nexus in the organization’s workspaces for people who have not chosen one in Account › Appearance."
+        },
+        "identity": {
+          "fields": {
+            "name": "Name",
+            "legal_name": "Legal name",
+            "registration_number": "Registration number",
+            "vat_number": "VAT number",
+            "website": "Website",
+            "contact_email": "Contact email",
+            "address_line1": "Address",
+            "address_line2": "Address, line 2",
+            "postal_code": "Postal code",
+            "city": "City",
+            "country": "Country"
+          },
+          "placeholders": {
+            "name": "Acme",
+            "legal_name": "Acme Holding SAS",
+            "registration_number": "SIREN, company number…",
+            "vat_number": "FR12345678901",
+            "website": "https://acme.com",
+            "contact_email": "contact@acme.com",
+            "address_line1": "Street and number",
+            "address_line2": "Building, floor…"
+          },
+          "hints": {
+            "name": "How the organization is shown in Nexus"
+          }
+        },
+        "saveError": {
+          "forbidden": "Only the organization’s administrators can change its details.",
+          "website": "The website is an http(s) address, such as https://example.com.",
+          "contactEmail": "The contact email is not an email address.",
+          "timezone": "The timezone is not one the server knows.",
+          "check": "Check {fields}.",
+          "generic": "The changes could not be saved."
+        },
+        "loading": "Loading...",
+        "title": "General",
+        "subtitle": "The organization’s identity, contact details, timezone and verified domains",
+        "saved": "Saved!",
+        "saving": "Saving...",
+        "save": "Save Changes",
+        "readFailed": "The organization could not be read.",
+        "draft": {
+          "conflicts": "Changed elsewhere since you began editing: {fields}. Saving keeps your version.",
+          "unsaved": "Unsaved changes.",
+          "discard": "Discard changes"
+        },
+        "logoAlt": "Organization logo",
+        "yourRole": " · Your role: {role}",
+        "brandingHint": "The logo and colors are set in <link>Branding</link>.",
+        "slug": {
+          "label": "Slug",
+          "hint": "Names the organization in its sign-in address"
+        },
+        "contact": "Contact",
+        "address": "Address",
+        "timezone": {
+          "title": "Timezone",
+          "label": "Timezone",
+          "hint": "Analytics periods (Today, Yesterday, This week, This month) start at midnight in this timezone, for the organization and each of its workspaces."
+        },
+        "domains": {
+          "title": "Verified domains",
+          "hint": "Email domains the organization proved it owns: people with these addresses are recognized as its own and sign in through its identity provider.",
+          "hidden": "Only the organization’s administrators see its domains.",
+          "readFailed": "The domains could not be read.",
+          "empty": "No verified domain yet.",
+          "pending": "{count} waiting for verification. ",
+          "manage": "Manage domains"
         }
+      },
+      "nav": {
+        "sections": {
+          "general": "General",
+          "branding": "Branding",
+          "workspaces": "Workspaces",
+          "users": "Users",
+          "groups": "Groups",
+          "analytics": "Analytics",
+          "policies": "Policies",
+          "features": "Features",
+          "core-services": "Core Services",
+          "modules": "Modules",
+          "agents": "Agents",
+          "apps": "Apps",
+          "datasets": "Datasets",
+          "files": "Files",
+          "models": "Models",
+          "ontologies": "Ontologies",
+          "orchestrations": "Orchestrations",
+          "search": "Search",
+          "vectors": "Vectors",
+          "domains": "Domains",
+          "servers": "Servers",
+          "services": "Services",
+          "billing": "Billing"
+        }
+      },
+      "layout": {
+        "desktopOnly": "Organization settings",
+        "backToWorkspace": "Back to workspace"
+      },
+      "analytics": {
+        "title": "Analytics",
+        "subtitle": "How the organization’s members use Nexus, across its workspaces"
+      },
+      "access": {
+        "thisOrganization": "This organization",
+        "workspaceScope": "Workspace: {name}",
+        "subtitle": {
+          "policies": "The policies of the organization and its workspaces, and who holds each",
+          "groups": "Groups of people here and in its workspaces, and what each holds"
+        }
+      },
+      "servers": {
+        "loadFailedStatus": "Failed to load the workspaces (HTTP {status}).",
+        "loadFailed": "Failed to load the workspaces.",
+        "empty": "No workspace in this organization."
+      },
+      "userNew": {
+        "subtitle": "Add someone to this organization. They are created at once and invited until they first sign in; an email that already has an account is linked to it. Their account is created at the identity provider if it does not exist yet.",
+        "theOrganization": "the organization"
+      },
+      "users": {
+        "inviteFailed": "Failed to invite member",
+        "remove": {
+          "title": "Remove {name} from the organization?",
+          "descriptionIn": "They leave every workspace of this organization ({workspaces}), its people, its org admins and its capability groups. Their account and level stay, with what they hold elsewhere.",
+          "description": "They leave every workspace of this organization, its people, its org admins and its capability groups. Their account and level stay, with what they hold elsewhere."
+        },
+        "loadMembershipsFailed": "Failed to load workspace memberships",
+        "updateWorkspacesFailed": "Failed to update workspaces",
+        "thisUser": "this user",
+        "removeFailed": "Failed to remove user",
+        "removeFromWorkspaces": "{count, plural, one {Remove this user from workspace: {names}?} other {Remove this user from workspaces: {names}?}}",
+        "noRole": "No role",
+        "noWorkspaces": "No workspaces",
+        "badge": "{count, plural, one {# user} other {# users}}",
+        "subtitle": "Manage who has access to this organization and its workspaces",
+        "exportPending": "Available once every role is read",
+        "create": "Create user",
+        "createForbidden": "Only organization admins can create users",
+        "searchPlaceholder": "Search name, email, role, workspace, organization, country...",
+        "searchLabel": "Search users",
+        "filtered": "{shown} of {count, plural, one {# user} other {# users}}",
+        "clearFilters": "Clear search and filters",
+        "loading": "Loading users...",
+        "emptyTitle": "No users yet",
+        "emptyBodyAdmin": "Add an existing account by email to grant organization access.",
+        "emptyBody": "Ask an organization admin to add users.",
+        "noMatch": "No users match the current search and filters",
+        "loadingShort": "Loading...",
+        "openUser": "Open user",
+        "editUser": "Edit {name}",
+        "userFallback": "user",
+        "removeTitle": "Remove from organization",
+        "removeUser": "Remove {name} from the organization",
+        "footnote": "Click a user to open their organization profile. Create user adds the person at once, invited until they first sign in; their account is made at the identity provider if it does not exist yet. Each person has one level (Member or Viewer) in all their workspaces; org admins reach every workspace of the organization.",
+        "pane": {
+          "resize": "Drag to resize workspaces pane",
+          "selected": "{count} selected",
+          "close": "Close pane",
+          "searchPlaceholder": "Search workspaces...",
+          "empty": "No organization workspaces yet.",
+          "noMatch": "No workspaces match \"{query}\"",
+          "saving": "Saving..."
+        }
+      },
+      "domains": {
+        "title": "Domains",
+        "subtitle": "Manage custom domains for your organization",
+        "add": "Add Domain",
+        "emptyTitle": "No custom domains configured",
+        "emptyBody": "Add a custom domain to use your own URL for the login page instead of nexus.app/org/your-slug/auth/login",
+        "comingSoon": "Custom domain management coming soon"
+      },
+      "services": {
+        "forbidden": {
+          "title": "Forbidden",
+          "body": "Platform admin role required. Ask a platform admin to grant it in Platform Settings > Users, or list the account under<code>users:</code>with <code>is_superadmin: true</code>in the config and restart the API."
+        },
+        "checkingAccess": "Checking access...",
+        "allServices": "All services",
+        "notFound": "Service not found.",
+        "embeddedFrom": ", embedded from {url}",
+        "openInNewTab": "Open in new tab",
+        "notEmbeddable": "<strong>{name}</strong> can’t be embedded here, it refuses to load inside a frame (<code>X-Frame-Options: DENY</code>). Open it in a new tab instead.",
+        "title": "Services",
+        "subtitle": "Platform services with a web UI, opened inside Nexus",
+        "error": {
+          "missing": "The API does not list services yet. Restart ABI to load the new endpoint.",
+          "status": "Failed to load services (HTTP {status}).",
+          "network": "Failed to load services. Please try again."
+        },
+        "searchPlaceholder": "Search services...",
+        "provider": "Provider",
+        "allProviders": "All providers",
+        "webUi": "Web UI",
+        "withWebUi": "With web UI",
+        "withoutWebUi": "Without web UI",
+        "meta": "{filtered, select, all {{total, plural, one {# service} other {# services}}} other {{shown} of {total, plural, one {# service} other {# services}}}} · {web} with a web UI",
+        "column": {
+          "service": "Service"
+        },
+        "empty": "No services",
+        "noMatch": "No services match the current search and filters",
+        "open": "Open {name}",
+        "openInTab": "Open {name} in a new tab"
+      },
+      "list": {
+        "loading": "Loading organizations...",
+        "redirecting": "Redirecting...",
+        "backToWorkspace": "Back to workspace",
+        "title": "Organizations",
+        "subtitle": "Select an organization to manage",
+        "emptyTitle": "No organizations found",
+        "emptyBody": "You have no organization to manage."
+      },
+      "branding": {
+        "loading": "Loading...",
+        "title": "Branding",
+        "subtitle": "Logos, colors, login page, and default theme for your organization",
+        "previewLogin": "Preview Login Page",
+        "saved": "Saved!",
+        "saving": "Saving...",
+        "save": "Save Changes",
+        "saveFailed": "Failed to save branding.",
+        "loadingBranding": "Loading branding...",
+        "upload": {
+          "tooLarge": "File too large (max 5MB)",
+          "failed": "Upload failed",
+          "uploading": "Uploading…"
+        },
+        "square": {
+          "title": "Square logo",
+          "upload": "Upload square logo",
+          "urlPlaceholder": "https://... or /organizations/Acme.png",
+          "hint": "The icon: the sidebar, the workspace lists, the settings."
+        },
+        "emoji": {
+          "label": "Emoji fallback",
+          "placeholder": "e.g. 🏢",
+          "hint": "Shown when there is no square logo."
+        },
+        "wide": {
+          "title": "Wide logo",
+          "empty": "No wide logo: the login page shows the square one.",
+          "upload": "Upload wide logo",
+          "urlPlaceholder": "https://... or /organizations/AcmeWide.png",
+          "hint": "The full logo: the login page header."
+        },
+        "colors": {
+          "title": "Brand colors",
+          "primary": "Primary color",
+          "primaryHint": "Buttons, links, focus border. e.g. #171C8F",
+          "accent": "Accent color",
+          "accentHint": "Hover state for primary button, and text and icons on light surfaces: it must read on white (4.5:1). e.g. #0072CE"
+        },
+        "font": {
+          "family": "Font family",
+          "familyHint": "CSS font-family (e.g. from reference login)",
+          "url": "Font URL",
+          "urlPlaceholder": "https://p.typekit.net/... or Google Fonts CSS URL",
+          "urlHint": "Optional: stylesheet URL to load the font (Typekit, Google Fonts)"
+        },
+        "background": {
+          "title": "Login page background",
+          "color": "Page background color",
+          "colorHint": "Fallback when no background image",
+          "image": "Background image URL",
+          "imageHint": "Full-page cover image",
+          "alt": "Background"
+        },
+        "card": {
+          "title": "Login card and inputs",
+          "background": "Card background",
+          "backgroundHint": "e.g. #FFFFFF (white)",
+          "text": "Card text color",
+          "textHint": "e.g. #25282A (dark). Auto if empty",
+          "input": "Input background",
+          "inputHint": "e.g. #F4F4F4 (light grey, reference) or #B1B3B3 (darker)",
+          "maxWidth": "Card max width",
+          "maxWidthHint": "Width of the login block (e.g. 440px)",
+          "padding": "Card padding",
+          "paddingHint": "CSS padding (top right bottom left)",
+          "radius": "Border radius (px)",
+          "radiusHint": "0 = sharp corners, 16 = corners"
+        },
+        "theme": {
+          "title": "Default workspace theme",
+          "description": "Force a theme for every workspace of this organization. Saved at once.",
+          "options": {
+            "light": {
+              "label": "Light",
+              "description": "Always light mode"
+            },
+            "dark": {
+              "label": "Dark",
+              "description": "Always dark mode"
+            },
+            "system": {
+              "label": "System",
+              "description": "Follow user preference"
+            }
+          },
+          "hint": "Open a workspace of this organization to see the theme applied."
+        },
+        "footer": {
+          "title": "Login page footer",
+          "text": "Custom footer text",
+          "textPlaceholder": "e.g. © 2026 Acme Corp - Confidential",
+          "textHint": "Optional line below the login card (e.g. copyright, disclaimer)",
+          "terms": "Show Terms & Privacy",
+          "termsHint": "By signing in, you agree to our Terms of Service and Privacy Policy",
+          "poweredBy": "Show \"Powered by NEXUS\"",
+          "poweredByHint": "Attribution below the login card"
+        }
+      },
+      "userProfile": {
+        "saveFailed": {
+          "profile": "The profile was not saved: {given, select, yes {{reason}} other {Failed to save}}",
+          "access": "{saved, select, profile {The profile was saved, but their access was not changed} other {Their access was not changed}}: {given, select, yes {{reason}} other {Failed to change it}}"
+        },
+        "fields": {
+          "organization": {
+            "label": "Organization",
+            "placeholder": "Organization"
+          },
+          "job_title": {
+            "label": "Job title",
+            "placeholder": "Job title"
+          },
+          "service_line": {
+            "label": "Service line",
+            "placeholder": "Service line"
+          },
+          "country": {
+            "label": "Country",
+            "placeholder": "Country"
+          },
+          "interest": {
+            "label": "Interest",
+            "placeholder": "Interests"
+          }
+        },
+        "loadFailedStatus": "Failed to load this user (HTTP {status}).",
+        "loadFailed": "Failed to load this user. Please try again.",
+        "loading": "Loading user...",
+        "refused": "Only the organization’s admins see its people.",
+        "notFound": "User not found.",
+        "removeFailed": "Failed to remove this user",
+        "picture": {
+          "invalidType": "Please upload a valid image file (PNG, JPG, GIF, or WEBP)",
+          "tooLarge": "File size must be less than 2MB",
+          "uploadFailed": "Failed to upload the picture",
+          "removeFailed": "Failed to remove the picture",
+          "upload": "Upload a picture for this organization",
+          "hint": "Organization picture (max 2MB): their account shows it when it has none.",
+          "remove": "Remove picture"
+        },
+        "saved": "Saved!",
+        "saving": "Saving...",
+        "save": "Save changes",
+        "cannotRemoveSelf": "You cannot remove yourself",
+        "removing": "Removing...",
+        "remove": "Remove from organization",
+        "draft": {
+          "conflicts": "Changed elsewhere since you began editing: {fields}. Saving keeps your version.",
+          "unsaved": "Unsaved changes.",
+          "discard": "Discard changes"
+        },
+        "accountNameHint": "The account name (Account Settings > Profile)",
+        "bio": "Bio",
+        "bioPlaceholder": "Bio in this organization"
+      },
+      "workspaces": {
+        "columns": {
+          "workspace": "Workspace",
+          "group": "Group",
+          "owner": "Owner",
+          "members": "Members",
+          "features": "Features",
+          "created": "Created"
+        },
+        "export": {
+          "slug": "Slug",
+          "excel": "Excel (.xlsx)"
+        },
+        "loadFailedStatus": "Failed to load workspaces (HTTP {status}).",
+        "loadFailed": "Failed to load workspaces. Please try again.",
+        "bulkFailed": "Failed to update (HTTP {status}).",
+        "badge": "{count, plural, one {# workspace} other {# workspaces}}",
+        "subtitle": "Workspaces of this organization. Click a row to open its settings.",
+        "edit": "Edit ({count})",
+        "createForbidden": "Only organization owners and admins can create workspaces",
+        "create": "Create workspace",
+        "searchPlaceholder": "Search name, slug, group, owner...",
+        "searchLabel": "Search workspaces",
+        "filtered": "{shown} of {count, plural, one {# workspace} other {# workspaces}}",
+        "clearFilters": "Clear search and filters",
+        "loading": "Loading workspaces...",
+        "emptyTitle": "No workspaces yet",
+        "emptyBody": "Use Create workspace at the top right to get started.",
+        "deselectAll": "Deselect all",
+        "noMatch": "No workspaces match the current search and filters",
+        "select": "Select {name}",
+        "noFeatures": "No features",
+        "footnote": "Members counts workspace members; org owners and admins reach every workspace anyway. Workspaces inherit the organization branding unless they set their own logo. Features lists the features the deployment enables; who may use each module and feature in a workspace is decided by policies, on Roles & permissions.",
+        "bulk": {
+          "property": {
+            "workspace_group": "Group"
+          },
+          "propertyLower": {
+            "workspace_group": "group"
+          },
+          "failed": "Failed to update workspaces",
+          "title": "Edit {count, plural, one {# workspace} other {# workspaces}}",
+          "description": "The value replaces the current one on every selected workspace.",
+          "applying": "Applying...",
+          "confirm": "Confirm on {count, plural, one {# workspace} other {# workspaces}}",
+          "validate": "Validate",
+          "set": "Set {property} to <strong>{value}</strong> on {count, plural, one {# workspace} other {# workspaces}}?",
+          "clear": "Clear the {property} of {count, plural, one {# workspace} other {# workspaces}}? They will list under <strong>{group}</strong>.",
+          "irreversible": "This cannot be undone in one step.",
+          "propertyLabel": "Property",
+          "newValue": "New {property}",
+          "emptyPlaceholder": "{group} when empty"
+        },
+        "groupSelect": {
+          "noGroup": "{others} (no group)",
+          "triggerLabel": "Workspace group: {group}",
+          "searchPlaceholder": "Search or create group…",
+          "searchLabel": "Search workspace groups",
+          "listLabel": "Workspace group",
+          "create": "Create “{name}”",
+          "hint": "Type a name to create a new group."
+        },
+        "instances": {
+          "kinds": {
+            "agents": "Agents",
+            "apps": "Apps",
+            "ontologies": "Ontologies",
+            "mapFeeds": "Map feeds",
+            "basemaps": "Basemaps"
+          },
+          "kindsLower": {
+            "agents": "agents",
+            "apps": "apps",
+            "ontologies": "ontologies",
+            "mapFeeds": "map feeds",
+            "basemaps": "basemaps"
+          },
+          "searchLabel": "Search {kind}",
+          "emptyKind": "No {kind} in the deployment catalog.",
+          "count": "({shown} of {total})",
+          "searchPlaceholder": "Search {kind}…",
+          "noMatch": "No matching {kind}.",
+          "title": "Instances",
+          "description": "Optional roster beyond platform defaults. Office agents still follow enabled features at sync; pick client agents, apps, ontologies and map layers here.",
+          "loadFailed": "Could not load the instance catalog. You can add instances later via config or settings.",
+          "loading": "Loading instance catalog…",
+          "defaultAgent": "Default chat agent"
+        },
+        "ownerSelect": {
+          "noun": {
+            "admin": "Workspace admin",
+            "owner": "Workspace owner"
+          },
+          "loading": "Loading members…",
+          "select": {
+            "admin": "Select the workspace admin…",
+            "owner": "Select owner…"
+          },
+          "triggerLabel": "{noun}: {value}",
+          "searchPlaceholder": "Search members…",
+          "searchLabel": "Search organization members",
+          "noMatch": "No matching members."
+        }
+      },
+      "workspaceNew": {
+        "logo": {
+          "invalidType": "Please choose a PNG, JPG, GIF, WEBP or SVG image.",
+          "tooLarge": "The logo must be less than 5MB.",
+          "uploadFailed": "Workspace created, but the logo could not be uploaded: {reason}. Upload it from the workspace settings.",
+          "choose": "Choose a logo",
+          "hint": "Logo: PNG, JPG, GIF, WEBP or SVG, max 5MB, uploaded when the workspace is created. Without a logo, the first letter of the name is shown.",
+          "remove": "Remove logo"
+        },
+        "failedStatus": "Failed to create the workspace (HTTP {status}).",
+        "failed": "Failed to create the workspace",
+        "title": "Create workspace",
+        "subtitle": "Add a workspace to this organization. Pick its workspace admin (you, by default) and optional instances; org admins reach every workspace.",
+        "creating": "Creating...",
+        "create": "Create workspace",
+        "placeholderName": "New workspace",
+        "slug": "Slug",
+        "slugInvalid": "Lowercase letters, digits and dashes; at least two characters, no dash at either end.",
+        "group": "Workspace Group",
+        "admin": "Workspace admin",
+        "descriptionPlaceholder": "What is this workspace for?",
+        "colors": {
+          "title": "Colors",
+          "primary": "Primary Color",
+          "current": "Current: {color}",
+          "custom": "Custom color",
+          "accent": "Accent Color",
+          "notSet": "Not set"
+        }
+      },
+      "billing": {
+        "plans": {
+          "free": {
+            "name": "Free",
+            "price": "$0",
+            "period": "/month",
+            "description": "For individuals getting started"
+          },
+          "pro": {
+            "name": "Pro",
+            "price": "$29",
+            "period": "/month",
+            "description": "For professionals and small teams"
+          },
+          "enterprise": {
+            "name": "Enterprise",
+            "price": "Custom",
+            "period": "",
+            "description": "For organizations at scale"
+          }
+        },
+        "features": {
+          "oneWorkspace": "1 workspace",
+          "aiMessages100": "100 AI messages/month",
+          "communitySupport": "Community support",
+          "basicIntegrations": "Basic integrations",
+          "fiveWorkspaces": "5 workspaces",
+          "unlimitedMessages": "Unlimited AI messages",
+          "prioritySupport": "Priority support",
+          "allIntegrations": "All integrations",
+          "apiAccess": "API access",
+          "customAgents": "Custom agents",
+          "unlimitedWorkspaces": "Unlimited workspaces",
+          "unlimitedEverything": "Unlimited everything",
+          "dedicatedSupport": "Dedicated support",
+          "customIntegrations": "Custom integrations",
+          "ssoSaml": "SSO & SAML",
+          "onPremise": "On-premise option",
+          "sla": "SLA guarantee"
+        },
+        "fetchFailed": "Failed to fetch billing info",
+        "upgradeFailed": "Failed to upgrade plan",
+        "paymentFailed": "Failed to add payment method",
+        "title": "Billing & Subscription",
+        "subtitle": "Manage your organization’s subscription and billing",
+        "unavailable": "Feature Not Available",
+        "currentPlan": "Current Plan",
+        "usage": "Usage this month",
+        "usageValue": "{used} / {limit} messages",
+        "available": "Available Plans",
+        "popular": "Popular",
+        "processing": "Processing...",
+        "upgrade": "Upgrade",
+        "paymentMethod": "Payment Method",
+        "noPaymentMethod": "No payment method",
+        "addPaymentHint": "Add a payment method to upgrade",
+        "addCard": "Add Card",
+        "history": "Billing History",
+        "noInvoices": "No invoices yet. Your billing history will appear here after you upgrade."
       }
     },
     "platform": {}

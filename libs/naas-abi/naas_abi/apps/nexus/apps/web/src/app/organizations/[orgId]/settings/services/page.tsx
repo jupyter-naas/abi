@@ -4,9 +4,10 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { ExternalLink } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
-import { SettingsFilterSelect, SettingsPageHeader, SettingsTableToolbar, countLabel, settingsTable } from '@/components/settings/settings-ui';
+import { SettingsFilterSelect, SettingsPageHeader, SettingsTableToolbar, settingsTable } from '@/components/settings/settings-ui';
 import { Loading } from '@/components/ui/spinner';
 import { Notice } from '@/components/ui/notice';
 import { TablePager, usePagedRows } from '@/components/settings/users-table/table-pager';
@@ -19,7 +20,7 @@ import { ServicesForbidden } from './services-forbidden';
 type LoadState =
   | { status: 'loading' }
   | { status: 'forbidden' }
-  | { status: 'error'; message: string }
+  | { status: 'error'; reason: 'missing' | 'status' | 'network'; code?: number }
   | { status: 'ready'; services: ConfiguredService[] };
 
 /**
@@ -28,6 +29,8 @@ type LoadState =
  */
 export default function ServicesSettingsPage() {
   const router = useRouter();
+  const t = useTranslations('settings.organization.services');
+  const tc = useTranslations('common');
   const orgId = useParams()?.orgId as string;
   const [state, setState] = useState<LoadState>({ status: 'loading' });
   const [searchQuery, setSearchQuery] = useState('');
@@ -45,16 +48,13 @@ export default function ServicesSettingsPage() {
         } else if (!res.ok) {
           setState({
             status: 'error',
-            message:
-              res.status === 404
-                ? 'The API does not list services yet. Restart ABI to load the new endpoint.'
-                : `Failed to load services (HTTP ${res.status}).`,
+            ...(res.status === 404 ? { reason: 'missing' as const } : { reason: 'status' as const, code: res.status }),
           });
         } else {
           setState({ status: 'ready', services: await res.json() });
         }
       } catch {
-        if (!cancelled) setState({ status: 'error', message: 'Failed to load services. Please try again.' });
+        if (!cancelled) setState({ status: 'error', reason: 'network' });
       }
     })();
     return () => {
@@ -93,60 +93,71 @@ export default function ServicesSettingsPage() {
   return (
     <div className="space-y-6">
       <SettingsPageHeader
-        title="Services"
+        title={t('title')}
         badge={services.length}
-        description="Platform services with a web UI, opened inside Nexus"
+        description={t('subtitle')}
       />
 
-      {state.status === 'error' && <Notice tone="error">{state.message}</Notice>}
+      {state.status === 'error' && (
+        <Notice tone="error">
+          {state.reason === 'missing'
+            ? t('error.missing')
+            : state.reason === 'status'
+              ? t('error.status', { status: state.code ?? 0 })
+              : t('error.network')}
+        </Notice>
+      )}
 
       <div className="space-y-4">
         <SettingsTableToolbar
           search={searchQuery}
           onSearchChange={setSearchQuery}
-          searchPlaceholder="Search services..."
+          searchPlaceholder={t('searchPlaceholder')}
           filters={
             <>
               <SettingsFilterSelect
-                label="Provider"
+                label={t('provider')}
                 value={providerFilter}
                 onChange={setProviderFilter}
                 options={[
-                  { value: 'all', label: 'All providers' },
+                  { value: 'all', label: t('allProviders') },
                   ...providers.map((provider) => ({ value: provider, label: provider })),
                 ]}
               />
               <SettingsFilterSelect
-                label="Web UI"
+                label={t('webUi')}
                 value={webUiFilter}
                 onChange={setWebUiFilter}
                 options={[
-                  { value: 'all', label: 'All services' },
-                  { value: 'yes', label: 'With web UI' },
-                  { value: 'no', label: 'Without web UI' },
+                  { value: 'all', label: t('allServices') },
+                  { value: 'yes', label: t('withWebUi') },
+                  { value: 'no', label: t('withoutWebUi') },
                 ]}
               />
             </>
           }
-          meta={`${countLabel(filteredServices.length, services.length, 'service')} · ${
-            services.filter((service) => service.url).length
-          } with a web UI`}
+          meta={t('meta', {
+            filtered: filteredServices.length === services.length ? 'all' : 'some',
+            shown: filteredServices.length,
+            total: services.length,
+            web: services.filter((service) => service.url).length,
+          })}
         />
         <div className={settingsTable.wrapper}>
           <table className={settingsTable.table}>
             <thead>
               <tr className={settingsTable.headRow}>
-                <th className={settingsTable.th}>Service</th>
-                <th className={cn(settingsTable.th, 'w-40')}>Provider</th>
+                <th className={settingsTable.th}>{t('column.service')}</th>
+                <th className={cn(settingsTable.th, 'w-40')}>{t('provider')}</th>
                 <th className={settingsTable.th}>URL</th>
-                <th className={settingsTable.th}>Description</th>
+                <th className={settingsTable.th}>{tc('description')}</th>
               </tr>
             </thead>
             <tbody>
               {filteredServices.length === 0 && (
                 <tr>
                   <td colSpan={4} className="p-8 text-center text-muted-foreground">
-                    {services.length === 0 ? 'No services' : 'No services match the current search and filters'}
+                    {services.length === 0 ? t('empty') : t('noMatch')}
                   </td>
                 </tr>
               )}
@@ -159,7 +170,7 @@ export default function ServicesSettingsPage() {
                     data-service={service.id}
                     className={cn(settingsTable.row, webUi && 'cursor-pointer')}
                     onClick={webUi ? () => router.push(servicePath(webUi.id)) : undefined}
-                    title={webUi ? `Open ${webUi.label}` : undefined}
+                    title={webUi ? t('open', { name: webUi.label }) : undefined}
                   >
                     <td className={settingsTable.td}>
                       <div className="flex items-center gap-3">
@@ -202,7 +213,7 @@ export default function ServicesSettingsPage() {
                           target="_blank"
                           rel="noopener noreferrer"
                           onClick={(event) => event.stopPropagation()}
-                          title={`Open ${webUi?.label} in a new tab`}
+                          title={t('openInTab', { name: webUi?.label ?? '' })}
                           className="inline-flex items-center gap-1 break-all font-mono text-xs text-muted-foreground hover:text-foreground hover:underline"
                         >
                           {service.url}
