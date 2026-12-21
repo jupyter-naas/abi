@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { attachmentsByPrincipal } from '@/lib/iam-admin/batched';
 import type { AttachmentView, PrincipalView } from '@/lib/iam-admin/types';
 import { viewFlagActive } from '@/lib/view-flag';
@@ -94,10 +95,12 @@ export function PersonView({
   personId,
   label,
   onClose,
-  backLabel = 'Users',
+  backLabel,
   changeRole = changeMemberRole,
   viewable,
 }: Props) {
+  const t = useTranslations('access.people.person');
+  const tc = useTranslations('common');
   const selfId = useAuthStore((s) => s.user?.id ?? null);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -114,14 +117,14 @@ export function PersonView({
       held(personId).then(
         (page) => page.items,
         (e: unknown) => {
-          notices.push(`What they hold could not be read (${message(e)}).`);
+          notices.push(t('heldFailed', { error: message(e) }));
           return [] as AttachmentView[];
         },
       ),
       api.principalGroups(personId).then(
         (page) => page.items,
         (e: unknown) => {
-          notices.push(`Their groups could not be read (${message(e)}).`);
+          notices.push(t('groupsFailed', { error: message(e) }));
           return [] as PrincipalView[];
         },
       ),
@@ -135,7 +138,7 @@ export function PersonView({
     const heldByGroups = groups.map((group) => {
       const found = byGroup.get(group.id);
       if (found?.error) {
-        notices.push(`What ${principalLabel(group, group.id)} gives could not be read (${message(found.error)}).`);
+        notices.push(t('groupFailed', { name: principalLabel(group, group.id), error: message(found.error) }));
       }
       return { group, attachments: found?.items ?? [] };
     });
@@ -143,7 +146,7 @@ export function PersonView({
     // A person read by id is outside a view (``view_as/AGENTS.md``): their rows name them, else the label does.
     if (!profile && !viewFlagActive()) profile = await api.getPrincipal(personId).catch(() => null);
     setLoaded({ direct, groups: heldByGroups, notices, profile });
-  }, [api, personId, scope]);
+  }, [api, personId, scope, t]);
 
   useEffect(() => {
     void load();
@@ -214,7 +217,7 @@ export function PersonView({
     <div className="access-person" data-person-page={personId}>
       {onClose && (
         <button type="button" className="access-person-back" onClick={onClose}>
-          <ArrowLeft size={14} /> {backLabel}
+          <ArrowLeft size={14} /> {backLabel ?? tc('users')}
         </button>
       )}
       <header className="access-person-header">
@@ -229,7 +232,7 @@ export function PersonView({
         </p>
       )}
       {!loaded ? (
-        <p className="access-empty">Loading…</p>
+        <p className="access-empty">{tc('loading')}</p>
       ) : (
         <>
           {loaded.notices.map((notice) => (
@@ -237,8 +240,8 @@ export function PersonView({
               {notice}
             </p>
           ))}
-          <section className="access-person-section" aria-label="Roles and policies">
-            <h4 className="access-person-heading">Roles and policies, at every level</h4>
+          <section className="access-person-section" aria-label={t('rolesAria')}>
+            <h4 className="access-person-heading">{t('rolesHeading')}</h4>
             <HoldingsTable
               rows={rows}
               names={names}
@@ -253,18 +256,18 @@ export function PersonView({
                 selfId,
                 change: (target, memberId, role) => void run(() => changeRole(target, memberId, role)),
               }}
-              empty="They hold nothing you may list."
+              empty={t('empty')}
             />
           </section>
           {attachAt !== null && (
-            <section className="access-person-section" aria-label="Attach a policy to them">
-              <h4 className="access-person-heading">Attach a policy</h4>
+            <section className="access-person-section" aria-label={t('attachAria')}>
+              <h4 className="access-person-heading">{t('attachHeading')}</h4>
               {attachable.length > 1 && (
                 <label className="access-att-field">
-                  <span>At</span>
+                  <span>{t('at')}</span>
                   <select
                     className="access-input"
-                    aria-label="Attach at"
+                    aria-label={t('attachAt')}
                     value={attachAt}
                     onChange={(event) => setAttachPick(event.target.value)}
                   >
@@ -288,10 +291,10 @@ export function PersonView({
               />
             </section>
           )}
-          <section className="access-person-section" aria-label="Groups">
-            <h4 className="access-person-heading">Groups</h4>
+          <section className="access-person-section" aria-label={t('groups')}>
+            <h4 className="access-person-heading">{t('groups')}</h4>
             {loaded.groups.length === 0 ? (
-              <p className="access-holding-empty">In no group you may see.</p>
+              <p className="access-holding-empty">{t('noGroup')}</p>
             ) : (
               <ul className="access-person-groups">
                 {loaded.groups.map(({ group }) => (

@@ -2246,6 +2246,379 @@
         "web": "Web"
       },
       "loadTopicsFailed": "Could not load search topics"
+    },
+    "levels": {
+      "label": {
+        "none": "None",
+        "read": "Read",
+        "write": "Write",
+        "admin": "Admin"
+      },
+      "hint": {
+        "cap": {
+          "none": "Denied: nobody under this policy uses it, admins included, whatever another policy grants.",
+          "admin": "No cap: each person’s level decides.",
+          "other": "Nobody in the workspace goes beyond {level, select, read {Read} write {Write} other {Admin}}, admins included; each person’s level still applies below."
+        },
+        "grant": {
+          "none": "This policy grants nothing of it.",
+          "other": "Whoever holds this policy goes up to {level, select, read {Read} write {Write} other {Admin}}, within the workspace’s offer."
+        }
+      }
+    },
+    "workspaceOffer": {
+      "kinds": {
+        "agents": "Agents",
+        "apps": "Apps",
+        "workflows": "Workflows",
+        "pipelines": "Pipelines",
+        "jobs": "Jobs"
+      },
+      "graphs": {
+        "none": "No graph of another workspace or of the platform is given.",
+        "given": "{read, plural, one {# graph} other {# graphs}} given to read, {write} of them to write.",
+        "readAll": "Every graph of its organization is read, the ones made later too.",
+        "writeAll": "Every graph of its organization is written too.",
+        "ownExcluded": "Its own graphs are excluded.",
+        "createClosed": "Creating graphs is closed."
+      },
+      "maps": {
+        "feeds": {
+          "every": "Every map feed of the platform, the ones added later too.",
+          "named": "{count, plural, one {# map feed} other {# map feeds}} of the platform.",
+          "none": "No map feed of the platform.",
+          "closed": "{count, plural, one {# map feed} other {# map feeds}} of the platform not used here.",
+          "shared": "{count, plural, one {# map feed} other {# map feeds}} shared by other workspaces."
+        },
+        "basemaps": {
+          "every": "Every basemap of the platform, the ones added later too.",
+          "named": "{count, plural, one {# basemap} other {# basemaps}} of the platform.",
+          "none": "No basemap of the platform.",
+          "closed": "{count, plural, one {# basemap} other {# basemaps}} of the platform not used here.",
+          "shared": "{count, plural, one {# basemap} other {# basemaps}} shared by other workspaces."
+        }
+      }
+    },
+    "offer": {
+      "fileModes": {
+        "off": "Off",
+        "read": "Read",
+        "write": "Read and write"
+      },
+      "noAnswer": "the platform did not answer",
+      "timeout": "the platform did not answer in time",
+      "featuresRefused": "You may not read the features of this workspace.",
+      "featuresFailed": "The features could not be read: {reason}.",
+      "readFailed": "Could not read what this workspace offers.",
+      "listFailed": "Could not list them.",
+      "saveFailed": "Could not save the offer.",
+      "loading": "Loading the workspace’s offer…",
+      "thisWorkspace": "this workspace",
+      "added": "{label} added to the offer.",
+      "removed": "{label} removed from the offer.",
+      "fileModeDone": "{label}: {mode}.",
+      "offerItem": "Offer {label}",
+      "aria": "Workspace offer",
+      "title": "What this workspace offers",
+      "intro": "Everyone in {who} reaches what is on here; their level (Viewer, Member, Workspace admin) decides what they may do with it. It is also the workspace’s ceiling: nothing given here reaches beyond it. A module added to the platform is offered nowhere until it is turned on here.",
+      "readOnly": "Read-only: IAM does not let you change {name}.",
+      "noPolicy": "This workspace has no access policy yet.",
+      "features": {
+        "heading": "Features",
+        "loading": "Loading the features…",
+        "none": "No feature is enabled on this deployment.",
+        "notOffered": "Not offered by the organization"
+      },
+      "files": {
+        "heading": "Files",
+        "intro": "What the people of this workspace open beside its own files. Read and write lets a Member write; a Viewer still only reads.",
+        "workspaceFiles": "Workspace Files",
+        "myFiles": "My Files: every Member writes theirs; Viewers {viewers, select, read {read theirs} other {have none}} (a setting of the deployment)."
+      },
+      "graphs": {
+        "heading": "Graphs",
+        "intro": "The graphs of other workspaces or of the platform its people read, or write (a Viewer still only reads), and what it closes of its own.",
+        "link": "Change them in Settings › Graphs"
+      },
+      "maps": {
+        "heading": "Maps",
+        "intro": "The feeds and basemaps of the platform its people read on its map, and those other workspaces share with it. Its admins still hide any of them in the workspace.",
+        "link": "Change them in Settings › Maps"
+      },
+      "models": {
+        "heading": "Models",
+        "intro": "The chat models used here, within each person’s model set. An agent built on another model runs on the default; one with a provider of its own on another model is refused.",
+        "every": "Every model",
+        "everyOn": "Every model is used here.",
+        "everyOff": "Limited to some models.",
+        "everyClosed": "{name} names some models only",
+        "use": "Use {model}",
+        "added": "{model} added to the models.",
+        "removed": "{model} removed from the models.",
+        "closed": "Not offered by {name}: open it there first",
+        "last": "The last model: use every model instead",
+        "default": "Default model",
+        "defaultDone": "{model} is the default model."
+      },
+      "ontologies": {
+        "heading": "Ontologies",
+        "intro": "The ontology files its people read here, as in Settings › Ontologies. An administrator of its organization adds one; a workspace admin may take one back.",
+        "none": "No ontology file is listed on this deployment.",
+        "every": "Every ontology",
+        "everyLabel": "Every ontology, including future ontologies",
+        "everyOn": "Every ontology is offered, including future ontologies.",
+        "everyOff": "Every ontology is off: switch on the ones this workspace uses.",
+        "everyClosed": "{name} names some ontologies only",
+        "unavailable": "Unavailable in the current catalog"
+      },
+      "search": {
+        "heading": "Search sources",
+        "intro": "What the search reads here. A web engine sends the query outside the platform.",
+        "web": "Web · {engine}",
+        "offer": "Offer {label} to the search"
+      },
+      "kinds": {
+        "agents": {
+          "none": "No module has agents you may offer here.",
+          "offerEvery": "Offer every agent of {module}",
+          "every": "Every agent of {module}",
+          "of": "Agents of {module}"
+        },
+        "apps": {
+          "none": "No module has apps you may offer here.",
+          "offerEvery": "Offer every app of {module}",
+          "every": "Every app of {module}",
+          "of": "Apps of {module}"
+        },
+        "workflows": {
+          "none": "No module has workflows you may offer here.",
+          "offerEvery": "Offer every workflow of {module}",
+          "every": "Every workflow of {module}",
+          "of": "Workflows of {module}"
+        },
+        "pipelines": {
+          "none": "No module has pipelines you may offer here.",
+          "offerEvery": "Offer every pipeline of {module}",
+          "every": "Every pipeline of {module}",
+          "of": "Pipelines of {module}"
+        },
+        "jobs": {
+          "none": "No module has jobs you may offer here.",
+          "offerEvery": "Offer every job of {module}",
+          "every": "Every job of {module}",
+          "of": "Jobs of {module}"
+        }
+      },
+      "wholeModule": "Whole module",
+      "itemByItem": "Item by item",
+      "notListed": "Its items are not listed: offer the whole module."
+    },
+    "groups": {
+      "columns": {
+        "name": "Group",
+        "kind": "Kind",
+        "owner": "Owner",
+        "members": "Members"
+      },
+      "back": "Groups",
+      "create": "Create group",
+      "searchPlaceholder": "Search name, id, owner…",
+      "searchLabel": "Search groups",
+      "tableAria": "Groups",
+      "rowTitle": "Open its members and what it holds",
+      "openNamed": "Open {name}",
+      "deleteNamed": "Delete {name}",
+      "noMatch": "No groups match the current search and filters",
+      "empty": "No groups.",
+      "deleteConfirm": {
+        "title": "Delete {name}?",
+        "thisGroup": "this group",
+        "description": "Its members lose what it gave them. Its policies stay, attached to no one through it.",
+        "confirm": "Delete group"
+      },
+      "page": {
+        "memberKind": "{kind, select, service_account {Service account} group {Group} other {Person}}",
+        "memberAdded": "{name} added to the group.",
+        "memberRemoved": "{name} removed from the group.",
+        "policiesAttached": "{count, plural, one {{name} attached at {where}.} other {# policies attached at {where}.}}",
+        "createdBut": "The group was created, but: {error}",
+        "saved": "Saved.",
+        "openGroup": "Open the group",
+        "newGroup": "New group",
+        "ownedBy": "Owned by {name}",
+        "readOnlyHere": "· read-only here: it changes at its level",
+        "newIntro": "Name the group, then attach its policies and add its members below.",
+        "nameAria": "Group name",
+        "namePlaceholder": "Its name, e.g. Analysts",
+        "descriptionAria": "Group description",
+        "descriptionPlaceholder": "What the group is for, e.g. The analysts of the sales team",
+        "policies": {
+          "title": "Policies",
+          "descNew": "The policies it will hold, at {where}.",
+          "descAbove": "Owned above: its policies change at its level.",
+          "descHeld": "The policies it holds, at every level you may list.",
+          "attach": "Attach policies",
+          "none": "No policy yet.",
+          "policy": "Policy",
+          "scope": "Scope",
+          "scopeTitle": "Where it applies",
+          "removeNamed": "Remove {name}",
+          "empty": "Nothing you may list is attached to this group."
+        },
+        "members": {
+          "descOwned": "Who is in the group: each holds what it holds.",
+          "descElsewhere": "Owned elsewhere: its members change at its level.",
+          "add": "Add member",
+          "noneYet": "No members yet.",
+          "none": "No members.",
+          "member": "Member",
+          "kind": "Kind",
+          "joined": "Joined at",
+          "joinedUnknown": "Joined before IAM kept the date",
+          "openNamed": "Open {name}",
+          "removeNamed": "Remove {name}"
+        },
+        "idp": {
+          "intro": "Identity provider group claims: people whose provider sends one of them join this group when they sign in.",
+          "from": "<mono>{claim}</mono> from {provider}",
+          "unmapNamed": "Unmap {claim}",
+          "unmapTitle": "Remove the claim {claim} from {provider}?",
+          "unmapDescription": "People whose provider sends it no longer join this group when they sign in.",
+          "none": "No mapping.",
+          "providerAria": "Identity provider",
+          "noProvider": "No provider configured",
+          "claimAria": "Group claim value",
+          "claimPlaceholder": "Value of the group claim",
+          "map": "Map group"
+        },
+        "addMembers": {
+          "title": "Add members",
+          "whereNew": "the new group",
+          "description": "Type a name, an email or an id: whom you pick joins the group."
+        }
+      }
+    },
+    "serviceAccounts": {
+      "columns": {
+        "name": "Service account",
+        "kind": "Kind",
+        "status": "Status",
+        "keys": "Active keys"
+      },
+      "accountKind": "{kind, select, module {module} builtin {builtin} custom {custom} other {{kind}}}",
+      "status": "{status, select, active {active} suspended {suspended} deleted {deleted} other {{status}}}",
+      "create": "Create service account",
+      "nameAria": "Service account name",
+      "namePlaceholder": "Name of a new service account (a script, CI)",
+      "searchPlaceholder": "Search name, kind, status…",
+      "searchLabel": "Search service accounts",
+      "tableAria": "Service accounts",
+      "rowTitle": "Show its keys",
+      "hideKeys": "Hide keys",
+      "showKeys": "Show keys",
+      "keysOf": "Keys of {name}",
+      "suspend": "Suspend",
+      "suspendNamed": "Suspend {name}",
+      "suspendTitle": "Suspend {name}?",
+      "suspendBuiltin": "{name} is one of the platform's own accounts: what runs as it stops at once, until it is resumed.",
+      "suspendCustom": "Its keys stop working at once, until it is resumed.",
+      "resume": "Resume",
+      "resumeNamed": "Resume {name}",
+      "deleteNamed": "Delete {name}",
+      "noMatch": "No service accounts match the current search and filters",
+      "empty": "No service accounts.",
+      "deleteConfirm": {
+        "title": "Delete service account?",
+        "description": "Deleting <strong>{name}</strong> revokes its keys and detaches its policies.",
+        "confirm": "Delete service account"
+      },
+      "policies": {
+        "title": "Service-account policies",
+        "intro": "What IAM's own accounts and each module act with. Managed by IAM and the module approvals: read-only, and shown nowhere else.",
+        "policy": "Policy",
+        "statements": "Statements"
+      },
+      "keys": {
+        "newTitle": "New key for {name}",
+        "rotatedTitle": "Rotated key for {name}",
+        "descriptionAria": "Key description",
+        "descriptionPlaceholder": "What the key is for (prod, ci)",
+        "create": "Create key",
+        "key": "Key",
+        "expires": "Expires",
+        "lastUsed": "Last used",
+        "status": "{status, select, active {active} revoked {revoked} expired {expired} other {{status}}}",
+        "rotate": "Rotate",
+        "rotateNamed": "Rotate {prefix}",
+        "rotateTitle": "Rotate the key {prefix}…?",
+        "rotateDescription": "A new key is shown once; this one stops working at once. Whatever uses it must take the new one.",
+        "revoke": "Revoke",
+        "revokeNamed": "Revoke {prefix}",
+        "revokeTitle": "Revoke the key {prefix}…?",
+        "revokeDescription": "It stops working at once, for good.",
+        "none": "No keys."
+      },
+      "secret": {
+        "warning": "Copy this key now. It is shown only once: IAM keeps a hash, so it cannot be shown again.",
+        "done": "I have copied it"
+      }
+    },
+    "people": {
+      "membersFailed": "The members could not be read ({error}): roles are shown from what is attached here, and cannot be changed.",
+      "groupMembersFailed": "The members of {name} could not be read ({error}): what the group gives them is not shown.",
+      "filterLabel": "Filter people",
+      "findPlaceholder": "Find a person by name, email or id",
+      "filterPlaceholder": "Filter by name, email or id",
+      "columns": {
+        "who": "Who",
+        "policies": "Policies here",
+        "viaGroups": "Through groups"
+      },
+      "openNamed": "Open {name}",
+      "kind": "{kind, select, group {group} service_account {service account} other {{kind}}}",
+      "roleOf": "Role of {name}",
+      "noRole": "No role",
+      "inheritedTitle": "Organization owners and admins reach every workspace of the organization. Change it in the organization's settings.",
+      "fromOrganization": "from organization",
+      "withRoleTitle": "IAM attaches these with the role and removes them with it.",
+      "withRole": "With the role: {name}",
+      "confirmDetach": "Confirm detach",
+      "keep": "Keep",
+      "detachNamed": "Detach {policy} from {name}",
+      "nobodyMatches": "Nobody matches.",
+      "nobodyHolds": "Nobody holds a role or a policy here.",
+      "othersAria": "Others found",
+      "othersHeading": "Others found: they hold nothing at the platform",
+      "person": {
+        "heldFailed": "What they hold could not be read ({error}).",
+        "groupsFailed": "Their groups could not be read ({error}).",
+        "groupFailed": "What {name} gives could not be read ({error}).",
+        "rolesAria": "Roles and policies",
+        "rolesHeading": "Roles and policies, at every level",
+        "empty": "They hold nothing you may list.",
+        "attachAria": "Attach a policy to them",
+        "attachHeading": "Attach a policy",
+        "at": "At",
+        "attachAt": "Attach at",
+        "groups": "Groups",
+        "noGroup": "In no group you may see."
+      },
+      "accessUnavailable": "<strong>Access unavailable.</strong> {error}"
+    },
+    "viewAs": {
+      "button": "View as {name}",
+      "description": "Open a workspace as {name} sees it: what they may use and read there. A banner lets you stop the view.",
+      "start": "Start",
+      "starting": "Starting…",
+      "workspaceAria": "Workspace to view",
+      "unavailable": {
+        "notSignedIn": "{name} has not signed in to Nexus yet: a view needs their first sign-in.",
+        "noWorkspace": "{name} is in no workspace to view.",
+        "refused": "You may not view as {name} in any of their workspaces."
+      },
+      "readFailed": "Could not read the workspaces to view.",
+      "startFailed": "Could not start the view.",
+      "noDescription": "The server did not describe the view."
     }
   },
   "people": {},

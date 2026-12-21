@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useState } from 'react';
+import { useTranslations } from 'next-intl';
 
 /** A key's value, as it is shown right after it is made. */
 export type RevealedSecret = { title: string; value: string };
@@ -23,6 +24,8 @@ export function OneTimeSecretPanel({
   secret: RevealedSecret;
   onClose: () => void;
 }) {
+  const t = useTranslations('access.serviceAccounts.secret');
+  const tc = useTranslations('common');
   const [copied, setCopied] = useState(false);
   const copy = () => {
     void navigator.clipboard
@@ -34,15 +37,15 @@ export function OneTimeSecretPanel({
     <div className="access-sa-secret" role="alert" data-one-time-secret>
       <strong className="access-sa-secret-title">{secret.title}</strong>
       <p className="access-sa-secret-warning">
-        Copy this key now. It is shown only once: IAM keeps a hash, so it cannot be shown again.
+        {t('warning')}
       </p>
       <code className="access-sa-secret-value access-mono">{secret.value}</code>
       <div className="access-sa-actions">
         <button type="button" className="access-button" onClick={copy}>
-          {copied ? 'Copied' : 'Copy'}
+          {copied ? tc('copied') : tc('copy')}
         </button>
         <button type="button" className="access-button access-button-primary" onClick={onClose}>
-          I have copied it
+          {t('done')}
         </button>
       </div>
     </div>

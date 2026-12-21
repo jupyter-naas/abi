@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import {
   OFFER_KINDS,
   WHOLE_MODULE,
@@ -18,9 +19,10 @@ import {
   type OfferKind,
   type OfferState,
   type OntologyRow,
+  useOfferKindLabel,
 } from '@/lib/access-model/workspace-offer';
 import { workspaceGroupName } from '@/lib/access-model/levels';
-import { useText, type Text } from '@/i18n/message';
+import { UserError, msg, useText, type Text } from '@/i18n/message';
 import { FEATURE_SCOPES, WEB_ENGINES, webEngineScopeId } from '@/lib/search-scopes';
 import { createIamAdminApi, type IamAdminApi } from '@/lib/iam-admin/api';
 import type { PublishersView } from '@/lib/iam-admin/types';
@@ -60,13 +62,12 @@ const ALL_PARTS: readonly OfferPart[] = [
 /** The sources of the search, in the search page's order: its features, then the web engines. */
 const SEARCH_SOURCE_ROWS: { id: string; label: Text }[] = [
   ...FEATURE_SCOPES.map((s) => ({ id: s.id, label: s.label })),
-  ...WEB_ENGINES.map((e) => ({ id: webEngineScopeId(e.id), label: `Web · ${e.label}` })),
+  ...WEB_ENGINES.map((e) => ({ id: webEngineScopeId(e.id), label: msg('access.offer.search.web', { engine: e.label }) })),
 ];
 const DEFAULT_FEATURE_API = createFeatureAccessApi();
 
 /** The feature that is Workspace Files, shown in the Files section. */
 const FILES_FEATURE = 'files';
-const FILE_MODE_LABELS: Record<FileMode, string> = { off: 'Off', read: 'Read', write: 'Read and write' };
 const ITEM_LIMIT = 200;
 
 /** How long a read of the offer, its features or its modules is waited for. */
@@ -75,7 +76,7 @@ const READ_TIMEOUT_MS = 20_000;
 /** ``read``'s answer, or a failure once it took longer than ``READ_TIMEOUT_MS``. */
 function answered<T>(read: Promise<T>): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('the platform did not answer in time')), READ_TIMEOUT_MS);
+    const timer = setTimeout(() => reject(new UserError(msg('access.offer.timeout'))), READ_TIMEOUT_MS);
     read.then(
       (value) => {
         clearTimeout(timer);
@@ -89,9 +90,11 @@ function answered<T>(read: Promise<T>): Promise<T> {
   });
 }
 
-const message = (e: unknown, fallback: string) => (e instanceof Error && e.message ? e.message : fallback);
+/** What to show of a failure: our own message, the server's words, else the fallback. */
+const message = (e: unknown, fallback: Text): Text =>
+  e instanceof UserError ? e.text : e instanceof Error && e.message ? e.message : fallback;
 
-type Items = { status: 'loading' } | { status: 'ready'; listed: boolean; items: { name: string; label: string }[] } | { status: 'failed'; error: string };
+type Items = { status: 'loading' } | { status: 'ready'; listed: boolean; items: { name: string; label: string }[] } | { status: 'failed'; error: Text };
 
 /** An on/off toggle: a button with the switch role, its state in `aria-checked`. */
 export function OfferSwitch({
@@ -171,14 +174,17 @@ export function WorkspaceOfferEditor({
   bare = false,
 }: WorkspaceOfferEditorProps) {
   const text = useText();
+  const t = useTranslations('access.offer');
+  const tc = useTranslations('common');
+  const kindLabel = useOfferKindLabel();
   // A string, so that a page's new array of the same parts reads nothing again.
   const partsKey = parts.join(',');
   const [offer, setOffer] = useState<OfferState | null>(null);
   const [features, setFeatures] = useState<FeatureAccessState | null>(null);
   const [publishers, setPublishers] = useState<PublishersView | null>(null);
   // Why the features are not shown: a refusal (theirs to see) or a failure (said, with Retry).
-  const [featuresFailure, setFeaturesFailure] = useState<{ refused: boolean; message: string } | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [featuresFailure, setFeaturesFailure] = useState<{ refused: boolean; reason: Text } | null>(null);
+  const [error, setError] = useState<Text | null>(null);
   const [featureErrors, setFeatureErrors] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState<string | null>(null);
   const [open, setOpen] = useState<Record<string, boolean>>({});
@@ -192,12 +198,7 @@ export function WorkspaceOfferEditor({
     } catch (e) {
       setFeatures(null);
       const refused = (e as { status?: number }).status === 403;
-      setFeaturesFailure({
-        refused,
-        message: refused
-          ? 'You may not read the features of this workspace.'
-          : `The features could not be read: ${message(e, 'the platform did not answer')}.`,
-      });
+      setFeaturesFailure({ refused, reason: message(e, msg('access.offer.noAnswer')) });
     }
   }, [featureApi, workspaceId, editedPolicy]);
 
@@ -218,7 +219,7 @@ export function WorkspaceOfferEditor({
       setError(null);
       if (needsModules && !scope) await publishersAt(read.scope);
     } catch (e) {
-      setError(message(e, 'Could not read what this workspace offers.'));
+      setError(message(e, msg('access.offer.readFailed')));
     }
     await rest;
   }, [api, loadFeatures, offerApi, scope, workspaceId, partsKey, editedPolicy]);
@@ -254,7 +255,7 @@ export function WorkspaceOfferEditor({
           },
         }));
       } catch (e) {
-        setItems((current) => ({ ...current, [key]: { status: 'failed', error: message(e, 'Could not list them.') } }));
+        setItems((current) => ({ ...current, [key]: { status: 'failed', error: message(e, msg('access.offer.listFailed')) } }));
       }
     },
     [api, where],
@@ -263,17 +264,19 @@ export function WorkspaceOfferEditor({
   if (error && !offer)
     return (
       <p className="access-policy-error" role="alert">
-        {error}{' '}
+        {text(error)}{' '}
         <button type="button" className="access-policy-button" onClick={() => void load()}>
-          Retry
+          {tc('retry')}
         </button>
       </p>
     );
-  if (!offer) return <p className="access-empty">Loading the workspace’s offer…</p>;
+  if (!offer) return <p className="access-empty">{t('loading')}</p>;
   if (policyId && offer.access_policy?.id !== policyId) return null;
 
   const editable = offer.editable;
-  const who = workspaceGroupName(workspaceName || 'this workspace');
+  const who = workspaceGroupName(workspaceName || t('thisWorkspace'));
+  const fileModeLabel = (mode: FileMode) => t(`fileModes.${mode}`);
+  const toggled = (label: string, on: boolean) => (on ? t('added', { label }) : t('removed', { label }));
 
   const toggleOpen = (kind: OfferKind, module: string) => {
     const key = `${kind}|${module}`;
@@ -293,7 +296,7 @@ export function WorkspaceOfferEditor({
         onChanged?.();
       }
     } catch (e) {
-      setError(message(e, 'Could not save the offer.'));
+      setError(message(e, msg('access.offer.saveFailed')));
     } finally {
       setSaving(false);
     }
@@ -305,7 +308,7 @@ export function WorkspaceOfferEditor({
       if (changes.length === 0) return false;
       setOffer(await (editedPolicy ? offerApi.save(workspaceId, changes, editedPolicy) : offerApi.save(workspaceId, changes)));
       return true;
-    }, `${label} ${on ? 'added to' : 'removed from'} the offer.`);
+    }, toggled(label, on));
 
   const toggleSource = (id: string, label: string, on: boolean) =>
     void saveNow(async () => {
@@ -316,7 +319,7 @@ export function WorkspaceOfferEditor({
           : offerApi.saveSearchSources(workspaceId, { [id]: on })),
       );
       return true;
-    }, `${label} ${on ? 'added to' : 'removed from'} the offer.`);
+    }, toggled(label, on));
 
   const toggleFeature = (key: string, label: string, on: boolean) =>
     void saveNow(async () => {
@@ -327,7 +330,7 @@ export function WorkspaceOfferEditor({
       setFeatures(next);
       setFeatureErrors(refused);
       return !refused[key];
-    }, `${label} ${on ? 'added to' : 'removed from'} the offer.`);
+    }, toggled(label, on));
 
   const chooseFileMode = (row: FileRow, mode: FileMode) =>
     void saveNow(async () => {
@@ -338,7 +341,7 @@ export function WorkspaceOfferEditor({
           : offerApi.saveFiles(workspaceId, { [row.key]: mode })),
       );
       return true;
-    }, `${row.label}: ${FILE_MODE_LABELS[mode]}.`);
+    }, t('fileModeDone', { label: row.label, mode: fileModeLabel(mode) }));
 
   const changeModels = (
     part: ModelsPart,
@@ -364,15 +367,12 @@ export function WorkspaceOfferEditor({
     const everyClosed = part.every_closed_by ?? null;
     return (
       <div className="access-offer-section" data-offer-section="models">
-        <h4 className="access-offer-heading">Models</h4>
-        <p className="access-policy-muted">
-          The chat models used here, within each person’s model set. An agent built on another model runs on the
-          default; one with a provider of its own on another model is refused.
-        </p>
+        <h4 className="access-offer-heading">{t('models.heading')}</h4>
+        <p className="access-policy-muted">{t('models.intro')}</p>
         <ul className="access-offer-list">
           <li className="access-offer-row" data-offer-models-every="">
             <OfferSwitch
-              label="Every model"
+              label={t('models.every')}
               on={part.every}
               disabled={
                 !editable ||
@@ -381,11 +381,11 @@ export function WorkspaceOfferEditor({
                 (!part.every && everyClosed !== null)
               }
               onChange={(on) =>
-                changeModels(pickable, { every: on }, on ? 'Every model is used here.' : 'Limited to some models.')
+                changeModels(pickable, { every: on }, on ? t('models.everyOn') : t('models.everyOff'))
               }
             />
-            <span className="access-offer-name">Every model</span>
-            {everyClosed && <span className="access-offer-note">{`${everyClosed} names some models only`}</span>}
+            <span className="access-offer-name">{t('models.every')}</span>
+            {everyClosed && <span className="access-offer-note">{t('models.everyClosed', { name: everyClosed })}</span>}
           </li>
           {!part.every &&
             choices.map((model) => {
@@ -395,29 +395,29 @@ export function WorkspaceOfferEditor({
               return (
                 <li key={model} className="access-offer-row" data-offer-model={model}>
                   <OfferSwitch
-                    label={`Use ${model}`}
+                    label={t('models.use', { model })}
                     on={on}
                     disabled={!editable || saving || last || (!on && closed !== null)}
                     onChange={(next) =>
-                      changeModels(part, { model, on: next }, `${model} ${next ? 'added to' : 'removed from'} the models.`)
+                      changeModels(part, { model, on: next }, next ? t('models.added', { model }) : t('models.removed', { model }))
                     }
                   />
                   <span className="access-offer-name">{model}</span>
-                  {closed && <span className="access-offer-note">{`Not offered by ${closed}: open it there first`}</span>}
-                  {last && <span className="access-offer-note">The last model: use every model instead</span>}
+                  {closed && <span className="access-offer-note">{t('models.closed', { name: closed })}</span>}
+                  {last && <span className="access-offer-note">{t('models.last')}</span>}
                 </li>
               );
             })}
         </ul>
         {!part.every && (
           <label className="access-offer-row" data-offer-models-default="">
-            <span className="access-offer-name">Default model</span>
+            <span className="access-offer-name">{t('models.default')}</span>
             <select
               className="access-offer-select"
-              aria-label="Default model"
+              aria-label={t('models.default')}
               value={part.default ?? ''}
               disabled={!editable || saving}
-              onChange={(e) => changeModels(part, { default: e.target.value }, `${e.target.value} is the default model.`)}
+              onChange={(e) => changeModels(part, { default: e.target.value }, t('models.defaultDone', { model: e.target.value }))}
             >
               {part.offered.map((model) => (
                 <option key={model} value={model}>
@@ -436,22 +436,22 @@ export function WorkspaceOfferEditor({
       if (row.offered === on) return false;
       setOffer(await offerApi.saveOntologies(workspaceId, { [row.id]: on }));
       return true;
-    }, `${row.label} ${on ? 'added to' : 'removed from'} the offer.`);
+    }, toggled(row.label, on));
   /** Every ontology file, the ones added later too, as one ref (#2016); off names each file. */
   const toggleEveryOntology = (on: boolean) =>
     void saveNow(async () => {
       setOffer(await offerApi.saveOntologies(workspaceId, { '*': on }));
       return true;
-    }, on ? 'Every ontology is offered, including future ontologies.' : 'Every ontology is off: switch on the ones this workspace uses.');
+    }, on ? t('ontologies.everyOn') : t('ontologies.everyOff'));
 
   const featureRow = (row: FeatureRow, label = row.label) => {
     const on = row.choice === 'everyone';
     const disabled = !row.editable || saving || (!row.offered && !on);
     return (
       <li key={row.key} className="access-offer-row" data-offer-feature={row.key}>
-        <OfferSwitch label={`Offer ${label}`} on={on} disabled={disabled} onChange={(next) => toggleFeature(row.key, label, next)} />
+        <OfferSwitch label={t('offerItem', { label })} on={on} disabled={disabled} onChange={(next) => toggleFeature(row.key, label, next)} />
         <span className="access-offer-name">{label}</span>
-        {!row.offered && <span className="access-offer-note">Not offered by the organization</span>}
+        {!row.offered && <span className="access-offer-note">{t('features.notOffered')}</span>}
         {row.offered && !row.editable && row.reason && <span className="access-offer-note">{row.reason}</span>}
         {featureErrors[row.key] && (
           <span className="access-policy-error" role="alert">
@@ -463,25 +463,21 @@ export function WorkspaceOfferEditor({
   };
 
   return (
-    <section className="access-offer" aria-label="Workspace offer" data-offer={offer.workspace_id}>
+    <section className="access-offer" aria-label={t('aria')} data-offer={offer.workspace_id}>
       {!bare && (
       <header className="access-offer-header">
-        <h3 className="access-policy-title">What this workspace offers</h3>
-        <p className="access-policy-muted">
-          Everyone in {who} reaches what is on here; their level (Viewer, Member, Workspace admin) decides what
-          they may do with it. It is also the workspace’s ceiling: nothing given here reaches beyond it. A module
-          added to the platform is offered nowhere until it is turned on here.
-        </p>
+        <h3 className="access-policy-title">{t('title')}</h3>
+        <p className="access-policy-muted">{t('intro', { who })}</p>
       </header>
       )}
       {!editable && (
         <p className="access-policy-muted" data-offer-readonly="">
           {offer.access_policy
-            ? `Read-only: IAM does not let you change ${offer.access_policy.name}.`
-            : 'This workspace has no access policy yet.'}
+            ? t('readOnly', { name: offer.access_policy.name })
+            : t('noPolicy')}
         </p>
       )}
-      {error && <p className="access-policy-error" role="alert">{error}</p>}
+      {error && <p className="access-policy-error" role="alert">{text(error)}</p>}
       {notice && (
         <p className="access-policy-notice" role="status" data-offer-notice="">
           {notice}
@@ -490,22 +486,22 @@ export function WorkspaceOfferEditor({
 
       {has('features') && (
       <div className="access-offer-section" data-offer-section="features">
-        <h4 className="access-offer-heading">Features</h4>
+        <h4 className="access-offer-heading">{t('features.heading')}</h4>
         {features === null ? (
           featuresFailure === null ? (
-            <p className="access-policy-muted">Loading the features…</p>
+            <p className="access-policy-muted">{t('features.loading')}</p>
           ) : featuresFailure.refused ? (
-            <p className="access-policy-muted">{featuresFailure.message}</p>
+            <p className="access-policy-muted">{t('featuresRefused')}</p>
           ) : (
             <p className="access-policy-error" role="alert">
-              {featuresFailure.message}{' '}
+              {t('featuresFailed', { reason: text(featuresFailure.reason) })}{' '}
               <button type="button" className="access-policy-button" onClick={() => void loadFeatures()}>
-                Retry
+                {tc('retry')}
               </button>
             </p>
           )
         ) : featureRows.length === 0 ? (
-          <p className="access-policy-muted">No feature is enabled on this deployment.</p>
+          <p className="access-policy-muted">{t('features.none')}</p>
         ) : (
           <ul className="access-offer-list">{featureRows.map((row) => featureRow(row))}</ul>
         )}
@@ -514,13 +510,10 @@ export function WorkspaceOfferEditor({
 
       {has('files') && (
       <div className="access-offer-section" data-offer-section="files">
-        <h4 className="access-offer-heading">Files</h4>
-        <p className="access-policy-muted">
-          What the people of this workspace open beside its own files. Read and write lets a Member write; a Viewer
-          still only reads.
-        </p>
+        <h4 className="access-offer-heading">{t('files.heading')}</h4>
+        <p className="access-policy-muted">{t('files.intro')}</p>
         <ul className="access-offer-list">
-          {workspaceFiles && featureRow(workspaceFiles, 'Workspace Files')}
+          {workspaceFiles && featureRow(workspaceFiles, t('files.workspaceFiles'))}
           {(offer.files ?? []).map((row) => (
             <li key={row.key} className="access-offer-row" data-offer-file={row.key}>
               <select
@@ -532,7 +525,7 @@ export function WorkspaceOfferEditor({
               >
                 {row.modes.map((mode) => (
                   <option key={mode} value={mode} disabled={!row.choices.includes(mode)}>
-                    {FILE_MODE_LABELS[mode]}
+                    {fileModeLabel(mode)}
                   </option>
                 ))}
               </select>
@@ -543,9 +536,7 @@ export function WorkspaceOfferEditor({
         </ul>
         {offer.my_files && (
           <p className="access-policy-muted" data-offer-my-files="">
-            {`My Files: every Member writes theirs; Viewers ${
-              offer.my_files.viewers === 'read' ? 'read theirs' : 'have none'
-            } (a setting of the deployment).`}
+            {t('files.myFiles', { viewers: offer.my_files.viewers === 'read' ? 'read' : 'none' })}
           </p>
         )}
       </div>
@@ -553,20 +544,17 @@ export function WorkspaceOfferEditor({
 
       {has('graphs') && offer.graphs && (
         <div className="access-offer-section" data-offer-section="graphs">
-          <h4 className="access-offer-heading">Graphs</h4>
-          <p className="access-policy-muted">
-            The graphs of other workspaces or of the platform its people read, or write (a Viewer still only reads), and
-            what it closes of its own.
-          </p>
+          <h4 className="access-offer-heading">{t('graphs.heading')}</h4>
+          <p className="access-policy-muted">{t('graphs.intro')}</p>
           <ul className="access-offer-list" data-offer-graphs="">
             {graphsSummaryLines(offer.graphs).map((line) => (
-              <li key={line} className="access-offer-row">
-                <span className="access-offer-name">{line}</span>
+              <li key={line.key} className="access-offer-row">
+                <span className="access-offer-name">{text(line)}</span>
               </li>
             ))}
           </ul>
           <a className="access-policy-link" href={graphsSettingsHref(workspaceId)}>
-            Change them in Settings › Graphs
+            {t('graphs.link')}
           </a>
         </div>
       )}
@@ -574,62 +562,56 @@ export function WorkspaceOfferEditor({
       {has('models') && offer.models && modelsSection(offer.models)}
       {has('maps') && offer.maps && (
         <div className="access-offer-section" data-offer-section="maps">
-          <h4 className="access-offer-heading">Maps</h4>
-          <p className="access-policy-muted">
-            The feeds and basemaps of the platform its people read on its map, and those other workspaces share with
-            it. Its admins still hide any of them in the workspace.
-          </p>
+          <h4 className="access-offer-heading">{t('maps.heading')}</h4>
+          <p className="access-policy-muted">{t('maps.intro')}</p>
           <ul className="access-offer-list" data-offer-maps="">
             {mapsSummaryLines(offer.maps).map((line) => (
-              <li key={line} className="access-offer-row">
-                <span className="access-offer-name">{line}</span>
+              <li key={line.key} className="access-offer-row">
+                <span className="access-offer-name">{text(line)}</span>
               </li>
             ))}
           </ul>
           <a className="access-policy-link" href={mapsSettingsHref(workspaceId)}>
-            Change them in Settings › Maps
+            {t('maps.link')}
           </a>
         </div>
       )}
 
       {has('ontologies') && offer.ontologies && (
         <div className="access-offer-section" data-offer-section="ontologies">
-          <h4 className="access-offer-heading">Ontologies</h4>
-          <p className="access-policy-muted">
-            The ontology files its people read here, as in Settings › Ontologies. An administrator of its organization
-            adds one; a workspace admin may take one back.
-          </p>
+          <h4 className="access-offer-heading">{t('ontologies.heading')}</h4>
+          <p className="access-policy-muted">{t('ontologies.intro')}</p>
           {offer.ontologies.error ? (
             <p className="access-policy-error" role="alert">
               {offer.ontologies.error}
             </p>
           ) : offer.ontologies.rows.length === 0 ? (
-            <p className="access-policy-muted">No ontology file is listed on this deployment.</p>
+            <p className="access-policy-muted">{t('ontologies.none')}</p>
           ) : (
             <ul className="access-offer-list">
               <li className="access-offer-row" data-offer-ontologies-every="">
                 <OfferSwitch
-                  label="Every ontology"
+                  label={t('ontologies.every')}
                   on={!!offer.ontologies.every}
                   disabled={!editable || saving || (!offer.ontologies.every && !!offer.ontologies.every_closed_by)}
                   onChange={toggleEveryOntology}
                 />
-                <span className="access-offer-name">Every ontology, including future ontologies</span>
+                <span className="access-offer-name">{t('ontologies.everyLabel')}</span>
                 {!offer.ontologies.every && offer.ontologies.every_closed_by && (
-                  <span className="access-offer-note">{`${offer.ontologies.every_closed_by} names some ontologies only`}</span>
+                  <span className="access-offer-note">{t('ontologies.everyClosed', { name: offer.ontologies.every_closed_by })}</span>
                 )}
               </li>
               {offer.ontologies.rows.map((row) => (
                 <li key={row.id} className="access-offer-row" data-offer-ontology={row.id}>
                   <OfferSwitch
-                    label={`Offer ${row.label}`}
+                    label={t('offerItem', { label: row.label })}
                     on={row.offered}
                     disabled={!editable || !row.editable || saving}
                     onChange={(next) => toggleOntology(row, next)}
                   />
                   <span className="access-offer-name">{row.label}</span>
                   {row.module && <span className="access-offer-note">{row.module}</span>}
-                  {!row.available && <span className="access-offer-note">Unavailable in the current catalog</span>}
+                  {!row.available && <span className="access-offer-note">{t('ontologies.unavailable')}</span>}
                   {!row.editable && row.reason && <span className="access-offer-note">{row.reason}</span>}
                 </li>
               ))}
@@ -640,10 +622,8 @@ export function WorkspaceOfferEditor({
 
       {has('search') && (
       <div className="access-offer-section" data-offer-section="search-sources">
-        <h4 className="access-offer-heading">Search sources</h4>
-        <p className="access-policy-muted">
-          What the search reads here. A web engine sends the query outside the platform.
-        </p>
+        <h4 className="access-offer-heading">{t('search.heading')}</h4>
+        <p className="access-policy-muted">{t('search.intro')}</p>
         <ul className="access-offer-list">
           {SEARCH_SOURCE_ROWS.map(({ id, label: sourceLabel }) => {
             const label = text(sourceLabel);
@@ -651,7 +631,7 @@ export function WorkspaceOfferEditor({
             return (
               <li key={id} className="access-offer-row" data-offer-source={id}>
                 <OfferSwitch
-                  label={`Offer ${label} to the search`}
+                  label={t('search.offer', { label })}
                   on={on}
                   disabled={!editable || saving}
                   onChange={(next) => toggleSource(id, label, next)}
@@ -664,13 +644,14 @@ export function WorkspaceOfferEditor({
       </div>
       )}
 
-      {OFFER_KINDS.filter(({ kind }) => has(kind)).map(({ kind, label }) => {
+      {OFFER_KINDS.filter(({ kind }) => has(kind)).map(({ kind }) => {
+        const label = kindLabel(kind);
         const ofKind = modules.filter((m) => m.kinds.includes(kind));
         return (
           <div key={kind} className="access-offer-section" data-offer-section={kind}>
             <h4 className="access-offer-heading">{label}</h4>
             {ofKind.length === 0 ? (
-              <p className="access-policy-muted">No module has {label.toLowerCase()} you may offer here.</p>
+              <p className="access-policy-muted">{t(`kinds.${kind}.none`)}</p>
             ) : (
               <ul className="access-offer-list">
                 {ofKind.map(({ module, grantable }) => {
@@ -681,13 +662,13 @@ export function WorkspaceOfferEditor({
                     <li key={module} className="access-offer-module" data-offer-module={module}>
                       <div className="access-offer-row">
                         <OfferSwitch
-                          label={`Offer every ${label.toLowerCase().replace(/s$/, '')} of ${module}`}
+                          label={t(`kinds.${kind}.offerEvery`, { module })}
                           on={whole}
                           disabled={!editable || saving || (!grantable && !whole)}
-                          onChange={(next) => toggleItem(kind, module, WHOLE_MODULE, `Every ${label.toLowerCase().replace(/s$/, '')} of ${module}`, next)}
+                          onChange={(next) => toggleItem(kind, module, WHOLE_MODULE, t(`kinds.${kind}.every`, { module }), next)}
                         />
                         <span className="access-offer-name">{module}</span>
-                        <span className="access-offer-note">{whole ? 'Whole module' : 'Item by item'}</span>
+                        <span className="access-offer-note">{whole ? t('wholeModule') : t('itemByItem')}</span>
                         <button
                           type="button"
                           className="access-offer-expand"
@@ -695,21 +676,21 @@ export function WorkspaceOfferEditor({
                           onClick={() => toggleOpen(kind, module)}
                         >
                           {open[key] ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                          {label} of {module}
+                          {t(`kinds.${kind}.of`, { module })}
                         </button>
                       </div>
                       {open[key] && (
-                        <ul className="access-offer-items" aria-label={`${label} of ${module}`}>
+                        <ul className="access-offer-items" aria-label={t(`kinds.${kind}.of`, { module })}>
                           {!shown || shown.status === 'loading' ? (
-                            <li className="access-policy-muted">Loading…</li>
+                            <li className="access-policy-muted">{tc('loading')}</li>
                           ) : shown.status === 'failed' ? (
-                            <li className="access-policy-error">{shown.error}</li>
+                            <li className="access-policy-error">{text(shown.error)}</li>
                           ) : (
                             <>
                               {itemsWithOffered(shown.items, offer.offered[kind], module).map((item) => (
                                 <li key={item.name} className="access-offer-row" data-offer-item={`${module}/${item.name}`}>
                                   <OfferSwitch
-                                    label={`Offer ${item.label}`}
+                                    label={t('offerItem', { label: item.label })}
                                     on={isOffered(offer.offered, kind, module, item.name, {})}
                                     disabled={!editable || saving || whole}
                                     onChange={(next) => toggleItem(kind, module, item.name, item.label, next)}
@@ -718,7 +699,7 @@ export function WorkspaceOfferEditor({
                                 </li>
                               ))}
                               {!shown.listed && (
-                                <li className="access-policy-muted">Its items are not listed: offer the whole module.</li>
+                                <li className="access-policy-muted">{t('notListed')}</li>
                               )}
                             </>
                           )}

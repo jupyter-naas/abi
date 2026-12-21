@@ -7,6 +7,7 @@
  * what it emits.
  */
 import type { ReactNode } from 'react';
+import { useText } from '@/i18n/message';
 import { LEVEL_LABELS, levelHint, type AccessLevel, type LevelRow } from '@/lib/access-model/access-levels';
 
 export function AccessLevelChoice({
@@ -34,6 +35,7 @@ export function AccessLevelChoice({
   emitsNote?: ReactNode;
   onChange: (level: AccessLevel) => void;
 }) {
+  const text = useText();
   const choices = row.choices.filter((level) => !(hideNone && level === 'none' && value !== 'none'));
   const brought = (['read', 'write', 'admin'] as const).filter((level) => row.actions[level]?.length);
   return (
@@ -46,7 +48,7 @@ export function AccessLevelChoice({
             role="radio"
             aria-checked={value === level}
             data-level={level}
-            title={levelHint(level, mode)}
+            title={text(levelHint(level, mode))}
             disabled={disabled || (allowed !== undefined && !allowed.includes(level))}
             className="workspace-features-choice"
             onClick={() => value !== level && onChange(level)}

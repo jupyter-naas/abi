@@ -14,6 +14,9 @@
  * Its ontology files (`ontologies`) are switched here (`PUT /offer/ontologies`) as in Settings ›
  * Ontologies: an organization's admins add one, a workspace admin may take one back.
  */
+import { useMemo } from 'react';
+import { useTranslations } from 'next-intl';
+import { msg, type Message } from '@/i18n/message';
 import { targetApiPath } from './target';
 import { authFetch } from '@/stores/auth';
 
@@ -26,6 +29,13 @@ export const OFFER_KINDS: { kind: OfferKind; label: string; type: string }[] = [
   { kind: 'pipelines', label: 'Pipelines', type: 'pipeline' },
   { kind: 'jobs', label: 'Jobs', type: 'job' },
 ];
+
+/** A kind's name in the page's language (`access.workspaceOffer.kinds`). `OFFER_KINDS`' `label`
+ *  is its English, kept for the pure models that still build their texts from it. */
+export function useOfferKindLabel(): (kind: OfferKind) => string {
+  const t = useTranslations('access.workspaceOffer.kinds');
+  return useMemo(() => (kind: OfferKind) => t(kind), [t]);
+}
 
 /** The item name that offers a module whole. */
 export const WHOLE_MODULE = '*';
@@ -158,19 +168,17 @@ export type GraphsSummary = {
   allow_create: boolean;
 };
 
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-
-/** The Graphs part in words, one line each. */
-export function graphsSummaryLines(graphs: GraphsSummary): string[] {
+/** The Graphs part in words, one message each. */
+export function graphsSummaryLines(graphs: GraphsSummary): Message[] {
   const lines = [
     graphs.read === 0
-      ? 'No graph of another workspace or of the platform is given.'
-      : `${plural(graphs.read, 'graph', 'graphs')} given to read, ${graphs.write} of them to write.`,
+      ? msg('access.workspaceOffer.graphs.none')
+      : msg('access.workspaceOffer.graphs.given', { read: graphs.read, write: graphs.write }),
   ];
-  if (graphs.read_all) lines.push('Every graph of its organization is read, the ones made later too.');
-  if (graphs.read_all && graphs.write_all) lines.push('Every graph of its organization is written too.');
-  if (!graphs.include_owned) lines.push('Its own graphs are excluded.');
-  if (!graphs.allow_create) lines.push('Creating graphs is closed.');
+  if (graphs.read_all) lines.push(msg('access.workspaceOffer.graphs.readAll'));
+  if (graphs.read_all && graphs.write_all) lines.push(msg('access.workspaceOffer.graphs.writeAll'));
+  if (!graphs.include_owned) lines.push(msg('access.workspaceOffer.graphs.ownExcluded'));
+  if (!graphs.allow_create) lines.push(msg('access.workspaceOffer.graphs.createClosed'));
   return lines;
 }
 
@@ -193,19 +201,19 @@ export type MapsKindSummary = {
 /** The Maps part: the platform's feeds and basemaps it uses, and those shared with it. */
 export type MapsSummary = { feeds: MapsKindSummary; basemaps: MapsKindSummary };
 
-function mapsKindLines(kind: MapsKindSummary, one: string, many: string): string[] {
-  const lines: string[] = [];
-  if (kind.every) lines.push(`Every ${one} of the platform, the ones added later too.`);
-  else if (kind.named > 0) lines.push(`${plural(kind.named, one, many)} of the platform.`);
-  else lines.push(`No ${one} of the platform.`);
-  if (kind.every && kind.closed > 0) lines.push(`${plural(kind.closed, one, many)} of the platform not used here.`);
-  if (kind.shared > 0) lines.push(`${plural(kind.shared, one, many)} shared by other workspaces.`);
+function mapsKindLines(kind: MapsKindSummary, of: 'feeds' | 'basemaps'): Message[] {
+  const lines: Message[] = [];
+  if (kind.every) lines.push(msg(`access.workspaceOffer.maps.${of}.every`));
+  else if (kind.named > 0) lines.push(msg(`access.workspaceOffer.maps.${of}.named`, { count: kind.named }));
+  else lines.push(msg(`access.workspaceOffer.maps.${of}.none`));
+  if (kind.every && kind.closed > 0) lines.push(msg(`access.workspaceOffer.maps.${of}.closed`, { count: kind.closed }));
+  if (kind.shared > 0) lines.push(msg(`access.workspaceOffer.maps.${of}.shared`, { count: kind.shared }));
   return lines;
 }
 
-/** The Maps part in words, one line each: its feeds, then its basemaps. */
-export function mapsSummaryLines(maps: MapsSummary): string[] {
-  return [...mapsKindLines(maps.feeds, 'map feed', 'map feeds'), ...mapsKindLines(maps.basemaps, 'basemap', 'basemaps')];
+/** The Maps part in words, one message each: its feeds, then its basemaps. */
+export function mapsSummaryLines(maps: MapsSummary): Message[] {
+  return [...mapsKindLines(maps.feeds, 'feeds'), ...mapsKindLines(maps.basemaps, 'basemaps')];
 }
 
 /** Where the Maps part is changed (Settings › Maps, each item's Access). */

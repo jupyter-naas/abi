@@ -2246,6 +2246,379 @@
         "web": "Web"
       },
       "loadTopicsFailed": "Impossible de charger les sujets de recherche"
+    },
+    "levels": {
+      "label": {
+        "none": "Aucun",
+        "read": "Lecture",
+        "write": "Écriture",
+        "admin": "Administration"
+      },
+      "hint": {
+        "cap": {
+          "none": "Refusé : personne sous cette stratégie ne l’utilise, administrateurs compris, quoi qu’accorde une autre stratégie.",
+          "admin": "Aucun plafond : le niveau de chaque personne décide.",
+          "other": "Personne dans l’espace de travail ne dépasse {level, select, read {Lecture} write {Écriture} other {Administration}}, administrateurs compris ; en dessous, le niveau de chaque personne s’applique toujours."
+        },
+        "grant": {
+          "none": "Cette stratégie n’en accorde rien.",
+          "other": "Qui détient cette stratégie va jusqu’à {level, select, read {Lecture} write {Écriture} other {Administration}}, dans les limites de l’offre de l’espace de travail."
+        }
+      }
+    },
+    "workspaceOffer": {
+      "kinds": {
+        "agents": "Agents",
+        "apps": "Applications",
+        "workflows": "Workflows",
+        "pipelines": "Pipelines",
+        "jobs": "Tâches planifiées"
+      },
+      "graphs": {
+        "none": "Aucun graphe d’un autre espace de travail ou de la plateforme n’est donné.",
+        "given": "{read, plural, one {# graphe donné} other {# graphes donnés}} en lecture, dont {write} en écriture.",
+        "readAll": "Chaque graphe de son organisation est lu, y compris ceux créés plus tard.",
+        "writeAll": "Chaque graphe de son organisation est aussi écrit.",
+        "ownExcluded": "Ses propres graphes sont exclus.",
+        "createClosed": "La création de graphes est fermée."
+      },
+      "maps": {
+        "feeds": {
+          "every": "Chaque flux cartographique de la plateforme, y compris ceux ajoutés plus tard.",
+          "named": "{count, plural, one {# flux cartographique} other {# flux cartographiques}} de la plateforme.",
+          "none": "Aucun flux cartographique de la plateforme.",
+          "closed": "{count, plural, one {# flux cartographique} other {# flux cartographiques}} de la plateforme non utilisés ici.",
+          "shared": "{count, plural, one {# flux cartographique partagé} other {# flux cartographiques partagés}} par d’autres espaces de travail."
+        },
+        "basemaps": {
+          "every": "Chaque fond de carte de la plateforme, y compris ceux ajoutés plus tard.",
+          "named": "{count, plural, one {# fond de carte} other {# fonds de carte}} de la plateforme.",
+          "none": "Aucun fond de carte de la plateforme.",
+          "closed": "{count, plural, one {# fond de carte} other {# fonds de carte}} de la plateforme non utilisés ici.",
+          "shared": "{count, plural, one {# fond de carte partagé} other {# fonds de carte partagés}} par d’autres espaces de travail."
+        }
+      }
+    },
+    "offer": {
+      "fileModes": {
+        "off": "Désactivé",
+        "read": "Lecture",
+        "write": "Lecture et écriture"
+      },
+      "noAnswer": "la plateforme n’a pas répondu",
+      "timeout": "la plateforme n’a pas répondu à temps",
+      "featuresRefused": "Vous ne pouvez pas lire les fonctionnalités de cet espace de travail.",
+      "featuresFailed": "Les fonctionnalités n’ont pas pu être lues : {reason}.",
+      "readFailed": "Impossible de lire ce qu’offre cet espace de travail.",
+      "listFailed": "Impossible de les lister.",
+      "saveFailed": "Impossible d’enregistrer l’offre.",
+      "loading": "Chargement de l’offre de l’espace de travail…",
+      "thisWorkspace": "cet espace de travail",
+      "added": "{label} ajouté à l’offre.",
+      "removed": "{label} retiré de l’offre.",
+      "fileModeDone": "{label} : {mode}.",
+      "offerItem": "Offrir {label}",
+      "aria": "Offre de l’espace de travail",
+      "title": "Ce qu’offre cet espace de travail",
+      "intro": "Toute personne de {who} accède à ce qui est activé ici ; son niveau (Lecteur, Membre, Administrateur de l’espace de travail) décide de ce qu’elle peut en faire. C’est aussi le plafond de l’espace de travail : rien de ce qui est donné ici ne va au-delà. Un module ajouté à la plateforme n’est offert nulle part tant qu’il n’est pas activé ici.",
+      "readOnly": "Lecture seule : IAM ne vous permet pas de modifier {name}.",
+      "noPolicy": "Cet espace de travail n’a pas encore de stratégie d’accès.",
+      "features": {
+        "heading": "Fonctionnalités",
+        "loading": "Chargement des fonctionnalités…",
+        "none": "Aucune fonctionnalité n’est activée sur ce déploiement.",
+        "notOffered": "Non offert par l’organisation"
+      },
+      "files": {
+        "heading": "Fichiers",
+        "intro": "Ce que les personnes de cet espace de travail ouvrent à côté de ses propres fichiers. Lecture et écriture permet à un Membre d’écrire ; un Lecteur ne fait toujours que lire.",
+        "workspaceFiles": "Fichiers de l’espace de travail",
+        "myFiles": "Mes fichiers : chaque Membre écrit les siens ; les Lecteurs {viewers, select, read {lisent les leurs} other {n’en ont pas}} (un paramètre du déploiement)."
+      },
+      "graphs": {
+        "heading": "Graphes",
+        "intro": "Les graphes d’autres espaces de travail ou de la plateforme que ses personnes lisent, ou écrivent (un Lecteur ne fait toujours que lire), et ce qu’il ferme des siens.",
+        "link": "Modifiez-les dans Paramètres › Graphes"
+      },
+      "maps": {
+        "heading": "Cartes",
+        "intro": "Les flux et fonds de carte de la plateforme que ses personnes lisent sur sa carte, et ceux que d’autres espaces de travail partagent avec lui. Ses administrateurs peuvent toujours en masquer dans l’espace de travail.",
+        "link": "Modifiez-les dans Paramètres › Cartes"
+      },
+      "models": {
+        "heading": "Modèles",
+        "intro": "Les modèles de chat utilisés ici, dans les limites de l’ensemble de modèles de chaque personne. Un agent construit sur un autre modèle tourne sur celui par défaut ; un agent ayant son propre fournisseur sur un autre modèle est refusé.",
+        "every": "Tous les modèles",
+        "everyOn": "Tous les modèles sont utilisés ici.",
+        "everyOff": "Limité à certains modèles.",
+        "everyClosed": "{name} ne nomme que certains modèles",
+        "use": "Utiliser {model}",
+        "added": "{model} ajouté aux modèles.",
+        "removed": "{model} retiré des modèles.",
+        "closed": "Non offert par {name} : ouvrez-le d’abord là-bas",
+        "last": "Le dernier modèle : utilisez plutôt tous les modèles",
+        "default": "Modèle par défaut",
+        "defaultDone": "{model} est le modèle par défaut."
+      },
+      "ontologies": {
+        "heading": "Ontologies",
+        "intro": "Les fichiers d’ontologie que ses personnes lisent ici, comme dans Paramètres › Ontologies. Un administrateur de son organisation en ajoute un ; un administrateur de l’espace de travail peut en retirer un.",
+        "none": "Aucun fichier d’ontologie n’est listé sur ce déploiement.",
+        "every": "Toutes les ontologies",
+        "everyLabel": "Toutes les ontologies, y compris les futures",
+        "everyOn": "Toutes les ontologies sont offertes, y compris les futures.",
+        "everyOff": "Toutes les ontologies sont désactivées : activez celles qu’utilise cet espace de travail.",
+        "everyClosed": "{name} ne nomme que certaines ontologies",
+        "unavailable": "Indisponible dans le catalogue actuel"
+      },
+      "search": {
+        "heading": "Sources de recherche",
+        "intro": "Ce que la recherche lit ici. Un moteur web envoie la requête hors de la plateforme.",
+        "web": "Web · {engine}",
+        "offer": "Offrir {label} à la recherche"
+      },
+      "kinds": {
+        "agents": {
+          "none": "Aucun module n’a d’agents que vous pouvez offrir ici.",
+          "offerEvery": "Offrir chaque agent de {module}",
+          "every": "Chaque agent de {module}",
+          "of": "Agents de {module}"
+        },
+        "apps": {
+          "none": "Aucun module n’a d’applications que vous pouvez offrir ici.",
+          "offerEvery": "Offrir chaque application de {module}",
+          "every": "Chaque application de {module}",
+          "of": "Applications de {module}"
+        },
+        "workflows": {
+          "none": "Aucun module n’a de workflows que vous pouvez offrir ici.",
+          "offerEvery": "Offrir chaque workflow de {module}",
+          "every": "Chaque workflow de {module}",
+          "of": "Workflows de {module}"
+        },
+        "pipelines": {
+          "none": "Aucun module n’a de pipelines que vous pouvez offrir ici.",
+          "offerEvery": "Offrir chaque pipeline de {module}",
+          "every": "Chaque pipeline de {module}",
+          "of": "Pipelines de {module}"
+        },
+        "jobs": {
+          "none": "Aucun module n’a de tâches planifiées que vous pouvez offrir ici.",
+          "offerEvery": "Offrir chaque tâche planifiée de {module}",
+          "every": "Chaque tâche planifiée de {module}",
+          "of": "Tâches planifiées de {module}"
+        }
+      },
+      "wholeModule": "Module entier",
+      "itemByItem": "Élément par élément",
+      "notListed": "Ses éléments ne sont pas listés : offrez le module entier."
+    },
+    "groups": {
+      "columns": {
+        "name": "Groupe",
+        "kind": "Genre",
+        "owner": "Propriétaire",
+        "members": "Membres"
+      },
+      "back": "Groupes",
+      "create": "Créer un groupe",
+      "searchPlaceholder": "Rechercher un nom, un id, un propriétaire…",
+      "searchLabel": "Rechercher des groupes",
+      "tableAria": "Groupes",
+      "rowTitle": "Ouvrir ses membres et ce qu’il détient",
+      "openNamed": "Ouvrir {name}",
+      "deleteNamed": "Supprimer {name}",
+      "noMatch": "Aucun groupe ne correspond à la recherche et aux filtres actuels",
+      "empty": "Aucun groupe.",
+      "deleteConfirm": {
+        "title": "Supprimer {name} ?",
+        "thisGroup": "ce groupe",
+        "description": "Ses membres perdent ce qu’il leur donnait. Ses stratégies restent, attachées à personne par son intermédiaire.",
+        "confirm": "Supprimer le groupe"
+      },
+      "page": {
+        "memberKind": "{kind, select, service_account {Compte de service} group {Groupe} other {Personne}}",
+        "memberAdded": "{name} ajouté au groupe.",
+        "memberRemoved": "{name} retiré du groupe.",
+        "policiesAttached": "{count, plural, one {{name} attachée à {where}.} other {# stratégies attachées à {where}.}}",
+        "createdBut": "Le groupe a été créé, mais : {error}",
+        "saved": "Enregistré.",
+        "openGroup": "Ouvrir le groupe",
+        "newGroup": "Nouveau groupe",
+        "ownedBy": "Appartient à {name}",
+        "readOnlyHere": "· lecture seule ici : il se modifie à son niveau",
+        "newIntro": "Nommez le groupe, puis attachez ses stratégies et ajoutez ses membres ci-dessous.",
+        "nameAria": "Nom du groupe",
+        "namePlaceholder": "Son nom, par ex. Analystes",
+        "descriptionAria": "Description du groupe",
+        "descriptionPlaceholder": "À quoi sert le groupe, par ex. Les analystes de l’équipe commerciale",
+        "policies": {
+          "title": "Stratégies",
+          "descNew": "Les stratégies qu’il détiendra, à {where}.",
+          "descAbove": "Détenu plus haut : ses stratégies se modifient à son niveau.",
+          "descHeld": "Les stratégies qu’il détient, à chaque niveau que vous pouvez lister.",
+          "attach": "Attacher des stratégies",
+          "none": "Aucune stratégie pour l’instant.",
+          "policy": "Stratégie",
+          "scope": "Portée",
+          "scopeTitle": "Où elle s’applique",
+          "removeNamed": "Retirer {name}",
+          "empty": "Rien de ce que vous pouvez lister n’est attaché à ce groupe."
+        },
+        "members": {
+          "descOwned": "Qui est dans le groupe : chacun détient ce qu’il détient.",
+          "descElsewhere": "Détenu ailleurs : ses membres se modifient à son niveau.",
+          "add": "Ajouter un membre",
+          "noneYet": "Aucun membre pour l’instant.",
+          "none": "Aucun membre.",
+          "member": "Membre",
+          "kind": "Genre",
+          "joined": "Ajouté le",
+          "joinedUnknown": "Ajouté avant qu’IAM ne conserve la date",
+          "openNamed": "Ouvrir {name}",
+          "removeNamed": "Retirer {name}"
+        },
+        "idp": {
+          "intro": "Revendications de groupe du fournisseur d’identité : les personnes dont le fournisseur envoie l’une d’elles rejoignent ce groupe à leur connexion.",
+          "from": "<mono>{claim}</mono> de {provider}",
+          "unmapNamed": "Dissocier {claim}",
+          "unmapTitle": "Retirer la revendication {claim} de {provider} ?",
+          "unmapDescription": "Les personnes dont le fournisseur l’envoie ne rejoignent plus ce groupe à leur connexion.",
+          "none": "Aucune association.",
+          "providerAria": "Fournisseur d’identité",
+          "noProvider": "Aucun fournisseur configuré",
+          "claimAria": "Valeur de la revendication de groupe",
+          "claimPlaceholder": "Valeur de la revendication de groupe",
+          "map": "Associer le groupe"
+        },
+        "addMembers": {
+          "title": "Ajouter des membres",
+          "whereNew": "le nouveau groupe",
+          "description": "Saisissez un nom, un e-mail ou un id : la personne choisie rejoint le groupe."
+        }
+      }
+    },
+    "serviceAccounts": {
+      "columns": {
+        "name": "Compte de service",
+        "kind": "Genre",
+        "status": "Statut",
+        "keys": "Clés actives"
+      },
+      "accountKind": "{kind, select, module {module} builtin {intégré} custom {personnalisé} other {{kind}}}",
+      "status": "{status, select, active {actif} suspended {suspendu} deleted {supprimé} other {{status}}}",
+      "create": "Créer un compte de service",
+      "nameAria": "Nom du compte de service",
+      "namePlaceholder": "Nom d’un nouveau compte de service (un script, la CI)",
+      "searchPlaceholder": "Rechercher un nom, un genre, un statut…",
+      "searchLabel": "Rechercher des comptes de service",
+      "tableAria": "Comptes de service",
+      "rowTitle": "Afficher ses clés",
+      "hideKeys": "Masquer les clés",
+      "showKeys": "Afficher les clés",
+      "keysOf": "Clés de {name}",
+      "suspend": "Suspendre",
+      "suspendNamed": "Suspendre {name}",
+      "suspendTitle": "Suspendre {name} ?",
+      "suspendBuiltin": "{name} est l’un des comptes propres à la plateforme : ce qui s’exécute sous son identité s’arrête aussitôt, jusqu’à sa reprise.",
+      "suspendCustom": "Ses clés cessent de fonctionner aussitôt, jusqu’à sa reprise.",
+      "resume": "Reprendre",
+      "resumeNamed": "Reprendre {name}",
+      "deleteNamed": "Supprimer {name}",
+      "noMatch": "Aucun compte de service ne correspond à la recherche et aux filtres actuels",
+      "empty": "Aucun compte de service.",
+      "deleteConfirm": {
+        "title": "Supprimer le compte de service ?",
+        "description": "Supprimer <strong>{name}</strong> révoque ses clés et détache ses stratégies.",
+        "confirm": "Supprimer le compte de service"
+      },
+      "policies": {
+        "title": "Stratégies des comptes de service",
+        "intro": "Ce avec quoi agissent les comptes propres à IAM et chaque module. Géré par IAM et les approbations de modules : en lecture seule, et affiché nulle part ailleurs.",
+        "policy": "Stratégie",
+        "statements": "Instructions"
+      },
+      "keys": {
+        "newTitle": "Nouvelle clé pour {name}",
+        "rotatedTitle": "Clé renouvelée pour {name}",
+        "descriptionAria": "Description de la clé",
+        "descriptionPlaceholder": "À quoi sert la clé (prod, ci)",
+        "create": "Créer une clé",
+        "key": "Clé",
+        "expires": "Expire",
+        "lastUsed": "Dernière utilisation",
+        "status": "{status, select, active {active} revoked {révoquée} expired {expirée} other {{status}}}",
+        "rotate": "Renouveler",
+        "rotateNamed": "Renouveler {prefix}",
+        "rotateTitle": "Renouveler la clé {prefix}… ?",
+        "rotateDescription": "Une nouvelle clé est affichée une fois ; celle-ci cesse de fonctionner aussitôt. Ce qui l’utilise doit prendre la nouvelle.",
+        "revoke": "Révoquer",
+        "revokeNamed": "Révoquer {prefix}",
+        "revokeTitle": "Révoquer la clé {prefix}… ?",
+        "revokeDescription": "Elle cesse de fonctionner aussitôt, définitivement.",
+        "none": "Aucune clé."
+      },
+      "secret": {
+        "warning": "Copiez cette clé maintenant. Elle n’est affichée qu’une fois : IAM n’en garde qu’une empreinte, elle ne peut donc plus être affichée.",
+        "done": "Je l’ai copiée"
+      }
+    },
+    "people": {
+      "membersFailed": "Les membres n’ont pas pu être lus ({error}) : les rôles sont affichés d’après ce qui est attaché ici, et ne peuvent pas être modifiés.",
+      "groupMembersFailed": "Les membres de {name} n’ont pas pu être lus ({error}) : ce que le groupe leur donne n’est pas affiché.",
+      "filterLabel": "Filtrer les personnes",
+      "findPlaceholder": "Trouver une personne par nom, e-mail ou id",
+      "filterPlaceholder": "Filtrer par nom, e-mail ou id",
+      "columns": {
+        "who": "Qui",
+        "policies": "Stratégies ici",
+        "viaGroups": "Par les groupes"
+      },
+      "openNamed": "Ouvrir {name}",
+      "kind": "{kind, select, group {groupe} service_account {compte de service} other {{kind}}}",
+      "roleOf": "Rôle de {name}",
+      "noRole": "Aucun rôle",
+      "inheritedTitle": "Les propriétaires et administrateurs de l’organisation accèdent à chaque espace de travail de l’organisation. Modifiez-le dans les paramètres de l’organisation.",
+      "fromOrganization": "de l’organisation",
+      "withRoleTitle": "IAM les attache avec le rôle et les retire avec lui.",
+      "withRole": "Avec le rôle : {name}",
+      "confirmDetach": "Confirmer le détachement",
+      "keep": "Conserver",
+      "detachNamed": "Détacher {policy} de {name}",
+      "nobodyMatches": "Personne ne correspond.",
+      "nobodyHolds": "Personne ne détient de rôle ni de stratégie ici.",
+      "othersAria": "Autres résultats",
+      "othersHeading": "Autres résultats : ils ne détiennent rien sur la plateforme",
+      "person": {
+        "heldFailed": "Ce qu’ils détiennent n’a pas pu être lu ({error}).",
+        "groupsFailed": "Leurs groupes n’ont pas pu être lus ({error}).",
+        "groupFailed": "Ce que donne {name} n’a pas pu être lu ({error}).",
+        "rolesAria": "Rôles et stratégies",
+        "rolesHeading": "Rôles et stratégies, à chaque niveau",
+        "empty": "Ils ne détiennent rien que vous puissiez lister.",
+        "attachAria": "Leur attacher une stratégie",
+        "attachHeading": "Attacher une stratégie",
+        "at": "À",
+        "attachAt": "Attacher à",
+        "groups": "Groupes",
+        "noGroup": "Dans aucun groupe que vous pouvez voir."
+      },
+      "accessUnavailable": "<strong>Accès indisponible.</strong> {error}"
+    },
+    "viewAs": {
+      "button": "Voir en tant que {name}",
+      "description": "Ouvrez un espace de travail tel que {name} le voit : ce qu’il peut y utiliser et lire. Un bandeau vous permet d’arrêter la vue.",
+      "start": "Démarrer",
+      "starting": "Démarrage…",
+      "workspaceAria": "Espace de travail à voir",
+      "unavailable": {
+        "notSignedIn": "{name} ne s’est pas encore connecté à Nexus : une vue nécessite sa première connexion.",
+        "noWorkspace": "{name} n’est dans aucun espace de travail à voir.",
+        "refused": "Vous ne pouvez voir en tant que {name} dans aucun de ses espaces de travail."
+      },
+      "readFailed": "Impossible de lire les espaces de travail à voir.",
+      "startFailed": "Impossible de démarrer la vue.",
+      "noDescription": "Le serveur n’a pas décrit la vue."
     }
   },
   "people": {},

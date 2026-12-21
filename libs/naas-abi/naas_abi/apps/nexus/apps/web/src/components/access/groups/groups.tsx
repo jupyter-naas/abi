@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, Pencil, Plus, Trash2 } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { IamAdminError } from '@/lib/iam-admin/api';
 import { ConfirmDialog } from '@/components/ui/dialogs';
 import { listAllGroups } from '@/lib/iam-admin/batched';
@@ -63,6 +64,8 @@ export function GroupsView({
   focus = null,
   onFocus,
 }: Props) {
+  const t = useTranslations('access.groups');
+  const tc = useTranslations('common');
   const [groups, setGroups] = useState<PrincipalView[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelectedState] = useState<string | null>(focus);
@@ -111,23 +114,23 @@ export function GroupsView({
   const ownerNames = useContainerNames(api, ownerScopes, nonce);
   const ownerOfGroup = (g: PrincipalView) => ownerLabel(g.owner_scope, ownerNames);
   const columns: ListColumn<PrincipalView>[] = [
-    { id: 'name', label: 'Group', sortBy: (g) => (g.name ?? g.id).toLowerCase(), values: (g) => [g.name ?? g.id] },
+    { id: 'name', label: t('columns.name'), sortBy: (g) => (g.name ?? g.id).toLowerCase(), values: (g) => [g.name ?? g.id] },
     {
       id: 'kind',
-      label: 'Kind',
+      label: t('columns.kind'),
       // The model's groups first (levels, admins, workspaces, people, capabilities), then custom.
       sortBy: (g) => `${groupRank(groupKind(g))}-${(g.name ?? g.id).toLowerCase()}`,
       values: (g) => [kindOf(g)],
     },
     {
       id: 'owner',
-      label: 'Owner',
+      label: t('columns.owner'),
       sortBy: ownerOfGroup,
       values: (g) => [ownerOfGroup(g)],
     },
     {
       id: 'members',
-      label: 'Members',
+      label: t('columns.members'),
       sortBy: (g) => counts[g.id] ?? -1,
       values: (g) => [String(counts[g.id] ?? '–')],
     },
@@ -144,7 +147,7 @@ export function GroupsView({
     return (
       <div className="access-group org-settings-users-main access-instance-page">
         <button type="button" className="access-person-back" onClick={() => setSelected(null)}>
-          <ArrowLeft size={14} /> Groups
+          <ArrowLeft size={14} /> {t('back')}
         </button>
         <GroupPage
           key={NEW_GROUP}
@@ -174,7 +177,7 @@ export function GroupsView({
     return (
       <div className="access-group org-settings-users-main access-instance-page">
         <button type="button" className="access-person-back" onClick={() => setSelected(null)}>
-          <ArrowLeft size={14} /> Groups
+          <ArrowLeft size={14} /> {t('back')}
         </button>
         <GroupPage
           key={selected}
@@ -194,7 +197,7 @@ export function GroupsView({
   }
 
   if (groups === null) {
-    return error ? <p className="access-source-note" role="alert">{error}</p> : <p className="access-empty">Loading…</p>;
+    return error ? <p className="access-source-note" role="alert">{error}</p> : <p className="access-empty">{tc('loading')}</p>;
   }
 
   return (
@@ -208,7 +211,7 @@ export function GroupsView({
             onClick={() => setSelected(NEW_GROUP)}
           >
             <Plus size={16} />
-            Create group
+            {t('create')}
           </button>
         </AccessHeaderAction>
       )}
@@ -220,8 +223,8 @@ export function GroupsView({
       <ListSearch
         value={list.search}
         onChange={list.setSearch}
-        placeholder="Search name, id, owner…"
-        label="Search groups"
+        placeholder={t('searchPlaceholder')}
+        label={t('searchLabel')}
         shown={list.visible.length}
         total={groups.length}
         noun="group"
@@ -229,14 +232,14 @@ export function GroupsView({
         onClear={list.clear}
       />
       <div className="org-settings-users-table-wrap">
-        <table className="org-settings-users-table" aria-label="Groups">
+        <table className="org-settings-users-table" aria-label={t('tableAria')}>
           <ListHead columns={columns} controls={list} />
           <tbody>
             {paged.pageRows.map((group) => (
               <tr
                 key={group.id}
                 data-group={group.id}
-                title="Open its members and what it holds"
+                title={t('rowTitle')}
                 {...rowOpener(() => setSelected(group.id))}
               >
                 <td>
@@ -250,8 +253,8 @@ export function GroupsView({
                       type="button"
                       className="org-settings-users-edit"
                       data-action="open"
-                      title="Open"
-                      aria-label={`Open ${group.name ?? group.id}`}
+                      title={tc('open')}
+                      aria-label={t('openNamed', { name: group.name ?? group.id })}
                       onClick={() => setSelected(group.id)}
                     >
                       <Pencil size={16} />
@@ -260,8 +263,8 @@ export function GroupsView({
                       <button
                         type="button"
                         className="org-settings-users-remove"
-                        title="Delete"
-                        aria-label={`Delete ${group.name ?? group.id}`}
+                        title={tc('delete')}
+                        aria-label={t('deleteNamed', { name: group.name ?? group.id })}
                         onClick={() => setDeleting(group)}
                       >
                         <Trash2 size={16} />
@@ -273,14 +276,14 @@ export function GroupsView({
             {groups.length > 0 && list.visible.length === 0 && (
               <tr>
                 <td colSpan={columns.length + 1} className="org-settings-users-no-match">
-                  No groups match the current search and filters
+                  {t('noMatch')}
                 </td>
               </tr>
             )}
             {groups.length === 0 && (
               <tr>
                 <td colSpan={columns.length + 1} className="org-settings-users-no-match">
-                  No groups.
+                  {t('empty')}
                 </td>
               </tr>
             )}
@@ -291,9 +294,9 @@ export function GroupsView({
       {/* A modal, wherever the row was: never below the pager, out of sight (UX-05). */}
       <ConfirmDialog
         open={deleting !== null}
-        title={`Delete ${deleting?.name ?? deleting?.id ?? 'this group'}?`}
-        description="Its members lose what it gave them. Its policies stay, attached to no one through it."
-        confirmLabel="Delete group"
+        title={t('deleteConfirm.title', { name: deleting?.name ?? deleting?.id ?? t('deleteConfirm.thisGroup') })}
+        description={t('deleteConfirm.description')}
+        confirmLabel={t('deleteConfirm.confirm')}
         onCancel={() => setDeleting(null)}
         onConfirm={() => {
           const target = deleting;

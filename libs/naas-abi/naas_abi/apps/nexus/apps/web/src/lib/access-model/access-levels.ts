@@ -5,6 +5,9 @@
  * level is a cap for everyone in the workspace (`mode: 'cap'`, Denies above it); in another policy
  * what it grants its holders (`mode: 'grant'`, Allows up to it).
  */
+import { useMemo } from 'react';
+import { useTranslations } from 'next-intl';
+import { msg, type Message } from '@/i18n/message';
 import { authFetch } from '@/stores/auth';
 import { targetApiPath } from './target';
 
@@ -13,6 +16,7 @@ type Fetcher = (url: string, options?: RequestInit) => Promise<Response>;
 export type AccessLevel = 'none' | 'read' | 'write' | 'admin';
 export type LevelKind = 'feature' | 'service';
 
+/** A level's name in English; a component shows it in the page's language with `useLevelLabel`. */
 export const LEVEL_LABELS: Record<AccessLevel, string> = {
   none: 'None',
   read: 'Read',
@@ -90,14 +94,20 @@ async function failure(response: Response, fallback: string): Promise<AccessLeve
   return new AccessLevelsError(detail || fallback, response.status);
 }
 
-/** The hint of a level, as the policy edited reads it. */
-export function levelHint(level: AccessLevel, mode: 'cap' | 'grant'): string {
+/** A level's name in the page's language (`access.levels.label`). */
+export function useLevelLabel(): (level: AccessLevel) => string {
+  const t = useTranslations('access.levels.label');
+  return useMemo(() => (level: AccessLevel) => t(level), [t]);
+}
+
+/** The hint of a level, as the policy edited reads it: a message to show with `useText`. */
+export function levelHint(level: AccessLevel, mode: 'cap' | 'grant'): Message {
   if (mode === 'cap') {
-    if (level === 'none') return 'Denied: nobody under this policy uses it, admins included, whatever another policy grants.';
-    if (level === 'admin') return 'No cap: each person’s level decides.';
-    return `Nobody in the workspace goes beyond ${LEVEL_LABELS[level]}, admins included; each person’s level still applies below.`;
+    if (level === 'none') return msg('access.levels.hint.cap.none');
+    if (level === 'admin') return msg('access.levels.hint.cap.admin');
+    return msg('access.levels.hint.cap.other', { level });
   }
-  return level === 'none' ? 'This policy grants nothing of it.' : `Whoever holds this policy goes up to ${LEVEL_LABELS[level]}, within the workspace’s offer.`;
+  return level === 'none' ? msg('access.levels.hint.grant.none') : msg('access.levels.hint.grant.other', { level });
 }
 
 export function createAccessLevelsApi(fetcher: Fetcher = authFetch) {
