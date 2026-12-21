@@ -1,0 +1,22 @@
+[project]
+name = "naas-abi-stack"
+version = "3.1.0"
+description = "Pinned ABI product release: install one version to get a tested set of naas-abi packages"
+requires-python = ">=3.11,<4"
+readme = "README.md"
+dependencies = [
+    "naas-abi-proto==0.6.1",
+    "naas-abi-sdk==0.8.1",
+    "naas-abi-idp==0.3.3",
+    "naas-abi-core==6.5.0",
+    "naas-abi-marketplace==5.0.0",
+    "naas-abi==7.7.0",
+    "naas-abi-cli==5.2.2",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["naas_abi_stack"]
