@@ -312,7 +312,6 @@
   "src/app/workspace/[workspaceId]/settings/general/organization-move.ts": 7,
   "src/app/workspace/[workspaceId]/settings/general/page.tsx": 38,
   "src/app/workspace/[workspaceId]/settings/general/workspace-configuration.tsx": 10,
-  "src/app/workspace/[workspaceId]/settings/layout.tsx": 1,
   "src/app/workspace/[workspaceId]/settings/maps/maps-settings-model.ts": 18,
   "src/app/workspace/[workspaceId]/settings/maps/maps-settings.tsx": 70,
   "src/app/workspace/[workspaceId]/settings/models/[modelId]/page.tsx": 28,

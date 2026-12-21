@@ -9,12 +9,12 @@ import type { ScopeMember } from '../access-directory';
 import type { AccessViewProps } from '../access-props';
 import { AttachForm, type PrincipalChoice } from '../attachments/attach-form';
 import {
-  ROLE_LABELS,
   assignableRoles,
   changeMemberRole,
   roleChangeable,
   type BuiltInRole,
   type RoleTarget,
+  useRoleLabel,
 } from '../roles/role-change';
 import { PLATFORM_ACCESS_LABEL } from '../builtins';
 import { principalLabel } from '../attachments/attachments-model';
@@ -58,6 +58,7 @@ export function PeopleView({
   changeRole = changeMemberRole,
   searchDelayMs = 250,
 }: Props) {
+  const roleLabel = useRoleLabel();
   const selfId = useAuthStore((s) => s.user?.id ?? null);
   const [attachments, setAttachments] = useState<AttachmentView[] | null>(null);
   const [members, setMembers] = useState<ScopeMember[]>([]);
@@ -226,13 +227,13 @@ export function PeopleView({
                         {person.role === null && <option value="">No role</option>}
                         {roles.map((role) => (
                           <option key={role} value={role}>
-                            {ROLE_LABELS[role]}
+                            {roleLabel(role)}
                           </option>
                         ))}
                       </select>
                     ) : (
                       <span data-role={person.role ?? ''}>
-                        {person.role ? ROLE_LABELS[person.role] : '–'}
+                        {person.role ? roleLabel(person.role) : '–'}
                         {person.inherited && (
                           <span
                             className="access-people-badge"

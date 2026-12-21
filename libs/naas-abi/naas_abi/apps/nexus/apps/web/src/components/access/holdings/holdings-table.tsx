@@ -4,12 +4,12 @@ import { useState } from 'react';
 import type { AttachmentView } from '@/lib/iam-admin/types';
 import { actionsKey, ownerHref } from '../policies/policy-owners';
 import {
-  ROLE_LABELS,
   assignableRoles,
   roleChangeable,
   roleOfPolicy,
   type BuiltInRole,
   type RoleTarget,
+  useRoleLabel,
 } from '../roles/role-change';
 import { PLATFORM_ACCESS_LABEL } from '../builtins';
 import { ConfirmDetach } from './confirm-detach';
@@ -50,6 +50,7 @@ type Props = {
  */
 export function HoldingsTable({ rows, names, actionsAt, here, onDetach, onOpenGroup, roles, empty, readOnly = false }: Props) {
   const [confirming, setConfirming] = useState<string | null>(null);
+  const roleLabel = useRoleLabel();
   if (rows.length === 0) return <p className="access-holding-empty">{empty}</p>;
 
   const opens = (owner: string | null | undefined) =>
@@ -93,7 +94,7 @@ export function HoldingsTable({ rows, names, actionsAt, here, onDetach, onOpenGr
                 <td>
                   {role ? (
                     <span data-role={role}>
-                      {ROLE_LABELS[role]} <span className="access-holding-badge">role</span>
+                      {roleLabel(role)} <span className="access-holding-badge">role</span>
                     </span>
                   ) : href ? (
                     <a className="access-holding-link" href={href}>
@@ -119,7 +120,7 @@ export function HoldingsTable({ rows, names, actionsAt, here, onDetach, onOpenGr
                     <span data-brought-by="">
                       {broughtBy.length
                         ? `Comes with ${broughtBy
-                            .map((b) => `${ROLE_LABELS[roleOfPolicy(b.policy_id)!]} at ${levelLabel(b.scope, names)}`)
+                            .map((b) => `${roleLabel(roleOfPolicy(b.policy_id)!)} at ${levelLabel(b.scope, names)}`)
                             .join(', ')}`
                         : 'Comes with a role at a workspace'}
                     </span>
@@ -135,10 +136,10 @@ export function HoldingsTable({ rows, names, actionsAt, here, onDetach, onOpenGr
                       value={role}
                       onChange={(e) => roles!.change(target, memberId, e.target.value as BuiltInRole)}
                     >
-                      {!choices.includes(role) && <option value={role}>{ROLE_LABELS[role]}</option>}
+                      {!choices.includes(role) && <option value={role}>{roleLabel(role)}</option>}
                       {choices.map((choice) => (
                         <option key={choice} value={choice}>
-                          {ROLE_LABELS[choice]}
+                          {roleLabel(choice)}
                         </option>
                       ))}
                     </select>

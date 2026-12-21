@@ -5,7 +5,7 @@ import { AlertCircle, CheckCircle2, RotateCcw } from 'lucide-react';
 import { IamAdminError, type IamAdminApi } from '@/lib/iam-admin/api';
 import type { PolicyRef, PolicySource, PolicyStatement, PolicyView, Publisher } from '@/lib/iam-admin/types';
 import { PLATFORM, PLATFORM_ACCESS_SCOPE, ownerOf, type AccessScope } from '../access-scope';
-import { ROLE_LABELS, roleOfPolicy } from '../roles/role-change';
+import { roleOfPolicy, useRoleLabel } from '../roles/role-change';
 import {
   allTypes,
   builderPublishers,
@@ -117,6 +117,7 @@ export function PolicyEditor({
   /** A workspace's offer: the workspace group it bounds, its Held by shown read-only. */
   offerOf?: string | null;
 }) {
+  const roleLabel = useRoleLabel();
   const [name, setName] = useState(policy?.name ?? '');
   const [description, setDescription] = useState(policy?.description ?? '');
   const [version, setVersion] = useState(policy?.document.version ?? POLICY_VERSION);
@@ -512,7 +513,7 @@ export function PolicyEditor({
                 <option value="">Nothing</option>
                 {roles.map((role) => (
                   <option key={role.id} value={role.id}>
-                    The {ROLE_LABELS[roleOfPolicy(role.id)!] ?? role.name} role
+                    The {(roleOfPolicy(role.id) ? roleLabel(roleOfPolicy(role.id)!) : role.name)} role
                   </option>
                 ))}
               </select>

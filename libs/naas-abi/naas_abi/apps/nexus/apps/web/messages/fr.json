@@ -1051,7 +1051,11 @@
   "vectors": {},
   "code": {},
   "settings": {
-    "workspace": {},
+    "workspace": {
+      "layout": {
+        "desktopOnly": "Paramètres de l’espace de travail"
+      }
+    },
     "organization": {
       "general": {
         "language": {
@@ -1065,7 +1069,14 @@
     "platform": {}
   },
   "admin": {},
-  "access": {},
+  "access": {
+    "roles": {
+      "owner": "Propriétaire",
+      "admin": "Administrateur",
+      "member": "Membre",
+      "viewer": "Lecteur"
+    }
+  },
   "people": {},
   "invitations": {},
   "activity": {},

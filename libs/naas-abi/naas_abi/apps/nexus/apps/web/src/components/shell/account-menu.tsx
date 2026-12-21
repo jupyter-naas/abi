@@ -10,7 +10,7 @@ import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/stores/auth';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { useSettingsHref, useWarmAvatarSettingsLinks } from '@/hooks/use-avatar-settings-links';
-import { ROLE_LABELS, type BuiltInRole } from '@/components/access/roles/role-change';
+import { isBuiltInRole, useRoleLabel, type BuiltInRole } from '@/components/access/roles/role-change';
 import { ACCOUNT_SETTINGS_PATH, UserAvatar } from './user-avatar';
 import { toggleWorkspacesPanel } from './toggle-workspaces-panel';
 
@@ -59,15 +59,13 @@ export function placeAccountMenu(
   return { open: 'down', left, width, top, maxHeight: Math.max(0, viewport.height - top - GUTTER) };
 }
 
-function memberRoleLabel(role: string | undefined): string | null {
-  if (!role || !(role in ROLE_LABELS)) return null;
-  return ROLE_LABELS[role as BuiltInRole];
-}
-
 /** "JOE · Admin" — the workspace name and the label the members page already uses. */
-export function workspaceRoleLine(name: string, role: string | undefined): string {
-  const label = memberRoleLabel(role);
-  return label ? `${name} · ${label}` : name;
+export function workspaceRoleLine(
+  name: string,
+  role: string | undefined,
+  roleLabel: (role: BuiltInRole) => string,
+): string {
+  return isBuiltInRole(role) ? `${name} · ${roleLabel(role)}` : name;
 }
 
 export function AccountMenu({
@@ -98,7 +96,8 @@ export function AccountMenu({
   // Its accessible name: the person's, once known.
   const triggerLabel = displayUser?.name ? t('triggerNamed', { name: displayUser.name }) : t('trigger');
   const current = mounted ? workspaces.find((w) => w.id === currentWorkspaceId) ?? null : null;
-  const scopeLine = current ? workspaceRoleLine(current.name, current.currentUserRole) : '';
+  const roleLabel = useRoleLabel();
+  const scopeLine = current ? workspaceRoleLine(current.name, current.currentUserRole, roleLabel) : '';
 
   useEffect(() => setMounted(true), []);
 
