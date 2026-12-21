@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
+import { useText, type Text } from '@/i18n/message';
 import {
   AlertCircle,
   Ban,
@@ -51,15 +53,12 @@ import {
 import {
   cellValues,
   COLUMNS,
-  count,
   createdDay,
-  DEACTIVATED,
   deleteConfirmed,
-  EXPORT_HEADERS,
+  EXPORT_COLUMNS,
   exportRow,
   isSelf,
   NEW_USER_PATH,
-  NO_ORGANIZATION,
   personHref,
   searchTexts,
   sortUsers,
@@ -69,6 +68,7 @@ import {
   type ColumnId,
   type Deletion,
   type SortDir,
+  type UserWords,
 } from './users-model';
 import { PlatformHolders } from './platform-holders';
 import { RoleChips } from '@/components/people/role-chips';
@@ -81,7 +81,28 @@ type Can = (action: string) => boolean;
 type Panel =
   | { mode: 'none' }
   | { mode: 'rename'; name: string }
-  | { mode: 'delete'; deletion: Deletion | null; loadError: string | null; typed: string };
+  | { mode: 'delete'; deletion: Deletion | null; loadError: Text | null; typed: string };
+
+/** The cells' words in the page's language: what the filters, the search and the export see. */
+function useUserWords(): UserWords {
+  const t = useTranslations('settings.platform.users.words');
+  const tc = useTranslations('common');
+  return useMemo(
+    () => ({
+      signedIn: t('signedIn'),
+      invited: t('invited'),
+      deactivated: t('deactivated'),
+      active: t('active'),
+      noRole: t('noRole'),
+      noOrganization: t('noOrganization'),
+      noDate: t('noDate'),
+      noIamId: t('noIamId'),
+      yes: tc('yes').toLowerCase(),
+      no: tc('no').toLowerCase(),
+    }),
+    [t, tc]
+  );
+}
 
 function avatarUrl(avatar: string | null): string {
   if (!avatar) return '';
@@ -90,51 +111,49 @@ function avatarUrl(avatar: string | null): string {
 
 /** What deleting takes away and what it leaves, from `GET /deletion`. */
 function DeletionSummary({ deletion }: { deletion: Deletion }) {
+  const t = useTranslations('settings.platform.users.deletion');
   const { goes, stays } = deletion;
   const provider = goes.provider_account;
   return (
     <div className="platform-users-deletion" data-deletion="">
-      <p className="platform-users-deletion-heading">Deleting {deletion.user.email} removes:</p>
+      <p className="platform-users-deletion-heading">{t('heading', { email: deletion.user.email })}</p>
       <ul data-list="goes">
         {provider &&
           (provider.managed_in_provider ? (
-            <li>
-              Nothing at {provider.display_name}: its people are managed there, so delete the account there
-              too.
-            </li>
+            <li>{t('providerManaged', { provider: provider.display_name })}</li>
           ) : (
-            <li>Their account at the identity provider, {provider.display_name}.</li>
+            <li>{t('providerAccount', { provider: provider.display_name })}</li>
           ))}
         {goes.iam_user && (
           <li>
-            Their IAM user, <code>{goes.iam_user}</code>, with {count(goes.attachments, 'policy attachment')}{' '}
-            and their membership of {count(goes.groups, 'group')}.
+            {t.rich('iamUser', {
+              user: goes.iam_user,
+              attachments: goes.attachments,
+              groups: goes.groups,
+              code: (chunks) => <code>{chunks}</code>,
+            })}
           </li>
         )}
         {goes.memberships.length > 0 ? (
           <li>
-            Their memberships:
+            {t('memberships')}
             <ul>
               {goes.memberships.map((m) => (
-                <li key={`${m.scope}:${m.role}`}>
-                  {m.role} of {m.label}
-                </li>
+                <li key={`${m.scope}:${m.role}`}>{t('membership', { role: m.role, label: m.label })}</li>
               ))}
             </ul>
           </li>
         ) : (
-          <li>No organization or workspace membership.</li>
+          <li>{t('noMembership')}</li>
         )}
-        <li>
-          {count(goes.sessions, 'signed-in session')} and {count(goes.api_keys, 'API key')}.
-        </li>
-        {goes.invitations > 0 && <li>{count(goes.invitations, 'pending invitation')}.</li>}
+        <li>{t('sessions', { sessions: goes.sessions, keys: goes.api_keys })}</li>
+        {goes.invitations > 0 && <li>{t('invitations', { count: goes.invitations })}</li>}
       </ul>
-      <p className="platform-users-deletion-heading">What stays:</p>
+      <p className="platform-users-deletion-heading">{t('staysHeading')}</p>
       {stays.workspaces.length > 0 ? (
         <ul data-list="stays">
           <li>
-            What they wrote in these workspaces (conversations, files, graphs, agents...) stays there:
+            {t('staysIn')}
             <ul>
               {stays.workspaces.map((w) => (
                 <li key={w.id}>{w.name || w.id}</li>
@@ -143,7 +162,7 @@ function DeletionSummary({ deletion }: { deletion: Deletion }) {
           </li>
         </ul>
       ) : (
-        <p data-list="stays">What they wrote anywhere stays: no workspace of theirs is deleted.</p>
+        <p data-list="stays">{t('staysAnywhere')}</p>
       )}
       {deletion.warning && (
         <p className="platform-users-notice" role="note" data-field="deletion-warning">
@@ -175,15 +194,19 @@ function UserRow({
   onChanged: (notice?: string | null) => void;
   onReplaced: (user: AdminUser) => void;
 }) {
+  const t = useTranslations('settings.platform.users');
+  const tc = useTranslations('common');
+  const text = useText();
+  const words = useUserWords();
   const [panel, setPanel] = useState<Panel>({ mode: 'none' });
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Text | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // What changes who may do everything, or who may sign in, is asked first (UX-01).
   const { confirm, dialog: confirmDialog } = useConfirm();
   const href = personHref(user);
 
-  const run = async (work: () => Promise<{ ok: true; data: AdminUser } | { ok: false; error: string }>) => {
+  const run = async (work: () => Promise<{ ok: true; data: AdminUser } | { ok: false; error: Text }>) => {
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -241,8 +264,8 @@ function UserRow({
           type="button"
           className="org-settings-users-edit"
           data-action="rename"
-          title="Edit name"
-          aria-label={`Edit the name of ${user.email}`}
+          title={t('editName')}
+          aria-label={t('editNameOf', { email: user.email })}
           onClick={() => {
             setError(null);
             setPanel({ mode: 'rename', name: user.name });
@@ -257,21 +280,21 @@ function UserRow({
           className="org-settings-users-edit"
           data-action="superadmin"
           disabled={busy}
-          title={user.is_superadmin ? 'Remove platform admin' : 'Make platform admin'}
-          aria-label={`${user.is_superadmin ? 'Remove platform admin from' : 'Make platform admin'} ${user.email}`}
+          title={user.is_superadmin ? t('removeAdmin') : t('makeAdmin')}
+          aria-label={user.is_superadmin ? t('removeAdminFrom', { email: user.email }) : t('makeAdminOf', { email: user.email })}
           onClick={() =>
             void (async () => {
               const ok = await confirm(
                 user.is_superadmin
                   ? {
-                      title: `Remove platform admin from ${user.email}?`,
-                      description: 'They lose every right on the platform that comes with it.',
-                      confirmLabel: 'Remove platform admin',
+                      title: t('removeAdminConfirm', { email: user.email }),
+                      description: t('removeAdminDetail'),
+                      confirmLabel: t('removeAdmin'),
                     }
                   : {
-                      title: `Make ${user.email} a platform admin?`,
-                      description: 'They may then do everything, everywhere, on the platform.',
-                      confirmLabel: 'Make platform admin',
+                      title: t('makeAdminConfirm', { email: user.email }),
+                      description: t('makeAdminDetail'),
+                      confirmLabel: t('makeAdmin'),
                       destructive: false,
                     },
               );
@@ -290,8 +313,8 @@ function UserRow({
               className="org-settings-users-edit"
               data-action="reactivate"
               disabled={busy}
-              title="Reactivate"
-              aria-label={`Reactivate ${user.email}`}
+              title={t('reactivate')}
+              aria-label={t('reactivateOf', { email: user.email })}
               onClick={() => void run(() => reactivateUser(user.id, fetcher))}
             >
               <Play size={16} />
@@ -303,14 +326,14 @@ function UserRow({
               className="org-settings-users-edit"
               data-action="deactivate"
               disabled={busy}
-              title="Deactivate: no sign-in, no API call; data and memberships kept"
-              aria-label={`Deactivate ${user.email}`}
+              title={t('deactivateTitle')}
+              aria-label={t('deactivateOf', { email: user.email })}
               onClick={() =>
                 void (async () => {
                   const ok = await confirm({
-                    title: `Deactivate ${user.email}?`,
-                    description: 'They can no longer sign in nor call the API. Their data and memberships are kept.',
-                    confirmLabel: 'Deactivate',
+                    title: t('deactivateConfirm', { email: user.email }),
+                    description: t('deactivateDetail'),
+                    confirmLabel: t('deactivate'),
                   });
                   if (ok) await run(() => deactivateUser(user.id, fetcher));
                 })()
@@ -324,8 +347,8 @@ function UserRow({
           type="button"
           className="org-settings-users-remove"
           data-action="delete"
-          title="Delete"
-          aria-label={`Delete ${user.email}`}
+          title={tc('delete')}
+          aria-label={t('deleteOf', { email: user.email })}
           onClick={() => void openDelete()}
         >
           <Trash2 size={16} />
@@ -334,13 +357,13 @@ function UserRow({
     </span>
   );
 
-  const organizations = cellValues(user, 'organizations');
+  const organizations = cellValues(user, 'organizations', words);
   return (
     <>
       <tr
         data-user={user.id}
         className={href ? 'org-settings-users-row-link' : undefined}
-        title={href ? 'Open their roles and permissions' : 'IAM has no user for them yet'}
+        title={href ? t('openPerson') : t('noIamUser')}
         onClick={(event) => {
           if (!href) return;
           // The row's own buttons and forms keep their action.
@@ -359,7 +382,7 @@ function UserRow({
             <div className="org-settings-users-identity">
               <p className="org-settings-users-name">
                 {user.name || user.email}
-                {self && <span className="platform-users-badge">You</span>}
+                {self && <span className="platform-users-badge">{t('you')}</span>}
               </p>
               <p className="org-settings-users-email">{user.email}</p>
             </div>
@@ -367,11 +390,11 @@ function UserRow({
         </td>
         <td>
           <span className={`platform-users-status is-${user.status}`} data-field="status">
-            {statusLabel(user)}
+            {statusLabel(user, words)}
           </span>
           {user.deactivated && (
             <span className="platform-users-badge is-deactivated" data-field="deactivated">
-              {DEACTIVATED}
+              {words.deactivated}
             </span>
           )}
         </td>
@@ -379,7 +402,7 @@ function UserRow({
           {user.organizations.length > 0 ? (
             organizations.join(', ')
           ) : (
-            <span className="platform-users-muted">{NO_ORGANIZATION}</span>
+            <span className="platform-users-muted">{words.noOrganization}</span>
           )}
         </td>
         <td>
@@ -402,24 +425,24 @@ function UserRow({
                 <input
                   className="platform-users-input"
                   data-field="rename"
-                  aria-label={`New name of ${user.email}`}
+                  aria-label={t('newNameOf', { email: user.email })}
                   value={panel.name}
                   onChange={(event) => setPanel({ mode: 'rename', name: event.target.value })}
                 />
                 <button type="submit" className="platform-users-button" data-action="save" disabled={busy || !panel.name.trim()}>
-                  Save
+                  {tc('save')}
                 </button>
                 <button type="button" className="platform-users-button" onClick={() => setPanel({ mode: 'none' })}>
-                  Cancel
+                  {tc('cancel')}
                 </button>
               </form>
             )}
             {panel.mode === 'delete' && (
               <div className="platform-users-delete">
-                {!panel.deletion && !panel.loadError && <p className="platform-users-muted">Reading what goes…</p>}
+                {!panel.deletion && !panel.loadError && <p className="platform-users-muted">{t('readingDeletion')}</p>}
                 {panel.loadError && (
                   <p className="platform-users-error" role="alert">
-                    {panel.loadError}
+                    {text(panel.loadError)}
                   </p>
                 )}
                 {panel.deletion && <DeletionSummary deletion={panel.deletion} />}
@@ -438,12 +461,12 @@ function UserRow({
                   {panel.deletion && !panel.deletion.blocked && (
                     <>
                       <span className="platform-users-confirm-text">
-                        Type <strong>{user.email}</strong> to delete the account.
+                        {t.rich('deleteConfirm', { email: user.email, strong: (chunks) => <strong>{chunks}</strong> })}
                       </span>
                       <input
                         className="platform-users-input"
                         data-field="confirm"
-                        aria-label={`Type ${user.email} to confirm`}
+                        aria-label={t('typeToConfirm', { email: user.email })}
                         value={panel.typed}
                         onChange={(event) => setPanel({ ...panel, typed: event.target.value })}
                       />
@@ -453,19 +476,19 @@ function UserRow({
                         data-action="confirm-delete"
                         disabled={busy || !deleteConfirmed(user, panel.typed)}
                       >
-                        Delete account
+                        {t('deleteAccount')}
                       </button>
                     </>
                   )}
                   <button type="button" className="platform-users-button" onClick={() => setPanel({ mode: 'none' })}>
-                    Cancel
+                    {tc('cancel')}
                   </button>
                 </form>
               </div>
             )}
             {error && (
               <p className="platform-users-error" role="alert">
-                {error}
+                {text(error)}
               </p>
             )}
             {notice && (
@@ -499,8 +522,13 @@ export function PlatformUsers({
   nonce?: number;
   navigate: (href: string) => void;
 }) {
+  const t = useTranslations('settings.platform.users');
+  const tc = useTranslations('common');
+  const tTables = useTranslations('settings.platform.tables');
+  const text = useText();
+  const words = useUserWords();
   const [users, setUsers] = useState<AdminUser[] | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<Text | null>(null);
   const [reloads, setReloads] = useState(0);
   const [search, setSearch] = useState('');
   const [filters, setFilters] = useState<Partial<Record<ColumnId, ColumnFilterState>>>({});
@@ -551,13 +579,14 @@ export function PlatformUsers({
       sortUsers(
         all.filter(
           (user) =>
-            matchesSearch(searchTexts(user), search) &&
-            COLUMNS.every((column) => rowMatchesColumnFilter(cellValues(user, column.id), filters[column.id]))
+            matchesSearch(searchTexts(user, words), search) &&
+            COLUMNS.every((column) => rowMatchesColumnFilter(cellValues(user, column.id, words), filters[column.id]))
         ),
         sortKey,
-        sortDir
+        sortDir,
+        words
       ),
-    [all, search, filters, sortKey, sortDir]
+    [all, search, filters, sortKey, sortDir, words]
   );
   // A page of them; the search, the filters and the sort reach every row.
   const paged = usePagedRows(visible, JSON.stringify([search, filters, sortKey, sortDir]));
@@ -566,11 +595,11 @@ export function PlatformUsers({
   const loadFacets = useCallback(
     async (columnId: string, query: string): Promise<FacetBucket[]> => {
       const needle = query.trim().toLowerCase();
-      return countFacets(all.flatMap((user) => cellValues(user, columnId as ColumnId))).filter((bucket) =>
+      return countFacets(all.flatMap((user) => cellValues(user, columnId as ColumnId, words))).filter((bucket) =>
         bucket.value.toLowerCase().includes(needle)
       );
     },
-    [all]
+    [all, words]
   );
 
   const toggleSort = (column: ColumnId) => {
@@ -584,7 +613,13 @@ export function PlatformUsers({
 
   const exportVisible = (format: UsersExportFormat) => {
     const date = new Date().toISOString().slice(0, 10);
-    downloadTableExport(EXPORT_HEADERS, visible.map(exportRow), format, `users_${date}`, 'Users');
+    downloadTableExport(
+      EXPORT_COLUMNS.map((id) => t(`exportColumns.${id}`)),
+      visible.map((user) => exportRow(user, words)),
+      format,
+      `users_${date}`,
+      t('title')
+    );
   };
 
   const filtered = search.trim() !== '' || COLUMNS.some((column) => !isBlank(filters[column.id]));
@@ -593,21 +628,21 @@ export function PlatformUsers({
     <div className="org-settings-users-page platform-users-page">
       <div className="org-settings-users-main">
         <OrgSettingsPageHeader
-          title="Users"
-          badge={users ? count(users.length, 'user') : undefined}
-          subtitle="Every account of the platform, and the people invited who have not signed in yet"
+          title={t('title')}
+          badge={users ? t('count', { count: users.length }) : undefined}
+          subtitle={t('subtitle')}
           actions={
             <>
               <UsersReloadButton onReload={() => reload()} />
               <UsersExportMenu
                 onExport={exportVisible}
                 disabled={visible.length === 0 || !roles.done}
-                title={roles.done ? undefined : 'Available once every role is read'}
+                title={roles.done ? undefined : t('exportWaitsForRoles')}
               />
               {can(USER_ACTIONS.invite) && (
                 <Link href={NEW_USER_PATH} className="org-settings-primary-button" data-action="invite">
                   <Plus size={16} />
-                  Create user
+                  {t('create')}
                 </Link>
               )}
             </>
@@ -623,21 +658,21 @@ export function PlatformUsers({
         {loadError && (
           <div className="org-settings-users-alert" role="alert">
             <AlertCircle size={16} />
-            <span>{loadError}</span>
+            <span>{text(loadError)}</span>
           </div>
         )}
 
         <SearchBox
           value={search}
           onChange={setSearch}
-          placeholder="Search name, email, IAM ID, status, organization…"
-          label="Search users"
+          placeholder={t('searchPlaceholder')}
+          label={t('searchLabel')}
         />
         <RolesLoadingNote roles={roles} />
 
         {filtered && (
           <p className="org-settings-users-filter-meta">
-            {visible.length} of {count(all.length, 'user')}
+            {t('filteredCount', { shown: visible.length, total: all.length })}
             <button
               type="button"
               className="org-settings-users-filter-clear"
@@ -646,20 +681,20 @@ export function PlatformUsers({
                 setFilters({});
               }}
             >
-              Clear search and filters
+              {tTables('clearFilters')}
             </button>
           </p>
         )}
 
         <div className="org-settings-users-table-wrap">
           {users === null && !loadError ? (
-            <div className="org-settings-loading">Loading users…</div>
+            <div className="org-settings-loading">{t('loading')}</div>
           ) : users !== null && users.length === 0 ? (
             <div className="org-settings-empty">
               <div className="org-settings-empty-icon">
                 <UserCircle size={24} />
               </div>
-              <p className="org-settings-empty-title">No users yet</p>
+              <p className="org-settings-empty-title">{t('empty')}</p>
             </div>
           ) : users !== null ? (
             <table className="org-settings-users-table">
@@ -676,9 +711,9 @@ export function PlatformUsers({
                             className="org-settings-users-sort"
                             data-sort={column.id}
                             onClick={() => toggleSort(column.id)}
-                            title="Sort"
+                            title={tc('sort')}
                           >
-                            <span>{column.label}</span>
+                            <span>{t(`columns.${column.id}`)}</span>
                             {sorted && sortDir === 'asc' && <ChevronUp size={12} />}
                             {sorted && sortDir === 'desc' && <ChevronDown size={12} />}
                           </button>
@@ -686,7 +721,7 @@ export function PlatformUsers({
                             type="button"
                             className={`org-settings-users-filter${active ? ' is-active' : ''}`}
                             data-filter-trigger=""
-                            title="Filter"
+                            title={tc('filter')}
                             onClick={(event) => {
                               if (openFilter?.id === column.id) {
                                 setOpenFilter(null);
@@ -702,7 +737,7 @@ export function PlatformUsers({
                         {openFilter?.id === column.id && (
                           <ColumnFilterPopover
                             columnId={column.id}
-                            label={column.label}
+                            label={t(`columns.${column.id}`)}
                             datatype="string"
                             facetable
                             anchor={{ left: openFilter.left, top: openFilter.top }}
@@ -722,14 +757,14 @@ export function PlatformUsers({
                       </th>
                     );
                   })}
-                  <th aria-label="Actions" />
+                  <th aria-label={tc('actions')} />
                 </tr>
               </thead>
               <tbody>
                 {visible.length === 0 && (
                   <tr>
                     <td colSpan={COLUMNS.length + 1} className="org-settings-users-no-match">
-                      No users match the current search and filters
+                      {t('noMatch')}
                     </td>
                   </tr>
                 )}
@@ -753,10 +788,7 @@ export function PlatformUsers({
         <TablePager total={visible.length} paged={paged} />
 
         <p className="org-settings-footnote">
-          A row opens the person&apos;s page, where their roles, groups and policies at every level are seen,
-          attached and detached, and where you may view Nexus as them. Deactivating stops their sign-in at
-          the identity provider and every API call, and keeps their data and memberships. Nobody deactivates,
-          deletes or demotes themselves, and the platform always keeps one administrator.
+          {t('footnote')}
         </p>
       </div>
     </div>

@@ -1,6 +1,7 @@
 'use client';
 
 import { useId, useMemo, useState } from 'react';
+import { useFormatter, useTranslations } from 'next-intl';
 import { formatBucket } from './format';
 import type { AnalyticsGranularity, TimeseriesPoint } from './types';
 
@@ -9,13 +10,18 @@ interface LineChartProps {
   /** How the buckets read: `YYYY-MM-DDTHH` (hour) or `YYYY-MM-DD` (day). */
   granularity: AnalyticsGranularity;
   height?: number;
-  label?: string;
+  /** What a point counts, for its tooltip ("12 sessions"). */
+  unit?: ChartUnit;
 }
+
+export type ChartUnit = 'events' | 'chats' | 'messages' | 'sessions' | 'users';
 
 /** The series colour: the scope's primary token (organization or workspace brand, light or dark). */
 const SERIES_COLOR = 'hsl(var(--primary))';
 
-export function LineChart({ data, granularity, height = 180, label }: LineChartProps) {
+export function LineChart({ data, granularity, height = 180, unit = 'events' }: LineChartProps) {
+  const t = useTranslations('analytics.chart');
+  const format = useFormatter();
   const color = SERIES_COLOR;
   const gradientId = `lc-area-${useId().replace(/:/g, '')}`;
   const [hover, setHover] = useState<number | null>(null);
@@ -51,7 +57,7 @@ export function LineChart({ data, granularity, height = 180, label }: LineChartP
   if (data.length === 0) {
     return (
       <div className="flex items-center justify-center" style={{ height }}>
-        <p className="text-sm text-muted-foreground">No data</p>
+        <p className="text-sm text-muted-foreground">{t('noData')}</p>
       </div>
     );
   }
@@ -86,13 +92,13 @@ export function LineChart({ data, granularity, height = 180, label }: LineChartP
         </defs>
 
         {/* Grid */}
-        {yTicks.map((t, i) => (
+        {yTicks.map((tick, i) => (
           <line
             key={i}
             x1={pad.left}
             x2={w - pad.right}
-            y1={t.y}
-            y2={t.y}
+            y1={tick.y}
+            y2={tick.y}
             stroke="hsl(var(--border))"
             strokeWidth="1"
             strokeDasharray={i === 0 ? '0' : '2 4'}
@@ -101,16 +107,16 @@ export function LineChart({ data, granularity, height = 180, label }: LineChartP
         ))}
 
         {/* Y labels */}
-        {yTicks.map((t, i) => (
+        {yTicks.map((tick, i) => (
           <text
             key={i}
             x={pad.left - 6}
-            y={t.y + 3}
+            y={tick.y + 3}
             textAnchor="end"
             className="fill-muted-foreground"
             style={{ fontSize: 10 }}
           >
-            {t.value}
+            {format.number(tick.value)}
           </text>
         ))}
 
@@ -168,7 +174,7 @@ export function LineChart({ data, granularity, height = 180, label }: LineChartP
             className="fill-muted-foreground"
             style={{ fontSize: 10 }}
           >
-            {formatBucket(p.d.date, granularity)}
+            {formatBucket(format, p.d.date, granularity)}
           </text>
         ))}
       </svg>
@@ -176,11 +182,15 @@ export function LineChart({ data, granularity, height = 180, label }: LineChartP
       {/* Tooltip */}
       {hover !== null && points[hover] && (
         <div className="mt-1 text-xs text-muted-foreground">
-          <span className="font-medium text-foreground">{points[hover].d.value.toLocaleString()}</span>
-          {' '}
-          <span>{label ?? 'events'}</span>
+          <span>
+            {t.rich('point', {
+              unit,
+              count: points[hover].d.value,
+              value: (chunks) => <span className="font-medium text-foreground">{chunks}</span>,
+            })}
+          </span>
           <span className="mx-2">·</span>
-          <span>{formatBucket(points[hover].d.date, granularity, true)}</span>
+          <span>{formatBucket(format, points[hover].d.date, granularity, true)}</span>
         </div>
       )}
     </div>

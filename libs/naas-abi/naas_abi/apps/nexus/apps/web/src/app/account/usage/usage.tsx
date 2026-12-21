@@ -2,6 +2,9 @@
 
 import { useEffect, useState } from 'react';
 import { Activity, Eye, FileText } from 'lucide-react';
+import { useFormatter, useTranslations } from 'next-intl';
+import { msg, useText, type Text } from '@/i18n/message';
+import type { Formatter } from '@/i18n/format';
 import { Card } from '@/components/analytics/card';
 import { KpiCard } from '@/components/analytics/kpi-card';
 import { CalendarPeriodControl } from '@/components/analytics/period-control';
@@ -15,7 +18,7 @@ import {
   type ActivitySelection,
 } from '@/components/analytics/activity';
 import { EmptyBlock, LoadingBlock } from '@/components/analytics/states';
-import { readAnalyticsJson } from '@/components/analytics/api';
+import { AnalyticsHttpError, readAnalyticsJson } from '@/components/analytics/api';
 import { useAuthHydrated } from '@/components/analytics/use-analytics';
 import type { ActivityEvent, ActivityFacets, ActivityFeed, ActivityFilters } from '@/components/analytics/types';
 import { LoadError } from '@/components/ui/notice';
@@ -25,12 +28,9 @@ import { AccountPageHeader } from '../components/account-page-header';
 import { ActivityCalendar } from './activity-calendar';
 import type { UsageDay } from './calendar';
 
-const PERIODS = [
-  { id: 'this_week', label: 'This week' },
-  { id: 'this_month', label: 'This month' },
-  { id: 'this_year', label: 'This year' },
-] as const;
-type UsagePeriod = (typeof PERIODS)[number]['id'];
+/** The periods, in order; their names are `account.usage.periods.<id>` in the catalog. */
+const PERIODS = ['this_week', 'this_month', 'this_year'] as const;
+type UsagePeriod = (typeof PERIODS)[number];
 
 interface UsageResponse {
   timezone: string;
@@ -58,20 +58,24 @@ function readUsage(url: string, signal?: AbortSignal): Promise<UsageResponse> {
 }
 
 /** "since 18 December 2026" when the record starts within the calendar's year. */
-function historyNote(since: string | null, firstDay: string | undefined): string | null {
+function historyNote(format: Formatter, since: string | null, firstDay: string | undefined): Text | null {
   if (!since || !firstDay || since.slice(0, 10) <= firstDay) return null;
-  const date = new Date(since).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
-  return `Activity recorded since ${date}`;
+  const date = format.dateTime(new Date(since), { day: 'numeric', month: 'long', year: 'numeric' });
+  return msg('account.usage.historyNote', { date });
 }
 
 export default function UsagePage() {
+  const t = useTranslations('account.usage');
+  const text = useText();
+  const format = useFormatter();
+  const periods = PERIODS.map((id) => ({ id, label: t(`periods.${id}`) }));
   const [period, setPeriod] = useState<UsagePeriod>('this_week');
   const [selection, setSelection] = useState<ActivitySelection>(DEFAULT_ACTIVITY_SELECTION);
   const [timeZone, setTimeZone] = useState<string | null>(null);
   const authReady = useAuthHydrated();
   const userId = useAuthStore((s) => s.user?.id);
   const [retry, setRetry] = useState(0);
-  const [result, setResult] = useState<{ key: string; data?: UsageResponse; error?: string } | null>(null);
+  const [result, setResult] = useState<{ key: string; data?: UsageResponse; error?: Text } | null>(null);
   const [more, setMore] = useState<{ key: string; events: ActivityEvent[]; loading: boolean }>({
     key: '',
     events: [],
@@ -92,7 +96,15 @@ export default function UsagePage() {
       })
       .catch((error: unknown) => {
         if (!controller.signal.aborted) {
-          setResult({ key, error: error instanceof Error ? error.message : 'Could not load usage.' });
+          setResult({
+            key,
+            error:
+              error instanceof AnalyticsHttpError
+                ? error.text
+                : error instanceof Error
+                  ? error.message
+                  : msg('account.usage.loadFailed'),
+          });
         }
       });
     return () => controller.abort();
@@ -115,41 +127,41 @@ export default function UsagePage() {
       .catch(() => setMore({ key, events: extra, loading: false }));
   };
 
-  const note = data ? historyNote(data.history_since, data.days[0]?.date) : null;
+  const note = data ? historyNote(format, data.history_since, data.days[0]?.date) : null;
   return (
     <div className="space-y-6 text-foreground">
-      <AccountPageHeader title="Usage" subtitle="Your activity across organizations and workspaces." />
+      <AccountPageHeader title={t('title')} subtitle={t('subtitle')} />
       <div className="space-y-3">
-        <CalendarPeriodControl value={period} onChange={setPeriod} timeZone={displayZone} periods={PERIODS} />
+        <CalendarPeriodControl value={period} onChange={setPeriod} timeZone={displayZone} periods={periods} />
         <ActivityFilterBar facets={data?.facets ?? null} value={selection} onChange={setSelection} />
       </div>
       {current?.error ? (
-        <LoadError onRetry={() => setRetry((n) => n + 1)}>{current.error}</LoadError>
+        <LoadError onRetry={() => setRetry((n) => n + 1)}>{text(current.error)}</LoadError>
       ) : !data ? (
-        <LoadingBlock label="Loading usage" />
+        <LoadingBlock label={t('loading')} />
       ) : (
         <>
           <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-            <KpiCard label="Events" value={data.total_events.toLocaleString()} icon={Activity} />
-            <KpiCard label="Page Views" value={data.page_views.toLocaleString()} icon={Eye} />
+            <KpiCard label={t('events')} value={format.number(data.total_events)} icon={Activity} />
+            <KpiCard label={t('pageViews')} value={format.number(data.page_views)} icon={Eye} />
             <KpiCard
-              label="Top Page"
+              label={t('topPage')}
               value={data.top_page?.path ?? '—'}
-              hint={data.top_page ? `${data.top_page.views.toLocaleString()} views` : undefined}
+              hint={data.top_page ? t('views', { count: data.top_page.views }) : undefined}
               icon={FileText}
               valueClassName="break-all text-lg"
             />
           </div>
           <Card
-            title="Overview"
-            subtitle={`${data.total_events.toLocaleString()} ${data.total_events === 1 ? 'event' : 'events'} in highlighted days · Last year of activity${note ? ` · ${note}` : ''}`}
+            title={t('overview')}
+            subtitle={t('overviewSubtitle', { count: data.total_events, note: note ? text(note) : '', hasNote: note ? 'true' : 'false' })}
           >
             <ActivityCalendar days={data.days} periodStart={data.period_start} />
-            {data.days.every((day) => day.events === 0) && <EmptyBlock>No activity yet</EmptyBlock>}
+            {data.days.every((day) => day.events === 0) && <EmptyBlock>{t('noActivityYet')}</EmptyBlock>}
           </Card>
-          <Card title="Feed" subtitle="Your events in the period, newest first">
+          <Card title={t('feed')} subtitle={t('feedSubtitle')}>
             {events.length === 0 ? (
-              <EmptyBlock>No activity in this period</EmptyBlock>
+              <EmptyBlock>{t('noActivity')}</EmptyBlock>
             ) : (
               <>
                 <ActivityFeedList events={events} timeZone={displayZone} />

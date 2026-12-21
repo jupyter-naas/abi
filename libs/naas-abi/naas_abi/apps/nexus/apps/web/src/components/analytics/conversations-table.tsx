@@ -11,6 +11,7 @@ import {
   X,
   Search,
 } from 'lucide-react';
+import { useFormatter, useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
 import { Avatar } from './avatar';
 import type { ChatTopRow } from './types';
@@ -31,16 +32,27 @@ type ColKey =
   | 'dislikes'
   | 'last_message_at';
 
-const COLUMNS: { key: ColKey; label: string; align: 'left' | 'right' }[] = [
-  { key: 'title', label: 'Conversation', align: 'left' },
-  { key: 'user_email', label: 'User', align: 'left' },
-  { key: 'agents', label: 'Agents', align: 'left' },
-  { key: 'tools', label: 'Tools', align: 'left' },
-  { key: 'message_count', label: 'Messages', align: 'right' },
-  { key: 'likes', label: 'Likes', align: 'right' },
-  { key: 'dislikes', label: 'Dislikes', align: 'right' },
-  { key: 'last_message_at', label: 'Last message', align: 'right' },
+/** The columns; their names are `analytics.conversations.columns.<key>` in the catalog. */
+const COLUMNS: { key: ColKey; align: 'left' | 'right' }[] = [
+  { key: 'title', align: 'left' },
+  { key: 'user_email', align: 'left' },
+  { key: 'agents', align: 'left' },
+  { key: 'tools', align: 'left' },
+  { key: 'message_count', align: 'right' },
+  { key: 'likes', align: 'right' },
+  { key: 'dislikes', align: 'right' },
+  { key: 'last_message_at', align: 'right' },
 ];
+
+/** How a cell reads, in the page's language: its date, numbers, and what an empty cell says. */
+interface CellText {
+  date: (iso: string) => string;
+  number: (n: number) => string;
+  noUser: string;
+  noAgent: string;
+  noTools: string;
+  noDate: string;
+}
 
 interface Props {
   rows: ChatTopRow[];
@@ -56,16 +68,16 @@ interface Props {
 }
 
 // Human-readable cell value — for scalar columns only (tools handled separately)
-function displayValue(r: ChatTopRow, key: ColKey, formatDateTime: (s: string) => string): string {
+function displayValue(r: ChatTopRow, key: ColKey, cells: CellText): string {
   switch (key) {
     case 'title': return r.title || r.conversation_id;
-    case 'user_email': return r.user_email ?? '(no user)';
-    case 'agents': return (r.agents ?? []).join(', ') || '(no agent)';
-    case 'tools': return (r.tools ?? []).join(', ') || '(no tools)';
-    case 'message_count': return String(r.message_count);
-    case 'likes': return String(r.likes);
-    case 'dislikes': return String(r.dislikes);
-    case 'last_message_at': return r.last_message_at ? formatDateTime(r.last_message_at as string) : '(no date)';
+    case 'user_email': return r.user_email ?? cells.noUser;
+    case 'agents': return (r.agents ?? []).join(', ') || cells.noAgent;
+    case 'tools': return (r.tools ?? []).join(', ') || cells.noTools;
+    case 'message_count': return cells.number(r.message_count);
+    case 'likes': return cells.number(r.likes);
+    case 'dislikes': return cells.number(r.dislikes);
+    case 'last_message_at': return r.last_message_at ? cells.date(r.last_message_at as string) : cells.noDate;
   }
 }
 
@@ -84,14 +96,14 @@ function sortValue(r: ChatTopRow, key: SortKey): string | number {
 }
 
 // For the tools column, filtering is "row uses at least one of the selected tools"
-function rowMatchesFilter(r: ChatTopRow, col: ColKey, vals: string[], formatDateTime: (s: string) => string): boolean {
+function rowMatchesFilter(r: ChatTopRow, col: ColKey, vals: string[], cells: CellText): boolean {
   if (col === 'agents') return vals.some((v) => (r.agents ?? []).includes(v));
   if (col === 'tools') return vals.some((v) => (r.tools ?? []).includes(v));
-  return vals.includes(displayValue(r, col, formatDateTime));
+  return vals.includes(displayValue(r, col, cells));
 }
 
 // Available filter values for a column (tools → individual names, others → unique display values)
-function availableValuesForCol(rows: ChatTopRow[], col: ColKey, formatDateTime: (s: string) => string): string[] {
+function availableValuesForCol(rows: ChatTopRow[], col: ColKey, cells: CellText): string[] {
   if (col === 'agents') {
     const all = rows.flatMap((r) => r.agents ?? []);
     return [...new Set(all)].sort((a, b) => a.localeCompare(b));
@@ -100,7 +112,7 @@ function availableValuesForCol(rows: ChatTopRow[], col: ColKey, formatDateTime: 
     const all = rows.flatMap((r) => r.tools ?? []);
     return [...new Set(all)].sort((a, b) => a.localeCompare(b));
   }
-  const all = rows.map((r) => displayValue(r, col, formatDateTime));
+  const all = rows.map((r) => displayValue(r, col, cells));
   return [...new Set(all)].sort((a, b) => a.localeCompare(b));
 }
 
@@ -119,6 +131,7 @@ function FilterDropdown({
   onClose: () => void;
   anchorRef: React.MutableRefObject<HTMLButtonElement | null>;
 }) {
+  const t = useTranslations('analytics.conversations');
   const dropRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const [search, setSearch] = useState('');
@@ -189,7 +202,7 @@ function FilterDropdown({
           ref={inputRef}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search values…"
+          placeholder={t('searchValues')}
           className="flex-1 bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
           onKeyDown={(e) => e.key === 'Escape' && onClose()}
         />
@@ -210,14 +223,14 @@ function FilterDropdown({
             onChange={toggleAll}
             className="h-3.5 w-3.5 cursor-pointer accent-primary"
           />
-          (Select All)
+          {t('selectAll')}
         </label>
       )}
 
       {/* Value list */}
       <div className="overflow-y-auto">
         {displayed.length === 0 ? (
-          <p className="px-2 py-3 text-center text-xs text-muted-foreground">No values</p>
+          <p className="px-2 py-3 text-center text-xs text-muted-foreground">{t('noValues')}</p>
         ) : (
           displayed.map((val) => (
             <label
@@ -240,14 +253,14 @@ function FilterDropdown({
       <div className="flex items-center justify-between border-t border-border px-2 py-1 shrink-0">
         <span className="text-[10px] text-muted-foreground">
           {selectedValues === undefined
-            ? 'All selected'
-            : `${selectedValues.length} / ${availableValues.length}`}
+            ? t('allSelected')
+            : t('selectedOf', { selected: selectedValues.length, total: availableValues.length })}
         </span>
         <button
           onClick={onClose}
           className="rounded bg-primary px-2 py-0.5 text-[10px] font-medium text-primary-foreground hover:opacity-80"
         >
-          OK
+          {t('ok')}
         </button>
       </div>
     </div>,
@@ -266,6 +279,19 @@ export function ConversationsTable({
   externalFilter,
   onExternalFilterClear,
 }: Props) {
+  const t = useTranslations('analytics.conversations');
+  const format = useFormatter();
+  const cells = useMemo<CellText>(
+    () => ({
+      date: formatDateTime,
+      number: (n) => format.number(n),
+      noUser: t('noUser'),
+      noAgent: t('noAgent'),
+      noTools: t('noTools'),
+      noDate: t('noDate'),
+    }),
+    [formatDateTime, format, t]
+  );
   const [sortKey, setSortKey] = useState<SortKey>('last_message_at');
   const [sortDir, setSortDir] = useState<SortDir>('desc');
   // filters: key present → active filter; undefined value never stored (key deleted instead)
@@ -335,9 +361,9 @@ export function ConversationsTable({
     const entries = Object.entries(filters) as [ColKey, string[]][];
     if (entries.length === 0) return rows;
     return rows.filter((r) =>
-      entries.every(([col, vals]) => rowMatchesFilter(r, col, vals, formatDateTime)),
+      entries.every(([col, vals]) => rowMatchesFilter(r, col, vals, cells)),
     );
-  }, [rows, filters, formatDateTime]);
+  }, [rows, filters, cells]);
 
   const sorted = useMemo(() => {
     return [...filtered].sort((a, b) => {
@@ -356,11 +382,11 @@ export function ConversationsTable({
     const entries = Object.entries(filters) as [ColKey, string[]][];
     const rowsExcept = rows.filter((r) =>
       entries.every(([col, vals]) =>
-        col === openFilter || rowMatchesFilter(r, col, vals, formatDateTime),
+        col === openFilter || rowMatchesFilter(r, col, vals, cells),
       ),
     );
-    return availableValuesForCol(rowsExcept, openFilter, formatDateTime);
-  }, [openFilter, rows, filters, formatDateTime]);
+    return availableValuesForCol(rowsExcept, openFilter, cells);
+  }, [openFilter, rows, filters, cells]);
 
   const totalPages = Math.max(1, Math.ceil(sorted.length / pageSize));
   const safePage = Math.min(page, totalPages);
@@ -375,9 +401,9 @@ export function ConversationsTable({
       {hasFilters && (
         <div className="flex items-center gap-2 rounded border border-primary/30 bg-primary/5 px-3 py-1.5 text-xs text-muted-foreground">
           <ListFilter className="h-3 w-3 shrink-0" />
-          <span>{sorted.length} of {rows.length.toLocaleString()} row(s) shown</span>
+          <span>{t('rowsShown', { shown: sorted.length, total: rows.length })}</span>
           <button onClick={clearAllFilters} className="ml-auto underline hover:text-foreground">
-            Clear all filters
+            {t('clearFilters')}
           </button>
         </div>
       )}
@@ -386,7 +412,7 @@ export function ConversationsTable({
         <table className="w-full border-collapse text-xs">
           <thead>
             <tr className="bg-primary/10 text-muted-foreground">
-              {COLUMNS.map(({ key, label, align }) => {
+              {COLUMNS.map(({ key, align }) => {
                 const isActiveSort = sortKey === key;
                 const isActiveFilter = key in filters;
                 return (
@@ -404,7 +430,7 @@ export function ConversationsTable({
                           isActiveSort && 'text-foreground',
                         )}
                       >
-                        {label}
+                        {t(`columns.${key}`)}
                         {isActiveSort && (
                           sortDir === 'asc'
                             ? <ArrowUp className="h-3 w-3 shrink-0" />
@@ -429,8 +455,8 @@ export function ConversationsTable({
                             : 'text-muted-foreground hover:text-foreground',
                         )}
                         title={isActiveFilter
-                          ? `Filter active (${(filters[key] ?? []).length} value(s))`
-                          : 'Filter'}
+                          ? t('filterActive', { count: (filters[key] ?? []).length })
+                          : t('filter')}
                       >
                         <ListFilter className={cn('h-3 w-3', isActiveFilter && 'fill-primary/20')} />
                       </button>
@@ -538,7 +564,7 @@ export function ConversationsTable({
                   colSpan={COLUMNS.length}
                   className="border border-border px-5 py-10 text-center text-sm text-muted-foreground"
                 >
-                  No conversations match the current filters.
+                  {t('noMatch')}
                 </td>
               </tr>
             )}
@@ -550,12 +576,16 @@ export function ConversationsTable({
       <div className="flex items-center justify-between gap-4 pt-1 text-xs text-muted-foreground">
         <span>
           {sorted.length === 0
-            ? 'No results'
-            : `${pageStart + 1}–${Math.min(pageStart + pageSize, sorted.length)} of ${sorted.length.toLocaleString()} conversation(s)`}
+            ? t('noResults')
+            : t('range', {
+                from: pageStart + 1,
+                to: Math.min(pageStart + pageSize, sorted.length),
+                count: sorted.length,
+              })}
         </span>
         <div className="flex items-center gap-4">
           <div className="flex items-center gap-1.5">
-            <span>Rows:</span>
+            <span>{t('rows')}</span>
             <div className="flex items-center gap-0.5">
               {PAGE_SIZES.map((size) => (
                 <button

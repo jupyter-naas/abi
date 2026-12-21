@@ -1272,6 +1272,35 @@
         "pseudo": "Pseudo-language (development)",
         "saveFailed": "Could not save your language to your account"
       }
+    },
+    "usage": {
+      "title": "Usage",
+      "subtitle": "Your activity across organizations and workspaces.",
+      "periods": {
+        "this_week": "This week",
+        "this_month": "This month",
+        "this_year": "This year"
+      },
+      "loadFailed": "Could not load usage.",
+      "loading": "Loading usage…",
+      "events": "Events",
+      "pageViews": "Page Views",
+      "topPage": "Top Page",
+      "views": "{count, plural, one {# view} other {# views}}",
+      "overview": "Overview",
+      "overviewSubtitle": "{count, plural, one {# event} other {# events}} in highlighted days · Last year of activity{hasNote, select, true { · {note}} other {}}",
+      "historyNote": "Activity recorded since {date}",
+      "noActivityYet": "No activity yet",
+      "feed": "Feed",
+      "feedSubtitle": "Your events in the period, newest first",
+      "noActivity": "No activity in this period",
+      "dayTooltip": "{count, plural, one {# event} other {# events}} on {date}",
+      "calendar": {
+        "label": "Daily activity over the last year",
+        "intensity": "Activity intensity",
+        "less": "Less",
+        "more": "More"
+      }
     }
   },
   "chat": {},
@@ -4900,6 +4929,674 @@
           "cache": "Cache",
           "unknownService": "Service"
         }
+      },
+      "access": {
+        "features": {
+          "title": "Features",
+          "badge": "{count, plural, one {# feature} other {# features}}",
+          "columns": {
+            "feature": "Feature",
+            "description": "Description",
+            "offered": "Offered"
+          },
+          "offered": "Offered",
+          "notOffered": "Not offered",
+          "offer": "Offer",
+          "takeBack": "Take back",
+          "platform": {
+            "description": "What the platform offers every organization: an organization offers its workspaces only these",
+            "readFailed": "Could not read what the platform offers.",
+            "offerDetail": "Every organization may offer them to its workspaces, in one save.",
+            "takeBackDetail": "No organization offers them any more, and nobody uses them, in one save."
+          },
+          "newOrganizations": {
+            "description": "What a new organization starts offering its workspaces: copied once when it is made, organizations made before keep their own",
+            "readFailed": "Could not read what new organizations offer.",
+            "offerDetail": "Organizations made from now on offer them, in one save; those made before keep their own.",
+            "takeBackDetail": "Organizations made from now on do not offer them, in one save; those made before keep their own."
+          },
+          "offeredNotice": "{count, plural, one {# feature offered.} other {# features offered.}}",
+          "takenBackNotice": "{count, plural, one {# feature taken back.} other {# features taken back.}}",
+          "saveFailed": "Could not save.",
+          "loading": "Loading features…",
+          "empty": "No feature.",
+          "searchPlaceholder": "Search feature, offered, not offered…",
+          "configure": "Configure",
+          "offerRow": "Offer {name}",
+          "notOfferedByPlatform": "The platform does not offer it: offer it there (Platform) first.",
+          "configureRow": "Configure {name} →"
+        },
+        "noAccess": "You cannot manage access on the platform.",
+        "offer": {
+          "loading": "Loading organizations…",
+          "empty": "No organization to open.",
+          "platform": "Platform · every organization",
+          "newOrganizations": "New organizations · their first offer"
+        },
+        "subtitles": {
+          "policies": "Every policy, built-in roles included, and who holds each at which level",
+          "groups": "Groups of people, what each holds, and the sign-in claims that fill them",
+          "serviceAccounts": "The accounts modules and scripts act as, with their policies and keys",
+          "approvals": "What each module asks to do, approved or narrowed before it runs",
+          "simulator": "Ask IAM whether someone may do something, and which statement decides"
+        }
+      },
+      "api": {
+        "noAnswer": "The API did not answer.",
+        "answered": "The API answered {status}.",
+        "forbidden": "You may not do this."
+      },
+      "drives": {
+        "title": "Drives",
+        "count": "{count, plural, one {# drive} other {# drives}}",
+        "subtitle": "Where the platform stores files, as its configuration sets them, and whether each storage answers",
+        "loading": "Loading drives…",
+        "empty": "No drives configured",
+        "columns": {
+          "name": "Name",
+          "type": "Type",
+          "provider": "Provider",
+          "location": "Location",
+          "status": "Status"
+        },
+        "status": {
+          "reachable": "Reachable",
+          "unreachable": "Unreachable"
+        },
+        "forbidden": "Only a platform admin can list the drives.",
+        "footnote": "Drives are set in the platform's configuration (<code>services.object_storage</code>). Who opens which folder of a drive is decided by roles and policies. The status is one small read against the storage, made when the page opens."
+      },
+      "models": {
+        "title": "Models",
+        "subtitle": "Which models people chat with directly, by level. An agent's own model is always allowed.",
+        "sets": "Sets",
+        "setsHint": "A Viewer chats with no model, a Member with the members' default set, an admin with every model; every Member and Viewer embeds (search). Sets come from the configuration and are kept in step at each start: read-only here.",
+        "setNames": {
+          "member": "Members’ default set",
+          "all": "Every model",
+          "embeddings": "Embedding models"
+        },
+        "heldBy": {
+          "member": "Members (the level group), in the workspaces they belong to",
+          "all": "Workspace and organization admins, and the capability group Models · all",
+          "embeddings": "Every Member and Viewer, for search"
+        },
+        "policyLine": "{made, select, yes {<link>{name}</link>} other {{name} · not made yet (made at the next start)}} · held by {heldBy}",
+        "memberSetFrom": "From <code>nexus_config.models.member_set</code>.",
+        "everyModel": "Every model",
+        "memberEmpty": "Empty: Members chat with no model directly (their agents still use their own).",
+        "noModel": "No model.",
+        "group": "Group {name}",
+        "createGroup": "Create the group {name}",
+        "groupNotMade": "The group {name} is not made yet."
+      },
+      "workflows": {
+        "title": "Workflows",
+        "count": "{filtered, select, yes {{shown, number} of {total, plural, one {# workflow} other {# workflows}}} other {{total, plural, one {# workflow} other {# workflows}}}}",
+        "description": "Every workflow and pipeline of the platform's modules, and whether Orchestrations shows it. Workspaces enable them in their own settings.",
+        "loading": "Loading workflows…",
+        "emptyTitle": "No workflows",
+        "emptyDescription": "The platform's modules declare no workflow or pipeline.",
+        "searchPlaceholder": "Search workflows...",
+        "columns": {
+          "name": "Name",
+          "type": "Type",
+          "module": "Module",
+          "orchestration": "Orchestrations"
+        },
+        "exportColumns": {
+          "name": "Name",
+          "key": "Key",
+          "type": "Type",
+          "module": "Module",
+          "description": "Description",
+          "orchestration": "Orchestrations"
+        },
+        "shown": "Shown",
+        "apiOnly": "Agents and API only",
+        "loadFailed": "Could not load the workflows.",
+        "loadFailedStatus": "Could not load the workflows (HTTP {status})."
+      },
+      "tables": {
+        "title": "Nexus tables",
+        "badge": "{tables, plural, one {# table} other {# tables}} · {rows, plural, one {# row} other {# rows}}",
+        "subtitle": "Every table of the Nexus database, its rows and its schema",
+        "exporting": "Exporting {done}/{total}",
+        "excelPerTable": "Excel (.xlsx), one sheet per table",
+        "searchPlaceholder": "Search tables, sections and descriptions…",
+        "searchLabel": "Search tables",
+        "filteredCount": "{shown, number} of {total, plural, one {# table} other {# tables}}",
+        "clearFilters": "Clear search and filters",
+        "loading": "Loading tables…",
+        "columns": {
+          "table": "Table",
+          "section": "Section",
+          "description": "Description",
+          "rows": "Rows",
+          "columns": "Columns"
+        },
+        "noMatch": "No tables match the current search and filters",
+        "hideSchemaOf": "Hide the schema of {name}",
+        "showSchemaOf": "Show the schema of {name}",
+        "hideSchema": "Hide schema",
+        "showSchema": "Show schema",
+        "derivedTitle": "Derived from the triple store: rebuilt there, read-only here",
+        "derived": "Derived",
+        "loadFailedStatus": "Failed to load tables (HTTP {status}).",
+        "loadFailed": "Failed to load tables. Please try again.",
+        "exportTableFailed": "Failed to export {name} (HTTP {status}).",
+        "exportFailed": "Failed to export the tables.",
+        "schema": {
+          "loading": "Loading schema…",
+          "loadFailed": "Failed to load the schema of {name}.",
+          "columns": {
+            "column": "Column",
+            "type": "Type",
+            "nullable": "Nullable",
+            "default": "Default",
+            "keys": "Keys"
+          },
+          "maskedTitle": "Values are masked in the table view",
+          "masked": "masked",
+          "primary": "primary"
+        },
+        "table": {
+          "notAvailable": "This table is not available.",
+          "loadFailedStatus": "Failed to load {name} (HTTP {status}).",
+          "loadFailed": "Failed to load {name}. Please try again.",
+          "badge": "{name} · {rows, plural, one {# row} other {# rows}} · {columns, plural, one {# column} other {# columns}}",
+          "excel": "Excel (.xlsx)",
+          "closeLabel": "Close, back to Nexus tables",
+          "searchPlaceholder": "Search every column…",
+          "searchLabel": "Search {name}",
+          "truncated": "Showing the first {shown, number} of {total, number} rows.",
+          "filteredCount": "{shown, number} of {total, plural, one {# row} other {# rows}}",
+          "loading": "Loading {name}...",
+          "noRows": "No rows",
+          "columnsList": "Columns: {columns}",
+          "noMatch": "No rows match the current search and filters",
+          "pagesLabel": "Table pages",
+          "rowsRange": "Rows {from, number}–{to, number} of {total, number}",
+          "previousPage": "Previous page",
+          "nextPage": "Next page",
+          "pageOf": "Page {page, number} of {count, number}",
+          "footnote": "Read-only view of the database table. Click a row to open it. Credentials (password and token hashes, sign-in tokens, API keys, secrets) are masked, and long values are cut at {limit, number} characters."
+        },
+        "row": {
+          "removeAdminConfirm": "Remove platform admin access from {name}?",
+          "updateFailed": "Failed to update user",
+          "cannotRemoveSelf": "You cannot remove your own platform admin access",
+          "removeAdmin": "Remove platform admin",
+          "makeAdmin": "Make platform admin",
+          "loadFailedStatus": "Failed to load this row (HTTP {status}).",
+          "loadFailed": "Failed to load this row. Please try again.",
+          "loading": "Loading row…",
+          "usersFootnote": "Platform admins reach Platform Settings, platform services and the live event stream. Accounts listed under <code>users:</code> in the config are promoted again on every boot."
+        }
+      },
+      "organizations": {
+        "title": "Organizations",
+        "count": "{count, plural, one {# organization} other {# organizations}}",
+        "filteredCount": "{shown, number} of {total, plural, one {# organization} other {# organizations}}",
+        "subtitle": "Every organization of the platform: open its settings, rename it, delete it once it has no workspace left",
+        "create": "Create organization",
+        "searchPlaceholder": "Search name, slug, ID, legal name, location, website…",
+        "searchLabel": "Search organizations",
+        "loading": "Loading organizations…",
+        "empty": "No organizations yet",
+        "noMatch": "No organizations match the current search and filters",
+        "columns": {
+          "name": "Organization",
+          "id": "ID",
+          "legal_name": "Legal name",
+          "location": "Location",
+          "website": "Website",
+          "created": "Created"
+        },
+        "exportColumns": {
+          "name": "Name",
+          "slug": "Slug",
+          "id": "ID",
+          "legalName": "Legal name",
+          "city": "City",
+          "country": "Country",
+          "website": "Website",
+          "created": "Created"
+        },
+        "openSettings": "Open its settings",
+        "openSettingsOf": "Open the settings of {name}",
+        "renameOf": "Rename {name}",
+        "deleteOf": "Delete {name}",
+        "newNameOf": "New name of {name}",
+        "deleteConfirm": "Type <strong>{name}</strong> to delete it. An organization is deleted once it has no workspace left.",
+        "typeToConfirm": "Type {name} to confirm",
+        "deleteOrganization": "Delete organization",
+        "notFound": "Organization not found.",
+        "footnote": "A row opens the organization's own settings: its general information, branding, members and workspaces. An organization is deleted only once it has no workspace left.",
+        "new": {
+          "title": "New organization",
+          "subtitle": "Its name and general information; branding, members and workspaces follow in its settings",
+          "create": "Create organization",
+          "slug": "Slug *",
+          "slugInvalid": "Lowercase letters, digits and dashes, starting and ending with a letter or digit.",
+          "slugHint": "Names the organization in its sign-in address. It cannot be reused.",
+          "offer": "Offer",
+          "offerFrom": "Starts with the offer of",
+          "platformDefault": "Platform default for new organizations",
+          "offerHint": "A copy, made once: changing the source later changes nothing here. Its admins then narrow or widen it in Access.",
+          "contact": "Contact",
+          "address": "Address"
+        }
+      },
+      "users": {
+        "title": "Users",
+        "count": "{count, plural, one {# user} other {# users}}",
+        "filteredCount": "{shown, number} of {total, plural, one {# user} other {# users}}",
+        "subtitle": "Every account of the platform, and the people invited who have not signed in yet",
+        "holdersSubtitle": "The people who hold a role or a policy on the platform",
+        "exportWaitsForRoles": "Available once every role is read",
+        "create": "Create user",
+        "searchPlaceholder": "Search name, email, IAM ID, status, organization…",
+        "searchLabel": "Search users",
+        "loading": "Loading users…",
+        "empty": "No users yet",
+        "noMatch": "No users match the current search and filters",
+        "notFound": "User not found.",
+        "columns": {
+          "user": "User",
+          "iam": "IAM ID",
+          "status": "Status",
+          "organizations": "Organizations",
+          "role": "Role",
+          "created": "Created"
+        },
+        "exportColumns": {
+          "name": "Name",
+          "email": "Email",
+          "iamId": "IAM ID",
+          "status": "Status",
+          "deactivated": "Deactivated",
+          "organizations": "Organizations",
+          "role": "Role",
+          "created": "Created",
+          "provider": "Identity provider"
+        },
+        "words": {
+          "signedIn": "Signed in",
+          "invited": "Invited, not yet",
+          "deactivated": "Deactivated",
+          "active": "Active",
+          "noRole": "No role",
+          "noOrganization": "No organization",
+          "noDate": "No date",
+          "noIamId": "None yet"
+        },
+        "editName": "Edit name",
+        "editNameOf": "Edit the name of {email}",
+        "removeAdmin": "Remove platform admin",
+        "makeAdmin": "Make platform admin",
+        "removeAdminFrom": "Remove platform admin from {email}",
+        "makeAdminOf": "Make platform admin {email}",
+        "removeAdminConfirm": "Remove platform admin from {email}?",
+        "removeAdminDetail": "They lose every right on the platform that comes with it.",
+        "makeAdminConfirm": "Make {email} a platform admin?",
+        "makeAdminDetail": "They may then do everything, everywhere, on the platform.",
+        "reactivate": "Reactivate",
+        "reactivateOf": "Reactivate {email}",
+        "deactivate": "Deactivate",
+        "deactivateTitle": "Deactivate: no sign-in, no API call; data and memberships kept",
+        "deactivateOf": "Deactivate {email}",
+        "deactivateConfirm": "Deactivate {email}?",
+        "deactivateDetail": "They can no longer sign in nor call the API. Their data and memberships are kept.",
+        "deleteOf": "Delete {email}",
+        "openPerson": "Open their roles and permissions",
+        "noIamUser": "IAM has no user for them yet",
+        "you": "You",
+        "newNameOf": "New name of {email}",
+        "readingDeletion": "Reading what goes…",
+        "deleteConfirm": "Type <strong>{email}</strong> to delete the account.",
+        "typeToConfirm": "Type {email} to confirm",
+        "deleteAccount": "Delete account",
+        "footnote": "A row opens the person's page, where their roles, groups and policies at every level are seen, attached and detached, and where you may view Nexus as them. Deactivating stops their sign-in at the identity provider and every API call, and keeps their data and memberships. Nobody deactivates, deletes or demotes themselves, and the platform always keeps one administrator.",
+        "deletion": {
+          "heading": "Deleting {email} removes:",
+          "providerManaged": "Nothing at {provider}: its people are managed there, so delete the account there too.",
+          "providerAccount": "Their account at the identity provider, {provider}.",
+          "iamUser": "Their IAM user, <code>{user}</code>, with {attachments, plural, one {# policy attachment} other {# policy attachments}} and their membership of {groups, plural, one {# group} other {# groups}}.",
+          "memberships": "Their memberships:",
+          "membership": "{role} of {label}",
+          "noMembership": "No organization or workspace membership.",
+          "sessions": "{sessions, plural, one {# signed-in session} other {# signed-in sessions}} and {keys, plural, one {# API key} other {# API keys}}.",
+          "invitations": "{count, plural, one {# pending invitation} other {# pending invitations}}.",
+          "staysHeading": "What stays:",
+          "staysIn": "What they wrote in these workspaces (conversations, files, graphs, agents...) stays there:",
+          "staysAnywhere": "What they wrote anywhere stays: no workspace of theirs is deleted."
+        },
+        "invite": {
+          "invited": "{email} invited.",
+          "renewed": "Invitation to {email} renewed.",
+          "accountMade": "Their account was made at the identity provider.",
+          "provisioningSkipped": "No account was made at the identity provider (you may not create one there). The email tells them to sign in with an account they have there, or to ask an administrator to create one.",
+          "emailSent": "A sign-in link was emailed to them.",
+          "emailNotSent": "No email could be sent: send them the sign-in link yourself."
+        },
+        "new": {
+          "title": "Create user",
+          "subtitle": "Add someone to the platform: their account is made at the identity provider if it does not exist yet",
+          "backToUsers": "Back to users",
+          "email": "Email *",
+          "emailInvalid": "Enter an email address.",
+          "fullName": "Full name",
+          "fullNameHint": "Used for a new account; an existing account keeps its name",
+          "roleHint": "Platform admins manage the whole platform: every organization, workspace and user.",
+          "provider": "Identity provider",
+          "providerManaged": "This provider manages its people: the person signs in with the account they have there.",
+          "footnote": "Their organizations, workspaces and level are given on each organization's Users page.",
+          "roleIncomplete": "Their Role is not all made: {reason}. Open their page to finish it.",
+          "roleIncompleteUnknown": "Their Role is not all made: unknown error. Open their page to finish it."
+        },
+        "person": {
+          "noAccount": "They have no account yet.",
+          "organizations": "Organizations",
+          "organizationsHint": "The organizations they belong to. Their workspaces, groups and policies there are changed on their page in each.",
+          "noOrganization": "In no organization.",
+          "administers": "Administers it",
+          "member": "Member",
+          "theirPage": "Their page there"
+        }
+      },
+      "general": {
+        "title": "General",
+        "subtitle": "The identity every organization on this platform shares: colors, name, logo, sign-in page and addresses",
+        "readFailed": "The site identity could not be read.",
+        "saveFailed": "The colors could not be saved.",
+        "saved": "Saved!",
+        "saving": "Saving...",
+        "saveChanges": "Save changes",
+        "conflicts": "Changed elsewhere since you began editing: {fields}. Saving keeps your version.",
+        "conflictFields": {
+          "primary_color": "Primary",
+          "accent_color": "Accent",
+          "customized": "Reset"
+        },
+        "unsaved": "Unsaved changes.",
+        "discard": "Discard changes",
+        "logoAlt": "Platform logo",
+        "sharedAt": "{address} · Shared by every organization",
+        "shared": "Shared by every organization",
+        "identityHint": "Set in the platform configuration, under <code>tenant:</code>, and applied at the next start; the colors are set here, over the configuration's. An organization's own logo and colors, in its Branding settings, take over inside it, and a workspace's colors inside the workspace.",
+        "colors": "Colors",
+        "colorsHint": "The platform's own screens: Platform Settings, the sign-in page, the page with no workspace.",
+        "resetTitle": "Back to the configuration's colors (tenant:)",
+        "reset": "Reset to configuration",
+        "primaryColor": "Primary Color",
+        "accentColor": "Accent Color",
+        "current": "Current: {color}{configured, select, yes { (configuration)} other {}}",
+        "shown": "Shown",
+        "hidden": "Hidden",
+        "sections": {
+          "identity": "Site identity",
+          "logo": "Default logo",
+          "sign-in": "Sign-in page",
+          "addresses": "Addresses"
+        },
+        "rows": {
+          "name": "Name",
+          "domain": "Domain",
+          "tabTitle": "Tab title",
+          "favicon": "Favicon",
+          "ogTitle": "Link preview title",
+          "ogDescription": "Link preview description",
+          "ogImage": "Link preview image",
+          "logo": "Square logo",
+          "logoWide": "Wide logo",
+          "emoji": "Emoji",
+          "backgroundColor": "Background color",
+          "cardColor": "Card color",
+          "textColor": "Text color",
+          "fieldColor": "Field color",
+          "cornerRadius": "Corner radius",
+          "cardWidth": "Card width",
+          "cardPadding": "Card padding",
+          "font": "Font",
+          "backgroundImage": "Background image",
+          "footerText": "Footer text",
+          "termsLine": "Terms line",
+          "poweredByLine": "\"Powered by\" line",
+          "webAddress": "Web address",
+          "apiAddress": "API address",
+          "ontologyNamespace": "Ontology namespace"
+        }
+      },
+      "theme": {
+        "title": "Theme",
+        "sections": "{count, plural, one {# section} other {# sections}}",
+        "description": "The design kit every Nexus page is built from (components/ui). Use these; do not restyle them in a feature.",
+        "sectionsLabel": "Theme sections",
+        "kit": {
+          "button": {
+            "label": "Buttons",
+            "use": "Every action. Primary once per view; secondary, ghost, destructive; icon buttons in toolbars. 36px in headers (md), 32px inline (sm)."
+          },
+          "copy-button": {
+            "label": "Copy button",
+            "use": "Copies an id, a key or a value, and a check says it is done: the \"Copy id\" of a page that keeps the id off screen."
+          },
+          "badge": {
+            "label": "Badges",
+            "use": "A status, a kind, a count beside a label. Mono for identifiers."
+          },
+          "input": {
+            "label": "Inputs",
+            "use": "Input, Select, Textarea. Always inside a Field."
+          },
+          "checkbox": {
+            "label": "Checkbox",
+            "use": "A yes/no choice in a form or a table row; indeterminate in a select-all header."
+          },
+          "field": {
+            "label": "Field",
+            "use": "Label, control, hint or error. Replaces SettingsField, .org-settings-field, .account-profile-field."
+          },
+          "search-box": {
+            "label": "Search box",
+            "use": "The one search field: neutral border on focus, clear button, Escape clears."
+          },
+          "notice": {
+            "label": "Notice",
+            "use": "Inline success, error, warning or info line, with an optional action at its right; LoadError is the error line of a read that failed, with Try again. Replaces SettingsNotice and the Data explorer notice."
+          },
+          "empty-state": {
+            "label": "Empty state",
+            "use": "A list, table or pane with nothing in it. Framed on a page, plain in a pane."
+          },
+          "status-line": {
+            "label": "Status line",
+            "use": "The one-line status of a settings page (a change saved, said): one line tall from the first render, so a message never moves the content below."
+          },
+          "spinner": {
+            "label": "Loading",
+            "use": "Spinner inside buttons and rows; Loading for a pane or a page."
+          },
+          "progress": {
+            "label": "Progress",
+            "use": "How far along a long task is (an archive being prepared); without figures, that it is going on."
+          },
+          "card": {
+            "label": "Card",
+            "use": "A titled block of a page. Replaces SettingsSection and the System section."
+          },
+          "page-header": {
+            "label": "Page header",
+            "use": "Title, count, description, actions top-right."
+          },
+          "kpi-card": {
+            "label": "KPI card",
+            "use": "One number with its label and trend."
+          },
+          "toolbar": {
+            "label": "Toolbar",
+            "use": "The bar above a pane: search and filters left, actions right."
+          },
+          "tabs": {
+            "label": "Tabs",
+            "use": "Underline on a pane edge, segmented inside a toolbar. Arrow keys move."
+          },
+          "menu": {
+            "label": "Menus",
+            "use": "Menu bars (File / Edit / View), overflow (⋯) and row menus, one style, on Radix. Every app bar (Apps, Chat, Datasets, Documents, Events, Files, Graph, Home, Maps, Ontology, Search, Sheets, Slides, Tasks) is a MenuBar of Menus from data; testId + itemTestIdPrefix name the trigger, panel and rows."
+          },
+          "hover-tip": {
+            "label": "Hover tip",
+            "use": "A title and what it is for, beside a link or a picker, after a pause (a link 1 s, a picker 1.5 s): the Settings column, its pickers. Stays inside the screen."
+          },
+          "tree-row": {
+            "label": "List and tree rows",
+            "use": "Sidebar lists and trees: twisty, icon, label, hover actions."
+          },
+          "split-pane": {
+            "label": "Split pane",
+            "use": "The drag handle between two columns (sidebar, settings nav, AI pane)."
+          },
+          "dialog": {
+            "label": "Dialog",
+            "use": "Every modal, five widths: sm, md, lg, xl, full. Focus trapped, Escape closes, ⌘↵ submits; dismissible='{false}' keeps it open while an action runs."
+          },
+          "dialogs": {
+            "label": "Confirm and prompt",
+            "use": "useConfirm (with type-to-confirm) and usePrompt instead of window.confirm / prompt."
+          },
+          "toast": {
+            "label": "Toast",
+            "use": "toast.success / toast.error from anywhere; one stack for the whole app. One action at most (Download); duration 0 keeps it until dismissed."
+          }
+        },
+        "demo": {
+          "tipTitle": "Agents",
+          "tipDescription": "The agents you may use here, and those this workspace builds",
+          "hoverMe": "Hover me",
+          "menu": {
+            "newFile": "New file",
+            "open": "Open…",
+            "view": "View",
+            "export": "Export",
+            "csv": "CSV",
+            "excel": "Excel",
+            "spacing": "Spacing",
+            "compact": "Compact",
+            "spacious": "Spacious",
+            "pin": "Pin (keeps the menu open)",
+            "notAvailable": "Not available",
+            "disabledWhy": "A disabled row still shows why on hover",
+            "note": "A note says why the rows above are greyed.",
+            "file": "File",
+            "undo": "Undo",
+            "nothingToView": "Nothing to view"
+          },
+          "grid": "Grid",
+          "list": "List",
+          "archive": "Archive",
+          "leftPane": "Left pane · {width}px",
+          "dragToResize": "Drag to resize",
+          "rightPane": "Right pane",
+          "rows": {
+            "mdHeader": "md (header)",
+            "smInline": "sm (inline)",
+            "icon": "icon",
+            "copy": "copy",
+            "variants": "variants",
+            "statusLine": "status line",
+            "inline": "inline",
+            "progress": "progress",
+            "menuBar": "menu bar",
+            "overflow": "overflow",
+            "link": "link",
+            "sizes": "sizes",
+            "confirm": "confirm",
+            "tones": "tones"
+          },
+          "primary": "Primary",
+          "secondary": "Secondary",
+          "ghost": "Ghost",
+          "link": "Link",
+          "copyId": "Copy id",
+          "neutral": "Neutral",
+          "running": "Running",
+          "queued": "Queued",
+          "degraded": "Degraded",
+          "failed": "Failed",
+          "outline": "Outline",
+          "nameHint": "Shown to every member.",
+          "acme": "Acme",
+          "emailError": "Enter an email address.",
+          "member": "Member",
+          "admin": "Admin",
+          "readOnly": "Read-only",
+          "descriptionPlaceholder": "What this workspace is for",
+          "weeklyDigest": "Send a weekly digest",
+          "someRowsSelected": "Some rows selected",
+          "searchPeople": "Search people…",
+          "noticeSuccess": "Changes saved.",
+          "noticeError": "The workspace could not be loaded. Try again in a moment.",
+          "readAgain": "Read again",
+          "loadError": "Could not load the agents.",
+          "noticeWarning": "This key expires in 3 days.",
+          "noticeInfo": "Members see this page read-only.",
+          "statusLine": "Read all graphs: on.",
+          "emptyKeysTitle": "No API keys yet",
+          "emptyKeysDescription": "Create a key to call the API from a script.",
+          "createKey": "Create key",
+          "noMemberMatches": "No member matches “{query}”",
+          "clearSearch": "Clear the search to see everyone.",
+          "loadingMembers": "Loading members…",
+          "preparingArchive": "Preparing archive",
+          "waitingToStart": "Waiting to start",
+          "inWorkspaces": "in {count, plural, one {# workspace} other {# workspaces}}",
+          "vsLastWeek": "vs last week",
+          "failedRuns": "Failed runs",
+          "card": "Card",
+          "paddedBody": "Padded body",
+          "bodyText": "Body text.",
+          "membersDescription": "People who can open this workspace.",
+          "invite": "Invite",
+          "inSettings": "In settings",
+          "settingsHeaderDescription": "SettingsPageHeader adds Reload left of the actions.",
+          "demoToolbar": "Demo toolbar",
+          "searchFiles": "Search files",
+          "layout": "Layout",
+          "synced": "Synced",
+          "scope": "Scope",
+          "mine": "Mine",
+          "sharedWithMe": "Shared with me",
+          "demoMenus": "Demo menus",
+          "files": "Files",
+          "toggleProjects": "Toggle Projects",
+          "projects": "Projects",
+          "roadmapOpen": "Roadmap (open)",
+          "projectInert": "project.json (inert)",
+          "archiveConfirm": "Archive this page?",
+          "archiveDetail": "You can restore it from the archive.",
+          "deleteWorkspaceConfirm": "Delete workspace “{name}”?",
+          "deleteWorkspaceDetail": "Its files, chats and agents are deleted. This cannot be undone.",
+          "typeToConfirm": "Type to confirm",
+          "roadmap": "Roadmap",
+          "prompt": "Prompt",
+          "dialogTitle": "Dialog · {size}",
+          "dialogDescription": "Header, scrolling body, footer.",
+          "submitShortcut": "⌘↵ to save",
+          "notDismissible": "Not dismissible for 2 s",
+          "success": "Success",
+          "info": "Info",
+          "toastSavedDetail": "The workspace name is now “Acme”.",
+          "toastDeleteFailed": "Could not delete",
+          "toastDeleteFailedDetail": "The server answered 409: the key is in use.",
+          "toastExportStarted": "Export started",
+          "toastExportDetail": "You will get a link by email.",
+          "toastArchiveReady": "Archive reports.zip is ready (1.2 GB)",
+          "toastArchiveDetail": "Available until 14:30 (24 h).",
+          "toastDownloading": "Downloading reports.zip",
+          "withAction": "With an action"
+        }
       }
     }
   },
@@ -4907,7 +5604,592 @@
   "access": {},
   "people": {},
   "invitations": {},
-  "activity": {},
-  "analytics": {},
-  "requests": {}
+  "activity": {
+    "title": "Activity",
+    "typesBadge": "{count, plural, one {# event type} other {# event types}}",
+    "framePeriod": "{moved, select, true {in this {window} h frame} other {in the last {window} h}}",
+    "tabs": {
+      "label": "Activity views",
+      "overview": {
+        "label": "Overview",
+        "description": "What happened in a frame of time: its events, actors and errors, by service"
+      },
+      "events": {
+        "label": "Events",
+        "description": "The event log, newest first, as a table, a list or a graph: open an event for its fields, payload, graph and trace"
+      },
+      "types": {
+        "label": "Types",
+        "description": "Every event type, with its service, how many are stored and the last one"
+      }
+    },
+    "denied": {
+      "platform": {
+        "title": "The event log is not yours to read",
+        "description": "Reading the platform’s activity takes a platform administrator."
+      },
+      "admin": {
+        "title": "The administration changes are not yours to read",
+        "description": "Reading the changes made to access and to the platform takes a platform administrator."
+      }
+    },
+    "header": {
+      "liveOff": "Live follows the present: go back to now",
+      "adminOnTitle": "Administration: only the changes made to access and to the platform. Click for every event.",
+      "adminOffTitle": "Only the changes made to access and to the platform: who changed what, and how it ended",
+      "administration": "Administration",
+      "refreshTitle": "Refresh: read the frame and the events again"
+    },
+    "typesFailed": "The event types cannot be read: {reason}",
+    "frame": {
+      "label": "Frame",
+      "window": "{hours} h",
+      "back": "Back one window",
+      "now": "Now",
+      "forward": "Forward one window",
+      "bar": "Activity frame",
+      "type": "Event type",
+      "allTypes": "All event types"
+    },
+    "kpis": {
+      "label": "Figures",
+      "events": "Events",
+      "eventsHint": "Recorded {period}",
+      "actors": "Actors",
+      "actorsHint": "Users events happened for {period}",
+      "errors": "Errors",
+      "errorsHint": "Error events {period}",
+      "noErrorsHint": "No error event {period}"
+    },
+    "timeline": {
+      "label": "Timeline by service",
+      "legend": "Services",
+      "events": "{count, plural, one {# event} other {# events}}",
+      "barTitle": "{at}: {count}"
+    },
+    "overview": {
+      "lastEvents": "Last events",
+      "noEvent": "No event in this frame.",
+      "activeActors": "Most active actors",
+      "actorEvents": "{count, plural, one {# event} other {# events}}",
+      "noActor": "No event of this frame names a user.",
+      "logFailed": "The event log cannot be read: {reason}",
+      "reading": "Reading the frame…",
+      "truncated": "This frame holds more events than one summary reads: the figures are of its first {count, number}. Pick a shorter frame or a type.",
+      "emptyTitle": "No event {period}",
+      "emptyDescription": "Pick another frame, or every event type."
+    },
+    "events": {
+      "label": "Events",
+      "count": "{scope, select, admin {{count, plural, one {# change} other {# changes}}} other {{count, plural, one {# event} other {# events}}}}{loaded, select, true { loaded} other {}}",
+      "failed": "The event log cannot be read: {reason}",
+      "reading": "Reading the event log…",
+      "noMatch": "{scope, select, admin {No change matches} other {No event matches}}",
+      "noMatchDescription": "Change the filters or the search.",
+      "empty": {
+        "platform": {
+          "title": "No event recorded yet",
+          "description": "Events appear here as the platform records them."
+        },
+        "admin": {
+          "title": "No change recorded yet",
+          "description": "Changes to access and to the platform appear here as they are made."
+        }
+      },
+      "anError": "An error",
+      "loadOlder": "Load older",
+      "db": {
+        "properties": {
+          "type": "Type",
+          "time": "Time",
+          "service": "Service",
+          "actor": "Actor",
+          "workspace": "Workspace",
+          "seq": "Seq",
+          "operation": "Operation",
+          "target": "Changed service",
+          "resource": "Resource",
+          "outcome": "Outcome"
+        },
+        "viewTypes": {
+          "table": "Table",
+          "list": "List",
+          "graph": "Graph"
+        },
+        "views": {
+          "events": "Events",
+          "changes": "Changes",
+          "byService": "By service",
+          "byActor": "By actor"
+        }
+      }
+    },
+    "types": {
+      "never": "Never",
+      "count": "{count, plural, one {# type} other {# types}}",
+      "noMatch": "No event type matches this view. Change the search or the filters.",
+      "open": "Open {name}",
+      "db": {
+        "properties": {
+          "label": "Type",
+          "domain": "Domain",
+          "service": "Service",
+          "count": "Stored",
+          "lastAt": "Last seen",
+          "origin": "Origin"
+        },
+        "viewTypes": {
+          "table": "Table",
+          "list": "List",
+          "gallery": "Gallery"
+        },
+        "views": {
+          "table": "Table",
+          "byService": "By service",
+          "gallery": "Gallery"
+        },
+        "origins": {
+          "registered": "Registered",
+          "logOnly": "Log only"
+        }
+      }
+    },
+    "live": {
+      "live": "Live",
+      "paused": "Paused",
+      "unavailable": "Live unavailable",
+      "pausedHint": "Paused: new {noun, select, requests {requests} other {events}} wait for Live or Refresh",
+      "unavailableHint": "{reason}. Click to refresh and try live again.",
+      "liveHint": "Live: new {noun, select, requests {requests} other {events}} appear as they are stored. Click to pause.",
+      "connecting": "Connecting…",
+      "cannotStream": "The log cannot be streamed",
+      "adminRequired": "Platform admin role required"
+    },
+    "graph": {
+      "label": "Graph",
+      "drawing": "Drawing the graph…",
+      "count": "{drawn, number} of {matched, plural, one {# process} other {# processes}} drawn, from the {rows, plural, one {# newest event} other {# newest events}}"
+    },
+    "emits": {
+      "heartbeat": "No event: a heartbeat, only its refusals are recorded (ActionDenied)",
+      "performed": "No event of its own: IAM records it as ActionPerformed",
+      "read": "No event: an allowed read is not recorded",
+      "chipTitle": "{type}: open its events in Activity.",
+      "note": "Each action’s event types; open one in Activity to see its events."
+    },
+    "authorization": {
+      "allowed": "Allowed",
+      "denied": "Denied",
+      "deniedHidden": "Denied (hidden as not found)",
+      "sameCall": "In the same call",
+      "authorizedBy": "Authorized by",
+      "heading": "Authorization",
+      "noRecord": "No authorization record for this event. IAM records the write and admin actions it allowed and every refusal; an allowed read, the engine’s own account, a record sampled out or an event recorded before the log of actions has none.",
+      "noTrace": "This event names no trace, so its authorization cannot be found.",
+      "looking": "Looking for IAM’s record…",
+      "failed": "Its authorization cannot be read: {reason}",
+      "unavailable": "The event log cannot be read, so its authorization cannot be found.",
+      "askSimulator": "Ask the Simulator about {action}",
+      "others": "{count, plural, one {# more action} other {# more actions}} recorded in this call: {actions}",
+      "action": "Action",
+      "decision": "Decision",
+      "policy": "Policy",
+      "statement": "statement {statement}",
+      "decidedBy": "({owner}’s)",
+      "noneMatched": "None matched",
+      "principal": "Principal",
+      "resource": "Resource",
+      "simulate": "Simulate this decision",
+      "openRecord": "Open IAM’s record"
+    },
+    "inspector": {
+      "tabs": {
+        "fields": "Fields",
+        "payload": "Payload",
+        "graph": "Graph",
+        "trace": "Trace"
+      },
+      "label": "Selected event",
+      "copyIri": "Copy event IRI",
+      "service": "Service",
+      "when": "When",
+      "actor": "Actor",
+      "action": "Action",
+      "outcome": "Outcome",
+      "policy": "Policy",
+      "noneMatched": "none matched",
+      "seq": "Seq",
+      "views": "Event views",
+      "noFields": "This event carries no field of its own."
+    }
+  },
+  "analytics": {
+    "requestFailed": "Request failed ({status})",
+    "periods": {
+      "today": "Today",
+      "yesterday": "Yesterday",
+      "this_week": "This week",
+      "this_month": "This month"
+    },
+    "periodControl": {
+      "label": "Period",
+      "timeZone": "Times in {timeZone}"
+    },
+    "tabs": {
+      "overview": "Overview",
+      "users": "Users",
+      "sessions": "Sessions",
+      "pages": "Pages",
+      "workspaces": "Workspaces",
+      "chats": "Chats",
+      "events": "Events"
+    },
+    "section": {
+      "accessFailed": "The analytics access could not be read.",
+      "refusedTitle": "You cannot read these analytics",
+      "refusedDescription": "Your role and policies do not let you read this {scope, select, organization {organization’s} other {workspace’s}} analytics. Its owners and admins can.",
+      "includeAdmins": "Include admins",
+      "includeAdminsTitle": "Count the platform admins’ visits too (platform admins only)",
+      "views": "Analytics views"
+    },
+    "activity": {
+      "categories": {
+        "activity": "Actions",
+        "interaction": "Navigation",
+        "access": "Access checks",
+        "system": "System"
+      },
+      "outcomes": {
+        "denied": "Denied",
+        "failure": "Failed"
+      },
+      "services": {
+        "iam": "Access",
+        "identity": "Identity",
+        "object_storage": "Files",
+        "platform": "Platform",
+        "model_registry": "Models"
+      },
+      "categoriesLabel": "Event categories",
+      "allTypes": "All event types",
+      "searchTypes": "Search event types…",
+      "clearType": "Clear the event type filter",
+      "outcome": "Outcome",
+      "anyOutcome": "Any outcome",
+      "shownOf": "{shown, number} of {total, number}"
+    },
+    "filters": {
+      "dialog": "Filter: {label}",
+      "noMatches": "No matches.",
+      "allUsers": "All users",
+      "searchUsers": "Search by email…",
+      "clearUser": "Clear the user filter",
+      "allWorkspaces": "All workspaces",
+      "searchWorkspaces": "Search workspaces…",
+      "clearWorkspace": "Clear the workspace filter"
+    },
+    "chart": {
+      "noData": "No data",
+      "point": "<value>{count, number}</value> {unit, select, chats {{count, plural, one {chat} other {chats}}} messages {{count, plural, one {message} other {messages}}} sessions {{count, plural, one {session} other {sessions}}} users {{count, plural, one {user} other {users}}} other {{count, plural, one {event} other {events}}}}"
+    },
+    "common": {
+      "events": "{count, plural, one {# event} other {# events}}",
+      "views": "{count, plural, one {# view} other {# views}}",
+      "tryAnother": "Try another period or remove the filters."
+    },
+    "overview": {
+      "activeUsers": "Active users",
+      "sessions": "Sessions",
+      "sessionsPerUser": "Avg. sessions / user",
+      "pageViews": "Page views",
+      "sessionDuration": "Avg. session duration",
+      "returningUsers": "Returning users",
+      "workspacesUsed": "Workspaces used",
+      "mostActiveWorkspace": "Most active workspace",
+      "emptyTitle": "No activity in this period",
+      "sessionsOverTime": "Sessions over time",
+      "sessionsOverTimeHint": "Distinct sessions {granularity, select, hour {per hour} other {per day}}",
+      "usersOverTime": "Active users over time",
+      "usersOverTimeHint": "Users with at least one event {granularity, select, hour {per hour} other {per day}}",
+      "topUsers": "Top users by activity",
+      "topUsersHint": "Click a user to see their activity",
+      "admin": "{email} (admin)",
+      "userSublabel": "{sessions, plural, one {# session} other {# sessions}} · {views, plural, one {# view} other {# views}}",
+      "topPages": "Most viewed pages",
+      "workspaceActivity": "Workspace activity",
+      "workspaceSublabel": "{users, plural, one {# user} other {# users}} · {sessions, plural, one {# session} other {# sessions}}",
+      "recentActivity": "Recent activity",
+      "recentActivityHint": "Most recent events of the members",
+      "noRecentEvents": "No recent events.",
+      "anonymous": "anonymous"
+    },
+    "chats": {
+      "chats": "Chats",
+      "messages": "Messages",
+      "likes": "Likes",
+      "dislikes": "Dislikes",
+      "agentsUsed": "Agents used",
+      "mostUsedAgent": "Most used agent",
+      "toolsUsed": "Tools used",
+      "mostUsedTool": "Most used tool",
+      "emptyTitle": "No chat activity in this period",
+      "chatsOverTime": "Chats over time",
+      "chatsOverTimeHint": "Conversations {granularity, select, hour {per hour} other {per day}}",
+      "messagesOverTime": "Messages over time",
+      "messagesOverTimeHint": "Messages sent {granularity, select, hour {per hour} other {per day}}",
+      "agentUsage": "Agent usage",
+      "agentUsageHint": "Messages per agent — click to filter the conversations",
+      "agentChats": "{count, plural, one {# chat} other {# chats}}",
+      "messagesShort": "{count, plural, one {# msg} other {# msgs}}",
+      "noAgentData": "No agent data.",
+      "toolUsage": "Tool usage",
+      "toolUsageHint": "Most invoked tools — click to filter the conversations",
+      "uses": "{count, plural, one {# use} other {# uses}}",
+      "noToolData": "No tool data.",
+      "conversations": "Conversations",
+      "conversationsHint": "{count, plural, one {# conversation} other {# conversations}} in this period{readable, select, true { — click one to read it} other {}}",
+      "metadataOnlyTitle": "Reading or exporting messages needs the ReadAnalyticsConversation right",
+      "metadataOnly": "Metadata only"
+    },
+    "chatDetail": {
+      "backTitle": "Back to the conversations",
+      "conversation": "Conversation",
+      "copyTitle": "Copy as text",
+      "loading": "Loading conversation…",
+      "forbidden": "You may see this conversation’s figures, not its messages.",
+      "notInScope": "This conversation is not in this scope.",
+      "subtitle": "{count, plural, one {# message} other {# messages}} · agent: {agent}",
+      "noMessages": "Conversation has no stored messages.",
+      "liked": "Liked",
+      "disliked": "Disliked",
+      "empty": "(empty)",
+      "feedbackType": "Type:",
+      "severity": "Severity:",
+      "severityValue": "{severity}/5",
+      "detail": "Detail:",
+      "feedbackTypes": {
+        "inaccurate": "Inaccurate response",
+        "off_topic": "Off topic",
+        "hallucination": "Hallucination / made-up information",
+        "incomplete": "Incomplete response",
+        "unjustified_refusal": "Unjustified refusal",
+        "tone": "Inappropriate style or tone",
+        "harmful": "Harmful or problematic content",
+        "other": "Other"
+      }
+    },
+    "conversations": {
+      "columns": {
+        "title": "Conversation",
+        "user_email": "User",
+        "agents": "Agents",
+        "tools": "Tools",
+        "message_count": "Messages",
+        "likes": "Likes",
+        "dislikes": "Dislikes",
+        "last_message_at": "Last message"
+      },
+      "noUser": "(no user)",
+      "noAgent": "(no agent)",
+      "noTools": "(no tools)",
+      "noDate": "(no date)",
+      "searchValues": "Search values…",
+      "selectAll": "(Select All)",
+      "noValues": "No values",
+      "allSelected": "All selected",
+      "selectedOf": "{selected, number} / {total, number}",
+      "ok": "OK",
+      "rowsShown": "{shown, number} of {total, plural, one {# row} other {# rows}} shown",
+      "clearFilters": "Clear all filters",
+      "filterActive": "Filter active ({count, plural, one {# value} other {# values}})",
+      "filter": "Filter",
+      "noMatch": "No conversations match the current filters.",
+      "noResults": "No results",
+      "range": "{from, number}–{to, number} of {count, plural, one {# conversation} other {# conversations}}",
+      "rows": "Rows:"
+    },
+    "userDetail": {
+      "failed": "Could not load this user",
+      "clearFilter": "Clear the user filter",
+      "notInScope": "This user is not a member of this scope.",
+      "firstSeen": "First seen",
+      "lastSeen": "Last seen",
+      "sessions": "Sessions",
+      "pageViews": "Page views",
+      "mostVisitedPage": "Most visited page",
+      "workspacesUsed": "Workspaces used",
+      "pagesVisited": "Pages visited",
+      "noPages": "No pages visited.",
+      "noWorkspaces": "No workspaces.",
+      "sessionTimeline": "Session timeline",
+      "sessionTimelineHint": "Click a session to see its events",
+      "noSessions": "No sessions.",
+      "pageViewsCount": "{count, plural, one {# page view} other {# page views}}",
+      "noSessionEvents": "No events for this session in the period.",
+      "eventHistory": "Event history",
+      "showingFirst": "Showing the first {shown, number} of {count, plural, one {# event} other {# events}}."
+    },
+    "sessions": {
+      "title": "Sessions",
+      "subtitle": "{count, plural, one {# session} other {# sessions}} in this period",
+      "noMatch": "No sessions match these filters.",
+      "columns": {
+        "user": "User",
+        "workspace": "Workspace",
+        "started": "Started",
+        "duration": "Duration",
+        "pageViews": "Page views",
+        "events": "Events",
+        "device": "Device"
+      },
+      "showingFirst": "Showing the first {shown, number} of {count, plural, one {# session} other {# sessions}}."
+    },
+    "users": {
+      "emptyTitle": "No users",
+      "emptyDescription": "No member activity in this period.",
+      "title": "Users",
+      "subtitle": "Click a row to see that user’s activity",
+      "columns": {
+        "user": "User",
+        "sessions": "Sessions",
+        "pageViews": "Page views",
+        "workspaces": "Workspaces",
+        "events": "Events",
+        "lastSeen": "Last seen"
+      },
+      "adminTitle": "Platform admin, counted because the admins are included",
+      "admin": "Admin"
+    },
+    "workspaces": {
+      "title": "Workspaces",
+      "subtitle": "Activity per workspace in this period",
+      "empty": "No workspace activity.",
+      "figures": {
+        "users": "Users",
+        "sessions": "Sessions",
+        "events": "Events"
+      }
+    },
+    "pages": {
+      "title": "Pages",
+      "subtitle": "Page views and unique visitors",
+      "empty": "No page views in this period.",
+      "sublabel": "{path} · {count, plural, one {# unique user} other {# unique users}}"
+    },
+    "events": {
+      "overTime": "Events over time",
+      "matching": "{count, plural, one {# event} other {# events}} matching the filters",
+      "stream": "Event stream",
+      "streamHint": "Most recent events matching the filters",
+      "empty": "No events in this period."
+    },
+    "redirecting": "Redirecting…"
+  },
+  "requests": {
+    "title": "Requests",
+    "badge": "{count, plural, one {# request} other {# requests}}",
+    "refreshTitle": "Refresh: read the frame and the requests again",
+    "failed": "The request log cannot be read: {reason}",
+    "tabs": {
+      "label": "Requests views",
+      "overview": {
+        "label": "Overview",
+        "description": "The API calls of a frame of time: how many, how many failed, how fast, and by whom"
+      },
+      "requests": {
+        "label": "Requests",
+        "description": "Every API call, newest first: open one for what was asked and answered"
+      },
+      "actors": {
+        "label": "Actors",
+        "description": "Who called the API in the frame: users, services and anonymous calls"
+      }
+    },
+    "denied": {
+      "title": "The request log is not yours to read",
+      "description": "Reading who called the platform’s API takes a platform administrator."
+    },
+    "kpis": {
+      "requests": "Requests",
+      "requestsHint": "Served {period}",
+      "errorRate": "Error rate",
+      "errorRateHint": "{errors, plural, one {# server error} other {# server errors}} (5xx), {clientErrors, number} refused or not found (4xx)",
+      "p95": "p95",
+      "p95Hint": "95 % of the requests {period} took less",
+      "actors": "Actors",
+      "actorsHint": "Users and services that called {period}"
+    },
+    "overview": {
+      "frame": "Requests frame",
+      "lastRequests": "Last requests",
+      "noRequest": "No request in this frame.",
+      "actorRequests": "{count, plural, one {# request} other {# requests}}",
+      "actorFailed": "{count, number} failed",
+      "failed": "The request log cannot be read: {reason}",
+      "truncated": "This frame holds more requests than one summary reads: the figures are of its first {count, number}. Pick a shorter frame.",
+      "emptyTitle": "No request {period}",
+      "emptyDescription": "Pick another frame.",
+      "timeline": "Timeline by status",
+      "legend": "Status classes"
+    },
+    "table": {
+      "label": "Requests",
+      "toolbar": "Requests toolbar",
+      "searchPlaceholder": "Search method, path, status, actor…",
+      "searchLabel": "Search requests",
+      "everyActor": "Every actor (now {actor})",
+      "failed": "The request log cannot be read: {reason}",
+      "reading": "Reading the request log…",
+      "noMatch": "No request matches",
+      "emptyTitle": "No request in this frame",
+      "noMatchDescription": "Change the actor or the search.",
+      "emptyDescription": "Pick another frame.",
+      "columns": {
+        "time": "Time",
+        "method": "Method",
+        "path": "Path",
+        "duration": "Duration",
+        "actor": "Actor"
+      },
+      "loadOlder": "Load older"
+    },
+    "inspector": {
+      "tabs": {
+        "request": "Request",
+        "trace": "Trace"
+      },
+      "label": "Selected request",
+      "copyId": "Copy request id",
+      "duration": "Duration",
+      "when": "When",
+      "actor": "Actor",
+      "views": "Request views",
+      "noFields": "Nothing else was recorded with this request."
+    },
+    "actors": {
+      "count": "{count, plural, one {# actor} other {# actors}}",
+      "noMatch": "No actor in this frame matches this view.",
+      "open": "Open {name}",
+      "db": {
+        "properties": {
+          "name": "Actor",
+          "kind": "Kind",
+          "count": "Requests",
+          "errors": "Server errors",
+          "p95": "p95",
+          "lastAt": "Last call"
+        },
+        "viewTypes": {
+          "table": "Table",
+          "list": "List",
+          "gallery": "Gallery"
+        },
+        "views": {
+          "table": "Table",
+          "byKind": "By kind",
+          "gallery": "Gallery"
+        }
+      }
+    }
+  }
 }

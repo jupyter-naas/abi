@@ -3,12 +3,14 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ChevronRight } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { msg, useText, type Text } from '@/i18n/message';
 import { orgSettingsSectionPath } from '@/app/organizations/[orgId]/settings/lib/nav';
 import { userAccess, type Fetcher } from './users-api';
 import type { UserAccess } from './users-model';
 import { Card } from '@/components/ui/card';
 
-type Loaded = { state: 'loading' } | { state: 'error'; error: string } | { state: 'ready'; access: UserAccess };
+type Loaded = { state: 'loading' } | { state: 'error'; error: Text } | { state: 'ready'; access: UserAccess };
 
 /**
  * Platform › Users › a person › Organizations: the organizations they belong to, and those they
@@ -29,6 +31,9 @@ export function PlatformOrganizations({
    *  when there is none (no account, an error). */
   onAccess?: (access: UserAccess | null) => void;
 }) {
+  const t = useTranslations('settings.platform.users.person');
+  const tc = useTranslations('common');
+  const text = useText();
   const told = useRef(onAccess);
   told.current = onAccess;
   const [loaded, setLoaded] = useState<Loaded>({ state: 'loading' });
@@ -46,7 +51,7 @@ export function PlatformOrganizations({
         return setLoaded({ state: 'ready', access: answer.data });
       }
       told.current?.(null);
-      setLoaded({ state: 'error', error: answer.status === 404 ? 'They have no account yet.' : answer.error });
+      setLoaded({ state: 'error', error: answer.status === 404 ? msg('settings.platform.users.person.noAccount') : answer.error });
     })();
     return () => {
       live = false;
@@ -55,19 +60,19 @@ export function PlatformOrganizations({
 
   return (
     <Card
-      title="Organizations"
-      description="The organizations they belong to. Their workspaces, groups and policies there are changed on their page in each."
+      title={t('organizations')}
+      description={t('organizationsHint')}
     >
       <div data-role-list="organizations">
-        {loaded.state === 'loading' && <p className="text-sm text-muted-foreground">Loading…</p>}
+        {loaded.state === 'loading' && <p className="text-sm text-muted-foreground">{tc('loading')}</p>}
         {loaded.state === 'error' && (
           <p className="text-sm text-muted-foreground" role="alert">
-            {loaded.error}
+            {text(loaded.error)}
           </p>
         )}
         {loaded.state === 'ready' &&
           (loaded.access.organizations.length === 0 ? (
-            <p className="text-sm text-muted-foreground">In no organization.</p>
+            <p className="text-sm text-muted-foreground">{t('noOrganization')}</p>
           ) : (
             <ul className="divide-y divide-border">
               {[...loaded.access.organizations]
@@ -76,14 +81,14 @@ export function PlatformOrganizations({
                   <li key={org.id} className="flex items-center justify-between gap-3 py-2" data-organization={org.id}>
                     <span className="min-w-0">
                       <span className="block truncate text-sm text-foreground">{org.name}</span>
-                      <span className="block text-xs text-muted-foreground">{org.org_admin ? 'Administers it' : 'Member'}</span>
+                      <span className="block text-xs text-muted-foreground">{org.org_admin ? t('administers') : t('member')}</span>
                     </span>
                     <Link
                       href={`${orgSettingsSectionPath(org.id, 'users')}/${encodeURIComponent(loaded.access.user_id)}`}
                       className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
                       data-action="open-organization"
                     >
-                      Their page there
+                      {t('theirPage')}
                       <ChevronRight size={14} />
                     </Link>
                   </li>

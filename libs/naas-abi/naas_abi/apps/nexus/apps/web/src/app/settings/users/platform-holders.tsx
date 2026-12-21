@@ -4,6 +4,7 @@ import '@/components/access/access-base.css';
 import '@/components/access/access.css';
 
 import { useMemo } from 'react';
+import { useTranslations } from 'next-intl';
 import { createIamAdminApi } from '@/lib/iam-admin/api';
 import { EMPTY_DIRECTORY } from '@/components/access/access-directory';
 import type { AccessNavigation } from '@/components/access/access-props';
@@ -18,6 +19,7 @@ import { OrgSettingsPageHeader } from '@/app/organizations/[orgId]/settings/comp
  * search too where they may list principals; each opens their page.
  */
 export function PlatformHolders({ can, navigate }: { can: (action: string) => boolean; navigate: (href: string) => void }) {
+  const t = useTranslations('settings.platform.users');
   const api = useMemo(() => createIamAdminApi(), []);
   const showsGroups = can('iam:ListGroups');
   const open = useMemo<AccessNavigation>(
@@ -29,7 +31,7 @@ export function PlatformHolders({ can, navigate }: { can: (action: string) => bo
   );
   return (
     <div className="access-settings-page">
-      <OrgSettingsPageHeader title="Users" subtitle="The people who hold a role or a policy on the platform" />
+      <OrgSettingsPageHeader title={t('title')} subtitle={t('holdersSubtitle')} />
       <div className="access-tab">
         <PeopleView api={api} can={can} scope={PLATFORM_ACCESS_SCOPE} directory={EMPTY_DIRECTORY} open={open} />
       </div>
