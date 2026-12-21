@@ -187,7 +187,7 @@ export function SystemModules({
         <DeleteDialog
           entry={evicting}
           noun={t('evictNoun')}
-          verb={t('evict')}
+          verb="evict"
           warning={t('evictWarning')}
           onConfirm={evict}
           onClose={() => setEvicting(null)}

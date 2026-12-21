@@ -76,14 +76,6 @@ export function formatCount(value: number): string {
   return formatter().number(value);
 }
 
-/**
- * "3 files": a count and an English noun. Kept for System pages that still glue English nouns
- * (the System fork of #2154 moves them to ICU plurals); the data browsers use the catalog.
- */
-export function plural(count: number, one: string, many: string): string {
-  return `${formatCount(count)} ${count === 1 ? one : many}`;
-}
-
 /** "just now", "5 minutes ago", "in 3 hours", "yesterday", then a short date, in the page's language. */
 export function relativeTime(iso: string | null | undefined, now: number = Date.now()): string {
   if (!iso) return '';
