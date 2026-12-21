@@ -8,6 +8,7 @@
  * `frameSelection` it hides it and frames the selection with its neighbours.
  */
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import {
   Controls,
   Handle,
@@ -65,6 +66,7 @@ function NodeImage({ src, color }: { src: string; color: string }) {
 }
 
 const CardNode = memo(function CardNode({ data }: NodeProps<Node<CardData>>) {
+  const t = useTranslations('graph.flowCanvas');
   return (
     <div
       className={['graph-canvas-card', data.selected && 'is-selected', data.dimmed && 'is-dimmed', data.focus && 'is-focus'].filter(Boolean).join(' ')}
@@ -76,8 +78,8 @@ const CardNode = memo(function CardNode({ data }: NodeProps<Node<CardData>>) {
       <span className="graph-canvas-card-main">
         {data.image ? <NodeImage src={data.image} color={data.color} /> : <span className="graph-canvas-swatch" style={{ background: data.color }} />}
         <span className="graph-canvas-label">{data.label}</span>
-        {data.pinned ? <span className="graph-canvas-flag" title="Pinned">●</span> : null}
-        {data.expanded ? <span className="graph-canvas-flag" title="Neighbours loaded">+</span> : null}
+        {data.pinned ? <span className="graph-canvas-flag" title={t('pinned')}>●</span> : null}
+        {data.expanded ? <span className="graph-canvas-flag" title={t('neighboursLoaded')}>+</span> : null}
       </span>
       {data.detail ? <span className="graph-canvas-detail">{data.detail}</span> : null}
     </div>

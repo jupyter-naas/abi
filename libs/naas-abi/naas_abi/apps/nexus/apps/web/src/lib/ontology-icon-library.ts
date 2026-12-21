@@ -1,6 +1,7 @@
 import { ONTOLOGY_TOPIC_GLYPHS } from './ontology-topic-glyphs';
 import { ICON_LIBRARY_PATH } from './ontology-icon-library-version';
 import type { OntologyTopicSubject } from './ontology-topic-icon';
+import { msg, UserError } from '@/i18n/message';
 
 export const ICON_PREFIX = 'material-symbols-light:';
 export const SUGGESTED_ICONS = Object.keys(ONTOLOGY_TOPIC_GLYPHS);
@@ -34,9 +35,9 @@ export const cachedIconPaths = (name: string) => paths.get(name);
 export function loadIconCatalog(): Promise<Catalog> {
   if (!catalogPromise) catalogPromise = (async () => {
     const response = await fetch(`${ICON_LIBRARY_PATH}/index.json`);
-    if (!response.ok) throw new Error('Could not load the icon library.');
+    if (!response.ok) throw new UserError(msg('ontology.iconLibrary.loadFailed'));
     const data: { names?: unknown; chunkSize?: unknown } = await response.json();
-    if (!Array.isArray(data.names) || data.names.length > 50000 || data.names.some(name => typeof name !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name)) || data.chunkSize !== 128) throw new Error('The icon library could not be read.');
+    if (!Array.isArray(data.names) || data.names.length > 50000 || data.names.some(name => typeof name !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name)) || data.chunkSize !== 128) throw new UserError(msg('ontology.iconLibrary.invalidLibrary'));
     const names = data.names as string[];
     return { names, chunkSize: 128, index: new Map(names.map((name, index) => [name, Math.floor(index / 128)])) };
   })().catch(error => { catalogPromise = null; throw error; });
@@ -46,18 +47,18 @@ export async function loadIconPaths(names: string[]) {
   const missing = [...new Set(names)].filter(name => !paths.has(name));
   if (!missing.length) return;
   const catalog = await loadIconCatalog();
-  if (missing.some(name => !catalog.index.has(name))) throw new Error('This icon is not available in the library.');
+  if (missing.some(name => !catalog.index.has(name))) throw new UserError(msg('ontology.iconLibrary.iconUnavailable'));
   const ids = [...new Set(missing.map(name => catalog.index.get(name)!))];
   await Promise.all(ids.map(id => {
     let pending = batches.get(id);
     if (!pending) {
       pending = (async () => {
         const response = await fetch(`${ICON_LIBRARY_PATH}/${id}.json`);
-        if (!response.ok) throw new Error('Could not load these icons.');
+        if (!response.ok) throw new UserError(msg('ontology.iconLibrary.iconsLoadFailed'));
         const data: unknown = await response.json();
-        if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('These icons could not be read.');
+        if (!data || typeof data !== 'object' || Array.isArray(data)) throw new UserError(msg('ontology.iconLibrary.invalidIcons'));
         const expected = catalog.names.slice(id * catalog.chunkSize, (id + 1) * catalog.chunkSize);
-        for (const name of expected) if (!validIconPaths((data as Record<string, unknown>)[name])) throw new Error('These icons could not be read.');
+        for (const name of expected) if (!validIconPaths((data as Record<string, unknown>)[name])) throw new UserError(msg('ontology.iconLibrary.invalidIcons'));
         for (const name of expected) paths.set(name, (data as Record<string, string[]>)[name]);
       })().catch(error => { batches.delete(id); throw error; });
       batches.set(id, pending);

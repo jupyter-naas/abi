@@ -6,6 +6,13 @@ export type TermConnection = {
   kind: 'schema' | 'assertion' | 'restriction';
   property?: TermRef; sources: NonNullable<DictionaryTerm['sources']>;
 };
+/**
+ * The relations a connection's `label` names when no property does: identifiers the graphs compare
+ * (`ontology-term-graph`) and draw as edge types, as OWL names them. A view that shows one in
+ * words translates it.
+ */
+const PARENT_RELATION = { entity: 'subclass of', individual: 'instance of', other: 'subproperty of' } as const;
+const USES_PROPERTY = { restriction: 'uses property in restriction', other: 'uses property' } as const;
 export const termKey = (term: TermRef) => `${term.type || 'reference'}:${term.id}`;
 export function ontologyConnections(terms: DictionaryTerm[]): TermConnection[] {
   const byId = new Map<string, DictionaryTerm[]>();
@@ -24,13 +31,13 @@ export function ontologyConnections(terms: DictionaryTerm[]): TermConnection[] {
       if (existing) existing.sources = [...new Map([...existing.sources, ...sources].map(source => [source.path, source])).values()];
       else edges.set(key, {key, from, to, label, kind, property, sources});
     }
-    for (const parent of term.parents || []) add(resolve(parent, term.type === 'individual' ? 'entity' : term.type), term.type === 'entity' ? 'subclass of' : term.type === 'individual' ? 'instance of' : 'subproperty of', 'schema', undefined, parent.sources || []);
+    for (const parent of term.parents || []) add(resolve(parent, term.type === 'individual' ? 'entity' : term.type), PARENT_RELATION[term.type === 'entity' || term.type === 'individual' ? term.type : 'other'], 'schema', undefined, parent.sources || []);
     for (const domain of term.domain || []) add(resolve(domain, 'entity'), 'has domain', 'schema', undefined, domain.sources || []);
     for (const range of term.range || []) add(resolve(range, term.type === 'relationship' ? 'entity' : undefined), 'has range', 'schema', undefined, range.sources || []);
     for (const inverse of term.inverse || []) add(resolve(inverse, 'relationship'), 'inverse of', 'schema', undefined, inverse.sources || []);
     for (const relation of term.relations || []) {
       const targetKind = relation.kind === 'restriction' && relation.constraint !== 'value' ? 'entity' : undefined;
-      add(resolve(relation.property, 'relationship'), relation.kind === 'restriction' ? 'uses property in restriction' : 'uses property', relation.kind, undefined, relation.sources);
+      add(resolve(relation.property, 'relationship'), USES_PROPERTY[relation.kind === 'restriction' ? 'restriction' : 'other'], relation.kind, undefined, relation.sources);
       const qualifier = relation.constraint ? ` (${relation.constraint})` : '';
       add(resolve(relation.target, targetKind), relation.property.name + qualifier, relation.kind, resolve(relation.property, 'relationship'), relation.sources);
     }

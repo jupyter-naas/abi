@@ -4,8 +4,14 @@
  * and the tabs Terms · Details. The Terms tab lists the ontology's terms as a
  * database too; the sidebar's type picker decides which type, and the type decides the
  * columns. Pure helpers: the components read and route through them.
+ *
+ * What a person reads comes from the catalog (`ontology.model`): helpers return a `Message`, or take
+ * `text` (the component's `useText()`); the schemas and views are built per language
+ * (`useOntologiesSchema`, `useTermsSchema`, `useOntologyViews`, `termViewsFor(kind, text)`).
  */
-import { createSchema, FILTER_OPERATOR_LABELS, operatorNeedsValue, type Filter, type PropertyDef, type ViewConfig } from '@/components/database-view/model';
+import { useMemo } from 'react';
+import { msg, useText, type Message, type Text } from '@/i18n/message';
+import { createSchema, type DatabaseSchema, FILTER_OPERATOR_LABELS, operatorNeedsValue, type Filter, type PropertyDef, type ViewConfig } from '@/components/database-view/model';
 import type { DatabaseViewsOptions } from '@/components/database-view/use-database-views';
 import { BFO_BUCKET_BY_URI } from './bfo-buckets';
 import {
@@ -26,10 +32,14 @@ import { dictionaryFilterRoute, dictionaryFilters, kindForView, viewRoute } from
 const one = (value: string | null | undefined): string[] => (value ? [value] : []);
 /** Numbers sort as numbers: zero-padded, unknown first. */
 const numberKey = (value: number | null): string => (value === null ? '' : String(Math.round(value * 1000)).padStart(16, '0'));
-const percent = (ratio: number | null) =>
-  ratio === null ? '' : ratio.toLocaleString(undefined, { style: 'percent', maximumFractionDigits: 0 });
+/** What `text` is: the component's `useText()`, a `Text` in the page's language. */
+export type TextOf = (value: Text) => string;
+const figure = (text: TextOf, value: number) => text(msg('ontology.model.number', { value }));
+const percent = (text: TextOf, ratio: number | null) =>
+  ratio === null ? '' : text(msg('ontology.model.percent', { value: ratio }));
 
-export const ontologiesBadge = (count: number) => `${count.toLocaleString()} ${count === 1 ? 'ontology' : 'ontologies'}`;
+/** "12 ontologies". */
+export const ontologiesBadge = (count: number): Message => msg('ontology.model.ontologiesBadge', { count });
 
 /** An `owl:imports` IRI by its last part: `…/PlacesOntology.ttl` → PlacesOntology. */
 export function importName(iri: string): string {
@@ -59,8 +69,8 @@ export interface OntologyRecord {
   path: string;
   name: string;
   module: string;
-  /** "Module" (a module's file) or "Workspace" (created in a workspace, S4). */
-  source: 'Module' | 'Workspace';
+  /** A module's file, or one created in a workspace (S4); the views name it (`ontology.model.source`). */
+  source: 'module' | 'workspace';
   description: string;
   /** Unique types it declares, its owl:Ontology included (the detail's "Unique types"). */
   types: number;
@@ -92,7 +102,7 @@ export function ontologyRecords(
       path: tile.path,
       name: tile.name,
       module: tile.moduleName,
-      source: info?.source === 'workspace' ? 'Workspace' : 'Module',
+      source: info?.source === 'workspace' ? 'workspace' : 'module',
       description: tile.description || ontologies.find(item => item.description && item.sources?.some(source => source.path === tile.path))?.description || '',
       types: counted ? counted.types : local!.types,
       ...kinds,
@@ -139,23 +149,38 @@ export function oldestComputedAt(records: Array<{ computedAt: string | null }>):
 export type OntologyKey = 'name' | 'module' | 'source' | 'description' | 'types' | 'classes' | 'properties' | 'individuals' | 'coverage' | 'imports';
 export type OntologyViewType = 'gallery' | 'table';
 
-const ONTOLOGY_PROPERTIES: PropertyDef<OntologyRecord, OntologyKey>[] = [
-  { key: 'name', label: 'Ontology', type: 'title', values: (r) => [r.name] },
-  { key: 'module', label: 'Module', type: 'select', values: (r) => [r.module] },
-  { key: 'source', label: 'Source', type: 'select', values: (r) => [r.source], options: ['Module', 'Workspace'] },
-  { key: 'description', label: 'Description', type: 'text', values: (r) => one(r.description) },
-  { key: 'types', label: 'Types', type: 'text', values: (r) => [r.types.toLocaleString()], sortValue: (r) => numberKey(r.types) },
-  { key: 'classes', label: 'Classes', type: 'text', values: (r) => [r.classes.toLocaleString()], sortValue: (r) => numberKey(r.classes) },
-  { key: 'properties', label: 'Properties', type: 'text', values: (r) => [r.properties.toLocaleString()], sortValue: (r) => numberKey(r.properties) },
-  { key: 'individuals', label: 'Individuals', type: 'text', values: (r) => [r.individuals.toLocaleString()], sortValue: (r) => numberKey(r.individuals) },
-  {
-    key: 'coverage', label: 'Coverage', type: 'text',
-    values: (r) => one(percent(r.coverage)), sortValue: (r) => numberKey(r.coverage),
-  },
-  { key: 'imports', label: 'Imports', type: 'multi', values: (r) => r.imports },
-];
+const ONTOLOGY_KEYS: OntologyKey[] = ['name', 'module', 'source', 'description', 'types', 'classes', 'properties', 'individuals', 'coverage', 'imports'];
 
-export const ONTOLOGIES_SCHEMA = createSchema<OntologyRecord, OntologyKey>(ONTOLOGY_PROPERTIES);
+function ontologyProperties(text: TextOf): PropertyDef<OntologyRecord, OntologyKey>[] {
+  const label = (key: OntologyKey) => text(msg(`ontology.model.ontologyColumns.${key}`));
+  const source = (value: OntologyRecord['source']) => text(msg('ontology.model.source', { source: value }));
+  return [
+    { key: 'name', label: label('name'), type: 'title', values: (r) => [r.name] },
+    { key: 'module', label: label('module'), type: 'select', values: (r) => [r.module] },
+    { key: 'source', label: label('source'), type: 'select', values: (r) => [source(r.source)], options: [source('module'), source('workspace')] },
+    { key: 'description', label: label('description'), type: 'text', values: (r) => one(r.description) },
+    { key: 'types', label: label('types'), type: 'text', values: (r) => [figure(text, r.types)], sortValue: (r) => numberKey(r.types) },
+    { key: 'classes', label: label('classes'), type: 'text', values: (r) => [figure(text, r.classes)], sortValue: (r) => numberKey(r.classes) },
+    { key: 'properties', label: label('properties'), type: 'text', values: (r) => [figure(text, r.properties)], sortValue: (r) => numberKey(r.properties) },
+    { key: 'individuals', label: label('individuals'), type: 'text', values: (r) => [figure(text, r.individuals)], sortValue: (r) => numberKey(r.individuals) },
+    {
+      key: 'coverage', label: label('coverage'), type: 'text',
+      values: (r) => one(percent(text, r.coverage)), sortValue: (r) => numberKey(r.coverage),
+    },
+    { key: 'imports', label: label('imports'), type: 'multi', values: (r) => r.imports },
+  ];
+}
+
+/** The ontologies as a database, in the language of `text`. */
+export function ontologiesSchema(text: TextOf): DatabaseSchema<OntologyRecord, OntologyKey> {
+  return createSchema<OntologyRecord, OntologyKey>(ontologyProperties(text));
+}
+
+/** `ontologiesSchema` in a component, in the page's language. */
+export function useOntologiesSchema(): DatabaseSchema<OntologyRecord, OntologyKey> {
+  const text = useText();
+  return useMemo(() => ontologiesSchema(text), [text]);
+}
 
 /** Upper-ontology modules that get a one-click filter beside the views, when the list has them. */
 const QUICK_MODULES = ['bfo', 'cco'] as const;
@@ -181,20 +206,22 @@ export function toggleQuickModule(filters: Filter<OntologyKey>[], value: string)
 
 /** Filters that actually narrow the list. A row still being filled in the menu is left out. */
 export function appliedOntologyFilters(filters: Filter<OntologyKey>[]): Filter<OntologyKey>[] {
-  return filters.filter((filter) => filter.property in ONTOLOGIES_SCHEMA.propertyByKey && (!operatorNeedsValue(filter.operator) || filter.value.trim() !== ''));
+  return filters.filter((filter) => (ONTOLOGY_KEYS as string[]).includes(filter.property) && (!operatorNeedsValue(filter.operator) || filter.value.trim() !== ''));
 }
 
 /** "Module is BFO". BFO and CCO keep the name the quick button shows. */
-export function appliedFilterLabel(filter: Filter<OntologyKey>): string {
-  const property = ONTOLOGIES_SCHEMA.propertyByKey[filter.property].label;
+export function appliedFilterLabel(filter: Filter<OntologyKey>, schema: DatabaseSchema<OntologyRecord, OntologyKey>, text: TextOf): string {
+  const property = schema.propertyByKey[filter.property].label;
   const operator = FILTER_OPERATOR_LABELS[filter.operator];
-  if (!operatorNeedsValue(filter.operator)) return `${property} ${operator}`;
+  if (!operatorNeedsValue(filter.operator)) return text(msg('ontology.model.appliedFilterNoValue', { property, operator }));
   const raw = filter.value.trim();
   const value = filter.property === 'module' && (raw.toLowerCase() === 'bfo' || raw.toLowerCase() === 'cco') ? raw.toUpperCase() : raw;
-  return `${property} ${operator} ${value}`;
+  return text(msg('ontology.model.appliedFilter', { property, operator, value }));
 }
 
-const VIEW_TYPE_LABELS: Record<OntologyViewType, string> = { gallery: 'Gallery', table: 'Table' };
+type ViewTypeLabels<T extends string> = Record<T, string>;
+const viewTypeLabels = <T extends string>(text: TextOf, types: readonly T[]): ViewTypeLabels<T> =>
+  Object.fromEntries(types.map((type) => [type, text(msg(`ontology.model.viewTypes.${type as 'gallery'}`))])) as ViewTypeLabels<T>;
 
 const CARD_FIGURES: OntologyKey[] = ['classes', 'properties'];
 
@@ -204,17 +231,28 @@ const ONTOLOGY_VISIBLE: Record<OntologyViewType, OntologyKey[]> = {
   table: ['module', 'source', 'types', 'coverage', 'imports'],
 };
 
-export const ONTOLOGY_VIEWS: DatabaseViewsOptions<OntologyKey, OntologyViewType> = {
-  // v4: Board is not a view of this page (#1714). Older saves are not read back.
-  storagePrefix: 'nexus.ontology.ontologies.views.v4',
-  viewTypeLabels: VIEW_TYPE_LABELS,
-  propertyKeys: ONTOLOGY_PROPERTIES.map((p) => p.key),
-  titleKey: 'name',
-  createView: (type, name) => ({
-    name, type, visible: [...ONTOLOGY_VISIBLE[type]], filters: [], sort: null, groupBy: null,
-  }),
-  defaultViews: () => (['gallery', 'table'] as const).map((type) => ONTOLOGY_VIEWS.createView(type, VIEW_TYPE_LABELS[type])),
-};
+/** The ontologies' views; a new view is named in the language of `text`. */
+export function ontologyViews(text: TextOf): DatabaseViewsOptions<OntologyKey, OntologyViewType> {
+  const labels = viewTypeLabels<OntologyViewType>(text, ['gallery', 'table']);
+  const options: DatabaseViewsOptions<OntologyKey, OntologyViewType> = {
+    // v4: Board is not a view of this page (#1714). Older saves are not read back.
+    storagePrefix: 'nexus.ontology.ontologies.views.v4',
+    viewTypeLabels: labels,
+    propertyKeys: ONTOLOGY_KEYS,
+    titleKey: 'name',
+    createView: (type, name) => ({
+      name, type, visible: [...ONTOLOGY_VISIBLE[type]], filters: [], sort: null, groupBy: null,
+    }),
+    defaultViews: () => (['gallery', 'table'] as const).map((type) => options.createView(type, labels[type])),
+  };
+  return options;
+}
+
+/** `ontologyViews` in a component, in the page's language. */
+export function useOntologyViews(): DatabaseViewsOptions<OntologyKey, OntologyViewType> {
+  const text = useText();
+  return useMemo(() => ontologyViews(text), [text]);
+}
 
 /** The figures over the ontologies the page lists (after the sidebar's filters): how many and
  *  in how many modules, then their classes, properties (object, data, annotation) and
@@ -243,8 +281,8 @@ export function ontologiesKpis(records: OntologyRecord[], terms: DictionaryTerm[
 }
 
 /** The rows a view shows: its filters, the search, its sort, then its grouping. */
-export function ontologyGroups(records: OntologyRecord[], view: ViewConfig<OntologyKey, OntologyViewType>, search: string) {
-  const { applyFilters, applySearch, applySort, groupRecords } = ONTOLOGIES_SCHEMA;
+export function ontologyGroups(records: OntologyRecord[], view: ViewConfig<OntologyKey, OntologyViewType>, search: string, schema: DatabaseSchema<OntologyRecord, OntologyKey>) {
+  const { applyFilters, applySearch, applySort, groupRecords } = schema;
   return groupRecords(applySort(applySearch(applyFilters(records, view.filters, view.columnFilters), search), view.sort), view.groupBy);
 }
 
@@ -252,20 +290,14 @@ export function ontologyGroups(records: OntologyRecord[], view: ViewConfig<Ontol
 // One ontology: KPIs, tabs and routes
 // ---------------------------------------------------------------------------
 
-export type OntologyBreakdown = { type: (typeof DASHBOARD_KINDS)[number]['type']; label: string; symbol: string; color: string; count: number };
+export type OntologyBreakdown = { type: (typeof DASHBOARD_KINDS)[number]['type']; label: Message; symbol: string; color: string; count: number };
 
-/** The five figures of one ontology, in the order the detail page shows them. */
-const KIND_FIGURES = [
-  { type: 'entity', label: 'Classes' },
-  { type: 'relationship', label: 'Object Properties' },
-  { type: 'attribute', label: 'Data Properties' },
-  { type: 'annotation', label: 'Annotation Properties' },
-  { type: 'restriction', label: 'Restrictions' },
-] as const;
+/** The five figures of one ontology, in the order the detail page shows them (`ontology.model.figures`). */
+const KIND_FIGURES = ['entity', 'relationship', 'attribute', 'annotation', 'restriction'] as const;
 
 export type OntologyKindFigure = {
-  type: (typeof KIND_FIGURES)[number]['type'];
-  label: string;
+  type: (typeof KIND_FIGURES)[number];
+  label: Message;
   count: number;
   /** Share of this kind carrying the literal in this file; null when the kind is empty. */
   labelRatio: number | null;
@@ -291,20 +323,20 @@ export function ontologyKpis(tile: DashboardTile, terms: DictionaryTerm[], ontol
     count: kind.type === 'restriction' ? restrictions.length : tile.terms.filter((term) => term.type === kind.type).length,
   }));
   const ofKind = (type: OntologyKindFigure['type']) => tile.terms.filter((term) => term.type === type);
-  const figures: OntologyKindFigure[] = KIND_FIGURES.map((kind) => {
-    const members = kind.type === 'restriction' ? [] : ofKind(kind.type);
-    const count = kind.type === 'restriction' ? restrictions.length : members.length;
+  const figures: OntologyKindFigure[] = KIND_FIGURES.map((type) => {
+    const members = type === 'restriction' ? [] : ofKind(type);
+    const count = type === 'restriction' ? restrictions.length : members.length;
     // A restriction is a statement, not a named term, so none of these literals apply.
     const ratio = (key: 'label' | 'definition' | 'example') => members.length ? annotationShare(members, tile.path, key) : count ? 0 : null;
     return {
-      type: kind.type, label: kind.label, count,
+      type, label: msg(`ontology.model.figures.${type}`), count,
       labelRatio: ratio('label'), definitionRatio: ratio('definition'), exampleRatio: ratio('example'),
     };
   });
   return { total: coverage.total, metrics: coverage.metrics, breakdown, figures, restrictions };
 }
 
-/** Labels on the detail page's metadata coverage visuals. */
+/** Labels on the detail page's metadata coverage visuals: the predicates, as Turtle writes them. */
 export const ONTOLOGY_METADATA_LABELS = {
   label: 'RDFS:label',
   definition: 'SKOS:definition',
@@ -313,9 +345,9 @@ export const ONTOLOGY_METADATA_LABELS = {
 
 /** Shown on hover over each metadata coverage card title. */
 export const ONTOLOGY_METADATA_DEFINITIONS = {
-  label: 'rdfs:label provides a human-readable name for a resource (class, property, individual, or ontology).',
-  definition: 'skos:definition states the meaning of a concept, in prose or another literal.',
-  example: 'skos:example gives an example of how a concept is used or instantiated.',
+  label: msg('ontology.model.metadataDefinitions.label'),
+  definition: msg('ontology.model.metadataDefinitions.definition'),
+  example: msg('ontology.model.metadataDefinitions.example'),
 } as const;
 
 const FIGURE_METADATA_RATIO = {
@@ -327,9 +359,9 @@ const FIGURE_METADATA_RATIO = {
 export type OntologyMetadataCoverageCard = {
   key: (typeof DASHBOARD_METADATA)[number]['key'];
   label: string;
-  definition: string;
+  definition: Message;
   average: number | null;
-  byKind: Array<{ label: string; ratio: number | null }>;
+  byKind: Array<{ label: Message; ratio: number | null }>;
 };
 
 /** Weighted mean over kinds that declare terms; restrictions carry no literals and are omitted. */
@@ -404,14 +436,6 @@ export function ontologyKindTermsRoute(query: string, type: OntologyKindFigure['
 const TERM_RETURN_VIEWS = ['overview', 'types', 'network', 'terms', 'details'] as const;
 export type TermReturnView = (typeof TERM_RETURN_VIEWS)[number];
 
-export const TERM_RETURN_LABELS: Record<TermReturnView, string> = {
-  overview: 'Overview',
-  types: 'Network',
-  network: 'BFO 7 Buckets',
-  terms: 'Terms',
-  details: 'Details',
-};
-
 function termReturnView(value: string | null): TermReturnView | null {
   return TERM_RETURN_VIEWS.find((view) => view === value) ?? null;
 }
@@ -449,10 +473,11 @@ export function termPageReturnRoute(current: string): URLSearchParams {
   return ontologyTabRoute(params.toString(), from);
 }
 
-export function termPageReturnLabel(current: string): string {
+/** Where the term page's Back goes: the ontology tab it left ("BFO 7 Buckets"), or "All Ontologies". */
+export function termPageReturnLabel(current: string): Message {
   const params = new URLSearchParams(current);
-  if (!params.get('dashboardFile')) return 'All Ontologies';
-  return TERM_RETURN_LABELS[termReturnView(params.get('from')) ?? 'overview'];
+  const view = params.get('dashboardFile') ? termReturnView(params.get('from')) ?? 'overview' : 'all';
+  return msg('ontology.model.returnTo', { view });
 }
 
 /** The ontology declaration as its own term page (not the ontology's Details tab). */
@@ -499,7 +524,6 @@ export interface TermRecord {
   term: DictionaryTerm;
   name: string;
   type: DictionaryTerm['type'] | 'restriction';
-  typeLabel: string;
   iri: string;
   definition: string;
   parents: string[];
@@ -513,12 +537,12 @@ export interface TermRecord {
   target: string;
 }
 
-const KIND_LABEL = Object.fromEntries(DASHBOARD_KINDS.map((kind) => [kind.type, kind.label])) as Record<string, string>;
+const KIND_LABEL = Object.fromEntries(DASHBOARD_KINDS.map((kind) => [kind.type, kind.label])) as Record<string, Message>;
 const names = (links?: Array<{ name: string }>) => (links || []).map((link) => link.name);
 
 function termRecord(term: DictionaryTerm): TermRecord {
   return {
-    key: termKey(term), term, name: term.name, type: term.type, typeLabel: KIND_LABEL[term.type] || term.type,
+    key: termKey(term), term, name: term.name, type: term.type,
     iri: term.id, definition: term.description || term.definitions?.[0]?.value || '',
     parents: names(term.parents), bucket: BFO_BUCKET_BY_URI[term.bfoBucket || '']?.type || '',
     domain: names(term.domain), range: names(term.range), inverse: names(term.inverse), examples: term.examples || [],
@@ -534,7 +558,7 @@ export function termRecords(
 ): TermRecord[] {
   if (kind === 'restriction') {
     return restrictions.map((item) => ({
-      ...termRecord(item.subject), key: item.key, type: 'restriction', typeLabel: KIND_LABEL.restriction,
+      ...termRecord(item.subject), key: item.key, type: 'restriction',
       property: item.property.name, constraint: item.constraint || 'some', target: item.target.name,
     }));
   }
@@ -546,24 +570,41 @@ export type TermKey =
   | 'domain' | 'range' | 'inverse' | 'examples' | 'property' | 'constraint' | 'target';
 export type TermViewType = 'gallery' | 'table' | 'list' | 'network';
 
-const TERM_PROPERTIES: PropertyDef<TermRecord, TermKey>[] = [
-  { key: 'name', label: 'Name', type: 'title', values: (r) => [r.name] },
-  { key: 'type', label: 'Type', type: 'select', values: (r) => [r.typeLabel], options: DASHBOARD_KINDS.map((kind) => kind.label) },
-  { key: 'definition', label: 'Definition', type: 'text', values: (r) => one(r.definition) },
-  { key: 'iri', label: 'IRI', type: 'text', values: (r) => [r.iri] },
-  { key: 'subClassOf', label: 'Subclass of', type: 'multi', values: (r) => (r.type === 'entity' ? r.parents : []) },
-  { key: 'instanceOf', label: 'Instance of', type: 'multi', values: (r) => (r.type === 'individual' ? r.parents : []) },
-  { key: 'bucket', label: 'BFO bucket', type: 'select', values: (r) => one(r.bucket) },
-  { key: 'domain', label: 'Domain', type: 'multi', values: (r) => r.domain },
-  { key: 'range', label: 'Range', type: 'multi', values: (r) => r.range },
-  { key: 'inverse', label: 'Inverse', type: 'multi', values: (r) => r.inverse },
-  { key: 'examples', label: 'Examples', type: 'text', values: (r) => r.examples },
-  { key: 'property', label: 'Property', type: 'select', values: (r) => one(r.property) },
-  { key: 'constraint', label: 'Constraint', type: 'select', values: (r) => one(r.constraint) },
-  { key: 'target', label: 'Target', type: 'select', values: (r) => one(r.target) },
-];
+const TERM_KEYS: TermKey[] = ['name', 'type', 'definition', 'iri', 'subClassOf', 'instanceOf', 'bucket', 'domain', 'range', 'inverse', 'examples', 'property', 'constraint', 'target'];
 
-export const TERMS_SCHEMA = createSchema<TermRecord, TermKey>(TERM_PROPERTIES);
+/** A term record's kind as the views name it ("Class", "OWL Restriction"). */
+export const termTypeLabel = (record: Pick<TermRecord, 'type'>): Message => KIND_LABEL[record.type];
+
+function termProperties(text: TextOf): PropertyDef<TermRecord, TermKey>[] {
+  const label = (key: TermKey) => text(msg(`ontology.model.termColumns.${key}`));
+  return [
+    { key: 'name', label: label('name'), type: 'title', values: (r) => [r.name] },
+    { key: 'type', label: label('type'), type: 'select', values: (r) => [text(termTypeLabel(r))], options: DASHBOARD_KINDS.map((kind) => text(kind.label)) },
+    { key: 'definition', label: label('definition'), type: 'text', values: (r) => one(r.definition) },
+    { key: 'iri', label: label('iri'), type: 'text', values: (r) => [r.iri] },
+    { key: 'subClassOf', label: label('subClassOf'), type: 'multi', values: (r) => (r.type === 'entity' ? r.parents : []) },
+    { key: 'instanceOf', label: label('instanceOf'), type: 'multi', values: (r) => (r.type === 'individual' ? r.parents : []) },
+    { key: 'bucket', label: label('bucket'), type: 'select', values: (r) => one(r.bucket) },
+    { key: 'domain', label: label('domain'), type: 'multi', values: (r) => r.domain },
+    { key: 'range', label: label('range'), type: 'multi', values: (r) => r.range },
+    { key: 'inverse', label: label('inverse'), type: 'multi', values: (r) => r.inverse },
+    { key: 'examples', label: label('examples'), type: 'text', values: (r) => r.examples },
+    { key: 'property', label: label('property'), type: 'select', values: (r) => one(r.property) },
+    { key: 'constraint', label: label('constraint'), type: 'select', values: (r) => one(r.constraint) },
+    { key: 'target', label: label('target'), type: 'select', values: (r) => one(r.target) },
+  ];
+}
+
+/** The terms as a database, in the language of `text`. */
+export function termsSchema(text: TextOf): DatabaseSchema<TermRecord, TermKey> {
+  return createSchema<TermRecord, TermKey>(termProperties(text));
+}
+
+/** `termsSchema` in a component, in the page's language. */
+export function useTermsSchema(): DatabaseSchema<TermRecord, TermKey> {
+  const text = useText();
+  return useMemo(() => termsSchema(text), [text]);
+}
 
 /** The columns a type shows by default (its table and list). */
 export const TERM_COLUMNS: Record<TermsKind, TermKey[]> = {
@@ -576,92 +617,122 @@ export const TERM_COLUMNS: Record<TermsKind, TermKey[]> = {
   restriction: ['property', 'constraint', 'target'],
 };
 
-const TERM_VIEW_TYPE_LABELS: Record<TermViewType, string> = { gallery: 'Gallery', table: 'Table', list: 'List', network: 'Network' };
+const TERM_VIEW_TYPES: readonly TermViewType[] = ['gallery', 'table', 'list', 'network'];
+
+/** The names a new term view gets, per language: one set per `text` (a component's `useText()`). */
+type TermViewNames = { types: Record<TermViewType, string>; buckets: string };
+const TERM_VIEW_NAMES = new WeakMap<TextOf, TermViewNames>();
+function termViewNames(text: TextOf): TermViewNames {
+  let names = TERM_VIEW_NAMES.get(text);
+  if (!names) {
+    names = { types: viewTypeLabels(text, TERM_VIEW_TYPES), buckets: text(msg('ontology.model.bucketsView')) };
+    TERM_VIEW_NAMES.set(text, names);
+  }
+  return names;
+}
+
+/** One cache of views per language (`text`) and kind: the same object while the page is open. */
+function cachedViews(
+  cache: WeakMap<TextOf, Map<TermsKind, DatabaseViewsOptions<TermKey, TermViewType>>>,
+  text: TextOf,
+  kind: TermsKind,
+  build: (names: TermViewNames) => DatabaseViewsOptions<TermKey, TermViewType>,
+): DatabaseViewsOptions<TermKey, TermViewType> {
+  let byKind = cache.get(text);
+  if (!byKind) {
+    byKind = new Map();
+    cache.set(text, byKind);
+  }
+  let options = byKind.get(kind);
+  if (!options) {
+    options = build(termViewNames(text));
+    byKind.set(kind, options);
+  }
+  return options;
+}
 
 /** A set saved before BFO 7 Buckets was a view (version 1) gains one, once. */
 function upgradeTermViews(
   views: ViewConfig<TermKey, TermViewType>[],
   from: number,
   options: DatabaseViewsOptions<TermKey, TermViewType>,
+  bucketsName: string,
 ): (ViewConfig<TermKey, TermViewType> | Omit<ViewConfig<TermKey, TermViewType>, 'id'>)[] {
   if (from >= 2 || views.some((view) => view.type === 'network')) return views;
-  return [...views, options.createView('network', 'BFO 7 Buckets')];
+  return [...views, options.createView('network', bucketsName)];
 }
 
-const TERM_VIEWS = new Map<TermsKind, DatabaseViewsOptions<TermKey, TermViewType>>();
+const TERM_VIEWS = new WeakMap<TextOf, Map<TermsKind, DatabaseViewsOptions<TermKey, TermViewType>>>();
 
 /** A type's views, saved apart from the other types' (each keeps its sort, filters and columns). */
-export function termViewsFor(kind: TermsKind): DatabaseViewsOptions<TermKey, TermViewType> {
-  const cached = TERM_VIEWS.get(kind);
-  if (cached) return cached;
+export function termViewsFor(kind: TermsKind, text: TextOf): DatabaseViewsOptions<TermKey, TermViewType> {
+  return cachedViews(TERM_VIEWS, text, kind, (names) => {
   const options: DatabaseViewsOptions<TermKey, TermViewType> = {
     storagePrefix: `nexus.ontology.terms.${kind}.views.v1`,
     version: 2,
-    upgrade: (views, from) => upgradeTermViews(views, from, options),
-    viewTypeLabels: TERM_VIEW_TYPE_LABELS,
-    propertyKeys: TERM_PROPERTIES.map((p) => p.key),
+    upgrade: (views, from) => upgradeTermViews(views, from, options, names.buckets),
+    viewTypeLabels: names.types,
+    propertyKeys: TERM_KEYS,
     titleKey: 'name',
     // The Gallery keeps the type tiles: their kind shows on each. Network draws the classes.
     createView: (type, name) => ({
       name, type, visible: type === 'gallery' || type === 'network' ? [] : [...TERM_COLUMNS[kind]], filters: [], sort: null, groupBy: null,
     }),
     defaultViews: () => [
-      options.createView('gallery', 'Gallery'),
-      options.createView('table', 'Table'),
-      options.createView('network', 'BFO 7 Buckets'),
+      options.createView('gallery', names.types.gallery),
+      options.createView('table', names.types.table),
+      options.createView('network', names.buckets),
     ],
   };
-  TERM_VIEWS.set(kind, options);
   return options;
+  });
 }
 
-const TERM_NETWORK_VIEWS = new Map<TermsKind, DatabaseViewsOptions<TermKey, TermViewType>>();
+const TERM_NETWORK_VIEWS = new WeakMap<TextOf, Map<TermsKind, DatabaseViewsOptions<TermKey, TermViewType>>>();
 
 /** Named 7 buckets views for the Network tab. Each view keeps the properties it draws. */
-export function termNetworkViewsFor(kind: TermsKind): DatabaseViewsOptions<TermKey, TermViewType> {
-  const cached = TERM_NETWORK_VIEWS.get(kind);
-  if (cached) return cached;
+export function termNetworkViewsFor(kind: TermsKind, text: TextOf): DatabaseViewsOptions<TermKey, TermViewType> {
+  return cachedViews(TERM_NETWORK_VIEWS, text, kind, (names) => {
   const options: DatabaseViewsOptions<TermKey, TermViewType> = {
     storagePrefix: `nexus.ontology.terms.${kind}.network.views.v1`,
     version: 1,
-    viewTypeLabels: TERM_VIEW_TYPE_LABELS,
-    propertyKeys: TERM_PROPERTIES.map((p) => p.key),
+    viewTypeLabels: names.types,
+    propertyKeys: TERM_KEYS,
     titleKey: 'name',
     createView: (type, name) => ({
       name, type, visible: [], filters: [], sort: null, groupBy: null,
     }),
-    defaultViews: () => [options.createView('network', 'BFO 7 Buckets')],
+    defaultViews: () => [options.createView('network', names.buckets)],
   };
-  TERM_NETWORK_VIEWS.set(kind, options);
   return options;
+  });
 }
 
-const TERM_CATALOG_VIEWS = new Map<TermsKind, DatabaseViewsOptions<TermKey, TermViewType>>();
+const TERM_CATALOG_VIEWS = new WeakMap<TextOf, Map<TermsKind, DatabaseViewsOptions<TermKey, TermViewType>>>();
 
 /** Gallery and Table for the ontology Details tab, saved apart from the Network graph. */
-export function termCatalogViewsFor(kind: TermsKind): DatabaseViewsOptions<TermKey, TermViewType> {
-  const cached = TERM_CATALOG_VIEWS.get(kind);
-  if (cached) return cached;
+export function termCatalogViewsFor(kind: TermsKind, text: TextOf): DatabaseViewsOptions<TermKey, TermViewType> {
+  return cachedViews(TERM_CATALOG_VIEWS, text, kind, (names) => {
   const options: DatabaseViewsOptions<TermKey, TermViewType> = {
     storagePrefix: `nexus.ontology.terms.${kind}.catalog.views.v1`,
     version: 1,
-    viewTypeLabels: TERM_VIEW_TYPE_LABELS,
-    propertyKeys: TERM_PROPERTIES.map((p) => p.key),
+    viewTypeLabels: names.types,
+    propertyKeys: TERM_KEYS,
     titleKey: 'name',
     createView: (type, name) => ({
       name, type, visible: type === 'gallery' ? [] : [...TERM_COLUMNS[kind]], filters: [], sort: null, groupBy: null,
     }),
     defaultViews: () => [
-      options.createView('gallery', 'Gallery'),
-      options.createView('table', 'Table'),
+      options.createView('gallery', names.types.gallery),
+      options.createView('table', names.types.table),
     ],
   };
-  TERM_CATALOG_VIEWS.set(kind, options);
   return options;
+  });
 }
 
-export function termGroups(records: TermRecord[], view: ViewConfig<TermKey, TermViewType>, search: string) {
-  const { applyFilters, applySearch, applySort, groupRecords } = TERMS_SCHEMA;
+export function termGroups(records: TermRecord[], view: ViewConfig<TermKey, TermViewType>, search: string, schema: DatabaseSchema<TermRecord, TermKey>) {
+  const { applyFilters, applySearch, applySort, groupRecords } = schema;
   return groupRecords(applySort(applySearch(applyFilters(records, view.filters, view.columnFilters), search), view.sort), view.groupBy);
 }
 
