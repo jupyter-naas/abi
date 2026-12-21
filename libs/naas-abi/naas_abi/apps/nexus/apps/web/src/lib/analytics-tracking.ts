@@ -15,9 +15,10 @@
  * Sessions:
  *   - A session_id is generated and persisted in sessionStorage.
  *   - Sessions roll over after `INACTIVITY_MS` of no events (default 30 min).
+ *   - A session_started event is emitted when a new session begins.
  *
- * The helper auto-attaches: timestamp, session_id, user_id/user_email (if a
- * Nexus auth token is present in localStorage), device/browser, and referrer.
+ * The helper auto-attaches: timestamp, session_id, the signed-in user,
+ * device/browser and referrer. The server stamps the authenticated identity.
  *
  * Events are POSTed to /api/analytics/events. In offline mode (no fetch /
  * SSR) the call is a no-op.
@@ -31,6 +32,7 @@ import { useWorkspaceStore } from '@/stores/workspace';
 
 const SESSION_KEY = 'nexus.analytics.session_id';
 const SESSION_TS_KEY = 'nexus.analytics.session_last_event_ts';
+const SESSION_USER_KEY = 'nexus.analytics.session_user';
 const INACTIVITY_MS = 30 * 60 * 1000;
 
 function uuid(): string {
@@ -40,21 +42,22 @@ function uuid(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-function getOrRotateSessionId(): string {
-  if (typeof window === 'undefined') return uuid();
+function getOrRotateSessionId(userId: string): { id: string; started: boolean } {
   try {
     const now = Date.now();
     const lastTsRaw = sessionStorage.getItem(SESSION_TS_KEY);
     const lastTs = lastTsRaw ? Number(lastTsRaw) : 0;
     let id = sessionStorage.getItem(SESSION_KEY);
-    if (!id || now - lastTs > INACTIVITY_MS) {
+    const started = !id || now - lastTs > INACTIVITY_MS || sessionStorage.getItem(SESSION_USER_KEY) !== userId;
+    if (started || !id) {
       id = uuid();
       sessionStorage.setItem(SESSION_KEY, id);
+      sessionStorage.setItem(SESSION_USER_KEY, userId);
     }
     sessionStorage.setItem(SESSION_TS_KEY, String(now));
-    return id;
+    return { id, started };
   } catch {
-    return uuid();
+    return { id: uuid(), started: false };
   }
 }
 
@@ -175,12 +178,13 @@ export function trackEvent(
   if (viewFlagActive()) return;
 
   const user = getCurrentUser();
+  const session = getOrRotateSessionId(user.id ?? '');
   const page_path = context.page_path ?? window.location.pathname;
   const base_title = context.page_title ?? document.title.split(' | ')[0];
   const event: AnalyticsEvent = {
     event_id: uuid(),
     timestamp: new Date().toISOString(),
-    session_id: getOrRotateSessionId(),
+    session_id: session.id,
     event_name,
     user_id: user.id,
     user_email: user.email,
@@ -196,6 +200,10 @@ export function trackEvent(
     referrer: shortReferrer(),
   };
 
+  // A new browser session's first event says so (30-minute idle boundary).
+  if (session.started && event_name !== 'session_started') {
+    post({ ...event, event_id: uuid(), event_name: 'session_started', properties: undefined });
+  }
   post(event);
 }
 

@@ -10,6 +10,7 @@ describe('Account menu', () => {
       ['/account/profile', 'Profile'],
       ['/account/appearance', 'Appearance'],
       ['/account/api-keys', 'API Keys'],
+      ['/account/usage', 'Usage'],
     ]);
   });
 });

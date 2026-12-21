@@ -1,4 +1,6 @@
 {
+  "src/app/account/usage/activity-calendar.tsx": 4,
+  "src/app/account/usage/usage.tsx": 16,
   "src/app/analytics/page.tsx": 1,
   "src/app/api/maps/_lib.ts": 1,
   "src/app/api/maps/ais/store.ts": 1,

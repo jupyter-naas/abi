@@ -726,6 +726,7 @@
       "profile": "Profil",
       "appearance": "Apparence",
       "apiKeys": "Clés d’API",
+      "usage": "Utilisation",
       "backToSettings": "Retour aux paramètres",
       "backToWorkspace": "Retour à l’espace de travail"
     },

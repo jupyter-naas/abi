@@ -214,6 +214,32 @@ class EventsResponse(BaseModel):
     events: list[AnalyticsEvent]
 
 
+UsagePeriod = Literal["this_week", "this_month", "this_year"]
+
+
+class UsageEvent(BaseModel):
+    event_id: str
+    event_name: str
+    page_path: str
+    workspace_name: str | None = None
+    timestamp: str
+
+
+class UsageDay(BaseModel):
+    date: str
+    events: int
+
+
+class UsageResponse(BaseModel):
+    timezone: str
+    period_start: str
+    total_events: int
+    page_views: int
+    top_page: MostVisitedPage | None
+    days: list[UsageDay]
+    events: list[UsageEvent]
+
+
 class ChatRow(BaseModel):
     """One conversation surfaced from analytics ``page_viewed`` events.
 
@@ -609,6 +635,28 @@ class AnalyticsEventPort(ABC):
     async def renew_job(self, name: str, *, now: datetime) -> None:
         """Keep the claim of a long job held: its run is at ``now`` (the process that
         claimed it, still working)."""
+        raise NotImplementedError
+
+
+class AccountUsageQueryPort(ABC):
+    """Personal analytics across all scopes, always filtered by one account id."""
+
+    @abstractmethod
+    async def usage_page_views(
+        self, user_id: str, window: PeriodWindow, raw_since: datetime
+    ) -> list[tuple[str, int]]:
+        """Page views by path, including views with no path."""
+        raise NotImplementedError
+
+    @abstractmethod
+    async def usage_days(
+        self, user_id: str, window: PeriodWindow, raw_since: datetime
+    ) -> tuple[int, ...]:
+        """Event counts for the calendar's day slots."""
+        raise NotImplementedError
+
+    @abstractmethod
+    async def usage_feed(self, user_id: str, before: datetime, *, limit: int) -> list[UsageEvent]:
         raise NotImplementedError
 
 

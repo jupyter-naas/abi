@@ -121,6 +121,34 @@
 
 <!-- version list -->
 
+## v8.18.0 (2026-12-21)
+
+### Bug Fixes
+
+- **nexus**: Align usage calendar and record meaningful activity
+  ([#2133](https://github.com/jupyter-naas/abi/pull/2133),
+  [`eaabb8f`](https://github.com/jupyter-naas/abi/commit/eaabb8f0d3f85245d2bcce7906c532ed93833703))
+
+- **nexus**: Include Usage in settings navigation contracts
+  ([#2133](https://github.com/jupyter-naas/abi/pull/2133),
+  [`eaabb8f`](https://github.com/jupyter-naas/abi/commit/eaabb8f0d3f85245d2bcce7906c532ed93833703))
+
+### Features
+
+- **nexus**: Add personal account usage analytics
+  ([#2133](https://github.com/jupyter-naas/abi/pull/2133),
+  [`eaabb8f`](https://github.com/jupyter-naas/abi/commit/eaabb8f0d3f85245d2bcce7906c532ed93833703))
+
+
+## v8.17.1 (2026-12-21)
+
+### Bug Fixes
+
+- **nexus**: Convert an organization's older access into an allow-list at start
+  ([#2141](https://github.com/jupyter-naas/abi/pull/2141),
+  [`b35ad15`](https://github.com/jupyter-naas/abi/commit/b35ad15e06db526b884ba9ea4bf39bffddaf4b84))
+
+
 ## v8.17.0 (2026-12-21)
 
 ### Bug Fixes

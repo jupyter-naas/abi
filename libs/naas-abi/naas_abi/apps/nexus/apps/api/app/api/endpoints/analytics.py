@@ -12,7 +12,8 @@ from __future__ import annotations
 from naas_abi.apps.nexus.apps.api.app.services.analytics.handlers import (
     organization_router,
     router,
+    usage_router,
     workspace_router,
 )
 
-__all__ = ["organization_router", "router", "workspace_router"]
+__all__ = ["organization_router", "router", "usage_router", "workspace_router"]

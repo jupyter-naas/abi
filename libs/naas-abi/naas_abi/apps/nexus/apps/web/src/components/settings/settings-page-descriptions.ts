@@ -118,6 +118,7 @@ export const ACCOUNT_PAGE_DESCRIPTIONS: Record<string, string> = {
   '/account/profile': 'Your name, photo and contact details',
   '/account/appearance': 'Light or dark theme',
   '/account/api-keys': 'Your keys to call the API',
+  '/account/usage': 'Your activity across organizations and workspaces',
 };
 
 /** The pickers atop the column: what each picks and what it drives (shown after a pause). */

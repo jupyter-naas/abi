@@ -86,6 +86,8 @@ writes the former `audit_logs` table (a test reads the code for it).
   event log that is missing or failing never blocks, slows or fails a sign-in or a
   sign-out (the batch is logged and dropped). The app's shutdown sends what is left.
   Never a token, an email or an error's message.
+- Successful Nexus sign-ins and sign-outs also queue `AnalyticsEventRecorded` (`login`,
+  `logout`) for Account Usage. These use the account ID and a fresh analytics ID.
 
 ## Users: one Nexus row per `(issuer, sub)`
 
