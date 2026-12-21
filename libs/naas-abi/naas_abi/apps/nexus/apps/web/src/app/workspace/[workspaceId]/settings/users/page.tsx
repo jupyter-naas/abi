@@ -46,7 +46,7 @@ import {
   type SortDir,
   type WorkspaceMemberRow,
 } from './members-model';
-import { SettingsPageHeader, SettingsTableToolbar, countLabel, settingsExportItem } from '@/components/settings/settings-ui';
+import { SettingsPageHeader, SettingsTableToolbar, settingsExportItem } from '@/components/settings/settings-ui';
 // The table of Platform and Organization settings › Users: columns that sort and filter.
 import '@/app/organizations/[orgId]/settings/users/users.css';
 import { Notice } from '@/components/ui/notice';
@@ -316,7 +316,7 @@ function Members() {
           meta={
             filtered ? (
               <>
-                {countLabel(filteredMembers.length, members.length, t('noun'), t('plural'))}
+                {t('filteredCount', { shown: filteredMembers.length, total: members.length })}
                 <button
                   type="button"
                   className="org-settings-users-filter-clear ml-3"

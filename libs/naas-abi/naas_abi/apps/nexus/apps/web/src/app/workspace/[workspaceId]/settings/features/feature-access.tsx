@@ -399,6 +399,7 @@ export function FeatureAccess({
           <BulkAccessBar
             selection={selection}
             noun={t('noun')}
+            plural={t('plural')}
             levels={['none', 'read', 'write', 'admin']}
             onApply={applyBulk}
             skippedFor={(level) => selection.selected.size - bulkPicks(level).length}

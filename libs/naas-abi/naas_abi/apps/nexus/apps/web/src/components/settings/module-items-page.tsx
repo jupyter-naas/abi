@@ -9,6 +9,7 @@
  * (`useModuleItems`): an organization's owners and admins see what its access allows (the API's
  * ceiling), the platform admin every item. A workspace's own agents are its own page's.
  */
+import type { Message } from '@/i18n/message';
 import { useMemo, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
@@ -64,7 +65,7 @@ export function ModuleItemsPage({
   /** `org:<id>` or `new-organizations` (`lib/access-model/target`). */
   target: string;
   /** Under the title; a new organization's page says its own. */
-  description: string;
+  description: Message;
   /** A module's row in the level's Access › Modules. */
   modulesHref: (module: string) => string;
   /** Platform settings: the Organization picker (an organization, or New organizations). */

@@ -3681,7 +3681,8 @@
         "noRole": "Aucun rôle",
         "noDate": "Aucune date",
         "invited": "Invité",
-        "joinedBefore": "avant le {day}"
+        "joinedBefore": "avant le {day}",
+        "filteredCount": "{shown} sur {total, plural, one {# membre} other {# membres}}"
       },
       "workspaceAccess": {
         "thisWorkspace": "Cet espace de travail",
@@ -6894,7 +6895,10 @@
           "configure": "Configurer",
           "offerRow": "Proposer {name}",
           "notOfferedByPlatform": "La plateforme ne la propose pas : proposez-la d’abord là (Plateforme).",
-          "configureRow": "Configurer {name} →"
+          "configureRow": "Configurer {name} →",
+          "noun": "fonctionnalité",
+          "plural": "fonctionnalités",
+          "thisChange": "cette modification"
         },
         "noAccess": "Vous ne pouvez pas gérer les accès de la plateforme.",
         "offer": {
@@ -7992,7 +7996,8 @@
       },
       "settingsTable": {
         "clear": "Effacer la recherche et les filtres",
-        "noMatch": "Aucun résultat ({noun}) pour la recherche et les filtres actuels"
+        "noMatch": "Aucun résultat ({noun}) pour la recherche et les filtres actuels",
+        "noMatchRows": "Aucun résultat pour la recherche et les filtres actuels"
       },
       "settingsUi": {
         "backTo": "Retour à {label}"
@@ -8014,7 +8019,9 @@
         "levelQuestion": "Définir l’accès à {level} pour {count} {noun} ?",
         "levelDetail": "Leur accès change en un seul enregistrement.",
         "levelDetailNone": "Leur accès change en un seul enregistrement : Aucun {count, plural, one {le retire} other {les retire}}.",
-        "setTo": "Passer à {level}"
+        "setTo": "Passer à {level}",
+        "selectNoneRows": "Désélectionner toutes les lignes",
+        "selectEveryRow": "Sélectionner toutes les lignes"
       },
       "accessLevels": {
         "none": "Aucun",
@@ -8045,6 +8052,135 @@
         "levels": "Niveaux des paramètres",
         "backToWorkspace": "Retour à l’espace de travail",
         "tabTitle": "{label} : {name}"
+      },
+      "pageDescriptions": {
+        "workspace": {
+          "general": "Nom, identifiant, groupe et fond d’écran de cet espace de travail",
+          "users": "Les membres de cet espace de travail et leur rôle",
+          "groups": "Des groupes de personnes, pour donner des droits à plusieurs à la fois",
+          "analytics": "Comment les membres utilisent cet espace de travail",
+          "policies": "Les politiques qui décident qui peut faire quoi ici",
+          "features": "Les fonctionnalités de Nexus qu’une politique accorde, et jusqu’à quel niveau",
+          "core-services": "Jusqu’où vont les personnes avec chaque service du moteur : graphes, fichiers, vecteurs…",
+          "modules": "Ce qu’une politique accorde de chaque module : ses agents, applications et workflows",
+          "agents": "Les agents que vous pouvez utiliser ici, et ceux que cet espace de travail construit",
+          "apps": "Les applications de module que vous pouvez ouvrir ici",
+          "datasets": "Les jeux de données que cet espace de travail utilise, par espace de noms",
+          "files": "Les fichiers et les lecteurs que cet espace de travail utilise",
+          "graphs": "Les graphes de connaissances que cet espace de travail lit et écrit",
+          "maps": "Les flux et les couches dessinés sur Cartes",
+          "models": "Les modèles de chat utilisés ici, et celui par défaut",
+          "ontologies": "Les ontologies disponibles dans cet espace de travail",
+          "search": "Ce que la recherche parcourt : ses sources et ses sujets",
+          "skills": "Des prompts réutilisables, lancés dans le chat avec /<identifiant>",
+          "vectors": "Les collections de vecteurs que cet espace de travail utilise",
+          "workflows": "Les workflows et pipelines de module de cet espace de travail",
+          "orchestrations": "Les tâches, workflows et pipelines des modules que cet espace de travail propose"
+        },
+        "organization": {
+          "general": "Nom et identité de l’organisation",
+          "branding": "Logos et couleurs de l’organisation",
+          "workspaces": "Les espaces de travail de cette organisation",
+          "users": "Les membres de l’organisation et leur rôle",
+          "groups": "Des groupes de personnes, pour donner des droits à plusieurs à la fois",
+          "analytics": "Comment les membres utilisent les espaces de travail de l’organisation",
+          "policies": "Les politiques qui décident qui peut faire quoi, ici et dans ses espaces de travail",
+          "features": "Les fonctionnalités de Nexus que ses espaces de travail peuvent proposer, et jusqu’à quel niveau",
+          "core-services": "Jusqu’où vont les personnes avec chaque service du moteur, dans chaque espace de travail",
+          "modules": "Ce que ses espaces de travail peuvent proposer de chaque module",
+          "agents": "Les agents de module que ses espaces de travail peuvent proposer",
+          "apps": "Les applications de module que ses espaces de travail peuvent proposer",
+          "orchestrations": "Les tâches, workflows et pipelines des modules que ses espaces de travail peuvent proposer",
+          "datasets": "Les espaces de noms de jeux de données qu’elle ferme à ses espaces de travail",
+          "vectors": "Les collections de vecteurs qu’elle ferme à ses espaces de travail",
+          "models": "Les modèles de chat que ses espaces de travail peuvent utiliser",
+          "search": "Les sources de recherche que ses espaces de travail peuvent proposer",
+          "files": "Les fichiers que ses espaces de travail peuvent donner à leurs membres",
+          "ontologies": "Les fichiers d’ontologie que ses espaces de travail peuvent proposer",
+          "domains": "Les domaines e-mail de l’organisation",
+          "servers": "Les serveurs de l’organisation",
+          "services": "Les services de la plateforme avec une interface web",
+          "billing": "Offre et factures"
+        },
+        "platform": {
+          "general": "Nom et identité que toutes les organisations partagent",
+          "theme": "Chaque composant du kit de design, dans ses états",
+          "organizations": "Toutes les organisations de la plateforme",
+          "users": "Chaque compte, et ce qu’il détient à chaque niveau",
+          "workflows": "Chaque workflow et pipeline des modules, en lecture seule",
+          "access-groups": "Des groupes de personnes, pour donner des droits à plusieurs à la fois",
+          "access-policies": "Les politiques qui décident qui peut faire quoi, à chaque niveau",
+          "access-features": "Les fonctionnalités de Nexus qu’une organisation propose à ses espaces de travail",
+          "access-core-services": "Jusqu’où vont les membres d’une organisation avec chaque service du moteur",
+          "access-modules": "Ce qu’une organisation propose de chaque module",
+          "features-agents": "Les agents de module que les espaces de travail d’une organisation peuvent proposer",
+          "features-apps": "Les applications de module que les espaces de travail d’une organisation peuvent proposer",
+          "features-orchestrations": "Les tâches, workflows et pipelines que les espaces de travail d’une organisation peuvent proposer",
+          "features-datasets": "Les espaces de noms de jeux de données qu’une organisation ferme à ses espaces de travail",
+          "features-files": "Les fichiers que les espaces de travail d’une organisation peuvent donner à leurs membres",
+          "features-models": "Les modèles de chat que les espaces de travail d’une organisation peuvent utiliser",
+          "features-ontologies": "Les fichiers d’ontologie que les espaces de travail d’une organisation peuvent proposer",
+          "features-search": "Les sources de recherche que les espaces de travail d’une organisation peuvent proposer",
+          "features-vectors": "Les collections de vecteurs qu’une organisation ferme à ses espaces de travail",
+          "access-service-accounts": "Les comptes sous lesquels agissent les modules et les scripts",
+          "access-approvals": "Ce que chaque module demande à faire, approuvé avant son exécution",
+          "access-simulator": "Demander si quelqu’un peut faire quelque chose, et pourquoi",
+          "models": "Qui peut discuter avec quel modèle",
+          "system-layers": "Le code d’ABI en plans superposés",
+          "system-diagrams": "Le code d’ABI sous forme de schéma",
+          "drives": "Où la plateforme stocke les fichiers",
+          "tables": "Les tables brutes de la base de données de Nexus",
+          "system-overview": "État de santé des services du noyau, des modules et du réseau NATS",
+          "system-services": "Les services du noyau et leurs adaptateurs",
+          "system-modules": "Les modules du moteur et distants, leurs baux et leur disponibilité",
+          "system-agents": "Les agents du moteur et des modules distants",
+          "system-orchestrations": "Les tâches et workflows des modules : leurs planifications, exécutions et échecs",
+          "system-nats": "Le broker, ses connexions et JetStream",
+          "system-traces": "Chercher des traces et lire leurs spans, ou suivre les appels en direct",
+          "system-events": "Ce qui s’est passé sur la plateforme : le journal des événements, ses chiffres et ses types",
+          "system-requests": "Qui a appelé l’API : chaque requête, son statut et sa durée, par acteur",
+          "service-discovery": "Les modules trouvés sur le réseau, et leurs points d’accès",
+          "service-bus": "Les messages entre les services du moteur",
+          "service-event": "Les événements que la plateforme conserve",
+          "service-model_registry": "Les fournisseurs de modèles et les modèles qu’ils servent",
+          "service-secret": "Les secrets que les modules utilisent",
+          "service-email": "Le service e-mail et ce qu’il a envoyé",
+          "service-source_control": "Les dépôts connectés à la plateforme",
+          "service-coding_environment": "Les environnements de code à distance",
+          "service-triple_store": "Le triple store et ses graphes",
+          "service-vector_store": "Des collections de vecteurs d’embedding",
+          "service-document": "Le magasin de documents et ses collections",
+          "service-dataset": "Le magasin de jeux de données et ses espaces de noms",
+          "service-object_storage": "Les buckets et fichiers du stockage d’objets",
+          "service-keyvalue": "Les clés du magasin clé-valeur",
+          "service-cache": "Ce que le moteur garde en cache"
+        },
+        "account": {
+          "profile": "Votre nom, votre photo et vos coordonnées",
+          "appearance": "Thème clair ou sombre",
+          "api-keys": "Vos clés pour appeler l’API",
+          "usage": "Votre activité dans les organisations et les espaces de travail"
+        },
+        "scope": {
+          "workspaceOrganization": "L’organisation de l’espace de travail ci-dessous. Une autre ouvre son premier espace de travail",
+          "workspace": "L’espace de travail que chaque page ci-dessous règle. Un autre ouvre la même page dans cet espace",
+          "organization": "L’organisation que chaque page ci-dessous règle. Une autre ouvre la même page dans celle-ci"
+        },
+        "other": {
+          "organization": "Ouvrir les paramètres de cette organisation"
+        }
+      },
+      "scopeSwitcher": {
+        "Organization": {
+          "title": "Organisation",
+          "switch": "Changer d’organisation",
+          "plural": "organisations"
+        },
+        "Workspace": {
+          "title": "Espace de travail",
+          "switch": "Changer d’espace de travail",
+          "plural": "espaces de travail"
+        }
       }
     },
     "picker": {

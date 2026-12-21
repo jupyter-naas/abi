@@ -7,7 +7,7 @@ import {
 } from '@/app/organizations/[orgId]/settings/lib/nav';
 import { PLATFORM_SETTINGS_INDEX, type PlatformSettingsNavGroup } from '@/app/settings/lib/nav';
 import type { LabeledSettingsNavGroup } from '@/components/shell/settings-nav';
-import { msg, type Text } from '@/i18n/message';
+import { msg, type Message, type Text } from '@/i18n/message';
 import { settingsScopeFromPathname, type SettingsLevelId } from '@/lib/settings-scope-path';
 import {
   ACCOUNT_PAGE_DESCRIPTIONS,
@@ -25,7 +25,7 @@ import {
  */
 
 /** `description`: what the page is for, its link's hover tip (`settings-page-descriptions`). */
-export type SettingsLink = { href: string; label: string; icon: LucideIcon; description?: string };
+export type SettingsLink = { href: string; label: string; icon: LucideIcon; description?: Message };
 
 /** `label` null: the level's first group, named by its tab. `id`: what the group is, whatever
  *  its label's language (`features`: the Features pages, folded under Access › Features). */
@@ -59,7 +59,7 @@ const ORGANIZATION_GROUP_LABELS = {
 function link(
   item: { href: string; label: string; icon: LucideIcon },
   href = item.href,
-  description?: string
+  description?: Message
 ): SettingsLink {
   return { href, label: item.label, icon: item.icon, ...(description ? { description } : {}) };
 }

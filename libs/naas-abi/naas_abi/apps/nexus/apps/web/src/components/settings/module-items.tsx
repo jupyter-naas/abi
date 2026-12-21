@@ -112,12 +112,12 @@ export function EnableBulkBar({
   state,
   selection,
   noun,
-  plural = `${noun}s`,
+  plural,
 }: {
   state: ModuleItems;
   selection: RowSelection;
   noun: string;
-  plural?: string;
+  plural: string;
 }) {
   const t = useTranslations('settings.workspace.shared.moduleItems');
   const actions = useEnableActions();

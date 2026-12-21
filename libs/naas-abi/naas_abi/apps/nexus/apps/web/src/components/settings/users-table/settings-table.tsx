@@ -251,12 +251,12 @@ export function SettingsTableClear<T, C extends string>({ table }: { table: Sett
 }
 
 /** The row under the header when nothing matches. */
-export function SettingsTableNoMatch({ colSpan, noun }: { colSpan: number; noun: string }) {
+export function SettingsTableNoMatch({ colSpan, noun }: { colSpan: number; noun?: string }) {
   const t = useTranslations('access.kit.settingsTable');
   return (
     <tr>
       <td colSpan={colSpan} className="org-settings-users-no-match">
-        {t('noMatch', { noun })}
+        {noun === undefined ? t('noMatchRows') : t('noMatch', { noun })}
       </td>
     </tr>
   );

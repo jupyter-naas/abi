@@ -84,7 +84,7 @@ export function WorkspaceFiles({
   offerApi?: OfferApi;
   featureApi?: FeatureAccessApi;
   /** The page's line under its title. */
-  description?: string;
+  description?: Text;
 }) {
   const t = useTranslations('settings.workspace.files');
   const tc = useTranslations('common');

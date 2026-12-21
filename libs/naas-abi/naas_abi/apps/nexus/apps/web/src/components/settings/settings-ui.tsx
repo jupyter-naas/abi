@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 import { ArrowLeft, Download, RefreshCw } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { isMessage, useText, type Message } from '@/i18n/message';
 import { PageHeader } from '@/components/ui/page-header';
 import type { ToolbarItem } from '@/components/ui/toolbar';
 import { SearchBox } from '@/components/ui/search-box';
@@ -17,7 +18,14 @@ import { USERS_EXPORT_FORMATS, UsersExportMenu } from '@/components/settings/use
  * A settings page's header: the kit's PageHeader, with Reload first of the secondary actions
  * (in the ⋯ menu once they fold).
  */
-export function SettingsPageHeader(props: Parameters<typeof PageHeader>[0]) {
+export function SettingsPageHeader({
+  description,
+  ...props
+}: Omit<Parameters<typeof PageHeader>[0], 'description'> & {
+  /** The line under the title: a message of the catalog (`settings-page-descriptions`), or a text. */
+  description?: Parameters<typeof PageHeader>[0]['description'] | Message;
+}) {
+  const text = useText();
   const tc = useTranslations('common');
   const reload = useSettingsReload();
   const reloadItem: ToolbarItem | null = reload && {
@@ -34,7 +42,7 @@ export function SettingsPageHeader(props: Parameters<typeof PageHeader>[0]) {
     ],
   };
   const secondary = reloadItem ? [reloadItem, ...(props.secondary ?? [])] : props.secondary;
-  return <PageHeader {...props} secondary={secondary} />;
+  return <PageHeader {...props} description={isMessage(description) ? text(description) : description} secondary={secondary} />;
 }
 
 /** Export, in the page's language, where only a node fits (a menu row built outside a component). */
@@ -144,15 +152,6 @@ export function SettingsTableToolbar({
       </div>
     </div>
   );
-}
-
-/**
- * "3 of 12 agents" when filtered, "12 agents" otherwise. English only (a plural built from the
- * caller's noun): kept for the pages not yet on the catalog; a page on it writes its own message.
- */
-export function countLabel(shown: number, total: number, noun: string, plural = `${noun}s`): string {
-  const word = total === 1 ? noun : plural;
-  return shown === total ? `${total} ${word}` : `${shown} of ${total} ${word}`;
 }
 
 /**

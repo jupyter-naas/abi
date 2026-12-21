@@ -68,7 +68,8 @@ export function SelectAllCell({
 }: {
   selection: RowSelection;
   keys: readonly string[];
-  noun: string;
+  /** The row's name, translated ("feature"); without it the label names no kind of row. */
+  noun?: string;
   disabled?: boolean;
 }) {
   const t = useTranslations('access.kit.bulkAccess');
@@ -78,7 +79,15 @@ export function SelectAllCell({
   return (
     <th className="settings-select-cell" data-select-column="">
       <Checkbox
-        aria-label={all ? t('selectNone', { noun }) : t('selectEvery', { noun })}
+        aria-label={
+          noun === undefined
+            ? all
+              ? t('selectNoneRows')
+              : t('selectEveryRow')
+            : all
+              ? t('selectNone', { noun })
+              : t('selectEvery', { noun })
+        }
         checked={all}
         indeterminate={chosen > 0 && !all}
         disabled={disabled || keys.length === 0}
@@ -122,7 +131,7 @@ export function bulkSkipped(
   skipped: number,
   noun: string,
   change: string,
-  plural = `${noun}s`
+  plural: string
 ): Message | null {
   if (skipped === 0) return null;
   return msg('access.kit.bulkAccess.skipped', { skipped, total, noun: total === 1 ? noun : plural, change });
@@ -177,8 +186,8 @@ export function BulkBar({
   selection: RowSelection;
   /** Singular: "feature", "service", "module". */
   noun: string;
-  /** Its plural when not `noun` + s ("ontologies", "entries"). */
-  plural?: string;
+  /** Its plural, translated ("features"). */
+  plural: string;
   intro?: string;
   actions: readonly BulkAction[];
   onApply: (id: string) => void | Promise<void>;
@@ -194,7 +203,7 @@ export function BulkBar({
   const [asked, setAsked] = useState<BulkAction | null>(null);
   const count = selection.selected.size;
   if (count === 0) return null;
-  const plural = count === 1 ? noun : (pluralNoun ?? `${noun}s`);
+  const plural = count === 1 ? noun : pluralNoun;
   const skipped =
     asked && skippedFor ? bulkSkipped(count, skippedFor(asked.id), noun, change ?? t('thisLevel'), pluralNoun) : null;
   const description = asked
@@ -261,6 +270,7 @@ export function BulkBar({
 export function BulkAccessBar({
   selection,
   noun,
+  plural,
   levels,
   onApply,
   skippedFor,
@@ -268,6 +278,7 @@ export function BulkAccessBar({
 }: {
   selection: RowSelection;
   noun: string;
+  plural: string;
   levels: readonly AccessLevel[];
   onApply: (level: AccessLevel) => void | Promise<void>;
   skippedFor?: (level: AccessLevel) => number;
@@ -286,6 +297,7 @@ export function BulkAccessBar({
     <BulkBar
       selection={selection}
       noun={noun}
+      plural={plural}
       intro={t('setAccessTo')}
       actions={actions}
       onApply={(id) => onApply(id as AccessLevel)}

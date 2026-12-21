@@ -49,7 +49,7 @@ export function SettingsLevelsNav({
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const searching = words.length > 0;
   const matches = (link: SettingsLink) =>
-    words.every((word) => `${link.label} ${link.description ?? ''}`.toLowerCase().includes(word));
+    words.every((word) => `${link.label} ${link.description ? text(link.description) : ''}`.toLowerCase().includes(word));
   useEffect(() => {
     if (featurePageOpen) setSubgroupOpen(true);
   }, [featurePageOpen, setSubgroupOpen]);
@@ -64,7 +64,7 @@ export function SettingsLevelsNav({
       chevron={mobileList}
       badge={badges?.[link.href]?.text}
       badgeTitle={badges?.[link.href]?.title}
-      description={link.description}
+      description={link.description ? text(link.description) : undefined}
       subgroup={subgroup}
     />
   );
