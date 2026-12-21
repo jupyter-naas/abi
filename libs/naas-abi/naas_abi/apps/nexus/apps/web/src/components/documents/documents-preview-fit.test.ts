@@ -212,6 +212,9 @@ describe('prepareSectionsPreviewHtml', () => {
     expect(css).toContain('width: auto !important');
     expect(css).toContain(`max-width: ${DOCUMENTS_READ_MAX_WIDTH}px !important`);
     expect(css).toContain('text-size-adjust: 100%');
+    // A template's 100vh body never holds the column at the frame's height.
+    expect(css).toMatch(/html, body \{[^}]*min-height: 0 !important/);
+    expect(css).toContain('body.document-has-menubar .document,\n  .document {');
     expect(css).not.toContain(`${DOCUMENTS_PAGE_WIDTH}px`);
     expect(css).not.toContain('.letter-page');
     // The bridge skips the paginator and measures the column, with no sheet as a floor.

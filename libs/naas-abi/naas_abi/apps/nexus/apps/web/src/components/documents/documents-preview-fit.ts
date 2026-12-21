@@ -780,7 +780,11 @@ function documentsReadCss(hero: string): string {
     margin: 0 !important;
     overflow-x: hidden !important;
     background: #fff !important;
+    /* A template's 100vh would hold the measured column at the frame's last height. */
+    min-height: 0 !important;
   }
+  /* As specific as a template's own menu-bar rule, which the A4 sheet also overrides. */
+  body.document-has-menubar .document,
   .document {
     display: block !important;
     box-sizing: border-box !important;
