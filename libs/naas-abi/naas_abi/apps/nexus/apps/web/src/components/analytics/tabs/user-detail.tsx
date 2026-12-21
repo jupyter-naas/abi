@@ -1,5 +1,7 @@
 'use client';
 
+import { useFormatter, useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
 import { useState } from 'react';
 import { Activity, Clock, Eye, FileText, Layers, Repeat } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -28,20 +30,24 @@ export function UserDetailTab({
     `/users/${encodeURIComponent(filters.userId)}`,
     filters
   );
+  const t = useTranslations('analytics.userDetail');
+  const tc = useTranslations('analytics.common');
+  const text = useText();
+  const format = useFormatter();
   const [expandedSession, setExpandedSession] = useState<string | null>(null);
 
   if (loading && !data) return <LoadingBlock />;
   if (error)
     return (
       <Card
-        title="Could not load this user"
+        title={t('failed')}
         action={
           <button type="button" onClick={onClear} className="text-xs text-primary hover:underline">
-            Clear the user filter
+            {t('clearFilter')}
           </button>
         }
       >
-        <EmptyBlock>{status === 404 ? 'This user is not a member of this scope.' : error}</EmptyBlock>
+        <EmptyBlock>{status === 404 ? t('notInScope') : text(error)}</EmptyBlock>
       </Card>
     );
   if (!data) return null;
@@ -58,28 +64,28 @@ export function UserDetailTab({
     <div className="space-y-6">
       <div className="grid grid-cols-2 gap-4 md:grid-cols-3">
         <KpiCard
-          label="First seen"
-          value={formatRelative(data.first_seen)}
-          hint={formatDateTime(data.first_seen, timeZone)}
+          label={t('firstSeen')}
+          value={formatRelative(format, data.first_seen)}
+          hint={formatDateTime(format, data.first_seen, timeZone)}
           icon={Clock}
         />
         <KpiCard
-          label="Last seen"
-          value={formatRelative(data.last_seen)}
-          hint={formatDateTime(data.last_seen, timeZone)}
+          label={t('lastSeen')}
+          value={formatRelative(format, data.last_seen)}
+          hint={formatDateTime(format, data.last_seen, timeZone)}
           icon={Activity}
         />
-        <KpiCard label="Sessions" value={data.total_sessions} icon={Repeat} />
-        <KpiCard label="Page views" value={data.total_page_views} icon={Eye} />
+        <KpiCard label={t('sessions')} value={format.number(data.total_sessions)} icon={Repeat} />
+        <KpiCard label={t('pageViews')} value={format.number(data.total_page_views)} icon={Eye} />
         <KpiCard
-          label="Most visited page"
+          label={t('mostVisitedPage')}
           value={data.most_visited_page?.title ?? '—'}
-          hint={data.most_visited_page ? `${data.most_visited_page.views} views` : undefined}
+          hint={data.most_visited_page ? tc('views', { count: data.most_visited_page.views }) : undefined}
           icon={FileText}
         />
         <KpiCard
-          label="Workspaces used"
-          value={data.workspaces_used.length}
+          label={t('workspacesUsed')}
+          value={format.number(data.workspaces_used.length)}
           hint={data.workspaces_used.map((w) => w.name).join(', ') || undefined}
           icon={Layers}
         />
@@ -87,7 +93,7 @@ export function UserDetailTab({
 
       <div className="grid gap-6 lg:grid-cols-5">
         <div className="space-y-6 lg:col-span-2">
-          <Card title="Pages visited">
+          <Card title={t('pagesVisited')}>
             <BarList
               items={data.pages.map((p) => ({
                 key: p.page_path,
@@ -95,14 +101,14 @@ export function UserDetailTab({
                 sublabel: p.page_path,
                 value: p.views,
               }))}
-              valueLabel={(v) => `${v} views`}
-              emptyText="No pages visited."
+              valueLabel={(v) => tc('views', { count: v })}
+              emptyText={t('noPages')}
             />
           </Card>
           {workspaces && (
-            <Card title="Workspaces used">
+            <Card title={t('workspacesUsed')}>
               {data.workspaces_used.length === 0 ? (
-                <EmptyBlock>No workspaces.</EmptyBlock>
+                <EmptyBlock>{t('noWorkspaces')}</EmptyBlock>
               ) : (
                 <ul className="space-y-1.5">
                   {data.workspaces_used.map((w) => (
@@ -119,9 +125,9 @@ export function UserDetailTab({
         </div>
 
         <div className="lg:col-span-3">
-          <Card title="Session timeline" subtitle="Click a session to see its events">
+          <Card title={t('sessionTimeline')} subtitle={t('sessionTimelineHint')}>
             {data.sessions.length === 0 ? (
-              <EmptyBlock>No sessions.</EmptyBlock>
+              <EmptyBlock>{t('noSessions')}</EmptyBlock>
             ) : (
               <ul className="-mx-5 -my-5 divide-y divide-border/50">
                 {data.sessions.map((s) => {
@@ -142,10 +148,10 @@ export function UserDetailTab({
                           {s.events}
                         </span>
                         <div className="min-w-0 flex-1">
-                          <div className="font-medium text-foreground">{formatDateTime(s.started_at, timeZone)}</div>
+                          <div className="font-medium text-foreground">{formatDateTime(format, s.started_at, timeZone)}</div>
                           <div className="text-xs text-muted-foreground">
                             {workspaces && `${s.workspace_name ?? '—'} · `}
-                            {formatDuration(s.duration_seconds)} · {s.page_views} page views
+                            {formatDuration(format, s.duration_seconds)} · {t('pageViewsCount', { count: s.page_views })}
                           </div>
                         </div>
                         <span className="text-xs text-muted-foreground">
@@ -155,7 +161,7 @@ export function UserDetailTab({
                       {expanded && (
                         <ul className="bg-muted/20 py-2">
                           {events.length === 0 ? (
-                            <li className="px-5 py-2 text-xs text-muted-foreground">No events for this session in the period.</li>
+                            <li className="px-5 py-2 text-xs text-muted-foreground">{t('noSessionEvents')}</li>
                           ) : (
                             events
                               .slice()
@@ -165,7 +171,7 @@ export function UserDetailTab({
                                   <EventIcon name={e.event_name} size={11} />
                                   <span className="font-medium text-foreground">{formatEventName(e.event_name)}</span>
                                   {e.page_path && <span className="truncate text-muted-foreground">{e.page_path}</span>}
-                                  <span className="ml-auto text-muted-foreground">{formatTime(e.timestamp, timeZone)}</span>
+                                  <span className="ml-auto text-muted-foreground">{formatTime(format, e.timestamp, timeZone)}</span>
                                 </li>
                               ))
                           )}
@@ -180,7 +186,7 @@ export function UserDetailTab({
         </div>
       </div>
 
-      <Card title="Event history" subtitle={`${data.events.length} event(s)`}>
+      <Card title={t('eventHistory')} subtitle={tc('events', { count: data.events.length })}>
         <ul className="-mx-5 -my-5 divide-y divide-border/50">
           {data.events.slice(0, HISTORY_SHOWN).map((e) => (
             <li key={e.event_id} className="flex items-start gap-3 px-5 py-2.5 text-sm">
@@ -191,13 +197,13 @@ export function UserDetailTab({
                   {e.page_path ?? ''} {workspaces && e.workspace_name ? `· ${e.workspace_name}` : ''}
                 </div>
               </div>
-              <span className="whitespace-nowrap text-xs text-muted-foreground">{formatDateTime(e.timestamp, timeZone)}</span>
+              <span className="whitespace-nowrap text-xs text-muted-foreground">{formatDateTime(format, e.timestamp, timeZone)}</span>
             </li>
           ))}
         </ul>
         {data.events.length > HISTORY_SHOWN && (
           <div className="mt-3 text-center text-xs text-muted-foreground">
-            Showing the first {HISTORY_SHOWN} of {data.events.length} events.
+            {t('showingFirst', { shown: HISTORY_SHOWN, count: data.events.length })}
           </div>
         )}
       </Card>

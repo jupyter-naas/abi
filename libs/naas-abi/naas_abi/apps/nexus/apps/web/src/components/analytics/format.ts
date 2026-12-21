@@ -1,27 +1,30 @@
+import { relativeTime, type Formatter } from '@/i18n/format';
 import type { AnalyticsGranularity } from './types';
 
-export function formatDuration(seconds: number): string {
+/**
+ * Analytics' figures in the page's language: every helper takes the page's formatter
+ * (`useFormatter()`), so a French page reads "1 h 5 min" and "19 nov., 14:05".
+ */
+
+const unit = (format: Formatter, value: number, name: string) =>
+  format.number(value, { style: 'unit', unit: name, unitDisplay: 'narrow' });
+
+/** "1h 5m", "5m 9s", "9s" (in the page's units); an em dash without a duration. */
+export function formatDuration(format: Formatter, seconds: number): string {
   if (!seconds || seconds < 0) return '—';
   const h = Math.floor(seconds / 3600);
   const m = Math.floor((seconds % 3600) / 60);
   const s = Math.round(seconds % 60);
-  if (h > 0) return `${h}h ${m}m`;
-  if (m > 0) return `${m}m ${s}s`;
-  return `${s}s`;
+  if (h > 0) return `${unit(format, h, 'hour')} ${unit(format, m, 'minute')}`;
+  if (m > 0) return `${unit(format, m, 'minute')} ${unit(format, s, 'second')}`;
+  return unit(format, s, 'second');
 }
 
-export function formatRelative(iso: string, now: number = Date.now()): string {
-  const t = new Date(iso).getTime();
-  if (Number.isNaN(t)) return '—';
-  const diff = Math.max(0, now - t);
-  const s = Math.floor(diff / 1000);
-  if (s < 60) return `${s}s ago`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m ago`;
-  const h = Math.floor(m / 60);
-  if (h < 24) return `${h}h ago`;
-  const d = Math.floor(h / 24);
-  return `${d}d ago`;
+/** "3 minutes ago"; an em dash for an unreadable date. */
+export function formatRelative(format: Formatter, iso: string, now: number = Date.now()): string {
+  const at = new Date(iso).getTime();
+  if (Number.isNaN(at)) return '—';
+  return relativeTime(format, Math.min(at, now), now);
 }
 
 /** A valid IANA timezone, or undefined (the browser's) when the name is unknown here. */
@@ -36,10 +39,10 @@ export function safeTimeZone(timeZone: string | null | undefined): string | unde
 }
 
 /** A timestamp as "Nov 19, 14:05", in the organization's timezone. */
-export function formatDateTime(iso: string, timeZone?: string): string {
+export function formatDateTime(format: Formatter, iso: string, timeZone?: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString(undefined, {
+  return format.dateTime(d, {
     month: 'short',
     day: 'numeric',
     hour: '2-digit',
@@ -49,10 +52,10 @@ export function formatDateTime(iso: string, timeZone?: string): string {
 }
 
 /** A timestamp's time of day ("14:05:09"), in the organization's timezone. */
-export function formatTime(iso: string, timeZone?: string): string {
+export function formatTime(format: Formatter, iso: string, timeZone?: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleTimeString(undefined, {
+  return format.dateTime(d, {
     hour: '2-digit',
     minute: '2-digit',
     second: '2-digit',
@@ -60,10 +63,9 @@ export function formatTime(iso: string, timeZone?: string): string {
   });
 }
 
-export function formatNumber(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
-  return n.toLocaleString();
+/** "950", "1.2K", "3.4M": a count, compact from a thousand. */
+export function formatNumber(format: Formatter, n: number): string {
+  return format.number(n, { notation: 'compact', maximumFractionDigits: 1 });
 }
 
 /**
@@ -71,21 +73,24 @@ export function formatNumber(n: number): string {
  * (`YYYY-MM-DDTHH` hourly, `YYYY-MM-DD` daily), so they are read as wall-clock values and
  * never shifted to the browser's timezone. `full` is the tooltip's longer form.
  */
-export function formatBucket(bucket: string, granularity: AnalyticsGranularity, full = false): string {
+export function formatBucket(format: Formatter, bucket: string, granularity: AnalyticsGranularity, full = false): string {
   const match = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}))?/.exec(bucket);
   if (!match) return bucket;
   const [, y, mo, d, h] = match;
-  const day = new Date(Date.UTC(Number(y), Number(mo) - 1, Number(d)));
   const hour = h === undefined ? null : Number(h);
+  const day = new Date(Date.UTC(Number(y), Number(mo) - 1, Number(d), hour ?? 0));
   if (granularity === 'hour' && hour !== null) {
-    const hh = `${String(hour).padStart(2, '0')}:00`;
-    if (!full) return hh;
-    return `${day.toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' })} ${hh}`;
+    return format.dateTime(
+      day,
+      full
+        ? { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'UTC' }
+        : { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' },
+    );
   }
-  return day.toLocaleDateString(
-    undefined,
+  return format.dateTime(
+    day,
     full
       ? { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' }
-      : { month: 'short', day: 'numeric', timeZone: 'UTC' }
+      : { month: 'short', day: 'numeric', timeZone: 'UTC' },
   );
 }

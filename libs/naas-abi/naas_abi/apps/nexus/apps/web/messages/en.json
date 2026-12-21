@@ -1029,6 +1029,35 @@
         "pseudo": "Pseudo-language (development)",
         "saveFailed": "Could not save your language to your account"
       }
+    },
+    "usage": {
+      "title": "Usage",
+      "subtitle": "Your activity across organizations and workspaces.",
+      "periods": {
+        "this_week": "This week",
+        "this_month": "This month",
+        "this_year": "This year"
+      },
+      "loadFailed": "Could not load usage.",
+      "loading": "Loading usage…",
+      "events": "Events",
+      "pageViews": "Page Views",
+      "topPage": "Top Page",
+      "views": "{count, plural, one {# view} other {# views}}",
+      "overview": "Overview",
+      "overviewSubtitle": "{count, plural, one {# event} other {# events}} in highlighted days · Last year of activity{hasNote, select, true { · {note}} other {}}",
+      "historyNote": "Activity recorded since {date}",
+      "noActivityYet": "No activity yet",
+      "feed": "Feed",
+      "feedSubtitle": "Your events in the period, newest first",
+      "noActivity": "No activity in this period",
+      "dayTooltip": "{count, plural, one {# event} other {# events}} on {date}",
+      "calendar": {
+        "label": "Daily activity over the last year",
+        "intensity": "Activity intensity",
+        "less": "Less",
+        "more": "More"
+      }
     }
   },
   "chat": {},
@@ -1356,7 +1385,268 @@
       "noFields": "This event carries no field of its own."
     }
   },
-  "analytics": {},
+  "analytics": {
+    "requestFailed": "Request failed ({status})",
+    "periods": {
+      "today": "Today",
+      "yesterday": "Yesterday",
+      "this_week": "This week",
+      "this_month": "This month"
+    },
+    "periodControl": {
+      "label": "Period",
+      "timeZone": "Times in {timeZone}"
+    },
+    "tabs": {
+      "overview": "Overview",
+      "users": "Users",
+      "sessions": "Sessions",
+      "pages": "Pages",
+      "workspaces": "Workspaces",
+      "chats": "Chats",
+      "events": "Events"
+    },
+    "section": {
+      "accessFailed": "The analytics access could not be read.",
+      "refusedTitle": "You cannot read these analytics",
+      "refusedDescription": "Your role and policies do not let you read this {scope, select, organization {organization’s} other {workspace’s}} analytics. Its owners and admins can.",
+      "includeAdmins": "Include admins",
+      "includeAdminsTitle": "Count the platform admins’ visits too (platform admins only)",
+      "views": "Analytics views"
+    },
+    "activity": {
+      "categories": {
+        "activity": "Actions",
+        "interaction": "Navigation",
+        "access": "Access checks",
+        "system": "System"
+      },
+      "outcomes": {
+        "denied": "Denied",
+        "failure": "Failed"
+      },
+      "services": {
+        "iam": "Access",
+        "identity": "Identity",
+        "object_storage": "Files",
+        "platform": "Platform",
+        "model_registry": "Models"
+      },
+      "categoriesLabel": "Event categories",
+      "allTypes": "All event types",
+      "searchTypes": "Search event types…",
+      "clearType": "Clear the event type filter",
+      "outcome": "Outcome",
+      "anyOutcome": "Any outcome",
+      "shownOf": "{shown, number} of {total, number}"
+    },
+    "filters": {
+      "dialog": "Filter: {label}",
+      "noMatches": "No matches.",
+      "allUsers": "All users",
+      "searchUsers": "Search by email…",
+      "clearUser": "Clear the user filter",
+      "allWorkspaces": "All workspaces",
+      "searchWorkspaces": "Search workspaces…",
+      "clearWorkspace": "Clear the workspace filter"
+    },
+    "chart": {
+      "noData": "No data",
+      "point": "<value>{count, number}</value> {unit, select, chats {{count, plural, one {chat} other {chats}}} messages {{count, plural, one {message} other {messages}}} sessions {{count, plural, one {session} other {sessions}}} users {{count, plural, one {user} other {users}}} other {{count, plural, one {event} other {events}}}}"
+    },
+    "common": {
+      "events": "{count, plural, one {# event} other {# events}}",
+      "views": "{count, plural, one {# view} other {# views}}",
+      "tryAnother": "Try another period or remove the filters."
+    },
+    "overview": {
+      "activeUsers": "Active users",
+      "sessions": "Sessions",
+      "sessionsPerUser": "Avg. sessions / user",
+      "pageViews": "Page views",
+      "sessionDuration": "Avg. session duration",
+      "returningUsers": "Returning users",
+      "workspacesUsed": "Workspaces used",
+      "mostActiveWorkspace": "Most active workspace",
+      "emptyTitle": "No activity in this period",
+      "sessionsOverTime": "Sessions over time",
+      "sessionsOverTimeHint": "Distinct sessions {granularity, select, hour {per hour} other {per day}}",
+      "usersOverTime": "Active users over time",
+      "usersOverTimeHint": "Users with at least one event {granularity, select, hour {per hour} other {per day}}",
+      "topUsers": "Top users by activity",
+      "topUsersHint": "Click a user to see their activity",
+      "admin": "{email} (admin)",
+      "userSublabel": "{sessions, plural, one {# session} other {# sessions}} · {views, plural, one {# view} other {# views}}",
+      "topPages": "Most viewed pages",
+      "workspaceActivity": "Workspace activity",
+      "workspaceSublabel": "{users, plural, one {# user} other {# users}} · {sessions, plural, one {# session} other {# sessions}}",
+      "recentActivity": "Recent activity",
+      "recentActivityHint": "Most recent events of the members",
+      "noRecentEvents": "No recent events.",
+      "anonymous": "anonymous"
+    },
+    "chats": {
+      "chats": "Chats",
+      "messages": "Messages",
+      "likes": "Likes",
+      "dislikes": "Dislikes",
+      "agentsUsed": "Agents used",
+      "mostUsedAgent": "Most used agent",
+      "toolsUsed": "Tools used",
+      "mostUsedTool": "Most used tool",
+      "emptyTitle": "No chat activity in this period",
+      "chatsOverTime": "Chats over time",
+      "chatsOverTimeHint": "Conversations {granularity, select, hour {per hour} other {per day}}",
+      "messagesOverTime": "Messages over time",
+      "messagesOverTimeHint": "Messages sent {granularity, select, hour {per hour} other {per day}}",
+      "agentUsage": "Agent usage",
+      "agentUsageHint": "Messages per agent — click to filter the conversations",
+      "agentChats": "{count, plural, one {# chat} other {# chats}}",
+      "messagesShort": "{count, plural, one {# msg} other {# msgs}}",
+      "noAgentData": "No agent data.",
+      "toolUsage": "Tool usage",
+      "toolUsageHint": "Most invoked tools — click to filter the conversations",
+      "uses": "{count, plural, one {# use} other {# uses}}",
+      "noToolData": "No tool data.",
+      "conversations": "Conversations",
+      "conversationsHint": "{count, plural, one {# conversation} other {# conversations}} in this period{readable, select, true { — click one to read it} other {}}",
+      "metadataOnlyTitle": "Reading or exporting messages needs the ReadAnalyticsConversation right",
+      "metadataOnly": "Metadata only"
+    },
+    "chatDetail": {
+      "backTitle": "Back to the conversations",
+      "conversation": "Conversation",
+      "copyTitle": "Copy as text",
+      "loading": "Loading conversation…",
+      "forbidden": "You may see this conversation’s figures, not its messages.",
+      "notInScope": "This conversation is not in this scope.",
+      "subtitle": "{count, plural, one {# message} other {# messages}} · agent: {agent}",
+      "noMessages": "Conversation has no stored messages.",
+      "liked": "Liked",
+      "disliked": "Disliked",
+      "empty": "(empty)",
+      "feedbackType": "Type:",
+      "severity": "Severity:",
+      "severityValue": "{severity}/5",
+      "detail": "Detail:",
+      "feedbackTypes": {
+        "inaccurate": "Inaccurate response",
+        "off_topic": "Off topic",
+        "hallucination": "Hallucination / made-up information",
+        "incomplete": "Incomplete response",
+        "unjustified_refusal": "Unjustified refusal",
+        "tone": "Inappropriate style or tone",
+        "harmful": "Harmful or problematic content",
+        "other": "Other"
+      }
+    },
+    "conversations": {
+      "columns": {
+        "title": "Conversation",
+        "user_email": "User",
+        "agents": "Agents",
+        "tools": "Tools",
+        "message_count": "Messages",
+        "likes": "Likes",
+        "dislikes": "Dislikes",
+        "last_message_at": "Last message"
+      },
+      "noUser": "(no user)",
+      "noAgent": "(no agent)",
+      "noTools": "(no tools)",
+      "noDate": "(no date)",
+      "searchValues": "Search values…",
+      "selectAll": "(Select All)",
+      "noValues": "No values",
+      "allSelected": "All selected",
+      "selectedOf": "{selected, number} / {total, number}",
+      "ok": "OK",
+      "rowsShown": "{shown, number} of {total, plural, one {# row} other {# rows}} shown",
+      "clearFilters": "Clear all filters",
+      "filterActive": "Filter active ({count, plural, one {# value} other {# values}})",
+      "filter": "Filter",
+      "noMatch": "No conversations match the current filters.",
+      "noResults": "No results",
+      "range": "{from, number}–{to, number} of {count, plural, one {# conversation} other {# conversations}}",
+      "rows": "Rows:"
+    },
+    "userDetail": {
+      "failed": "Could not load this user",
+      "clearFilter": "Clear the user filter",
+      "notInScope": "This user is not a member of this scope.",
+      "firstSeen": "First seen",
+      "lastSeen": "Last seen",
+      "sessions": "Sessions",
+      "pageViews": "Page views",
+      "mostVisitedPage": "Most visited page",
+      "workspacesUsed": "Workspaces used",
+      "pagesVisited": "Pages visited",
+      "noPages": "No pages visited.",
+      "noWorkspaces": "No workspaces.",
+      "sessionTimeline": "Session timeline",
+      "sessionTimelineHint": "Click a session to see its events",
+      "noSessions": "No sessions.",
+      "pageViewsCount": "{count, plural, one {# page view} other {# page views}}",
+      "noSessionEvents": "No events for this session in the period.",
+      "eventHistory": "Event history",
+      "showingFirst": "Showing the first {shown, number} of {count, plural, one {# event} other {# events}}."
+    },
+    "sessions": {
+      "title": "Sessions",
+      "subtitle": "{count, plural, one {# session} other {# sessions}} in this period",
+      "noMatch": "No sessions match these filters.",
+      "columns": {
+        "user": "User",
+        "workspace": "Workspace",
+        "started": "Started",
+        "duration": "Duration",
+        "pageViews": "Page views",
+        "events": "Events",
+        "device": "Device"
+      },
+      "showingFirst": "Showing the first {shown, number} of {count, plural, one {# session} other {# sessions}}."
+    },
+    "users": {
+      "emptyTitle": "No users",
+      "emptyDescription": "No member activity in this period.",
+      "title": "Users",
+      "subtitle": "Click a row to see that user’s activity",
+      "columns": {
+        "user": "User",
+        "sessions": "Sessions",
+        "pageViews": "Page views",
+        "workspaces": "Workspaces",
+        "events": "Events",
+        "lastSeen": "Last seen"
+      },
+      "adminTitle": "Platform admin, counted because the admins are included",
+      "admin": "Admin"
+    },
+    "workspaces": {
+      "title": "Workspaces",
+      "subtitle": "Activity per workspace in this period",
+      "empty": "No workspace activity.",
+      "figures": {
+        "users": "Users",
+        "sessions": "Sessions",
+        "events": "Events"
+      }
+    },
+    "pages": {
+      "title": "Pages",
+      "subtitle": "Page views and unique visitors",
+      "empty": "No page views in this period.",
+      "sublabel": "{path} · {count, plural, one {# unique user} other {# unique users}}"
+    },
+    "events": {
+      "overTime": "Events over time",
+      "matching": "{count, plural, one {# event} other {# events}} matching the filters",
+      "stream": "Event stream",
+      "streamHint": "Most recent events matching the filters",
+      "empty": "No events in this period."
+    },
+    "redirecting": "Redirecting…"
+  },
   "requests": {
     "title": "Requests",
     "badge": "{count, plural, one {# request} other {# requests}}",

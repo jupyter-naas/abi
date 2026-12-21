@@ -1029,6 +1029,35 @@
         "pseudo": "Pseudo-langue (développement)",
         "saveFailed": "Impossible d’enregistrer votre langue sur votre compte"
       }
+    },
+    "usage": {
+      "title": "Utilisation",
+      "subtitle": "Votre activité dans les organisations et les espaces de travail.",
+      "periods": {
+        "this_week": "Cette semaine",
+        "this_month": "Ce mois-ci",
+        "this_year": "Cette année"
+      },
+      "loadFailed": "Impossible de charger l’utilisation.",
+      "loading": "Chargement de l’utilisation…",
+      "events": "Événements",
+      "pageViews": "Pages vues",
+      "topPage": "Page principale",
+      "views": "{count, plural, one {# vue} other {# vues}}",
+      "overview": "Vue d’ensemble",
+      "overviewSubtitle": "{count, plural, one {# événement} other {# événements}} dans les jours mis en évidence · Dernière année d’activité{hasNote, select, true { · {note}} other {}}",
+      "historyNote": "Activité enregistrée depuis le {date}",
+      "noActivityYet": "Aucune activité pour l’instant",
+      "feed": "Flux",
+      "feedSubtitle": "Vos événements sur la période, du plus récent au plus ancien",
+      "noActivity": "Aucune activité sur cette période",
+      "dayTooltip": "{count, plural, one {# événement} other {# événements}} le {date}",
+      "calendar": {
+        "label": "Activité quotidienne sur la dernière année",
+        "intensity": "Intensité de l’activité",
+        "less": "Moins",
+        "more": "Plus"
+      }
     }
   },
   "chat": {},
@@ -1145,11 +1174,11 @@
       "label": "Vues de l’activité",
       "overview": {
         "label": "Vue d’ensemble",
-        "description": "Ce qui s’est passé sur une période : ses événements, ses acteurs et ses erreurs, par service"
+        "description": "Ce qui s’est passé sur une période : ses événements, ses acteurs et ses erreurs, par service"
       },
       "events": {
         "label": "Événements",
-        "description": "Le journal des événements, du plus récent au plus ancien, en tableau, en liste ou en graphe : ouvrez un événement pour voir ses champs, sa charge utile, son graphe et sa trace"
+        "description": "Le journal des événements, du plus récent au plus ancien, en tableau, en liste ou en graphe : ouvrez un événement pour voir ses champs, sa charge utile, son graphe et sa trace"
       },
       "types": {
         "label": "Types",
@@ -1167,13 +1196,13 @@
       }
     },
     "header": {
-      "liveOff": "Le direct suit le présent : revenez à maintenant",
-      "adminOnTitle": "Administration : seulement les modifications apportées aux accès et à la plateforme. Cliquez pour voir tous les événements.",
-      "adminOffTitle": "Seulement les modifications apportées aux accès et à la plateforme : qui a modifié quoi, et avec quel résultat",
+      "liveOff": "Le direct suit le présent : revenez à maintenant",
+      "adminOnTitle": "Administration : seulement les modifications apportées aux accès et à la plateforme. Cliquez pour voir tous les événements.",
+      "adminOffTitle": "Seulement les modifications apportées aux accès et à la plateforme : qui a modifié quoi, et avec quel résultat",
       "administration": "Administration",
-      "refreshTitle": "Actualiser : relire la période et les événements"
+      "refreshTitle": "Actualiser : relire la période et les événements"
     },
-    "typesFailed": "Impossible de lire les types d’événements : {reason}",
+    "typesFailed": "Impossible de lire les types d’événements : {reason}",
     "frame": {
       "label": "Période",
       "window": "{hours} h",
@@ -1198,7 +1227,7 @@
       "label": "Chronologie par service",
       "legend": "Services",
       "events": "{count, plural, one {# événement} other {# événements}}",
-      "barTitle": "{at} : {count}"
+      "barTitle": "{at} : {count}"
     },
     "overview": {
       "lastEvents": "Derniers événements",
@@ -1206,16 +1235,16 @@
       "activeActors": "Acteurs les plus actifs",
       "actorEvents": "{count, plural, one {# événement} other {# événements}}",
       "noActor": "Aucun événement de cette période ne nomme un utilisateur.",
-      "logFailed": "Impossible de lire le journal des événements : {reason}",
+      "logFailed": "Impossible de lire le journal des événements : {reason}",
       "reading": "Lecture de la période…",
-      "truncated": "Cette période contient plus d’événements qu’un résumé n’en lit : les chiffres portent sur les {count, number} premiers. Choisissez une période plus courte ou un type.",
+      "truncated": "Cette période contient plus d’événements qu’un résumé n’en lit : les chiffres portent sur les {count, number} premiers. Choisissez une période plus courte ou un type.",
       "emptyTitle": "Aucun événement {period}",
       "emptyDescription": "Choisissez une autre période, ou tous les types d’événements."
     },
     "events": {
       "label": "Événements",
       "count": "{scope, select, admin {{count, plural, one {# modification{loaded, select, true { chargée} other {}}} other {# modifications{loaded, select, true { chargées} other {}}}}} other {{count, plural, one {# événement{loaded, select, true { chargé} other {}}} other {# événements{loaded, select, true { chargés} other {}}}}}}",
-      "failed": "Impossible de lire le journal des événements : {reason}",
+      "failed": "Impossible de lire le journal des événements : {reason}",
       "reading": "Lecture du journal des événements…",
       "noMatch": "{scope, select, admin {Aucune modification ne correspond} other {Aucun événement ne correspond}}",
       "noMatchDescription": "Modifiez les filtres ou la recherche.",
@@ -1291,9 +1320,9 @@
       "live": "Direct",
       "paused": "En pause",
       "unavailable": "Direct indisponible",
-      "pausedHint": "En pause : {noun, select, requests {les nouvelles requêtes attendent} other {les nouveaux événements attendent}} Direct ou Actualiser",
+      "pausedHint": "En pause : {noun, select, requests {les nouvelles requêtes attendent} other {les nouveaux événements attendent}} Direct ou Actualiser",
       "unavailableHint": "{reason}. Cliquez pour actualiser et réessayer le direct.",
-      "liveHint": "Direct : {noun, select, requests {les nouvelles requêtes apparaissent} other {les nouveaux événements apparaissent}} à mesure qu’ils sont stockés. Cliquez pour mettre en pause.",
+      "liveHint": "Direct : {noun, select, requests {les nouvelles requêtes apparaissent} other {les nouveaux événements apparaissent}} à mesure qu’ils sont stockés. Cliquez pour mettre en pause.",
       "connecting": "Connexion…",
       "cannotStream": "Le journal ne peut pas être diffusé",
       "adminRequired": "Rôle d’administrateur de la plateforme requis"
@@ -1304,11 +1333,11 @@
       "count": "{drawn, number} sur {matched, plural, one {# processus} other {# processus}} dessinés, à partir {rows, plural, one {du # événement le plus récent} other {des # événements les plus récents}}"
     },
     "emits": {
-      "heartbeat": "Aucun événement : un battement de cœur, seuls ses refus sont enregistrés (ActionDenied)",
-      "performed": "Aucun événement propre : IAM l’enregistre comme ActionPerformed",
-      "read": "Aucun événement : une lecture autorisée n’est pas enregistrée",
-      "chipTitle": "{type} : ouvrir ses événements dans Activité.",
-      "note": "Les types d’événements de chaque action ; ouvrez-en un dans Activité pour voir ses événements."
+      "heartbeat": "Aucun événement : un battement de cœur, seuls ses refus sont enregistrés (ActionDenied)",
+      "performed": "Aucun événement propre : IAM l’enregistre comme ActionPerformed",
+      "read": "Aucun événement : une lecture autorisée n’est pas enregistrée",
+      "chipTitle": "{type} : ouvrir ses événements dans Activité.",
+      "note": "Les types d’événements de chaque action ; ouvrez-en un dans Activité pour voir ses événements."
     },
     "authorization": {
       "allowed": "Autorisé",
@@ -1317,13 +1346,13 @@
       "sameCall": "Dans le même appel",
       "authorizedBy": "Autorisé par",
       "heading": "Autorisation",
-      "noRecord": "Aucun enregistrement d’autorisation pour cet événement. IAM enregistre les actions d’écriture et d’administration qu’il a autorisées et chaque refus ; une lecture autorisée, le compte propre du moteur, un enregistrement écarté par échantillonnage ou un événement antérieur au journal des actions n’en ont pas.",
-      "noTrace": "Cet événement ne nomme aucune trace : son autorisation est introuvable.",
+      "noRecord": "Aucun enregistrement d’autorisation pour cet événement. IAM enregistre les actions d’écriture et d’administration qu’il a autorisées et chaque refus ; une lecture autorisée, le compte propre du moteur, un enregistrement écarté par échantillonnage ou un événement antérieur au journal des actions n’en ont pas.",
+      "noTrace": "Cet événement ne nomme aucune trace : son autorisation est introuvable.",
       "looking": "Recherche de l’enregistrement d’IAM…",
-      "failed": "Impossible de lire son autorisation : {reason}",
-      "unavailable": "Le journal des événements est illisible : son autorisation est introuvable.",
+      "failed": "Impossible de lire son autorisation : {reason}",
+      "unavailable": "Le journal des événements est illisible : son autorisation est introuvable.",
       "askSimulator": "Interroger le Simulateur sur {action}",
-      "others": "{count, plural, one {# autre action enregistrée} other {# autres actions enregistrées}} dans cet appel : {actions}",
+      "others": "{count, plural, one {# autre action enregistrée} other {# autres actions enregistrées}} dans cet appel : {actions}",
       "action": "Action",
       "decision": "Décision",
       "policy": "Stratégie",
@@ -1356,25 +1385,286 @@
       "noFields": "Cet événement ne porte aucun champ propre."
     }
   },
-  "analytics": {},
+  "analytics": {
+    "requestFailed": "La requête a échoué ({status})",
+    "periods": {
+      "today": "Aujourd’hui",
+      "yesterday": "Hier",
+      "this_week": "Cette semaine",
+      "this_month": "Ce mois-ci"
+    },
+    "periodControl": {
+      "label": "Période",
+      "timeZone": "Heures en {timeZone}"
+    },
+    "tabs": {
+      "overview": "Vue d’ensemble",
+      "users": "Utilisateurs",
+      "sessions": "Sessions",
+      "pages": "Pages",
+      "workspaces": "Espaces de travail",
+      "chats": "Chats",
+      "events": "Événements"
+    },
+    "section": {
+      "accessFailed": "L’accès aux statistiques n’a pas pu être lu.",
+      "refusedTitle": "Vous ne pouvez pas lire ces statistiques",
+      "refusedDescription": "Votre rôle et vos stratégies ne vous permettent pas de lire les statistiques {scope, select, organization {de cette organisation} other {de cet espace de travail}}. Ses propriétaires et administrateurs le peuvent.",
+      "includeAdmins": "Inclure les administrateurs",
+      "includeAdminsTitle": "Compter aussi les visites des administrateurs de la plateforme (réservé aux administrateurs de la plateforme)",
+      "views": "Vues des statistiques"
+    },
+    "activity": {
+      "categories": {
+        "activity": "Actions",
+        "interaction": "Navigation",
+        "access": "Contrôles d’accès",
+        "system": "Système"
+      },
+      "outcomes": {
+        "denied": "Refusé",
+        "failure": "Échoué"
+      },
+      "services": {
+        "iam": "Accès",
+        "identity": "Identité",
+        "object_storage": "Fichiers",
+        "platform": "Plateforme",
+        "model_registry": "Modèles"
+      },
+      "categoriesLabel": "Catégories d’événements",
+      "allTypes": "Tous les types d’événements",
+      "searchTypes": "Rechercher des types d’événements…",
+      "clearType": "Effacer le filtre de type d’événement",
+      "outcome": "Résultat",
+      "anyOutcome": "Tous les résultats",
+      "shownOf": "{shown, number} sur {total, number}"
+    },
+    "filters": {
+      "dialog": "Filtre : {label}",
+      "noMatches": "Aucune correspondance.",
+      "allUsers": "Tous les utilisateurs",
+      "searchUsers": "Rechercher par e-mail…",
+      "clearUser": "Effacer le filtre d’utilisateur",
+      "allWorkspaces": "Tous les espaces de travail",
+      "searchWorkspaces": "Rechercher des espaces de travail…",
+      "clearWorkspace": "Effacer le filtre d’espace de travail"
+    },
+    "chart": {
+      "noData": "Aucune donnée",
+      "point": "<value>{count, number}</value> {unit, select, chats {{count, plural, one {chat} other {chats}}} messages {{count, plural, one {message} other {messages}}} sessions {{count, plural, one {session} other {sessions}}} users {{count, plural, one {utilisateur} other {utilisateurs}}} other {{count, plural, one {événement} other {événements}}}}"
+    },
+    "common": {
+      "events": "{count, plural, one {# événement} other {# événements}}",
+      "views": "{count, plural, one {# vue} other {# vues}}",
+      "tryAnother": "Essayez une autre période ou retirez les filtres."
+    },
+    "overview": {
+      "activeUsers": "Utilisateurs actifs",
+      "sessions": "Sessions",
+      "sessionsPerUser": "Sessions moy. par utilisateur",
+      "pageViews": "Pages vues",
+      "sessionDuration": "Durée moy. d’une session",
+      "returningUsers": "Utilisateurs récurrents",
+      "workspacesUsed": "Espaces de travail utilisés",
+      "mostActiveWorkspace": "Espace de travail le plus actif",
+      "emptyTitle": "Aucune activité sur cette période",
+      "sessionsOverTime": "Sessions dans le temps",
+      "sessionsOverTimeHint": "Sessions distinctes {granularity, select, hour {par heure} other {par jour}}",
+      "usersOverTime": "Utilisateurs actifs dans le temps",
+      "usersOverTimeHint": "Utilisateurs ayant au moins un événement {granularity, select, hour {par heure} other {par jour}}",
+      "topUsers": "Utilisateurs les plus actifs",
+      "topUsersHint": "Cliquez sur un utilisateur pour voir son activité",
+      "admin": "{email} (administrateur)",
+      "userSublabel": "{sessions, plural, one {# session} other {# sessions}} · {views, plural, one {# vue} other {# vues}}",
+      "topPages": "Pages les plus vues",
+      "workspaceActivity": "Activité des espaces de travail",
+      "workspaceSublabel": "{users, plural, one {# utilisateur} other {# utilisateurs}} · {sessions, plural, one {# session} other {# sessions}}",
+      "recentActivity": "Activité récente",
+      "recentActivityHint": "Les événements les plus récents des membres",
+      "noRecentEvents": "Aucun événement récent.",
+      "anonymous": "anonyme"
+    },
+    "chats": {
+      "chats": "Chats",
+      "messages": "Messages",
+      "likes": "J’aime",
+      "dislikes": "Je n’aime pas",
+      "agentsUsed": "Agents utilisés",
+      "mostUsedAgent": "Agent le plus utilisé",
+      "toolsUsed": "Outils utilisés",
+      "mostUsedTool": "Outil le plus utilisé",
+      "emptyTitle": "Aucune activité de chat sur cette période",
+      "chatsOverTime": "Chats dans le temps",
+      "chatsOverTimeHint": "Conversations {granularity, select, hour {par heure} other {par jour}}",
+      "messagesOverTime": "Messages dans le temps",
+      "messagesOverTimeHint": "Messages envoyés {granularity, select, hour {par heure} other {par jour}}",
+      "agentUsage": "Utilisation des agents",
+      "agentUsageHint": "Messages par agent — cliquez pour filtrer les conversations",
+      "agentChats": "{count, plural, one {# chat} other {# chats}}",
+      "messagesShort": "{count, plural, one {# msg} other {# msgs}}",
+      "noAgentData": "Aucune donnée d’agent.",
+      "toolUsage": "Utilisation des outils",
+      "toolUsageHint": "Outils les plus appelés — cliquez pour filtrer les conversations",
+      "uses": "{count, plural, one {# utilisation} other {# utilisations}}",
+      "noToolData": "Aucune donnée d’outil.",
+      "conversations": "Conversations",
+      "conversationsHint": "{count, plural, one {# conversation} other {# conversations}} sur cette période{readable, select, true { — cliquez sur l’une d’elles pour la lire} other {}}",
+      "metadataOnlyTitle": "Lire ou exporter les messages nécessite le droit ReadAnalyticsConversation",
+      "metadataOnly": "Métadonnées seulement"
+    },
+    "chatDetail": {
+      "backTitle": "Retour aux conversations",
+      "conversation": "Conversation",
+      "copyTitle": "Copier en texte",
+      "loading": "Chargement de la conversation…",
+      "forbidden": "Vous pouvez voir les chiffres de cette conversation, pas ses messages.",
+      "notInScope": "Cette conversation n’est pas dans ce périmètre.",
+      "subtitle": "{count, plural, one {# message} other {# messages}} · agent : {agent}",
+      "noMessages": "La conversation n’a aucun message enregistré.",
+      "liked": "Aimé",
+      "disliked": "Pas aimé",
+      "empty": "(vide)",
+      "feedbackType": "Type :",
+      "severity": "Gravité :",
+      "severityValue": "{severity}/5",
+      "detail": "Détail :",
+      "feedbackTypes": {
+        "inaccurate": "Réponse inexacte",
+        "off_topic": "Hors sujet",
+        "hallucination": "Hallucination / information inventée",
+        "incomplete": "Réponse incomplète",
+        "unjustified_refusal": "Refus injustifié",
+        "tone": "Style ou ton inapproprié",
+        "harmful": "Contenu nuisible ou problématique",
+        "other": "Autre"
+      }
+    },
+    "conversations": {
+      "columns": {
+        "title": "Conversation",
+        "user_email": "Utilisateur",
+        "agents": "Agents",
+        "tools": "Outils",
+        "message_count": "Messages",
+        "likes": "J’aime",
+        "dislikes": "Je n’aime pas",
+        "last_message_at": "Dernier message"
+      },
+      "noUser": "(aucun utilisateur)",
+      "noAgent": "(aucun agent)",
+      "noTools": "(aucun outil)",
+      "noDate": "(aucune date)",
+      "searchValues": "Rechercher des valeurs…",
+      "selectAll": "(Tout sélectionner)",
+      "noValues": "Aucune valeur",
+      "allSelected": "Tout est sélectionné",
+      "selectedOf": "{selected, number} / {total, number}",
+      "ok": "OK",
+      "rowsShown": "{shown, number} sur {total, plural, one {# ligne affichée} other {# lignes affichées}}",
+      "clearFilters": "Effacer tous les filtres",
+      "filterActive": "Filtre actif ({count, plural, one {# valeur} other {# valeurs}})",
+      "filter": "Filtrer",
+      "noMatch": "Aucune conversation ne correspond aux filtres actuels.",
+      "noResults": "Aucun résultat",
+      "range": "{from, number}–{to, number} sur {count, plural, one {# conversation} other {# conversations}}",
+      "rows": "Lignes :"
+    },
+    "userDetail": {
+      "failed": "Impossible de charger cet utilisateur",
+      "clearFilter": "Effacer le filtre d’utilisateur",
+      "notInScope": "Cet utilisateur n’est pas membre de ce périmètre.",
+      "firstSeen": "Vu pour la première fois",
+      "lastSeen": "Vu pour la dernière fois",
+      "sessions": "Sessions",
+      "pageViews": "Pages vues",
+      "mostVisitedPage": "Page la plus visitée",
+      "workspacesUsed": "Espaces de travail utilisés",
+      "pagesVisited": "Pages visitées",
+      "noPages": "Aucune page visitée.",
+      "noWorkspaces": "Aucun espace de travail.",
+      "sessionTimeline": "Chronologie des sessions",
+      "sessionTimelineHint": "Cliquez sur une session pour voir ses événements",
+      "noSessions": "Aucune session.",
+      "pageViewsCount": "{count, plural, one {# page vue} other {# pages vues}}",
+      "noSessionEvents": "Aucun événement pour cette session sur la période.",
+      "eventHistory": "Historique des événements",
+      "showingFirst": "Affichage des {shown, number} premiers sur {count, plural, one {# événement} other {# événements}}."
+    },
+    "sessions": {
+      "title": "Sessions",
+      "subtitle": "{count, plural, one {# session} other {# sessions}} sur cette période",
+      "noMatch": "Aucune session ne correspond à ces filtres.",
+      "columns": {
+        "user": "Utilisateur",
+        "workspace": "Espace de travail",
+        "started": "Début",
+        "duration": "Durée",
+        "pageViews": "Pages vues",
+        "events": "Événements",
+        "device": "Appareil"
+      },
+      "showingFirst": "Affichage des {shown, number} premières sur {count, plural, one {# session} other {# sessions}}."
+    },
+    "users": {
+      "emptyTitle": "Aucun utilisateur",
+      "emptyDescription": "Aucune activité des membres sur cette période.",
+      "title": "Utilisateurs",
+      "subtitle": "Cliquez sur une ligne pour voir l’activité de cet utilisateur",
+      "columns": {
+        "user": "Utilisateur",
+        "sessions": "Sessions",
+        "pageViews": "Pages vues",
+        "workspaces": "Espaces de travail",
+        "events": "Événements",
+        "lastSeen": "Vu pour la dernière fois"
+      },
+      "adminTitle": "Administrateur de la plateforme, compté car les administrateurs sont inclus",
+      "admin": "Admin"
+    },
+    "workspaces": {
+      "title": "Espaces de travail",
+      "subtitle": "Activité par espace de travail sur cette période",
+      "empty": "Aucune activité dans les espaces de travail.",
+      "figures": {
+        "users": "Utilisateurs",
+        "sessions": "Sessions",
+        "events": "Événements"
+      }
+    },
+    "pages": {
+      "title": "Pages",
+      "subtitle": "Pages vues et visiteurs uniques",
+      "empty": "Aucune page vue sur cette période.",
+      "sublabel": "{path} · {count, plural, one {# utilisateur unique} other {# utilisateurs uniques}}"
+    },
+    "events": {
+      "overTime": "Événements dans le temps",
+      "matching": "{count, plural, one {# événement correspond} other {# événements correspondent}} aux filtres",
+      "stream": "Flux d’événements",
+      "streamHint": "Les événements les plus récents qui correspondent aux filtres",
+      "empty": "Aucun événement sur cette période."
+    },
+    "redirecting": "Redirection…"
+  },
   "requests": {
     "title": "Requêtes",
     "badge": "{count, plural, one {# requête} other {# requêtes}}",
-    "refreshTitle": "Actualiser : relire la période et les requêtes",
-    "failed": "Impossible de lire le journal des requêtes : {reason}",
+    "refreshTitle": "Actualiser : relire la période et les requêtes",
+    "failed": "Impossible de lire le journal des requêtes : {reason}",
     "tabs": {
       "label": "Vues des requêtes",
       "overview": {
         "label": "Vue d’ensemble",
-        "description": "Les appels à l’API sur une période : combien, combien en échec, à quelle vitesse, et par qui"
+        "description": "Les appels à l’API sur une période : combien, combien en échec, à quelle vitesse, et par qui"
       },
       "requests": {
         "label": "Requêtes",
-        "description": "Chaque appel à l’API, du plus récent au plus ancien : ouvrez-en un pour voir ce qui a été demandé et répondu"
+        "description": "Chaque appel à l’API, du plus récent au plus ancien : ouvrez-en un pour voir ce qui a été demandé et répondu"
       },
       "actors": {
         "label": "Acteurs",
-        "description": "Qui a appelé l’API sur la période : utilisateurs, services et appels anonymes"
+        "description": "Qui a appelé l’API sur la période : utilisateurs, services et appels anonymes"
       }
     },
     "denied": {
@@ -1397,8 +1687,8 @@
       "noRequest": "Aucune requête dans cette période.",
       "actorRequests": "{count, plural, one {# requête} other {# requêtes}}",
       "actorFailed": "{count, number} en échec",
-      "failed": "Impossible de lire le journal des requêtes : {reason}",
-      "truncated": "Cette période contient plus de requêtes qu’un résumé n’en lit : les chiffres portent sur les {count, number} premières. Choisissez une période plus courte.",
+      "failed": "Impossible de lire le journal des requêtes : {reason}",
+      "truncated": "Cette période contient plus de requêtes qu’un résumé n’en lit : les chiffres portent sur les {count, number} premières. Choisissez une période plus courte.",
       "emptyTitle": "Aucune requête {period}",
       "emptyDescription": "Choisissez une autre période.",
       "timeline": "Chronologie par statut",
@@ -1410,7 +1700,7 @@
       "searchPlaceholder": "Rechercher une méthode, un chemin, un statut, un acteur…",
       "searchLabel": "Rechercher des requêtes",
       "everyActor": "Tous les acteurs (actuellement {actor})",
-      "failed": "Impossible de lire le journal des requêtes : {reason}",
+      "failed": "Impossible de lire le journal des requêtes : {reason}",
       "reading": "Lecture du journal des requêtes…",
       "noMatch": "Aucune requête ne correspond",
       "emptyTitle": "Aucune requête dans cette période",

@@ -2,9 +2,10 @@
 
 import { useState } from 'react';
 import { ArrowLeft, Check, Copy, Loader2, ThumbsDown, ThumbsUp, X } from 'lucide-react';
+import { useFormatter, useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
 import { Card } from '../card';
-import { buildChatExportText, FEEDBACK_TYPE_LABELS } from '../chat-export';
+import { buildChatExportText, isFeedbackType } from '../chat-export';
 import { formatDateTime } from '../format';
 import { EmptyBlock, ErrorBlock, LoadingBlock } from '../states';
 import { useAnalytics } from '../use-analytics';
@@ -55,6 +56,8 @@ export function ChatDetailView({
     `/chats/${encodeURIComponent(conversationId)}`,
     null
   );
+  const t = useTranslations('analytics.chatDetail');
+  const tc = useTranslations('common');
   const [copying, setCopying] = useState(false);
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState<string | null>(null);
@@ -78,12 +81,12 @@ export function ChatDetailView({
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 pb-3">
         <div className="flex min-w-0 items-center gap-3">
-          <button type="button" onClick={onClose} className={buttonClass} title="Back to the conversations">
+          <button type="button" onClick={onClose} className={buttonClass} title={t('backTitle')}>
             <ArrowLeft size={14} />
-            <span>Back</span>
+            <span>{tc('back')}</span>
           </button>
           <div className="min-w-0">
-            <div className="text-xs uppercase tracking-wider text-muted-foreground">Conversation</div>
+            <div className="text-xs uppercase tracking-wider text-muted-foreground">{t('conversation')}</div>
             <div className="truncate font-mono text-sm font-medium text-foreground">{conversationId}</div>
           </div>
         </div>
@@ -94,39 +97,35 @@ export function ChatDetailView({
             onClick={() => void handleCopy()}
             disabled={copying || !data}
             className={buttonClass}
-            title="Copy as text"
+            title={t('copyTitle')}
           >
             {copying ? <Loader2 size={14} className="animate-spin" /> : copied ? <Check size={14} /> : <Copy size={14} />}
-            <span>{copied ? 'Copied' : 'Copy'}</span>
+            <span>{copied ? tc('copied') : tc('copy')}</span>
           </button>
           <button
             type="button"
             onClick={onClose}
             className={cn(buttonClass, 'w-9 justify-center px-0')}
-            title="Close"
-            aria-label="Close"
+            title={tc('close')}
+            aria-label={tc('close')}
           >
             <X size={14} />
           </button>
         </div>
       </div>
 
-      {loading && !data && <LoadingBlock label="Loading conversation" />}
+      {loading && !data && <LoadingBlock label={t('loading')} />}
       {error && (
         <ErrorBlock
           message={
-            status === 403
-              ? "You may see this conversation's figures, not its messages."
-              : status === 404
-                ? 'This conversation is not in this scope.'
-                : error
+            status === 403 ? t('forbidden') : status === 404 ? t('notInScope') : error
           }
         />
       )}
       {data && (
-        <Card title={data.title || conversationId} subtitle={`${data.messages.length} message(s) · agent: ${data.agent}`}>
+        <Card title={data.title || conversationId} subtitle={t('subtitle', { count: data.messages.length, agent: data.agent })}>
           {data.messages.length === 0 ? (
-            <EmptyBlock>Conversation has no stored messages.</EmptyBlock>
+            <EmptyBlock>{t('noMessages')}</EmptyBlock>
           ) : (
             <div className="space-y-4">
               {data.messages.map((m) => (
@@ -141,6 +140,8 @@ export function ChatDetailView({
 }
 
 function ChatMessageBubble({ message, timeZone }: { message: ChatMessage; timeZone: string }) {
+  const t = useTranslations('analytics.chatDetail');
+  const format = useFormatter();
   const isUser = message.role === 'user';
   const isAssistant = message.role === 'assistant';
   const isSystem = message.role === 'system';
@@ -170,40 +171,51 @@ function ChatMessageBubble({ message, timeZone }: { message: ChatMessage; timeZo
       <div className="flex items-center gap-2 text-[10px] uppercase tracking-wide text-muted-foreground">
         <span className="font-semibold">{message.role}</span>
         {message.agent && <span>· {message.agent}</span>}
-        {message.created_at && <span>· {formatDateTime(message.created_at, timeZone)}</span>}
-        {typeof executionTime === 'number' && executionTime > 0 && <span>· {executionTime.toFixed(1)}s</span>}
+        {message.created_at && <span>· {formatDateTime(format, message.created_at, timeZone)}</span>}
+        {typeof executionTime === 'number' && executionTime > 0 && (
+          <span>
+            ·{' '}
+            {format.number(executionTime, {
+              style: 'unit',
+              unit: 'second',
+              unitDisplay: 'narrow',
+              minimumFractionDigits: 1,
+              maximumFractionDigits: 1,
+            })}
+          </span>
+        )}
         {isAssistant && feedback === 'like' && (
           <span className="inline-flex items-center gap-1 rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-primary">
             <ThumbsUp size={10} fill="currentColor" strokeWidth={1.5} />
-            Liked
+            {t('liked')}
           </span>
         )}
         {isAssistant && feedback === 'dislike' && (
           <span className="inline-flex items-center gap-1 rounded bg-destructive/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-destructive">
             <ThumbsDown size={10} fill="currentColor" strokeWidth={1.5} />
-            Disliked
+            {t('disliked')}
           </span>
         )}
       </div>
       {steps.length > 0 && <ChatStepsList steps={steps} alignEnd={isUser} />}
-      <div className={bubble}>{message.content || <span className="opacity-50">(empty)</span>}</div>
+      <div className={bubble}>{message.content || <span className="opacity-50">{t('empty')}</span>}</div>
       {hasFeedbackDetails && (
         <div className="max-w-[85%] space-y-1 border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-foreground">
           {typeof feedbackType === 'string' && feedbackType && (
             <div>
-              <span className="text-[10px] font-semibold uppercase tracking-wide text-destructive">Type:</span>{' '}
-              {FEEDBACK_TYPE_LABELS[feedbackType] ?? feedbackType}
+              <span className="text-[10px] font-semibold uppercase tracking-wide text-destructive">{t('feedbackType')}</span>{' '}
+              {isFeedbackType(feedbackType) ? t(`feedbackTypes.${feedbackType}`) : feedbackType}
             </div>
           )}
           {typeof feedbackSeverity === 'number' && (
             <div>
-              <span className="text-[10px] font-semibold uppercase tracking-wide text-destructive">Severity:</span>{' '}
-              {feedbackSeverity}/5
+              <span className="text-[10px] font-semibold uppercase tracking-wide text-destructive">{t('severity')}</span>{' '}
+              {t('severityValue', { severity: feedbackSeverity })}
             </div>
           )}
           {typeof feedbackDetail === 'string' && feedbackDetail && (
             <div className="whitespace-pre-wrap">
-              <span className="text-[10px] font-semibold uppercase tracking-wide text-destructive">Detail:</span>{' '}
+              <span className="text-[10px] font-semibold uppercase tracking-wide text-destructive">{t('detail')}</span>{' '}
               {feedbackDetail}
             </div>
           )}

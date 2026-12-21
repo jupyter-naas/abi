@@ -74,7 +74,6 @@ describe('analytics scope → URL', () => {
 
 describe('analytics periods', () => {
   it('offers the four calendar periods, Today first and by default', () => {
-    expect(ANALYTICS_PERIODS.map((p) => p.label)).toEqual(['Today', 'Yesterday', 'This week', 'This month']);
     expect(ANALYTICS_PERIODS.map((p) => p.id)).toEqual(['today', 'yesterday', 'this_week', 'this_month']);
     expect(DEFAULT_PERIOD).toBe('today');
     expect(initialAnalyticsFilters()).toEqual({ period: 'today', userId: ALL, workspaceId: ALL, includeAdmins: false });
