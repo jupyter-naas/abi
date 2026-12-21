@@ -287,3 +287,73 @@ export interface ChatDetail {
   updated_at?: string | null;
   messages: ChatMessage[];
 }
+
+// ---------------------------------------------------------------------------
+// Activity (#2136): every attributed EventService record, the same contract for
+// Account Usage (`/api/auth/usage`) and a scope's `/analytics/activity`.
+// ---------------------------------------------------------------------------
+
+export type ActivityCategory = 'interaction' | 'activity' | 'access' | 'system';
+export type ActivityOutcome = 'success' | 'denied' | 'failure';
+
+export interface ActivityCount<N extends string = string> {
+  name: N;
+  count: number;
+}
+
+/** One event type (or tracker subtype) of the period: `key` is its filter value. */
+export interface ActivityTypeFacet {
+  key: string;
+  event_type: string;
+  kind: string;
+  label: string;
+  service: string;
+  category: ActivityCategory;
+  count: number;
+}
+
+export interface ActivityFacets {
+  categories: ActivityCount<ActivityCategory>[];
+  outcomes: ActivityCount<ActivityOutcome>[];
+  types: ActivityTypeFacet[];
+}
+
+export interface ActivityFilters {
+  categories: ActivityCategory[];
+  types: string[];
+  outcomes: ActivityOutcome[];
+}
+
+export interface ActivityEvent {
+  id: string;
+  event_type: string;
+  kind: string;
+  label: string;
+  service: string;
+  category: ActivityCategory;
+  outcome: ActivityOutcome;
+  timestamp: string;
+  user_id: string | null;
+  user_email: string | null;
+  workspace_id: string | null;
+  workspace_name: string | null;
+  page_path: string | null;
+}
+
+export interface ActivityFeed {
+  /** Every record of the period matching the filters: the events count. */
+  total: number;
+  offset: number;
+  limit: number;
+  events: ActivityEvent[];
+}
+
+export interface ScopedActivityResponse {
+  period: PeriodInfo;
+  total: number;
+  series: TimeseriesPoint[];
+  filters: ActivityFilters;
+  facets: ActivityFacets;
+  feed: ActivityFeed;
+  history_since: string | null;
+}

@@ -141,3 +141,4 @@ events:
   nexus:ChangeOrganizationMemberRole: "never published since the memberships moved to IAM (#1583): an organization profile row keeps the role its person held when it was made, no code changes it; iam/GroupMembershipChange records the joins and leaves"
   nexus:ChangeWorkspaceMemberRole: "never published since the memberships moved to IAM (#1583): no code writes a workspace membership row; iam/GroupMembershipChange records the joins and leaves"
   nexus:ConfigureOrganizationRoleFeatures: "never published: no row of Nexus holds the role features any more (IAM policies, recorded as iam/PolicyChange)"
+  nexus:OpenSession: "a sign-in's outcome in Nexus: signing in is no IAM action (identity:SignIn records the exchange beside it)"
