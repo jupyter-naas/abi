@@ -236,7 +236,9 @@
       "FAILED": "Échouée",
       "CANCELLED": "Annulée",
       "TIMED_OUT": "Délai dépassé"
-    }
+    },
+    "zoomIn": "Zoom avant",
+    "zoomOut": "Zoom arrière"
   },
   "ui": {
     "dialogs": {

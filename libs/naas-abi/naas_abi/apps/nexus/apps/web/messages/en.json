@@ -236,7 +236,9 @@
       "FAILED": "Failed",
       "CANCELLED": "Cancelled",
       "TIMED_OUT": "Timed out"
-    }
+    },
+    "zoomIn": "Zoom in",
+    "zoomOut": "Zoom out"
   },
   "ui": {
     "dialogs": {

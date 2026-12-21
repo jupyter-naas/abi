@@ -887,6 +887,8 @@ async def _access_moved_at(db: AsyncSession) -> datetime | None:
     if row is None or row[0] is None:
         return None
     at = row[0]
+    if isinstance(at, str):  # SQLite hands a raw text() column back as a string
+        at = datetime.fromisoformat(at)
     return at if at.tzinfo else at.replace(tzinfo=UTC)
 
 
