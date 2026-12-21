@@ -10,7 +10,7 @@ import type { JobPause, JobView, RunStep, RunSummary } from './jobs-types';
 export const ACTIVE = ['RUNNING', 'RETRYING'];
 export const FAILED = ['FAILED', 'TIMED_OUT'];
 
-/** The run statuses the catalog names (`settings.platform.system.runStatus`): jobs' and agents'. */
+/** The run statuses the catalog names (`common.runStatus`): jobs' and agents'. */
 export const RUN_STATUSES = [
   'ACCEPTED',
   'QUEUED',
@@ -26,7 +26,7 @@ export const RUN_STATUSES = [
 
 /** The catalog key of a run status, or null for one the web app does not know yet. */
 export function runStatusKey(status: string): MessageKey | null {
-  return RUN_STATUSES.includes(status) ? (`settings.platform.system.runStatus.${status}` as MessageKey) : null;
+  return RUN_STATUSES.includes(status) ? (`common.runStatus.${status}` as MessageKey) : null;
 }
 
 /** A run status's name; one the web app does not know yet reads as the API spells it, capitalized. */
@@ -36,8 +36,8 @@ export function statusLabel(status: string): Text {
 }
 
 /**
- * A run status's name, in a component. The workspace sidebar and Datasets › Lineage show it outside
- * Settings: where the page did not receive `settings`, it reads as the API spells it, capitalized.
+ * A run status's name, in a component. It lives in `common`, so the workspace sidebar and Datasets ›
+ * Lineage show it translated too; one the catalog lacks reads as the API spells it, capitalized.
  */
 export function useRunStatusText(): (status: string) => string {
   const t = useTranslations();

@@ -224,7 +224,19 @@
     "identityProvider": "Identity provider",
     "denied": "Denied",
     "lastSeen": "Last seen",
-    "namespace": "Namespace"
+    "namespace": "Namespace",
+    "runStatus": {
+      "ACCEPTED": "Accepted",
+      "QUEUED": "Queued",
+      "RUNNING": "Running",
+      "RETRYING": "Retrying",
+      "CANCELLING": "Cancelling",
+      "SUCCEEDED": "Succeeded",
+      "SKIPPED": "Skipped",
+      "FAILED": "Failed",
+      "CANCELLED": "Cancelled",
+      "TIMED_OUT": "Timed out"
+    }
   },
   "ui": {
     "dialogs": {
@@ -9188,18 +9200,6 @@
         },
         "tracesPage": {
           "modesLabel": "Traces modes"
-        },
-        "runStatus": {
-          "ACCEPTED": "Accepted",
-          "QUEUED": "Queued",
-          "RUNNING": "Running",
-          "RETRYING": "Retrying",
-          "CANCELLING": "Cancelling",
-          "SUCCEEDED": "Succeeded",
-          "SKIPPED": "Skipped",
-          "FAILED": "Failed",
-          "CANCELLED": "Cancelled",
-          "TIMED_OUT": "Timed out"
         },
         "agents": {
           "filters": {

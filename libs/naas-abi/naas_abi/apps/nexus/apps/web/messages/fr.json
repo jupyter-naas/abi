@@ -224,7 +224,19 @@
     "identityProvider": "Fournisseur d’identité",
     "denied": "Refusé",
     "lastSeen": "Vu pour la dernière fois",
-    "namespace": "Espace de noms"
+    "namespace": "Espace de noms",
+    "runStatus": {
+      "ACCEPTED": "Acceptée",
+      "QUEUED": "En file d’attente",
+      "RUNNING": "En cours",
+      "RETRYING": "Nouvelle tentative",
+      "CANCELLING": "Annulation en cours",
+      "SUCCEEDED": "Réussie",
+      "SKIPPED": "Ignorée",
+      "FAILED": "Échouée",
+      "CANCELLED": "Annulée",
+      "TIMED_OUT": "Délai dépassé"
+    }
   },
   "ui": {
     "dialogs": {
@@ -9188,18 +9200,6 @@
         },
         "tracesPage": {
           "modesLabel": "Modes des traces"
-        },
-        "runStatus": {
-          "ACCEPTED": "Acceptée",
-          "QUEUED": "En file d’attente",
-          "RUNNING": "En cours",
-          "RETRYING": "Nouvelle tentative",
-          "CANCELLING": "Annulation en cours",
-          "SUCCEEDED": "Réussie",
-          "SKIPPED": "Ignorée",
-          "FAILED": "Échouée",
-          "CANCELLED": "Annulée",
-          "TIMED_OUT": "Délai dépassé"
         },
         "agents": {
           "filters": {
