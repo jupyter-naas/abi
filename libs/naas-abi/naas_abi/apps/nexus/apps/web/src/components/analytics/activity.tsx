@@ -82,6 +82,16 @@ export function toggleCategory(selected: ActivityCategory[], category: ActivityC
   return CATEGORY_ORDER.filter((c) => c === category || selected.includes(c));
 }
 
+/**
+ * A feed's pages one after the other, each record once. Pages are read by offset over
+ * a live, newest-first feed: a record that arrives between two reads shifts the next
+ * page, whose first rows were already shown.
+ */
+export function feedRows(pages: ActivityEvent[][]): ActivityEvent[] {
+  const seen = new Set<string>();
+  return pages.flat().filter((event) => !seen.has(event.id) && Boolean(seen.add(event.id)));
+}
+
 export function serviceLabel(service: string): string {
   if (SERVICE_LABELS[service]) return SERVICE_LABELS[service];
   const words = service.replace(/_/g, ' ').trim();

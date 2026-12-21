@@ -1071,6 +1071,9 @@ async def test_activity_reads_a_restarted_log_again(sessions, events) -> None:
     jobs = AnalyticsJobs(sessions, events=events)
     publish(events, payload("e-1"))
     await jobs._move(500)  # the position of a log since reset
+    assert await jobs.drain_activity() == 0  # a poll never lists the log's types
+    assert await jobs.check_activity_restart() is True
+    assert await jobs.check_activity_restart() is False
     assert await jobs.drain_activity() == 1
     assert await _activity_total(sessions) == 1
     assert await _position(sessions) == events.max_seq()

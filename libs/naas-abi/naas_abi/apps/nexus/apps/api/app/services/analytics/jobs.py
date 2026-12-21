@@ -42,8 +42,11 @@
   ``seq`` aside): a process killed in between hands the batch out again, applied once
   (by record key). A record refused by the database alone is skipped and logged as the
   rollups' are. A type a module adds later is read like the others: nothing lists the
-  types. The heal replays the log's last six hours of every type too, so a record
-  committed after a later one (concurrent writers) is counted after all.
+  types. Read every ``ACTIVITY_DRAIN_SECONDS`` (a read over every type lists the
+  types IAM lets ``api`` read). The heal replays the log's last six hours of every
+  type too, so a record committed after a later one (concurrent writers) is counted
+  after all, and sends the position back to the start when the log restarted its
+  ``seq`` below it (``check_activity_restart``).
 
 A step that keeps failing is logged when it starts failing, then every
 ``FAILING_LOG_SECONDS`` with the count, and once when it works again.
@@ -117,6 +120,9 @@ ACTIVITY_CONSUMER = "nexus.analytics.activity"
 # A record older than this is not applied: its row would not say it was counted.
 ACTIVITY_DETAIL_DAYS = 400
 ACTIVITY_PURGE_JOB = "purge_activity_events"
+# How often each process reads the log for the activity: a read over every type lists
+# the types the caller may read (IAM), so it is spaced more than the tracker's.
+ACTIVITY_DRAIN_SECONDS = 30.0
 
 SessionFactory = Callable[[], Any]
 
@@ -386,19 +392,6 @@ class AnalyticsJobs:
             position = await self._position()
             records = await asyncio.to_thread(_as_api, partial(self._read_after, position))
             if not records:
-                if position and read == 0:
-                    newest = await asyncio.to_thread(_as_api, self._events.max_seq)
-                    if newest < position:
-                        # The log was reset and its seq restarted: read it again from
-                        # the start (applying is idempotent).
-                        logger.warning(
-                            "[analytics] the event log restarted (seq %d < %d): "
-                            "the activity is read again from its start",
-                            newest,
-                            position,
-                        )
-                        await self._move(0, back=True)
-                        continue
                 return read
             await self._apply_records(records)
             seqs = [s for s in (getattr(r, "seq", None) for r in records) if isinstance(s, int)]
@@ -407,6 +400,28 @@ class AnalyticsJobs:
             read += len(records)
             if len(records) < BATCH:
                 return read
+
+    async def check_activity_restart(self) -> bool:
+        """Whether the log restarted its ``seq`` below the projection's position (a
+        reset or restored log): the position then goes back to the start, and the log
+        is read again (applying is idempotent). Asked with the heal, not at every poll:
+        a log's newest ``seq`` over every type costs a listing of its types."""
+        if self._events is None:
+            return False
+        position = await self._position()
+        if not position:
+            return False
+        newest = await asyncio.to_thread(_as_api, self._events.max_seq)
+        if newest >= position:
+            return False
+        logger.warning(
+            "[analytics] the event log restarted (seq %d < %d): the activity is read "
+            "again from its start",
+            newest,
+            position,
+        )
+        await self._move(0, back=True)
+        return True
 
     async def _replay_activity(self, since_moment: datetime) -> int:
         """Apply again the stored records of every type since ``since_moment`` (naive
@@ -667,6 +682,7 @@ class AnalyticsJobs:
         applied = await self._replay_log(since)
         if applied:
             logger.info("[analytics] heal applied %d events the consumer had missed", applied)
+        await self.check_activity_restart()
         recovered = await self._replay_activity(since)
         if recovered:
             logger.info(
@@ -747,13 +763,15 @@ class AnalyticsJobs:
         await self._step("legacy cleanup", self.clean_legacy_storage)
 
     async def run(self, *, every: float = DRAIN_SECONDS) -> None:
-        next_upkeep = 0.0
+        next_upkeep = next_activity = 0.0
         while True:
             if time.monotonic() >= next_upkeep:
                 await self.upkeep()
                 next_upkeep = time.monotonic() + UPKEEP_SECONDS
             await self._step("rollups", self.drain)
-            await self._step("activity", self.drain_activity)
+            if time.monotonic() >= next_activity:
+                await self._step("activity", self.drain_activity)
+                next_activity = time.monotonic() + ACTIVITY_DRAIN_SECONDS
             await asyncio.sleep(every)
 
 

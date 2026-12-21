@@ -11,6 +11,7 @@ import {
   DEFAULT_ACTIVITY_SELECTION,
   ShowMore,
   activityParams,
+  feedRows,
   type ActivitySelection,
 } from '@/components/analytics/activity';
 import { EmptyBlock, LoadingBlock } from '@/components/analytics/states';
@@ -102,12 +103,14 @@ export default function UsagePage() {
   const data = current?.data ?? (current?.error ? undefined : result?.data);
   const displayZone = data?.timezone ?? timeZone ?? 'UTC';
   const extra = more.key === key ? more.events : [];
-  const events = data ? [...data.feed.events, ...extra] : [];
+  // The next page starts after every row read, repeated ones included.
+  const read = data ? data.feed.events.length + extra.length : 0;
+  const events = data ? feedRows([data.feed.events, extra]) : [];
 
   const showMore = () => {
     if (!data || !timeZone) return;
     setMore({ key, events: extra, loading: true });
-    readUsage(usageUrl(period, timeZone, selection, events.length))
+    readUsage(usageUrl(period, timeZone, selection, read))
       .then((page) => setMore({ key, events: [...extra, ...page.feed.events], loading: false }))
       .catch(() => setMore({ key, events: extra, loading: false }));
   };
@@ -150,7 +153,7 @@ export default function UsagePage() {
             ) : (
               <>
                 <ActivityFeedList events={events} timeZone={displayZone} />
-                <ShowMore shown={events.length} total={data.feed.total} loading={more.loading} onMore={showMore} />
+                <ShowMore shown={read} total={data.feed.total} loading={more.loading} onMore={showMore} />
               </>
             )}
           </Card>

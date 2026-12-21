@@ -8,6 +8,7 @@ import {
   DEFAULT_ACTIVITY_SELECTION,
   ShowMore,
   activityParams,
+  feedRows,
   type ActivitySelection,
 } from '../activity';
 import { readAnalyticsJson } from '../api';
@@ -39,11 +40,13 @@ export function EventsTab({ scope, filters, timeZone, granularity }: AnalyticsTa
   if (error) return <ErrorBlock message={error} />;
   if (!data) return null;
   const loaded = more.key === key ? more.events : [];
-  const events = [...data.feed.events, ...loaded];
+  // The next page starts after every row read, repeated ones included.
+  const read = data.feed.events.length + loaded.length;
+  const events = feedRows([data.feed.events, loaded]);
 
   const showMore = () => {
     setMore({ key, events: loaded, loading: true });
-    authFetch(analyticsUrl(scope, '/activity', filters, { ...extra, offset: String(events.length) }))
+    authFetch(analyticsUrl(scope, '/activity', filters, { ...extra, offset: String(read) }))
       .then((r) => readAnalyticsJson<ScopedActivityResponse>(r))
       .then((page) => setMore({ key, events: [...loaded, ...page.feed.events], loading: false }))
       .catch(() => setMore({ key, events: loaded, loading: false }));
@@ -64,7 +67,7 @@ export function EventsTab({ scope, filters, timeZone, granularity }: AnalyticsTa
         ) : (
           <>
             <ActivityFeedList events={events} timeZone={timeZone} showPeople />
-            <ShowMore shown={events.length} total={data.feed.total} loading={more.loading} onMore={showMore} />
+            <ShowMore shown={read} total={data.feed.total} loading={more.loading} onMore={showMore} />
           </>
         )}
       </Card>

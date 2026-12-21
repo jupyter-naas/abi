@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_ACTIVITY_SELECTION, activityParams, serviceLabel, toggleCategory } from './activity';
+import { DEFAULT_ACTIVITY_SELECTION, activityParams, feedRows, serviceLabel, toggleCategory } from './activity';
+import type { ActivityEvent } from './types';
 import { ALL } from './scope';
 
 describe('activity filters', () => {
@@ -21,5 +22,12 @@ describe('activity filters', () => {
     expect(serviceLabel('object_storage')).toBe('Files');
     expect(serviceLabel('triple_store')).toBe('Triple store');
     expect(serviceLabel('nexus')).toBe('Nexus');
+  });
+});
+
+describe('feed pages', () => {
+  it('shows a record once when a newer one shifted the next page', () => {
+    const row = (id: string) => ({ id }) as ActivityEvent;
+    expect(feedRows([[row('c'), row('b')], [row('b'), row('a')]]).map((e) => e.id)).toEqual(['c', 'b', 'a']);
   });
 });
