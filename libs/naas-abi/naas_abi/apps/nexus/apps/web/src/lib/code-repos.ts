@@ -8,6 +8,24 @@ import {
 import { pathUnder, type ReadOptions } from '@/lib/resource-cache';
 import { authFetch } from '@/stores/auth';
 
+/** A repository, as the API lists it. */
+export interface CodeRepo {
+  /** `owner/name`. */
+  repo_id: string;
+  name: string;
+  default_branch: string;
+  description: string;
+  private: boolean;
+  empty: boolean;
+  updated_at: string | null;
+}
+
+/** The repositories whose id or description holds `query` (any case); all of them without one. */
+export function filterCodeRepos(repos: CodeRepo[], query: string): CodeRepo[] {
+  const q = query.trim().toLowerCase();
+  return q ? repos.filter((r) => `${r.repo_id}\n${r.description ?? ''}`.toLowerCase().includes(q)) : repos;
+}
+
 /**
  * A workspace's code repositories (`GET /api/coding-environments/repos?workspace_id=`), read
  * by the Code panel, the repositories page and each repository's pages: one answer per
