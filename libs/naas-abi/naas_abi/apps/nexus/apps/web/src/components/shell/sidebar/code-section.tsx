@@ -2,18 +2,17 @@
 
 /**
  * Code in the sidebar: New repository, All repositories (the page), a search (it narrows this
- * list and the page alike, `useCodeStore`), then the workspace's repositories. A row opens its
+ * list and the page alike, `useCodeRepos`), then the workspace's repositories. A row opens its
  * repository.
  */
-import { useMemo, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useParams, usePathname, useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { Code, LayoutGrid, Lock, Search, Unlock } from 'lucide-react';
 import { useText } from '@/i18n/message';
-import { filterCodeRepos } from '@/lib/code-repos';
+import { pathUnder } from '@/lib/resource-cache';
 import { cn } from '@/lib/utils';
-import { useCodeRepos, useCodeStore } from '@/stores/code';
+import { useCodeRepos, useCodeReposStore } from '@/stores/code';
 import { CollapsibleSection } from './collapsible-section';
 import { SidebarNewItem } from './sidebar-new-item';
 import { getWorkspacePath } from './utils';
@@ -33,37 +32,14 @@ export function CodeSection({
   const params = useParams();
   const workspaceId = typeof params?.workspaceId === 'string' ? params.workspaceId : '';
   const codeBase = getWorkspacePath(workspaceId, '/code');
-  const { repos, loading, error } = useCodeRepos(workspaceId, pathname);
-  const query = useCodeStore((s) => s.searchQuery);
-  const setSearchQuery = useCodeStore((s) => s.setSearchQuery);
-  const shown = useMemo(() => filterCodeRepos(repos, query), [repos, query]);
+  const { repos, shown, loading, error } = useCodeRepos(workspaceId);
+  const query = useCodeReposStore((s) => s.searchQuery);
+  const setSearchQuery = useCodeReposStore((s) => s.setSearchQuery);
 
-  let body: ReactNode;
-  if (shown.length > 0)
-    body = shown.map((repo) => {
-      const href = `${codeBase}/r/${repo.repo_id}`;
-      const active = pathname === href || pathname.startsWith(`${href}/`);
-      const Visibility = repo.private ? Lock : Unlock;
-      return (
-        <Link
-          key={repo.repo_id}
-          href={href}
-          data-repo-row={repo.repo_id}
-          aria-current={active ? 'page' : undefined}
-          className={cn(
-            'flex w-full items-center gap-1 rounded-md px-2 py-1 code-sidebar-list-row transition-colors hover:bg-workspace-accent-10',
-            active && 'bg-workspace-accent-10',
-          )}
-        >
-          <Visibility size={14} className="shrink-0 text-muted-foreground" aria-hidden="true" />
-          <span className="truncate">{repo.repo_id}</span>
-        </Link>
-      );
-    });
-  else {
-    const empty = repos.length > 0 ? t('noMatch') : loading ? t('loading') : error ? text(error) : t('noRepositories');
-    body = <p className="px-2 py-1 text-xs text-muted-foreground">{empty}</p>;
-  }
+  let note = '';
+  if (loading) note = t('loading');
+  else if (repos.length === 0) note = error ? text(error) : t('noRepositories');
+  else if (shown.length === 0) note = t('noMatch');
 
   return (
     <CollapsibleSection
@@ -98,7 +74,29 @@ export function CodeSection({
           </label>
         </div>
       )}
-      <div className="shell-sidebar-home-gutter space-y-px">{body}</div>
+      <div className="shell-sidebar-home-gutter space-y-px">
+        {note && <p className="px-2 py-1 text-xs text-muted-foreground">{note}</p>}
+        {shown.map((repo) => {
+          const href = `${codeBase}/r/${repo.repo_id}`;
+          const active = pathUnder(pathname, href);
+          const Visibility = repo.private ? Lock : Unlock;
+          return (
+            <Link
+              key={repo.repo_id}
+              href={href}
+              data-repo-row={repo.repo_id}
+              aria-current={active ? 'page' : undefined}
+              className={cn(
+                'flex w-full items-center gap-1 rounded-md px-2 py-1 code-sidebar-list-row transition-colors hover:bg-workspace-accent-10',
+                active && 'bg-workspace-accent-10',
+              )}
+            >
+              <Visibility size={14} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+              <span className="truncate">{repo.repo_id}</span>
+            </Link>
+          );
+        })}
+      </div>
     </CollapsibleSection>
   );
 }

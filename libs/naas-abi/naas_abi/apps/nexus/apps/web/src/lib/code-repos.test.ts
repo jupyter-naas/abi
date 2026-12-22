@@ -31,7 +31,7 @@ describe('the Code repositories', () => {
     await readCodeRepos('ws-2');
     await readCodeRepos('ws-1');
     expect(reads('/api/coding-environments/repos')).toHaveLength(2);
-    expect(peekCodeRepos<{ repo_id: string }>('ws-2')?.data).toEqual([{ repo_id: 'ws-2/app-v1' }]);
+    expect(peekCodeRepos('ws-2')?.data).toEqual([{ repo_id: 'ws-2/app-v1' }]);
     clock.advance(FEATURE_LIST_TTL_MS.codeRepos);
     expect(peekCodeRepos('ws-1')?.fresh).toBe(false);
     await readCodeRepos('ws-1');

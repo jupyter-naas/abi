@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { codeRepo } from '@/lib/code-repos.testkit';
 import { fakeApi, freshFeatureCache } from '@/lib/feature-list-cache.testkit';
 import { mount, type Mounted } from '@/lib/testing/mount';
 
@@ -13,18 +14,8 @@ vi.mock('next/navigation', () => ({
 }));
 vi.mock('@/lib/config', () => ({ getApiUrl: () => 'https://api.example.test', getOllamaUrl: () => 'http://ollama.invalid' }));
 
-import { useCodeStore } from '@/stores/code';
+import { useCodeReposStore } from '@/stores/code';
 import ReposIndexPage from './page';
-
-const repo = (repo_id: string, description = '') => ({
-  repo_id,
-  name: repo_id.split('/')[1],
-  default_branch: 'main',
-  description,
-  private: true,
-  empty: false,
-  updated_at: null,
-});
 
 let answer: () => Response | Promise<Response>;
 let mounted: Mounted | null = null;
@@ -38,10 +29,10 @@ const listed = (host: HTMLElement) => [...host.querySelectorAll('[data-repo]')].
 
 beforeEach(() => {
   nav.push.mockClear();
-  answer = () => Response.json([repo('abi/web'), repo('abi/pipelines', 'Nightly jobs')]);
-  fakeApi(({ path }) => (path === '/api/coding-environments/repos' ? (answer() as Response) : undefined));
+  answer = () => Response.json([codeRepo('abi/web'), codeRepo('abi/pipelines', { description: 'Nightly jobs' })]);
+  fakeApi(({ path }) => (path === '/api/coding-environments/repos' ? answer() : undefined));
   freshFeatureCache();
-  useCodeStore.setState({ repos: [], reposFor: '', reposLoaded: false, reposError: null, searchQuery: '' });
+  useCodeReposStore.setState(useCodeReposStore.getInitialState());
 });
 afterEach(async () => {
   await mounted?.unmount();
@@ -62,7 +53,7 @@ describe('the All repositories page', () => {
   });
 
   it('counts one repository, in French too', async () => {
-    answer = () => Response.json([repo('abi/web')]);
+    answer = () => Response.json([codeRepo('abi/web')]);
     expect(badge(await open())).toBe('1 repository');
     await mounted!.unmount();
     expect(badge(await open('fr'))).toBe('1 dépôt');
@@ -71,10 +62,10 @@ describe('the All repositories page', () => {
   it('has no search of its own: the sidebar’s narrows the list, not the count', async () => {
     const host = await open();
     expect(host.querySelector('input')).toBeNull();
-    await act(async () => useCodeStore.getState().setSearchQuery('nightly'));
+    await act(async () => useCodeReposStore.getState().setSearchQuery('nightly'));
     expect(listed(host)).toEqual(['abi/pipelines']);
     expect(badge(host)).toBe('2 repositories');
-    await act(async () => useCodeStore.getState().setSearchQuery('nothing'));
+    await act(async () => useCodeReposStore.getState().setSearchQuery('nothing'));
     expect(host.textContent).toContain('No repository matches');
   });
 
