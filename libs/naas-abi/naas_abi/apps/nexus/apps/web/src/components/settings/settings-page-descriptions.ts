@@ -72,6 +72,7 @@ export const PLATFORM_PAGE_DESCRIPTIONS: Record<string, Message> = {
   users: dm('platform.users'),
   workflows: dm('platform.workflows'),
   'access-groups': dm('platform.access-groups'),
+  analytics: dm('platform.analytics'),
   'access-policies': dm('platform.access-policies'),
   'access-features': dm('platform.access-features'),
   'access-core-services': dm('platform.access-core-services'),

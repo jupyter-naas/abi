@@ -49,7 +49,14 @@ export function OverviewTab({ scope, filters, timeZone, granularity, onUserPick 
             <KpiCard
               label={t('mostActiveWorkspace')}
               value={k.most_active_workspace?.name ?? '—'}
-              hint={k.most_active_workspace ? tc('events', { count: k.most_active_workspace.events }) : undefined}
+              hint={
+                k.most_active_workspace
+                  ? withOrganization(
+                      k.most_active_workspace.organization_name,
+                      tc('events', { count: k.most_active_workspace.events })
+                    )
+                  : undefined
+              }
               icon={Globe}
             />
           </>
@@ -105,7 +112,10 @@ export function OverviewTab({ scope, filters, timeZone, granularity, onUserPick 
                     items={data.workspace_activity.map<BarItem>((w) => ({
                       key: w.workspace_id,
                       label: w.workspace_name,
-                      sublabel: t('workspaceSublabel', { users: w.active_users, sessions: w.sessions }),
+                      sublabel: withOrganization(
+                        w.organization_name,
+                        t('workspaceSublabel', { users: w.active_users, sessions: w.sessions })
+                      ),
                       value: w.events,
                     }))}
                     valueLabel={(v) => tc('events', { count: v })}
@@ -123,6 +133,11 @@ export function OverviewTab({ scope, filters, timeZone, granularity, onUserPick 
       )}
     </div>
   );
+}
+
+/** `text` after the workspace's organization, which only the platform's rows name. */
+function withOrganization(organization: string | null | undefined, text: string): string {
+  return organization ? `${organization} · ${text}` : text;
 }
 
 function RecentActivityList({

@@ -1335,7 +1335,7 @@
         "general": "Général",
         "users": "Utilisateurs",
         "groups": "Groupes",
-        "analytics": "Analyses",
+        "analytics": "Analytique",
         "policies": "Permissions",
         "features": "Fonctionnalités",
         "coreServices": "Services principaux",
@@ -9923,6 +9923,7 @@
           "organizations": "Organisations",
           "users": "Utilisateurs",
           "groups": "Groupes",
+          "analytics": "Analytique",
           "policies": "Permissions",
           "features": "Fonctionnalités",
           "coreServices": "Services principaux",
@@ -10333,6 +10334,10 @@
           "administers": "L’administre",
           "theirPage": "Sa page là-bas"
         }
+      },
+      "analytics": {
+        "title": "Analytique",
+        "subtitle": "Comment Nexus est utilisé, dans toutes les organisations"
       },
       "general": {
         "title": "Général",
@@ -11275,6 +11280,7 @@
           "users": "Chaque compte, et ce qu’il détient à chaque niveau",
           "workflows": "Chaque workflow et pipeline des modules, en lecture seule",
           "access-groups": "Des groupes de personnes, pour donner des droits à plusieurs à la fois",
+          "analytics": "Comment la plateforme est utilisée, dans toutes les organisations",
           "access-policies": "Les permissions qui décident qui peut faire quoi, à chaque niveau",
           "access-features": "Les fonctionnalités de Nexus qu’une organisation propose à ses espaces de travail",
           "access-core-services": "Jusqu’où vont les membres d’une organisation avec chaque service du moteur",
@@ -12179,7 +12185,7 @@
     "section": {
       "accessFailed": "L’accès aux statistiques n’a pas pu être lu.",
       "refusedTitle": "Vous ne pouvez pas lire ces statistiques",
-      "refusedDescription": "Votre rôle et vos permissions ne vous permettent pas de lire les statistiques {scope, select, organization {de cette organisation} other {de cet espace de travail}}. Ses propriétaires et administrateurs le peuvent.",
+      "refusedDescription": "{scope, select, platform {Votre rôle et vos permissions ne vous permettent pas de lire les statistiques de la plateforme. Les administrateurs de la plateforme le peuvent.} organization {Votre rôle et vos permissions ne vous permettent pas de lire les statistiques de cette organisation. Ses propriétaires et administrateurs le peuvent.} other {Votre rôle et vos permissions ne vous permettent pas de lire les statistiques de cet espace de travail. Ses propriétaires et administrateurs le peuvent.}}",
       "includeAdmins": "Inclure les administrateurs",
       "includeAdminsTitle": "Compter aussi les visites des administrateurs de la plateforme (réservé aux administrateurs de la plateforme)",
       "views": "Vues des statistiques"
@@ -12213,6 +12219,9 @@
     "filters": {
       "dialog": "Filtre : {label}",
       "noMatches": "Aucune correspondance.",
+      "allOrganizations": "Toutes les organisations",
+      "searchOrganizations": "Rechercher des organisations…",
+      "clearOrganization": "Effacer le filtre d’organisation",
       "allUsers": "Tous les utilisateurs",
       "searchUsers": "Rechercher par e-mail…",
       "clearUser": "Effacer le filtre d’utilisateur",

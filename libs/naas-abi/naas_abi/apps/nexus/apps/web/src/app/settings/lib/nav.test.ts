@@ -6,6 +6,7 @@ import {
   firstPlatformSettingsPath,
   holds,
   GENERAL_ITEM,
+  ANALYTICS_ITEM,
   laysOutOwnPanes,
   NEXUS_TABLES_ITEM,
   ORGANIZATIONS_ITEM,
@@ -71,6 +72,7 @@ describe('platformSettingsGroups', () => {
       ['Organizations', '/settings/organizations'],
       ['Users', '/settings/users'],
       ['Groups', '/settings/access/groups'],
+      ['Analytics', '/settings/analytics'],
     ]);
     // Features, Services and Modules open an organization's, picked atop each page.
     expect(items('Access')).toEqual([
@@ -191,9 +193,9 @@ describe('what the caller sees', () => {
   it('shows a platform admin everything, General first', () => {
     // 48: Live traffic became the Live mode of Traces (#1872), the Event store Activity's Types (#1871);
     // Datasets and Vectors moved from Access to the Features group (#1911); 51: Agents, Apps and
-    // Orchestrations joined it (#1982); 50: Access › Audit is Activity's Administration filter (#1862).
-    // Language joined Theme (#2193).
-    expect(ids(platformAdmin)).toHaveLength(51);
+    // Orchestrations joined it (#1982); 50: Access › Audit is Activity's Administration filter (#1862); 51: Analytics (#2192);
+    // 52: Language (#2193).
+    expect(ids(platformAdmin)).toHaveLength(52);
     expect(ids(platformAdmin)).toContain('users');
     expect(ids(platformAdmin)).toContain('drives');
     expect(visiblePlatformSettingsGroups(platformAdmin).map((group) => group.label)).toEqual(GROUPS);
@@ -237,7 +239,7 @@ describe('what the caller sees', () => {
     expect(ids(systemReader)).toEqual(expect.arrayContaining(['system-layers', 'system-diagrams']));
     const groups = visiblePlatformSettingsGroups(systemReader);
     expect(groups.map((group) => group.label)).toEqual(GROUPS);
-    expect(groups[0].items.map((item) => item.label)).toEqual(['General', 'Theme', 'Organizations']);
+    expect(groups[0].items.map((item) => item.label)).toEqual(['General', 'Theme', 'Organizations', 'Analytics']);
     expect(groups[1].items.map((item) => item.label)).toEqual(['Features', 'Core Services', 'Modules']);
     expect(groups[2].items.map((item) => item.label)).toEqual([
       'Agents',
@@ -368,6 +370,7 @@ describe('laysOutOwnPanes', () => {
     expect(laysOutOwnPanes(GENERAL_ITEM)).toBe(false);
     expect(laysOutOwnPanes(ORGANIZATIONS_ITEM)).toBe(false);
     expect(laysOutOwnPanes(USERS_ITEM)).toBe(false);
+    expect(laysOutOwnPanes(ANALYTICS_ITEM)).toBe(false);
     for (const item of ACCESS_ITEMS) expect(laysOutOwnPanes(item)).toBe(false);
     expect(laysOutOwnPanes(DRIVES_ITEM)).toBe(false);
   });

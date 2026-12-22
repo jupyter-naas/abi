@@ -196,6 +196,8 @@ api_router.include_router(
 )
 api_router.include_router(analytics.workspace_router, prefix="/workspaces", tags=["analytics"])
 api_router.include_router(admin.router, prefix="/admin", tags=["admin"])
+# Platform Settings > Analytics: the same figures over every organization.
+api_router.include_router(analytics.platform_router, prefix="/admin", tags=["analytics"])
 # Platform Settings > Users: every account and its lifecycle.
 api_router.include_router(accounts_router, prefix="/admin/users", tags=["admin"])
 api_router.include_router(sysadmin_router, prefix="/admin/system", tags=["sysadmin"])

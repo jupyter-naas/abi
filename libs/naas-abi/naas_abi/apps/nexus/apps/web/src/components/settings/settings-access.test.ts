@@ -180,7 +180,15 @@ describe('who sees what in Settings', () => {
     expect(seen.opens.Platform).toBe('/settings/general');
     expect(platform.level).toBe('Platform');
     expect(Object.keys(platform.column)).toEqual(PLATFORM_GROUPS);
-    expect(platform.column.Platform).toEqual(['General', 'Theme', 'Language', 'Organizations', 'Users', 'Groups']);
+    expect(platform.column.Platform).toEqual([
+      'General',
+      'Theme',
+      'Language',
+      'Organizations',
+      'Users',
+      'Groups',
+      'Analytics',
+    ]);
     expect(platform.column.Resources).toContain('Drives');
     expect(platform.column.Access).toEqual(PLATFORM_ACCESS);
     // A feature's detail, as a workspace's Features group (#1911).
@@ -359,7 +367,7 @@ describe('who sees what in Settings', () => {
     const platform = await seenBy(sam, seen.opens.Platform);
     expect(platform.level).toBe('Platform');
     expect(Object.keys(platform.column)).toEqual(PLATFORM_GROUPS);
-    expect(platform.column.Platform).toEqual(['General', 'Theme', 'Organizations']);
+    expect(platform.column.Platform).toEqual(['General', 'Theme', 'Organizations', 'Analytics']);
     expect(platform.column.Access).toEqual(['Features', 'Core Services', 'Modules']);
     expect(platform.column.Features).toEqual(FEATURE_PAGES_COLUMN);
     expect(platform.column.System).toEqual(expect.arrayContaining(['Overview', 'Layers', 'Diagrams']));

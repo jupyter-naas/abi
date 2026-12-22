@@ -432,7 +432,9 @@ def test_the_scoped_analytics_are_guarded_by_their_scope(table) -> None:
     role holds."""
     found: dict[tuple[str, str], set[str]] = {}
     for key, calls in table.items():
-        if "/analytics" in key[1] and key[1].startswith(("/api/organizations", "/api/workspaces")):
+        if "/analytics" in key[1] and key[1].startswith(
+            ("/api/admin/analytics", "/api/organizations", "/api/workspaces")
+        ):
             found[key] = {d.action for d in _declared(calls)}
     org = "/api/organizations/{org_id}/analytics"
     workspace = "/api/workspaces/{workspace_id}/analytics"
@@ -459,6 +461,16 @@ def test_the_scoped_analytics_are_guarded_by_their_scope(table) -> None:
             "ReadWorkspaceAnalytics",
             "ReadAnalyticsConversation",
         }
+    # The platform's (#2192): who reads the system, whatever they filter by.
+    platform = {key: actions for key, actions in found.items() if "/api/admin/" in key[1]}
+    assert len(platform) == 13
+    for key, actions in platform.items():
+        if key[1].endswith("/access"):
+            assert actions == {"ReadSystem"}, key  # asked inline: false flags, never 403
+            continue
+        assert _superadmin_guarded(table[key]), key
+        messages = {"ReadAnalyticsConversation"} if "{conversation_id}" in key[1] else set()
+        assert actions == messages, key
     assert found[("GET", f"{org}/access")] == {"ReadOrganizationAnalytics"}
     assert found[("GET", f"{workspace}/access")] == {"ReadWorkspaceAnalytics"}
     assert TYPES_BY_NAME[TYPE_OF["ReadAnalyticsConversation"]].policy_only

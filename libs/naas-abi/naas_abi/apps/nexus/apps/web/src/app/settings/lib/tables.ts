@@ -81,7 +81,7 @@ export const LEGACY_WORKSPACE_SETTINGS_SLUGS: readonly string[] = [
   'orchestrations',
   // Roles & permissions of the workspace, gone: its page redirects to Policies.
   'permissions',
-  // Analytics of the workspace (new, but `getWorkspacePath(null, ...)` yields it too).
+  // Analytics of the workspace (Platform Settings' own is /settings/analytics, which wins).
   'analytics',
   // Access of the workspace (Platform Settings' own is /settings/access).
   'policies',
