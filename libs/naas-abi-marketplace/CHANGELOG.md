@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v6.2.0 (2026-12-22)
+
+### Features
+
+- **openrouter**: Refresh models from the OpenRouter catalog, add qwen
+  ([`5adec76`](https://github.com/jupyter-naas/abi/commit/5adec765f502b5e9e8a176e75f03f2f92b9dab2f))
+
+
 ## v6.1.1 (2026-12-16)
 
 ### Performance Improvements
