@@ -4,13 +4,14 @@ import { isBlank, type ColumnFilterState } from '@/lib/graph-query/filters';
 import { Fragment, useState, type ReactNode } from 'react';
 import {
   ArrowUpDown, ChevronDown, Copy, Eye, EyeOff, Filter as FilterIcon, Group,
-  MoreHorizontal, Plus, Search, Settings2, Trash2, ArrowUp, ArrowDown, X,
+  MoreHorizontal, Plus, Settings2, Trash2, ArrowUp, ArrowDown, X,
   type LucideIcon,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { MenuEntry } from '@/components/ui/menu';
 import { ToolbarItems, type ToolbarItem } from '@/components/ui/toolbar';
 import { MenuSelect, Popover, ToolbarButton } from './primitives';
+import { ViewBarSearch } from './view-bar-search';
 import type { DatabaseViewsApi } from './use-database-views';
 import {
   FILTER_OPERATOR_LABELS, isBoundedType, operatorNeedsValue, operatorsFor,
@@ -497,21 +498,16 @@ export function ViewBar<R, K extends string, T extends string>({
 
   // The tools. On a narrow bar Sort, Group and Properties fold into the ⋯ menu.
   const searchNode = (
-    <div className="relative">
-      <Search size={13} className="absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground" />
-      <input
-        value={search}
-        onChange={(e) => onSearchChange(e.target.value)}
-        placeholder="Search"
-        className={cn(
-          'h-8 border bg-background pl-7 pr-2 text-xs focus:outline-none',
-          singleRow
-            ? // Neutral border while typing: no colored ring.
-              'w-32 focus:w-44 focus:ring-0 focus-visible:ring-0 sm:w-48 sm:focus:w-72 md:w-64 md:focus:w-[22rem]'
-            : 'w-36 focus:w-52 focus:ring-1 focus:ring-workspace-accent/40',
-        )}
-      />
-    </div>
+    <ViewBarSearch
+      value={search}
+      onChange={onSearchChange}
+      inputClassName={
+        singleRow
+          ? // Neutral border while typing: no colored ring.
+            'w-32 focus:w-44 focus:ring-0 focus-visible:ring-0 sm:w-48 sm:focus:w-72 md:w-64 md:focus:w-[22rem]'
+          : 'w-36 focus:w-52 focus:ring-1 focus:ring-workspace-accent/40'
+      }
+    />
   );
 
   // A network view keeps the button and refuses it: only Properties adds detail.

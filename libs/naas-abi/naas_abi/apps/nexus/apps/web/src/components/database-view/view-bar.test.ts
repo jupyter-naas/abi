@@ -7,6 +7,7 @@ import { createElement, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Table2 } from 'lucide-react';
 import { mount, type Mounted } from '@/lib/testing/mount';
+import { stubMatchMedia } from '@/lib/testing/match-media';
 import { createSchema, type ViewConfig } from './model';
 import { useDatabaseViews, type DatabaseViewsOptions } from './use-database-views';
 import { ViewBar, type ServerFilters } from './view-bar';
@@ -60,6 +61,7 @@ let mounted: Mounted | null = null;
 beforeEach(() => {
   localStorage.clear();
   seen = null;
+  stubMatchMedia();
 });
 afterEach(async () => {
   await mounted?.unmount();
@@ -114,6 +116,14 @@ describe('ViewBar filters', () => {
     const [, nameOperator, typed] = [...document.querySelectorAll('[class*="space-y-1"] select, [class*="space-y-1"] input')];
     expect(options(nameOperator as HTMLSelectElement).map(([v]) => v)).toEqual(['is', 'is_not']);
     expect(typed.tagName).toBe('INPUT');
+  });
+});
+
+describe('ViewBar Search', () => {
+  it('keeps the field on a wide screen', async () => {
+    mounted = await mount(Bar, {});
+    expect(mounted.host.querySelector('input[placeholder="Search"]')).not.toBeNull();
+    expect(mounted.host.querySelector('button[aria-label="Search"]')).toBeNull();
   });
 });
 

@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import dynamic from 'next/dynamic';
 import type { ReactNode } from 'react';
-import { ArrowUpRight, ChevronRight, Crosshair, EyeOff, Maximize2, PanelRight, Pin, RotateCcw, Search, SlidersHorizontal, X } from 'lucide-react';
+import { ArrowUpRight, ChevronRight, Crosshair, EyeOff, Maximize2, PanelRight, Pin, RotateCcw, SlidersHorizontal, X } from 'lucide-react';
 import { ToolbarButton } from '@/components/database-view/primitives';
 import { Notice } from '@/components/ui/notice';
 import { Loading } from '@/components/ui/spinner';
@@ -43,6 +43,7 @@ import {
 import { InstanceInspector } from '../instance-inspector';
 import { FacetHead } from './graph-facet-head';
 import { GraphFlowCanvas, type CanvasEdge, type CanvasNode } from './graph-flow-canvas';
+import { ViewBarSearch } from '@/components/database-view/view-bar-search';
 import { NETWORK_SEARCH_INPUT, type NetworkBarSlots } from './graph-network-bar';
 
 const OntologyFileNetworkFlow = dynamic(
@@ -750,9 +751,14 @@ function IndividualSearch({
     };
   }, [text, read]);
   return (
-    <div className="graph-workspace-search relative">
-      <Search size={13} className="absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground" aria-hidden />
-      <input value={text} onChange={(event) => setText(event.target.value)} placeholder="Find an instance" aria-label="Find an instance" className={NETWORK_SEARCH_INPUT} />
+    <ViewBarSearch
+      value={text}
+      onChange={setText}
+      placeholder="Find an instance"
+      ariaLabel="Find an instance"
+      inputClassName={NETWORK_SEARCH_INPUT}
+      className="graph-workspace-search"
+    >
       {hits ? (
         <ul className="graph-workspace-hits" role="listbox" aria-label="Instances found">
           {busy && !hits.length ? <li className="graph-browser-muted">Searching…</li> : null}
@@ -776,6 +782,6 @@ function IndividualSearch({
           ))}
         </ul>
       ) : null}
-    </div>
+    </ViewBarSearch>
   );
 }
