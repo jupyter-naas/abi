@@ -33,7 +33,7 @@ describe('i18n guard: no hardcoded label (#2138)', () => {
     const lines = findings.map(describeFinding);
     const message =
       'Put the text in messages/en.json (and fr.json) and read it with useTranslations ' +
-      '(src/i18n/README.md, "Migration recipe"):\n' +
+      '(src/i18n/README.md, "Building a feature: the checklist" and "Recipe"):\n' +
       lines.join('\n');
     expect(lines, message).toEqual([]);
   });
