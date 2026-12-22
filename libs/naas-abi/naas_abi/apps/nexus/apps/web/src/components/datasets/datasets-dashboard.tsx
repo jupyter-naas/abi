@@ -10,18 +10,18 @@
  * With one: that namespace's KPIs (the search still applies), then a card per table.
  */
 import { useMemo, type ReactNode } from 'react';
-import { Database, SearchX } from 'lucide-react';
+import { ArrowLeft, Database, SearchX } from 'lucide-react';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
 import { PageHeader } from '@/components/ui/page-header';
-import { SettingsBackButton } from '@/components/settings/settings-ui';
 import { Loading } from '@/components/ui/spinner';
 import { useNow } from '@/app/settings/system/data/data-ui';
 import { NamespaceCard, TableCard } from './dataset-cards';
 import { NamespacesDatabase } from './namespaces-database';
 import { datasetsTotals, filterDatasets, filterParts, groupByNamespace, namespaceAbout, plural } from './datasets-model';
 import type { DatasetInfo, DatasetsFilters, DatasetsScope } from './datasets-types';
+import '@/components/access/policies/policies.css';
 import './datasets.css';
 
 const NO_FILTERS: DatasetsFilters = { namespaces: [], query: '' };
@@ -31,7 +31,7 @@ export interface DatasetsDashboardProps {
   /** Every table of the scope, unfiltered. */
   tables: DatasetInfo[];
   loading?: boolean;
-  /** Inside a namespace: the arrow before the title, back to all the namespaces. */
+  /** Inside a namespace: Datasets above the title, back to all the namespaces. */
   onBack?: () => void;
   /** A workspace's: its namespaces then show as a database (views saved per workspace). */
   workspaceId?: string | null;
@@ -182,24 +182,44 @@ export function DatasetsDashboard({
       </div>
     );
 
+  const header = (
+    <PageHeader
+      title={title ?? (namespace ? (about.label ?? namespace) : 'Datasets')}
+      description={
+        description ?? (namespace ? (about.description ?? `The tables of ${namespace}`) : DESCRIPTION[scope])
+      }
+      // What the gallery below holds, after the sidebar's filters.
+      badge={
+        loading && tables.length === 0
+          ? undefined
+          : namespace
+            ? plural(totals.tables, 'table')
+            : `${plural(totals.namespaces, 'namespace')} · ${plural(totals.tables, 'table')}`
+      }
+      actions={actions}
+    />
+  );
+
   return (
     <div className="datasets-dashboard" data-scope={scope}>
-      <PageHeader
-        leading={namespace && onBack ? <SettingsBackButton label="Datasets" onClick={onBack} /> : undefined}
-        title={title ?? (namespace ? (about.label ?? namespace) : 'Datasets')}
-        description={
-          description ?? (namespace ? (about.description ?? `The tables of ${namespace}`) : DESCRIPTION[scope])
-        }
-        // What the gallery below holds, after the sidebar's filters.
-        badge={
-          loading && tables.length === 0
-            ? undefined
-            : namespace
-              ? plural(totals.tables, 'table')
-              : `${plural(totals.namespaces, 'namespace')} · ${plural(totals.tables, 'table')}`
-        }
-        actions={actions}
-      />
+      {namespace && onBack ? (
+        <div className="datasets-namespace-chrome">
+          <div className="datasets-namespace-toolbar">
+            <button
+              type="button"
+              className="access-policy-back shrink-0"
+              data-action="back"
+              aria-label="Back to Datasets"
+              onClick={onBack}
+            >
+              <ArrowLeft size={14} aria-hidden /> Datasets
+            </button>
+          </div>
+          {header}
+        </div>
+      ) : (
+        header
+      )}
       {error ? <Notice tone="error">{error}</Notice> : null}
       {filtered && onClearFilters ? (
         <p className="datasets-filtered" role="status">

@@ -9,7 +9,7 @@ export function filterDatasets(datasets: DatasetInfo[], namespaces: readonly str
   return datasets.filter((dataset) => {
     if (namespaces.length > 0 && !namespaces.includes(dataset.namespace)) return false;
     if (words.length === 0) return true;
-    const text = [dataset.name, dataset.namespace, ...dataset.columns.map((column) => column.name)].join(' ').toLowerCase();
+    const text = [dataset.name, dataset.namespace, dataset.namespace_label ?? '', ...dataset.columns.map((column) => column.name)].join(' ').toLowerCase();
     return words.every((word) => text.includes(word));
   });
 }
@@ -110,6 +110,12 @@ export function namespaceAbout(tables: DatasetInfo[]): { label: string | null; d
     label: tables.find((t) => t.namespace_label)?.namespace_label ?? null,
     description: tables.find((t) => t.namespace_description)?.namespace_description ?? null,
   };
+}
+
+/** The identifier to show under a namespace's label; null when the title is already that identifier. */
+export function namespaceIdUnderLabel(namespace: string, tables: DatasetInfo[]): string | null {
+  const label = namespaceAbout(tables).label;
+  return label && label !== namespace ? namespace : null;
 }
 
 /** A namespace's description: the deployment's, else its tables and rows. */
