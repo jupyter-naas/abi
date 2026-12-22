@@ -401,8 +401,11 @@
         "description": "Repositories, workspaces and reviews",
         "allRepositories": "All repositories",
         "newRepository": "New repository",
-        "repositories": "Repositories",
-        "noRepositories": "No repositories"
+        "search": "Search repositories…",
+        "loading": "Loading repositories…",
+        "noRepositories": "No repositories yet",
+        "noMatch": "No repository matches",
+        "loadFailed": "Failed to load repositories ({status})"
       },
       "graph": {
         "title": "Knowledge Graph",
@@ -6105,13 +6108,16 @@
     },
     "repos": {
       "title": "Repositories",
-      "find": "Find a repository…",
-      "empty": "No repositories. <link>Create one</link>.",
+      "description": "Git repositories of this workspace: code, branches and pull requests",
+      "badge": "{count, plural, one {# repository} other {# repositories}}",
+      "newRepository": "New repository",
+      "empty": "No repositories yet",
+      "emptyHint": "The repositories created in this workspace show up here.",
+      "noMatch": "No repository matches",
       "private": "Private",
       "public": "Public",
       "emptyBadge": "empty",
-      "updated": "Updated {when}",
-      "loadFailed": "Failed to load repositories ({status})"
+      "updated": "Updated {when}"
     },
     "new": {
       "title": "Create a new repository",

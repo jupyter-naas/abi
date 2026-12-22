@@ -121,6 +121,15 @@
 
 <!-- version list -->
 
+## v8.22.0 (2026-12-22)
+
+### Features
+
+- **nexus**: Code sidebar and All repositories header aligned with Tasks and Vectors
+  ([#2191](https://github.com/jupyter-naas/abi/pull/2191),
+  [`9966c53`](https://github.com/jupyter-naas/abi/commit/9966c5312669078c922fd3cfd289ba8a10e19edc))
+
+
 ## v8.21.0 (2026-12-22)
 
 

@@ -54,7 +54,7 @@ feature lists. The 4 MiB and 1 MiB-per-answer bounds are unchanged.
 | Vectors | `vector-collections` | vectors store: page, sidebar, search |
 | Files | `file-views` | views store: Files page and sidebar |
 | Slides, Documents, Sheets | `{kind}-projects`, `{kind}-templates` | gallery pages, sidebar trees, search |
-| Code | `code-repos` | Code panel, repositories and branches pages; a repository's own pages read with `force` |
+| Code | `code-repos` | code store: panel and repositories page; branches page; a repository's own pages read with `force` |
 | Marketplace | `marketplace-modules`, `marketplace-config` | Marketplace page |
 | Tasks | `tasks-settings`, `tasks-iterations`, `tasks-members`, `tasks-all`, `tasks-feed` | tasks store: page, settings, sidebar |
 

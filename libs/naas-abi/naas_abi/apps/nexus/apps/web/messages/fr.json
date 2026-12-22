@@ -401,8 +401,11 @@
         "description": "Dépôts, espaces de développement et revues",
         "allRepositories": "Tous les dépôts",
         "newRepository": "Nouveau dépôt",
-        "repositories": "Dépôts",
-        "noRepositories": "Aucun dépôt"
+        "search": "Rechercher des dépôts…",
+        "loading": "Chargement des dépôts…",
+        "noRepositories": "Aucun dépôt pour l’instant",
+        "noMatch": "Aucun dépôt ne correspond",
+        "loadFailed": "Impossible de charger les dépôts ({status})"
       },
       "graph": {
         "title": "Graphe de connaissances",
@@ -6105,13 +6108,16 @@
     },
     "repos": {
       "title": "Dépôts",
-      "find": "Trouver un dépôt…",
-      "empty": "Aucun dépôt. <link>Créez-en un</link>.",
+      "description": "Dépôts Git de cet espace de travail : code, branches et pull requests",
+      "badge": "{count, plural, one {# dépôt} other {# dépôts}}",
+      "newRepository": "Nouveau dépôt",
+      "empty": "Aucun dépôt pour l’instant",
+      "emptyHint": "Les dépôts créés dans cet espace de travail apparaissent ici.",
+      "noMatch": "Aucun dépôt ne correspond",
       "private": "Privé",
       "public": "Public",
       "emptyBadge": "vide",
-      "updated": "Mis à jour {when}",
-      "loadFailed": "Impossible de charger les dépôts ({status})"
+      "updated": "Mis à jour {when}"
     },
     "new": {
       "title": "Créer un dépôt",
