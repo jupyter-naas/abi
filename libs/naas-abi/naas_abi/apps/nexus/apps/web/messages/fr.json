@@ -1335,7 +1335,7 @@
         "general": "Général",
         "users": "Utilisateurs",
         "groups": "Groupes",
-        "analytics": "Analyses",
+        "analytics": "Analytique",
         "policies": "Permissions",
         "features": "Fonctionnalités",
         "coreServices": "Services principaux",
@@ -9922,7 +9922,7 @@
           "organizations": "Organisations",
           "users": "Utilisateurs",
           "groups": "Groupes",
-          "analytics": "Analyses",
+          "analytics": "Analytique",
           "policies": "Permissions",
           "features": "Fonctionnalités",
           "coreServices": "Services principaux",
@@ -10335,7 +10335,7 @@
         }
       },
       "analytics": {
-        "title": "Analyses",
+        "title": "Analytique",
         "subtitle": "Comment Nexus est utilisé, dans toutes les organisations"
       },
       "general": {
