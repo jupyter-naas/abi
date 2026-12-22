@@ -131,10 +131,11 @@ IAM_OPERATIONS: dict[str, ChangeClass] = {
 }
 # The sections of an access policy a workspace's or organization's pages edit
 # (``feature_access``): ``feature-access.<choice>``, ``workspace-offer.<section>``,
-# ``access-levels.<mode>``. Each is an edit of that policy.
+# ``organization-offer.<section>``, ``access-levels.<mode>``. Each is an edit of that policy.
 IAM_OPERATION_PREFIXES: tuple[tuple[str, ChangeClass], ...] = (
     ("feature-access.", PolicyChange),
     ("workspace-offer.", PolicyChange),
+    ("organization-offer.", PolicyChange),
     ("access-levels.", PolicyChange),
 )
 # The System app's: by the service the change is about, else by operation.
@@ -154,7 +155,7 @@ ORGANIZATION_OPERATIONS: dict[str, ChangeClass] = {
     "remove_domain": DomainChange,
 }
 # The settings' configuration changes (secrets, servers, provider models, the
-# default repository), by operation. The ABI server operations are on records made
+# default repository, the platform's colors), by operation. The ABI server operations are on records made
 # before those routes were removed (#1458): they keep their type.
 SETTINGS_OPERATIONS: dict[str, ChangeClass] = dict.fromkeys(
     (
@@ -170,6 +171,8 @@ SETTINGS_OPERATIONS: dict[str, ChangeClass] = dict.fromkeys(
         "delete_abi_server",
         "update_provider_model",
         "set_default_repo",
+        "set_platform_colors",
+        "reset_platform_colors",
     ),
     ConfigurationChange,
 )
