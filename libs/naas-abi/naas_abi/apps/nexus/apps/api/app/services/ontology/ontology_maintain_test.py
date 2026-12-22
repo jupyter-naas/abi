@@ -3,7 +3,7 @@ too) at the IRI it declares and given to its workspace; terms changed or deleted
 ontology renamed or deleted, by its workspace's writers only, each change touching what
 it names and nothing else.
 
-The world of ``ontology_create_test``: a real IAM, the real kernel triple store (embedded
+The world of ``ontology_create_test`` (``conftest``): a real IAM, the real kernel triple store (embedded
 Oxigraph), the real ontology service and offers. ``member`` writes in ``ws-1``,
 ``viewer`` reads it, ``member2`` is in ``ws-2``, ``other`` in ``ws-9`` (another
 organization)."""
@@ -31,14 +31,11 @@ from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology__schema import 
     OntologyTermNotFoundError,
     OntologyTooLargeError,
 )
-from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology_create_test import (  # noqa: F401
+from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology_create_test import (
     NS,
     World,
     _url,
     _user,
-    app,
-    team,
-    world,
 )
 from naas_abi.apps.nexus.apps.api.app.services.ontology.sharing import share_new_ontology
 from naas_abi.apps.nexus.apps.api.app.services.workspaces.access_targets import AccessTarget
@@ -370,9 +367,7 @@ async def test_an_imported_ontology_is_renamed_in_its_title_and_its_entry(world)
     await imported(world)
     target = await editable(world)
     before = world.graph(ZOO)
-    updated, changed = await world.service.update_ontology(
-        target, label="City zoo", description=""
-    )
+    updated, changed = await world.service.update_ontology(target, label="City zoo", description="")
     assert changed and (updated.label, updated.description) == ("City zoo", None)
     gone, came = changes(before, world.graph(ZOO))
     assert gone == {
@@ -440,7 +435,7 @@ async def test_the_import_route_saves_gives_and_refuses(world, routes, monkeypat
         limits = await http_client.get(_url("/import/limits"))
         assert limits.json() == {
             "formats": [".ttl", ".owl", ".rdf", ".nt", ".n3", ".jsonld"],
-            "max_bytes": 10 * 1024 * 1024,
+            "max_bytes": 10_000_000,
         }
         made = await http_client.post(_url("/import"), files=_upload())
         assert made.status_code == 200, made.text
@@ -502,7 +497,9 @@ async def test_the_term_routes_change_list_and_delete(world, routes):
         unknown = await http_client.delete(_url("/terms", ontology=ZOO, iri=food))
         assert unknown.status_code == 404
         # The old delete that answered success for any id is gone.
-        assert (await http_client.delete("/api/ontology/anything?workspace_id=ws-1")).status_code in (
+        assert (
+            await http_client.delete("/api/ontology/anything?workspace_id=ws-1")
+        ).status_code in (
             404,
             405,
         )

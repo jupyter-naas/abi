@@ -694,7 +694,7 @@ def _compute_ontology_stats_for_graph(graph: Graph) -> tuple[int, int, int, int,
 
 ONTOLOGY_IMPORT_PARSE_SECONDS = 60.0
 # What an ontology import accepts (#2199): the file's extension names its format.
-ONTOLOGY_IMPORT_MAX_BYTES = 10 * 1024 * 1024
+ONTOLOGY_IMPORT_MAX_BYTES = 10_000_000  # 10 MB, as the page says it
 ONTOLOGY_IMPORT_EXTENSIONS = (".ttl", ".owl", ".rdf", ".nt", ".n3", ".jsonld")
 _FORMAT_NAMES = {
     "turtle": "Turtle",
@@ -2648,7 +2648,7 @@ class OntologyService:
             )
         if len(content) > ONTOLOGY_IMPORT_MAX_BYTES:
             raise OntologyTooLargeError(
-                f"{name} is larger than {ONTOLOGY_IMPORT_MAX_BYTES // (1024 * 1024)} MB."
+                f"{name} is larger than {ONTOLOGY_IMPORT_MAX_BYTES // 1_000_000} MB."
             )
         if not content.strip():
             raise OntologyParseError(f"{name} is empty.")
