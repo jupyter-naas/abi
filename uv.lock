@@ -4105,7 +4105,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "authlib", specifier = ">=1.6,<2" },
+    { name = "authlib", specifier = ">=1.6,<1.10" },
     { name = "cryptography", specifier = ">=43" },
     { name = "naas-abi-proto", editable = "libs/naas-abi-proto" },
     { name = "naas-abi-sdk", editable = "libs/naas-abi-sdk" },
