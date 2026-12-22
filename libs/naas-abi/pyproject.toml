@@ -55,6 +55,9 @@ dependencies = [
     # schema validator passes an empty `referencing.Registry` (schemas come from
     # remote modules).
     "jsonschema>=4.18",
+    # Checks a Slides deck graph against its SHACL structure shapes (level 2 of the
+    # deck contract, docs/adr/20261222_nexus_slides_deck_contract.md).
+    "pyshacl>=0.30,<1",
 ]
 
 license = { text = "MIT License" }
@@ -82,6 +85,8 @@ naas_abi = [
     "apps/nexus/assets/**/*",
     "apps/nexus/languages.json",
     "apps/nexus/ontology/**/*",
+    "apps/nexus/slides/layouts/**/*",
+    "apps/nexus/slides/generated/*",
     "ontologies/**/*",
     "apps/nexus/demo/**/*",
 ]
