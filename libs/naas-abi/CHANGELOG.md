@@ -121,6 +121,22 @@
 
 <!-- version list -->
 
+## v8.20.2 (2026-12-22)
+
+### Bug Fixes
+
+- **nexus**: Collapse database Search to an icon on a narrow screen
+  ([`5c6d646`](https://github.com/jupyter-naas/abi/commit/5c6d646420deb0bf12e87bfa96e5a3470ea6d442))
+
+- **nexus**: Open phone Search takes the room of the view tabs
+  ([`d68e8ef`](https://github.com/jupyter-naas/abi/commit/d68e8ef2873d04cadfab6a657e18a5434bdf585b))
+
+### Chores
+
+- **deps**: Bump the python-minor-and-patch group across 2 directories with 6 updates
+  ([`d6d101b`](https://github.com/jupyter-naas/abi/commit/d6d101b6fa9a3e89cd711c58f7fdc7eac2840387))
+
+
 ## v8.20.1 (2026-12-22)
 
 
