@@ -22,7 +22,7 @@ import { isWorkspaceHome, panelSectionOnPage, panelSectionToOpen } from './home-
  * from whichever page last called `<Header>`; mobile owns its own chrome
  * via MobileTopBar instead.
  */
-export function TopNav() {
+export function TopNav({ compactTitleBar = false }: { compactTitleBar?: boolean }) {
   const isMobile = useIsMobile();
   const { nav, actions } = useTopNavContent();
   const [mounted, setMounted] = useState(false);
@@ -64,7 +64,10 @@ export function TopNav() {
   if (isMobile) return null;
 
   return (
-    <header className="glass-nav relative z-[200] shrink-0 border-b border-border/50">
+    <header className={cn(
+      'glass-nav relative z-[200] shrink-0 border-b border-border/50',
+      compactTitleBar && 'pl-[84px] [-webkit-app-region:drag] [&_a]:[-webkit-app-region:no-drag] [&_button]:[-webkit-app-region:no-drag] [&_input]:[-webkit-app-region:no-drag]',
+    )}>
       <div className="relative flex items-stretch" style={{ height: TOPNAV_HEIGHT }}>
         {/* The panel toggle leads the bar so it stays put whether the
             feature column is open or closed; the section title or the

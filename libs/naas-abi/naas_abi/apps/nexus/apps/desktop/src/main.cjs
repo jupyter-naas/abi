@@ -4,6 +4,7 @@ const { join } = require('node:path');
 const { createHash } = require('node:crypto');
 
 app.setName('ABI Desktop');
+const nativeTitleBar = process.platform === 'darwin';
 const bundledUrl = require('../package.json').defaultNexusUrl;
 const defaultUrl = process.env.ABI_DESKTOP_NEXUS_URL || bundledUrl || 'http://localhost:3000';
 const settingsFile = join(app.getPath('userData'), 'connection.json');
@@ -57,7 +58,10 @@ function openNexus(url) {
   nexus = new WebContentsView({
     webPreferences: {
       preload: join(__dirname, 'preload.cjs'),
-      additionalArguments: [`--abi-nexus-origin=${url.origin}`],
+      additionalArguments: [
+        `--abi-nexus-origin=${url.origin}`,
+        ...(nativeTitleBar ? ['--abi-compact-titlebar'] : []),
+      ],
       partition: `persist:abi-desktop-nexus-${partition}`,
       sandbox: true,
       contextIsolation: true,
@@ -324,7 +328,14 @@ function createWindow() {
   browserSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   browserSession.setPermissionCheckHandler(() => false);
 
-  window = new BaseWindow({ title: 'ABI Desktop', width: 1440, height: 900, minWidth: 850, minHeight: 450 });
+  window = new BaseWindow({
+    title: 'ABI Desktop',
+    width: 1440,
+    height: 900,
+    minWidth: 850,
+    minHeight: 450,
+    ...(nativeTitleBar ? { titleBarStyle: 'hidden', trafficLightPosition: { x: 14, y: 12 } } : {}),
+  });
   window.on('resize', layout);
   window.on('closed', () => {
     nexus?.webContents.close();

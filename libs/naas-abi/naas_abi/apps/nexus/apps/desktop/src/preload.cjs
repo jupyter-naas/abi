@@ -18,5 +18,6 @@ if (process.isMainFrame && nexusOrigin?.slice(originArgument.length) === locatio
   contextBridge.exposeInMainWorld('abiDesktop', {
     ...browserBridge('side'),
     mainBrowser: browserBridge('main'),
+    compactTitleBar: process.argv.includes('--abi-compact-titlebar'),
   });
 }

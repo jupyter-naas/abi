@@ -25,6 +25,6 @@ declare global {
   }
 
   interface Window {
-    abiDesktop?: AbiDesktopBridge & { mainBrowser?: AbiDesktopBridge };
+    abiDesktop?: AbiDesktopBridge & { mainBrowser?: AbiDesktopBridge; compactTitleBar?: boolean };
   }
 }

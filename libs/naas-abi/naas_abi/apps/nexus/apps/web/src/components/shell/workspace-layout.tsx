@@ -91,6 +91,8 @@ function hexToHSL(hex: string): string {
 }
 
 export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
+  const [compactTitleBar, setCompactTitleBar] = useState(false);
+  useEffect(() => setCompactTitleBar(window.abiDesktop?.compactTitleBar === true), []);
   const browserInMain = useWorkspaceStore((s) => s.browserInMain);
   // Subscribe to reactive state to trigger re-render on workspace change
   const workspaces = useWorkspaceStore((state) => state.workspaces);
@@ -420,54 +422,57 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
 
   return (
     <div
-      className="flex h-[calc(100vh-var(--view-banner-height,0px))] w-screen overflow-hidden bg-background"
+      className="flex h-[calc(100vh-var(--view-banner-height,0px))] w-screen flex-col overflow-hidden bg-background"
       style={themeStyles}
       data-org-branded="true"
     >
-      {/* Workspaces list: left of the dock when the mark is open. Other
-          feature columns stay to the right of the dock, below TopNav. */}
-      {activePanelSection === 'workspaces' ? <SectionPanel /> : null}
+      {compactTitleBar && <TopNav compactTitleBar />}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {/* Workspaces list: left of the dock when the mark is open. Other
+            feature columns stay to the right of the dock, below TopNav. */}
+        {activePanelSection === 'workspaces' ? <SectionPanel /> : null}
 
-      {/* Dock: workspace mark, nav, profile — a full top-to-bottom column of
-          its own. Width matches the feature column by default and is resizable. */}
-      <Sidebar />
+        {/* Dock: workspace mark, nav, profile — a full top-to-bottom column of
+            its own. Width matches the feature column by default and is resizable. */}
+        <Sidebar />
 
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        {/* Topnav: active section title / app menu, page header, chat pane
-            toggle. Spans the region right of the dock — pushed by it — so
-            the feature column, main content and AI pane share one header
-            instead of each painting their own. */}
-        <TopNav />
+        <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+          {/* Topnav: active section title / app menu, page header, chat pane
+              toggle. Spans the region right of the dock — pushed by it — so
+              the feature column, main content and AI pane share one header
+              instead of each painting their own. */}
+          {!compactTitleBar && <TopNav />}
 
-        <div className="flex min-h-0 flex-1 overflow-hidden">
-          {/* Feature column: Chat, Files, Events, ... */}
-          {activePanelSection === 'workspaces' ? null : <SectionPanel />}
+          <div className="flex min-h-0 flex-1 overflow-hidden">
+            {/* Feature column: Chat, Files, Events, ... */}
+            {activePanelSection === 'workspaces' ? null : <SectionPanel />}
 
-          {/* Main content + the AI chat pane, opening below TopNav instead of
-              beside a per-page-scoped header. */}
-          <div className="flex min-w-0 flex-1 overflow-hidden">
-            <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
-              {currentWorkspaceId && <PresenceIndicator workspaceId={currentWorkspaceId} />}
-              <ArchiveJobsWatcher />
-              <div className="relative min-h-0 flex-1 overflow-hidden">
-                <div className={browserInMain ? "hidden" : "contents"}>
-                  {children}
-                  <OfficeCreateOverlay />
-                  <ChatLauncher />
+            {/* Main content + the AI chat pane, opening below TopNav instead of
+                beside a per-page-scoped header. */}
+            <div className="flex min-w-0 flex-1 overflow-hidden">
+              <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+                {currentWorkspaceId && <PresenceIndicator workspaceId={currentWorkspaceId} />}
+                <ArchiveJobsWatcher />
+                <div className="relative min-h-0 flex-1 overflow-hidden">
+                  <div className={browserInMain ? "hidden" : "contents"}>
+                    {children}
+                    <OfficeCreateOverlay />
+                    <ChatLauncher />
+                  </div>
+                  {browserInMain && <MainBrowser />}
                 </div>
-                {browserInMain && <MainBrowser />}
-              </div>
-            </main>
+              </main>
 
-            {/* Recent changes of the page or the workspace, beside the Abi pane. */}
-            {activityPanelOpen && <ActivityPane />}
-            {contextPanelOpen && <AIPane />}
+              {/* Recent changes of the page or the workspace, beside the Abi pane. */}
+              {activityPanelOpen && <ActivityPane />}
+              {contextPanelOpen && <AIPane />}
+            </div>
           </div>
-        </div>
 
-        {/* Footer: Repo / Branch / Code workspace. Same region as TopNav, pushed by the dock.
-            Desktop only: a phone has none of it (#2094). */}
-        <PlatformStatusFooter />
+          {/* Footer: Repo / Branch / Code workspace. Same region as TopNav, pushed by the dock.
+              Desktop only: a phone has none of it (#2094). */}
+          <PlatformStatusFooter />
+        </div>
       </div>
     </div>
   );
