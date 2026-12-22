@@ -31,6 +31,8 @@ A file brought in from elsewhere (BFO, CCO, a partner's model) holds restriction
 6. **Deleting an ontology takes its access back first.** `FeatureAccessService.withdraw_ontology` takes its IRI out of every workspace's offer (`OfferOntologies`, `OfferOntologiesOrg`), as `api`, audited as the caller's; then the registry entry and the named graph go. A failure leaves a working ontology that can be deleted again.
 7. **Who.** Only the workspace that made or imported an ontology changes it; a module's, or one given to read, answers 409; one the workspace does not read, 404. New IAM actions, `write` (members): `UpdateOntologyEntity` (a term changed), `UpdateOntology` (renamed), `DeleteOntology`; `DeleteOntologyEntity` now guards the term deletion. Catalog version 28. The old `DELETE /api/ontology/{item_id}` and the in-memory items behind it are removed.
 
+8. **The registry survives the platform's rebuild.** `NexusPlatformPipeline` rebuilds the Nexus graph whenever its signature changes, and the signature names every named graph, so creating or importing an ontology changed it; the next API start removed every `nexus:Ontology` entry (the content stayed, the catalog lost it). The rebuild keeps them, as it keeps graph ownership (`_remove_generated_catalog`).
+
 ## Consequences
 
 - An imported ontology reaches the catalog, the dictionary, the overview and the exports through the same loaders as a created one; its export is the same graph as its file (prefixes aside).
@@ -38,4 +40,5 @@ A file brought in from elsewhere (BFO, CCO, a partner's model) holds restriction
 - A term declared in several ontologies is changed in the one of this workspace the caller may change; a value it gets from another ontology stays there.
 - A term or ontology deletion is final until the version history (#2200, S2) keeps earlier states.
 - Changing the IRI of an ontology or a term, and logical consistency checks before saving, are not offered.
-- Tests: `services/ontology/ontology_maintain_test.py` (service and routes, denied access), `ontology_query_input_test.py` (parsing), `apps/web/src/lib/ontology-edit.test.ts`.
+- An ontology created before this fix whose entry a restart removed keeps its named graph but no catalog entry: its workspace is not recorded anywhere else, so it is not restored automatically.
+- Tests: `pipelines/NexusPlatformPipeline_test.py` (the entries kept), `services/ontology/ontology_maintain_test.py` (service and routes, denied access), `ontology_query_input_test.py` (parsing), `apps/web/src/lib/ontology-edit.test.ts`.
