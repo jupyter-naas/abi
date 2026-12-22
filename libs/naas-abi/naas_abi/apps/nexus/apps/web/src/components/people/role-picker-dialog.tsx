@@ -2,18 +2,23 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { Search } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { msg, useText, type Message, type Text } from '@/i18n/message';
+import { failureText } from '@/lib/invitations';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import type { RoleOption } from '@/lib/member-roles';
 
-/** What a group or policy is, under its name in a person's Role. */
-export function roleHint(option: RoleOption): string | null {
-  if (option.workspace) return option.administers ? 'Administers this workspace' : 'Works in this workspace';
-  if (option.kind === 'level') return 'Level, in all their workspaces';
-  if (option.kind === 'own') return 'Their membership here';
-  if (option.kind === 'admins') return 'Administers it';
+/** What a group or policy is, under its name in a person's Role (shown with `useText`). */
+export function roleHint(option: RoleOption): Message | null {
+  if (option.workspace) {
+    return msg(option.administers ? 'people.rolePicker.hints.administersWorkspace' : 'people.rolePicker.hints.worksInWorkspace');
+  }
+  if (option.kind === 'level') return msg('people.rolePicker.hints.level');
+  if (option.kind === 'own') return msg('people.rolePicker.hints.own');
+  if (option.kind === 'admins') return msg('people.rolePicker.hints.admins');
   return null;
 }
 
@@ -36,12 +41,15 @@ export function RolePickerDialog({
   options: RoleOption[];
   onClose: () => void;
   onAdd: (picked: RoleOption[]) => Promise<void>;
-  problemOf?: (picked: RoleOption[]) => string | null;
+  problemOf?: (picked: RoleOption[]) => Text | null;
 }) {
+  const t = useTranslations('people.rolePicker');
+  const tc = useTranslations('common');
+  const text = useText();
   const [query, setQuery] = useState('');
   const [picked, setPicked] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<Text>('');
 
   useEffect(() => {
     if (!open) return;
@@ -74,7 +82,7 @@ export function RolePickerDialog({
     try {
       await onAdd(chosen);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not add them');
+      setError(failureText(e, msg('people.rolePicker.addFailed')));
       setBusy(false);
     }
   };
@@ -88,10 +96,10 @@ export function RolePickerDialog({
       footer={
         <>
           <Button variant="secondary" size="sm" onClick={onClose} disabled={busy}>
-            Cancel
+            {tc('cancel')}
           </Button>
           <Button size="sm" onClick={() => void add()} disabled={chosen.length === 0 || !!problem || busy} data-action="add-picked">
-            {busy ? 'Adding…' : chosen.length > 1 ? `Add ${chosen.length}` : 'Add'}
+            {busy ? t('adding') : chosen.length > 1 ? t('addCount', { count: chosen.length }) : tc('add')}
           </Button>
         </>
       }
@@ -102,8 +110,8 @@ export function RolePickerDialog({
           autoFocus
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder="Search by name"
-          aria-label="Search"
+          placeholder={t('searchPlaceholder')}
+          aria-label={tc('search')}
           className="h-9 pl-8"
           data-field="role-search"
         />
@@ -111,7 +119,7 @@ export function RolePickerDialog({
       <ul className="max-h-72 overflow-y-auto border border-border" data-role-options="">
         {shown.length === 0 && (
           <li className="px-3 py-4 text-sm text-muted-foreground">
-            {options.length === 0 ? 'Nothing more to add.' : 'Nothing matches.'}
+            {options.length === 0 ? t('nothingMore') : t('nothingMatches')}
           </li>
         )}
         {shown.map((option) => {
@@ -128,7 +136,7 @@ export function RolePickerDialog({
                 />
                 <span className="min-w-0">
                   <span className="block truncate text-sm text-foreground">{option.name}</span>
-                  {hint && <span className="block text-xs text-muted-foreground">{hint}</span>}
+                  {hint && <span className="block text-xs text-muted-foreground">{text(hint)}</span>}
                 </span>
               </label>
             </li>
@@ -137,7 +145,7 @@ export function RolePickerDialog({
       </ul>
       {(problem || error) && (
         <p className="text-xs text-destructive" role="alert" data-role-problem="">
-          {error || problem}
+          {text(error || problem)}
         </p>
       )}
     </Dialog>

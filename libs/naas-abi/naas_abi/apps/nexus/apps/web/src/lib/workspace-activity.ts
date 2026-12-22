@@ -6,6 +6,7 @@
  * `activityScopeForRoute` maps the page to what it shows: one resource, or only the kind of
  * resource a list page shows. `activityHref` goes the other way, from an entry to its page.
  */
+import { msg, UserError } from '@/i18n/message';
 import { filesDeepLinkFolderAndPreview, parseFilesDeepLink } from '@/app/workspace/[workspaceId]/files/lib/files-route';
 
 /** The resource types the API records, as it names them. */
@@ -259,8 +260,10 @@ export function createActivityApi(fetcher: ActivityFetch): ActivityApi {
       });
       if (!response.ok) {
         const body = (await response.json().catch(() => null)) as { detail?: unknown } | null;
-        const reason = typeof body?.detail === 'string' ? body.detail : `Activity could not be loaded (${response.status})`;
-        throw new Error(reason);
+        // The API's reason as it says it; else ours, in the page's language.
+        throw typeof body?.detail === 'string'
+          ? new Error(body.detail)
+          : new UserError(msg('shell.sidebar.activity.loadFailed', { status: response.status }));
       }
       return (await response.json()) as ActivityPage;
     },

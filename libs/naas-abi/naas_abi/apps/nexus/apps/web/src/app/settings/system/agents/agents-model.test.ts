@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { testTranslator } from '@/i18n/testing';
+
+const t = testTranslator('en');
 import { isActive, isCancellable, runDuration, splitKey, statusLabel, statusTone } from './agents-model';
 import type { AgentRunSummary } from './agents-types';
 
@@ -24,7 +27,8 @@ const run = (patch: Partial<AgentRunSummary> = {}): AgentRunSummary => ({
 
 describe('agents model', () => {
   it('labels and colors every status', () => {
-    expect(statusLabel('TIMED_OUT')).toBe('Timed out');
+    expect(t('common.runStatus.TIMED_OUT')).toBe('Timed out');
+    expect(statusLabel('TIMED_OUT')).toEqual({ key: 'common.runStatus.TIMED_OUT' });
     expect(statusLabel('SOMETHING_NEW')).toBe('Something_new');
     expect(statusTone('FAILED')).toBe('destructive');
     expect(statusTone('CANCELLING')).toBe('warning');

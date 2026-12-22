@@ -7,6 +7,7 @@
  */
 import { useCallback, useState } from 'react';
 import dynamic from 'next/dynamic';
+import { useTranslations } from 'next-intl';
 import { Loading } from '@/components/ui/spinner';
 import {
   DEFAULT_VIEW,
@@ -17,9 +18,15 @@ import {
   type GraphView,
 } from '@/app/settings/system/events/event-graph-params';
 
+/** While the canvas loads. */
+function DrawingGraph() {
+  const t = useTranslations('activity.graph');
+  return <Loading label={t('drawing')} />;
+}
+
 export const EventGraphCanvas = dynamic(
   () => import('@/app/settings/system/events/event-graph-canvas').then((m) => m.EventGraphCanvas),
-  { ssr: false, loading: () => <Loading label="Drawing the graph…" /> },
+  { ssr: false, loading: () => <DrawingGraph /> },
 );
 
 /** The graph's parameters and what its toolbar changes them with. */

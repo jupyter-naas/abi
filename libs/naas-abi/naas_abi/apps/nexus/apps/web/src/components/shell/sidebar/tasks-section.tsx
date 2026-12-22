@@ -3,14 +3,16 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { useFormatter, useTranslations } from 'next-intl';
 import { History, LayoutGrid, SquareKanban } from 'lucide-react';
+import { parseDate, shortDate, type Formatter } from '@/i18n/format';
+import { useText } from '@/i18n/message';
 import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/stores/auth';
 import { useTasksStore } from '@/stores/tasks';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { describeTaskEvent } from '@/lib/task-events';
 import {
-  SCOPE_LABELS,
   UNASSIGNED,
   tasksPath,
   formatWeekRange,
@@ -49,24 +51,15 @@ const DOT: Record<TaskColor, string> = {
 /** Other people's changes show up within this delay (and on every change made here). */
 const FEED_REFRESH_MS = 60_000;
 
-const toDate = (value: string) => new Date(value.endsWith('Z') ? value : `${value}Z`);
-
-/** "just now", "5 min ago", "3 h ago", "yesterday", then the date. */
-function timeAgo(value: string | null, now: number): string {
-  if (!value) return '';
-  const date = toDate(value);
+/** "just now", "5 min. ago", "3 hr. ago", "1 day ago", then the date, in the page's language. */
+function timeAgo(format: Formatter, justNow: string, value: string | null, now: number): string {
+  const date = parseDate(value);
+  if (!date) return '';
   const minutes = Math.floor((now - date.getTime()) / 60_000);
-  if (minutes < 1) return 'just now';
-  if (minutes < 60) return `${minutes} min ago`;
-  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)} h ago`;
-  if (minutes < 48 * 60) return 'yesterday';
-  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  if (minutes < 1) return justNow;
+  if (minutes < 48 * 60) return format.relativeTime(date, { now: new Date(now), style: 'short' });
+  return shortDate(format, date);
 }
-
-const createdOn = (value: string | null) =>
-  value
-    ? new Date(value.endsWith('Z') ? value : `${value}Z`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
-    : '';
 
 /**
  * Tasks dashboard: the workspace's latest task events (created, changed,
@@ -95,6 +88,10 @@ export function TasksSection({ collapsed, detailOnly }: { collapsed: boolean; de
     refreshFeed,
   } = useTasksStore();
   const [now, setNow] = useState(() => Date.now());
+  const t = useTranslations('shell.sidebar.tasks');
+  const format = useFormatter();
+  const tScopes = useTranslations('tasks.scopes');
+  const text = useText();
 
   useEffect(() => {
     if (workspaceId) void load(workspaceId);
@@ -117,9 +114,9 @@ export function TasksSection({ collapsed, detailOnly }: { collapsed: boolean; de
   const currentView = onTasks ? parseScope(searchParams?.get('view')) : 'current';
 
   const memberName = useMemo(() => {
-    const byId = new Map(members.map((m) => [m.user_id, m.name || m.email || 'Former member']));
-    return (id: string) => byId.get(id) ?? 'Former member';
-  }, [members]);
+    const byId = new Map(members.map((m) => [m.user_id, m.name || m.email || t('formerMember')]));
+    return (id: string) => byId.get(id) ?? t('formerMember');
+  }, [members, t]);
   const iterationById = useMemo(() => new Map(iterations.map((i) => [i.id, i])), [iterations]);
 
   const shown = useMemo(
@@ -146,34 +143,37 @@ export function TasksSection({ collapsed, detailOnly }: { collapsed: boolean; de
       member: memberName,
       iteration: (id: string | null) => {
         const iteration = id ? iterationById.get(id) : undefined;
-        return iteration ? formatWeekRange(iteration.start_date, iteration.end_date) : 'another iteration';
+        return iteration ? formatWeekRange(format, iteration.start_date, iteration.end_date) : t('anotherIterationInline');
       },
       stage: (key: string) => choiceLabel(settings.stages, key),
       priority: (key: string) => choiceLabel(settings.priorities, key),
     }),
-    [memberName, iterationById, settings.stages, settings.priorities],
+    [memberName, iterationById, settings.stages, settings.priorities, t, format],
   );
 
   const assigneeOptions = useMemo<SearchPickerOption[]>(
     () => [
-      { value: UNASSIGNED, label: 'Unassigned' },
+      { value: UNASSIGNED, label: t('unassigned') },
       ...[...members]
         .sort((a, b) => (a.name || a.email || '').localeCompare(b.name || b.email || ''))
-        .map((m) => ({
-          value: m.user_id,
-          label: `${m.name || m.email || 'Former member'}${m.user_id === userId ? ' (you)' : ''}`,
-          detail: m.name && m.email ? m.email : undefined,
-        })),
+        .map((m) => {
+          const name = m.name || m.email || t('formerMember');
+          return {
+            value: m.user_id,
+            label: m.user_id === userId ? t('memberYou', { name }) : name,
+            detail: m.name && m.email ? m.email : undefined,
+          };
+        }),
     ],
-    [members, userId],
+    [members, userId, t],
   );
 
   const priorityOptions = useMemo<SearchPickerOption[]>(
     () => [
       ...settings.priorities.map((p) => ({ value: p.key, label: p.label })),
-      { value: NO_PRIORITY, label: 'No priority' },
+      { value: NO_PRIORITY, label: t('noPriority') },
     ],
-    [settings.priorities],
+    [settings.priorities, t],
   );
 
   // Suggested labels first, then every other label already on a task.
@@ -181,44 +181,44 @@ export function TasksSection({ collapsed, detailOnly }: { collapsed: boolean; de
     const used = tasks.flatMap((t) => t.labels).filter((l) => !settings.suggested_labels.includes(l));
     return [
       ...[...settings.suggested_labels, ...Array.from(new Set(used)).sort()].map((l) => ({ value: l, label: l })),
-      { value: NO_LABEL, label: 'No label' },
+      { value: NO_LABEL, label: t('noLabel') },
     ];
-  }, [tasks, settings.suggested_labels]);
+  }, [tasks, settings.suggested_labels, t]);
 
   if (!workspaceId) return null;
 
-  const pickers: { kind: TasksFilterKind; items: SearchPickerOption[]; noun: string; allLabel: string }[] = [
-    { kind: 'assignees', items: assigneeOptions, noun: 'assignees', allLabel: 'All assignees' },
-    { kind: 'priorities', items: priorityOptions, noun: 'priorities', allLabel: 'All priorities' },
-    { kind: 'labels', items: labelOptions, noun: 'labels', allLabel: 'All labels' },
+  const pickers: { kind: TasksFilterKind; items: SearchPickerOption[] }[] = [
+    { kind: 'assignees', items: assigneeOptions },
+    { kind: 'priorities', items: priorityOptions },
+    { kind: 'labels', items: labelOptions },
   ];
   /** "All …", the one selected value's name, or "3 labels". */
-  const pickerLabel = ({ kind, items, noun, allLabel }: (typeof pickers)[number]) => {
+  const pickerLabel = ({ kind, items }: (typeof pickers)[number]) => {
     const selected = filters[kind];
-    if (selected.length === 0) return allLabel;
-    if (selected.length > 1) return `${selected.length} ${noun}`;
+    if (selected.length === 0) return t(`pickers.${kind}.all`);
+    if (selected.length > 1) return t(`pickers.${kind}.count`, { count: selected.length });
     const option = items.find((o) => o.value === selected[0]);
     return kind === 'assignees' && !option ? memberName(selected[0]) : (option?.label ?? selected[0]);
   };
   const whereLabel = (iterationId: string | null, scope: ReturnType<typeof scopeOfTask>) => {
-    if (scope) return SCOPE_LABELS[scope];
+    if (scope) return tScopes(scope);
     const iteration = iterationId ? iterationById.get(iterationId) : undefined;
-    return iteration ? formatWeekRange(iteration.start_date, iteration.end_date) : 'Another iteration';
+    return iteration ? formatWeekRange(format, iteration.start_date, iteration.end_date) : t('anotherIteration');
   };
 
   return (
     <CollapsibleSection
       id="tasks"
       icon={<SquareKanban size={18} />}
-      label="Tasks"
-      description="Project tasks in weekly iterations"
+      label={t('label')}
+      description={t('description')}
       href={getWorkspacePath(workspaceId, '/tasks')}
       collapsed={collapsed}
       detailOnly={detailOnly}
     >
       <SidebarNewItem
-        label="New task"
-        title="New task in the Tasks tab you are on"
+        label={t('newTask')}
+        title={t('newTaskTitle')}
         onClick={() => router.push(tasksPath(workspaceId, { view: currentView, newTask: true }))}
       />
       <Link
@@ -227,7 +227,7 @@ export function TasksSection({ collapsed, detailOnly }: { collapsed: boolean; de
         className="shell-sidebar-home"
       >
         <LayoutGrid size={14} aria-hidden="true" />
-        <span>Dashboard</span>
+        <span>{t('dashboard')}</span>
       </Link>
       <div className="shell-sidebar-home-gutter pb-2 pt-1">
         {pickers.map((picker) => (
@@ -240,8 +240,8 @@ export function TasksSection({ collapsed, detailOnly }: { collapsed: boolean; de
             loading={!loaded}
             error={null}
             label={pickerLabel(picker)}
-            allLabel={picker.allLabel}
-            noun={picker.noun}
+            allLabel={t(`pickers.${picker.kind}.all`)}
+            noun={t(`pickers.${picker.kind}.noun`)}
           />
         ))}
       </div>
@@ -249,23 +249,23 @@ export function TasksSection({ collapsed, detailOnly }: { collapsed: boolean; de
       {settings.feed_enabled ? (
         <div className="shell-sidebar-home-gutter space-y-0.5">
           {!loaded ? (
-            <p className="px-2 py-1 text-xs text-muted-foreground">Loading activity…</p>
+            <p className="px-2 py-1 text-xs text-muted-foreground">{t('loadingActivity')}</p>
           ) : events.length === 0 ? (
             <p className="px-2 py-1 text-xs text-muted-foreground">
-              {feed.length ? 'No activity matches.' : 'No activity yet.'}
+              {feed.length ? t('noActivityMatches') : t('noActivity')}
             </p>
           ) : (
             <>
               <p className="flex items-center gap-1 px-2 pb-1 text-caption text-muted-foreground">
-                <History size={11} aria-hidden="true" /> Latest activity
+                <History size={11} aria-hidden="true" /> {t('latestActivity')}
               </p>
               {events.map((entry) => (
                 <FeedItem
                   key={entry.id}
                   entry={entry}
-                  actor={entry.actor_id ? memberName(entry.actor_id) : 'Someone'}
-                  summary={describeTaskEvent(entry, eventNames, { withTask: true })}
-                  when={timeAgo(entry.created_at, now)}
+                  actor={entry.actor_id ? memberName(entry.actor_id) : t('someone')}
+                  summary={text(describeTaskEvent(entry, eventNames, { withTask: true, format }))}
+                  when={timeAgo(format, t('justNow'), entry.created_at, now)}
                   // A deleted task has nothing to open.
                   href={
                     taskById.has(entry.task_id)
@@ -284,17 +284,17 @@ export function TasksSection({ collapsed, detailOnly }: { collapsed: boolean; de
       ) : (
         <div className="shell-sidebar-home-gutter space-y-0.5">
           {!loaded ? (
-            <p className="px-2 py-1 text-xs text-muted-foreground">Loading tasks…</p>
+            <p className="px-2 py-1 text-xs text-muted-foreground">{t('loadingTasks')}</p>
           ) : error && tasks.length === 0 ? (
-            <p className="px-2 py-1 text-xs text-destructive">{error}</p>
+            <p className="px-2 py-1 text-xs text-destructive">{text(error)}</p>
           ) : shown.length === 0 ? (
             <p className="px-2 py-1 text-xs text-muted-foreground">
-              {tasks.some((t) => !t.archived) ? 'No task matches.' : 'No tasks yet.'}
+              {tasks.some((task) => !task.archived) ? t('noTaskMatches') : t('noTasks')}
             </p>
           ) : (
             <>
               <p className="px-2 pb-1 text-caption text-muted-foreground">
-                {shown.length} {shown.length === 1 ? 'task' : 'tasks'}, newest first
+                {t('countNewestFirst', { count: shown.length })}
               </p>
               {shown.map((task) => {
                 const scope = scopeOfTask(task, scopes);
@@ -316,7 +316,7 @@ export function TasksSection({ collapsed, detailOnly }: { collapsed: boolean; de
                     <span className="min-w-0 flex-1">
                       <span className="block truncate">{task.title}</span>
                       <span className="block truncate text-xs text-muted-foreground">
-                        {whereLabel(task.iteration_id, scope)} · {createdOn(task.created_at)}
+                        {whereLabel(task.iteration_id, scope)} · {shortDate(format, task.created_at)}
                         {names.length > 0 && ` · ${names.join(', ')}`}
                       </span>
                     </span>

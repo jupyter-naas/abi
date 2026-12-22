@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { formatter } from '@/i18n/format';
+import { testTranslator } from '@/i18n/testing';
 import { DEFAULT_TASKS_SETTINGS, type Task } from '@/lib/tasks';
 import { sanitizeViews } from '@/components/database-view/use-database-views';
 import { BACKLOG_VIEWS, INBOX_VIEWS, ITERATION_VIEWS, createTaskSchema } from './task-schema';
@@ -26,6 +28,8 @@ const schema = createTaskSchema({
   workspaceName: (id) => ({ ws: 'Nexus', 'ws-abi': 'Abi' })[id] ?? id,
   iterationLabel: () => 'Oct 19 – Oct 25',
   settings: DEFAULT_TASKS_SETTINGS,
+  label: (key) => testTranslator('en')(`tasks.properties.${key}`),
+  format: formatter('en'),
 });
 
 const tasks = [
@@ -80,7 +84,7 @@ describe('task schema', () => {
 
   it('groups the backlog by priority from urgent to low, unset last', () => {
     const groups = schema.groupRecords(tasks, 'priority').filter((g) => g.records.length > 0);
-    expect(groups.map((g) => g.label)).toEqual(['Urgent', 'Low', 'No priority']);
+    expect(groups.map((g) => g.emptyOf ?? g.label)).toEqual(['Urgent', 'Low', 'Priority']);
   });
 
   it('searches titles and resolved names', () => {

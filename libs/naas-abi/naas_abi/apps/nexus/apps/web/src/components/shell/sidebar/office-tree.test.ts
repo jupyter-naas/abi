@@ -6,6 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { OFFICE_KINDS, officeItemHref } from '@/components/office/office-kinds';
+import { testTranslator } from '@/i18n/testing';
 import {
   filterOfficeItems,
   buildOfficeTree,
@@ -51,7 +52,7 @@ describe.each(OFFICE_KINDS)('$id tree', (kind) => {
     });
 
     it('names the gallery row the same way Apps names All apps', () => {
-      expect(kind.allRowLabel).toBe(ROOTS[kind.id][1]);
+      expect(testTranslator()(`documents.office.kinds.${kind.id}.allRow`)).toBe(ROOTS[kind.id][1]);
     });
   });
 

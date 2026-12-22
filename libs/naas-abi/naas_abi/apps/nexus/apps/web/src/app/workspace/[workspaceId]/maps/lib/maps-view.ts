@@ -1,5 +1,7 @@
 /** Viewport sent with live Maps feeds (flights, AIS). */
 
+import { relativeTime, type Formatter } from '@/i18n/format';
+
 export const MAPS_MAX_VIEWPORT_RADIUS_NM = 250;
 export const MAPS_MIN_VIEWPORT_ZOOM = 4;
 export const MAPS_MIN_VIEWPORT_RADIUS_NM = 25;
@@ -102,13 +104,9 @@ export function withMapsView(url: string, view?: MapsFeedView): string {
   return `${url}${url.includes('?') ? '&' : '?'}${params.toString()}`;
 }
 
-export function formatMapsFeedAge(iso: string, now = Date.now()): string {
+/** How long ago a feed was observed ("20 seconds ago", "il y a 20 secondes"); "now" under 5 s. */
+export function formatMapsFeedAge(format: Formatter, iso: string, now = Date.now()): string {
   const t = Date.parse(iso);
   if (!Number.isFinite(t)) return '';
-  const sec = Math.max(0, Math.round((now - t) / 1000));
-  if (sec < 5) return 'just now';
-  if (sec < 60) return `${sec}s ago`;
-  const min = Math.round(sec / 60);
-  if (min < 60) return `${min}m ago`;
-  return `${Math.round(min / 60)}h ago`;
+  return relativeTime(format, now - t < 5000 ? now : t, now);
 }

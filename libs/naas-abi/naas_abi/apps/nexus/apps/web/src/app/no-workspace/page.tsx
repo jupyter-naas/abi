@@ -3,7 +3,9 @@
 import { getWorkspaceHomePath } from '@/lib/feature-access';
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import { AlertCircle, Loader2, LogOut } from 'lucide-react';
+import { msg, useText, type Text } from '@/i18n/message';
 import { useTenant } from '@/contexts/tenant-context';
 import { clearAuthFlagCookie } from '@/lib/auth-session';
 import { authFetch, selectSession, useAuthStore } from '@/stores/auth';
@@ -35,13 +37,16 @@ export default function NoWorkspacePage() {
   const logout = useAuthStore((s) => s.logout);
   const fetchWorkspaces = useWorkspaceStore((s) => s.fetchWorkspaces);
   const workspaces = useWorkspaceStore((s) => s.workspaces);
+  const t = useTranslations('shell.noWorkspace');
+  const tc = useTranslations('common');
+  const text = useText();
 
   const [authReady, setAuthReady] = useState(false);
   const [checking, setChecking] = useState(true);
   const [name, setName] = useState('');
   const [nameTouched, setNameTouched] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Text | null>(null);
 
   const suggestedSlug = useMemo(() => slugify(name || 'my-workspace'), [name]);
 
@@ -94,7 +99,7 @@ export default function NoWorkspacePage() {
     event.preventDefault();
     const trimmed = name.trim();
     if (!trimmed) {
-      setError('Enter a workspace name');
+      setError(msg('shell.noWorkspace.nameRequired'));
       return;
     }
     setSubmitting(true);
@@ -110,13 +115,15 @@ export default function NoWorkspacePage() {
       });
       if (!response.ok) {
         const data = await response.json().catch(() => ({}));
-        throw new Error(data.detail || 'Could not create workspace');
+        // What the API said, as it said it; else ours.
+        setError(typeof data.detail === 'string' && data.detail ? data.detail : msg('shell.noWorkspace.createFailed'));
+        return;
       }
       const created = await response.json();
       await fetchWorkspaces();
       router.replace(getWorkspaceHomePath(created.id));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not create workspace');
+      setError(msg('shell.noWorkspace.createFailed'));
     } finally {
       setSubmitting(false);
     }
@@ -149,7 +156,7 @@ export default function NoWorkspacePage() {
         <div className="flex flex-col items-center gap-3">
           <Loader2 className="h-8 w-8 animate-spin" style={{ color: primaryColor }} />
           <p className="text-sm" style={{ color: mutedTextColor }}>
-            Checking workspace access...
+            {t('checking')}
           </p>
         </div>
       </div>
@@ -179,10 +186,9 @@ export default function NoWorkspacePage() {
           </div>
         )}
         <div className="mb-6 text-center">
-          <h1 className="text-2xl font-bold leading-tight">No workspace yet</h1>
+          <h1 className="text-2xl font-bold leading-tight">{t('title')}</h1>
           <p className="mt-2 text-sm" style={{ color: mutedTextColor }}>
-            You are signed in{user?.email ? ` as ${user.email}` : ''}, but you are not a member of
-            any workspace. Ask an organization admin to invite you, or create one below.
+            {t('description', { email: user?.email ?? '' })}
           </p>
         </div>
 
@@ -192,14 +198,14 @@ export default function NoWorkspacePage() {
             style={{ borderRadius: radius }}
           >
             <AlertCircle size={16} />
-            <span>{error}</span>
+            <span>{text(error)}</span>
           </div>
         )}
 
         <form onSubmit={handleCreate} className="space-y-4">
           <div className="space-y-2">
             <label htmlFor="workspace-name" className="text-sm font-medium">
-              Workspace name
+              {t('nameLabel')}
             </label>
             <input
               id="workspace-name"
@@ -209,7 +215,7 @@ export default function NoWorkspacePage() {
                 setName(e.target.value);
                 if (error) setError(null);
               }}
-              placeholder={user?.name?.trim() || 'My workspace'}
+              placeholder={user?.name?.trim() || t('namePlaceholder')}
               className="flex h-11 w-full px-4 py-2 text-sm focus:outline-none focus:ring-2 disabled:cursor-not-allowed disabled:opacity-50"
               style={{
                 borderRadius: radius,
@@ -222,7 +228,7 @@ export default function NoWorkspacePage() {
               autoFocus
             />
             <p className="text-xs" style={{ color: subtitleColor }}>
-              Slug: {suggestedSlug}
+              {t('slug', { slug: suggestedSlug })}
             </p>
           </div>
           <button
@@ -242,7 +248,7 @@ export default function NoWorkspacePage() {
             }}
           >
             {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-            Create workspace
+            {t('create')}
           </button>
         </form>
 
@@ -253,7 +259,7 @@ export default function NoWorkspacePage() {
           style={{ borderRadius: radius, border: `1px solid ${mutedTextColor}`, color: textColor }}
         >
           <LogOut size={14} />
-          Sign out
+          {tc('signOut')}
         </button>
       </div>
       {tenant.login_footer_text && (

@@ -4,6 +4,8 @@ import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref
 import { createPortal } from 'react-dom';
 import { ImageIcon, Link2, Loader2, Minus, Move, Plus, RotateCcw, Trash2, Upload } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { useFormatter, useTranslations } from 'next-intl';
+import { msg, UserError, useText, type Text, failureText } from '@/i18n/message';
 import {
   DEFAULT_FRAMING,
   MAX_BACKGROUND_IMAGE_BYTES,
@@ -55,8 +57,8 @@ export function BackgroundImageEditor({
   onClose,
   onSaved,
   onRemoved,
-  saveLabel = 'Validate',
-  cancelLabel = 'Cancel',
+  saveLabel,
+  cancelLabel,
   actionsContainer,
   control,
   onDirtyChange,
@@ -93,6 +95,10 @@ export function BackgroundImageEditor({
    */
   keepAs?: PageKey;
 }) {
+  const t = useTranslations('home.background');
+  const tc = useTranslations('common');
+  const format = useFormatter();
+  const text = useText();
   const [source, setSource] = useState<Source>('file');
   // The URL field takes the focus when the user picks From URL, not when the editor opens on an
   // external wallpaper: a focused field scrolls the page down to it (#2067).
@@ -107,7 +113,8 @@ export function BackgroundImageEditor({
   /** The framing of the wallpaper in place, to tell a re-framing from none. */
   const [savedFraming, setSavedFraming] = useState<BackgroundFraming>(DEFAULT_FRAMING);
   const [busy, setBusy] = useState<'load' | 'save' | 'remove' | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  /** What failed: the API's detail as it said it, else the catalog's message. */
+  const [error, setError] = useState<Text | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<{ x: number; y: number } | null>(null);
@@ -151,7 +158,7 @@ export function BackgroundImageEditor({
   const load = useCallback(
     async (picked: { file: File } | { url: string }) => {
       if ('file' in picked && picked.file.size > MAX_BACKGROUND_IMAGE_BYTES) {
-        setError(`Image is too large (max ${MAX_BACKGROUND_IMAGE_BYTES / (1024 * 1024)} MB)`);
+        setError(msg('home.background.tooLarge', { size: MAX_BACKGROUND_IMAGE_BYTES / (1024 * 1024) }));
         return;
       }
       setBusy('load');
@@ -164,7 +171,7 @@ export function BackgroundImageEditor({
         setFraming(DEFAULT_FRAMING);
         setPreviewUrl(URL.createObjectURL(blob));
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Could not load the image');
+        setError(failureText(err, msg('home.background.loadFailed')));
       } finally {
         setBusy(null);
       }
@@ -216,7 +223,7 @@ export function BackgroundImageEditor({
     void (async () => {
       try {
         const response = await authFetch(imageUrl);
-        if (!response.ok) throw new Error('Could not load the current background image');
+        if (!response.ok) throw new UserError(msg('home.background.currentFailed'));
         const blob = await response.blob();
         if (cancelled) return;
         setCurrent(fileName);
@@ -225,7 +232,7 @@ export function BackgroundImageEditor({
         setSavedFraming(saved);
         setPreviewUrl(URL.createObjectURL(blob));
       } catch (err) {
-        if (!cancelled) setError(err instanceof Error ? err.message : 'Could not load the current background image');
+        if (!cancelled) setError(failureText(err, msg('home.background.currentFailed')));
       } finally {
         if (!cancelled) setBusy(null);
       }
@@ -277,7 +284,7 @@ export function BackgroundImageEditor({
       onClose();
       return true;
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not save the background image');
+      setError(failureText(err, msg('home.background.saveFailed')));
       setBusy(null);
       return false;
     }
@@ -300,7 +307,7 @@ export function BackgroundImageEditor({
       reset();
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not remove the background image');
+      setError(failureText(err, msg('home.background.removeFailed')));
       setBusy(null);
     }
   };
@@ -365,9 +372,9 @@ export function BackgroundImageEditor({
 
   return (
     <div data-testid="background-image-editor">
-        <div role="tablist" aria-label="Image source" className="flex gap-1">
-          {tab('file', 'From computer', <Upload size={13} />)}
-          {tab('url', 'From URL', <Link2 size={13} />)}
+        <div role="tablist" aria-label={t('source')} className="flex gap-1">
+          {tab('file', t('fromComputer'), <Upload size={13} />)}
+          {tab('url', t('fromUrl'), <Link2 size={13} />)}
         </div>
 
         <div className="mt-3">
@@ -397,7 +404,7 @@ export function BackgroundImageEditor({
                 className="flex w-full items-center justify-center gap-2 border border-dashed border-border px-4 py-3 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-60"
               >
                 <Upload size={16} />
-                Choose an image or drop it here
+                {t('choose')}
               </button>
             </>
           ) : (
@@ -413,7 +420,7 @@ export function BackgroundImageEditor({
                 value={url}
                 onChange={(event) => setUrl(event.target.value)}
                 placeholder="https://example.com/wallpaper.jpg"
-                aria-label="Image URL"
+                aria-label={tc('imageUrl')}
                 autoFocus={focusUrl}
                 className="min-w-0 flex-1 border border-border bg-muted/50 px-3 py-2 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-workspace-accent"
               />
@@ -422,7 +429,7 @@ export function BackgroundImageEditor({
                 disabled={busy !== null || !url.trim()}
                 className="px-3 py-2 text-sm text-foreground transition-colors hover:bg-muted disabled:opacity-50"
               >
-                Load
+                {t('load')}
               </button>
             </form>
           )}
@@ -432,7 +439,7 @@ export function BackgroundImageEditor({
         <div
           ref={frameRef}
           role="img"
-          aria-label={previewUrl ? 'Background image preview. Drag or use arrow keys to move, Ctrl + scroll or + and − to zoom.' : 'Background image preview'}
+          aria-label={previewUrl ? t('previewHint') : t('preview')}
           tabIndex={previewUrl ? 0 : -1}
           className={cn(
             'relative mt-4 aspect-video w-full touch-none select-none overflow-hidden border border-border bg-muted/40 outline-none',
@@ -480,20 +487,20 @@ export function BackgroundImageEditor({
           ) : null}
           {busy === 'load' ? (
             <div className="absolute inset-0 flex items-center justify-center bg-background/40">
-              <Loader2 size={20} className="animate-spin text-muted-foreground" aria-label="Loading preview" />
+              <Loader2 size={20} className="animate-spin text-muted-foreground" aria-label={t('loadingPreview')} />
             </div>
           ) : !previewUrl ? (
             <span className="absolute inset-0 flex flex-col items-center justify-center gap-1 text-xs text-muted-foreground">
               <ImageIcon size={20} />
-              Preview
+              {tc('preview')}
             </span>
           ) : null}
         </div>
 
         <div className="mt-2 flex items-center gap-1 text-xs text-muted-foreground">
           <Move size={12} className="mr-1" aria-hidden />
-          <span className="mr-auto">Drag to move · Ctrl + scroll to zoom</span>
-          <button type="button" className={iconButton} disabled={!canFrame || framing.zoom <= MIN_BACKGROUND_ZOOM} onClick={() => zoomBy(-ZOOM_STEP)} title="Zoom out" aria-label="Zoom out">
+          <span className="mr-auto">{t('frameHint')}</span>
+          <button type="button" className={iconButton} disabled={!canFrame || framing.zoom <= MIN_BACKGROUND_ZOOM} onClick={() => zoomBy(-ZOOM_STEP)} title={t('zoomOut')} aria-label={t('zoomOut')}>
             <Minus size={14} />
           </button>
           <input
@@ -504,21 +511,21 @@ export function BackgroundImageEditor({
             value={framing.zoom}
             disabled={!canFrame}
             onChange={(event) => setFraming((prev) => clampFraming({ ...prev, zoom: Number(event.target.value) }))}
-            aria-label="Zoom"
+            aria-label={t('zoom')}
             className="w-28 accent-[color:var(--workspace-accent,#22c55e)]"
           />
-          <button type="button" className={iconButton} disabled={!canFrame || framing.zoom >= MAX_BACKGROUND_ZOOM} onClick={() => zoomBy(ZOOM_STEP)} title="Zoom in" aria-label="Zoom in">
+          <button type="button" className={iconButton} disabled={!canFrame || framing.zoom >= MAX_BACKGROUND_ZOOM} onClick={() => zoomBy(ZOOM_STEP)} title={t('zoomIn')} aria-label={t('zoomIn')}>
             <Plus size={14} />
           </button>
-          <span className="w-10 text-right tabular-nums">{Math.round(framing.zoom * 100)}%</span>
-          <button type="button" className={iconButton} disabled={!canFrame} onClick={() => setFraming(DEFAULT_FRAMING)} title="Reset position and zoom" aria-label="Reset position and zoom">
+          <span className="w-10 text-right tabular-nums">{format.number(framing.zoom, { style: 'percent', maximumFractionDigits: 0 })}</span>
+          <button type="button" className={iconButton} disabled={!canFrame} onClick={() => setFraming(DEFAULT_FRAMING)} title={t('resetFraming')} aria-label={t('resetFraming')}>
             <RotateCcw size={13} />
           </button>
         </div>
 
         {error && (
           <p role="alert" className="mt-2 text-xs text-red-500">
-            {error}
+            {text(error)}
           </p>
         )}
 
@@ -537,7 +544,7 @@ export function BackgroundImageEditor({
               )}
             >
               {busy === 'remove' ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
-              Remove wallpaper
+              {t('remove')}
             </button>
           ) : null}
           {control ? null : (
@@ -551,7 +558,7 @@ export function BackgroundImageEditor({
               inHeader ? 'h-8 px-3' : 'px-4 py-2'
             )}
           >
-            {cancelLabel}
+            {cancelLabel ?? tc('cancel')}
           </button>
           <button
             type="button"
@@ -563,7 +570,7 @@ export function BackgroundImageEditor({
             )}
           >
             {busy === 'save' && <Loader2 size={14} className="animate-spin" />}
-            {saveLabel}
+            {saveLabel ?? t('validate')}
           </button>
           </>
           )}

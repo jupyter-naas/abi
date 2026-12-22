@@ -2,16 +2,17 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import { useTranslations } from 'next-intl';
+import { msg, useText, UserError, type Text } from '@/i18n/message';
 import { AlertCircle, ArrowLeft, Camera, Mail, UserPlus, X } from 'lucide-react';
 import { Checkbox } from '@/components/ui/checkbox';
 import { CapabilityGroupPicker, type CapabilityGroupsAt } from '@/components/invitations/invite-policy-picker';
 import { useInviteProviders } from '@/components/invitations/use-invite-providers';
-import { providerHint } from '@/lib/invitations';
+import { failureText, providerHint } from '@/lib/invitations';
 import {
   LEVELS,
-  LEVEL_EVERYWHERE_NOTE,
-  LEVEL_LABELS,
   createPeopleApi,
+  usePersonLevelLabel,
   looksLikeEmail,
   type CapabilityGroup,
   type CreatedPerson,
@@ -70,9 +71,9 @@ export type CreateUserFormProps = {
   back: { href: string; label: string };
   /**
    * After the person is created (or linked): navigate, or return a message to show (the form
-   * is then emptied for the next one).
+   * is then emptied for the next one): a text, or a message of the catalog.
    */
-  onCreated: (created: CreatedPerson, request: CreateUserRequest) => string | void | Promise<string | void>;
+  onCreated: (created: CreatedPerson, request: CreateUserRequest) => Text | void | Promise<Text | void>;
   onCancel: () => void;
   /** The caller may not list the organization's workspaces (the org page leaves then). */
   onForbidden?: () => void;
@@ -118,6 +119,10 @@ export function CreateUserForm({
   loadCapabilities,
   rolesApi,
 }: CreateUserFormProps) {
+  const t = useTranslations('people.createUser');
+  const tc = useTranslations('common');
+  const text = useText();
+  const levelLabel = usePersonLevelLabel();
   const client = useMemo(() => api ?? createPeopleApi(), [api]);
   const roles = useMemo(() => rolesApi ?? createMemberRolesApi(), [rolesApi]);
   const [roleOptions, setRoleOptions] = useState<RoleOptions>({ groups: [], policies: [] });
@@ -125,8 +130,8 @@ export function CreateUserForm({
   const providers = useInviteProviders(true);
   const [draft, setDraft] = useState<CreateUserDraft>(() => emptyDraft(prefill));
   const [organizationId, setOrganizationId] = useState<string | null>(() => initialOrganizationId(organization));
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const [error, setError] = useState<Text>('');
+  const [notice, setNotice] = useState<Text>('');
   const [creating, setCreating] = useState(false);
   const [notify, setNotify] = useState(true);
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
@@ -167,7 +172,7 @@ export function CreateUserForm({
         setRoleOptions(found);
         setRole(defaultRole(found));
       })
-      .catch((e: unknown) => live && setError(e instanceof Error ? e.message : 'Could not load the roles'));
+      .catch((e: unknown) => live && setError(failureText(e, msg('people.createUser.errors.loadRoles'))));
     return () => {
       live = false;
     };
@@ -190,11 +195,11 @@ export function CreateUserForm({
     event.target.value = '';
     if (!file) return;
     if (!AVATAR_TYPES.includes(file.type)) {
-      setError('Please choose a PNG, JPG, GIF or WEBP image.');
+      setError(msg('people.createUser.errors.avatarType'));
       return;
     }
     if (file.size > AVATAR_MAX_BYTES) {
-      setError('The picture must be less than 2MB.');
+      setError(msg('people.createUser.errors.avatarSize'));
       return;
     }
     setError('');
@@ -245,10 +250,10 @@ export function CreateUserForm({
         try {
           await roles.set({ kind: 'organization', id: request.organizationId }, created.user.id, role);
         } catch (err) {
-          throw new Error(
-            `User created, but their Role is not all made: ${
-              err instanceof Error ? err.message : 'unknown error'
-            }. Finish it from their page.`
+          throw new UserError(
+            msg('people.createUser.errors.roleIncomplete', {
+              reason: err instanceof Error ? err.message : t('errors.unknown'),
+            })
           );
         }
       }
@@ -257,22 +262,22 @@ export function CreateUserForm({
         try {
           await uploadAvatar(request.organizationId, created.user.id, avatarFile);
         } catch (err) {
-          throw new Error(
-            `User created, but the picture could not be uploaded: ${
-              err instanceof Error ? err.message : 'unknown error'
-            }. Upload it from their page.`
+          throw new UserError(
+            msg('people.createUser.errors.avatarFailed', {
+              reason: err instanceof Error ? err.message : t('errors.unknown'),
+            })
           );
         }
       }
       const message = await onCreated(created, request);
-      if (typeof message === 'string') {
+      if (message) {
         setNotice(message);
         setDraft(emptyDraft());
         setAvatarFile(null);
         setRole(defaultRole(roleOptions));
       }
     } catch (err) {
-      setError(err instanceof Error && err.message ? err.message : 'Failed to create the user');
+      setError(failureText(err, msg('people.createUser.errors.createFailed')));
     } finally {
       setCreating(false);
     }
@@ -286,12 +291,12 @@ export function CreateUserForm({
       </Link>
 
       <AccountPageHeader
-        title="Create user"
+        title={t('title')}
         subtitle={subtitle}
         actions={
           <div className="org-member-detail-actions">
             <button type="button" onClick={onCancel} className="org-settings-users-secondary-button" data-action="cancel">
-              Cancel
+              {tc('cancel')}
             </button>
             <button
               type="button"
@@ -301,7 +306,7 @@ export function CreateUserForm({
               data-action="create"
             >
               <UserPlus size={16} />
-              {creating ? 'Creating...' : 'Create user'}
+              {creating ? t('creating') : t('title')}
             </button>
           </div>
         }
@@ -309,18 +314,18 @@ export function CreateUserForm({
 
       {error && (
         <Notice tone="error" icon={<AlertCircle size={14} />}>
-          <span role="alert">{error}</span>
+          <span role="alert">{text(error)}</span>
         </Notice>
       )}
 
       {notice && (
         <div className="org-settings-users-alert" role="status">
           <Mail size={16} />
-          <span>{notice}</span>
+          <span>{text(notice)}</span>
         </div>
       )}
 
-      {providerHint(providers.chosen) && <p className="org-settings-footnote">{providerHint(providers.chosen)}</p>}
+      {providerHint(providers.chosen) && <p className="org-settings-footnote">{text(providerHint(providers.chosen))}</p>}
 
       {showAvatar && (
         <div className="account-profile-avatar-section">
@@ -345,22 +350,21 @@ export function CreateUserForm({
               onClick={() => fileInputRef.current?.click()}
               disabled={creating}
               className="account-profile-avatar-upload-button"
-              title="Choose a picture"
+              title={t('chooseAvatar')}
             >
               <Camera size={16} />
             </button>
           </div>
           <div>
-            <h3 className="account-profile-avatar-info-name">{draft.name.trim() || 'New user'}</h3>
+            <h3 className="account-profile-avatar-info-name">{draft.name.trim() || t('newUser')}</h3>
             <p className="account-profile-avatar-info-email">{draft.email.trim()}</p>
             <p className="account-profile-avatar-info-hint">
-              Organization picture (max 2MB), uploaded when the user is created. Their account shows it when it
-              has no picture.
+              {t('avatarHint')}
             </p>
             {avatarFile ? (
               <button type="button" onClick={() => setAvatarFile(null)} className="account-profile-avatar-remove-button">
                 <X size={12} />
-                Remove picture
+                {t('removeAvatar')}
               </button>
             ) : null}
           </div>
@@ -371,7 +375,7 @@ export function CreateUserForm({
         <div className="account-profile-form-grid">
           <div className="account-profile-field">
             <label className="account-profile-field-label" htmlFor="create-user-email">
-              Email
+              {tc('email')}
             </label>
             <input
               id="create-user-email"
@@ -385,26 +389,26 @@ export function CreateUserForm({
           </div>
           <div className="account-profile-field">
             <label className="account-profile-field-label" htmlFor="create-user-name">
-              Full name
+              {t('fullName')}
             </label>
             <input
               id="create-user-name"
               type="text"
               value={draft.name}
               onChange={set('name')}
-              placeholder="Used for a new account; an existing account keeps its name"
+              placeholder={t('namePlaceholder')}
               className="account-profile-field-input"
             />
           </div>
           <div className="account-profile-field">
             <label className="account-profile-field-label" htmlFor="create-user-org">
-              Organization
+              {tc('organization')}
             </label>
             {organizationReadOnly(organization) ? (
               <input
                 id="create-user-org"
                 type="text"
-                value={org?.name || org?.id || 'No organization'}
+                value={org?.name || org?.id || t('noOrganization')}
                 readOnly
                 aria-readonly
                 className="account-profile-field-input"
@@ -433,7 +437,7 @@ export function CreateUserForm({
           {!organizationRoute && (
           <div className="account-profile-field">
             <label className="account-profile-field-label" htmlFor="create-user-level">
-              Level
+              {t('level')}
             </label>
             <select
               id="create-user-level"
@@ -444,20 +448,20 @@ export function CreateUserForm({
             >
               {LEVELS.map((level) => (
                 <option key={level} value={level}>
-                  {LEVEL_LABELS[level]}
+                  {levelLabel(level)}
                 </option>
               ))}
             </select>
             <p className="org-settings-footnote" data-level-note>
-              {LEVEL_EVERYWHERE_NOTE}
+              {t('levelNote')}
             </p>
           </div>
           )}
           {attachedWorkspace && (
             <div className="account-profile-field" data-field="workspace-admin">
-              <span className="account-profile-field-label">Workspace</span>
+              <span className="account-profile-field-label">{tc('workspace')}</span>
               <Checkbox
-                label={`Admin of ${attachedWorkspace.name}`}
+                label={t('adminOf', { name: attachedWorkspace.name })}
                 checked={draft.attachedAdmin}
                 onCheckedChange={(on) => setDraft((current) => ({ ...current, attachedAdmin: on }))}
                 disabled={creating}
@@ -467,7 +471,7 @@ export function CreateUserForm({
           {providers.choosable && (
             <div className="account-profile-field">
               <label className="account-profile-field-label" htmlFor="create-user-provider">
-                Identity provider
+                {tc('identityProvider')}
               </label>
               <select
                 id="create-user-provider"
@@ -483,17 +487,17 @@ export function CreateUserForm({
               </select>
             </div>
           )}
-          {PROFILE_FIELDS.map(({ field, label }) => (
+          {PROFILE_FIELDS.map(({ field }) => (
             <div key={field} className="account-profile-field">
               <label className="account-profile-field-label" htmlFor={`create-user-${field}`}>
-                {label}
+                {t(`profile.${field}`)}
               </label>
               <input
                 id={`create-user-${field}`}
                 type="text"
                 value={draft.profile[field] ?? ''}
                 onChange={setProfile(field)}
-                placeholder={label}
+                placeholder={t(`profile.${field}`)}
                 className="account-profile-field-input"
               />
             </div>
@@ -502,7 +506,7 @@ export function CreateUserForm({
         <div className="account-profile-field">
           <div className="account-profile-bio-header">
             <label className="account-profile-field-label" htmlFor="create-user-bio">
-              Bio
+              {t('bio')}
             </label>
             <span className="account-profile-bio-count">
               {(draft.profile.bio ?? '').length} / {BIO_MAX_LENGTH}
@@ -512,7 +516,7 @@ export function CreateUserForm({
             id="create-user-bio"
             value={draft.profile.bio ?? ''}
             onChange={setProfile('bio')}
-            placeholder="Bio in this organization"
+            placeholder={t('bioPlaceholder')}
             rows={6}
             maxLength={BIO_MAX_LENGTH}
             className="account-profile-field-textarea"
@@ -520,11 +524,10 @@ export function CreateUserForm({
         </div>
         {organizationRoute ? (
           <div className="account-profile-field" data-field="role">
-            <span className="account-profile-field-label">Role</span>
+            <span className="account-profile-field-label">{tc('role')}</span>
             <RoleEditor options={roleOptions} value={role} onChange={setRole} disabled={creating} />
             <p className="org-settings-footnote">
-              Members and the organization&apos;s people to start with. Add its admins group, a workspace&apos;s
-              groups to place them there, or a policy.
+              {t('roleNote')}
             </p>
           </div>
         ) : (
@@ -537,14 +540,14 @@ export function CreateUserForm({
           />
         )}
         <div className="account-profile-field" data-field="notify">
-          <span className="account-profile-field-label">Invitation</span>
+          <span className="account-profile-field-label">{t('invitation')}</span>
           <Checkbox
-            label="Send them an invitation email now"
+            label={t('notify')}
             checked={notify}
             onCheckedChange={setNotify}
             disabled={creating}
           />
-          <p className="org-settings-footnote">Unchecked: Nexus sends no email; they are created and given access, and Resend on their row sends the invitation when they should sign in. An identity provider that mails its own verification link (Keycloak) still sends it when it creates the account.</p>
+          <p className="org-settings-footnote">{t('notifyNote')}</p>
         </div>
       </AccountSectionCard>
 

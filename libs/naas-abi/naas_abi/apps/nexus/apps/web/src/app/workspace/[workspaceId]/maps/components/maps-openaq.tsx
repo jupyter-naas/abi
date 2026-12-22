@@ -1,11 +1,12 @@
 'use client';
 
+import { useTranslations } from 'next-intl';
+
 import { MAPS_PUBLIC_FEEDS } from '../lib/datasets';
 import { fetchMapsFeedPins } from '../lib/maps-feed';
 import { MapsFeedCanvas } from './maps-feed-canvas';
 
-let lastReason =
-  'OpenAQ v3 requires a free API key. Set OPENAQ_API_KEY on the Nexus web host.';
+let lastReason: string | null = null;
 
 export async function fetchPins(signal: AbortSignal) {
   const { pins, reason } = await fetchMapsFeedPins(
@@ -17,13 +18,14 @@ export async function fetchPins(signal: AbortSignal) {
 }
 
 export function MapsOpenaq() {
+  const t = useTranslations('maps.feeds.openaq');
   return (
     <MapsFeedCanvas
-      title="Air Quality"
-      loadingLabel="Loading air quality…"
-      readyMeta={(n) => `${n} PM2.5 samples · OpenAQ / Open-Meteo`}
-      emptyTitle="No air quality samples"
-      emptyBody={lastReason}
+      title={t('title')}
+      loadingLabel={t('loading')}
+      readyMeta={(n) => t('ready', { count: n })}
+      emptyTitle={t('emptyTitle')}
+      emptyBody={lastReason ?? t('emptyBody')}
       sourceHref="https://openaq.org/"
       sourceLabel="openaq.org"
       fetchPins={fetchPins}

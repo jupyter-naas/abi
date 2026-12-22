@@ -1,3 +1,4 @@
+import { msg, translate, type Text } from '@/i18n/message';
 import { getApiUrl } from '@/lib/config';
 import { authFetch } from '@/stores/auth';
 import { LayoutApiError } from './layouts-api';
@@ -68,7 +69,7 @@ async function failure(response: Response): Promise<LayoutApiError> {
     const errors = (detail as { errors: string[] }).errors;
     return new LayoutApiError(errors.join('\n'), errors);
   }
-  return new LayoutApiError(typeof detail === 'string' ? detail : `Request failed (${response.status})`);
+  return new LayoutApiError(typeof detail === 'string' ? detail : translate(msg('maps.errors.requestFailed', { status: response.status })));
 }
 
 export const mapsPermissionsApi = {
@@ -101,18 +102,20 @@ export const mapsPermissionsApi = {
     }),
 };
 
-/** One-line summary for the Access column. */
-export function accessSummary(
+/** One-line summary for the Access column, in the page's language (names as the API gives them). */
+export function accessSummaryText(
   item: Pick<MapsAccessItem, 'owner' | 'all_workspaces' | 'workspace_ids'>,
   names: ReadonlyMap<string, string>,
-): string {
-  if (item.all_workspaces) return 'All workspaces';
+): Text {
+  if (item.all_workspaces) return msg('maps.access.summary.all');
   const ids = item.workspace_ids.filter((id) => id !== item.owner);
   const label = (id: string) => names.get(id) ?? id;
   if (item.owner) {
-    if (ids.length === 0) return 'This workspace only';
-    return ids.length === 1 ? `Shared with ${label(ids[0]!)}` : `Shared with ${ids.length} workspaces`;
+    if (ids.length === 0) return msg('maps.access.summary.thisOnly');
+    return ids.length === 1
+      ? msg('maps.access.summary.sharedWith', { name: label(ids[0]!) })
+      : msg('maps.access.summary.sharedWithCount', { count: ids.length });
   }
-  if (ids.length === 0) return 'No workspace';
-  return ids.length <= 2 ? ids.map(label).join(', ') : `${ids.length} workspaces`;
+  if (ids.length === 0) return msg('maps.access.summary.none');
+  return ids.length <= 2 ? ids.map(label).join(', ') : msg('maps.access.summary.count', { count: ids.length });
 }

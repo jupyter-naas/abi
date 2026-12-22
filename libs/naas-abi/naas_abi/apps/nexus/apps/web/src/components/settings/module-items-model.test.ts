@@ -5,7 +5,6 @@ import {
   catalogItems,
   catalogModules,
   enabledChanges,
-  enabledLabel,
   moduleItemKey,
   type ModuleItem,
 } from './module-items-model';
@@ -72,8 +71,6 @@ describe('every item of a module, offered or not', () => {
       ['Recruiter', false],
     ]);
     expect(moduleItemKey(items[0])).toBe('agents|acme.people|Coach');
-    expect(enabledLabel(items[0])).toBe('Enabled');
-    expect(enabledLabel(items[2])).toBe('Disabled');
   });
 
   it('enables every item of a module offered whole', () => {

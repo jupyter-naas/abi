@@ -2,6 +2,7 @@
 
 import { isBlank, type ColumnFilterState } from '@/lib/graph-query/filters';
 import { Fragment, useState, type ReactNode } from 'react';
+import { useTranslations } from 'next-intl';
 import {
   ArrowUpDown, ChevronDown, Copy, Eye, EyeOff, Filter as FilterIcon, Group,
   MoreHorizontal, Plus, Settings2, Trash2, ArrowUp, ArrowDown, X,
@@ -14,7 +15,7 @@ import { MenuSelect, Popover, ToolbarButton } from './primitives';
 import { ViewBarSearch } from './view-bar-search';
 import type { DatabaseViewsApi } from './use-database-views';
 import {
-  FILTER_OPERATOR_LABELS, isBoundedType, operatorNeedsValue, operatorsFor,
+  isBoundedType, operatorNeedsValue, operatorsFor,
   type DatabaseSchema, type Filter, type FilterOperator, type PropertyDef,
 } from './model';
 
@@ -82,6 +83,8 @@ function ViewTabs<K extends string, T extends string>({
   viewTypes: ViewTypeDef<T>[];
   groupByForType: (type: T, current: K | null) => K | null;
 }) {
+  const t = useTranslations('ui.databaseView');
+  const tc = useTranslations('common');
   const [renaming, setRenaming] = useState<string | null>(null);
   const [draftName, setDraftName] = useState('');
   const iconFor = (type: T) => viewTypes.find((v) => v.type === type)?.icon ?? Settings2;
@@ -168,7 +171,7 @@ function ViewTabs<K extends string, T extends string>({
                 trigger={({ toggle }) => (
                   <button
                     onClick={toggle}
-                    title="View options"
+                    title={t('viewOptions')}
                     className="flex h-8 w-6 items-center justify-center text-muted-foreground hover:text-foreground"
                   >
                     <ChevronDown size={12} />
@@ -178,7 +181,7 @@ function ViewTabs<K extends string, T extends string>({
                 {(close) => (
                   <div className="space-y-1">
                     <p className="px-2 pb-1 text-caption font-semibold uppercase tracking-wide text-muted-foreground">
-                      Layout
+                      {tc('layout')}
                     </p>
                     {viewTypes.map(({ type, label, icon: TypeIcon }) => (
                       <button
@@ -207,7 +210,7 @@ function ViewTabs<K extends string, T extends string>({
                       }}
                       className="flex w-full items-center gap-2 px-2 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
                     >
-                      <MoreHorizontal size={13} /> Rename
+                      <MoreHorizontal size={13} /> {tc('rename')}
                     </button>
                     <button
                       onClick={() => {
@@ -216,7 +219,7 @@ function ViewTabs<K extends string, T extends string>({
                       }}
                       className="flex w-full items-center gap-2 px-2 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
                     >
-                      <Copy size={13} /> Duplicate
+                      <Copy size={13} /> {t('duplicate')}
                     </button>
                     <button
                       disabled={api.views.length <= 1}
@@ -226,7 +229,7 @@ function ViewTabs<K extends string, T extends string>({
                       }}
                       className="flex w-full items-center gap-2 px-2 py-1.5 text-sm text-destructive transition-colors hover:bg-destructive/10 disabled:cursor-not-allowed disabled:opacity-40"
                     >
-                      <Trash2 size={13} /> Delete view
+                      <Trash2 size={13} /> {t('deleteView')}
                     </button>
                   </div>
                 )}
@@ -244,7 +247,7 @@ function ViewTabs<K extends string, T extends string>({
         trigger={({ toggle }) => (
           <button
             onClick={toggle}
-            title="Add a view"
+            title={t('addView')}
             className="flex h-8 w-7 items-center justify-center text-muted-foreground transition-colors hover:text-foreground"
           >
             <Plus size={14} />
@@ -254,7 +257,7 @@ function ViewTabs<K extends string, T extends string>({
         {(close) => (
           <div className="space-y-1">
             <p className="px-2 pb-1 text-caption font-semibold uppercase tracking-wide text-muted-foreground">
-              New view
+              {t('newView')}
             </p>
             {viewTypes.map(({ type, label, icon: TypeIcon }) => (
               <button
@@ -295,6 +298,7 @@ function FilterRow<R, K extends string>({
   onChange: (next: Filter<K>) => void;
   onRemove: () => void;
 }) {
+  const t = useTranslations('ui.databaseView');
   const def = schema.propertyByKey[filter.property];
   const operatorsOf = (type: PropertyDef<R, K>['type']) =>
     server ? operatorsFor(type).filter((operator) => server.operators.includes(operator)) : operatorsFor(type);
@@ -340,7 +344,7 @@ function FilterRow<R, K extends string>({
         </MenuSelect>
         <button
           onClick={onRemove}
-          title="Remove filter"
+          title={t('removeFilter')}
           className="flex h-7 w-7 flex-shrink-0 items-center justify-center text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
         >
           <X size={12} />
@@ -352,14 +356,14 @@ function FilterRow<R, K extends string>({
       >
         {operators.map((operator) => (
           <option key={operator} value={operator}>
-            {FILTER_OPERATOR_LABELS[operator]}
+            {t(`operators.${operator}`)}
           </option>
         ))}
       </MenuSelect>
       {operatorNeedsValue(filter.operator) &&
         (choices && filter.operator !== 'contains' && filter.operator !== 'not_contains' ? (
           <MenuSelect value={filter.value} onChange={(value) => onChange({ ...filter, value })}>
-            <option value="">Select a value…</option>
+            <option value="">{t('selectValue')}</option>
             {choices.map((choice) => (
               <option key={choice.value} value={choice.value}>
                 {choice.label}
@@ -370,7 +374,7 @@ function FilterRow<R, K extends string>({
           <input
             value={filter.value}
             onChange={(e) => onChange({ ...filter, value: e.target.value })}
-            placeholder="Value…"
+            placeholder={t('valuePlaceholder')}
             className="h-7 w-full border bg-background px-2 text-xs focus:outline-none focus:ring-1 focus:ring-workspace-accent/40"
           />
         ))}
@@ -380,10 +384,11 @@ function FilterRow<R, K extends string>({
 
 // ---------------------------------------------------------------------------
 function LockedTool({ name, icon: Icon, iconOnly }: { name: string; icon: LucideIcon; iconOnly: boolean }) {
+  const t = useTranslations('ui.databaseView');
   return (
     <ToolbarButton
       disabled
-      title={`${name} is not available on this view`}
+      title={t('locked', { name })}
       aria-label={name}
       className="cursor-not-allowed opacity-40 hover:bg-transparent hover:text-muted-foreground"
     >
@@ -463,6 +468,8 @@ export function ViewBar<R, K extends string, T extends string>({
   /** The server applies the filters (see ``ServerFilters``); left out, the rows are filtered here. */
   serverFilters?: ServerFilters<K>;
 }) {
+  const t = useTranslations('ui.databaseView');
+  const tc = useTranslations('common');
   const view = api.activeView;
   // The table's column funnels count as filters too.
   const activeFilters =
@@ -518,24 +525,24 @@ export function ViewBar<R, K extends string, T extends string>({
 
   // A network view keeps the button and refuses it: only Properties adds detail.
   const filterNode = (
-    annotated ? <LockedTool name="Filter" icon={FilterIcon} iconOnly={iconOnly} /> : <Popover
+    annotated ? <LockedTool name={tc('filter')} icon={FilterIcon} iconOnly={iconOnly} /> : <Popover
       align="right"
       width="w-80"
       trigger={({ toggle }) => (
-        <ToolbarButton onClick={toggle} active={activeFilters > 0} title="Filter" aria-label="Filter">
+        <ToolbarButton onClick={toggle} active={activeFilters > 0} title={tc('filter')} aria-label={tc('filter')}>
           <FilterIcon size={13} />
-          {!iconOnly && 'Filter'}
+          {!iconOnly && tc('filter')}
           {activeFilters > 0 && <span className="text-micro">({activeFilters})</span>}
         </ToolbarButton>
       )}
     >
       <div className="space-y-2">
         <p className="px-1 text-caption font-semibold uppercase tracking-wide text-muted-foreground">
-          Filters
+          {t('filters')}
         </p>
         {view.filters.length === 0 && (
           <p className="px-1 pb-1 text-xs text-muted-foreground">
-            No filters. Rows are shown as they come.
+            {t('noFilters')}
           </p>
         )}
         {view.filters.map((filter) => (
@@ -564,14 +571,14 @@ export function ViewBar<R, K extends string, T extends string>({
             }
             className="flex items-center gap-1 px-1 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
           >
-            <Plus size={12} /> Add filter
+            <Plus size={12} /> {t('addFilter')}
           </button>
           {view.filters.length > 0 && (
             <button
               onClick={() => setFilters([])}
               className="px-1 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
             >
-              Clear all
+              {t('clearAll')}
             </button>
           )}
         </div>
@@ -581,20 +588,20 @@ export function ViewBar<R, K extends string, T extends string>({
 
   // Sort and Group stay in place. A drawn view, and the network, refuse them.
   const sortNode = (
-    arrangeLocked ? <LockedTool name="Sort" icon={ArrowUpDown} iconOnly={iconOnly} /> : (
+    arrangeLocked ? <LockedTool name={tc('sort')} icon={ArrowUpDown} iconOnly={iconOnly} /> : (
       <Popover
         align="right"
         width="w-64"
         trigger={({ toggle }) => (
-          <ToolbarButton onClick={toggle} active={!!view.sort} title="Sort" aria-label="Sort">
+          <ToolbarButton onClick={toggle} active={!!view.sort} title={tc('sort')} aria-label={tc('sort')}>
             <ArrowUpDown size={13} />
-            {!iconOnly && 'Sort'}
+            {!iconOnly && tc('sort')}
           </ToolbarButton>
         )}
       >
         <div className="space-y-2">
           <p className="px-1 text-caption font-semibold uppercase tracking-wide text-muted-foreground">
-            Sort by
+            {t('sortBy')}
           </p>
           <MenuSelect
             value={view.sort?.property ?? schema.titleKey}
@@ -622,15 +629,15 @@ export function ViewBar<R, K extends string, T extends string>({
               })
             }
           >
-            <option value="asc">Ascending</option>
-            <option value="desc">Descending</option>
+            <option value="asc">{t('ascending')}</option>
+            <option value="desc">{t('descending')}</option>
           </MenuSelect>
           {view.sort && (
             <button
               onClick={() => api.updateActiveView({ sort: null })}
               className="px-1 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
             >
-              Reset to {titleLabel.toLowerCase()}
+              {t('resetTo', { property: titleLabel.toLowerCase() })}
             </button>
           )}
         </div>
@@ -639,21 +646,21 @@ export function ViewBar<R, K extends string, T extends string>({
   );
 
   const groupNode = (
-    arrangeLocked ? <LockedTool name="Group" icon={Group} iconOnly={iconOnly} /> : (
+    arrangeLocked ? <LockedTool name={t('group')} icon={Group} iconOnly={iconOnly} /> : (
       <Popover
         align="right"
         width="w-56"
         trigger={({ toggle }) => (
-          <ToolbarButton onClick={toggle} active={!!view.groupBy} title="Group" aria-label="Group">
+          <ToolbarButton onClick={toggle} active={!!view.groupBy} title={t('group')} aria-label={t('group')}>
             <Group size={13} />
-            {!iconOnly && 'Group'}
+            {!iconOnly && t('group')}
           </ToolbarButton>
         )}
       >
         {(close) => (
           <div className="space-y-1">
             <p className="px-1 pb-1 text-caption font-semibold uppercase tracking-wide text-muted-foreground">
-              Group by
+              {t('groupBy')}
             </p>
             <button
               onClick={() => {
@@ -668,7 +675,7 @@ export function ViewBar<R, K extends string, T extends string>({
                   : 'text-muted-foreground hover:bg-muted hover:text-foreground',
               )}
             >
-              None
+              {tc('none')}
             </button>
             {schema.groupableProperties.map((property) => (
               <button
@@ -689,7 +696,7 @@ export function ViewBar<R, K extends string, T extends string>({
             ))}
             {alwaysGrouped && (
               <p className="px-2 pt-1 text-caption text-muted-foreground">
-                A board is always grouped.
+                {t('alwaysGrouped')}
               </p>
             )}
           </div>
@@ -699,23 +706,23 @@ export function ViewBar<R, K extends string, T extends string>({
   );
 
   const propertiesNode = (
-    propertiesLocked ? <LockedTool name="Properties" icon={Settings2} iconOnly={iconOnly} /> : <Popover
+    propertiesLocked ? <LockedTool name={t('properties')} icon={Settings2} iconOnly={iconOnly} /> : <Popover
           align="right"
           width="w-64"
           trigger={({ toggle }) => (
-            <ToolbarButton onClick={toggle} title="Properties" aria-label="Properties">
+            <ToolbarButton onClick={toggle} title={t('properties')} aria-label={t('properties')}>
               <Settings2 size={13} />
-              {!iconOnly && 'Properties'}
+              {!iconOnly && t('properties')}
             </ToolbarButton>
           )}
         >
           <div className="space-y-1">
             <p className="px-1 pb-1 text-caption font-semibold uppercase tracking-wide text-muted-foreground">
-              Shown
+              {t('shown')}
             </p>
             {view.visible.length === 0 && (
               <p className="px-1 pb-1 text-xs text-muted-foreground">
-                Only the {titleLabel.toLowerCase()} is shown.
+                {t('onlyTitleShown', { property: titleLabel.toLowerCase() })}
               </p>
             )}
             {view.visible.map((key, index) => (
@@ -724,7 +731,7 @@ export function ViewBar<R, K extends string, T extends string>({
                 <button
                   onClick={() => moveProperty(key, -1)}
                   disabled={index === 0}
-                  title="Move up"
+                  title={t('moveUp')}
                   className="p-1 text-muted-foreground transition-colors hover:text-foreground disabled:opacity-30"
                 >
                   <ArrowUp size={11} />
@@ -732,14 +739,14 @@ export function ViewBar<R, K extends string, T extends string>({
                 <button
                   onClick={() => moveProperty(key, 1)}
                   disabled={index === view.visible.length - 1}
-                  title="Move down"
+                  title={t('moveDown')}
                   className="p-1 text-muted-foreground transition-colors hover:text-foreground disabled:opacity-30"
                 >
                   <ArrowDown size={11} />
                 </button>
                 <button
                   onClick={() => toggleProperty(key)}
-                  title="Hide property"
+                  title={t('hideProperty')}
                   className="p-1 text-muted-foreground transition-colors hover:text-foreground"
                 >
                   <Eye size={12} />
@@ -749,7 +756,7 @@ export function ViewBar<R, K extends string, T extends string>({
 
             <div className="my-1 border-t border-border/60" />
             <p className="px-1 pb-1 text-caption font-semibold uppercase tracking-wide text-muted-foreground">
-              Hidden
+              {t('hidden')}
             </p>
             {schema.optionalProperties
               .filter((property) => !view.visible.includes(property.key))
@@ -758,7 +765,7 @@ export function ViewBar<R, K extends string, T extends string>({
                   <span className="flex-1 truncate text-sm text-muted-foreground">{property.label}</span>
                   <button
                     onClick={() => toggleProperty(property.key)}
-                    title="Show property"
+                    title={t('showProperty')}
                     className="p-1 text-muted-foreground transition-colors hover:text-foreground"
                   >
                     <EyeOff size={12} />
@@ -775,16 +782,16 @@ export function ViewBar<R, K extends string, T extends string>({
     label: name,
     icon: <Icon size={13} />,
     disabled: true,
-    title: `${name} is not available on this view`,
+    title: t('locked', { name }),
   });
   const sortProperty = view.sort?.property ?? schema.titleKey;
   const sortDirection = view.sort?.direction ?? 'asc';
   const sortEntry: MenuEntry = arrangeLocked
-    ? locked('sort', 'Sort', ArrowUpDown)
+    ? locked('sort', tc('sort'), ArrowUpDown)
     : {
         kind: 'submenu',
         id: 'sort',
-        label: 'Sort',
+        label: tc('sort'),
         icon: <ArrowUpDown size={13} />,
         items: [
           ...[schema.propertyByKey[schema.titleKey], ...schema.optionalProperties].map((property) => ({
@@ -796,26 +803,26 @@ export function ViewBar<R, K extends string, T extends string>({
           { kind: 'separator', id: 'sort-direction' },
           ...(['asc', 'desc'] as const).map((direction) => ({
             id: `sort-${direction}`,
-            label: direction === 'asc' ? 'Ascending' : 'Descending',
+            label: direction === 'asc' ? t('ascending') : t('descending'),
             checked: sortDirection === direction,
             onSelect: () => api.updateActiveView({ sort: { property: sortProperty, direction } }),
           })),
         ],
       };
   const groupEntry: MenuEntry = arrangeLocked
-    ? locked('group', 'Group', Group)
+    ? locked('group', t('group'), Group)
     : {
         kind: 'submenu',
         id: 'group',
-        label: 'Group',
+        label: t('group'),
         icon: <Group size={13} />,
         items: [
           {
             id: 'group-none',
-            label: 'None',
+            label: tc('none'),
             checked: view.groupBy === null,
             disabled: alwaysGrouped,
-            title: alwaysGrouped ? 'A board is always grouped.' : undefined,
+            title: alwaysGrouped ? t('alwaysGrouped') : undefined,
             onSelect: () => api.updateActiveView({ groupBy: null }),
           },
           ...schema.groupableProperties.map((property) => ({
@@ -827,11 +834,11 @@ export function ViewBar<R, K extends string, T extends string>({
         ],
       };
   const propertiesEntry: MenuEntry = propertiesLocked
-    ? locked('properties', 'Properties', Settings2)
+    ? locked('properties', t('properties'), Settings2)
     : {
         kind: 'submenu',
         id: 'properties',
-        label: 'Properties',
+        label: t('properties'),
         icon: <Settings2 size={13} />,
         items: schema.optionalProperties.map((property) => ({
           id: `property-${property.key}`,
@@ -884,7 +891,7 @@ export function ViewBar<R, K extends string, T extends string>({
 
       <ToolbarItems
         items={toolItems}
-        label="More view options"
+        label={t('moreViewOptions')}
         className={cn(
           'ml-auto gap-1 py-1',
           // On a phone the tools take what the tabs leave, and fold what does not fit.

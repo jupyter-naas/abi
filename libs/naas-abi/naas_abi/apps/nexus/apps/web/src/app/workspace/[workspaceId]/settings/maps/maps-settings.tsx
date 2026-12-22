@@ -13,8 +13,10 @@
  * one-layer feeds there).
  */
 import { StatusLine } from '@/components/ui/status-line';
-import { WORKSPACE_PAGE_DESCRIPTIONS } from '@/components/settings/settings-page-descriptions';
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslations } from 'next-intl';
+import { msg, useText, type Message } from '@/i18n/message';
+import { useWorkspaceSettingsText } from '@/components/shell/settings-nav';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { Loader2, Map as MapIcon, Pencil, Plus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -59,24 +61,16 @@ import { MapsSettingsBasemapsSection } from '@/app/workspace/[workspaceId]/maps/
 import { TablePager } from '@/components/settings/users-table/table-pager';
 import { BulkBar, SelectAllCell, SelectRowCell, onOffActions, useRowSelection } from '@/components/settings/bulk-access';
 import {
-  EVERY_FEATURE, FEED_COLUMNS, FEED_EXPORT_HEADERS, LAYER_COLUMNS, feedCellValues, feedExportRow, feedSearchTexts,
-  feedSortValue, layerCellValues, layerSearchTexts, layerSortValue, mapsFeedEntries, mapsLayerEntries,
+  EVERY_FEATURE, feedCellValues, feedColumns, feedExportHeaders, feedExportRow, feedSearchTexts, feedSortValue,
+  feedSourceLabel, layerCellValues, layerColumns, layerSearchTexts, layerSortValue, mapsFeedEntries, mapsLayerEntries,
 } from './maps-settings-model';
 import { usePolicyHref } from '@/components/settings/use-policy-href';
 
 const NEW = 'new';
-/** The batch actions of the feeds table, and of a feed's layers. */
-const FEED_ACTIONS = onOffActions({ on: 'Enable', off: 'Disable' }, (on, count) =>
-  on
-    ? `Their layers come back in Maps for every member of this workspace, in one save.`
-    : `Their layers disappear from Maps for every member of this workspace (${count === 1 ? 'it' : 'they'} can be enabled again here), in one save.`
-);
-const LAYER_ACTIONS = onOffActions({ on: 'Show', off: 'Hide' }, (on) =>
-  on ? 'They come back in Maps for every member of this workspace.' : 'They disappear from Maps for every member of this workspace.'
-);
-const SEEDED_FEED_HINT = 'Provided by the deployment: hide its layers, or narrow its Access, instead of deleting it';
-const SEEDED_LAYER_HINT = 'Provided by the deployment: hide it instead of deleting it';
-const LAST_LAYER_HINT = 'A feed needs at least one layer: delete the feed instead';
+const SEEDED_FEED_HINT = msg('settings.workspace.maps.hints.seededFeed');
+const SEEDED_LAYER_HINT = msg('settings.workspace.maps.hints.seededLayer');
+const LAST_LAYER_HINT = msg('settings.workspace.maps.hints.lastLayer');
+const SHARED_HINT = msg('settings.workspace.maps.hints.shared');
 
 /**
  * Settings → Maps at one place: the overview, a feed's page (`feed`, `maps/feeds/<id>`) or a
@@ -100,20 +94,34 @@ function errorText(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
 }
 
-function feedTypeLabel(feed: WorkspaceMapLayout): FeedSource {
+/** What a feed is (`FeedSource`, shown with `feedSourceLabel`). */
+function feedSourceOf(feed: WorkspaceMapLayout): FeedSource {
   if (isStoredFeed(feed)) return 'Stored feed';
-  return isFeedLayout(feed) ? 'API feed' : 'SPARQL feed';
+  if (isFeedLayout(feed)) return 'API feed';
+  return 'SPARQL feed';
 }
 
 /** Why a feed layer cannot be deleted, or null when it can. */
-function layerDeleteBlock(layer: WorkspaceFeedLayer, siblings: number): string | null {
-  if (layer.shared_from) return 'Shared from another workspace';
+function layerDeleteBlock(layer: WorkspaceFeedLayer, siblings: number): Message | null {
+  if (layer.shared_from) return SHARED_HINT;
   if (layer.system) return SEEDED_LAYER_HINT;
   if (siblings <= 1) return LAST_LAYER_HINT;
   return null;
 }
 
 function MapsSettings({ selectedFeed, selectedLayer }: { selectedFeed: string | null; selectedLayer: string | null }) {
+  const t = useTranslations('settings.workspace.maps');
+  const tc = useTranslations('common');
+  const text = useText();
+  const pages = useWorkspaceSettingsText();
+  /** The batch actions of the feeds table. */
+  const feedActions = useMemo(
+    () =>
+      onOffActions({ on: t('bulk.enable'), off: t('bulk.disable') }, (on, count) =>
+        on ? t('bulk.feedsOnDetail') : t('bulk.feedsOffDetail', { count })
+      ),
+    [t],
+  );
   // Links keep the policy picked (`?policy=`).
   const policyHref = usePolicyHref();
   const workspaceId = useParams().workspaceId as string;
@@ -165,12 +173,12 @@ function MapsSettings({ selectedFeed, selectedLayer }: { selectedFeed: string | 
   const toggleShown = (layer: WorkspaceFeedLayer) => run(layer.id, async () => {
     const result = await layoutsApi.setHidden(workspaceId, layer.id, !hidden.includes(layer.id));
     applyLayouts(workspaceId, { hidden: result.hidden });
-  }, 'Could not change the layer', `${layer.title} ${hidden.includes(layer.id) ? 'shown' : 'hidden'}.`);
+  }, t('errors.layer'), t('notice.layer', { name: layer.title, state: hidden.includes(layer.id) ? 'shown' : 'hidden' }));
 
   const toggleFeedShown = (feedId: string, title: string) => run(`feed:${feedId}`, async () => {
     const result = await layoutsApi.setFeedHidden(workspaceId, feedId, !hiddenFeeds.includes(feedId));
     applyLayouts(workspaceId, { hiddenFeeds: result.hidden_feeds });
-  }, 'Could not change the feed', `${title} ${hiddenFeeds.includes(feedId) ? 'enabled' : 'disabled'}.`);
+  }, t('errors.feed'), t('notice.feed', { name: title, state: hiddenFeeds.includes(feedId) ? 'on' : 'off' }));
 
   /** Show or hide `layers` (a feed's, selected), those that would change, one after the other. */
   const setLayersShown = (layers: WorkspaceFeedLayer[], shown: boolean) => {
@@ -180,19 +188,19 @@ function MapsSettings({ selectedFeed, selectedLayer }: { selectedFeed: string | 
         const result = await layoutsApi.setHidden(workspaceId, layer.id, !shown);
         applyLayouts(workspaceId, { hidden: result.hidden });
       }
-    }, `Could not ${shown ? 'show' : 'hide'} the layers`, `${changing.length} layer${changing.length === 1 ? '' : 's'} ${shown ? 'shown' : 'hidden'}.`);
+    }, t('errors.layers', { state: shown ? 'shown' : 'hidden' }), t('notice.layers', { count: changing.length, state: shown ? 'shown' : 'hidden' }));
   };
 
   const setLayerColor = (layer: WorkspaceFeedLayer, color: string) => run(layer.id, async () => {
     const saved = await feedLayersApi.save(workspaceId, layer.id, { ...feedLayerDraft(layer), color });
     applyLayouts(workspaceId, { feedLayers: feedLayers.map((l) => (l.id === saved.id ? saved : l)) });
-  }, 'Could not change the layer color');
+  }, t('errors.color'));
 
   const deleteLayer = async (layer: WorkspaceFeedLayer) => {
     const ok = await confirm({
-      title: `Delete the layer “${layer.title}”?`,
-      description: 'It is removed from Maps for every member of this workspace. Its feed stays.',
-      confirmLabel: 'Delete',
+      title: t('deleteLayer.title', { name: layer.title }),
+      description: t('deleteLayer.description'),
+      confirmLabel: tc('delete'),
       destructive: true,
     });
     if (!ok) return;
@@ -200,15 +208,15 @@ function MapsSettings({ selectedFeed, selectedLayer }: { selectedFeed: string | 
       await feedLayersApi.remove(workspaceId, layer.id);
       await reload();
       if (selectedLayer === layer.id) go({});
-    }, 'Could not delete the layer');
+    }, t('errors.deleteLayer'));
   };
 
   const deleteFeed = async (feed: WorkspaceMapLayout) => {
     const count = layersByFeed.get(feed.id)?.length ?? 0;
     const ok = await confirm({
-      title: `Delete the feed “${feed.title}”?`,
-      description: `Its ${count} layer${count === 1 ? '' : 's'} go with it, for every member of this workspace.`,
-      confirmLabel: 'Delete',
+      title: t('deleteFeed.title', { name: feed.title }),
+      description: t('deleteFeed.description', { count }),
+      confirmLabel: tc('delete'),
       destructive: true,
     });
     if (!ok) return;
@@ -216,12 +224,12 @@ function MapsSettings({ selectedFeed, selectedLayer }: { selectedFeed: string | 
       await layoutsApi.remove(workspaceId, feed.id);
       await reload();
       if (selectedFeed === feed.id) go({});
-    }, 'Could not delete the feed');
+    }, t('errors.deleteFeed'));
   };
 
   const catalogRestricted = mapsDeploymentRestrictsLayerCatalog();
   const ownFeeds = feeds.filter((feed) => !feed.shared_from);
-  const backBar = <InstanceBack href={mapsSettingsPath(workspaceId)} label="Maps" />;
+  const backBar = <InstanceBack href={mapsSettingsPath(workspaceId)} label={pages.item('maps')} />;
 
   // ── Overview rows (read before an item's page returns: the table's hook comes first) ──
   const feedsById = new Map(feeds.map((feed) => [feed.id, feed]));
@@ -237,7 +245,7 @@ function MapsSettings({ selectedFeed, selectedLayer }: { selectedFeed: string | 
         id: feed.id,
         title: feed.title,
         group: layoutGroup(feed),
-        source: feedTypeLabel(feed),
+        source: feedSourceOf(feed),
         layers: layersByFeed.get(feed.id)?.length ?? 0,
         shown: !hiddenFeeds.includes(feed.id),
         logoUrl: feed.logo_url,
@@ -257,12 +265,13 @@ function MapsSettings({ selectedFeed, selectedLayer }: { selectedFeed: string | 
   }, [all, hiddenFeeds, feeds, layersByFeed, accessData, findAccess, accessNames, canEdit]);
   // A page at a time: the search and the column filters reach every feed, and a change of them
   // goes back to the first page.
+  const feedColumnList = useMemo(() => feedColumns(text), [text]);
   const feedTable = useSettingsTable({
     rows: feedEntries,
-    columns: FEED_COLUMNS,
-    cellValues: feedCellValues,
-    searchTexts: feedSearchTexts,
-    sortValue: feedSortValue,
+    columns: feedColumnList,
+    cellValues: (entry: (typeof feedEntries)[number], column) => feedCellValues(entry, column, text),
+    searchTexts: (entry: (typeof feedEntries)[number]) => feedSearchTexts(entry, text),
+    sortValue: (entry: (typeof feedEntries)[number], column) => feedSortValue(entry, column, text),
     initialSort: 'group',
   });
   // The feeds checked for a batch change (the rows shown: select all takes those that switch).
@@ -278,11 +287,17 @@ function MapsSettings({ selectedFeed, selectedLayer }: { selectedFeed: string | 
       if (ids.length === 0) return;
       const result = await layoutsApi.setFeedsHidden(workspaceId, ids, !on);
       applyLayouts(workspaceId, { hiddenFeeds: result.hidden_feeds });
-    }, `Could not ${on ? 'enable' : 'disable'} the feeds`, `${ids.length} feed${ids.length === 1 ? '' : 's'} ${on ? 'enabled' : 'disabled'}.`);
+    }, t('errors.feeds', { state: on ? 'on' : 'off' }), t('notice.feeds', { count: ids.length, state: on ? 'on' : 'off' }));
   };
   const exportFeeds = (format: UsersExportFormat) => {
     const date = new Date().toISOString().slice(0, 10);
-    downloadTableExport(FEED_EXPORT_HEADERS, feedTable.shown.map(feedExportRow), format, `map_feeds_${date}`, 'Feeds');
+    downloadTableExport(
+      feedExportHeaders(text),
+      feedTable.shown.map((entry) => feedExportRow(entry, text)),
+      format,
+      `map_feeds_${date}`,
+      t('exportSheet'),
+    );
   };
 
   // ── One feed ──────────────────────────────────────────────────────────────
@@ -299,7 +314,7 @@ function MapsSettings({ selectedFeed, selectedLayer }: { selectedFeed: string | 
         {loading && !creating && !feed ? (
           <Loading />
         ) : !creating && !feed ? (
-          <EmptyState framed title={<>There is no feed “{selectedFeed}”.</>} />
+          <EmptyState framed title={t('feedNotFound', { id: selectedFeed })} />
         ) : (
           <FeedPage
             key={selectedFeed}
@@ -345,45 +360,45 @@ function MapsSettings({ selectedFeed, selectedLayer }: { selectedFeed: string | 
         {loading && !creating && !layer ? (
           <Loading />
         ) : !creating && !layer ? (
-          <EmptyState framed title={<>There is no editable layer “{selectedLayer}”. Built-in and graph layers are hidden or recolored from the table.</>} />
+          <EmptyState framed title={t('layerNotFound', { id: selectedLayer })} />
         ) : (
           <>
             <InstanceHeader
-              name={layer ? layer.title : 'New layer'}
+              name={layer ? layer.title : t('newLayer')}
               id={layer ? layer.id : null}
-              badge={<KindBadge>{layer ? (layer.system ? 'Seeded layer' : 'Layer') : 'Draft'}</KindBadge>}
+              badge={<KindBadge>{t('layer.kind', { kind: layer ? (layer.system ? 'seeded' : 'layer') : 'draft' })}</KindBadge>}
               meta={
                 layer
-                  ? `A view on the feed “${feed?.title ?? layer.feed_id}”.${layer.shared_from ? ' Shared from another workspace: read-only here.' : ''}`
-                  : 'Draws a feed: every feature, or the feature types you pick.'
+                  ? t('layer.meta', { feed: feed?.title ?? layer.feed_id, shared: layer.shared_from ? 'yes' : 'no' })
+                  : t('layer.newMeta')
               }
               actions={
                 layer ? (
                   <>
                     {feed && (
                       <Button variant="secondary" onClick={() => go({ feed: feed.id })}>
-                        Feed: {feed.title}
+                        {t('layer.feedButton', { name: feed.title })}
                       </Button>
                     )}
                     <Button variant="secondary" onClick={() => window.open(mapsLayerPath(workspaceId, layer.id), '_self')}>
-                      <MapIcon size={16} /> Open in Maps
+                      <MapIcon size={16} /> {t('openInMaps')}
                     </Button>
                     {canEdit && (
                       <Button
                         variant="destructive-ghost"
                         onClick={() => void deleteLayer(layer)}
                         disabled={Boolean(block) || busyId === layer.id}
-                        title={block ?? undefined}
+                        title={block ? text(block) : undefined}
                       >
-                        <Trash2 size={16} /> Delete
+                        <Trash2 size={16} /> {tc('delete')}
                       </Button>
                     )}
                   </>
                 ) : undefined
               }
             />
-            {!canEdit && <Notice>Only workspace owners and admins can edit layers.</Notice>}
-            <Card title="Layer">
+            {!canEdit && <Notice>{t('layer.readOnly')}</Notice>}
+            <Card title={t('layer.card')}>
               <MapsFeedLayerForm
                 key={selectedLayer}
                 workspaceId={workspaceId}
@@ -409,20 +424,20 @@ function MapsSettings({ selectedFeed, selectedLayer }: { selectedFeed: string | 
     <div className="min-w-0 space-y-6">
       {confirmDialog}
       <SettingsPageHeader
-        title="Maps"
+        title={pages.item('maps')}
         // One total: how many feeds (the Enabled column says which are shown).
-        badge={`${feedEntries.length} feed${feedEntries.length === 1 ? '' : 's'}`}
-        description={`${WORKSPACE_PAGE_DESCRIPTIONS['/settings/maps']}. A hidden layer is hidden for every member`}
+        badge={t('badge', { count: feedEntries.length })}
+        description={t('description')}
         secondary={[settingsExportItem({ onExport: exportFeeds, disabled: feedTable.shown.length === 0 })]}
         actions={
           <>
             {catalogRestricted ? null : (
               <>
                 <Button variant="secondary" onClick={() => go({ feed: NEW })}>
-                  <Plus size={16} /> New feed
+                  <Plus size={16} /> {t('newFeed')}
                 </Button>
                 <Button onClick={() => go({ layer: NEW })} disabled={ownFeeds.length === 0}>
-                  <Plus size={16} /> New layer
+                  <Plus size={16} /> {t('newLayer')}
                 </Button>
               </>
             )}
@@ -434,20 +449,20 @@ function MapsSettings({ selectedFeed, selectedLayer }: { selectedFeed: string | 
       {permissions.error && <Notice tone="error"><span role="alert">{permissions.error}</span></Notice>}
       {tableError && <Notice tone="error"><span role="alert" className="whitespace-pre-line">{tableError}</span></Notice>}
       <StatusLine marker="maps-notice">{notice}</StatusLine>
-      {!canEdit && !loading && <Notice>Only workspace owners and admins can change feeds and layers.</Notice>}
+      {!canEdit && !loading && <Notice>{t('readOnly')}</Notice>}
 
       {/* Every deployment feed and basemap, or those named (#1935). */}
       <MapsAccessModePanel workspaceId={workspaceId} canEdit={canEdit} />
 
       <Card
-        title="Feed Layers"
-        description="Each row is a feed (data source) and the layers drawn from it. Open a feed to edit its layers; switch it off to hide all its layers for every member of this workspace. Built-in feeds (Environment, SIGINT, Situation) are listed with the others."
+        title={t('feeds.title')}
+        description={t('feeds.description')}
       >
         <SettingsTableToolbar
           className="mb-3"
           search={feedTable.search}
           onSearchChange={feedTable.setSearch}
-          searchPlaceholder="Search feeds…"
+          searchPlaceholder={t('feeds.searchPlaceholder')}
           // No count above the search: the badge says how many, the pager how many are shown.
           meta={<SettingsTableClear table={feedTable} />}
         />
@@ -455,11 +470,12 @@ function MapsSettings({ selectedFeed, selectedLayer }: { selectedFeed: string | 
           <div className="mb-3">
             <BulkBar
               selection={feedSelection}
-              noun="feed"
-              actions={FEED_ACTIONS}
+              noun={t('bulk.feed')}
+              plural={t('bulk.feeds')}
+              actions={feedActions}
               onApply={applyFeedsBulk}
               skippedFor={() => feedSelection.selected.size - selectedFeeds().length}
-              change="this change"
+              change={t('bulk.change')}
               disabled={bulkBusy}
             />
           </div>
@@ -472,21 +488,21 @@ function MapsSettings({ selectedFeed, selectedLayer }: { selectedFeed: string | 
                 <SelectAllCell
                   selection={feedSelection}
                   keys={feedTable.shown.filter((entry) => entry.row).map((entry) => entry.id)}
-                  noun="feed"
+                  noun={t('bulk.feed')}
                   disabled={!canEdit || bulkBusy}
                 />
               }
-              trailing={<th className="w-24" aria-label="Actions" />}
+              trailing={<th className="w-24" aria-label={tc('actions')} />}
             />
             <tbody>
               {loading && !feedEntries.length && (
-                <tr><td colSpan={FEED_COLUMNS.length + 2} className="text-muted-foreground"><Loader2 size={14} className="mr-2 inline animate-spin" />Loading…</td></tr>
+                <tr><td colSpan={feedColumnList.length + 2} className="text-muted-foreground"><Loader2 size={14} className="mr-2 inline animate-spin" />{tc('loading')}</td></tr>
               )}
               {!loading && feedEntries.length === 0 && (
-                <tr><td colSpan={FEED_COLUMNS.length + 2} className="org-settings-users-no-match">No feeds yet</td></tr>
+                <tr><td colSpan={feedColumnList.length + 2} className="org-settings-users-no-match">{t('feeds.empty')}</td></tr>
               )}
               {!loading && feedEntries.length > 0 && feedTable.shown.length === 0 && (
-                <SettingsTableNoMatch colSpan={FEED_COLUMNS.length + 2} noun="feeds" />
+                <SettingsTableNoMatch colSpan={feedColumnList.length + 2} noun={t('bulk.feeds')} />
               )}
               {feedTable.paged.pageRows.map(({ row, unavailable: item }) => {
                 if (item) {
@@ -496,7 +512,7 @@ function MapsSettings({ selectedFeed, selectedLayer }: { selectedFeed: string | 
                       <td className="max-w-0">
                         <div className="truncate font-medium text-muted-foreground" title={item.title}>{item.title}</div>
                         <div className="truncate text-xs text-muted-foreground">
-                          <span className="font-mono">{item.item_id}</span> · seeded · not available in this workspace
+                          <span className="font-mono">{item.item_id}</span> · {t('feeds.unavailable')}
                         </div>
                       </td>
                       <td className="text-muted-foreground">—</td>
@@ -532,8 +548,8 @@ function MapsSettings({ selectedFeed, selectedLayer }: { selectedFeed: string | 
                       </div>
                       <div className="truncate text-xs text-muted-foreground">
                         <span className="font-mono">{row.id}</span>
-                        {' · '}{row.source}
-                        {feed?.system ? ' · seeded' : ''}{feed?.shared_from ? ' · shared' : ''}
+                        {' · '}{text(feedSourceLabel(row.source))}
+                        {feed?.system ? ` · ${t('seeded')}` : ''}{feed?.shared_from ? ` · ${t('shared')}` : ''}
                       </div>
                     </td>
                     <td className="max-w-0 truncate text-muted-foreground" title={row.group}>{row.group}</td>
@@ -542,8 +558,8 @@ function MapsSettings({ selectedFeed, selectedLayer }: { selectedFeed: string | 
                       {feed && canEdit ? (
                         <MapsAccessCell workspaceId={workspaceId} kind="layout" itemId={feed.id} permissions={permissions} />
                       ) : (
-                        <span className="text-muted-foreground" title={feed ? undefined : 'Built into Maps: available in every workspace'}>
-                          {feed ? '—' : 'All workspaces'}
+                        <span className="text-muted-foreground" title={feed ? undefined : t('builtIn')}>
+                          {feed ? '—' : t('access.allWorkspaces')}
                         </span>
                       )}
                     </td>
@@ -553,7 +569,7 @@ function MapsSettings({ selectedFeed, selectedLayer }: { selectedFeed: string | 
                           checked={row.shown}
                           disabled={!canEdit || busy}
                           onCheckedChange={() => void toggleFeedShown(row.id, row.title)}
-                          aria-label={`${row.title} enabled`}
+                          aria-label={t('enabledLabel', { name: row.title })}
                         />
                         {busy && <Loader2 size={12} className="animate-spin text-muted-foreground" />}
                       </span>
@@ -561,7 +577,7 @@ function MapsSettings({ selectedFeed, selectedLayer }: { selectedFeed: string | 
                     <td onClick={(e) => e.stopPropagation()}>
                       {feed ? (
                         <span className="inline-flex items-center gap-1">
-                          <Button variant="ghost" size="icon" onClick={() => go({ feed: feed.id })} aria-label={`Edit ${feed.title}`} title={canEdit ? 'Edit' : 'View'}>
+                          <Button variant="ghost" size="icon" onClick={() => go({ feed: feed.id })} aria-label={t('editLabel', { name: feed.title })} title={canEdit ? tc('edit') : tc('view')}>
                             <Pencil size={14} />
                           </Button>
                           <Button
@@ -569,8 +585,8 @@ function MapsSettings({ selectedFeed, selectedLayer }: { selectedFeed: string | 
                             size="icon"
                             disabled={!canEdit || !editable || feed.system || busyId === feed.id}
                             onClick={() => void deleteFeed(feed)}
-                            aria-label={`Delete ${feed.title}`}
-                            title={feed.system ? SEEDED_FEED_HINT : !editable ? 'Shared from another workspace' : 'Delete the feed and its layers'}
+                            aria-label={tc('deleteNamed', { name: feed.title })}
+                            title={text(feed.system ? SEEDED_FEED_HINT : !editable ? SHARED_HINT : msg('settings.workspace.maps.hints.deleteFeed'))}
                           >
                             <Trash2 size={14} />
                           </Button>
@@ -631,18 +647,27 @@ function FeedPage({
   onSetShown: (layers: WorkspaceFeedLayer[], shown: boolean) => Promise<void>;
   onColor: (layer: WorkspaceFeedLayer, color: string) => void;
 }) {
+  const t = useTranslations('settings.workspace.maps');
+  const tc = useTranslations('common');
+  const text = useText();
+  /** The batch actions of a feed's layers. */
+  const layerActions = useMemo(
+    () => onOffActions({ on: tc('show'), off: tc('hide') }, (on) => (on ? t('bulk.layersOnDetail') : t('bulk.layersOffDetail'))),
+    [t, tc],
+  );
   const isNew = feed === null;
   const shared = Boolean(feed?.shared_from);
   const { types } = useFeedTypes(workspaceId, feed);
   const [adding, setAdding] = useState<string | null>(null);
   const [addError, setAddError] = useState<string | null>(null);
   const layerRows = useMemo(() => mapsLayerEntries(layers, hidden), [layers, hidden]);
+  const layerColumnList = useMemo(() => layerColumns(text), [text]);
   const layerTable = useSettingsTable({
     rows: layerRows,
-    columns: LAYER_COLUMNS,
-    cellValues: layerCellValues,
-    searchTexts: layerSearchTexts,
-    sortValue: layerSortValue,
+    columns: layerColumnList,
+    cellValues: (layer: (typeof layerRows)[number], column) => layerCellValues(layer, column, text),
+    searchTexts: (layer: (typeof layerRows)[number]) => layerSearchTexts(layer, text),
+    sortValue: (layer: (typeof layerRows)[number], column) => layerSortValue(layer, column, text),
     initialSort: 'order',
   });
   // The layers checked for a batch change (the rows shown: select all takes them).
@@ -671,7 +696,7 @@ function FeedPage({
       });
       await onLayersChanged();
     } catch (e) {
-      setAddError(errorText(e, 'Could not add the layer'));
+      setAddError(errorText(e, t('errors.addLayer')));
     } finally { setAdding(null); }
   };
 
@@ -680,32 +705,30 @@ function FeedPage({
   return (
     <div className="space-y-6">
       <InstanceHeader
-        name={feed ? feed.title : 'New feed'}
+        name={feed ? feed.title : t('newFeed')}
         id={feed ? feed.id : null}
-        badge={<KindBadge>{feed ? `${feed.system ? 'Seeded ' : ''}${feedTypeLabel(feed)}` : 'Draft'}</KindBadge>}
-        meta={
-          isNew
-            ? 'A data source: SPARQL over the workspace graphs, or a Nexus API path. It starts with one layer of every feature (GeoJSON: kept in this browser only).'
-            : shared
-              ? 'Shared from another workspace: read-only here.'
-              : feed!.system
-                ? 'Provided by this deployment: its availability is set in Access.'
-                : 'Shared with every member of this workspace.'
+        badge={
+          <KindBadge>
+            {feed
+              ? t('feed.kind', { seeded: feed.system ? 'yes' : 'no', source: text(feedSourceLabel(feedSourceOf(feed))) })
+              : t('draft')}
+          </KindBadge>
         }
+        meta={t('feed.meta', { state: isNew ? 'new' : shared ? 'shared' : feed!.system ? 'seeded' : 'own' })}
         actions={
           feed ? (
             <>
               <Button variant="secondary" onClick={() => window.open(mapsPath(workspaceId, layers.map((l) => l.id)), '_self')}>
-                <MapIcon size={16} /> Open in Maps
+                <MapIcon size={16} /> {t('openInMaps')}
               </Button>
               {canEdit && (
                 <Button
                   variant="destructive-ghost"
                   onClick={() => onDelete(feed)}
                   disabled={feed.system || shared || busyId === feed.id}
-                  title={feed.system ? SEEDED_FEED_HINT : shared ? 'Shared from another workspace' : 'Delete the feed and its layers'}
+                  title={text(feed.system ? SEEDED_FEED_HINT : shared ? SHARED_HINT : msg('settings.workspace.maps.hints.deleteFeed'))}
                 >
-                  <Trash2 size={16} /> Delete
+                  <Trash2 size={16} /> {tc('delete')}
                 </Button>
               )}
             </>
@@ -713,9 +736,9 @@ function FeedPage({
         }
       />
 
-      {!canEdit && <Notice>Only workspace owners and admins can edit feeds.</Notice>}
+      {!canEdit && <Notice>{t('feed.readOnly')}</Notice>}
 
-      <Card title="Feed">
+      <Card title={t('feed.card')}>
         <MapsLayerEditorForm
           key={feed?.id ?? 'new'}
           variant="page"
@@ -733,10 +756,10 @@ function FeedPage({
 
       {feed ? (
         <Card
-          title="Layers"
+          title={t('columns.layers')}
           actions={canEdit && !shared ? (
             <Button variant="secondary" onClick={() => onNewLayer(feed.id)}>
-              <Plus size={16} /> New layer
+              <Plus size={16} /> {t('newLayer')}
             </Button>
           ) : undefined}
         >
@@ -744,17 +767,18 @@ function FeedPage({
             className="mb-3"
             search={layerTable.search}
             onSearchChange={layerTable.setSearch}
-            searchPlaceholder="Search layers…"
+            searchPlaceholder={t('layers.searchPlaceholder')}
             meta={<SettingsTableClear table={layerTable} />}
           />
           {canEdit && (
             <div className="mb-3">
               <BulkBar
                 selection={layerSelection}
-                noun="layer"
-                actions={LAYER_ACTIONS}
+                noun={t('bulk.layer')}
+                plural={t('bulk.layers')}
+                actions={layerActions}
                 onApply={(id) => onSetShown(layers.filter((layer) => layerSelection.selected.has(layer.id)), id === 'on')}
-                change="this change"
+                change={t('bulk.change')}
                 disabled={layerBusy}
               />
             </div>
@@ -767,15 +791,15 @@ function FeedPage({
                   <SelectAllCell
                     selection={layerSelection}
                     keys={layerTable.shown.map((layer) => layer.id)}
-                    noun="layer"
+                    noun={t('bulk.layer')}
                     disabled={!canEdit || layerBusy}
                   />
                 }
-                trailing={canEdit ? <th className="w-24" aria-label="Actions" /> : undefined}
+                trailing={canEdit ? <th className="w-24" aria-label={tc('actions')} /> : undefined}
               />
               <tbody>
                 {layerRows.length > 0 && layerTable.shown.length === 0 && (
-                  <SettingsTableNoMatch colSpan={LAYER_COLUMNS.length + (canEdit ? 2 : 1)} noun="layers" />
+                  <SettingsTableNoMatch colSpan={layerColumnList.length + (canEdit ? 2 : 1)} noun={t('bulk.layers')} />
                 )}
                 {layerTable.paged.pageRows.map((layer) => {
                   const Icon = mapsIconMap[layer.icon] ?? null;
@@ -790,19 +814,19 @@ function FeedPage({
                           </span>
                           <span className="min-w-0">
                             <span className="block truncate font-medium">{layer.title}</span>
-                            <span className="block truncate font-mono text-xs text-muted-foreground">{layer.id}{layer.system ? ' · seeded' : ''}</span>
+                            <span className="block truncate font-mono text-xs text-muted-foreground">{layer.id}{layer.system ? ` · ${t('seeded')}` : ''}</span>
                           </span>
                         </span>
                       </td>
                       <td className="max-w-0 truncate text-muted-foreground" title={layer.class_labels.join(', ')}>
-                        {layer.class_labels.length ? layer.class_labels.join(', ') : EVERY_FEATURE}
+                        {layer.class_labels.length ? layer.class_labels.join(', ') : text(EVERY_FEATURE)}
                       </td>
                       <td className="text-muted-foreground">{layer.order}</td>
                       <td onClick={(e) => e.stopPropagation()}>
                         {canEdit && !shared ? (
                           <LayerColorInput
                             color={layer.color}
-                            label={`${layer.title} color`}
+                            label={t('colorLabel', { name: layer.title })}
                             title={layer.color}
                             onCommit={(next) => onColor(layer, next)}
                           />
@@ -816,7 +840,7 @@ function FeedPage({
                             checked={layer.shown}
                             disabled={!canEdit || busyId === layer.id}
                             onCheckedChange={() => onToggleShown(layer)}
-                            aria-label={`${layer.title} shown`}
+                            aria-label={t('shownLabel', { name: layer.title })}
                           />
                           {busyId === layer.id && <Loader2 size={12} className="animate-spin text-muted-foreground" />}
                         </span>
@@ -824,7 +848,7 @@ function FeedPage({
                       {canEdit && (
                         <td onClick={(e) => e.stopPropagation()}>
                           <span className="inline-flex items-center gap-1">
-                            <Button variant="ghost" size="icon" onClick={() => onEditLayer(layer.id)} aria-label={`Edit ${layer.title}`} title="Edit">
+                            <Button variant="ghost" size="icon" onClick={() => onEditLayer(layer.id)} aria-label={t('editLabel', { name: layer.title })} title={tc('edit')}>
                               <Pencil size={14} />
                             </Button>
                             <Button
@@ -832,8 +856,8 @@ function FeedPage({
                               size="icon"
                               disabled={Boolean(block) || busyId === layer.id}
                               onClick={() => onDeleteLayer(layer)}
-                              aria-label={`Delete ${layer.title}`}
-                              title={block ?? 'Delete'}
+                              aria-label={tc('deleteNamed', { name: layer.title })}
+                              title={block ? text(block) : tc('delete')}
                             >
                               <Trash2 size={14} />
                             </Button>
@@ -851,8 +875,7 @@ function FeedPage({
           {canEdit && !shared && hasFeatureTypes(feed) && uncovered.length > 0 ? (
             <div className="mt-4 space-y-2">
               <p className="text-sm text-muted-foreground">
-                Feature types in this feed with no layer of their own
-                {showsAll ? ' (an “every feature” layer still shows them)' : ''}:
+                {t('layers.uncovered', { all: showsAll ? 'yes' : 'no' })}
               </p>
               {addError ? <Notice tone="error">{addError}</Notice> : null}
               <div className="flex flex-wrap gap-2">

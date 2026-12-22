@@ -1,6 +1,8 @@
 'use client';
 
+import { useTranslations } from 'next-intl';
 import { Menu, MenuBar, type MenuEntry } from '@/components/ui/menu';
+import { useNavText } from '@/components/shell/nav-registry';
 import type { HomeFileMenuRow } from '../home-desk-nav';
 
 /**
@@ -21,29 +23,32 @@ export function HomeMenuBar({
   /** Home widgets' edit mode; same rights as the wallpaper. */
   onEditWidgets: () => void;
 }) {
+  const t = useTranslations('home.menu');
+  const tc = useTranslations('common');
+  const nav = useNavText();
   const fileItems: MenuEntry[] = fileMenuRows.some((row) => row.kind === 'item')
     ? fileMenuRows.map((row) =>
         row.kind === 'separator' ? row : { id: row.id, label: row.label, onSelect: row.navigate })
-    : [{ id: 'no-items', label: 'No items', disabled: true }];
+    : [{ id: 'no-items', label: t('noItems'), disabled: true }];
 
   return (
-    <MenuBar label="Home menus" title="Home" testId="home-menu-bar">
-      <Menu label="File" testId="home-menu-file" items={fileItems} />
+    <MenuBar label={t('label')} title={nav.label('home')} testId="home-menu-bar">
+      <Menu label={tc('file')} testId="home-menu-file" items={fileItems} />
       <Menu
-        label="Edit"
+        label={tc('edit')}
         testId="home-menu-edit"
         itemTestIdPrefix="home-menuitem-"
         items={[{
           id: 'desktop-wallpaper',
-          label: 'Desktop wallpaper…',
+          label: t('wallpaper'),
           disabled: !canEditBackground,
-          title: canEditBackground ? undefined : 'Only workspace admins can change the desktop wallpaper',
+          title: canEditBackground ? undefined : t('wallpaperAdminsOnly'),
           onSelect: onEditBackground,
         }, {
           id: 'edit-widgets',
-          label: 'Edit widgets…',
+          label: t('widgets'),
           disabled: !canEditBackground,
-          title: canEditBackground ? undefined : 'Only workspace admins can edit the widgets',
+          title: canEditBackground ? undefined : t('widgetsAdminsOnly'),
           onSelect: onEditWidgets,
         }]}
       />

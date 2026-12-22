@@ -1,12 +1,12 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { Building2, Lock } from 'lucide-react';
 import { Checkbox } from '@/components/ui/checkbox';
 import { getApiUrl } from '@/lib/config';
 import { authFetch } from '@/stores/auth';
 import {
-  ACCESS_LEVEL_LABELS,
   DEFAULT_LEVELS,
   accessOf,
   accessOptionsOf,
@@ -68,8 +68,9 @@ function LevelSelect({
   disabled?: boolean;
   onChange: (level: AccessLevel) => void;
 }) {
+  const t = useTranslations('access.picker.levels');
   if (levels.length < 2)
-    return <span className="text-xs text-muted-foreground">{ACCESS_LEVEL_LABELS[value]}</span>;
+    return <span className="text-xs text-muted-foreground">{t(value)}</span>;
   return (
     <select
       aria-label={label}
@@ -80,7 +81,7 @@ function LevelSelect({
     >
       {levels.map((level) => (
         <option key={level} value={level}>
-          {ACCESS_LEVEL_LABELS[level]}
+          {t(level)}
         </option>
       ))}
     </select>
@@ -100,7 +101,7 @@ export function ResourceAccessPicker({
   onChange,
   levels = DEFAULT_LEVELS,
   ownLevel = 'write',
-  noun = 'resource',
+  noun: nounProp,
   disabled = false,
 }: {
   options: AccessOptions | null;
@@ -115,6 +116,9 @@ export function ResourceAccessPicker({
   noun?: string;
   disabled?: boolean;
 }) {
+  const t = useTranslations('access.picker');
+  const tc = useTranslations('common');
+  const noun = nounProp ?? t('resource');
   const toggle = (kind: AccessTargetKind, id: string, on: boolean) =>
     onChange(withAccess(value, kind, id, on ? levels[kind][0] : null));
   const setLevel = (kind: AccessTargetKind, id: string, level: AccessLevel) =>
@@ -132,7 +136,7 @@ export function ResourceAccessPicker({
           checked={access !== null}
           disabled={disabled}
           onCheckedChange={(on) => toggle(kind, option.id, on)}
-          aria-label={`Give ${label} access`}
+          aria-label={t('giveAccess', { label })}
           label={
             <span className="flex min-w-0 flex-col">
               <span className="truncate">{label}</span>
@@ -142,7 +146,7 @@ export function ResourceAccessPicker({
         />
         {access !== null && (
           <LevelSelect
-            label={`Access for ${label}`}
+            label={t('accessFor', { label })}
             value={access}
             levels={levels[kind]}
             disabled={disabled}
@@ -157,44 +161,44 @@ export function ResourceAccessPicker({
   const organization = options?.organization ?? null;
   return (
     <fieldset className="space-y-2" data-resource-access-picker="" disabled={disabled}>
-      <legend className="mb-2 block text-sm font-medium">Access</legend>
+      <legend className="mb-2 block text-sm font-medium">{tc('access')}</legend>
       <ul className="divide-y divide-border rounded-lg border">
         <li className="flex items-center justify-between gap-3 px-3 py-2" data-access-row="workspace:own" data-locked="">
           <Checkbox
             checked
             disabled
-            aria-label="This workspace always has access"
-            title={`The ${noun} is made in this workspace: it always has access.`}
+            aria-label={t('ownAlways')}
+            title={t('ownTitle', { noun })}
             label={
               <span className="flex items-center gap-1.5">
-                {options?.workspace.name ?? 'This workspace'}
-                <span className="text-xs text-muted-foreground">(this workspace)</span>
+                {options?.workspace.name ?? tc('thisWorkspace')}
+                <span className="text-xs text-muted-foreground">{t('thisWorkspaceTag')}</span>
                 <Lock size={12} className="text-muted-foreground" aria-hidden />
               </span>
             }
           />
-          <span className="text-xs text-muted-foreground">{ACCESS_LEVEL_LABELS[ownLevel]}</span>
+          <span className="text-xs text-muted-foreground">{t(`levels.${ownLevel}`)}</span>
         </li>
         {organization &&
-          row('organization', organization, `Everyone in ${organization.name}`)}
+          row('organization', organization, t('everyoneIn', { name: organization.name }))}
         {others.map((workspace) => row('workspace', workspace, workspace.name))}
       </ul>
       {loading ? (
         <p className="text-xs text-muted-foreground" role="status">
-          Loading who else may have access…
+          {t('loading')}
         </p>
       ) : (
         !organization &&
         others.length === 0 && (
           <p className="text-xs text-muted-foreground" data-access-none="">
-            Only this workspace. Admins of other workspaces give it access in their Settings.
+            {t('onlyThis')}
           </p>
         )
       )}
       {organization && accessOf(value, 'organization', organization.id) && (
         <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
           <Building2 size={12} aria-hidden />
-          Every workspace of {organization.name} reads this {noun}, the ones made later too.
+          {t('orgReads', { name: organization.name, noun })}
         </p>
       )}
     </fieldset>

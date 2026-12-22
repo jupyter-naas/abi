@@ -7,6 +7,7 @@
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Search } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
 import { useIsMobile } from '@/hooks/use-is-mobile';
 import { ToolbarButton } from './primitives';
@@ -14,7 +15,7 @@ import { ToolbarButton } from './primitives';
 export function ViewBarSearch({
   value,
   onChange,
-  placeholder = 'Search',
+  placeholder,
   ariaLabel,
   inputClassName,
   className,
@@ -32,11 +33,13 @@ export function ViewBarSearch({
   /** True while a phone shows the field instead of the icon. */
   onExpandedChange?: (expanded: boolean) => void;
 }) {
+  const tc = useTranslations('common');
   const isMobile = useIsMobile();
+  const shown = placeholder ?? tc('search');
   const [open, setOpen] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const showField = !isMobile || open || value.length > 0;
-  const name = ariaLabel ?? placeholder;
+  const name = ariaLabel ?? shown;
   const expanded = isMobile && showField;
 
   useEffect(() => {
@@ -71,7 +74,7 @@ export function ViewBarSearch({
             input.current?.blur();
           }
         }}
-        placeholder={placeholder}
+        placeholder={shown}
         aria-label={name}
         className={cn('h-8 border bg-background pl-7 pr-2 text-xs focus:outline-none', inputClassName)}
       />

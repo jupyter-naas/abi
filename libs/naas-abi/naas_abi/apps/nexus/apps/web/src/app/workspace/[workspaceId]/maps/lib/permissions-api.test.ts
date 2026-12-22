@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { accessSummary } from './permissions-api';
+import { msg } from '@/i18n/message';
+import { accessSummaryText } from './permissions-api';
 
 const NAMES = new Map([
   ['ws-fr', 'Forvis Mazars en France'],
@@ -8,24 +9,27 @@ const NAMES = new Map([
   ['ws-x', 'X'],
 ]);
 
-describe('accessSummary', () => {
+describe('accessSummaryText', () => {
   it('describes deployment items', () => {
-    expect(accessSummary({ owner: '', all_workspaces: true, workspace_ids: [] }, NAMES)).toBe('All workspaces');
-    expect(accessSummary({ owner: '', all_workspaces: false, workspace_ids: ['ws-fr', 'ws-valeo'] }, NAMES)).toBe(
+    expect(accessSummaryText({ owner: '', all_workspaces: true, workspace_ids: [] }, NAMES)).toEqual(msg('maps.access.summary.all'));
+    expect(accessSummaryText({ owner: '', all_workspaces: false, workspace_ids: ['ws-fr', 'ws-valeo'] }, NAMES)).toBe(
       'Forvis Mazars en France, Valeo',
     );
-    expect(accessSummary({ owner: '', all_workspaces: false, workspace_ids: ['ws-fr', 'ws-valeo', 'ws-x'] }, NAMES)).toBe(
-      '3 workspaces',
+    expect(accessSummaryText({ owner: '', all_workspaces: false, workspace_ids: ['ws-fr', 'ws-valeo', 'ws-x'] }, NAMES)).toEqual(
+      msg('maps.access.summary.count', { count: 3 }),
     );
-    expect(accessSummary({ owner: '', all_workspaces: false, workspace_ids: [] }, NAMES)).toBe('No workspace');
+    expect(accessSummaryText({ owner: '', all_workspaces: false, workspace_ids: [] }, NAMES)).toEqual(msg('maps.access.summary.none'));
   });
 
   it('describes custom items from their owner', () => {
-    expect(accessSummary({ owner: 'ws-fr', all_workspaces: false, workspace_ids: [] }, NAMES)).toBe(
-      'This workspace only',
+    expect(accessSummaryText({ owner: 'ws-fr', all_workspaces: false, workspace_ids: [] }, NAMES)).toEqual(
+      msg('maps.access.summary.thisOnly'),
     );
-    expect(accessSummary({ owner: 'ws-fr', all_workspaces: false, workspace_ids: ['ws-valeo'] }, NAMES)).toBe(
-      'Shared with Valeo',
+    expect(accessSummaryText({ owner: 'ws-fr', all_workspaces: false, workspace_ids: ['ws-valeo'] }, NAMES)).toEqual(
+      msg('maps.access.summary.sharedWith', { name: 'Valeo' }),
+    );
+    expect(accessSummaryText({ owner: 'ws-fr', all_workspaces: false, workspace_ids: ['ws-valeo', 'ws-x'] }, NAMES)).toEqual(
+      msg('maps.access.summary.sharedWithCount', { count: 2 }),
     );
   });
 });

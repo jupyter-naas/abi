@@ -108,3 +108,34 @@ def test_a_url_that_is_not_a_linkedin_profile_is_refused() -> None:
 
     assert resp.status_code == 422
     auth_service.update_profile.assert_not_awaited()
+
+
+def test_the_language_is_saved_and_an_empty_one_clears_the_choice() -> None:
+    client, auth_service = _client(MemoryStorage())
+
+    assert client.patch("/api/auth/me", json={"language": "fr"}).status_code == 200
+    assert auth_service.update_profile.await_args.kwargs["language"] == "fr"
+
+    assert client.patch("/api/auth/me", json={"language": ""}).status_code == 200
+    assert auth_service.update_profile.await_args.kwargs["language"] == ""
+
+    client.patch("/api/auth/me", json={"name": "Alice"})
+    assert auth_service.update_profile.await_args.kwargs["language"] is None
+
+
+def test_a_language_the_web_app_does_not_have_is_refused() -> None:
+    client, auth_service = _client(MemoryStorage())
+
+    for code in ("es", "FR", "fr-FR", "english"):
+        resp = client.patch("/api/auth/me", json={"language": code})
+        assert resp.status_code == 422, code
+    auth_service.update_profile.assert_not_awaited()
+
+
+def test_the_profile_answers_the_language() -> None:
+    client, auth_service = _client(MemoryStorage())
+    auth_service.update_profile.return_value = AuthUserRecord(
+        id="user-1", email="alice@example.com", name="Alice", created_at=NOW, language="fr"
+    )
+
+    assert client.patch("/api/auth/me", json={"language": "fr"}).json()["language"] == "fr"

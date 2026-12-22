@@ -10,26 +10,23 @@
  * (Gallery, Table, List; views saved per workspace). No KPIs here: a collection's are on its page.
  */
 import type { ReactNode } from 'react';
+import { useTranslations } from 'next-intl';
+import { useText, type Text } from '@/i18n/message';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Notice } from '@/components/ui/notice';
 import { PageHeader } from '@/components/ui/page-header';
 import { Loading } from '@/components/ui/spinner';
 import { CollectionsDatabase } from './collections-database';
-import { plural } from './vectors-model';
 import type { VectorCollection, VectorsScope } from './vectors-types';
 import { VectorsIcon } from './vectors-icon';
 import './vectors.css';
-
-const DESCRIPTION: Record<VectorsScope, string> = {
-  workspace: 'Vector collections: embeddings to inspect and search',
-  platform: 'Every collection of the vector store',
-};
 
 export interface VectorsDashboardProps {
   scope: VectorsScope;
   collections: VectorCollection[];
   loading?: boolean;
-  error?: string | null;
+  /** What stops the list: the API's words, or a message of the catalog. */
+  error?: Text | null;
   /** Where the database's views are saved (a workspace's); none shows the default views. */
   workspaceId?: string | null;
   /** A collection's Placement ("This workspace", "Platform", …). */
@@ -56,20 +53,18 @@ export function VectorsDashboard({
   actions,
   include,
 }: VectorsDashboardProps) {
+  const t = useTranslations('vectors.dashboard');
+  const text = useText();
   const waiting = loading && collections.length === 0;
   let body: ReactNode;
-  if (waiting) body = <Loading label="Loading collections…" />;
+  if (waiting) body = <Loading label={t('loading')} />;
   else if (collections.length === 0)
     body = error ? null : (
       <EmptyState
         framed
         icon={<VectorsIcon size={20} />}
-        title="No vector collections yet"
-        description={
-          scope === 'workspace'
-            ? 'Files indexed in a conversation, and the collections created here, show up here.'
-            : 'The vector store holds no collection.'
-        }
+        title={t('emptyTitle')}
+        description={scope === 'workspace' ? t('emptyWorkspace') : t('emptyPlatform')}
       />
     );
   else
@@ -87,12 +82,12 @@ export function VectorsDashboard({
   return (
     <div className="vectors-dashboard" data-scope={scope}>
       <PageHeader
-        title={title ?? 'Vectors'}
-        description={description ?? DESCRIPTION[scope]}
-        badge={waiting ? undefined : plural(collections.length, 'collection')}
+        title={title ?? t('title')}
+        description={description ?? t(`description.${scope}`)}
+        badge={waiting ? undefined : t('badge', { count: collections.length })}
         actions={actions}
       />
-      {error ? <Notice tone="error">{error}</Notice> : null}
+      {error ? <Notice tone="error">{text(error)}</Notice> : null}
       {body}
     </div>
   );

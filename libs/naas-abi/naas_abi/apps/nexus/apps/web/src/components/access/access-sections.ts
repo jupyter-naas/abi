@@ -1,3 +1,5 @@
+import { useMemo } from 'react';
+import { useTranslations } from 'next-intl';
 import type { AccessView } from '@/lib/iam-admin/types';
 import type { AccessLevel } from './access-scope';
 import type { AccessPage } from './access-paths';
@@ -13,15 +15,34 @@ export type AccessSection = AccessPage;
  * (service accounts, approvals, the simulator) false at an org or a workspace. The audit is
  * Activity's Administration filter (`/settings/activity?view=events&scope=admin`, #1862).
  */
-export const ACCESS_SECTIONS: { id: AccessSection; label: string; needs: string[] }[] = [
+export const ACCESS_SECTIONS: { id: AccessSection; needs: string[] }[] = [
   // Groups first: a person's access is the groups they are in (their workspaces, their level);
   // the policies are what each group holds.
-  { id: 'groups', label: 'Groups', needs: ['iam:ListGroups'] },
-  { id: 'policies', label: 'Policies', needs: ['iam:ListPolicies', 'iam:CreatePolicy', 'iam:ListAttachments'] },
-  { id: 'service-accounts', label: 'Service accounts', needs: ['iam:ListPrincipals'] },
-  { id: 'approvals', label: 'Module approvals', needs: ['iam:ListManifests'] },
-  { id: 'simulator', label: 'Simulator', needs: ['iam:Explain'] },
+  { id: 'groups', needs: ['iam:ListGroups'] },
+  { id: 'policies', needs: ['iam:ListPolicies', 'iam:CreatePolicy', 'iam:ListAttachments'] },
+  { id: 'service-accounts', needs: ['iam:ListPrincipals'] },
+  { id: 'approvals', needs: ['iam:ListManifests'] },
+  { id: 'simulator', needs: ['iam:Explain'] },
 ];
+
+const SECTION_KEYS: Record<AccessSection, 'groups' | 'policies' | 'serviceAccounts' | 'approvals' | 'simulator'> = {
+  groups: 'groups',
+  policies: 'policies',
+  'service-accounts': 'serviceAccounts',
+  approvals: 'approvals',
+  simulator: 'simulator',
+};
+
+/** A page's name in the page's language (`access.sections`): page titles and the Access page. */
+export function useAccessSectionLabel(): (id: AccessSection) => string {
+  const t = useTranslations('access.sections');
+  return useMemo(() => (id: AccessSection) => t(SECTION_KEYS[id]), [t]);
+}
+
+/** A page's id as a key of the catalog (`access.sections.<key>`). */
+export function accessSectionKey(id: AccessSection) {
+  return SECTION_KEYS[id];
+}
 
 /** The pages of each level's Access: an organization and a workspace have Groups and Policies. */
 export const LEVEL_SECTIONS: Record<AccessLevel, readonly AccessSection[]> = {

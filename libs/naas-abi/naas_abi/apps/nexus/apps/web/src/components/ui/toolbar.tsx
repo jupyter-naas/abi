@@ -1,6 +1,7 @@
 'use client';
 
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useTranslations } from 'next-intl';
 import { MoreHorizontal } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Button, type ButtonProps } from './button';
@@ -91,7 +92,7 @@ export function foldItems(widths: number[], foldable: boolean[], room: number, g
 export function ToolbarItems({
   items,
   collapseOnPhone = false,
-  label = 'More',
+  label,
   more,
   className,
   testId,
@@ -106,6 +107,8 @@ export function ToolbarItems({
   /** Names the row; the ⋯ button is `${testId}-more`. */
   testId?: string;
 }) {
+  const t = useTranslations('common');
+  const moreLabel = label ?? t('more');
   const rootRef = useRef<HTMLDivElement>(null);
   // Last drawn width of each item and of the ⋯ button: a folded item has none to read.
   const widths = useRef(new Map<string, number>());
@@ -197,7 +200,7 @@ export function ToolbarItems({
             items={menu}
             testId={testId ? `${testId}-more` : undefined}
             trigger={
-              <Button variant="ghost" {...more} size="icon" aria-label={label} title={label}>
+              <Button variant="ghost" {...more} size="icon" aria-label={moreLabel} title={moreLabel}>
                 <MoreHorizontal size={16} />
               </Button>
             }

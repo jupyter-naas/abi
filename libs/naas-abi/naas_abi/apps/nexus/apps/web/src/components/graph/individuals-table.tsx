@@ -1,5 +1,6 @@
 'use client';
 import { useState, useEffect, useRef, type MutableRefObject } from 'react';
+import { useTranslations } from 'next-intl';
 import { Loader2, Trash2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { ConfirmDialog } from '@/components/ui/dialogs';
@@ -56,16 +57,18 @@ export function IndividualsTable({
   graphLabels?: Record<string, string>;
   columnWidthsRef?: MutableRefObject<GraphTableWidths>;
 }) {
+  const t = useTranslations('graph.individualsTable');
+  const tc = useTranslations('common');
   const columns = [
-    ...(!readOnly ? [{ id: 'selection', label: 'Select', width: 44, minWidth: 44 }] : []),
-    ...(graphLabels ? [{ id: 'graph', label: 'Graph', width: 180 }] : []),
-    { id: 'uri', label: 'URI', width: 240 },
-    { id: 'label', label: 'Label', width: 320 },
-    { id: 'class', label: 'Class', width: 220 },
-    { id: 'bucket', label: 'Bucket', width: 160 },
-    { id: 'outgoing', label: '→', title: 'Outgoing object properties (domain)', width: 80, numeric: true },
-    { id: 'incoming', label: '←', title: 'Incoming object properties (range)', width: 80, numeric: true },
-    { id: 'properties', label: 'Properties', width: 104, numeric: true },
+    ...(!readOnly ? [{ id: 'selection', label: tc('select'), width: 44, minWidth: 44 }] : []),
+    ...(graphLabels ? [{ id: 'graph', label: tc('graph'), width: 180 }] : []),
+    { id: 'uri', label: t('columns.uri'), width: 240 },
+    { id: 'label', label: tc('label'), width: 320 },
+    { id: 'class', label: tc('class'), width: 220 },
+    { id: 'bucket', label: t('columns.bucket'), width: 160 },
+    { id: 'outgoing', label: '→', title: t('columns.outgoing'), width: 80, numeric: true },
+    { id: 'incoming', label: '←', title: t('columns.incoming'), width: 80, numeric: true },
+    { id: 'properties', label: t('columns.properties'), width: 104, numeric: true },
   ];
   const sizing = useGraphTableSizing(columns, columnWidthsRef);
   const [rowChecked, setRowChecked] = useState<Set<string>>(
@@ -130,25 +133,24 @@ export function IndividualsTable({
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       <ConfirmDialog
         open={showDialog}
-        title={`Remove ${checkedCount} instance${checkedCount !== 1 ? 's' : ''}?`}
-        description={`This will permanently remove ${checkedCount} instance${checkedCount !== 1 ? 's' : ''} and all their triples from the graph. This action cannot be undone.`}
+        title={t('removeTitle', { count: checkedCount })}
+        description={t('removeDescription', { count: checkedCount })}
         confirmText={String(checkedCount)}
-        confirmLabel={`Remove ${checkedCount} instance${checkedCount !== 1 ? 's' : ''}`}
+        confirmLabel={t('removeConfirm', { count: checkedCount })}
         onConfirm={() => void handleBatchDelete()}
         onCancel={() => setShowDialog(false)}
       />
 
       <div className="flex shrink-0 items-center gap-3 border-b px-4 py-2">
         <span className="text-sm font-semibold">
-          {instances.length} instance{instances.length !== 1 ? 's' : ''}
-          {readOnly ? '' : ' selected'}
+          {readOnly ? tc('instanceCount', { count: instances.length }) : t('countSelected', { count: instances.length })}
         </span>
         {!readOnly && (
           <div className="ml-auto">
             {deleting ? (
               <div className="flex items-center gap-2 text-sm text-muted-foreground">
                 <Loader2 size={14} className="animate-spin" />
-                Removing…
+                {t('removing')}
               </div>
             ) : (
               <button
@@ -158,7 +160,7 @@ export function IndividualsTable({
                 className="flex items-center gap-1.5 rounded-md border border-red-300 px-3 py-1.5 text-xs text-red-500 transition-colors hover:bg-red-50 disabled:opacity-50 dark:hover:bg-red-900/20"
               >
                 <Trash2 size={12} />
-                Remove {checkedCount} selected
+                {t('removeSelected', { count: checkedCount })}
               </button>
             )}
           </div>
@@ -191,7 +193,7 @@ export function IndividualsTable({
                     <input
                       ref={headerCheckRef}
                       type="checkbox"
-                      aria-label="Select all instances"
+                      aria-label={t('selectAll')}
                       checked={allChecked}
                       onChange={toggleAll}
                       className="h-4 w-4 cursor-pointer rounded accent-workspace-accent"
@@ -221,7 +223,7 @@ export function IndividualsTable({
                     <td className="graph-table-instance-cell">
                       <input
                         type="checkbox"
-                        aria-label={`Select ${instanceLabel(inst)}`}
+                        aria-label={tc('selectNamed', { name: instanceLabel(inst) })}
                         checked={checked}
                         onChange={() => toggleRow(inst.uri)}
                         className="h-4 w-4 cursor-pointer rounded accent-workspace-accent"

@@ -8,10 +8,12 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, ArrowUpRight, Loader2, Search } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { readGraph } from '@/hooks/use-graph-request';
+import { errorText, msg, useText, type Message } from '@/i18n/message';
 import { explorerRequest, type ExplorerInstanceHit, type KnowledgeGraphTarget } from '@/lib/graph-explorer';
 
 /** The individuals read at a time; the next ones come as the list is scrolled to its end. */
@@ -24,7 +26,7 @@ export interface CompositionDetail {
   name: string;
   /** The bar's figure, and what it counts. */
   count: number;
-  noun: string;
+  unit: 'instances' | 'relations';
   color: string;
   border: string;
   classUris: string[];
@@ -57,11 +59,14 @@ export function GraphCompositionDetail({
   /** An individual's own page; none on the platform. */
   onOpenIndividual?: (uri: string) => void;
 }) {
+  const t = useTranslations('graph.graphCompositionDetail');
+  const tc = useTranslations('common');
+  const text = useText();
   const [items, setItems] = useState<ExplorerInstanceHit[]>([]);
   const [hasMore, setHasMore] = useState(false);
   const [offset, setOffset] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Message | null>(null);
   const [typed, setTyped] = useState('');
   const [picked, setPicked] = useState<string[]>([]);
   const pick = (uri: string) => setPicked((current) => (current.includes(uri) ? current.filter((item) => item !== uri) : [...current, uri]));
@@ -91,7 +96,7 @@ export function GraphCompositionDetail({
       })
       .catch((reason: unknown) => {
         if (controller.signal.aborted) return;
-        setError(reason instanceof Error ? reason.message : 'Could not read the instances.');
+        setError(errorText(reason, msg('graph.graphCompositionDetail.readFailed')));
         setLoading(false);
       });
     return () => controller.abort();
@@ -109,7 +114,6 @@ export function GraphCompositionDetail({
     return () => observer.disconnect();
   }, [hasMore, loading, error, items.length]);
 
-  const shown = items.length.toLocaleString();
   return (
     <Dialog
       open
@@ -122,11 +126,15 @@ export function GraphCompositionDetail({
           {detail.name}
         </span>
       }
-      description={`${detail.count.toLocaleString()} ${detail.noun}${items.length ? ` · ${shown}${hasMore ? '+' : ''} ${items.length === 1 && !hasMore ? 'instance' : 'instances'} listed` : ''}`}
+      description={
+        items.length
+          ? t('descriptionListed', { count: detail.count, unit: detail.unit, listed: items.length, more: hasMore ? 'yes' : 'no' })
+          : t('description', { count: detail.count, unit: detail.unit })
+      }
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>
-            Close
+            {tc('close')}
           </Button>
           <Button
             variant={picked.length ? 'secondary' : 'primary'}
@@ -145,7 +153,7 @@ export function GraphCompositionDetail({
                 onClose();
               }}
             >
-              Explore {picked.length} selected
+              {t('exploreSelected', { count: picked.length })}
               <ArrowRight size={14} aria-hidden="true" />
             </Button>
           ) : null}
@@ -158,21 +166,21 @@ export function GraphCompositionDetail({
           type="search"
           data-autofocus=""
           value={typed}
-          placeholder="Search the instances…"
-          aria-label={`Search the instances of ${detail.name}`}
+          placeholder={t('searchPlaceholder')}
+          aria-label={t('searchLabel', { name: detail.name })}
           onChange={(event) => setTyped(event.target.value)}
         />
       </label>
       {error ? (
         <p className="text-destructive" role="alert">
-          {error}
+          {text(error)}
         </p>
       ) : !items.length && !loading ? (
-        <p className="text-muted-foreground">{search ? `No instance matches “${search}”.` : 'No instance to list.'}</p>
+        <p className="text-muted-foreground">{search ? t('noMatch', { search }) : t('empty')}</p>
       ) : (
-        <ul className="ontology-bfo-bucket-detail-list graph-composition-detail-list" aria-label={`Instances of ${detail.name}`}>
+        <ul className="ontology-bfo-bucket-detail-list graph-composition-detail-list" aria-label={t('listLabel', { name: detail.name })}>
           {items.map((item) => {
-            const text = (
+            const row = (
               <span className="ontology-bfo-bucket-detail-text">
                 <span className="ontology-bfo-bucket-detail-name">{item.label || localName(item.uri)}</span>
                 <span className="ontology-bfo-bucket-detail-sub">
@@ -187,26 +195,26 @@ export function GraphCompositionDetail({
                   type="checkbox"
                   className="graph-composition-detail-pick"
                   checked={picked.includes(item.uri)}
-                  aria-label={`Select ${item.label || localName(item.uri)}`}
+                  aria-label={tc('selectNamed', { name: item.label || localName(item.uri) })}
                   onChange={() => pick(item.uri)}
                 />
                 <button
                   type="button"
                   className="ontology-bfo-bucket-detail-row"
-                  title={`Explore the graph around ${item.label || localName(item.uri)}`}
+                  title={t('exploreAround', { name: item.label || localName(item.uri) })}
                   onClick={() => {
                     onExploreIndividuals([item.uri]);
                     onClose();
                   }}
                 >
-                  {text}
+                  {row}
                 </button>
                 {onOpenIndividual ? (
                   <button
                     type="button"
                     className="graph-icon-button graph-composition-detail-page"
-                    aria-label={`Open the page of ${item.label || localName(item.uri)}`}
-                    title="Open its page"
+                    aria-label={t('openPageOf', { name: item.label || localName(item.uri) })}
+                    title={t('openPage')}
                     onClick={() => {
                       onOpenIndividual(item.uri);
                       onClose();
@@ -222,11 +230,11 @@ export function GraphCompositionDetail({
       )}
       {loading ? (
         <p className="graph-browser-muted inline-flex items-center gap-2">
-          <Loader2 size={14} className="animate-spin" aria-hidden="true" /> Reading the instances…
+          <Loader2 size={14} className="animate-spin" aria-hidden="true" /> {t('reading')}
         </p>
       ) : hasMore && !error ? (
         <Button variant="ghost" size="sm" className="mt-2" onClick={() => setOffset(items.length)}>
-          Load more
+          {tc('loadMore')}
         </Button>
       ) : null}
       <div ref={end} aria-hidden="true" className="h-px" />

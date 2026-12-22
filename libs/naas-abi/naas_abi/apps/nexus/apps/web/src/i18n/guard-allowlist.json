@@ -1,0 +1,561 @@
+[
+  {
+    "text": "url( )",
+    "reason": "A CSS background-image value built from the branding's image URL, not words."
+  },
+  {
+    "text": "curl -H \"Authorization: Bearer abi_pk_your_api_key\" \\",
+    "file": "src/app/account/api-keys/api-keys.tsx",
+    "reason": "A shell command shown as code: the same in every language."
+  },
+  {
+    "text": "Tool",
+    "file": "src/stores/workspace.ts",
+    "reason": "The default of the API's step prefix, a protocol value ('Tool' | 'Agent' | 'Handoff to' | 'Routing to') compared by the chat, not a label; the chat translates it where it shows it (S2)."
+  },
+  {
+    "text": "Main production branch",
+    "file": "src/stores/workspace.ts",
+    "reason": "Record data of a workspace branch (WorkspaceBranch.description) that no page renders."
+  },
+  {
+    "text": "Main branch",
+    "file": "src/stores/workspace.ts",
+    "reason": "Record data of a workspace branch (WorkspaceBranch.description) that no page renders."
+  },
+  {
+    "text": "halyard-text, Arial, sans-serif",
+    "file": "src/app/organizations/[orgId]/settings/branding/org-branding-settings.tsx",
+    "reason": "An example CSS font-family value in a placeholder: font names, the same in every language."
+  },
+  {
+    "text": "2.5rem 3rem 3rem",
+    "file": "src/app/organizations/[orgId]/settings/branding/org-branding-settings.tsx",
+    "reason": "An example CSS padding value in a placeholder, not words."
+  },
+  {
+    "text": "Failed to fetch branding",
+    "file": "src/stores/organization.ts",
+    "reason": "brandingError is a flag: the org sign-in page only tests it and shows its own message (auth namespace), never this text."
+  },
+  {
+    "text": "Wikipedia",
+    "file": "src/lib/search-scopes.ts",
+    "reason": "A web engine's brand name (WEB_ENGINES label), the same in every language."
+  },
+  {
+    "text": "DuckDuckGo",
+    "file": "src/lib/search-scopes.ts",
+    "reason": "A web engine's brand name (WEB_ENGINES label), the same in every language."
+  },
+  {
+    "text": "Dagster",
+    "file": "src/lib/docker-services.ts",
+    "reason": "The product's own name (a docker-compose service with a web UI): the same in every language."
+  },
+  {
+    "text": "Fuseki",
+    "file": "src/lib/docker-services.ts",
+    "reason": "The product's own name (a docker-compose service with a web UI): the same in every language."
+  },
+  {
+    "text": "Qdrant",
+    "file": "src/lib/docker-services.ts",
+    "reason": "The product's own name (a docker-compose service with a web UI): the same in every language."
+  },
+  {
+    "text": "MinIO",
+    "file": "src/lib/docker-services.ts",
+    "reason": "The product's own name (a docker-compose service with a web UI): the same in every language."
+  },
+  {
+    "text": "RabbitMQ",
+    "file": "src/lib/docker-services.ts",
+    "reason": "The product's own name (a docker-compose service with a web UI): the same in every language."
+  },
+  {
+    "text": "Redis Commander",
+    "file": "src/lib/docker-services.ts",
+    "reason": "The product's own name (a docker-compose service with a web UI): the same in every language."
+  },
+  {
+    "text": "Streamlit",
+    "file": "src/lib/docker-services.ts",
+    "reason": "The product's own name (a docker-compose service with a web UI): the same in every language."
+  },
+  {
+    "text": "Forgejo",
+    "file": "src/lib/docker-services.ts",
+    "reason": "The product's own name (a docker-compose service with a web UI): the same in every language."
+  },
+  {
+    "text": "Coder",
+    "file": "src/lib/docker-services.ts",
+    "reason": "The product's own name (a docker-compose service with a web UI): the same in every language."
+  },
+  {
+    "text": "YasGUI",
+    "file": "src/lib/docker-services.ts",
+    "reason": "The product's own name (a docker-compose service with a web UI): the same in every language."
+  },
+  {
+    "text": "Excel (.xlsx)",
+    "file": "src/components/settings/users-table/users-table-actions.tsx",
+    "reason": "An export format: a product name and its file extension, the same in every language."
+  },
+  {
+    "text": "Failed to fetch servers",
+    "file": "src/stores/servers.ts",
+    "reason": "An internal error the store logs or rethrows; the Servers panel catches it and shows its own message (settings.workspace.shared.servers), never this one."
+  },
+  {
+    "text": "No workspace selected",
+    "file": "src/stores/servers.ts",
+    "reason": "An internal error the store logs or rethrows; the Servers panel catches it and shows its own message (settings.workspace.shared.servers), never this one."
+  },
+  {
+    "text": "A named graph.",
+    "file": "src/components/access/access-fixtures.ts",
+    "reason": "Catalog data of the Roles & permissions test fixtures (a fake IAM catalog the tests read), never rendered by the app."
+  },
+  {
+    "text": "List graphs.",
+    "file": "src/components/access/access-fixtures.ts",
+    "reason": "Catalog data of the Roles & permissions test fixtures (a fake IAM catalog the tests read), never rendered by the app."
+  },
+  {
+    "text": "Run a SPARQL query.",
+    "file": "src/components/access/access-fixtures.ts",
+    "reason": "Catalog data of the Roles & permissions test fixtures (a fake IAM catalog the tests read), never rendered by the app."
+  },
+  {
+    "text": "Insert triples.",
+    "file": "src/components/access/access-fixtures.ts",
+    "reason": "Catalog data of the Roles & permissions test fixtures (a fake IAM catalog the tests read), never rendered by the app."
+  },
+  {
+    "text": "Drop a graph.",
+    "file": "src/components/access/access-fixtures.ts",
+    "reason": "Catalog data of the Roles & permissions test fixtures (a fake IAM catalog the tests read), never rendered by the app."
+  },
+  {
+    "text": "A policy.",
+    "file": "src/components/access/access-fixtures.ts",
+    "reason": "Catalog data of the Roles & permissions test fixtures (a fake IAM catalog the tests read), never rendered by the app."
+  },
+  {
+    "text": "A key.",
+    "file": "src/components/access/access-fixtures.ts",
+    "reason": "Catalog data of the Roles & permissions test fixtures (a fake IAM catalog the tests read), never rendered by the app."
+  },
+  {
+    "text": "Read a policy.",
+    "file": "src/components/access/access-fixtures.ts",
+    "reason": "Catalog data of the Roles & permissions test fixtures (a fake IAM catalog the tests read), never rendered by the app."
+  },
+  {
+    "text": "List keys.",
+    "file": "src/components/access/access-fixtures.ts",
+    "reason": "Catalog data of the Roles & permissions test fixtures (a fake IAM catalog the tests read), never rendered by the app."
+  },
+  {
+    "text": "An organization.",
+    "file": "src/components/access/access-fixtures.ts",
+    "reason": "Catalog data of the Roles & permissions test fixtures (a fake IAM catalog the tests read), never rendered by the app."
+  },
+  {
+    "text": "A workspace.",
+    "file": "src/components/access/access-fixtures.ts",
+    "reason": "Catalog data of the Roles & permissions test fixtures (a fake IAM catalog the tests read), never rendered by the app."
+  },
+  {
+    "text": "Create a workspace.",
+    "file": "src/components/access/access-fixtures.ts",
+    "reason": "Catalog data of the Roles & permissions test fixtures (a fake IAM catalog the tests read), never rendered by the app."
+  },
+  {
+    "text": "Reads graphs",
+    "file": "src/components/access/access-fixtures.ts",
+    "reason": "Catalog data of the Roles & permissions test fixtures (a fake IAM catalog the tests read), never rendered by the app."
+  },
+  {
+    "text": "unexpected api.",
+    "file": "src/components/access/service-fixtures.ts",
+    "reason": "The message of an error a test fixture throws when a test calls an API it did not set up: read by developers in a failing test, never shown by the app."
+  },
+  {
+    "text": "N-Triples (.nt)",
+    "file": "src/app/workspace/[workspaceId]/graph/explore/page.tsx",
+    "reason": "The name and extension of an RDF serialization format (export menu), the same in every language."
+  },
+  {
+    "text": "Turtle (.ttl)",
+    "file": "src/app/workspace/[workspaceId]/graph/explore/page.tsx",
+    "reason": "The name and extension of an RDF serialization format (export menu), the same in every language."
+  },
+  {
+    "text": "OWL (.owl)",
+    "file": "src/app/workspace/[workspaceId]/graph/explore/page.tsx",
+    "reason": "The name and extension of an RDF serialization format (export menu), the same in every language."
+  },
+  {
+    "text": "Control",
+    "file": "src/components/graph/explorer/graph-flow-canvas.tsx",
+    "reason": "A keyboard key code (React Flow's zoomActivationKeyCode), not words."
+  },
+  {
+    "text": "RDFS:label",
+    "file": "src/lib/ontology-page.ts",
+    "reason": "The predicate rdfs:label as the metadata coverage card names it, beside SKOS:definition and SKOS:example: an identifier, the same in every language."
+  },
+  {
+    "text": "Material entity",
+    "file": "src/app/settings/system/events/bfo-event-projection.ts",
+    "reason": "A BFO 7 bucket's name (the Basic Formal Ontology's class), as the ontology names it (D6); its key is the column id."
+  },
+  {
+    "text": "Process",
+    "file": "src/app/settings/system/events/bfo-event-projection.ts",
+    "reason": "A BFO 7 bucket's name (the Basic Formal Ontology's class), as the ontology names it (D6); its key is the column id."
+  },
+  {
+    "text": "Site",
+    "file": "src/app/settings/system/events/bfo-event-projection.ts",
+    "reason": "A BFO 7 bucket's name (the Basic Formal Ontology's class), as the ontology names it (D6); its key is the column id."
+  },
+  {
+    "text": "Quality",
+    "file": "src/app/settings/system/events/bfo-event-projection.ts",
+    "reason": "A BFO 7 bucket's name (the Basic Formal Ontology's class), as the ontology names it (D6); its key is the column id."
+  },
+  {
+    "text": "Realizable",
+    "file": "src/app/settings/system/events/bfo-event-projection.ts",
+    "reason": "A BFO 7 bucket's name (the Basic Formal Ontology's class), as the ontology names it (D6); its key is the column id."
+  },
+  {
+    "text": "Temporal region",
+    "file": "src/app/settings/system/events/bfo-event-projection.ts",
+    "reason": "A BFO 7 bucket's name (the Basic Formal Ontology's class), as the ontology names it (D6); its key is the column id."
+  },
+  {
+    "text": "JetStream",
+    "file": "src/app/settings/system/system-overview.tsx",
+    "reason": "The name of NATS's persistence layer, a brand name."
+  },
+  {
+    "text": "min s",
+    "file": "src/app/settings/system/orchestrations/jobs-model.ts",
+    "reason": "The unit symbols of a duration (min, s), the same in every language Nexus has; the numbers go through the formatter."
+  },
+  {
+    "text": "ops@example.com, cto@example.com",
+    "file": "src/app/settings/system/data/services/email.tsx",
+    "reason": "Sample email addresses shown as the To field's placeholder: the same in every language."
+  },
+  {
+    "text": "useWebSocket must be used within WebSocketProvider",
+    "file": "src/contexts/websocket-context.tsx",
+    "reason": "A programming error for developers (a hook used outside its provider), never shown to a person."
+  },
+  {
+    "text": "New topic",
+    "file": "src/lib/search-topics.ts",
+    "reason": "The starting name of a new search topic: record data the person renames in Settings › Search (S5's editor) and the API stores, not a label."
+  },
+  {
+    "text": "scale( )",
+    "file": "src/app/workspace/[workspaceId]/home/components/desk-wallpaper.tsx",
+    "reason": "A CSS transform value built from the wallpaper's zoom, not words."
+  },
+  {
+    "text": "opacity-0 focus-within:opacity-100 group-hover/widget:opacity-100 [@media(hover:none)]:opacity-100",
+    "file": "src/app/workspace/[workspaceId]/home/components/home-widgets.tsx",
+    "reason": "Tailwind classes chosen by a condition, not words."
+  },
+  {
+    "text": "absolute bottom-6 left-1/2 z-30 w-[min(56rem,calc(100%-4rem))] -translate-x-1/2",
+    "file": "src/app/workspace/[workspaceId]/home/components/home-widgets.tsx",
+    "reason": "Tailwind classes chosen by a condition, not words."
+  },
+  {
+    "text": "Inbox",
+    "file": "src/lib/tasks.ts",
+    "reason": "The default stage and priority names of a workspace's Tasks settings, mirroring the API's defaults until the settings load: workspace data people rename (D6), shown as stored, not interface text."
+  },
+  {
+    "text": "Ready",
+    "file": "src/lib/tasks.ts",
+    "reason": "The default stage and priority names of a workspace's Tasks settings, mirroring the API's defaults until the settings load: workspace data people rename (D6), shown as stored, not interface text."
+  },
+  {
+    "text": "In progress",
+    "file": "src/lib/tasks.ts",
+    "reason": "The default stage and priority names of a workspace's Tasks settings, mirroring the API's defaults until the settings load: workspace data people rename (D6), shown as stored, not interface text."
+  },
+  {
+    "text": "On hold",
+    "file": "src/lib/tasks.ts",
+    "reason": "The default stage and priority names of a workspace's Tasks settings, mirroring the API's defaults until the settings load: workspace data people rename (D6), shown as stored, not interface text."
+  },
+  {
+    "text": "Review",
+    "file": "src/lib/tasks.ts",
+    "reason": "The default stage and priority names of a workspace's Tasks settings, mirroring the API's defaults until the settings load: workspace data people rename (D6), shown as stored, not interface text."
+  },
+  {
+    "text": "Done",
+    "file": "src/lib/tasks.ts",
+    "reason": "The default stage and priority names of a workspace's Tasks settings, mirroring the API's defaults until the settings load: workspace data people rename (D6), shown as stored, not interface text."
+  },
+  {
+    "text": "Urgent",
+    "file": "src/lib/tasks.ts",
+    "reason": "The default stage and priority names of a workspace's Tasks settings, mirroring the API's defaults until the settings load: workspace data people rename (D6), shown as stored, not interface text."
+  },
+  {
+    "text": "High",
+    "file": "src/lib/tasks.ts",
+    "reason": "The default stage and priority names of a workspace's Tasks settings, mirroring the API's defaults until the settings load: workspace data people rename (D6), shown as stored, not interface text."
+  },
+  {
+    "text": "Medium",
+    "file": "src/lib/tasks.ts",
+    "reason": "The default stage and priority names of a workspace's Tasks settings, mirroring the API's defaults until the settings load: workspace data people rename (D6), shown as stored, not interface text."
+  },
+  {
+    "text": "Low",
+    "file": "src/lib/tasks.ts",
+    "reason": "The default stage and priority names of a workspace's Tasks settings, mirroring the API's defaults until the settings load: workspace data people rename (D6), shown as stored, not interface text."
+  },
+  {
+    "text": "Starter",
+    "file": "src/app/workspace/[workspaceId]/marketplace/page.tsx",
+    "reason": "A usage tier of the marketplace configuration's default, mirroring the API's (/api/marketplace config, usage_tiers) until it loads: configuration data shown as received (D6), not interface text."
+  },
+  {
+    "text": "~2 queries/day",
+    "file": "src/app/workspace/[workspaceId]/marketplace/page.tsx",
+    "reason": "A usage tier of the marketplace configuration's default, mirroring the API's (/api/marketplace config, usage_tiers) until it loads: configuration data shown as received (D6), not interface text."
+  },
+  {
+    "text": "Professional",
+    "file": "src/app/workspace/[workspaceId]/marketplace/page.tsx",
+    "reason": "A usage tier of the marketplace configuration's default, mirroring the API's (/api/marketplace config, usage_tiers) until it loads: configuration data shown as received (D6), not interface text."
+  },
+  {
+    "text": "~10 queries/day",
+    "file": "src/app/workspace/[workspaceId]/marketplace/page.tsx",
+    "reason": "A usage tier of the marketplace configuration's default, mirroring the API's (/api/marketplace config, usage_tiers) until it loads: configuration data shown as received (D6), not interface text."
+  },
+  {
+    "text": "Scale",
+    "file": "src/app/workspace/[workspaceId]/marketplace/page.tsx",
+    "reason": "A usage tier of the marketplace configuration's default, mirroring the API's (/api/marketplace config, usage_tiers) until it loads: configuration data shown as received (D6), not interface text."
+  },
+  {
+    "text": "~65 queries/day, team use",
+    "file": "src/app/workspace/[workspaceId]/marketplace/page.tsx",
+    "reason": "A usage tier of the marketplace configuration's default, mirroring the API's (/api/marketplace config, usage_tiers) until it loads: configuration data shown as received (D6), not interface text."
+  },
+  {
+    "text": "GPT-4o",
+    "file": "src/app/workspace/[workspaceId]/marketplace/page.tsx",
+    "reason": "A model's product name in the marketplace configuration's default pricing table: a brand name, the same in every language."
+  },
+  {
+    "text": "GPT-4o mini",
+    "file": "src/app/workspace/[workspaceId]/marketplace/page.tsx",
+    "reason": "A model's product name in the marketplace configuration's default pricing table: a brand name, the same in every language."
+  },
+  {
+    "text": "GPT-4",
+    "file": "src/app/workspace/[workspaceId]/marketplace/page.tsx",
+    "reason": "A model's product name in the marketplace configuration's default pricing table: a brand name, the same in every language."
+  },
+  {
+    "text": "GPT-3.5 Turbo",
+    "file": "src/app/workspace/[workspaceId]/marketplace/page.tsx",
+    "reason": "A model's product name in the marketplace configuration's default pricing table: a brand name, the same in every language."
+  },
+  {
+    "text": "Claude Opus",
+    "file": "src/app/workspace/[workspaceId]/marketplace/page.tsx",
+    "reason": "A model's product name in the marketplace configuration's default pricing table: a brand name, the same in every language."
+  },
+  {
+    "text": "Claude Sonnet",
+    "file": "src/app/workspace/[workspaceId]/marketplace/page.tsx",
+    "reason": "A model's product name in the marketplace configuration's default pricing table: a brand name, the same in every language."
+  },
+  {
+    "text": "Claude Haiku",
+    "file": "src/app/workspace/[workspaceId]/marketplace/page.tsx",
+    "reason": "A model's product name in the marketplace configuration's default pricing table: a brand name, the same in every language."
+  },
+  {
+    "text": "Gemini 1.5 Pro",
+    "file": "src/app/workspace/[workspaceId]/marketplace/page.tsx",
+    "reason": "A model's product name in the marketplace configuration's default pricing table: a brand name, the same in every language."
+  },
+  {
+    "text": "Gemini Flash",
+    "file": "src/app/workspace/[workspaceId]/marketplace/page.tsx",
+    "reason": "A model's product name in the marketplace configuration's default pricing table: a brand name, the same in every language."
+  },
+  {
+    "text": "aspect-[8.5/11] max-h-[min(72vh,36rem)] max-w-[min(100%,22rem)]",
+    "file": "src/components/office/office-create-loader.tsx",
+    "reason": "Tailwind classes of the letter-page placeholder, chosen by the kind; not words."
+  },
+  {
+    "text": "ArrowRight",
+    "file": "src/components/sheets/workbook-grid.tsx",
+    "reason": "A KeyboardEvent.key value the resize handle compares, not words."
+  },
+  {
+    "text": "ArrowDown",
+    "file": "src/components/sheets/workbook-grid.tsx",
+    "reason": "A KeyboardEvent.key value the resize handle compares, not words."
+  },
+  {
+    "text": "ArrowLeft",
+    "file": "src/components/sheets/workbook-grid.tsx",
+    "reason": "A KeyboardEvent.key value the resize handle compares, not words."
+  },
+  {
+    "text": "ArrowUp",
+    "file": "src/components/sheets/workbook-grid.tsx",
+    "reason": "A KeyboardEvent.key value the resize handle compares, not words."
+  },
+  {
+    "text": "A4 landscape",
+    "file": "src/components/documents/documents-preview-fit.ts",
+    "reason": "A CSS @page size value written into the print stylesheet, not words."
+  },
+  {
+    "text": "A4 portrait",
+    "file": "src/components/documents/documents-preview-fit.ts",
+    "reason": "A CSS @page size value written into the print stylesheet, not words."
+  },
+  {
+    "text": "documents/ /document.html",
+    "file": "src/app/workspace/[workspaceId]/documents/[slug]/page.tsx",
+    "reason": "The document's file path in its git project, shown as the header's subtitle while it loads; a path, not words."
+  },
+  {
+    "text": "sheets/ /workbook.html",
+    "file": "src/app/workspace/[workspaceId]/sheets/[slug]/page.tsx",
+    "reason": "The workbook's file path in its git project, shown as the header's subtitle while it loads; a path, not words."
+  },
+  {
+    "text": "slides/ /deck.html",
+    "file": "src/app/workspace/[workspaceId]/slides/[slug]/page.tsx",
+    "reason": "The deck's file path in its git project, shown as the header's subtitle while it loads; a path, not words."
+  },
+  {
+    "text": "A database schema needs a title property",
+    "file": "src/components/database-view/model.ts",
+    "reason": "A programming error thrown when a page declares a schema without a title property; it fails the page's tests, no person reads it."
+  },
+  {
+    "text": "grid grid-cols-1 gap-3 md:auto-cols-[minmax(0,1fr)] md:grid-flow-col",
+    "file": "src/components/database-view/views.tsx",
+    "reason": "Tailwind classes of the board's fitted columns, not words."
+  },
+  {
+    "text": "text, headline",
+    "file": "src/components/vectors/vector-search.tsx",
+    "reason": "Placeholder of the keyword search's Text fields: two metadata keys of the points (technical identifiers the API reads), the same in every language."
+  },
+  {
+    "text": "workspace_id is required",
+    "file": "src/stores/datasets.ts",
+    "reason": "A programming error (an API call made outside a workspace); pages show their own message for it (datasetsErrorText), never this text."
+  },
+  {
+    "text": "Unknown error",
+    "file": "src/app/api/speech/route.ts",
+    "reason": "The server's answer to a failed text-to-speech call (`error`), shown by the chat as the server said it, like the API's messages (D6)."
+  },
+  {
+    "text": "Unknown error",
+    "file": "src/app/api/transcribe/route.ts",
+    "reason": "The server's answer to a failed transcription (`error`), shown by the chat as the server said it, like the API's messages (D6)."
+  },
+  {
+    "text": "git config http. .sslVerify false",
+    "file": "src/app/workspace/[workspaceId]/code/r/[owner]/[repo]/branches/page.tsx",
+    "reason": "A git command line shown to paste in a terminal (trust the local self-signed certificate): code, the same in every language."
+  },
+  {
+    "text": "git remote add origin git branch -M main git push -u origin main",
+    "file": "src/app/workspace/[workspaceId]/code/r/[owner]/[repo]/branches/page.tsx",
+    "reason": "Git command lines shown to paste in a terminal (remote URL and branch filled in): code, the same in every language."
+  },
+  {
+    "text": "git clone",
+    "file": "src/app/workspace/[workspaceId]/code/r/[owner]/[repo]/page.tsx",
+    "reason": "The git clone command line shown to copy (the clone URL filled in): code, the same in every language."
+  },
+  {
+    "text": "README.md",
+    "file": "src/app/workspace/[workspaceId]/code/r/[owner]/[repo]/page.tsx",
+    "reason": "The file name of the README shown above its rendering, a file name, not words."
+  },
+  {
+    "text": "private, no-store",
+    "file": "src/app/api/maps/_lib.ts",
+    "reason": "A Cache-Control header value, not words."
+  },
+  {
+    "text": "AISStream",
+    "file": "src/app/api/maps/ais/store.ts",
+    "reason": "Brand name of the data provider, shown as the source title."
+  },
+  {
+    "text": "AISStream connect failed",
+    "file": "src/app/api/maps/ais/stream.ts",
+    "reason": "Diagnostic of the background AIS socket, kept in process state outside any request (no language to read); the proxy shows the provider's own message when there is one."
+  },
+  {
+    "text": "adsb.lol (ODbL)",
+    "file": "src/app/api/maps/flights/route.ts",
+    "reason": "Brand name and licence of the data provider (attribution as the licence words it)."
+  },
+  {
+    "text": "Cited",
+    "file": "src/app/api/maps/place/place.ts",
+    "reason": "Photo kind returned in the place card as received by the client, which compares and shows it; the contract is pinned by place/route.test.ts. Client translation belongs to the maps page (maps-record-media)."
+  },
+  {
+    "text": "Street View",
+    "file": "src/app/api/maps/place/place.ts",
+    "reason": "Google product name used as the place card's photo kind (see Cited)."
+  },
+  {
+    "text": "Open-Meteo",
+    "file": "src/app/workspace/[workspaceId]/maps/components/maps-temperature.tsx",
+    "reason": "The data provider's brand name, shown as the source link of the Temperature layer."
+  },
+  {
+    "text": "GeoJSON",
+    "file": "src/app/workspace/[workspaceId]/maps/components/maps-layer-editor-form.tsx",
+    "reason": "A data format name (the GeoJSON source tab and section title), the same in every language."
+  },
+  {
+    "text": "Example point",
+    "file": "src/app/workspace/[workspaceId]/maps/lib/maps-imported-layers.ts",
+    "reason": "Sample data inside the downloadable GeoJSON template, a file the person edits, not interface text."
+  },
+  {
+    "text": "GeoJSON",
+    "file": "src/app/workspace/[workspaceId]/maps/components/maps-new-basemap-modal.tsx",
+    "reason": "A data format name (the label of the GeoJSON field), the same in every language."
+  },
+  {
+    "text": "GCP · abi-naas-app · us-central1-a",
+    "file": "src/app/workspace/[workspaceId]/maps/lib/datasets.ts",
+    "reason": "The deployment server's technical identifier (cloud, project, zone) shown on its presence pin, not language."
+  }
+]

@@ -2,6 +2,9 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { AlertCircle, Plus, Trash2 } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { msg, useText, type Text } from '@/i18n/message';
+import { failureText } from '@/lib/invitations';
 import { Button } from '@/components/ui/button';
 import { useConfirm } from '@/components/ui/dialogs';
 import {
@@ -26,28 +29,9 @@ import { Card } from '@/components/ui/card';
 
 const NOTHING: HeldRoles = { groups: [], policies: [], names: {} };
 
-const GROUPS_HELP: Record<RoleScope['kind'], string> = {
-  workspace: 'The groups they are in that bear on this workspace. A level (Members, Viewers) applies in all their workspaces.',
-  organization: "The organization's groups they are in. A level (Members, Viewers) applies in all their workspaces.",
-  platform: "The platform's groups they are in. A level applies in all their workspaces.",
-};
-
-const POLICIES_HELP: Record<RoleScope['kind'], string> = {
-  workspace: 'The policies attached to them here.',
-  organization: 'The policies attached to them in this organization.',
-  platform: 'The policies attached to them everywhere (without a scope).',
-};
-
-const WORKSPACES_HELP = "The organization's workspaces they work in, and those they administer.";
-
 type PickerKind = 'workspaces' | 'groups' | 'policies';
 
-/** Why a group cannot be removed here, said in its place. */
-const MANAGED_TEXT: Record<RoleManaged, { label: string; title: string }> = {
-  admins: { label: 'Comes with their admins group', title: 'They reach it as an admin' },
-  organization: { label: "Managed in the organization's Users", title: "Change it in the organization's settings › Users" },
-  platform: { label: "Managed in the platform's Users", title: 'Change it in Platform settings › Users' },
-};
+// Why a group cannot be removed here is said in its place: `people.memberRoles.managed.<RoleManaged>`.
 
 /** A person as their page names them, once found among the people of the scope. */
 export type PersonRef = { userId: string; name: string; email: string | null };
@@ -86,12 +70,15 @@ export function MemberRoleSection({
    *  Their membership row offers it, after a confirmation; without it the row is kept. */
   onLeave?: () => Promise<void>;
 }) {
+  const t = useTranslations('people.memberRoles');
+  const tc = useTranslations('common');
+  const text = useText();
   const roles = useMemo(() => api ?? createMemberRolesApi(), [api]);
   const { confirm, dialog: confirmDialog } = useConfirm();
   const [person, setPerson] = useState<(PersonRef & { reachesOtherwise: boolean }) | null | undefined>(undefined);
   const [options, setOptions] = useState<RoleOptions>({ groups: [], policies: [] });
   const [held, setHeld] = useState<HeldRoles>(NOTHING);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<Text>('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [picker, setPicker] = useState<PickerKind | null>(null);
@@ -118,7 +105,7 @@ export function MemberRoleSection({
       if (!live) return;
       setOptions(offered);
       setHeld(mine);
-    })().catch((e: unknown) => live && setError(e instanceof Error ? e.message : 'Could not load their roles'));
+    })().catch((e: unknown) => live && setError(failureText(e, msg('people.memberRoles.loadFailed'))));
     return () => {
       live = false;
     };
@@ -129,7 +116,7 @@ export function MemberRoleSection({
   const reachesOtherwise = !!person?.reachesOtherwise;
   const items = heldItems(options, held);
   const more = addable(options, held);
-  const who = person?.name || 'They';
+  const who = person?.name || '';
   const ready = person !== undefined && !busy;
 
   const save = async (next: RoleSelection, done: string) => {
@@ -145,19 +132,18 @@ export function MemberRoleSection({
   // workspace, with their level and what is attached to them there. Asked first.
   const leave = async () => {
     if (!onLeave) return;
-    const name = person?.name || person?.email || 'them';
+    const name = person?.name || person?.email || '';
     const ok = await confirm({
-      title: `Remove ${name} from this workspace?`,
-      description:
-        'They leave it: its groups, their level and the policies attached to them here. Their account and their other workspaces stay.',
-      confirmLabel: 'Remove from workspace',
+      title: name ? t('leave.title', { name }) : t('leave.titleNoName'),
+      description: t('leave.description'),
+      confirmLabel: t('leave.confirm'),
     });
     if (!ok) return;
     setError('');
     try {
       await onLeave();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not remove them from the workspace.');
+      setError(failureText(e, msg('people.memberRoles.leave.failed')));
     }
   };
 
@@ -170,19 +156,19 @@ export function MemberRoleSection({
       return;
     }
     const ok = await confirm({
-      title: option.kind === 'policy' ? `Detach ${option.name}?` : `Remove from ${option.name}?`,
+      title: option.kind === 'policy' ? t('detach.title', { name: option.name }) : t('removeGroup.title', { name: option.name }),
       description:
         option.kind === 'policy'
-          ? `${who} will lose what the policy ${option.name} gives them.`
-          : `${who} will leave the group ${option.name} and lose what it gives them.`,
-      confirmLabel: option.kind === 'policy' ? 'Detach' : 'Remove',
+          ? t('detach.description', { hasWho: who ? 'yes' : 'no', who, name: option.name })
+          : t('removeGroup.description', { hasWho: who ? 'yes' : 'no', who, name: option.name }),
+      confirmLabel: option.kind === 'policy' ? t('detach.confirm') : tc('remove'),
     });
     if (!ok) return;
     setBusy(true);
     try {
-      await save(next, `${option.name} removed.`);
+      await save(next, t('removed', { name: option.name }));
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not change their roles');
+      setError(failureText(e, msg('people.memberRoles.changeFailed')));
     } finally {
       setBusy(false);
     }
@@ -192,7 +178,7 @@ export function MemberRoleSection({
     setNotice('');
     setBusy(true);
     try {
-      await save(withRoles(options, held, picked), picked.length > 1 ? `${picked.length} added.` : `${picked[0]?.name} added.`);
+      await save(withRoles(options, held, picked), t('added', { count: picked.length, name: picked[0]?.name ?? '' }));
       setPicker(null);
     } finally {
       setBusy(false);
@@ -215,11 +201,11 @@ export function MemberRoleSection({
             >
               <span className="min-w-0">
                 <span className="block truncate text-sm text-foreground">{option.name}</span>
-                {hint && <span className="block text-xs text-muted-foreground">{hint}</span>}
+                {hint && <span className="block text-xs text-muted-foreground">{text(hint)}</span>}
               </span>
               {option.managed ? (
-                <span className="shrink-0 text-xs text-muted-foreground" title={MANAGED_TEXT[option.managed].title} data-managed={option.managed}>
-                  {MANAGED_TEXT[option.managed].label}
+                <span className="shrink-0 text-xs text-muted-foreground" title={t(`managed.${option.managed}.title`)} data-managed={option.managed}>
+                  {t(`managed.${option.managed}.label`)}
                 </span>
               ) : option.kind === 'own' && onLeave && scope.kind === 'workspace' ? (
                 <Button
@@ -230,25 +216,23 @@ export function MemberRoleSection({
                   data-action="remove-from-workspace"
                 >
                   <Trash2 size={14} />
-                  Remove from workspace
+                  {t('removeFromWorkspace')}
                 </Button>
               ) : option.kind === 'own' ? (
                 <span
                   className="shrink-0 text-xs text-muted-foreground"
                   title={
-                    scope.kind === 'workspace'
-                      ? 'Remove from workspace, at the top right, takes them out'
-                      : 'Remove them from Users to take them out'
+                    scope.kind === 'workspace' ? t('ownHint.workspace') : t('ownHint.other')
                   }
                 >
-                  Kept while they are here
+                  {t('kept')}
                 </span>
               ) : (
                 <Button
                   variant="ghost"
                   size="icon"
-                  aria-label={`Remove ${option.name}`}
-                  title={option.kind === 'policy' ? 'Detach' : 'Remove'}
+                  aria-label={t('removeAria', { name: option.name })}
+                  title={option.kind === 'policy' ? t('detach.confirm') : tc('remove')}
                   disabled={!ready}
                   onClick={() => void remove(option)}
                   data-action="remove-role"
@@ -262,7 +246,7 @@ export function MemberRoleSection({
       </ul>
     );
 
-  const ADD_LABEL: Record<PickerKind, string> = { workspaces: 'Add workspaces', groups: 'Add groups', policies: 'Add policies' };
+  const addLabel = (kind: PickerKind) => t(`add.${kind}`);
   const addButton = (kind: PickerKind, offered: RoleOption[]) => (
     <Button
       variant="secondary"
@@ -272,12 +256,12 @@ export function MemberRoleSection({
         setPicker(kind);
       }}
       disabled={!ready || offered.length === 0}
-      title={offered.length === 0 ? 'Nothing more you may add' : undefined}
+      title={offered.length === 0 ? t('nothingMore') : undefined}
       data-action={`add-${kind}`}
     >
       {/* A text button, as every section's "+ …" (UX-06): the icon alone said nothing. */}
       <Plus size={14} />
-      {ADD_LABEL[kind]}
+      {addLabel(kind)}
     </Button>
   );
 
@@ -290,32 +274,32 @@ export function MemberRoleSection({
   const moreGroups = more.filter((o) => o.kind !== 'policy' && !inWorkspace(o));
   const morePolicies = more.filter((o) => o.kind === 'policy');
   const offered: Record<PickerKind, RoleOption[]> = { workspaces: moreWorkspaces, groups: moreGroups, policies: morePolicies };
-  const loading = <p className="text-sm text-muted-foreground">Loading…</p>;
+  const loading = <p className="text-sm text-muted-foreground">{tc('loading')}</p>;
   const problemOf = (picked: RoleOption[]) => roleProblem(options, withRoles(options, held, picked), reachesOtherwise);
 
   return (
     <div className="space-y-4" data-member-role="">
       {error && (
         <Notice tone="error" icon={<AlertCircle size={14} />}>
-          {error}
+          {text(error)}
         </Notice>
       )}
       {notice && <Notice tone="info">{notice}</Notice>}
       {split && (
-        <Card title="Workspaces" description={WORKSPACES_HELP} actions={addButton('workspaces', moreWorkspaces)}>
-          <div data-role-list="workspaces">{person === undefined ? loading : list(heldWorkspaces, 'In none of its workspaces.')}</div>
+        <Card title={tc('workspaces')} description={t('workspacesHelp')} actions={addButton('workspaces', moreWorkspaces)}>
+          <div data-role-list="workspaces">{person === undefined ? loading : list(heldWorkspaces, t('empty.workspaces'))}</div>
         </Card>
       )}
-      <Card title="Groups" description={GROUPS_HELP[scope.kind]} actions={addButton('groups', moreGroups)}>
-        <div data-role-list="groups">{person === undefined ? loading : list(heldGroups, 'In no group here.')}</div>
+      <Card title={tc('groups')} description={t(`groupsHelp.${scope.kind}`)} actions={addButton('groups', moreGroups)}>
+        <div data-role-list="groups">{person === undefined ? loading : list(heldGroups, t('empty.groups'))}</div>
       </Card>
-      <Card title="Policies" description={POLICIES_HELP[scope.kind]} actions={addButton('policies', morePolicies)}>
-        <div data-role-list="policies">{person === undefined ? loading : list(items.policies, 'No policy attached to them here.')}</div>
+      <Card title={tc('policies')} description={t(`policiesHelp.${scope.kind}`)} actions={addButton('policies', morePolicies)}>
+        <div data-role-list="policies">{person === undefined ? loading : list(items.policies, t('empty.policies'))}</div>
       </Card>
       {picker && (
         <RolePickerDialog
           open
-          title={ADD_LABEL[picker]}
+          title={addLabel(picker)}
           options={offered[picker]}
           onClose={() => setPicker(null)}
           onAdd={add}

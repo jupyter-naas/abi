@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams, usePathname, useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import { BookMarked, Code, Lock, Plus, Unlock } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { peekCodeRepos, readCodeRepos } from '@/lib/code-repos';
@@ -21,6 +22,8 @@ export function CodeSection({
   collapsed: boolean;
   detailOnly?: boolean;
 }) {
+  const t = useTranslations('shell.sidebar.code');
+  const tc = useTranslations('common');
   const router = useRouter();
   const pathname = usePathname();
   const params = useParams();
@@ -61,8 +64,8 @@ export function CodeSection({
     <CollapsibleSection
       id="code"
       icon={<Code size={18} />}
-      label="Code"
-      description="Repositories, workspaces and reviews"
+      label={tc('code')}
+      description={t('description')}
       href={getWorkspacePath(workspaceId, '/code/repos')}
       collapsed={collapsed}
       detailOnly={detailOnly}
@@ -76,12 +79,12 @@ export function CodeSection({
           )}
         >
           <BookMarked size={13} />
-          All repositories
+          {t('allRepositories')}
         </button>
         <button
           onClick={() => router.push(`${codeBase}/new`)}
-          title="New repository"
-          aria-label="New repository"
+          title={t('newRepository')}
+          aria-label={t('newRepository')}
           className="rounded p-0.5 text-muted-foreground transition-colors hover:bg-workspace-accent-10 hover:text-workspace-accent"
         >
           <Plus size={13} />
@@ -90,10 +93,10 @@ export function CodeSection({
 
       <div className="space-y-0.5 px-1">
         <div className="px-2 py-1 text-micro font-medium uppercase tracking-wide text-muted-foreground">
-          Repositories
+          {t('repositories')}
         </div>
         {repos.length === 0 ? (
-          <p className="px-2 py-1 text-xs text-muted-foreground">No repositories</p>
+          <p className="px-2 py-1 text-xs text-muted-foreground">{t('noRepositories')}</p>
         ) : (
           repos.map((r) => {
             const href = `${codeBase}/r/${r.repo_id}`;

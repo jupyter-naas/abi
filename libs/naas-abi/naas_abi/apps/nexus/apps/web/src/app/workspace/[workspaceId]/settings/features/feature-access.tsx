@@ -3,6 +3,10 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AlertCircle } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { translate, UserError, useText } from '@/i18n/message';
+import { useNavText, type NavLabelId } from '@/components/shell/nav-registry';
+import { useWorkspaceSettingsText } from '@/components/shell/settings-nav';
 import { ownerHref } from '@/components/access/policies/policy-owners';
 import { Button } from '@/components/ui/button';
 import { SettingsPageHeader, SettingsTableToolbar } from '@/components/settings/settings-ui';
@@ -35,10 +39,10 @@ import {
 } from '@/lib/access-model/access-levels';
 import { createFeatureAccessApi, type FeatureAccessApi } from './feature-access-api';
 import {
-  FEATURE_COLUMNS,
-  FEATURE_EXPORT_HEADERS,
   editsOffer,
   featureCellValues,
+  featureColumns,
+  featureExportHeaders,
   featureExportRow,
   featureSearchTexts,
   levelPlan,
@@ -60,7 +64,40 @@ const DEFAULT_API = createFeatureAccessApi();
 const DEFAULT_LEVELS_API = createAccessLevelsApi();
 
 function message(error: unknown, fallback: string): string {
-  return error instanceof Error && error.message ? error.message : fallback;
+  return error instanceof UserError ? translate(error.text) : error instanceof Error && error.message ? error.message : fallback;
+}
+
+/** The features that are a page of the dock: their names are the dock's (`useNavText`). */
+const NAV_FEATURES: readonly string[] = [
+  'chat', 'apps', 'files', 'search', 'documents', 'slides', 'sheets', 'maps', 'tasks', 'orchestrations',
+  'marketplace', 'ontology', 'graph', 'datasets', 'vectors', 'code', 'settings',
+] satisfies NavLabelId[];
+const isNavFeature = (key: string): key is NavLabelId => NAV_FEATURES.includes(key);
+
+/** A feature's name in the page's language: the dock's, ours for Agents and Skills, else the API's label. */
+export function useFeatureName(): (row: Pick<FeatureRow, 'key' | 'label'>) => string {
+  const nav = useNavText();
+  const t = useTranslations('settings.workspace.features.names');
+  return useCallback(
+    (row: Pick<FeatureRow, 'key' | 'label'>) => {
+      if (isNavFeature(row.key)) return nav.label(row.key);
+      if (row.key === 'agents' || row.key === 'skills') return t(row.key);
+      return row.label;
+    },
+    [nav, t]
+  );
+}
+
+/** What a feature is (its row's description), in the page's language; '' for one with none. */
+export function useFeatureDescription(): (key: string) => string {
+  const text = useText();
+  return useCallback(
+    (key: string) => {
+      const description = featureDescription(key);
+      return description ? text(description) : '';
+    },
+    [text]
+  );
 }
 
 
@@ -98,6 +135,12 @@ export function FeatureAccess({
    *  link to its own pages (`featurePage`). */
   featureHref?: (key: string) => string | null;
 }) {
+  const t = useTranslations('settings.workspace.features');
+  const tc = useTranslations('common');
+  const text = useText();
+  const pages = useWorkspaceSettingsText();
+  const featureName = useFeatureName();
+  const describe = useFeatureDescription();
   // Links keep the policy picked (`?policy=`).
   const policyHref = usePolicyHref();
   /** A workspace's own page of a feature, the policy picked kept; null when it has none. */
@@ -132,9 +175,9 @@ export function FeatureAccess({
       setState(await api.read(workspaceId, policyId));
       setError('');
     } catch (e) {
-      setError(message(e, 'Could not read who uses the features.'));
+      setError(message(e, t('errors.read')));
     }
-  }, [api, levelsApi, workspaceId, policyId]);
+  }, [api, levelsApi, workspaceId, policyId, t]);
 
   useEffect(() => {
     setState(null);
@@ -158,18 +201,18 @@ export function FeatureAccess({
   // "<O> access" itself every feature is, it is where they are taken out.
   const rows = useMemo(
     () =>
-      sortedRows(state?.features ?? []).filter(
+      sortedRows((state?.features ?? []).map((row) => ({ ...row, label: featureName(row) }))).filter(
         (row) => row.offered || row.choice === 'everyone' || (org && editsOffer(state))
       ),
-    [state, org]
+    [state, org, featureName]
   );
   const offer = editsOffer(state);
-  const columns = FEATURE_COLUMNS;
+  const columns = useMemo(() => featureColumns(text), [text]);
   const table = useSettingsTable({
     rows,
     columns,
-    cellValues: (row: FeatureRow, column: FeatureColumnId) => featureCellValues(row, column, savedLevel(row.key)),
-    searchTexts: featureSearchTexts,
+    cellValues: (row: FeatureRow, column: FeatureColumnId) => featureCellValues(row, column, savedLevel(row.key), text),
+    searchTexts: (row: FeatureRow) => featureSearchTexts(row, text),
     initialSort: 'feature',
   });
   const shown = table.shown;
@@ -233,7 +276,7 @@ export function FeatureAccess({
       setAccessDrafts(Object.fromEntries(Object.entries(drafts).filter(([key]) => refused[key])));
       setError('');
     } catch (e) {
-      setError(message(e, 'Could not save.'));
+      setError(message(e, t('errors.save')));
     } finally {
       setSaving(false);
     }
@@ -247,11 +290,11 @@ export function FeatureAccess({
   const exportShown = (format: UsersExportFormat) => {
     const date = new Date().toISOString().slice(0, 10);
     downloadTableExport(
-      FEATURE_EXPORT_HEADERS,
-      shown.map((row) => featureExportRow(row, savedLevel(row.key))),
+      featureExportHeaders(text),
+      shown.map((row) => featureExportRow(row, savedLevel(row.key), text)),
       format,
       `features_${date}`,
-      'Features'
+      pages.item('features')
     );
   };
 
@@ -270,27 +313,21 @@ export function FeatureAccess({
   return (
     <div className="space-y-6">
       <SettingsPageHeader
-        title="Features"
+        title={pages.item('features')}
         // One value, as Core Services and Modules: how many features.
-        badge={state ? `${rows.length} feature${rows.length === 1 ? '' : 's'}` : undefined}
+        badge={state ? t('badge', { count: rows.length }) : undefined}
         description={
-          !offer && edited ? (
-            <>
-              What {editedHref ? <Link href={editedHref}>{edited.name}</Link> : edited.name} grants whoever holds it,
-              within the workspace&apos;s offer.
-            </>
-          ) : (
-            <>
-              What {org ? 'the workspaces of this organization may offer' : 'this workspace offers'}
-              {offerHref && access ? (
-                <>
-                  {' '}
-                  (<Link href={offerHref}>{access.name}</Link>)
-                </>
-              ) : null}
-              : None takes a feature out.
-            </>
-          )
+          !offer && edited
+            ? t.rich('descriptionGrant', {
+                name: edited.name,
+                link: (chunks) => (editedHref ? <Link href={editedHref}>{chunks}</Link> : chunks),
+              })
+            : t.rich('descriptionOffer', {
+                target: org ? 'organization' : 'workspace',
+                policy: offerHref && access ? 'yes' : 'no',
+                name: access?.name ?? '',
+                link: (chunks) => <Link href={offerHref ?? ''}>{chunks}</Link>,
+              })
         }
         actions={
           <>
@@ -300,7 +337,7 @@ export function FeatureAccess({
               onClick={() => void save()}
               data-action="save"
             >
-              {saving ? 'Saving…' : 'Save'}
+              {saving ? tc('saving') : tc('save')}
             </Button>
           </>
         }
@@ -327,7 +364,7 @@ export function FeatureAccess({
       {unsavedCount > 0 || Object.keys(rowErrors).length > 0 ? (
         <div className="org-settings-general-draft" role="status">
           <p className="org-settings-general-draft-text">
-            {unsavedCount > 0 ? 'Unsaved changes.' : 'Some changes were refused: see the rows marked.'}
+            {unsavedCount > 0 ? tc('unsavedChanges') : t('draft.refused')}
           </p>
           <button
             type="button"
@@ -336,32 +373,33 @@ export function FeatureAccess({
             className="org-settings-general-draft-discard"
             data-action="discard"
           >
-            Discard changes
+            {tc('discardChanges')}
           </button>
         </div>
       ) : null}
       {levelsFailed && (
         <Notice tone="error" icon={<AlertCircle size={14} />}>
-          Could not read the access levels: the features cannot be changed. Reload to try again.
+          {t('errors.levels')}
         </Notice>
       )}
 
       {!state ? (
-        !error && <Loading label="Loading features…" />
+        !error && <Loading label={t('loading')} />
       ) : rows.length === 0 ? (
-        <EmptyState framed title="No features." />
+        <EmptyState framed title={t('empty')} />
       ) : (
         <div className="space-y-4">
           <SettingsTableToolbar
             search={table.search}
             onSearchChange={table.setSearch}
-            searchPlaceholder="Search feature, description, not offered…"
+            searchPlaceholder={t('searchPlaceholder')}
             // No count nor unsaved line above the search: the bar says what is unsaved.
             meta={<SettingsTableClear table={table} />}
           />
           <BulkAccessBar
             selection={selection}
-            noun="feature"
+            noun={t('noun')}
+            plural={t('plural')}
             levels={['none', 'read', 'write', 'admin']}
             onApply={applyBulk}
             skippedFor={(level) => selection.selected.size - bulkPicks(level).length}
@@ -375,14 +413,14 @@ export function FeatureAccess({
                   <SelectAllCell
                     selection={selection}
                     keys={shown.map((row) => row.key)}
-                    noun="feature"
+                    noun={t('noun')}
                     disabled={saving || !levels?.editable}
                   />
                 }
-                trailing={<th aria-label="Configure" />}
+                trailing={<th aria-label={t('configureColumn')} />}
               />
               <tbody>
-                {shown.length === 0 && <SettingsTableNoMatch colSpan={columns.length + 2} noun="features" />}
+                {shown.length === 0 && <SettingsTableNoMatch colSpan={columns.length + 2} noun={t('plural')} />}
                 {table.paged.pageRows.map((row) => (
                     <tr key={row.key} data-feature={row.key} className="align-top">
                       <SelectRowCell
@@ -396,7 +434,7 @@ export function FeatureAccess({
                         <p className="text-xs text-muted-foreground">{row.key}</p>
                       </td>
                       <td data-field="description" className="text-muted-foreground">
-                        {featureDescription(row.key) || '—'}
+                        {describe(row.key) || '—'}
                       </td>
                       <td data-field="access">
                         {(() => {
@@ -416,12 +454,12 @@ export function FeatureAccess({
                           );
                         })()}
                         {rowNotes(row, state).map((note) => (
-                          <p key={note.text} className="workspace-features-note" data-tone={note.tone}>
-                            {note.text}
+                          <p key={text(note.text)} className="workspace-features-note" data-tone={note.tone}>
+                            {text(note.text)}
                             {note.href && note.link ? (
                               <>
                                 {' '}
-                                <Link href={note.href}>{note.link}</Link>
+                                <Link href={note.href}>{text(note.link)}</Link>
                               </>
                             ) : null}
                           </p>
@@ -434,7 +472,7 @@ export function FeatureAccess({
                           if (agentsRow && shownOf(agentsRow) !== 'none') return null;
                           return (
                             <p className="workspace-features-note" data-agent-note={row.key}>
-                              {`Its ${agent.name} agent comes with it, used once Agents is at least Read.`}
+                              {t('agentNote', { agent: agent.name })}
                             </p>
                           );
                         })()}
@@ -457,7 +495,7 @@ export function FeatureAccess({
                                   : workspacePageHref(row.key);
                           return href ? (
                             <Link href={href} className="text-xs text-primary hover:underline" data-action="configure">
-                              Configure {row.label} →
+                              {t('configure', { feature: row.label })}
                             </Link>
                           ) : null;
                         })()}

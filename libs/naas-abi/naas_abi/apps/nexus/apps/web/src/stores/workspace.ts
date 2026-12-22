@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { toast } from '@/components/ui/toast';
+import { msg, UserError } from '@/i18n/message';
 import { createDeferredStorage } from '@/lib/deferred-storage';
 import type { WorkspaceFeatureFlags } from '@/lib/feature-access';
 import { DEFAULT_NAV_ORDER, mergeNavOrder } from '@/lib/sidebar-nav';
@@ -175,6 +176,8 @@ export interface Workspace {
   description?: string;
   /** Workspace group (Settings → General); empty shows under "Others". */
   group?: string;
+  /** Its language for the people who chose none (Settings → General); unset: its organization's. */
+  language?: string;
   /** Organization the workspace belongs to (Organization Settings links). */
   organizationId?: string;
   /** Its organization's name and slug: the Workspaces list groups by them. */
@@ -456,10 +459,13 @@ interface WorkspaceState {
   // Git operations
   commit: (message: string) => GitCommit | null;
   mergeBranch: (sourceBranchId: string, targetBranchId: string) => boolean;
-
-  // Demo data
-  initializeDemoWorkspace: () => void;
 }
+
+/**
+ * The title a conversation holds until its first message names it: a marker the API stores and the
+ * chat compares, not a label. Where it is shown, the chat shows its own words in its place (S2, #2150).
+ */
+export const UNTITLED_CONVERSATION_TITLE = 'New Conversation';
 
 const generateId = () => Math.random().toString(36).substring(2, 15);
 const generateConversationId = () => `conv-${Math.random().toString(36).substring(2, 14)}`;
@@ -589,7 +595,7 @@ const mapApiMessage = (message: ApiChatMessage): Message => {
 const mapApiConversation = (conversation: ApiConversation): Conversation => ({
   id: conversation.id,
   workspaceId: conversation.workspace_id,
-  title: conversation.title || 'New Conversation',
+  title: conversation.title || UNTITLED_CONVERSATION_TITLE,
   messages: Array.isArray(conversation.messages) ? conversation.messages.map(mapApiMessage) : [],
   agent: conversation.agent || 'abi',
   createdAt: new Date(conversation.created_at || Date.now()),
@@ -849,7 +855,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
     const newConversation: Conversation = {
       id,
       workspaceId,
-      title: 'New Conversation',
+      title: UNTITLED_CONVERSATION_TITLE,
       messages: [],
       agent,
       createdAt: new Date(),
@@ -1502,7 +1508,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       
       if (!response.ok) {
         if (response.status === 403) {
-          toast.error('Permission denied', 'Only workspace admins can change theme settings.');
+          toast.error(msg('shell.workspace.themePermissionDenied'), msg('shell.workspace.themeAdminsOnly'));
         } else {
           console.error('Failed to update workspace theme:', response.status);
         }
@@ -1511,7 +1517,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       }
     } catch (error) {
       console.error('Failed to update workspace theme:', error);
-      toast.error('Failed to save theme changes', 'Please try again.');
+      toast.error(msg('shell.workspace.themeSaveFailed'), msg('shell.workspace.pleaseTryAgain'));
       // Revert optimistic update on error
       await get().fetchWorkspaces();
     }
@@ -1551,6 +1557,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         slug: ws.slug || undefined,
         description: ws.description,
         group: ws.workspace_group || undefined,
+        language: ws.language || undefined,
         organizationId: ws.organization_id || undefined,
         organizationName: ws.organization_name || undefined,
         organizationSlug: ws.organization_slug || undefined,
@@ -1615,7 +1622,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
   // Branch actions
   createBranch: (name, description, baseBranchId) => {
     const workspace = get().getCurrentWorkspace();
-    if (!workspace) throw new Error('No workspace selected');
+    if (!workspace) throw new UserError(msg('shell.workspace.noWorkspaceSelected'));
 
     const baseBranch = baseBranchId
       ? workspace.branches.find((b) => b.id === baseBranchId)
@@ -1790,200 +1797,6 @@ export const useWorkspaceStore = create<WorkspaceState>()(
     }));
 
     return true;
-  },
-
-  // Initialize demo workspace with sample data
-  initializeDemoWorkspace: () => {
-    const { workspaces } = get();
-    
-    // Check if Nexus workspace already exists
-    if (workspaces.some((w) => w.name === 'Nexus')) return;
-
-    // Create main branch
-    const mainBranch: WorkspaceBranch = {
-      id: 'branch-main',
-      name: 'main',
-      description: 'Main production branch - always stable',
-      isDefault: true,
-      isProtected: true,
-      createdAt: new Date('2026-01-01'),
-      updatedAt: new Date(),
-      lastCommitMessage: 'Release v1.0.0 - Production ready',
-      lastCommitBy: 'System',
-    };
-
-    // Create demo branch
-    const demoBranch: WorkspaceBranch = {
-      id: 'branch-demo',
-      name: 'demo',
-      description: 'Demo branch with sample data - use this to explore the platform',
-      isDefault: false,
-      isProtected: true,
-      createdAt: new Date('2026-01-15'),
-      updatedAt: new Date(),
-      lastCommitMessage: 'Add aviation demo scenario with BFO 7 Buckets',
-      lastCommitBy: 'AI Assistant',
-      aheadOfMain: 5,
-      behindMain: 0,
-    };
-
-    // Create development branch
-    const devBranch: WorkspaceBranch = {
-      id: 'branch-dev',
-      name: 'development',
-      description: 'Active development branch',
-      isDefault: false,
-      isProtected: false,
-      createdAt: new Date('2026-02-01'),
-      updatedAt: new Date(),
-      lastCommitMessage: 'WIP: Knowledge graph vis.js integration',
-      lastCommitBy: 'Developer',
-      aheadOfMain: 12,
-      behindMain: 0,
-    };
-
-    // Create feature branch
-    const featureBranch: WorkspaceBranch = {
-      id: 'branch-feature-ontology',
-      name: 'feature/ontology-import',
-      description: 'Feature branch for ontology import improvements',
-      isDefault: false,
-      isProtected: false,
-      createdAt: new Date('2026-02-03'),
-      updatedAt: new Date(),
-      lastCommitMessage: 'Implement BFO reference import',
-      lastCommitBy: 'Developer',
-      aheadOfMain: 3,
-      behindMain: 2,
-    };
-
-    const nexusWorkspace: Workspace = {
-      id: 'workspace-nexus',
-      name: 'Nexus',
-      description: 'Enterprise Knowledge Platform - Your organization\'s central data hub',
-      icon: '🔮',
-      color: '#22c55e',
-      theme: {
-        logoEmoji: '🔮',
-        primaryColor: '#22c55e',
-        accentColor: '#3b82f6',
-        backgroundColor: '#0a0a0a',
-        sidebarColor: '#111111',
-      },
-      branches: [mainBranch, demoBranch, devBranch, featureBranch],
-      currentBranchId: demoBranch.id, // Start on demo branch
-      createdAt: new Date('2026-01-01'),
-      updatedAt: new Date(),
-    };
-
-    // Create default main branch for other workspaces
-    const createDefaultBranch = (): WorkspaceBranch => ({
-      id: `branch-main-${generateId()}`,
-      name: 'main',
-      description: 'Main branch',
-      isDefault: true,
-      isProtected: true,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-      lastCommitMessage: 'Initial commit',
-      lastCommitBy: 'System',
-    });
-
-    // Forvis Mazars Workspace
-    const forvisMazarsWorkspace: Workspace = {
-      id: 'workspace-forvis-mazars',
-      name: 'Forvis Mazars',
-      description: 'Global audit, tax and advisory firm - Knowledge management platform',
-      icon: '🏛️',
-      color: '#0066cc',
-      theme: {
-        logoEmoji: '🏛️',
-        primaryColor: '#0066cc',
-        accentColor: '#00a3e0',
-        backgroundColor: '#0a0a0a',
-        sidebarColor: '#111111',
-      },
-      branches: [createDefaultBranch()],
-      currentBranchId: 'branch-main',
-      createdAt: new Date('2026-01-15'),
-      updatedAt: new Date(),
-    };
-    forvisMazarsWorkspace.currentBranchId = forvisMazarsWorkspace.branches[0].id;
-
-    // NCOR Workspace
-    const ncorWorkspace: Workspace = {
-      id: 'workspace-ncor',
-      name: 'NCOR',
-      description: 'National Center for Ontological Research - BFO and applied ontology',
-      icon: '🔬',
-      color: '#8b5cf6',
-      theme: {
-        logoEmoji: '🔬',
-        primaryColor: '#8b5cf6',
-        accentColor: '#a78bfa',
-        backgroundColor: '#0a0a0a',
-        sidebarColor: '#111111',
-      },
-      branches: [createDefaultBranch()],
-      currentBranchId: 'branch-main',
-      createdAt: new Date('2026-01-20'),
-      updatedAt: new Date(),
-    };
-    ncorWorkspace.currentBranchId = ncorWorkspace.branches[0].id;
-
-    // Acacia Workspace
-    const acaciaWorkspace: Workspace = {
-      id: 'workspace-acacia',
-      name: 'Acacia',
-      description: 'Enterprise data integration and analytics platform',
-      icon: '🌳',
-      color: '#10b981',
-      theme: {
-        logoEmoji: '🌳',
-        primaryColor: '#10b981',
-        accentColor: '#34d399',
-        backgroundColor: '#0a0a0a',
-        sidebarColor: '#111111',
-      },
-      branches: [createDefaultBranch()],
-      currentBranchId: 'branch-main',
-      createdAt: new Date('2026-01-25'),
-      updatedAt: new Date(),
-    };
-    acaciaWorkspace.currentBranchId = acaciaWorkspace.branches[0].id;
-
-    // NaasAI Workspace
-    const naasaiWorkspace: Workspace = {
-      id: 'workspace-naasai',
-      name: 'NaasAI',
-      description: 'AI-powered data platform - Notebooks as a Service',
-      icon: '🚀',
-      color: '#f97316',
-      theme: {
-        logoEmoji: '🚀',
-        primaryColor: '#f97316',
-        accentColor: '#fb923c',
-        backgroundColor: '#0a0a0a',
-        sidebarColor: '#111111',
-      },
-      branches: [createDefaultBranch()],
-      currentBranchId: 'branch-main',
-      createdAt: new Date('2026-01-10'),
-      updatedAt: new Date(),
-    };
-    naasaiWorkspace.currentBranchId = naasaiWorkspace.branches[0].id;
-
-    set((state) => ({
-      workspaces: [
-        nexusWorkspace,
-        forvisMazarsWorkspace,
-        ncorWorkspace,
-        acaciaWorkspace,
-        naasaiWorkspace,
-        ...state.workspaces,
-      ],
-      currentWorkspaceId: nexusWorkspace.id,
-    }));
   },
 }),
     {

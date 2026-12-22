@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { msg } from '@/i18n/message';
+import { testTranslator } from '@/i18n/testing';
 import {
   WORKSPACE_ACCESS_ONLY,
   orgUserRoleLabel,
@@ -17,18 +19,23 @@ const user = (over: Partial<{ role: 'admin' | 'member' | 'viewer' | null; orgAdm
 
 describe('the access column of Organization settings › Users', () => {
   it('names an org admin, else the level, else workspace access only', () => {
-    expect(orgUserRoleLabel(user({ role: 'admin', orgAdmin: true, level: 'member' }))).toBe('Org admin');
-    expect(orgUserRoleLabel(user({ role: 'member', level: 'member' }))).toBe('Member');
-    expect(orgUserRoleLabel(user({ role: null, level: 'viewer' }))).toBe('Viewer');
-    expect(orgUserRoleLabel(user({ role: 'viewer' }))).toBe('Viewer');
-    expect(orgUserRoleLabel(user({ role: null }))).toBe(WORKSPACE_ACCESS_ONLY);
+    expect(orgUserRoleLabel(user({ role: 'admin', orgAdmin: true, level: 'member' }))).toEqual(msg('settings.organization.users.roleOrgAdmin'));
+    expect(orgUserRoleLabel(user({ role: 'member', level: 'member' }))).toEqual(msg('people.levels.member'));
+    expect(orgUserRoleLabel(user({ role: null, level: 'viewer' }))).toEqual(msg('people.levels.viewer'));
+    expect(orgUserRoleLabel(user({ role: 'viewer' }))).toEqual(msg('people.levels.viewer'));
+    expect(orgUserRoleLabel(user({ role: null }))).toEqual(WORKSPACE_ACCESS_ONLY);
   });
 
   it('sorts org admins first, then Members, Viewers, and workspace access only', () => {
     const users = [user({}), user({ level: 'viewer' }), user({ orgAdmin: true, role: 'admin' }), user({ level: 'member' })];
     expect(
       [...users].sort((a, b) => orgUserRoleRank(a) - orgUserRoleRank(b)).map((u) => orgUserRoleLabel(u))
-    ).toEqual(['Org admin', 'Member', 'Viewer', WORKSPACE_ACCESS_ONLY]);
+    ).toEqual([
+      msg('settings.organization.users.roleOrgAdmin'),
+      msg('people.levels.member'),
+      msg('people.levels.viewer'),
+      WORKSPACE_ACCESS_ONLY,
+    ]);
   });
 });
 
@@ -39,11 +46,14 @@ describe('Remove from organization', () => {
   });
 
   it('says that every group of the organization is left, and that the account and level stay', () => {
+    const t = testTranslator('en');
     const all = removalConfirmation('Flo', ['Sales', 'Ops']);
-    expect(all.title).toBe('Remove Flo from the organization?');
-    expect(all.description).toContain('every workspace of this organization (Sales, Ops)');
-    expect(all.description).toContain('org admin');
-    expect(all.description).toContain('account and level stay');
+    const description = t(all.description.key, all.description.values);
+    expect(t(all.title.key, all.title.values)).toBe('Remove Flo from the organization?');
+    expect(description).toContain('every workspace of this organization (Sales, Ops)');
+    expect(description).toContain('org admin');
+    expect(description).toContain('account and level stay');
+    expect(t(all.confirmLabel.key)).toBe('Remove');
   });
 });
 

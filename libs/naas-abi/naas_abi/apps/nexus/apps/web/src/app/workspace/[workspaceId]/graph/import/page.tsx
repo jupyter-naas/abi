@@ -2,6 +2,9 @@
 
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useParams } from 'next/navigation';
+import { useFormatter, useTranslations } from 'next-intl';
+import { errorText, msg, UserError, useText, type Message, type Text } from '@/i18n/message';
+import { dateTime, fileSize } from '@/i18n/format';
 import { GraphHeader as Header } from '@/components/graph/graph-header';
 import {
   AlertCircle,
@@ -68,7 +71,8 @@ interface ImportRecord {
   triplesImported: number;
   status: ImportStatus;
   createdAt: string;
-  error?: string;
+  /** Why the import failed: the API's words, or a catalog message (older records kept an English string). */
+  error?: Text;
 }
 
 function storageKey(workspaceId: string) {
@@ -84,48 +88,50 @@ function loadRecords(workspaceId: string): ImportRecord[] {
   }
 }
 
+/** What the API said (`detail`): shown as received (D6). */
+class ApiDetailError extends Error {}
+
+/** The text of a failure: the API's words, a catalog message, else the fallback. */
+function failure(error: unknown, fallback: Message): Text {
+  return error instanceof ApiDetailError ? error.message : errorText(error, fallback);
+}
+
 function saveRecords(workspaceId: string, records: ImportRecord[]) {
   try {
     localStorage.setItem(storageKey(workspaceId), JSON.stringify(records));
   } catch {}
 }
 
-function formatDate(iso: string): string {
-  return new Date(iso).toLocaleString(undefined, {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
-
-function formatRoleLabel(role: string): string {
-  if (!role || role === 'unknown') return 'Unknown';
+/** A graph role as the API names it, capitalized; no role reads as Unknown. */
+function formatRoleLabel(role: string, unknown: string): string {
+  if (!role || role === 'unknown') return unknown;
   return role.charAt(0).toUpperCase() + role.slice(1);
 }
 
-function StatusBadge({ status, error }: { status: ImportStatus; error?: string }) {
+function StatusBadge({ status, error }: { status: ImportStatus; error?: Text }) {
+  const t = useTranslations('graph.import');
+  const tc = useTranslations('common');
+  const text = useText();
   if (status === 'processing') {
     return (
       <span className="flex items-center gap-1.5 text-sm text-muted-foreground">
         <Loader2 size={13} className="animate-spin" />
-        Processing
+        {t('processing')}
       </span>
     );
   }
   if (status === 'error') {
     return (
-      <span className="flex items-center gap-1.5 text-sm text-red-500" title={error}>
+      <span className="flex items-center gap-1.5 text-sm text-red-500" title={error ? text(error) : undefined}>
         <AlertCircle size={13} />
-        Error
+        {tc('error')}
       </span>
     );
   }
   return (
     <span className="flex items-center gap-1.5 text-sm text-green-600">
       <CheckCircle2 size={13} />
-      Done
+      {tc('done')}
     </span>
   );
 }
@@ -133,16 +139,20 @@ function StatusBadge({ status, error }: { status: ImportStatus; error?: string }
 export default function ImportPage() {
   const params = useParams();
   const workspaceId = params.workspaceId as string;
+  const t = useTranslations('graph.import');
+  const tc = useTranslations('common');
+  const text = useText();
+  const format = useFormatter();
   const { selectGraph, setVisibleGraphs } = useKnowledgeGraphStore();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [dragOver, setDragOver] = useState(false);
   const [file, setFile] = useState<File | null>(null);
-  const [fileError, setFileError] = useState<string | null>(null);
+  const [fileError, setFileError] = useState<Text | null>(null);
 
   const [analyzing, setAnalyzing] = useState(false);
   const [analysis, setAnalysis] = useState<GraphAnalysis | null>(null);
-  const [analyzeError, setAnalyzeError] = useState<string | null>(null);
+  const [analyzeError, setAnalyzeError] = useState<Text | null>(null);
 
   const [graphPacks, setGraphPacks] = useState<ApiGraphPack[]>([]);
   const [roles, setRoles] = useState<string[]>(['unknown']);
@@ -226,12 +236,14 @@ export default function ImportPage() {
       });
       if (!res.ok) {
         const payload = await res.json().catch(() => ({})) as { detail?: string };
-        throw new Error(typeof payload.detail === 'string' ? payload.detail : `Parse error (${res.status})`);
+        // The API's words are shown as received; without them, the status.
+        if (typeof payload.detail === 'string') throw new ApiDetailError(payload.detail);
+        throw new UserError(msg('graph.import.parseErrorStatus', { status: res.status }));
       }
       const data = (await res.json()) as GraphAnalysis;
       setAnalysis(data);
     } catch (err) {
-      setAnalyzeError(err instanceof Error ? err.message : 'Failed to analyze file');
+      setAnalyzeError(failure(err, msg('graph.import.analyzeFailed')));
     } finally {
       setAnalyzing(false);
     }
@@ -241,7 +253,7 @@ export default function ImportPage() {
     if (!files || files.length === 0) return;
     const f = files[0];
     if (!isAcceptedFile(f.name)) {
-      setFileError(`Unsupported format. Accepted: ${ACCEPTED_EXTENSIONS.join(', ')}`);
+      setFileError(msg('graph.import.unsupported', { formats: ACCEPTED_EXTENSIONS.join(', ') }));
       return;
     }
     setFileError(null);
@@ -291,7 +303,7 @@ export default function ImportPage() {
     try {
       if (destMode === 'new') {
         const trimmed = newLabel.trim();
-        if (!trimmed) throw new Error('Graph name is required');
+        if (!trimmed) throw new UserError(msg('graph.import.nameRequired'));
         const createRes = await authFetch(`${getApiUrl()}/api/graph/create`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -303,7 +315,8 @@ export default function ImportPage() {
         });
         if (!createRes.ok) {
           const p = await createRes.json().catch(() => ({})) as { detail?: string };
-          throw new Error(typeof p.detail === 'string' ? p.detail : `Failed to create graph (${createRes.status})`);
+          if (typeof p.detail === 'string') throw new ApiDetailError(p.detail);
+          throw new UserError(msg('graph.import.createFailedStatus', { status: createRes.status }));
         }
         const created = (await createRes.json()) as { uri: string; id: string; label: string };
         graphUri = created.uri;
@@ -313,7 +326,7 @@ export default function ImportPage() {
         window.dispatchEvent(new CustomEvent('graph-list-update'));
       } else {
         const g = allGraphs.find((x) => x.uri === existingGraphUri);
-        if (!g) throw new Error('No graph selected');
+        if (!g) throw new UserError(msg('graph.import.noGraphSelected'));
         graphUri = g.uri;
         graphLabel = g.label;
       }
@@ -328,7 +341,8 @@ export default function ImportPage() {
       });
       if (!importRes.ok) {
         const p = await importRes.json().catch(() => ({})) as { detail?: string };
-        throw new Error(typeof p.detail === 'string' ? p.detail : `Import failed (${importRes.status})`);
+        if (typeof p.detail === 'string') throw new ApiDetailError(p.detail);
+        throw new UserError(msg('graph.import.importFailedStatus', { status: importRes.status }));
       }
       const result = (await importRes.json()) as { status: string; count: number };
 
@@ -342,19 +356,19 @@ export default function ImportPage() {
         return next;
       });
 
-      toast.success('Import complete', `${result.count} triple${result.count !== 1 ? 's' : ''} imported into "${graphLabel}"`);
+      toast.success(msg('graph.import.complete'), msg('graph.import.completeDetail', { count: result.count, graph: graphLabel }));
       clearFile();
       setNewLabel('');
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Import failed';
+      const reason = failure(err, msg('graph.import.importFailed'));
       setRecords((prev) => {
         const next = prev.map((r) =>
-          r.id === recordId ? { ...r, status: 'error' as const, error: msg } : r,
+          r.id === recordId ? { ...r, status: 'error' as const, error: reason } : r,
         );
         saveRecords(workspaceId, next);
         return next;
       });
-      toast.error('Import failed', msg);
+      toast.error(msg('graph.import.importFailed'), reason);
     } finally {
       setImporting(false);
     }
@@ -372,7 +386,7 @@ export default function ImportPage() {
 
   return (
     <div className="flex h-full flex-col">
-      <Header title="Import Graph" />
+      <Header title={t('title')} />
       <div className="flex flex-1 overflow-hidden">
         <div className="flex flex-1 flex-col overflow-hidden">
 
@@ -382,9 +396,9 @@ export default function ImportPage() {
               {/* Drop zone */}
               <div className="space-y-4">
                 <div>
-                  <h2 className="text-base font-semibold">Import Graph</h2>
+                  <h2 className="text-base font-semibold">{t('title')}</h2>
                   <p className="mt-0.5 text-sm text-muted-foreground">
-                    Upload a Turtle, OWL or N-Triples file to import named individuals into a graph.
+                    {t('intro')}
                   </p>
                 </div>
 
@@ -403,9 +417,9 @@ export default function ImportPage() {
                   >
                     <Upload size={28} className="text-muted-foreground" />
                     <div className="text-center">
-                      <p className="text-sm font-medium">Drop your RDF file here</p>
+                      <p className="text-sm font-medium">{t('dropTitle')}</p>
                       <p className="mt-1 text-xs text-muted-foreground">
-                        or click to browse — {ACCEPTED_EXTENSIONS.join(', ')}
+                        {t('dropHint', { formats: ACCEPTED_EXTENSIONS.join(', ') })}
                       </p>
                     </div>
                   </div>
@@ -414,13 +428,13 @@ export default function ImportPage() {
                     <FileText size={16} className="shrink-0 text-muted-foreground" />
                     <span className="min-w-0 flex-1 truncate text-sm font-medium">{file.name}</span>
                     <span className="shrink-0 text-xs text-muted-foreground">
-                      {(file.size / 1024).toFixed(1)} KB
+                      {fileSize(format, file.size)}
                     </span>
                     <button
                       type="button"
                       onClick={clearFile}
                       className="shrink-0 rounded p-0.5 text-muted-foreground hover:text-foreground"
-                      title="Remove file"
+                      title={t('removeFile')}
                     >
                       <X size={14} />
                     </button>
@@ -438,7 +452,7 @@ export default function ImportPage() {
                 {fileError && (
                   <p className="flex items-center gap-2 text-sm text-red-500">
                     <AlertCircle size={14} />
-                    {fileError}
+                    {text(fileError)}
                   </p>
                 )}
               </div>
@@ -456,29 +470,29 @@ export default function ImportPage() {
                     <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-800 dark:bg-red-950 dark:text-red-300">
                       <AlertCircle size={15} className="mt-0.5 shrink-0" />
                       <div>
-                        <p className="font-medium">File parse error</p>
-                        <p className="mt-0.5 text-xs opacity-80">{analyzeError}</p>
+                        <p className="font-medium">{t('parseError')}</p>
+                        <p className="mt-0.5 text-xs opacity-80">{text(analyzeError)}</p>
                       </div>
                     </div>
                   ) : analysis ? (
                     <div className="grid grid-cols-4 gap-3">
                       <KpiCard
-                        label="Classes"
+                        label={tc('classes')}
                         value={analysis.classes_subjects}
                         icon={Network}
                       />
                       <KpiCard
-                        label="Individuals"
+                        label={tc('individuals')}
                         value={analysis.named_individuals_subjects}
                         icon={Users}
                       />
                       <KpiCard
-                        label="Total Triples"
+                        label={t('totalTriples')}
                         value={analysis.total_triples}
                         icon={GitBranch}
                       />
                       <KpiCard
-                        label="Object Properties"
+                        label={tc('objectProperties')}
                         value={analysis.object_properties_subjects}
                         icon={FileText}
                       />
@@ -490,7 +504,7 @@ export default function ImportPage() {
               {/* Graph destination */}
               {analysis && !analyzeError && (
                 <div className="space-y-4">
-                  <h3 className="text-sm font-semibold">Graph destination</h3>
+                  <h3 className="text-sm font-semibold">{t('destination')}</h3>
 
                   <div className="space-y-3">
                     {/* New graph option */}
@@ -504,30 +518,30 @@ export default function ImportPage() {
                         className="mt-0.5"
                       />
                       <div className="flex-1 space-y-3">
-                        <span className="text-sm font-medium">Create new graph</span>
+                        <span className="text-sm font-medium">{t('createNew')}</span>
                         {destMode === 'new' && (
                           <div className="grid grid-cols-2 gap-3">
                             <div>
                               <label className="mb-1.5 block text-xs text-muted-foreground">
-                                Graph name *
+                                {t('graphName')}
                               </label>
                               <input
                                 type="text"
                                 value={newLabel}
                                 onChange={(e) => setNewLabel(e.target.value)}
-                                placeholder="e.g., Customer Graph"
+                                placeholder={t('graphNamePlaceholder')}
                                 className="w-full rounded-md border bg-background px-3 py-1.5 text-sm outline-none focus:ring-2 focus:ring-primary"
                                 onClick={(e) => e.stopPropagation()}
                               />
                             </div>
                             <div>
                               <label className="mb-1.5 block text-xs text-muted-foreground">
-                                Role
+                                {tc('role')}
                               </label>
                               {metaLoading ? (
                                 <div className="flex h-[34px] items-center gap-2 rounded-md border bg-muted/30 px-3 text-xs text-muted-foreground">
                                   <Loader2 size={12} className="animate-spin" />
-                                  Loading…
+                                  {tc('loading')}
                                 </div>
                               ) : (
                                 <div className="relative">
@@ -539,7 +553,7 @@ export default function ImportPage() {
                                   >
                                     {selectableRoles.map((r) => (
                                       <option key={r} value={r}>
-                                        {formatRoleLabel(r)}
+                                        {formatRoleLabel(r, tc('unknown'))}
                                       </option>
                                     ))}
                                   </select>
@@ -566,17 +580,17 @@ export default function ImportPage() {
                         className="mt-0.5"
                       />
                       <div className="flex-1 space-y-3">
-                        <span className="text-sm font-medium">Import into existing graph</span>
+                        <span className="text-sm font-medium">{t('importExisting')}</span>
                         {destMode === 'existing' && (
                           <div>
                             {metaLoading ? (
                               <div className="flex h-[34px] items-center gap-2 rounded-md border bg-muted/30 px-3 text-xs text-muted-foreground">
                                 <Loader2 size={12} className="animate-spin" />
-                                Loading graphs…
+                                {t('loadingGraphs')}
                               </div>
                             ) : allGraphs.length === 0 ? (
                               <p className="text-xs text-muted-foreground">
-                                No graphs available in this workspace.
+                                {t('noGraphs')}
                               </p>
                             ) : (
                               <div className="relative">
@@ -587,7 +601,7 @@ export default function ImportPage() {
                                   className="w-full appearance-none rounded-md border bg-background px-3 py-1.5 pr-8 text-sm outline-none focus:ring-2 focus:ring-primary"
                                 >
                                   {graphPacks.map((pack) => (
-                                    <optgroup key={pack.role_label} label={formatRoleLabel(pack.role_label)}>
+                                    <optgroup key={pack.role_label} label={formatRoleLabel(pack.role_label, tc('unknown'))}>
                                       {pack.graphs.map((g) => (
                                         <option key={g.uri} value={g.uri}>
                                           {g.label}
@@ -620,12 +634,12 @@ export default function ImportPage() {
                     {importing ? (
                       <>
                         <Loader2 size={14} className="animate-spin" />
-                        Importing…
+                        {t('importing')}
                       </>
                     ) : (
                       <>
                         <Upload size={14} />
-                        Import
+                        {tc('import')}
                       </>
                     )}
                   </button>
@@ -636,17 +650,17 @@ export default function ImportPage() {
               {records.length > 0 && (
                 <div className="space-y-3">
                   <h3 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
-                    Import History
+                    {t('history')}
                   </h3>
                   <div className="overflow-hidden rounded-lg border">
                     <table className="w-full text-sm">
                       <thead>
                         <tr className="border-b bg-muted/30">
-                          <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">Date</th>
-                          <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">File</th>
-                          <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">Graph</th>
-                          <th className="px-4 py-2.5 text-right font-medium text-muted-foreground">Triples</th>
-                          <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">Status</th>
+                          <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">{tc('date')}</th>
+                          <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">{tc('file')}</th>
+                          <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">{tc('graph')}</th>
+                          <th className="px-4 py-2.5 text-right font-medium text-muted-foreground">{t('triples')}</th>
+                          <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">{tc('status')}</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y">
@@ -655,7 +669,7 @@ export default function ImportPage() {
                             <td className="px-4 py-3 text-muted-foreground">
                               <span className="flex items-center gap-1.5">
                                 <Clock size={12} />
-                                {formatDate(rec.createdAt)}
+                                {dateTime(format, rec.createdAt)}
                               </span>
                             </td>
                             <td className="max-w-[160px] truncate px-4 py-3 font-mono text-xs">
@@ -668,7 +682,7 @@ export default function ImportPage() {
                             </td>
                             <td className="px-4 py-3 text-right">
                               {rec.status === 'done' ? (
-                                <span className="font-medium">{rec.triplesImported}</span>
+                                <span className="font-medium">{format.number(rec.triplesImported)}</span>
                               ) : (
                                 <span className="text-muted-foreground">—</span>
                               )}

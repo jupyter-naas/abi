@@ -2,12 +2,13 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Settings2 } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import type { MessageKey } from '@/i18n/message';
 import { Tabs } from '@/components/ui/tabs';
 import { cn } from '@/lib/utils';
 import {
   GRAPH_PARAM_DEFS,
   GRAPH_VIEWS,
-  GRAPH_VIEW_LABELS,
   PROCESS_COUNT_DEF,
   formatParamValue,
   type GraphParams,
@@ -29,6 +30,10 @@ export function EventGraphParamsPanel({
   onSwitchView: (view: GraphView) => void;
   onReset: () => void;
 }) {
+  const t = useTranslations('settings.platform.system.events');
+  const tAll = useTranslations();
+  // A parameter's words: `params.<key>.label`, `.hint`, `.options.<value>`.
+  const word = (key: string, part: string) => tAll(`settings.platform.system.events.params.${key}.${part}` as MessageKey);
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -43,12 +48,12 @@ export function EventGraphParamsPanel({
 
   const renderRange = (
     key: string,
-    def: { label: string; min: number; max: number; step: number; hint: string },
+    def: { min: number; max: number; step: number },
     value: number,
   ) => (
     <label key={key} className="block space-y-1">
       <span className="flex items-baseline justify-between text-[11px]">
-        <span>{def.label}</span>
+        <span>{word(key, 'label')}</span>
         <strong className="font-mono text-[10px]">{formatParamValue(key, value)}</strong>
       </span>
       <input
@@ -60,7 +65,7 @@ export function EventGraphParamsPanel({
         onChange={(e) => onChange(key, Number(e.target.value))}
         className="h-1 w-full"
       />
-      <em className="block text-[10px] not-italic leading-snug text-muted-foreground">{def.hint}</em>
+      <em className="block text-[10px] not-italic leading-snug text-muted-foreground">{word(key, 'hint')}</em>
     </label>
   );
 
@@ -71,8 +76,8 @@ export function EventGraphParamsPanel({
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
         aria-haspopup="true"
-        title="Graph parameters"
-        aria-label="Graph parameters"
+        title={t('paramsButton')}
+        aria-label={t('paramsButton')}
         className={cn(
           'rounded border bg-background/80 p-1.5 text-muted-foreground hover:text-foreground',
           open && 'text-foreground',
@@ -85,16 +90,16 @@ export function EventGraphParamsPanel({
         <div className="absolute bottom-full right-0 z-30 mb-1 max-h-[70vh] w-80 overflow-y-auto rounded-lg border bg-background p-3 shadow-lg">
           <Tabs
             variant="segmented"
-            label="Graph view"
+            label={t('viewTabs')}
             value={params.view as GraphView}
             onChange={onSwitchView}
-            items={GRAPH_VIEWS.map((view) => ({ id: view, label: GRAPH_VIEW_LABELS[view] }))}
+            items={GRAPH_VIEWS.map((view) => ({ id: view, label: t(`views.${view}`) }))}
           />
 
           <p className="mt-2 text-[10px] leading-snug text-muted-foreground">
             {params.view === '3d'
-              ? 'Every cluster gets its own depth, projected in perspective. Drag the background to orbit; nodes cannot be dragged while orbiting.'
-              : 'The flat view. Drag the background to pan, drag a node to move it.'}
+              ? t('view3dHelp')
+              : t('view2dHelp')}
           </p>
 
           <div className="mt-3 space-y-3">
@@ -104,7 +109,7 @@ export function EventGraphParamsPanel({
               if (def.type === 'select') {
                 return (
                   <label key={key} className="block space-y-1">
-                    <span className="text-[11px]">{def.label}</span>
+                    <span className="text-[11px]">{word(key, 'label')}</span>
                     <select
                       value={String(params[key])}
                       onChange={(e) => onChange(key, e.target.value)}
@@ -112,11 +117,11 @@ export function EventGraphParamsPanel({
                     >
                       {def.options.map((option) => (
                         <option key={option.value} value={option.value}>
-                          {option.label}
+                          {word(key, `options.${option.value}`)}
                         </option>
                       ))}
                     </select>
-                    <em className="block text-[10px] not-italic leading-snug text-muted-foreground">{def.hint}</em>
+                    <em className="block text-[10px] not-italic leading-snug text-muted-foreground">{word(key, 'hint')}</em>
                   </label>
                 );
               }
@@ -124,7 +129,7 @@ export function EventGraphParamsPanel({
                 return (
                   <label key={key} className="block space-y-1">
                     <span className="flex items-center justify-between text-[11px]">
-                      <span>{def.label}</span>
+                      <span>{word(key, 'label')}</span>
                       <input
                         type="checkbox"
                         checked={Boolean(params[key])}
@@ -132,7 +137,7 @@ export function EventGraphParamsPanel({
                         className="h-3 w-3"
                       />
                     </span>
-                    <em className="block text-[10px] not-italic leading-snug text-muted-foreground">{def.hint}</em>
+                    <em className="block text-[10px] not-italic leading-snug text-muted-foreground">{word(key, 'hint')}</em>
                   </label>
                 );
               }
@@ -145,7 +150,7 @@ export function EventGraphParamsPanel({
             onClick={onReset}
             className="mt-3 w-full rounded border px-2 py-1 text-[11px] hover:bg-workspace-accent-10 hover:text-workspace-accent"
           >
-            Reset to defaults
+            {t('resetDefaults')}
           </button>
         </div>
       )}

@@ -21,12 +21,18 @@ describe('modelOptionHints', () => {
   it('infers thinking and effort from model metadata', () => {
     const hints = modelOptionHints('claude-opus-5-high', 'Opus 5 High');
     expect(hints.thinking).toBe(true);
-    expect(hints.effort).toBe('High');
+    expect(hints.effort).toBe('high');
   });
 });
 
 describe('agentTriggerLabel', () => {
-  const base = { isPane: false, autoMode: true, inConversation: false, agentName: 'Abi' };
+  const base = {
+    isPane: false,
+    autoMode: true,
+    inConversation: false,
+    agentName: 'Abi',
+    labels: { auto: 'Auto', agent: 'Agent' },
+  };
 
   it('reads "Auto" on a new chat only', () => {
     expect(agentTriggerLabel(base)).toBe('Auto');

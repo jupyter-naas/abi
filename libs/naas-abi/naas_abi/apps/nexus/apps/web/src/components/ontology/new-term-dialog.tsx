@@ -7,6 +7,7 @@
  */
 import { useId, useState } from 'react';
 import { Loader2, Plus } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Field } from '@/components/ui/field';
@@ -32,12 +33,13 @@ export function NewTermDialog({
   onClose: () => void;
   onCreated: () => void;
 }) {
+  const t = useTranslations('ontology.newTermDialog');
+  const tc = useTranslations('common');
   const ids = useId();
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const noun = kind === 'class' ? 'class' : 'object property';
   const local = termLocalName(name, kind);
 
   const submit = async () => {
@@ -53,12 +55,12 @@ export function NewTermDialog({
       });
       if (!res.ok) {
         const payload = await res.json().catch(() => ({}));
-        throw new Error(typeof payload?.detail === 'string' ? payload.detail : `Failed to add the ${noun} (${res.status}).`);
+        throw new Error(typeof payload?.detail === 'string' ? payload.detail : t('failedStatus', { kind, status: res.status }));
       }
-      toast.success(kind === 'class' ? 'Class added' : 'Object property added', `"${name.trim()}"`);
+      toast.success(t('added', { kind }), t('addedName', { name: name.trim() }));
       onCreated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : `Failed to add the ${noun}.`);
+      setError(err instanceof Error ? err.message : t('failed', { kind }));
     } finally {
       setSaving(false);
     }
@@ -66,30 +68,30 @@ export function NewTermDialog({
 
   return (
     <Dialog
-      title={kind === 'class' ? 'New class' : 'New object property'}
-      description={`Saved into ${ontology.split('/').pop()}.`}
+      title={t('title', { kind })}
+      description={t('savedInto', { name: ontology.split('/').pop() ?? ontology })}
       onClose={onClose}
       onSubmit={() => void submit()}
       dismissible={!saving}
       footer={
         <>
-          <Button variant="secondary" onClick={onClose} disabled={saving}>Cancel</Button>
+          <Button variant="secondary" onClick={onClose} disabled={saving}>{tc('cancel')}</Button>
           <Button onClick={() => void submit()} disabled={!local || saving}>
             {saving ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <Plus size={14} aria-hidden="true" />}
-            Add {noun}
+            {t('add', { kind })}
           </Button>
         </>
       }
     >
       <div className="space-y-4">
         <Field
-          label="Label"
+          label={tc('label')}
           htmlFor={`${ids}-name`}
-          hint={local ? `IRI ends with /${local}` : 'Start with a letter.'}
+          hint={local ? t('iriEnds', { local }) : t('startWithLetter')}
         >
           <Input id={`${ids}-name`} data-autofocus="" value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
-        <Field label="Definition" htmlFor={`${ids}-description`} hint="Optional.">
+        <Field label={t('definition')} htmlFor={`${ids}-description`} hint={t('optionalHint')}>
           <Textarea id={`${ids}-description`} rows={3} value={description} onChange={(e) => setDescription(e.target.value)} />
         </Field>
         {error && <Notice tone="error">{error}</Notice>}

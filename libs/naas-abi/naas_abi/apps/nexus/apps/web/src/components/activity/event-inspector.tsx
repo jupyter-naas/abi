@@ -8,6 +8,7 @@
  */
 import { useMemo, useState } from 'react';
 import { Activity, X } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
 import { Tabs } from '@/components/ui/tabs';
 import { absoluteTime } from '@/app/settings/system/data/data-model';
@@ -36,13 +37,10 @@ import { EventGraphCanvas, useGraphParams } from './graph-canvas';
 
 export type InspectorTab = 'fields' | 'payload' | 'graph' | 'trace';
 
-export function inspectorTabs(event: PlatformEvent): { id: InspectorTab; label: string }[] {
-  const tabs: { id: InspectorTab; label: string }[] = [
-    { id: 'fields', label: 'Fields' },
-    { id: 'payload', label: 'Payload' },
-    { id: 'graph', label: 'Graph' },
-  ];
-  if (eventTraceId(event)) tabs.push({ id: 'trace', label: 'Trace' });
+/** The inspector's tabs (`activity.inspector.tabs` names them): Trace only when the event names one. */
+export function inspectorTabs(event: PlatformEvent): InspectorTab[] {
+  const tabs: InspectorTab[] = ['fields', 'payload', 'graph'];
+  if (eventTraceId(event)) tabs.push('trace');
   return tabs;
 }
 
@@ -105,9 +103,12 @@ export function EventInspector({
   onOpenEvent: (uri: string) => void;
   onOpenTrace: (traceId: string) => void;
 }) {
-  const tabs = inspectorTabs(event);
+  const t = useTranslations('activity.inspector');
+  const tc = useTranslations('common');
+  const tabIds = inspectorTabs(event);
+  const tabs = tabIds.map((id) => ({ id, label: t(`tabs.${id}`) }));
   const [picked, setPicked] = useState<InspectorTab>('fields');
-  const tab = tabs.some((t) => t.id === picked) ? picked : 'fields';
+  const tab = tabIds.includes(picked) ? picked : 'fields';
   const traceId = eventTraceId(event);
   const actor = eventActor(event);
   const actorName = eventIdentity(event)?.actor?.name ?? null;
@@ -117,7 +118,7 @@ export function EventInspector({
   return (
     <aside
       className={cn('data-inspector activity-inspector', (tab === 'graph' || tab === 'trace') && 'activity-inspector-wide')}
-      aria-label="Selected event"
+      aria-label={t('label')}
     >
       <header className="data-inspector-header">
         <div className="data-inspector-top">
@@ -132,27 +133,27 @@ export function EventInspector({
               <code className="data-mono" title={event._uri}>
                 {event._uri}
               </code>
-              <CopyButton value={event._uri} label="Copy event IRI" />
+              <CopyButton value={event._uri} label={t('copyIri')} />
             </div>
           </div>
-          <Hint label="Close" shortcut="Esc">
-            <Button variant="ghost" size="icon" aria-label="Close" onClick={onClose}>
+          <Hint label={tc('close')} shortcut="Esc">
+            <Button variant="ghost" size="icon" aria-label={tc('close')} onClick={onClose}>
               <X size={16} aria-hidden="true" />
             </Button>
           </Hint>
         </div>
         <div className="data-inspector-facts">
           <span className="data-fact">
-            <span className="data-fact-label">Service</span>
+            <span className="data-fact-label">{t('service')}</span>
             <span className="data-fact-value">{typeService(event._class_uri)}</span>
           </span>
           <span className="data-fact">
-            <span className="data-fact-label">When</span>
+            <span className="data-fact-label">{tc('when')}</span>
             <span className="data-fact-value">{absoluteTime(eventTime(event), timeZone) || '—'}</span>
           </span>
           {actor ? (
             <span className="data-fact">
-              <span className="data-fact-label">Actor</span>
+              <span className="data-fact-label">{tc('actor')}</span>
               <span className="data-fact-value" title={actor}>
                 {actorName ?? actor}
               </span>
@@ -161,33 +162,33 @@ export function EventInspector({
           {action ? (
             <>
               <span className="data-fact">
-                <span className="data-fact-label">Action</span>
+                <span className="data-fact-label">{t('action')}</span>
                 <span className="data-fact-value data-mono">{action.action}</span>
               </span>
               {action.outcome ? (
                 <span className="data-fact">
-                  <span className="data-fact-label">Outcome</span>
+                  <span className="data-fact-label">{t('outcome')}</span>
                   <span className="data-fact-value" title={action.reason ?? undefined}>
                     {action.reason ? `${action.outcome} (${action.reason})` : action.outcome}
                   </span>
                 </span>
               ) : null}
               <span className="data-fact">
-                <span className="data-fact-label">Policy</span>
+                <span className="data-fact-label">{tc('policy')}</span>
                 <span className="data-fact-value data-mono" title={action.policy ?? undefined}>
-                  {action.policy ? `${action.policy}${action.statement ? ` ${action.statement}` : ''}` : 'none matched'}
+                  {action.policy ? `${action.policy}${action.statement ? ` ${action.statement}` : ''}` : t('noneMatched')}
                 </span>
               </span>
             </>
           ) : null}
           {event._seq !== null && event._seq !== undefined ? (
             <span className="data-fact">
-              <span className="data-fact-label">Seq</span>
+              <span className="data-fact-label">{t('seq')}</span>
               <span className="data-fact-value">{event._seq}</span>
             </span>
           ) : null}
         </div>
-        <Tabs label="Event views" className="mt-3" value={tab} onChange={setPicked} items={tabs} />
+        <Tabs label={t('views')} className="mt-3" value={tab} onChange={setPicked} items={tabs} />
       </header>
       <div className="data-inspector-body">
         {tab === 'fields' ? (
@@ -203,7 +204,7 @@ export function EventInspector({
                 ))}
               </dl>
             ) : (
-              <p className="text-sm text-muted-foreground">This event carries no field of its own.</p>
+              <p className="text-sm text-muted-foreground">{t('noFields')}</p>
             )}
           </>
         ) : tab === 'payload' ? (

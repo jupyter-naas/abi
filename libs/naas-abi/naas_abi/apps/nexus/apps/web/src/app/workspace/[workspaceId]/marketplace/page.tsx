@@ -2,7 +2,9 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
+import { useFormatter, useTranslations } from 'next-intl';
 import { Header } from '@/components/shell/header';
+import { useNavText } from '@/components/shell/nav-registry';
 import {
   Search, Bot, X, Cpu, Tag, CheckCircle2, AlertTriangle,
   FileText, Presentation, Table2, SquareKanban, Calendar, ExternalLink,
@@ -75,7 +77,8 @@ interface MarketplaceConfig {
   model_pricing: Record<string, ModelPricingEntry>;
 }
 
-// Sensible defaults used while the config fetch is in-flight
+// Sensible defaults used while the config fetch is in-flight. They mirror the API's marketplace
+// configuration (its tier labels and descriptions are the configuration's data, shown as received).
 const DEFAULT_MARKETPLACE_CONFIG: MarketplaceConfig = {
   pricing: {
     maintenance_standard_usd: 499,
@@ -111,16 +114,6 @@ type StatusFilter = 'all' | 'installed' | 'available' | 'coming-soon';
 // Static metadata
 // ---------------------------------------------------------------------------
 
-const TYPE_LABELS: Record<ArtifactType, string> = {
-  all: 'All',
-  agents: 'Agents',
-  applications: 'Applications',
-  tools: 'Tools',
-  ontologies: 'Ontologies',
-  workflows: 'Workflows',
-  pipelines: 'Pipelines',
-};
-
 const TYPE_ICONS: Record<ArtifactType, React.ReactNode> = {
   all: <LayoutGrid size={12} />,
   agents: <Bot size={12} />,
@@ -139,12 +132,17 @@ const MODULE_CATEGORY_TO_TYPE: Record<string, ArtifactType> = {
   core: 'agents',
 };
 
-const CATEGORY_LABELS: Record<string, string> = {
-  core: 'Core',
-  ai: 'AI',
-  application: 'Application',
-  domain: 'Domain',
-};
+/** The module categories the catalog names (`marketplace.categories.<id>`); others show as they are. */
+const KNOWN_CATEGORIES = ['core', 'ai', 'application', 'domain'] as const;
+type KnownCategory = (typeof KNOWN_CATEGORIES)[number];
+const isKnownCategory = (category: string): category is KnownCategory =>
+  (KNOWN_CATEGORIES as readonly string[]).includes(category);
+
+/** A module category's name in the page's language. */
+function useCategoryLabel(): (category: string) => string {
+  const t = useTranslations('marketplace.categories');
+  return useMemo(() => (category: string) => (isKnownCategory(category) ? t(category) : category), [t]);
+}
 
 const CATEGORY_COLORS: Record<string, string> = {
   core: 'bg-workspace-accent/10 text-workspace-accent',
@@ -158,11 +156,30 @@ const CATEGORY_COLORS: Record<string, string> = {
 // No hardcoded fees, tiers, or model prices here.
 // ---------------------------------------------------------------------------
 
-function formatUSD(usd: number): string {
-  if (usd < 0.01) return '<$0.01/mo';
-  if (usd < 1)    return `~$${usd.toFixed(2)}/mo`;
-  if (usd < 10)   return `~$${usd.toFixed(1)}/mo`;
-  return `~$${Math.round(usd)}/mo`;
+/** Monthly prices in the page's language: "$499/mo", "~$1.2/mo", "<$0.01/mo". */
+function usePrices() {
+  const t = useTranslations('marketplace.pricing');
+  const format = useFormatter();
+  return useMemo(() => {
+    const usd = (amount: number, digits: number) =>
+      format.number(amount, {
+        style: 'currency',
+        currency: 'USD',
+        minimumFractionDigits: digits,
+        maximumFractionDigits: digits,
+      });
+    return {
+      /** A fixed fee. */
+      monthly: (amount: number) => t('perMonth', { amount: usd(amount, 0) }),
+      /** An estimate, rounded as its size allows. */
+      estimate: (amount: number) => {
+        if (amount < 0.01) return t('underPerMonth', { amount: usd(0.01, 2) });
+        if (amount < 1) return t('aboutPerMonth', { amount: usd(amount, 2) });
+        if (amount < 10) return t('aboutPerMonth', { amount: usd(amount, 1) });
+        return t('aboutPerMonth', { amount: usd(Math.round(amount), 0) });
+      },
+    };
+  }, [t, format]);
 }
 
 function isEnterprise(mod: ModuleInfo, cfg: MarketplaceConfig): boolean {
@@ -192,10 +209,17 @@ const PRICE_STYLE: Record<string, string> = {
   community:      'text-muted-foreground bg-muted',
 };
 
+/** A price tag (`marketplace.pricing.tags.<tag>`), or a monthly ``fee``. */
+type PriceTag = 'installed' | 'community' | 'comingSoon';
+/** A call to action (`marketplace.pricing.cta.<id>`). */
+type PriceCta = 'installed' | 'subscribe' | 'earlyAccess' | 'install' | 'open' | 'comingSoon';
+
 type Pricing = {
-  label: string;
+  tag: PriceTag | null;
+  /** Monthly fee in USD, shown instead of a tag. */
+  fee?: number;
   labelStyle: string;
-  cta: string;
+  cta: PriceCta;
   ctaStyle: string;
   ctaDisabled: boolean;
   ctaUrl?: string;
@@ -203,7 +227,7 @@ type Pricing = {
 
 function getModulePricing(mod: ModuleInfo, cfg: MarketplaceConfig): Pricing {
   if (mod.installed) {
-    return { label: 'Installed', labelStyle: PRICE_STYLE.installed, cta: 'Installed', ctaStyle: 'bg-emerald-500/10 text-emerald-600 cursor-default', ctaDisabled: true };
+    return { tag: 'installed', labelStyle: PRICE_STYLE.installed, cta: 'installed', ctaStyle: 'bg-emerald-500/10 text-emerald-600 cursor-default', ctaDisabled: true };
   }
   if (isEnterprise(mod, cfg)) {
     const fee = mod.functional
@@ -211,24 +235,44 @@ function getModulePricing(mod: ModuleInfo, cfg: MarketplaceConfig): Pricing {
       : cfg.pricing.maintenance_early_access_usd;
     const ctaUrl = mod.stripe_url ?? cfg.pricing.cta_url;
     if (mod.functional) {
-      return { label: `$${fee}/mo`, labelStyle: PRICE_STYLE.enterprise, cta: 'Subscribe', ctaStyle: 'bg-blue-600 text-white hover:bg-blue-700', ctaDisabled: false, ctaUrl };
+      return { tag: null, fee, labelStyle: PRICE_STYLE.enterprise, cta: 'subscribe', ctaStyle: 'bg-blue-600 text-white hover:bg-blue-700', ctaDisabled: false, ctaUrl };
     }
-    return { label: `$${fee}/mo`, labelStyle: PRICE_STYLE['early-access'], cta: 'Early access', ctaStyle: 'bg-amber-500 text-white hover:bg-amber-600', ctaDisabled: false, ctaUrl };
+    return { tag: null, fee, labelStyle: PRICE_STYLE['early-access'], cta: 'earlyAccess', ctaStyle: 'bg-amber-500 text-white hover:bg-amber-600', ctaDisabled: false, ctaUrl };
   }
-  return { label: 'Community', labelStyle: PRICE_STYLE.community, cta: 'Install', ctaStyle: 'bg-workspace-accent text-white hover:bg-workspace-accent/90', ctaDisabled: false };
+  return { tag: 'community', labelStyle: PRICE_STYLE.community, cta: 'install', ctaStyle: 'bg-workspace-accent text-white hover:bg-workspace-accent/90', ctaDisabled: false };
 }
 
 function getStaticPricing(status: 'available' | 'coming-soon'): Pricing {
   if (status === 'available') {
-    return { label: 'Community', labelStyle: PRICE_STYLE.community, cta: 'Open', ctaStyle: 'bg-workspace-accent text-white hover:bg-workspace-accent/90', ctaDisabled: false };
+    return { tag: 'community', labelStyle: PRICE_STYLE.community, cta: 'open', ctaStyle: 'bg-workspace-accent text-white hover:bg-workspace-accent/90', ctaDisabled: false };
   }
-  return { label: 'Coming soon', labelStyle: PRICE_STYLE.community, cta: 'Coming soon', ctaStyle: 'bg-muted text-muted-foreground cursor-not-allowed', ctaDisabled: true };
+  return { tag: 'comingSoon', labelStyle: PRICE_STYLE.community, cta: 'comingSoon', ctaStyle: 'bg-muted text-muted-foreground cursor-not-allowed', ctaDisabled: true };
+}
+
+/** A pricing's tag and call to action in the page's language. */
+function usePricingText() {
+  const t = useTranslations('marketplace.pricing');
+  const prices = usePrices();
+  return useMemo(
+    () => ({
+      label: (pricing: Pricing) => (pricing.tag ? t(`tags.${pricing.tag}`) : prices.monthly(pricing.fee ?? 0)),
+      cta: (pricing: Pricing) => t(`cta.${pricing.cta}`),
+    }),
+    [t, prices],
+  );
 }
 
 
 // Full TCO breakdown shown in the ID Card panel.
 // Separates maintenance fee (fixed, to Naas) from LLM token costs (variable, to model provider).
+/** What the maintenance fee covers (`marketplace.tco.covers.<id>`). */
+const RETAINER_ITEMS = ['engineer', 'migration', 'regulatory', 'integrations', 'ontology', 'regression'] as const;
+
 function TcoBadge({ mod, cfg }: { mod: ModuleInfo; cfg: MarketplaceConfig }) {
+  const t = useTranslations('marketplace.tco');
+  const tCommon = useTranslations('common');
+  const tPricing = useTranslations('marketplace.pricing');
+  const prices = usePrices();
   const ent = isEnterprise(mod, cfg);
   const hasModel = !!mod.model;
   if (!ent && !hasModel) return null;
@@ -236,7 +280,7 @@ function TcoBadge({ mod, cfg }: { mod: ModuleInfo; cfg: MarketplaceConfig }) {
   const modelEntry = mod.model
     ? Object.entries(cfg.model_pricing).find(([k]) => mod.model!.toLowerCase().includes(k))
     : null;
-  const modelLabel = modelEntry ? modelEntry[1].label : (mod.model ?? 'Unknown');
+  const modelLabel = modelEntry ? modelEntry[1].label : mod.model;
   const maintenance = ent
     ? (mod.functional ? cfg.pricing.maintenance_standard_usd : cfg.pricing.maintenance_early_access_usd)
     : 0;
@@ -244,9 +288,9 @@ function TcoBadge({ mod, cfg }: { mod: ModuleInfo; cfg: MarketplaceConfig }) {
   return (
     <div className="border bg-muted/30 p-3 space-y-3">
       <div className="flex items-center justify-between">
-        <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Cost breakdown</p>
+        <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t('title')}</p>
         <span className={cn('px-2 py-0.5 text-xs font-medium', ent ? 'bg-blue-500/10 text-blue-600' : 'bg-muted text-muted-foreground')}>
-          {ent ? 'Enterprise' : 'Community'}
+          {ent ? t('enterprise') : tPricing('tags.community')}
         </span>
       </div>
 
@@ -254,12 +298,10 @@ function TcoBadge({ mod, cfg }: { mod: ModuleInfo; cfg: MarketplaceConfig }) {
       {ent && (
         <div className="space-y-1">
           <div className="flex justify-between items-baseline text-xs">
-            <span className="text-muted-foreground">Maintenance fee</span>
-            <span className="font-semibold text-foreground tabular-nums">${maintenance}/mo</span>
+            <span className="text-muted-foreground">{t('maintenance')}</span>
+            <span className="font-semibold text-foreground tabular-nums">{prices.monthly(maintenance)}</span>
           </div>
-          <p className="text-xs text-muted-foreground/60">
-            Fixed. Paid to Naas. Covers agent upkeep regardless of your usage.
-          </p>
+          <p className="text-xs text-muted-foreground/60">{t('maintenanceHint')}</p>
         </div>
       )}
 
@@ -267,18 +309,18 @@ function TcoBadge({ mod, cfg }: { mod: ModuleInfo; cfg: MarketplaceConfig }) {
       {hasModel && (
         <div className="space-y-1.5">
           <div className="flex justify-between items-baseline text-xs">
-            <span className="text-muted-foreground">LLM token cost</span>
-            <span className="font-medium text-muted-foreground italic">varies with usage</span>
+            <span className="text-muted-foreground">{t('llmCost')}</span>
+            <span className="font-medium text-muted-foreground italic">{t('variesWithUsage')}</span>
           </div>
           <p className="text-xs text-muted-foreground/60">
-            Paid directly to {modelLabel ? `your ${modelLabel} provider` : 'your model provider'}. Not included in the maintenance fee.
+            {modelLabel ? t('paidToModelProvider', { model: modelLabel }) : t('paidToProvider')}
           </p>
           <div className="border divide-y text-xs">
             <div className={cn('grid px-2 py-1.5 bg-muted/40 text-muted-foreground font-medium', ent ? 'grid-cols-4' : 'grid-cols-3')}>
-              <span>Tier</span>
-              <span className="text-center">Queries/mo</span>
-              <span className="text-right">LLM cost</span>
-              {ent && <span className="text-right text-blue-600">TCO</span>}
+              <span>{tCommon('tier')}</span>
+              <span className="text-center">{t('columns.queries')}</span>
+              <span className="text-right">{t('columns.llmCost')}</span>
+              {ent && <span className="text-right text-blue-600">{t('columns.tco')}</span>}
             </div>
             {cfg.usage_tiers.map(({ label, interactions, avg_tokens, description }) => {
               const llmCost = mod.model ? llmCostForTier(mod.model, interactions, avg_tokens, cfg) : null;
@@ -288,11 +330,11 @@ function TcoBadge({ mod, cfg }: { mod: ModuleInfo; cfg: MarketplaceConfig }) {
                   <span className="font-medium text-foreground">{label}</span>
                   <span className="text-center text-muted-foreground/80">{description}</span>
                   <span className="text-right tabular-nums text-muted-foreground">
-                    {llmCost !== null ? formatUSD(llmCost) : 'N/A'}
+                    {llmCost !== null ? prices.estimate(llmCost) : t('notAvailable')}
                   </span>
                   {ent && (
                     <span className="text-right tabular-nums font-semibold text-blue-600">
-                      {tco !== null ? formatUSD(tco) : `$${maintenance}/mo`}
+                      {tco !== null ? prices.estimate(tco) : prices.monthly(maintenance)}
                     </span>
                   )}
                 </div>
@@ -301,7 +343,12 @@ function TcoBadge({ mod, cfg }: { mod: ModuleInfo; cfg: MarketplaceConfig }) {
           </div>
           {ent && (
             <p className="text-xs text-muted-foreground/60">
-              TCO = ${maintenance}/mo maintenance{!mod.functional ? ` (early access rate, standard is $${cfg.pricing.maintenance_standard_usd}/mo)` : ''} + LLM tokens billed by your model provider.
+              {mod.functional
+                ? t('formula', { maintenance: prices.monthly(maintenance) })
+                : t('formulaEarlyAccess', {
+                    maintenance: prices.monthly(maintenance),
+                    standard: prices.monthly(cfg.pricing.maintenance_standard_usd),
+                  })}
             </p>
           )}
         </div>
@@ -310,30 +357,21 @@ function TcoBadge({ mod, cfg }: { mod: ModuleInfo; cfg: MarketplaceConfig }) {
       {/* What the maintenance fee covers */}
       {ent && (
         <div className="border-t pt-2.5 space-y-1.5">
-          <p className="text-xs font-semibold text-foreground">What your expert retainer covers</p>
+          <p className="text-xs font-semibold text-foreground">{t('coversTitle')}</p>
           <ul className="space-y-1 text-xs text-muted-foreground">
-            {[
-              'Dedicated AI engineer continuously refining domain knowledge and system prompts',
-              'Model migration when the underlying LLM is deprecated, updated, or repriced',
-              'Regulatory and standards monitoring — prompts updated when rules change',
-              'Tool and API integrations patched as third-party services evolve',
-              'Ontology and knowledge graph connections kept current',
-              'Regression testing after every model or platform change',
-            ].map((item) => (
+            {RETAINER_ITEMS.map((item) => (
               <li key={item} className="flex items-start gap-1.5">
                 <span className="mt-0.5 text-blue-500 shrink-0">+</span>
-                <span>{item}</span>
+                <span>{t(`covers.${item}`)}</span>
               </li>
             ))}
           </ul>
-          <p className="text-xs text-muted-foreground/60 pt-0.5">
-            Not a license. Not a SaaS subscription. A retainer for the expert who keeps this agent production-ready. The agent itself is MIT licensed and yours to fork.
-          </p>
+          <p className="text-xs text-muted-foreground/60 pt-0.5">{t('retainerNote')}</p>
         </div>
       )}
       {!ent && (
         <p className="text-xs text-muted-foreground/60 border-t pt-2">
-          Community tier. MIT licensed, self-hosted, self-maintained. LLM costs are your only expense.
+          {t('communityNote')}
         </p>
       )}
     </div>
@@ -346,6 +384,7 @@ function TcoBadge({ mod, cfg }: { mod: ModuleInfo; cfg: MarketplaceConfig }) {
 
 interface StaticArtifact {
   id: string;
+  /** A built-in tile's name and description come from `marketplace.artifacts.<id>`; an external app's are its own. */
   name: string;
   description: string;
   icon: React.ReactNode;
@@ -356,15 +395,26 @@ interface StaticArtifact {
   nexusHref?: string;
 }
 
-const STATIC_ARTIFACTS: StaticArtifact[] = [
-  { id: 'docs', name: 'Docs', description: 'Rich text editor for documentation, notes, and runbooks with agent assistance.', icon: <FileText size={22} />, type: 'applications', status: 'coming-soon' },
-  { id: 'slides', name: 'Slides', description: 'Build and narrate presentations driven by your knowledge graph.', icon: <Presentation size={22} />, type: 'applications', status: 'coming-soon' },
-  { id: 'sheets', name: 'Sheets', description: 'HTML workbooks in git with one-click XLSX export and Slides-parity versioning.', icon: <Table2 size={22} />, type: 'applications', status: 'available', nexusHref: '/sheets' },
-  { id: 'board', name: 'Board', description: 'Kanban boards and whiteboards to manage tasks and visual workflows.', icon: <SquareKanban size={22} />, type: 'applications', status: 'coming-soon' },
-  { id: 'calendar', name: 'Calendar', description: 'Schedule and timeline management synced with your agents.', icon: <Calendar size={22} />, type: 'applications', status: 'coming-soon' },
-  { id: 'ontologies-community', name: 'Community Ontologies', description: 'Browse and install shared ontology modules contributed by the ABI community.', icon: <Network size={22} />, type: 'ontologies', status: 'coming-soon' },
-  { id: 'workflows-templates', name: 'Workflow Templates', description: 'Reusable multi-step agent workflows for common business and data processes.', icon: <Workflow size={22} />, type: 'workflows', status: 'coming-soon' },
-  { id: 'pipelines-blueprints', name: 'Pipeline Blueprints', description: 'Pre-built data ingestion and transformation pipelines ready to configure.', icon: <GitBranch size={22} />, type: 'pipelines', status: 'coming-soon' },
+/** The built-in tiles; each one's name and description are `marketplace.artifacts.<id>`. */
+type BuiltInArtifactId =
+  | 'docs'
+  | 'slides'
+  | 'sheets'
+  | 'board'
+  | 'calendar'
+  | 'ontologies-community'
+  | 'workflows-templates'
+  | 'pipelines-blueprints';
+
+const STATIC_ARTIFACTS: (Omit<StaticArtifact, 'name' | 'description'> & { id: BuiltInArtifactId })[] = [
+  { id: 'docs', icon: <FileText size={22} />, type: 'applications', status: 'coming-soon' },
+  { id: 'slides', icon: <Presentation size={22} />, type: 'applications', status: 'coming-soon' },
+  { id: 'sheets', icon: <Table2 size={22} />, type: 'applications', status: 'available', nexusHref: '/sheets' },
+  { id: 'board', icon: <SquareKanban size={22} />, type: 'applications', status: 'coming-soon' },
+  { id: 'calendar', icon: <Calendar size={22} />, type: 'applications', status: 'coming-soon' },
+  { id: 'ontologies-community', icon: <Network size={22} />, type: 'ontologies', status: 'coming-soon' },
+  { id: 'workflows-templates', icon: <Workflow size={22} />, type: 'workflows', status: 'coming-soon' },
+  { id: 'pipelines-blueprints', icon: <GitBranch size={22} />, type: 'pipelines', status: 'coming-soon' },
 ];
 
 // ---------------------------------------------------------------------------
@@ -403,6 +453,8 @@ function ModuleAvatar({ mod, className, imgClassName }: { mod: ModuleInfo; class
 function ModuleCard({ mod, onClick, cfg }: { mod: ModuleInfo; onClick: () => void; cfg: MarketplaceConfig }) {
   const isPortrait = mod.category === 'domain';
   const pricing = getModulePricing(mod, cfg);
+  const pricingText = usePricingText();
+  const categoryLabel = useCategoryLabel();
 
   return (
     // Whole card is clickable; CTA button stops propagation to avoid double-firing
@@ -421,7 +473,7 @@ function ModuleCard({ mod, onClick, cfg }: { mod: ModuleInfo; onClick: () => voi
       <div className="flex flex-1 flex-col gap-2 p-4">
         <h3 className="line-clamp-1 font-semibold leading-tight">{mod.name}</h3>
         <span className={cn('self-start px-2 py-0.5 text-xs font-medium', CATEGORY_COLORS[mod.category] ?? 'bg-muted text-muted-foreground')}>
-          {CATEGORY_LABELS[mod.category] ?? mod.category}
+          {categoryLabel(mod.category)}
         </span>
         <p className="line-clamp-2 flex-1 text-xs text-muted-foreground">
           {mod.description || mod.module_path}
@@ -430,7 +482,7 @@ function ModuleCard({ mod, onClick, cfg }: { mod: ModuleInfo; onClick: () => voi
         {/* Pricing + CTA — CTA stops propagation so it doesn't re-open the panel */}
         <div className="flex items-center justify-between gap-2 pt-1 border-t border-border/50 mt-1">
           <span className={cn('px-2 py-0.5 text-xs font-medium tabular-nums', pricing.labelStyle)}>
-            {pricing.label}
+            {pricingText.label(pricing)}
           </span>
           {pricing.ctaUrl && !pricing.ctaDisabled ? (
             <a
@@ -444,7 +496,7 @@ function ModuleCard({ mod, onClick, cfg }: { mod: ModuleInfo; onClick: () => voi
               )}
             >
               <ExternalLink size={11} />
-              {pricing.cta}
+              {pricingText.cta(pricing)}
             </a>
           ) : (
             <button
@@ -456,7 +508,7 @@ function ModuleCard({ mod, onClick, cfg }: { mod: ModuleInfo; onClick: () => voi
               )}
             >
               {!pricing.ctaDisabled && <Download size={11} />}
-              {pricing.cta}
+              {pricingText.cta(pricing)}
             </button>
           )}
         </div>
@@ -477,6 +529,7 @@ function StaticCard({
   workspaceId: string | null;
 }) {
   const pricing = getStaticPricing(artifact.status);
+  const pricingText = usePricingText();
 
   const inner = (
     <div className={cn('glass-card flex flex-col gap-3 p-5 transition-all h-full', artifact.status === 'available' ? 'hover:border-workspace-accent hover:shadow-md' : 'opacity-60')}>
@@ -490,14 +543,14 @@ function StaticCard({
       {/* Pricing + CTA */}
       <div className="flex items-center justify-between gap-2 pt-2 border-t border-border/50">
         <span className={cn('px-2 py-0.5 text-xs font-medium', pricing.labelStyle)}>
-          {pricing.label}
+          {pricingText.label(pricing)}
         </span>
         <button
           disabled={pricing.ctaDisabled}
           className={cn('flex items-center gap-1 px-3 py-1 text-xs font-semibold transition-colors', pricing.ctaStyle)}
         >
           {artifact.status === 'available' && <ExternalLink size={11} />}
-          {pricing.cta}
+          {pricingText.cta(pricing)}
         </button>
       </div>
     </div>
@@ -521,6 +574,8 @@ function StaticCard({
 // ---------------------------------------------------------------------------
 
 function ExternalAppCard({ app }: { app: { name: string; url: string; description?: string | null; icon_emoji?: string | null } }) {
+  const t = useTranslations('marketplace.pricing');
+  const tCommon = useTranslations('common');
   return (
     <a href={app.url} target="_blank" rel="noreferrer noopener">
       <div className="glass-card flex flex-col gap-3 p-5 transition-all hover:border-workspace-accent hover:shadow-md">
@@ -532,9 +587,9 @@ function ExternalAppCard({ app }: { app: { name: string; url: string; descriptio
           {app.description && <p className="mt-1 text-sm text-muted-foreground leading-relaxed">{app.description}</p>}
         </div>
         <div className="flex items-center justify-between gap-2 pt-2 border-t border-border/50">
-          <span className="px-2 py-0.5 text-xs font-medium bg-muted text-muted-foreground">Free</span>
+          <span className="px-2 py-0.5 text-xs font-medium bg-muted text-muted-foreground">{t('tags.free')}</span>
           <button className="flex items-center gap-1 px-3 py-1 text-xs font-semibold bg-workspace-accent text-white hover:bg-workspace-accent/90 transition-colors">
-            <ExternalLink size={11} /> Open
+            <ExternalLink size={11} /> {tCommon('open')}
           </button>
         </div>
       </div>
@@ -549,14 +604,18 @@ function ExternalAppCard({ app }: { app: { name: string; url: string; descriptio
 function AgentIdCard({ mod, onClose, cfg, workspaceId }: { mod: ModuleInfo; onClose: () => void; cfg: MarketplaceConfig; workspaceId: string | null }) {
   const isPortrait = mod.category === 'domain';
   const pricing = getModulePricing(mod, cfg);
+  const pricingText = usePricingText();
+  const categoryLabel = useCategoryLabel();
+  const t = useTranslations('marketplace.idCard');
+  const tc = useTranslations('common');
 
   return (
     <>
       <div className="fixed inset-0 z-40 bg-black/20 backdrop-blur-sm" onClick={onClose} />
       <div className="fixed inset-y-0 right-0 z-50 flex w-full max-w-md flex-col bg-background shadow-2xl border-l">
         <div className="flex items-center justify-between border-b px-5 py-4">
-          <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Agent ID Card</span>
-          <button onClick={onClose} className="p-1 text-muted-foreground hover:bg-muted hover:text-foreground">
+          <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{t('title')}</span>
+          <button onClick={onClose} aria-label={tc('close')} className="p-1 text-muted-foreground hover:bg-muted hover:text-foreground">
             <X size={16} />
           </button>
         </div>
@@ -577,12 +636,12 @@ function AgentIdCard({ mod, onClose, cfg, workspaceId }: { mod: ModuleInfo; onCl
               <div className="flex flex-col items-end gap-1.5">
                 {mod.installed && (
                   <span className="flex items-center gap-1 px-2.5 py-0.5 text-xs font-medium bg-emerald-500/10 text-emerald-600">
-                    <CheckCircle2 size={11} /> Installed
+                    <CheckCircle2 size={11} /> {tc('installed')}
                   </span>
                 )}
                 {!mod.functional && (
                   <span className="flex items-center gap-1 px-2.5 py-0.5 text-xs font-medium bg-amber-500/10 text-amber-600">
-                    <AlertTriangle size={11} /> Not functional yet
+                    <AlertTriangle size={11} /> {t('notFunctional')}
                   </span>
                 )}
               </div>
@@ -592,7 +651,7 @@ function AgentIdCard({ mod, onClose, cfg, workspaceId }: { mod: ModuleInfo; onCl
             <div className="flex flex-wrap gap-2">
               <span className={cn('px-2.5 py-0.5 text-xs font-medium', CATEGORY_COLORS[mod.category] ?? 'bg-muted text-muted-foreground')}>
                 <Tag size={10} className="mr-1 inline" />
-                {CATEGORY_LABELS[mod.category] ?? mod.category}
+                {categoryLabel(mod.category)}
               </span>
               {mod.agent_type && (
                 <span className="bg-muted px-2.5 py-0.5 text-xs font-medium text-muted-foreground">{mod.agent_type}</span>
@@ -612,7 +671,7 @@ function AgentIdCard({ mod, onClose, cfg, workspaceId }: { mod: ModuleInfo; onCl
             {/* System prompt */}
             {mod.system_prompt_preview && (
               <div className="border bg-muted/40 p-3">
-                <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">System prompt</p>
+                <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t('systemPrompt')}</p>
                 <p className="text-xs leading-relaxed text-foreground/80">{mod.system_prompt_preview}</p>
               </div>
             )}
@@ -622,7 +681,7 @@ function AgentIdCard({ mod, onClose, cfg, workspaceId }: { mod: ModuleInfo; onCl
 
             {/* Module path */}
             <div className="border bg-muted/30 p-3 space-y-1.5">
-              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Module</p>
+              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{tc('module')}</p>
               <p className="break-all font-mono text-xs text-muted-foreground">{mod.module_path}</p>
             </div>
 
@@ -635,7 +694,7 @@ function AgentIdCard({ mod, onClose, cfg, workspaceId }: { mod: ModuleInfo; onCl
                 className={cn('w-full py-2.5 text-sm font-semibold transition-colors flex items-center justify-center gap-2', pricing.ctaStyle)}
               >
                 <ExternalLink size={14} />
-                {pricing.cta}
+                {pricingText.cta(pricing)}
               </a>
             ) : (
               <button
@@ -643,7 +702,7 @@ function AgentIdCard({ mod, onClose, cfg, workspaceId }: { mod: ModuleInfo; onCl
                 className={cn('w-full py-2.5 text-sm font-semibold transition-colors flex items-center justify-center gap-2', pricing.ctaStyle)}
               >
                 {!pricing.ctaDisabled && <Download size={14} />}
-                {pricing.cta}
+                {pricingText.cta(pricing)}
               </button>
             )}
 
@@ -654,7 +713,7 @@ function AgentIdCard({ mod, onClose, cfg, workspaceId }: { mod: ModuleInfo; onCl
                 className="flex w-full items-center justify-center gap-2 py-2.5 text-sm font-semibold border border-workspace-accent/40 text-workspace-accent hover:bg-workspace-accent/10 transition-colors"
               >
                 <AppWindow size={14} />
-                Open in Apps
+                {t('openInApps')}
               </Link>
             )}
           </div>
@@ -669,15 +728,19 @@ function AgentIdCard({ mod, onClose, cfg, workspaceId }: { mod: ModuleInfo; onCl
 // ---------------------------------------------------------------------------
 
 const ALL_TYPES: ArtifactType[] = ['all', 'agents', 'applications', 'tools', 'ontologies', 'workflows', 'pipelines'];
+const STATUS_FILTERS: StatusFilter[] = ['all', 'installed', 'available', 'coming-soon'];
 
 export default function MarketplacePage() {
   const searchParams = useSearchParams();
   const tenant = useTenant();
   const { currentWorkspaceId } = useWorkspaceStore();
+  const t = useTranslations('marketplace');
+  const nav = useNavText();
+  const categoryLabel = useCategoryLabel();
 
   const [typeFilter, setTypeFilter] = useState<ArtifactType>(() => {
-    const t = searchParams?.get('type') as ArtifactType | null;
-    return t && ALL_TYPES.includes(t) ? t : 'all';
+    const type = searchParams?.get('type') as ArtifactType | null;
+    return type && ALL_TYPES.includes(type) ? type : 'all';
   });
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [search, setSearch] = useState('');
@@ -701,8 +764,8 @@ export default function MarketplacePage() {
   );
 
   useEffect(() => {
-    const t = searchParams?.get('type') as ArtifactType | null;
-    if (t && ALL_TYPES.includes(t)) setTypeFilter(t);
+    const type = searchParams?.get('type') as ArtifactType | null;
+    if (type && ALL_TYPES.includes(type)) setTypeFilter(type);
   }, [searchParams]);
 
   useEffect(() => {
@@ -755,13 +818,22 @@ export default function MarketplacePage() {
     })),
   [tenant.apps]);
 
-  const allStatic = useMemo(() => [...tenantArtifacts, ...STATIC_ARTIFACTS], [tenantArtifacts]);
+  const builtInArtifacts = useMemo<StaticArtifact[]>(
+    () =>
+      STATIC_ARTIFACTS.map((artifact) => ({
+        ...artifact,
+        name: t(`artifacts.${artifact.id}.name`),
+        description: t(`artifacts.${artifact.id}.description`),
+      })),
+    [t],
+  );
+  const allStatic = useMemo(() => [...tenantArtifacts, ...builtInArtifacts], [tenantArtifacts, builtInArtifacts]);
 
   const typeCounts = useMemo(() => {
     const counts: Partial<Record<ArtifactType, number>> = {};
     for (const m of allModules) {
-      const t = MODULE_CATEGORY_TO_TYPE[m.category] ?? 'agents';
-      counts[t] = (counts[t] ?? 0) + 1;
+      const type = MODULE_CATEGORY_TO_TYPE[m.category] ?? 'agents';
+      counts[type] = (counts[type] ?? 0) + 1;
     }
     for (const s of allStatic) {
       counts[s.type] = (counts[s.type] ?? 0) + 1;
@@ -771,8 +843,8 @@ export default function MarketplacePage() {
   }, [allModules, allStatic]);
 
   const filteredModules = useMemo(() => allModules.filter((m) => {
-    const t = MODULE_CATEGORY_TO_TYPE[m.category] ?? 'agents';
-    if (typeFilter !== 'all' && t !== typeFilter) return false;
+    const type = MODULE_CATEGORY_TO_TYPE[m.category] ?? 'agents';
+    if (typeFilter !== 'all' && type !== typeFilter) return false;
     if (statusFilter === 'installed' && !m.installed) return false;
     if (statusFilter === 'available' && m.installed) return false;
     if (statusFilter === 'coming-soon') return false;
@@ -798,26 +870,26 @@ export default function MarketplacePage() {
   const groupedModules = useMemo(() => {
     if (typeFilter !== 'all') return { '': filteredModules };
     return filteredModules.reduce<Record<string, ModuleInfo[]>>((acc, m) => {
-      const key = CATEGORY_LABELS[m.category] ?? m.category;
+      const key = categoryLabel(m.category);
       (acc[key] ??= []).push(m);
       return acc;
     }, {});
-  }, [filteredModules, typeFilter]);
+  }, [filteredModules, typeFilter, categoryLabel]);
 
   const groupedStatic = useMemo(() => {
     if (typeFilter !== 'all') return { '': filteredStatic };
     return filteredStatic.reduce<Record<string, StaticArtifact[]>>((acc, s) => {
-      const key = TYPE_LABELS[s.type];
+      const key = t(`types.${s.type}`);
       (acc[key] ??= []).push(s);
       return acc;
     }, {});
-  }, [filteredStatic, typeFilter]);
+  }, [filteredStatic, typeFilter, t]);
 
   const totalResults = filteredModules.length + filteredStatic.length;
 
   return (
     <div className="flex h-full flex-col">
-      <Header title="Marketplace" subtitle="Agents, applications, tools, ontologies, workflows and pipelines" />
+      <Header title={nav.label('marketplace')} subtitle={t('page.subtitle')} />
 
       <div className="flex-1 overflow-auto">
         <div className="p-6 space-y-5">
@@ -827,7 +899,8 @@ export default function MarketplacePage() {
             <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
             <input
               type="text"
-              placeholder="Search the marketplace…"
+              placeholder={t('page.searchPlaceholder')}
+              aria-label={t('page.searchPlaceholder')}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="h-10 w-full border bg-background pl-10 pr-4 text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-primary/20"
@@ -837,22 +910,22 @@ export default function MarketplacePage() {
           {/* Filters */}
           <div className="flex flex-wrap items-center gap-2">
             {/* Type pills */}
-            {ALL_TYPES.map((t) => (
+            {ALL_TYPES.map((type) => (
               <button
-                key={t}
-                onClick={() => setTypeFilter(t)}
+                key={type}
+                onClick={() => setTypeFilter(type)}
                 className={cn(
                   'flex items-center gap-1.5 border px-3 py-1.5 text-xs font-medium transition-colors',
-                  typeFilter === t
+                  typeFilter === type
                     ? 'border-workspace-accent bg-workspace-accent text-white'
                     : 'border-transparent bg-muted text-muted-foreground hover:text-foreground',
                 )}
               >
-                {TYPE_ICONS[t]}
-                {TYPE_LABELS[t]}
-                {typeCounts[t] !== undefined && (
-                  <span className={cn('px-1.5 py-0.5 text-xs tabular-nums', typeFilter === t ? 'bg-white/20' : 'bg-background')}>
-                    {typeCounts[t]}
+                {TYPE_ICONS[type]}
+                {t(`types.${type}`)}
+                {typeCounts[type] !== undefined && (
+                  <span className={cn('px-1.5 py-0.5 text-xs tabular-nums', typeFilter === type ? 'bg-white/20' : 'bg-background')}>
+                    {typeCounts[type]}
                   </span>
                 )}
               </button>
@@ -861,7 +934,7 @@ export default function MarketplacePage() {
             <div className="mx-1 h-5 w-px bg-border" />
 
             {/* Status pills */}
-            {(['all', 'installed', 'available', 'coming-soon'] as StatusFilter[]).map((s) => (
+            {STATUS_FILTERS.map((s) => (
               <button
                 key={s}
                 onClick={() => setStatusFilter(s)}
@@ -872,7 +945,7 @@ export default function MarketplacePage() {
                     : 'border-transparent bg-muted text-muted-foreground hover:text-foreground',
                 )}
               >
-                {s === 'all' ? 'All status' : s === 'coming-soon' ? 'Coming soon' : s.charAt(0).toUpperCase() + s.slice(1)}
+                {t(`status.${s}`)}
               </button>
             ))}
           </div>
@@ -880,16 +953,16 @@ export default function MarketplacePage() {
           {/* States */}
           {loading && (
             <div className="flex items-center justify-center py-20 text-muted-foreground">
-              <LayoutGrid size={20} className="mr-2 animate-pulse" /> Loading marketplace…
+              <LayoutGrid size={20} className="mr-2 animate-pulse" /> {t('page.loading')}
             </div>
           )}
           {error && (
             <div className="border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive">
-              Failed to load: {error}
+              {t('page.loadFailed', { error })}
             </div>
           )}
           {!loading && !error && totalResults === 0 && (
-            <p className="py-12 text-center text-sm text-muted-foreground">Nothing matches your search.</p>
+            <p className="py-12 text-center text-sm text-muted-foreground">{t('page.noMatch')}</p>
           )}
 
           {/* Grid */}

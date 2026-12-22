@@ -1,3 +1,4 @@
+import { testFormatter } from '@/i18n/testing';
 import { describe, expect, it } from 'vitest';
 import {
   actorLabel,
@@ -28,6 +29,9 @@ const row = (fields: Partial<RequestRow> = {}): RequestRow => ({
   ...fields,
 });
 
+const en = testFormatter();
+const fr = testFormatter('fr');
+
 describe('Requests location', () => {
   it('reads the view, frame, actor, search and open request, and writes back only what differs', () => {
     const location = requestsLocation(
@@ -46,13 +50,13 @@ describe('Requests location', () => {
 
 describe('Requests figures', () => {
   it('writes durations and rates the way the page reads them', () => {
-    expect([formatDuration(42.4), formatDuration(1400), formatDuration(12_400), formatDuration(null)]).toEqual([
-      '42 ms',
-      '1.4 s',
-      '12 s',
-      '—',
-    ]);
-    expect([formatRate(0), formatRate(0.004), formatRate(0.123)]).toEqual(['0 %', '0.4 %', '12 %']);
+    const plain = (text: string) => text.replace(/[\u00a0\u202f]/g, ' ');
+    const d = (ms: number | null, format = en) => plain(formatDuration(format, ms));
+    expect([d(42.4), d(1400), d(12_400), d(null)]).toEqual(['42 ms', '1.4 sec', '12 sec', '—']);
+    expect(d(1400, fr)).toBe('1,4 s');
+    const r = (rate: number, format = en) => plain(formatRate(format, rate));
+    expect([r(0), r(0.004), r(0.123)]).toEqual(['0%', '0.4%', '12%']);
+    expect(r(0.004, fr)).toBe('0,4 %');
   });
 
   it('names an actor by its name when known, else by its id', () => {

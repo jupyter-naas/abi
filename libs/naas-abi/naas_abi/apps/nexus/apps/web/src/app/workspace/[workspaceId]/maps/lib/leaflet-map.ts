@@ -1,3 +1,4 @@
+import { registeredTranslator } from '@/i18n/registry';
 import type { Map as LeafletMap, Marker } from 'leaflet';
 import {
   isMapsDarkMode,
@@ -172,6 +173,7 @@ export function createUserLocationMarker(
   map: LeafletMap,
   lat: number,
   lng: number,
+  title: string,
 ): Marker {
   const size = 16;
   const icon = L.divIcon({
@@ -180,12 +182,16 @@ export function createUserLocationMarker(
     iconSize: [size, size],
     iconAnchor: [size / 2, size / 2],
   });
-  return L.marker([lat, lng], { icon, title: 'Your location', zIndexOffset: 1000 }).addTo(map);
+  return L.marker([lat, lng], { icon, title, zIndexOffset: 1000 }).addTo(map);
 }
 
 /** Zoom +/- control: bottom-right, squared (see maps-components.css). */
 export function attachMapsZoomControl(L: typeof import('leaflet'), map: LeafletMap): void {
-  L.control.zoom({ position: 'bottomright' }).addTo(map);
+  // Leaflet's own titles are English: the control reads the catalog the browser holds.
+  const t = registeredTranslator();
+  L.control
+    .zoom({ position: 'bottomright', zoomInTitle: t('common.zoomIn'), zoomOutTitle: t('common.zoomOut') })
+    .addTo(map);
 }
 
 type LeafletMapInternal = LeafletMap & {

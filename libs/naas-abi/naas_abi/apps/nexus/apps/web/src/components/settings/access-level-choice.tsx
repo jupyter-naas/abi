@@ -7,7 +7,10 @@
  * what it emits.
  */
 import type { ReactNode } from 'react';
-import { LEVEL_LABELS, levelHint, type AccessLevel, type LevelRow } from '@/lib/access-model/access-levels';
+import { useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
+import { levelHint, type AccessLevel, type LevelRow } from '@/lib/access-model/access-levels';
+import { useAccessLevelLabel } from './bulk-access';
 
 export function AccessLevelChoice({
   row,
@@ -34,11 +37,15 @@ export function AccessLevelChoice({
   emitsNote?: ReactNode;
   onChange: (level: AccessLevel) => void;
 }) {
+  const t = useTranslations('settings.workspace.shared.accessLevelChoice');
+  const tc = useTranslations('common');
+  const levelLabel = useAccessLevelLabel();
+  const text = useText();
   const choices = row.choices.filter((level) => !(hideNone && level === 'none' && value !== 'none'));
   const brought = (['read', 'write', 'admin'] as const).filter((level) => row.actions[level]?.length);
   return (
     <div data-access-level={row.key}>
-      <div className="workspace-features-choices" role="radiogroup" aria-label={`Access to ${row.label}`}>
+      <div className="workspace-features-choices" role="radiogroup" aria-label={t('accessTo', { label: row.label })}>
         {choices.map((level) => (
           <button
             key={level}
@@ -46,24 +53,24 @@ export function AccessLevelChoice({
             role="radio"
             aria-checked={value === level}
             data-level={level}
-            title={levelHint(level, mode)}
+            title={text(levelHint(level, mode))}
             disabled={disabled || (allowed !== undefined && !allowed.includes(level))}
             className="workspace-features-choice"
             onClick={() => value !== level && onChange(level)}
           >
-            {LEVEL_LABELS[level]}
+            {levelLabel(level)}
           </button>
         ))}
       </div>
       {brought.length > 0 && (
         <details className="workspace-features-note" data-level-actions="">
-          <summary>Actions</summary>
+          <summary>{tc('actions')}</summary>
           {emits && emitsNote ? <p data-emits-note="">{emitsNote}</p> : null}
           <ul>
             {brought.map((level) =>
               emits ? (
                 <li key={level}>
-                  <strong>{LEVEL_LABELS[level]}:</strong>
+                  <strong>{t('levelHeading', { level: levelLabel(level) })}</strong>
                   <ul data-level-action-list={level}>
                     {(row.actions[level] ?? []).map((action) => (
                       <li key={action} data-action-row={action} className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -75,7 +82,7 @@ export function AccessLevelChoice({
                 </li>
               ) : (
                 <li key={level}>
-                  <strong>{LEVEL_LABELS[level]}:</strong> {(row.actions[level] ?? []).join(', ')}
+                  <strong>{t('levelHeading', { level: levelLabel(level) })}</strong> {(row.actions[level] ?? []).join(', ')}
                 </li>
               ),
             )}

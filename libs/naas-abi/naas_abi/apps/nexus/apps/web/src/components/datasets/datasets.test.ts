@@ -5,18 +5,17 @@ import { useDatasetsStore } from '@/stores/datasets';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { createPlatformDatasetsApi, createWorkspaceDatasetsApi, parsePartitions, tableFromEntry } from './datasets-api';
 import { DatasetsDashboard, type DatasetsDashboardProps } from './datasets-dashboard';
+import { datasetsTotals, filterDatasets, namespaceAbout, namespaceIdUnderLabel } from './datasets-model';
 import {
-  datasetsTotals,
-  filterDatasets,
-  filterParts,
-  formatMo,
-  namespaceAbout,
-  namespaceDescription,
-  namespaceIdUnderLabel,
-  namespaceSubtitle,
-  tableChips,
-  tableSubtitle,
-} from './datasets-model';
+  filterParts as filterPartsIn,
+  formatMo as formatMoIn,
+  namespaceDescription as namespaceDescriptionIn,
+  namespaceSubtitle as namespaceSubtitleIn,
+  tableChips as tableChipsIn,
+  tableSubtitle as tableSubtitleIn,
+} from './datasets-format';
+import { testDatasetsFormat } from './datasets-format.testkit';
+import { testTranslator } from '@/i18n/testing';
 import type { DatasetInfo } from './datasets-types';
 import type { DataApi } from '@/app/settings/system/data/data-api';
 
@@ -33,6 +32,15 @@ const table = (namespace: string, name: string, extra: Partial<DatasetInfo> & { 
     ...rest,
   };
 };
+
+// The figures and card lines as an English page writes them.
+const EN = testDatasetsFormat('en');
+const formatMo = (bytes: number | null | undefined) => formatMoIn(EN, bytes);
+const namespaceSubtitle = (tables: DatasetInfo[]) => namespaceSubtitleIn(EN, tables);
+const namespaceDescription = (tables: DatasetInfo[]) => namespaceDescriptionIn(EN, tables);
+const tableSubtitle = (t: DatasetInfo) => tableSubtitleIn(EN, t);
+const tableChips = (names: string[], max?: number) => tableChipsIn(EN, names, max);
+const filterParts = (filters: Parameters<typeof filterPartsIn>[1]) => filterPartsIn(EN, filters);
 
 const TABLES = [
   table('finance', 'invoices', { cols: ['amount', 'customer'], rows: 1200 }),
@@ -78,16 +86,18 @@ describe('datasetsTotals', () => {
 
   it('adds the sizes the tables have', () => {
     const totals = datasetsTotals([table('a', 'x', { size_bytes: 1_000_000 }), table('a', 'y', { size_bytes: 500_000 })]);
-    expect(formatMo(totals.sizeBytes)).toBe('1.5 Mo');
+    expect(formatMo(totals.sizeBytes)).toBe('1.5 MB');
   });
 });
 
 describe('formatMo', () => {
   it('writes bytes as decimal megabytes with one decimal', () => {
-    expect(formatMo(184_200_000)).toBe('184.2 Mo');
-    expect(formatMo(184_249_999)).toBe('184.2 Mo');
-    expect(formatMo(0)).toBe('0.0 Mo');
-    expect(formatMo(1_234_500_000)).toBe('1,234.5 Mo');
+    expect(formatMo(184_200_000)).toBe('184.2 MB');
+    expect(formatMo(184_249_999)).toBe('184.2 MB');
+    expect(formatMo(0)).toBe('0.0 MB');
+    expect(formatMo(1_234_500_000)).toBe('1,234.5 MB');
+    // French writes its own decimal comma and unit.
+    expect(formatMoIn(testDatasetsFormat('fr'), 184_200_000)).toBe('184,2\u202fMo');
   });
 
   it('shows an unknown size as a dash', () => {
@@ -223,7 +233,8 @@ describe('the datasets APIs', () => {
       { column: 'day', transform: 'month' },
       { column: 'repo', transform: 'identity' },
     ]);
-    await expect(api.query('github', 'SELECT 1')).rejects.toThrow(/workspace/);
+    await expect(api.query('github', 'SELECT 1')).rejects.toMatchObject({ text: { key: 'datasets.api.sqlInWorkspace' } });
+    expect(testTranslator('en')('datasets.api.sqlInWorkspace')).toMatch(/workspace/);
   });
 
   it('leaves a table with no count without rows', () => {

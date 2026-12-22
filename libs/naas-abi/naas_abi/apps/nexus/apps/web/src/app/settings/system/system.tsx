@@ -2,6 +2,7 @@
 
 import { Suspense, useCallback, useState } from 'react';
 import dynamic from 'next/dynamic';
+import { useTranslations } from 'next-intl';
 import { Loading } from '@/components/ui/spinner';
 import type { Loaded } from './system-api';
 import { useSharedJobFailures } from './orchestrations/failures';
@@ -48,7 +49,9 @@ const FLUSH: readonly SystemView[] = ['orchestrations', 'agents', 'traces', 'eve
 const OWN_HEADER: readonly SystemView[] = ['orchestrations', 'traces', 'events', 'requests'];
 
 function Failed({ state }: { state: Extract<Loaded<unknown>, { ok: false }> }) {
-  return <SourceNote label={state.status === 403 ? 'Access' : 'This view'} reason={state.reason} />;
+  const t = useTranslations('settings.platform.system.failed');
+  const tc = useTranslations('common');
+  return <SourceNote label={state.status === 403 ? tc('access') : t('thisView')} reason={state.reason} />;
 }
 
 function View<T>({ state, render }: { state: Loaded<T> | null; render: (data: T) => React.ReactNode }) {
@@ -57,6 +60,7 @@ function View<T>({ state, render }: { state: Loaded<T> | null; render: (data: T)
 }
 
 function SystemViewBody({ view }: { view: SystemView }) {
+  const t = useTranslations('settings.platform.system.views');
   const [nonce, setNonce] = useState(0);
   const refresh = useCallback(() => setNonce((n) => n + 1), []);
   const on = (v: SystemView) => ({ enabled: view === v, intervalMs: POLL_MS, nonce });
@@ -69,11 +73,13 @@ function SystemViewBody({ view }: { view: SystemView }) {
   // Runs that failed since the admin last looked (the shell polls them for the sidebar).
   const { failures, markSeen } = useSharedJobFailures();
   const meta = SYSTEM_VIEWS.find((v) => v.id === view) ?? SYSTEM_VIEWS[0];
+  const title = t(`${meta.id}.title`);
+  const description = t(`${meta.id}.description`);
 
   return (
     <SystemFrame
-      title={meta.label}
-      subtitle={meta.description}
+      title={title}
+      subtitle={description}
       actions={
         // Events streams; Jobs, Agents and Traces (whose Live mode streams) have their own refresh.
         OWN_REFRESH.includes(view) ? undefined : <SystemRefresh onClick={refresh} />
@@ -86,8 +92,8 @@ function SystemViewBody({ view }: { view: SystemView }) {
       {view === 'orchestrations' && (
         <JobsTab
           nonce={nonce}
-          title={meta.label}
-          description={meta.description}
+          title={title}
+          description={description}
           failures={failures}
           onFailuresSeen={markSeen}
         />

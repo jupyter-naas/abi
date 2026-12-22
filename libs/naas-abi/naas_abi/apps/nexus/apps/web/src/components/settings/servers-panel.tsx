@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, type ReactNode } from 'react';
+import { useTranslations } from 'next-intl';
 import {
   Server,
   Plus,
@@ -20,7 +21,7 @@ import { Button, buttonVariants } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { useConfirm } from '@/components/ui/dialogs';
 import { Input } from '@/components/ui/input';
-import { SettingsPageHeader, SettingsFilterSelect, SettingsTableToolbar, countLabel, settingsTable } from '@/components/settings/settings-ui';
+import { SettingsPageHeader, SettingsFilterSelect, SettingsTableToolbar, settingsTable } from '@/components/settings/settings-ui';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Field } from '@/components/ui/field';
 import { Loading } from '@/components/ui/spinner';
@@ -34,15 +35,10 @@ import {
   type ServerType as ServerTypeEnum,
   type SavedServerType,
   serverTypeLabels,
-  serverTypeDescriptions,
 } from '@/stores/servers';
 
-const serverTypeOptions: { id: ServerTypeEnum; label: string; description: string }[] = [
-  { id: 'ollama', label: 'Ollama', description: 'Run open-source models locally' },
-  { id: 'vllm', label: 'vLLM', description: 'High-throughput serving' },
-  { id: 'llamacpp', label: 'llama.cpp', description: 'Efficient CPU/GPU inference' },
-  { id: 'custom', label: 'Custom', description: 'OpenAI-compatible server' },
-];
+/** The types a new server can have; each one's description is `servers.types.<id>`. */
+const serverTypeOptions: { id: ServerTypeEnum }[] = [{ id: 'ollama' }, { id: 'vllm' }, { id: 'llamacpp' }, { id: 'custom' }];
 
 const statusColors: Record<ServerType['status'], string> = {
   online: 'text-primary',
@@ -51,12 +47,7 @@ const statusColors: Record<ServerType['status'], string> = {
   unknown: 'text-muted-foreground',
 };
 
-const statusLabels: Record<ServerType['status'], string> = {
-  online: 'Online',
-  offline: 'Offline',
-  checking: 'Checking...',
-  unknown: 'Unknown',
-};
+const SERVER_STATUSES: ServerType['status'][] = ['online', 'offline', 'checking', 'unknown'];
 
 /**
  * Inference servers of one workspace (servers are stored per workspace). Shown in
@@ -92,6 +83,11 @@ export function ServersPanel({
   const [healthFilter, setHealthFilter] = useState('all');
   const [enabledFilter, setEnabledFilter] = useState('all');
   const { confirm: confirmDelete, dialog: confirmDialog } = useConfirm();
+  const t = useTranslations('settings.workspace.shared.servers');
+  const tc = useTranslations('common');
+  /** A type's name: the product's own, but for Custom and the retired ABI server. */
+  const typeLabel = (type: SavedServerType) =>
+    type === 'custom' ? t('custom') : type === 'abi' ? t('abiType') : serverTypeLabels[type];
 
   // New server form
   const [newServer, setNewServer] = useState({
@@ -154,22 +150,22 @@ export function ServersPanel({
       setShowAddForm(false);
     } catch (error) {
       console.error('Failed to add server:', error);
-      setActionError('Failed to add server. Please try again.');
+      setActionError(t('addFailed'));
     }
   };
 
   const handleDelete = async (id: string) => {
     const ok = await confirmDelete({
-      title: 'Delete server?',
-      description: 'Are you sure you want to delete this server?',
-      confirmLabel: 'Delete',
+      title: t('deleteTitle'),
+      description: t('deleteDescription'),
+      confirmLabel: tc('delete'),
     });
     if (!ok) return;
     try {
       await deleteServer(id);
     } catch (error) {
       console.error('Failed to delete server:', error);
-      setActionError('Failed to delete server. Please try again.');
+      setActionError(t('deleteFailed'));
     }
   };
 
@@ -202,7 +198,7 @@ export function ServersPanel({
       setEditForm({ name: '', endpoint: '', description: '', apiKey: '', healthPath: '', modelsPath: '' });
     } catch (error) {
       console.error('Failed to update server:', error);
-      setActionError('Failed to update server. Please try again.');
+      setActionError(t('updateFailed'));
     }
   };
 
@@ -281,7 +277,7 @@ export function ServersPanel({
 
   // Only block on the first load; later refetches keep showing the cached list.
   if (!mounted || (loading && servers.length === 0)) {
-    return <Loading label="Loading servers…" />;
+    return <Loading label={t('loading')} />;
   }
 
   const onlineCount = servers.filter((server) => server.status === 'online').length;
@@ -300,9 +296,9 @@ export function ServersPanel({
   return (
     <div className="space-y-6">
       <SettingsPageHeader
-        title="Servers"
-        badge={`${enabledCount} enabled`}
-        description="The inference servers that run AI models"
+        title={t('title')}
+        badge={t('badge', { count: enabledCount })}
+        description={t('description')}
         secondary={[
           ...(workspacePicker ? [{ id: 'workspace', node: workspacePicker }] : []),
           {
@@ -310,13 +306,13 @@ export function ServersPanel({
             node: (
               <Button variant="secondary" onClick={handleCheckAll} disabled={checkAllDisabled}>
                 <RefreshCw size={16} className={cn(checkingAll && 'animate-spin')} />
-                Check All
+                {t('checkAll')}
               </Button>
             ),
             menu: [
               {
                 id: 'check-all',
-                label: 'Check All',
+                label: t('checkAll'),
                 icon: <RefreshCw size={14} />,
                 disabled: checkAllDisabled,
                 onSelect: () => void handleCheckAll(),
@@ -328,7 +324,7 @@ export function ServersPanel({
           <>
             <Button onClick={() => setShowAddForm(true)}>
               <Plus size={16} />
-              Add Server
+              {t('add')}
             </Button>
           </>
         }
@@ -337,9 +333,9 @@ export function ServersPanel({
       {actionError && <Notice tone="error">{actionError}</Notice>}
 
       {showAddForm && (
-        <Card title="Add New Server">
+        <Card title={t('addTitle')}>
           <div className="grid gap-4">
-            <Field label="Server Type">
+            <Field label={t('type')}>
               <div className="grid grid-cols-4 gap-2">
                 {serverTypeOptions.map((opt) => {
                   const active = newServer.type === opt.id;
@@ -354,7 +350,7 @@ export function ServersPanel({
                       )}
                     >
                       {serverIcon(opt.id, 20, active ? 'text-primary' : 'text-muted-foreground')}
-                      <span className={cn('text-xs font-medium', active && 'text-primary')}>{opt.label}</span>
+                      <span className={cn('text-xs font-medium', active && 'text-primary')}>{typeLabel(opt.id)}</span>
                     </button>
                   );
                 })}
@@ -362,15 +358,15 @@ export function ServersPanel({
             </Field>
 
             <div className="grid grid-cols-2 gap-4">
-              <Field label="Name *">
+              <Field label={t('nameRequired')}>
                 <Input
                   type="text"
                   value={newServer.name}
                   onChange={(e) => setNewServer({ ...newServer, name: e.target.value })}
-                  placeholder="e.g., Local Ollama"
+                  placeholder={t('namePlaceholder')}
                 />
               </Field>
-              <Field label="Endpoint *">
+              <Field label={t('endpointRequired')}>
                 <Input
                   type="text"
                   value={newServer.endpoint}
@@ -381,40 +377,40 @@ export function ServersPanel({
               </Field>
             </div>
 
-            <Field label="Description">
+            <Field label={tc('description')}>
               <Input
                 type="text"
                 value={newServer.description}
                 onChange={(e) => setNewServer({ ...newServer, description: e.target.value })}
-                placeholder="Optional description"
+                placeholder={t('descriptionPlaceholder')}
               />
             </Field>
 
-            <Field label="API Key (optional)">
+            <Field label={t('apiKeyOptional')}>
               <Input
                 type="password"
                 value={newServer.apiKey}
                 onChange={(e) => setNewServer({ ...newServer, apiKey: e.target.value })}
-                placeholder="For authenticated servers"
+                placeholder={t('apiKeyPlaceholder')}
               />
             </Field>
 
             <div className="grid grid-cols-2 gap-4">
-              <Field label="Health Check Path (optional)">
+              <Field label={t('healthPathOptional')}>
                 <Input
                   type="text"
                   value={newServer.healthPath}
                   onChange={(e) => setNewServer({ ...newServer, healthPath: e.target.value })}
-                  placeholder="e.g., /health"
+                  placeholder={t('example', { path: '/health' })}
                   className="font-mono"
                 />
               </Field>
-              <Field label="Models List Path (optional)">
+              <Field label={t('modelsPathOptional')}>
                 <Input
                   type="text"
                   value={newServer.modelsPath}
                   onChange={(e) => setNewServer({ ...newServer, modelsPath: e.target.value })}
-                  placeholder="e.g., /api/v1/models"
+                  placeholder={t('example', { path: '/api/v1/models' })}
                   className="font-mono"
                 />
               </Field>
@@ -428,10 +424,10 @@ export function ServersPanel({
                   resetNewServer();
                 }}
               >
-                Cancel
+                {tc('cancel')}
               </Button>
               <Button onClick={handleAdd} disabled={!newServer.name.trim() || !newServer.endpoint.trim()}>
-                Add Server
+                {t('add')}
               </Button>
             </div>
           </div>
@@ -441,64 +437,70 @@ export function ServersPanel({
       {servers.length === 0 ? (
         <EmptyState framed
           icon={<Server size={40} className="opacity-40" />}
-          title="No servers configured"
-          description="Use Add Server at the top right to run AI models locally or remotely."
+          title={t('emptyTitle')}
+          description={t('emptyDescription')}
         />
       ) : (
         <div className="space-y-4">
         <SettingsTableToolbar
           search={searchQuery}
           onSearchChange={setSearchQuery}
-          searchPlaceholder="Search servers by name, endpoint or description..."
+          searchPlaceholder={t('search')}
           filters={
             <>
               <SettingsFilterSelect
-                label="Type"
+                label={tc('type')}
                 value={typeFilter}
                 onChange={setTypeFilter}
                 options={[
-                  { value: 'all', label: 'All types' },
-                  ...serverTypeOptions.map((opt) => ({ value: opt.id, label: opt.label })),
-                  ...savedOnlyTypes.map((type) => ({ value: type, label: serverTypeLabels[type] })),
+                  { value: 'all', label: t('allTypes') },
+                  ...serverTypeOptions.map((opt) => ({ value: opt.id, label: typeLabel(opt.id) })),
+                  ...savedOnlyTypes.map((type) => ({ value: type, label: typeLabel(type) })),
                 ]}
               />
               <SettingsFilterSelect
-                label="Health"
+                label={t('health')}
                 value={healthFilter}
                 onChange={setHealthFilter}
                 options={[
-                  { value: 'all', label: 'All health' },
-                  ...(Object.keys(statusLabels) as ServerType['status'][]).map((status) => ({
+                  { value: 'all', label: t('allHealth') },
+                  ...SERVER_STATUSES.map((status) => ({
                     value: status,
-                    label: statusLabels[status],
+                    label: t(`status.${status}`),
                   })),
                 ]}
               />
               <SettingsFilterSelect
-                label="Enabled"
+                label={tc('enabled')}
                 value={enabledFilter}
                 onChange={setEnabledFilter}
                 options={[
-                  { value: 'all', label: 'Enabled & disabled' },
-                  { value: 'enabled', label: 'Enabled' },
-                  { value: 'disabled', label: 'Disabled' },
+                  { value: 'all', label: t('enabledAndDisabled') },
+                  { value: 'enabled', label: tc('enabled') },
+                  { value: 'disabled', label: tc('disabled') },
                 ]}
               />
             </>
           }
-          meta={`${countLabel(filteredServers.length, servers.length, 'server')} · ${onlineCount} online · ${enabledCount} enabled`}
+          meta={t('meta', {
+            filtered: String(filteredServers.length !== servers.length),
+            shown: filteredServers.length,
+            total: servers.length,
+            online: onlineCount,
+            enabled: enabledCount,
+          })}
         />
         <div className={settingsTable.wrapper}>
           <table className={settingsTable.table}>
             <thead>
               <tr className={settingsTable.headRow}>
-                <th className={settingsTable.th}>Server</th>
-                <th className={cn(settingsTable.th, 'w-24')}>Type</th>
-                <th className={settingsTable.th}>Endpoint</th>
-                <th className={cn(settingsTable.th, 'w-28')}>Status</th>
-                <th className={cn(settingsTable.th, 'w-24')}>Enabled</th>
+                <th className={settingsTable.th}>{t('server')}</th>
+                <th className={cn(settingsTable.th, 'w-24')}>{tc('type')}</th>
+                <th className={settingsTable.th}>{t('endpoint')}</th>
+                <th className={cn(settingsTable.th, 'w-28')}>{tc('status')}</th>
+                <th className={cn(settingsTable.th, 'w-24')}>{tc('enabled')}</th>
                 <th className={cn(settingsTable.th, 'w-40')}>
-                  <span className="sr-only">Actions</span>
+                  <span className="sr-only">{tc('actions')}</span>
                 </th>
               </tr>
             </thead>
@@ -506,7 +508,7 @@ export function ServersPanel({
               {filteredServers.length === 0 && (
                 <tr>
                   <td colSpan={6} className="p-8 text-center text-muted-foreground">
-                    No servers match the current search and filters
+                    {t('noMatch')}
                   </td>
                 </tr>
               )}
@@ -516,56 +518,56 @@ export function ServersPanel({
                     <td className={settingsTable.td} colSpan={6}>
                       <div className="space-y-3">
                         <div className="grid grid-cols-2 gap-3">
-                          <Field label="Name">
+                          <Field label={tc('name')}>
                             <Input
                               type="text"
                               value={editForm.name}
                               onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
-                              placeholder="Name"
+                              placeholder={tc('name')}
                             />
                           </Field>
-                          <Field label="Endpoint">
+                          <Field label={t('endpoint')}>
                             <Input
                               type="text"
                               value={editForm.endpoint}
                               onChange={(e) => setEditForm({ ...editForm, endpoint: e.target.value })}
-                              placeholder="Endpoint"
+                              placeholder={t('endpoint')}
                               className="font-mono"
                             />
                           </Field>
                         </div>
-                        <Field label="Description">
+                        <Field label={tc('description')}>
                           <Input
                             type="text"
                             value={editForm.description}
                             onChange={(e) => setEditForm({ ...editForm, description: e.target.value })}
-                            placeholder="Description (optional)"
+                            placeholder={t('descriptionOptional')}
                           />
                         </Field>
                         <div className="grid grid-cols-3 gap-3">
-                          <Field label="API Key">
+                          <Field label={t('apiKey')}>
                             <Input
                               type="password"
                               value={editForm.apiKey}
                               onChange={(e) => setEditForm({ ...editForm, apiKey: e.target.value })}
-                              placeholder="Optional"
+                              placeholder={tc('optional')}
                             />
                           </Field>
-                          <Field label="Health Path">
+                          <Field label={t('healthPath')}>
                             <Input
                               type="text"
                               value={editForm.healthPath}
                               onChange={(e) => setEditForm({ ...editForm, healthPath: e.target.value })}
-                              placeholder="e.g., /health"
+                              placeholder={t('example', { path: '/health' })}
                               className="font-mono"
                             />
                           </Field>
-                          <Field label="Models Path">
+                          <Field label={t('modelsPath')}>
                             <Input
                               type="text"
                               value={editForm.modelsPath}
                               onChange={(e) => setEditForm({ ...editForm, modelsPath: e.target.value })}
-                              placeholder="e.g., /api/v1/models"
+                              placeholder={t('example', { path: '/api/v1/models' })}
                               className="font-mono"
                             />
                           </Field>
@@ -574,17 +576,17 @@ export function ServersPanel({
                           <Checkbox
                             checked={server.enabled}
                             onCheckedChange={() => toggleServer(server.id)}
-                            label="Enabled"
+                            label={tc('enabled')}
                           />
                           <div className="flex items-center gap-2">
                             <Button variant="secondary" onClick={handleCancelEdit}>
-                              Cancel
+                              {tc('cancel')}
                             </Button>
                             <Button
                               onClick={handleSaveEdit}
                               disabled={!editForm.name.trim() || !editForm.endpoint.trim()}
                             >
-                              Save
+                              {tc('save')}
                             </Button>
                           </div>
                         </div>
@@ -606,7 +608,7 @@ export function ServersPanel({
                         </div>
                       </td>
                       <td className={cn(settingsTable.td, 'text-muted-foreground')}>
-                        {serverTypeLabels[server.type]}
+                        {typeLabel(server.type)}
                       </td>
                       <td className={settingsTable.td}>
                         <code className="bg-muted px-2 py-1 font-mono text-xs">{server.endpoint}</code>
@@ -622,15 +624,15 @@ export function ServersPanel({
                           ) : (
                             <Circle size={14} />
                           )}
-                          <span className="text-xs">{statusLabels[server.status]}</span>
+                          <span className="text-xs">{t(`status.${server.status}`)}</span>
                         </div>
                       </td>
                       <td className={settingsTable.td}>
                         <Checkbox
                           checked={server.enabled}
                           onCheckedChange={() => toggleServer(server.id)}
-                          aria-label={server.enabled ? 'Disable server' : 'Enable server'}
-                          title={server.enabled ? 'Disable server' : 'Enable server'}
+                          aria-label={t('toggle', { enabled: String(server.enabled) })}
+                          title={t('toggle', { enabled: String(server.enabled) })}
                         />
                       </td>
                       <td className={settingsTable.td}>
@@ -640,11 +642,11 @@ export function ServersPanel({
                             size="icon"
                             onClick={() => handleCheckOne(server.id)}
                             disabled={server.status === 'checking'}
-                            title="Check status"
+                            title={t('checkStatus')}
                           >
                             <RefreshCw size={14} className={cn(server.status === 'checking' && 'animate-spin')} />
                           </Button>
-                          <Button variant="ghost" size="icon" onClick={() => handleEdit(server)} title="Edit">
+                          <Button variant="ghost" size="icon" onClick={() => handleEdit(server)} title={tc('edit')}>
                             <Pencil size={14} />
                           </Button>
                           <a
@@ -652,7 +654,7 @@ export function ServersPanel({
                             target="_blank"
                             rel="noopener noreferrer"
                             className={buttonVariants({ variant: 'ghost', size: 'icon' })}
-                            title="Open endpoint"
+                            title={t('openEndpoint')}
                           >
                             <ExternalLink size={14} />
                           </a>
@@ -660,7 +662,7 @@ export function ServersPanel({
                             variant="destructive-ghost"
                             size="icon"
                             onClick={() => void handleDelete(server.id)}
-                            title="Delete"
+                            title={tc('delete')}
                           >
                             <Trash2 size={14} />
                           </Button>
@@ -677,14 +679,14 @@ export function ServersPanel({
         </div>
       )}
 
-      <Card title="Supported Server Types">
+      <Card title={t('supportedTypes')}>
         <div className="grid grid-cols-2 gap-3 text-sm">
           {serverTypeOptions.map((opt) => (
             <div key={opt.id} className="flex items-start gap-2">
               <div className="mt-0.5 flex h-5 w-5 items-center justify-center bg-muted">{serverIcon(opt.id, 12)}</div>
               <div>
-                <p className="font-medium">{opt.label}</p>
-                <p className="text-xs text-muted-foreground">{opt.description}</p>
+                <p className="font-medium">{typeLabel(opt.id)}</p>
+                <p className="text-xs text-muted-foreground">{t(`types.${opt.id}`)}</p>
               </div>
             </div>
           ))}

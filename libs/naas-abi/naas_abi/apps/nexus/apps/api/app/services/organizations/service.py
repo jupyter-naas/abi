@@ -7,6 +7,7 @@ from typing import Any
 from uuid import uuid4
 
 from naas_abi.apps.nexus.apps.api.app.core.configured_slugs import configured_organization_slugs
+from naas_abi.apps.nexus.apps.api.app.core.languages import effective_language
 from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ, Authz
 from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import (
     CONTAINER_DEFAULTS,
@@ -288,6 +289,14 @@ class OrganizationService:
 
     async def get_organization_by_slug(self, slug: str) -> OrganizationRecord | None:
         return await self.adapter.get_organization_by_slug(slug=slug)
+
+    async def language_of(self, key: str) -> str:
+        """An organization's language, by id, else by slug: always one (``en`` when it has none).
+        Unknown: English, so the answer tells nothing of which organizations exist."""
+        record = await self.adapter.get_organization_by_id(org_id=key)
+        if record is None:
+            record = await self.adapter.get_organization_by_slug(slug=key)
+        return effective_language(None, record.default_language if record else None)
 
     async def create_organization(
         self,

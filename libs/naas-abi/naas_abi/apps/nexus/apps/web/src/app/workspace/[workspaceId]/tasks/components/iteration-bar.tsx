@@ -1,13 +1,9 @@
 'use client';
 
+import { useFormatter, useTranslations } from 'next-intl';
 import { Archive, Forward } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { SCOPE_LABELS, formatWeekRange, parseIsoDate, type TaskIteration, type TasksScope } from '@/lib/tasks';
-
-const SCOPE_DESCRIPTIONS: Partial<Record<TasksScope, string>> = {
-  inbox: 'New requests waiting for triage. Drag one onto an iteration or the backlog.',
-  backlog: 'Triaged tasks not scheduled in an iteration yet.',
-};
+import { calendarDay, formatWeekRange, type TaskIteration, type TasksScope } from '@/lib/tasks';
 
 export function IterationBar({
   scope,
@@ -28,16 +24,27 @@ export function IterationBar({
   onToggleArchived: () => void;
   onCarryOver: () => void;
 }) {
+  const t = useTranslations('tasks.iterationBar');
+  const tScopes = useTranslations('tasks.scopes');
+  const format = useFormatter();
   return (
     <div className="tasks-iteration-bar">
       <div className="tasks-iteration-heading">
-        <h2 className="tasks-iteration-title">{SCOPE_LABELS[scope]}</h2>
+        <h2 className="tasks-iteration-title">{tScopes(scope)}</h2>
         <span className="tasks-iteration-range">
           {iteration
-            ? `${formatWeekRange(iteration.start_date, iteration.end_date)} · ${iteration.iso_week}`
+            ? t('range', {
+                range: formatWeekRange(format, iteration.start_date, iteration.end_date),
+                week: iteration.iso_week,
+              })
             : day
-              ? `Not planned yet: ${scope === 'last' ? 'ended' : 'starts'} around ${parseIsoDate(day).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`
-              : SCOPE_DESCRIPTIONS[scope]}
+              ? t('notPlanned', {
+                  when: scope === 'last' ? 'ended' : 'starts',
+                  day: format.dateTime(calendarDay(day), { month: 'short', day: 'numeric', timeZone: 'UTC' }),
+                })
+              : scope === 'inbox' || scope === 'backlog'
+                ? t(`descriptions.${scope}`)
+                : null}
         </span>
       </div>
       <div className="tasks-iteration-actions">
@@ -46,10 +53,10 @@ export function IterationBar({
             type="button"
             className="tasks-button"
             disabled={!canCarryOver}
-            title="Move every task that is not Done to the following iteration"
+            title={t('carryOverTitle')}
             onClick={onCarryOver}
           >
-            <Forward size={13} /> Move unfinished to next
+            <Forward size={13} /> {t('carryOver')}
           </button>
         )}
         <button
@@ -58,7 +65,7 @@ export function IterationBar({
           aria-pressed={showArchived}
           onClick={onToggleArchived}
         >
-          <Archive size={13} /> {showArchived ? 'Hide archived' : 'Show archived'}
+          <Archive size={13} /> {showArchived ? t('hideArchived') : t('showArchived')}
         </button>
       </div>
     </div>

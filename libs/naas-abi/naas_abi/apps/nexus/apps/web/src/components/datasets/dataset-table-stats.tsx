@@ -1,11 +1,12 @@
 'use client';
 
+import { useTranslations } from 'next-intl';
 import { KpiCard } from '@/components/ui/kpi-card';
 import { useOrgTimeZone } from '@/app/settings/system/orchestrations/time-zone';
 import { FreshnessBadge } from './dataset-freshness-badge';
 import type { Freshness } from './dataset-freshness';
-import { VOLUME_NOTE, formatMo, formatRows } from './datasets-model';
-import { formatAbsolute, formatUpdated, type TableStats } from './dataset-table-model';
+import { formatAbsolute, formatMo, formatRows, formatUpdated, useDatasetsFormat } from './datasets-format';
+import type { TableStats } from './dataset-table-model';
 import './dataset-table.css';
 
 /**
@@ -25,36 +26,39 @@ export function DatasetTableStats({
   /** The schedule intervals behind `freshness` (its badge's tooltip). */
   intervals?: readonly number[];
 }) {
+  const t = useTranslations('datasets.stats');
+  const format = useDatasetsFormat();
   const timeZone = useOrgTimeZone();
-  const absolute = formatAbsolute(stats.updatedAt, timeZone);
+  const absolute = formatAbsolute(format, stats.updatedAt, timeZone);
+  const volumeNote = t('volumeNote');
   return (
-    <div className="dataset-table-stats" aria-label="Table figures">
-      <KpiCard className="dataset-table-stat" label="Rows" value={formatRows(stats.rows)} hint={stats.rows === null ? 'Not counted' : undefined} />
-      <KpiCard className="dataset-table-stat" label="Columns" value={formatRows(stats.columns)} />
+    <div className="dataset-table-stats" aria-label={t('label')}>
+      <KpiCard className="dataset-table-stat" label={t('rows')} value={formatRows(format, stats.rows)} hint={stats.rows === null ? t('notCounted') : undefined} />
+      <KpiCard className="dataset-table-stat" label={t('columns')} value={formatRows(format, stats.columns)} />
       <KpiCard
         className="dataset-table-stat"
-        label="Key"
+        label={t('key')}
         value={stats.primaryKey.length > 0 ? stats.primaryKey.join(', ') : '—'}
-        hint={stats.primaryKey.length > 0 ? undefined : 'No primary key'}
+        hint={stats.primaryKey.length > 0 ? undefined : t('noPrimaryKey')}
       />
       <KpiCard
         className="dataset-table-stat"
-        label="Updated"
-        value={formatUpdated(stats.updatedAt, now, timeZone)}
+        label={t('updated')}
+        value={formatUpdated(format, stats.updatedAt, now, timeZone)}
         hint={
           <span className="dataset-table-updated" data-updated="" title={absolute || undefined}>
             <FreshnessBadge state={freshness} intervals={intervals} />
-            <span>{absolute || 'Not known'}</span>
+            <span>{absolute || t('notKnown')}</span>
           </span>
         }
       />
       <KpiCard
         className="dataset-table-stat"
-        label="Volume"
-        value={formatMo(stats.sizeBytes)}
+        label={t('volume')}
+        value={formatMo(format, stats.sizeBytes)}
         hint={
-          <span data-volume-note="" title={VOLUME_NOTE}>
-            {stats.sizeBytes === null ? 'Not measured' : VOLUME_NOTE}
+          <span data-volume-note="" title={volumeNote}>
+            {stats.sizeBytes === null ? t('notMeasured') : volumeNote}
           </span>
         }
       />

@@ -8,6 +8,8 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import { ExternalLink, Loader2, Plus } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { msg, useText, UserError, type Text } from '@/i18n/message';
 import { SettingsBackButton } from '@/components/settings/settings-ui';
 import { Button } from '@/components/ui/button';
 import { PageHeader } from '@/components/ui/page-header';
@@ -49,12 +51,12 @@ async function fetchItemHtml(kind: OfficeKind, workspaceId: string, slug: string
   const res = await authFetch(
     `/api/${kind.id}/projects/${encodeURIComponent(slug)}/${kind.noun}?workspace_id=${encodeURIComponent(workspaceId)}`,
   );
-  if (!res.ok) throw new Error(`Could not load the ${kind.noun} (${res.status}).`);
+  if (!res.ok) throw new UserError(msg('documents.office.preview.loadFailed', { noun: kind.noun, status: res.status }));
   const type = (res.headers.get('content-type') || '').toLowerCase();
   const html = type.includes('application/json')
     ? ((await res.json()) as { html?: unknown }).html
     : await res.text();
-  if (typeof html !== 'string' || !html) throw new Error(`The ${kind.noun} is empty.`);
+  if (typeof html !== 'string' || !html) throw new UserError(msg('documents.office.preview.empty', { noun: kind.noun }));
   return resolveOfficePreviewAssets(kind.id, html, workspaceId, slug);
 }
 
@@ -70,14 +72,16 @@ function PartFrame({ kind, index, children }: { kind: OfficeKind; index: number;
 }
 
 function ItemParts({ kind, fit, workspaceId, slug, title }: { kind: OfficeKind; fit: OfficeCoverFit; workspaceId: string; slug: string; title: string }) {
-  const [state, setState] = useState<{ html: string | null; error: string | null }>({ html: null, error: null });
+  const t = useTranslations('documents.office.preview');
+  const text = useText();
+  const [state, setState] = useState<{ html: string | null; error: Text | null }>({ html: null, error: null });
 
   useEffect(() => {
     let cancelled = false;
     setState({ html: null, error: null });
     fetchItemHtml(kind, workspaceId, slug)
       .then((html) => !cancelled && setState({ html, error: null }))
-      .catch((e: Error) => !cancelled && setState({ html: null, error: e.message }));
+      .catch((e: Error) => !cancelled && setState({ html: null, error: e instanceof UserError ? e.text : e.message }));
     return () => {
       cancelled = true;
     };
@@ -85,16 +89,16 @@ function ItemParts({ kind, fit, workspaceId, slug, title }: { kind: OfficeKind; 
 
   const count = useMemo(() => (state.html ? countOfficeParts(state.html, fit.prepareCoverHtml) : 0), [state.html, fit]);
 
-  if (state.error) return <p className="py-12 text-center text-sm text-red-600">{state.error}</p>;
+  if (state.error) return <p className="py-12 text-center text-sm text-red-600">{text(state.error)}</p>;
   if (!state.html) {
     return (
       <div className="flex items-center justify-center py-20 text-sm text-muted-foreground">
         <Loader2 size={16} className="mr-2 animate-spin" />
-        Loading the preview…
+        {t('loading')}
       </div>
     );
   }
-  if (count === 0) return <p className="py-12 text-center text-sm text-muted-foreground">Nothing to preview yet.</p>;
+  if (count === 0) return <p className="py-12 text-center text-sm text-muted-foreground">{t('nothing')}</p>;
   return (
     <>
       {Array.from({ length: count }, (_, index) => (
@@ -104,7 +108,7 @@ function ItemParts({ kind, fit, workspaceId, slug, title }: { kind: OfficeKind; 
             testId={`${kind.testIdPrefix}-preview-frame`}
             html={state.html as string}
             index={index}
-            title={`${title}, ${index + 1}`}
+            title={t('partTitle', { title, index: index + 1 })}
           />
         </PartFrame>
       ))}
@@ -113,6 +117,7 @@ function ItemParts({ kind, fit, workspaceId, slug, title }: { kind: OfficeKind; 
 }
 
 function TemplateParts({ kind, template, templates }: { kind: OfficeKind; template: OfficeGalleryTemplate; templates: OfficeGalleryTemplate[] }) {
+  const text = useText();
   const catalog = OFFICE_TEMPLATE_CATALOGS[kind.id];
   const preview = catalog.previewColors(template.id, templates);
   const parts = template[kind.templateParts] ?? [];
@@ -127,7 +132,7 @@ function TemplateParts({ kind, template, templates }: { kind: OfficeKind; templa
     <>
       {parts.map((part, index) => (
         <PartFrame key={index} kind={kind} index={index}>
-          <OfficeCoverFallback kind={kind} title={catalog.partLabel(part)} preview={preview} />
+          <OfficeCoverFallback kind={kind} title={text(catalog.partLabel(part))} preview={preview} />
         </PartFrame>
       ))}
     </>
@@ -164,24 +169,29 @@ export function OfficePreview({
   const template = target.type === 'template' ? templates.find((t) => t.id === target.id) : undefined;
   const title = project?.title ?? template?.name ?? (target.type === 'item' ? target.slug : target.id);
   const parts = template?.[kind.templateParts]?.length;
+  const t = useTranslations('documents.office.preview');
 
   return (
     <div className="space-y-4" data-testid={`${kind.testIdPrefix}-preview`}>
       <PageHeader
         leading={<SettingsBackButton label={backLabel} onClick={onBack} />}
         title={title}
-        description={target.type === 'template' ? template?.description || `A ${kind.noun} template` : `Preview of the ${kind.noun}`}
-        badge={target.type === 'template' ? (parts ? `${parts} ${parts === 1 ? 'part' : 'parts'}` : 'Template') : undefined}
+        description={
+          target.type === 'template'
+            ? template?.description || t('templateDescription', { noun: kind.noun })
+            : t('itemDescription', { noun: kind.noun })
+        }
+        badge={target.type === 'template' ? (parts ? t('parts', { count: parts }) : t('template')) : undefined}
         actions={
           target.type === 'template' ? (
             <Button size="sm" disabled={creating || !template} onClick={() => onUseTemplate(target.id)}>
               <Plus size={14} aria-hidden="true" />
-              Use this template
+              {t('useTemplate')}
             </Button>
           ) : (
             <Button size="sm" onClick={() => onOpenItem(target.slug, title)}>
               <ExternalLink size={14} aria-hidden="true" />
-              Open in the editor
+              {t('openEditor')}
             </Button>
           )
         }
@@ -192,7 +202,7 @@ export function OfficePreview({
         ) : template ? (
           <TemplateParts kind={kind} template={template} templates={templates} />
         ) : (
-          <p className="py-12 text-center text-sm text-muted-foreground">This template is not available.</p>
+          <p className="py-12 text-center text-sm text-muted-foreground">{t('templateMissing')}</p>
         )}
       </div>
     </div>

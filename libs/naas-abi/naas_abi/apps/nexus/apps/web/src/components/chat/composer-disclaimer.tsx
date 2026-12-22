@@ -2,10 +2,15 @@
 
 import { useState } from 'react';
 import { Info } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
 import { useDismiss } from '@/hooks/use-dismiss';
 
-export const COMPOSER_DISCLAIMER = 'AI doesn’t replace your judgment. You’re accountable for its use.';
+/** The disclaimer under the composer (`chat.composerDisclaimer.text`). */
+export function ComposerDisclaimer() {
+  const t = useTranslations('chat.composerDisclaimer');
+  return <>{t('text')}</>;
+}
 
 /**
  * The disclaimer on a small screen: an "i" in the composer toolbar that shows
@@ -13,6 +18,7 @@ export const COMPOSER_DISCLAIMER = 'AI doesn’t replace your judgment. You’re
  * the other (`.chat-composer-disclaimer*` in chat-agent-selector.css).
  */
 export function ComposerDisclaimerInfo() {
+  const t = useTranslations('chat.composerDisclaimer');
   const [open, setOpen] = useState(false);
   const { ref, triggerRef } = useDismiss(open, setOpen);
   return (
@@ -21,7 +27,7 @@ export function ComposerDisclaimerInfo() {
         ref={triggerRef}
         type="button"
         className={cn('chat-composer-action', open && 'is-active')}
-        aria-label="About AI answers"
+        aria-label={t('about')}
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
       >
@@ -29,7 +35,7 @@ export function ComposerDisclaimerInfo() {
       </button>
       {open && (
         <p className="chat-context-usage-popover is-end chat-composer-disclaimer-popover" role="status">
-          {COMPOSER_DISCLAIMER}
+          {t('text')}
         </p>
       )}
     </div>

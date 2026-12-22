@@ -59,40 +59,6 @@ export function tableStats(described: DatasetInfo | null, listed: DatasetInfo | 
   };
 }
 
-function safeFormat(options: Intl.DateTimeFormatOptions, timeZone: string | undefined): Intl.DateTimeFormat {
-  try {
-    return new Intl.DateTimeFormat('en-GB', { ...options, timeZone });
-  } catch {
-    return new Intl.DateTimeFormat('en-GB', options);
-  }
-}
-
-/**
- * "just now", "5 min ago", "3 h ago", "2 d ago", then the date (in `timeZone`, the
- * organization's: the browser's when undefined); "—" when unknown.
- */
-export function formatUpdated(iso: string | null | undefined, now: number = Date.now(), timeZone?: string): string {
-  if (!iso) return '—';
-  const at = Date.parse(iso);
-  if (Number.isNaN(at)) return '—';
-  const minutes = Math.floor((now - at) / 60_000);
-  if (minutes < 1) return 'just now';
-  if (minutes < 60) return `${minutes} min ago`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours} h ago`;
-  const days = Math.floor(hours / 24);
-  if (days < 7) return `${days} d ago`;
-  return safeFormat({ day: 'numeric', month: 'short', year: 'numeric' }, timeZone).format(at);
-}
-
-/** "1 Dec 2026, 14:05" in `timeZone` (the organization's; the browser's when undefined); "" when unknown. */
-export function formatAbsolute(iso: string | null | undefined, timeZone?: string): string {
-  if (!iso) return '';
-  const at = Date.parse(iso);
-  if (Number.isNaN(at)) return '';
-  return safeFormat({ day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }, timeZone).format(at);
-}
-
 /** When the table last changed by its history (oldest first): the last snapshot's date, or null. */
 export function historyUpdatedAt(snapshots: readonly DatasetSnapshot[] | null | undefined): string | null {
   return snapshots && snapshots.length > 0 ? snapshots[snapshots.length - 1].created_at || null : null;

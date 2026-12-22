@@ -1,3 +1,6 @@
+import type { NavFeatureId } from '@/components/shell/nav-registry';
+
+/** The palette's groups, in order; the component names them (`shell.quickOpen.groups`). */
 export const QUICK_OPEN_GROUPS = ['navigate', 'workspace', 'app', 'chat', 'file'] as const;
 
 export type QuickOpenGroup = (typeof QUICK_OPEN_GROUPS)[number];
@@ -15,9 +18,12 @@ export type QuickOpenItem = {
   action: QuickOpenAction;
 };
 
+/** A surface the palette can jump to: a feature of the navigation, or one of its actions. */
+export type QuickOpenSectionId = NavFeatureId | 'new-document' | 'new-presentation';
+
 export type QuickOpenSection = {
-  id: string;
-  label: string;
+  /** Names it too: a feature's label is the navigation's (`shell.nav.items`), an action's the palette's. */
+  id: QuickOpenSectionId;
   href: string;
   feature?: string;
   /** Sidebar section to open. Defaults to `id`, or none for Home. */
@@ -26,45 +32,35 @@ export type QuickOpenSection = {
 
 /** Surfaces the palette can jump to. Hrefs are workspace-relative. */
 export const QUICK_OPEN_SECTIONS: readonly QuickOpenSection[] = [
-  { id: 'home', label: 'Home', href: '/home' },
-  { id: 'apps', label: 'Apps', href: '/apps' },
-  { id: 'files', label: 'Files', href: '/files', feature: 'files' },
-  { id: 'chat', label: 'Chat', href: '/chat', feature: 'chat' },
-  { id: 'search', label: 'Search', href: '/search', feature: 'search' },
-  { id: 'maps', label: 'Maps', href: '/maps', feature: 'maps' },
-  { id: 'ontology', label: 'Ontology', href: '/ontology', feature: 'ontology' },
-  { id: 'graph', label: 'Knowledge Graph', href: '/graph/explorer', feature: 'graph' },
-  { id: 'datasets', label: 'Datasets', href: '/datasets', feature: 'datasets' },
-  { id: 'vectors', label: 'Vectors', href: '/vectors', feature: 'vectors' },
-  { id: 'slides', label: 'Slides', href: '/slides', feature: 'slides' },
-  { id: 'documents', label: 'Documents', href: '/documents', feature: 'documents' },
+  { id: 'home', href: '/home' },
+  { id: 'apps', href: '/apps' },
+  { id: 'files', href: '/files', feature: 'files' },
+  { id: 'chat', href: '/chat', feature: 'chat' },
+  { id: 'search', href: '/search', feature: 'search' },
+  { id: 'maps', href: '/maps', feature: 'maps' },
+  { id: 'ontology', href: '/ontology', feature: 'ontology' },
+  { id: 'graph', href: '/graph/explorer', feature: 'graph' },
+  { id: 'datasets', href: '/datasets', feature: 'datasets' },
+  { id: 'vectors', href: '/vectors', feature: 'vectors' },
+  { id: 'slides', href: '/slides', feature: 'slides' },
+  { id: 'documents', href: '/documents', feature: 'documents' },
   {
     id: 'new-document',
-    label: 'New document',
     href: '/documents/new',
     feature: 'documents',
     panel: 'documents',
   },
   {
     id: 'new-presentation',
-    label: 'New presentation',
     href: '/slides/new',
     feature: 'slides',
     panel: 'slides',
   },
-  { id: 'code', label: 'Code', href: '/code', feature: 'code' },
-  { id: 'marketplace', label: 'Marketplace', href: '/marketplace', feature: 'marketplace' },
+  { id: 'code', href: '/code', feature: 'code' },
+  { id: 'marketplace', href: '/marketplace', feature: 'marketplace' },
   // Every level the caller may open: Account at least.
-  { id: 'settings', label: 'Settings', href: '/settings' },
+  { id: 'settings', href: '/settings' },
 ];
-
-export const QUICK_OPEN_GROUP_LABEL: Record<QuickOpenGroup, string> = {
-  navigate: 'Navigate',
-  workspace: 'Workspaces',
-  app: 'Apps',
-  chat: 'Chats',
-  file: 'Files',
-};
 
 /** Persist rehydrate often stores Date fields as ISO strings. Never call .getTime() on them. */
 export function conversationUpdatedAtMs(
@@ -123,6 +119,8 @@ export function buildQuickOpenItems(input: {
   apps: { id: string; name: string }[];
   chats: { id: string; title: string }[];
   files: { source: string; path: string; name: string; type: 'file' | 'folder' }[];
+  /** The palette's words, in the page's language: they are searched like the labels. */
+  text: { current: string; untitledChat: string };
 }): QuickOpenItem[] {
   const items: QuickOpenItem[] = [];
 
@@ -144,7 +142,7 @@ export function buildQuickOpenItems(input: {
       id: `ws:${workspace.id}`,
       group: 'workspace',
       label: workspace.name,
-      hint: workspace.id === input.workspaceId ? 'Current' : undefined,
+      hint: workspace.id === input.workspaceId ? input.text.current : undefined,
       action: { kind: 'workspace', workspaceId: workspace.id },
     });
   }
@@ -166,7 +164,7 @@ export function buildQuickOpenItems(input: {
     items.push({
       id: `chat:${chat.id}`,
       group: 'chat',
-      label: chat.title || 'Untitled chat',
+      label: chat.title || input.text.untitledChat,
       action: {
         kind: 'href',
         href: `/workspace/${input.workspaceId}/chat/${chat.id}`,

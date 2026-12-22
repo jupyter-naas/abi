@@ -3,8 +3,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import { BookMarked, GitBranch, Loader2, Lock, Plus, Search, Unlock } from 'lucide-react';
 import { peekCodeRepos, readCodeRepos } from '@/lib/code-repos';
+import { msg, UserError, useText, type Text } from '@/i18n/message';
+import { failureText, useTimeAgo } from '../r/[owner]/[repo]/pulls/_components/prkit';
 
 interface Repo {
   repo_id: string;
@@ -16,22 +19,11 @@ interface Repo {
   updated_at: string | null;
 }
 
-function timeAgo(iso: string | null): string {
-  if (!iso) return '';
-  const then = new Date(iso).getTime();
-  if (Number.isNaN(then)) return '';
-  const s = Math.max(0, Math.floor((Date.now() - then) / 1000));
-  if (s < 60) return 'just now';
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m ago`;
-  const h = Math.floor(m / 60);
-  if (h < 24) return `${h}h ago`;
-  const d = Math.floor(h / 24);
-  if (d < 30) return `${d}d ago`;
-  return new Date(iso).toLocaleDateString();
-}
-
 export default function ReposIndexPage() {
+  const t = useTranslations('code.repos');
+  const tc = useTranslations('common');
+  const text = useText();
+  const timeAgo = useTimeAgo();
   const params = useParams();
   const workspaceId = typeof params?.workspaceId === 'string' ? params.workspaceId : '';
   const codeBase = `/workspace/${workspaceId}/code`;
@@ -40,7 +32,7 @@ export default function ReposIndexPage() {
   const [repos, setRepos] = useState<Repo[]>(() => peekCodeRepos<Repo>(workspaceId)?.data ?? []);
   const [loading, setLoading] = useState(() => !peekCodeRepos(workspaceId));
   const [query, setQuery] = useState('');
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Text | null>(null);
 
   const refresh = useCallback(async () => {
     const held = peekCodeRepos<Repo>(workspaceId);
@@ -49,10 +41,10 @@ export default function ReposIndexPage() {
     if (held?.fresh) return;
     try {
       const res = await readCodeRepos(workspaceId);
-      if (!res.ok) throw new Error(`Failed to load repositories (${res.status})`);
+      if (!res.ok) throw new UserError(msg('code.repos.loadFailed', { status: res.status }));
       setRepos((await res.json()) as Repo[]);
     } catch (e) {
-      setError((e as Error).message);
+      setError(failureText(e));
     } finally {
       setLoading(false);
     }
@@ -71,19 +63,19 @@ export default function ReposIndexPage() {
     <div className="flex h-full flex-col">
       <header className="flex h-14 flex-shrink-0 items-center gap-3 border-b border-border/50 px-4">
         <BookMarked size={18} className="text-workspace-accent" />
-        <h1 className="text-sm font-medium">Repositories</h1>
+        <h1 className="text-sm font-medium">{t('title')}</h1>
         <Link
           href={`${codeBase}/new`}
           className="ml-auto flex items-center gap-1.5 rounded-md bg-workspace-accent px-2.5 py-1.5 text-xs font-medium text-white hover:opacity-90"
         >
           <Plus size={14} />
-          New
+          {tc('new')}
         </Link>
       </header>
 
       {error && (
         <div className="border-b border-red-500/20 bg-red-500/10 px-4 py-2 text-xs text-red-600">
-          {error}
+          {text(error)}
         </div>
       )}
 
@@ -97,7 +89,7 @@ export default function ReposIndexPage() {
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Find a repository…"
+              placeholder={t('find')}
               className="w-full rounded-md border border-border bg-transparent py-2 pl-9 pr-3 text-sm outline-none focus:border-workspace-accent"
             />
           </div>
@@ -105,15 +97,17 @@ export default function ReposIndexPage() {
           {loading ? (
             <div className="flex items-center gap-2 text-sm text-muted-foreground">
               <Loader2 size={16} className="animate-spin" />
-              Loading…
+              {tc('loading')}
             </div>
           ) : filtered.length === 0 ? (
             <p className="text-sm text-muted-foreground">
-              No repositories.{' '}
-              <Link href={`${codeBase}/new`} className="text-workspace-accent hover:underline">
-                Create one
-              </Link>
-              .
+              {t.rich('empty', {
+                link: (chunks) => (
+                  <Link href={`${codeBase}/new`} className="text-workspace-accent hover:underline">
+                    {chunks}
+                  </Link>
+                ),
+              })}
             </p>
           ) : (
             <ul className="divide-y divide-border/50 rounded-lg border border-border/60">
@@ -129,11 +123,11 @@ export default function ReposIndexPage() {
                       </Link>
                       <span className="flex items-center gap-1 rounded-full border border-border px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
                         {r.private ? <Lock size={9} /> : <Unlock size={9} />}
-                        {r.private ? 'Private' : 'Public'}
+                        {r.private ? t('private') : t('public')}
                       </span>
                       {r.empty && (
                         <span className="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-600">
-                          empty
+                          {t('emptyBadge')}
                         </span>
                       )}
                     </div>
@@ -149,14 +143,14 @@ export default function ReposIndexPage() {
                           {r.default_branch}
                         </span>
                       )}
-                      {r.updated_at && <span>Updated {timeAgo(r.updated_at)}</span>}
+                      {r.updated_at && <span>{t('updated', { when: timeAgo(r.updated_at) })}</span>}
                     </div>
                   </div>
                   <Link
                     href={`${codeBase}/r/${r.repo_id}`}
                     className="flex-shrink-0 rounded-md border border-border px-2.5 py-1.5 text-xs font-medium hover:bg-workspace-accent-10"
                   >
-                    Open
+                    {tc('open')}
                   </Link>
                 </li>
               ))}

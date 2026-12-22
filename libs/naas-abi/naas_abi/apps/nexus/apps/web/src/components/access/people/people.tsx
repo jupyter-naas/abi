@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { X } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { translate, UserError } from '@/i18n/message';
 import type { AttachmentView, PrincipalView } from '@/lib/iam-admin/types';
 import { useAuthStore } from '@/stores/auth';
 import { SearchBox } from '@/components/ui/search-box';
@@ -9,19 +11,20 @@ import type { ScopeMember } from '../access-directory';
 import type { AccessViewProps } from '../access-props';
 import { AttachForm, type PrincipalChoice } from '../attachments/attach-form';
 import {
-  ROLE_LABELS,
   assignableRoles,
   changeMemberRole,
   roleChangeable,
   type BuiltInRole,
   type RoleTarget,
+  useRoleLabel,
 } from '../roles/role-change';
-import { PLATFORM_ACCESS_LABEL } from '../builtins';
+import { usePlatformAccessLabel } from '../builtins';
 import { principalLabel } from '../attachments/attachments-model';
 import { groupHolders, peopleAt, type PersonRow } from './people-model';
 import './people.css';
 
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const message = (e: unknown) =>
+  e instanceof UserError ? translate(e.text) : e instanceof Error ? e.message : String(e);
 
 type Props = AccessViewProps & {
   /** Changes a member's role (tests pass a fake); the membership routes by default. */
@@ -58,6 +61,10 @@ export function PeopleView({
   changeRole = changeMemberRole,
   searchDelayMs = 250,
 }: Props) {
+  const t = useTranslations('access.people');
+  const platformAccess = usePlatformAccessLabel();
+  const tc = useTranslations('common');
+  const roleLabel = useRoleLabel();
   const selfId = useAuthStore((s) => s.user?.id ?? null);
   const [attachments, setAttachments] = useState<AttachmentView[] | null>(null);
   const [members, setMembers] = useState<ScopeMember[]>([]);
@@ -98,7 +105,7 @@ export function PeopleView({
       const [found, people] = await Promise.all([
         api.listAttachments(scope.value ? { scope: scope.value } : {}),
         directory.members(scope).catch((e: unknown) => {
-          missing.push(`The members could not be read (${message(e)}): roles are shown from what is attached here, and cannot be changed.`);
+          missing.push(t('membersFailed', { error: e instanceof UserError ? translate(e.text) : message(e) }));
           return [] as ScopeMember[];
         }),
       ]);
@@ -108,7 +115,7 @@ export function PeopleView({
         groupHolders(here).map((id) =>
           api.getGroup(id).catch((e: unknown) => {
             const name = here.find((a) => a.principal_id === id)?.principal?.name ?? id;
-            missing.push(`The members of ${name} could not be read (${message(e)}): what the group gives them is not shown.`);
+            missing.push(t('groupMembersFailed', { name, error: message(e) }));
             return null;
           }),
         ),
@@ -122,7 +129,7 @@ export function PeopleView({
       setAttachments([]);
       setError(message(e));
     }
-  }, [api, directory, scope]);
+  }, [api, directory, scope, t]);
 
   useEffect(() => {
     void load();
@@ -151,7 +158,7 @@ export function PeopleView({
   };
 
   if (attachments === null) {
-    return error ? <p className="access-source-note" role="alert">{error}</p> : <p className="access-empty">Loading…</p>;
+    return error ? <p className="access-source-note" role="alert">{error}</p> : <p className="access-empty">{tc('loading')}</p>;
   }
 
   const query = filter.trim().toLowerCase();
@@ -167,8 +174,8 @@ export function PeopleView({
       <div className="access-people-toolbar">
         <SearchBox
           className="access-input-grow"
-          label="Filter people"
-          placeholder={searches ? 'Find a person by name, email or id' : 'Filter by name, email or id'}
+          label={t('filterLabel')}
+          placeholder={searches ? t('findPlaceholder') : t('filterPlaceholder')}
           value={filter}
           onChange={setFilter}
         />
@@ -183,10 +190,10 @@ export function PeopleView({
         <table className="access-table">
           <thead>
             <tr>
-              <th>Who</th>
-              <th>Role</th>
-              <th>Policies here</th>
-              <th>Through groups</th>
+              <th>{tc('who')}</th>
+              <th>{tc('role')}</th>
+              <th>{t('columns.policies')}</th>
+              <th>{t('columns.viaGroups')}</th>
             </tr>
           </thead>
           <tbody>
@@ -204,7 +211,7 @@ export function PeopleView({
                       <button
                         type="button"
                         className="access-people-open"
-                        aria-label={`Open ${person.label}`}
+                        aria-label={t('openNamed', { name: person.label })}
                         onClick={() => opens(person)?.(person.principalId, person.label)}
                       >
                         {person.label}
@@ -212,33 +219,33 @@ export function PeopleView({
                     ) : (
                       <span className="access-people-name">{person.label}</span>
                     )}
-                    {person.kind !== 'user' && <span className="access-people-kind">{person.kind.replace('_', ' ')}</span>}
+                    {person.kind !== 'user' && <span className="access-people-kind">{t('kind', { kind: person.kind })}</span>}
                     {person.email && person.email !== person.label && <span className="access-people-sub">{person.email}</span>}
                   </td>
                   <td>
                     {changeable && target ? (
                       <select
                         className="access-input"
-                        aria-label={`Role of ${person.label}`}
+                        aria-label={t('roleOf', { name: person.label })}
                         value={person.role ?? ''}
                         onChange={(e) => void run(() => changeRole(target, person.id, e.target.value as BuiltInRole))}
                       >
-                        {person.role === null && <option value="">No role</option>}
+                        {person.role === null && <option value="">{tc('noRole')}</option>}
                         {roles.map((role) => (
                           <option key={role} value={role}>
-                            {ROLE_LABELS[role]}
+                            {roleLabel(role)}
                           </option>
                         ))}
                       </select>
                     ) : (
                       <span data-role={person.role ?? ''}>
-                        {person.role ? ROLE_LABELS[person.role] : '–'}
+                        {person.role ? roleLabel(person.role) : '–'}
                         {person.inherited && (
                           <span
                             className="access-people-badge"
-                            title="Organization owners and admins reach every workspace of the organization. Change it in the organization's settings."
+                            title={t('inheritedTitle')}
                           >
-                            from organization
+                            {t('fromOrganization')}
                           </span>
                         )}
                       </span>
@@ -247,9 +254,9 @@ export function PeopleView({
                       <p
                         className="access-people-with-role"
                         data-with-role=""
-                        title="IAM attaches these with the role and removes them with it."
+                        title={t('withRoleTitle')}
                       >
-                        With the role: {PLATFORM_ACCESS_LABEL}
+                        {t('withRole', { name: platformAccess })}
                       </p>
                     )}
                   </td>
@@ -271,17 +278,17 @@ export function PeopleView({
                                     );
                                   }}
                                 >
-                                  Confirm detach
+                                  {t('confirmDetach')}
                                 </button>
                                 <button type="button" className="access-button" onClick={() => setConfirming(null)}>
-                                  Keep
+                                  {t('keep')}
                                 </button>
                               </>
                             ) : (
                               <button
                                 type="button"
                                 className="access-people-chip-remove"
-                                aria-label={`Detach ${a.policy_name ?? a.policy_id} from ${person.label}`}
+                                aria-label={t('detachNamed', { policy: a.policy_name ?? a.policy_id, name: person.label })}
                                 onClick={() => setConfirming(a.id)}
                               >
                                 <X size={12} />
@@ -311,7 +318,7 @@ export function PeopleView({
             {shown.length === 0 && others.length === 0 && (
               <tr>
                 <td colSpan={4} className="access-empty">
-                  {query ? 'Nobody matches.' : 'Nobody holds a role or a policy here.'}
+                  {query ? t('nobodyMatches') : t('nobodyHolds')}
                 </td>
               </tr>
             )}
@@ -319,13 +326,13 @@ export function PeopleView({
         </table>
       </div>
       {others.length > 0 && (
-        <section className="access-person-section" aria-label="Others found">
-          <h4 className="access-person-heading">Others found: they hold nothing at the platform</h4>
+        <section className="access-person-section" aria-label={t('othersAria')}>
+          <h4 className="access-person-heading">{t('othersHeading')}</h4>
           <ul className="access-person-groups">
             {others.map((p) => (
               <li key={p.id} data-found={p.id}>
                 {open?.person ? (
-                  <button type="button" className="access-people-open" aria-label={`Open ${principalLabel(p, p.id)}`} onClick={() => open.person?.(p.id, principalLabel(p, p.id))}>
+                  <button type="button" className="access-people-open" aria-label={t('openNamed', { name: principalLabel(p, p.id) })} onClick={() => open.person?.(p.id, principalLabel(p, p.id))}>
                     {principalLabel(p, p.id)}
                   </button>
                 ) : (

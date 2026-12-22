@@ -80,6 +80,7 @@ naas_abi = [
     "apps/nexus/apps/api/app/services/maps/basemaps/assets/*",
     "apps/nexus/apps/api/public/**/*",
     "apps/nexus/assets/**/*",
+    "apps/nexus/languages.json",
     "apps/nexus/ontology/**/*",
     "ontologies/**/*",
     "apps/nexus/demo/**/*",

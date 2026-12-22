@@ -1,3 +1,6 @@
+import { msg, type Message, type Text } from '@/i18n/message';
+import { formatter, type Formatter } from '@/i18n/format';
+
 /**
  * Why a download from Files failed, in a sentence that says what to do (#1786).
  *
@@ -30,24 +33,27 @@ export interface DownloadFailure {
 
 export type DownloadResult =
   | { ok: true; blob: Blob }
-  | { ok: false; message: string; failure: DownloadFailure };
+  | { ok: false; message: Text; failure: DownloadFailure };
 
-const BYTE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB'];
+const SIZE_UNITS = ['byte', 'kilobyte', 'megabyte', 'gigabyte', 'terabyte'] as const;
 
-/** `500 MB`, `3.2 GB`: binary units, labelled as the Files page labels sizes. */
-export function formatDownloadBytes(bytes: number): string {
+/**
+ * `500 MB`, `3,2 Go`: binary steps (the API's limits are binary), in the page's language. Code
+ * outside components uses the page's formatter.
+ */
+export function formatDownloadBytes(bytes: number, format: Formatter = formatter()): string {
   let value = Math.max(0, bytes);
   let unit = 0;
-  while (value >= 1024 && unit < BYTE_UNITS.length - 1) {
+  while (value >= 1024 && unit < SIZE_UNITS.length - 1) {
     value /= 1024;
     unit += 1;
   }
-  if (unit === 0) return `${Math.round(value)} B`;
-  return `${value.toFixed(1).replace(/\.0$/, '')} ${BYTE_UNITS[unit]}`;
-}
-
-function count(value: number): string {
-  return value.toLocaleString('en-US');
+  return format.number(unit === 0 ? Math.round(value) : value, {
+    style: 'unit',
+    unit: SIZE_UNITS[unit],
+    unitDisplay: 'short',
+    maximumFractionDigits: unit === 0 ? 0 : 1,
+  });
 }
 
 function field(body: unknown, key: string): unknown {
@@ -64,7 +70,7 @@ function isNetworkError(error: unknown): boolean {
   return error instanceof Error && error.name === 'AbortError';
 }
 
-function tooLarge(body: unknown): string | null {
+function tooLarge(body: unknown): Message | null {
   const fileCount = numberField(body, 'file_count');
   const totalBytes = numberField(body, 'total_bytes');
   const maxFiles = numberField(body, 'max_files');
@@ -73,49 +79,41 @@ function tooLarge(body: unknown): string | null {
     return null;
   }
   const truncated = field(body, 'truncated') === true;
-  const what = field(body, 'prepared') === true ? 'prepare as an archive' : 'download at once';
-  let found: string;
-  if (!truncated) {
-    found = `${count(fileCount)} files, ${formatDownloadBytes(totalBytes)}`;
-  } else if (fileCount > maxFiles) {
-    found = `more than ${count(maxFiles)} files`;
-  } else if (totalBytes > maxBytes) {
-    found = `more than ${formatDownloadBytes(maxBytes)}`;
-  } else {
-    found = 'more than the limits allow';
-  }
-  return (
-    `This folder is too large to ${what}: ${found} ` +
-    `(limit ${count(maxFiles)} files or ${formatDownloadBytes(maxBytes)}). ` +
-    'Download a sub-folder instead.'
-  );
+  const found = !truncated ? 'counted' : fileCount > maxFiles ? 'files' : totalBytes > maxBytes ? 'bytes' : 'limits';
+  return msg('files.download.tooLarge', {
+    prepared: field(body, 'prepared') === true ? 'yes' : 'no',
+    found,
+    fileCount,
+    totalBytes: formatDownloadBytes(totalBytes),
+    maxFiles,
+    maxBytes: formatDownloadBytes(maxBytes),
+  });
 }
 
-function busy(body: unknown, retryAfter: number | undefined, kind: DownloadKind): string {
+function busy(body: unknown, retryAfter: number | undefined, kind: DownloadKind): Message {
   if (field(body, 'scope') === 'user' && kind === 'archive') {
     const most = numberField(body, 'max_per_user');
-    const archives = most === 1 ? 'archive' : 'archives';
-    const limit = most === undefined ? '' : ` (at most ${count(most)})`;
-    return `You already have ${archives} being prepared${limit}. Wait for one to finish, or cancel it in My downloads, then try again.`;
+    return most === undefined
+      ? msg('files.download.busyArchives')
+      : msg('files.download.busyArchivesAtMost', { most });
   }
-  if (field(body, 'scope') === 'user') {
-    return 'Another folder download of yours is still being prepared. Wait for it to finish, then try again.';
-  }
-  const when = retryAfter && retryAfter > 0 ? `in ${retryAfter} seconds` : 'in a moment';
-  return `Too many folder downloads are being prepared right now. Try again ${when}.`;
+  if (field(body, 'scope') === 'user') return msg('files.download.busyUser');
+  return retryAfter && retryAfter > 0
+    ? msg('files.download.busyRetryIn', { seconds: retryAfter })
+    : msg('files.download.busyRetrySoon');
 }
 
-/** The sentence for a failed download of a folder (the default) or a file. */
-export function describeDownloadError(failure: DownloadFailure, kind: DownloadKind = 'folder'): string {
+/**
+ * The sentence for a failed download of a folder (the default) or a file: a message of the
+ * catalog, or the server's own sentence (shown as received).
+ */
+export function describeDownloadError(failure: DownloadFailure, kind: DownloadKind = 'folder'): Text {
   const { status, body, retryAfter, error } = failure;
   if (status === undefined) {
-    if (error === undefined || isNetworkError(error)) {
-      if (error === undefined) return 'The download failed. Try again.';
-      return kind === 'folder'
-        ? 'The download was interrupted before it finished. The folder may be too large or the connection too slow. Try a sub-folder.'
-        : 'The download was interrupted before it finished. Check your connection and try again.';
+    if (error !== undefined && isNetworkError(error)) {
+      return kind === 'folder' ? msg('files.download.interruptedFolder') : msg('files.download.interrupted');
     }
-    return 'The download failed. Try again.';
+    return msg('files.download.failed');
   }
   const code = field(body, 'code');
   if (status === 413 && code === 'archive_too_large') {
@@ -123,24 +121,18 @@ export function describeDownloadError(failure: DownloadFailure, kind: DownloadKi
     if (message) return message;
   }
   if (status === 429 && code === 'archive_busy') return busy(body, retryAfter, kind);
-  if (status === 410) return 'This archive has expired. Prepare it again.';
-  if (status === 409 && code === 'archive_not_ready') {
-    return 'This archive is still being prepared. Download it when it is ready.';
-  }
-  if (status === 401) return 'Your session has expired. Sign in again, then retry the download.';
-  if (status === 403) return `You don't have access to download this ${kind}.`;
-  if (status === 404) return `This ${kind} no longer exists. Refresh the list and try again.`;
-  if (status === 503 && kind === 'archive') {
-    return 'Archives cannot be prepared right now. Try again later.';
-  }
+  if (status === 410) return msg('files.download.expired');
+  if (status === 409 && code === 'archive_not_ready') return msg('files.download.notReady');
+  if (status === 401) return msg('files.download.sessionExpired');
+  if (status === 403) return msg('files.download.forbidden', { kind });
+  if (status === 404) return msg('files.download.notFound', { kind });
+  if (status === 503 && kind === 'archive') return msg('files.download.archivesUnavailable');
   if (status >= 500) {
-    return kind === 'file'
-      ? 'The server could not send the file. Try again later.'
-      : 'The server could not prepare the archive. Try again later.';
+    return kind === 'file' ? msg('files.download.serverFile') : msg('files.download.serverArchive');
   }
   const detail = field(body, 'detail');
   if (typeof detail === 'string' && detail.trim() && !/failed to fetch/i.test(detail)) return detail;
-  return 'The download failed. Try again.';
+  return msg('files.download.failed');
 }
 
 /**
@@ -156,20 +148,16 @@ export function canPrepareInBackground(failure: DownloadFailure): boolean {
 }
 
 /** Why an archive could not be prepared (a job's `error_code`), and what to do. */
-export function describeArchiveJobFailure(errorCode: string | null | undefined): string {
+export function describeArchiveJobFailure(errorCode: string | null | undefined): Message {
   switch (errorCode) {
     case 'archive_too_large':
-      return 'The folder grew past the limits of an archive while it was prepared. Prepare a sub-folder instead.';
     case 'folder_not_found':
-      return 'The folder was moved or deleted before its archive was ready.';
     case 'read_failed':
-      return 'A file of the folder could not be read. Try again later.';
     case 'interrupted':
-      return 'The server restarted while the archive was prepared. Prepare it again.';
     case 'storage_failed':
-      return 'The archive could not be stored. Try again later.';
+      return msg('files.archiveJob.failure', { code: errorCode });
     default:
-      return 'The archive could not be prepared. Try again later.';
+      return msg('files.archiveJob.failure', { code: 'other' });
   }
 }
 

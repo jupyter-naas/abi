@@ -1,9 +1,11 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { AlertTriangle, Eye, X } from 'lucide-react';
 import { useAuthStore } from '@/stores/auth';
-import { endView, viewHasEnded } from '@/lib/view-as';
+import { ViewAsError, endView, viewHasEnded } from '@/lib/view-as';
+import { msg, useText } from '@/i18n/message';
 import { clearViewFlag } from '@/lib/view-flag';
 import { minutesLeft, navigation, onViewRefusal } from '@/lib/view-model';
 import './view-banner.css';
@@ -25,6 +27,9 @@ let nextToast = 1;
  * shown here as toasts, as the server words them.
  */
 export function ViewBanner() {
+  const t = useTranslations('shell.viewAs');
+  const tc = useTranslations('common');
+  const text = useText();
   const view = useAuthStore((s) => s.view);
   const provider = useAuthStore((s) => s.provider);
   const [now, setNow] = useState(() => Date.now());
@@ -81,7 +86,7 @@ export function ViewBanner() {
     try {
       await endView(view);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(text(e instanceof ViewAsError ? e.text : msg('shell.viewAs.stopFailed')));
       setStopping(false);
     }
   };
@@ -91,10 +96,14 @@ export function ViewBanner() {
       <div className="view-banner" role="status" data-view-banner="">
         <Eye size={14} aria-hidden="true" />
         <span className="view-banner-text">
-          Viewing as <strong>{view.person.name}</strong> (read-only) in <strong>{view.workspace.name}</strong>
-          {' · '}
-          {minutesLeft(view.ends_at, now)} min left
-          {view.groups_from === null && <> · without {provider || 'identity provider'} groups</>}
+          {t.rich('banner', {
+            person: view.person.name,
+            workspace: view.workspace.name,
+            minutes: minutesLeft(view.ends_at, now),
+            groups: view.groups_from === null ? 'missing' : 'kept',
+            provider: provider || t('providerFallback'),
+            strong: (chunks) => <strong>{chunks}</strong>,
+          })}
         </span>
         {error && (
           <span className="view-banner-error" role="alert">
@@ -102,16 +111,16 @@ export function ViewBanner() {
           </span>
         )}
         <button type="button" className="view-banner-stop" disabled={stopping} onClick={() => void stop()}>
-          Stop
+          {t('stop')}
         </button>
       </div>
       {toasts.length > 0 && (
-        <div className="view-toasts" role="region" aria-label="Notifications" aria-live="polite">
-          {toasts.map((t) => (
-            <div key={t.id} className="view-toast" data-view-toast="">
+        <div className="view-toasts" role="region" aria-label={t('notifications')} aria-live="polite">
+          {toasts.map((toast) => (
+            <div key={toast.id} className="view-toast" data-view-toast="">
               <AlertTriangle size={16} aria-hidden="true" />
-              <p className="view-toast-message">{t.message}</p>
-              <button type="button" className="view-toast-close" aria-label="Dismiss" onClick={() => dismiss(t.id)}>
+              <p className="view-toast-message">{toast.message}</p>
+              <button type="button" className="view-toast-close" aria-label={tc('dismiss')} onClick={() => dismiss(toast.id)}>
                 <X size={14} aria-hidden="true" />
               </button>
             </div>

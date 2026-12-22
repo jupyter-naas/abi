@@ -11,6 +11,9 @@ import {
   usePendingApprovals,
   type PendingApprovalsState,
 } from './pending-approvals';
+import { testTranslator } from '@/i18n/testing';
+
+const title = (count: number) => testTranslator('en')('settings.platform.approvalsBadgeTitle', { count });
 
 let mounted: Mounted | null = null;
 let state: PendingApprovalsState | null = null;
@@ -25,7 +28,7 @@ type Api = Parameters<typeof usePendingApprovals>[0];
 /** What the settings nav draws on Module approvals: the badge's text, or nothing. */
 function Probe({ api, enabled = true }: { api: Api; enabled?: boolean }) {
   state = usePendingApprovals(api, enabled);
-  return createElement('span', null, pendingApprovalsBadge(state.count)?.text ?? '');
+  return createElement('span', null, pendingApprovalsBadge(state.count, title)?.text ?? '');
 }
 
 const listing = (...pages: ManifestView[][]) => {
@@ -40,8 +43,8 @@ describe('pending module approvals badge', () => {
     await mounted.flush();
     expect(api.listManifests).toHaveBeenCalledWith('pending');
     expect(mounted.host.textContent).toBe('2');
-    expect(pendingApprovalsBadge(2)?.title).toBe('2 modules wait for approval');
-    expect(pendingApprovalsBadge(1)?.title).toBe('1 module waits for approval');
+    expect(pendingApprovalsBadge(2, title)?.title).toBe('2 modules wait for approval');
+    expect(pendingApprovalsBadge(1, title)?.title).toBe('1 module waits for approval');
   });
 
   it('shows no badge when nothing is pending', async () => {
@@ -49,8 +52,8 @@ describe('pending module approvals badge', () => {
     mounted = await mount(Probe, { api });
     await mounted.flush();
     expect(mounted.host.textContent).toBe('');
-    expect(pendingApprovalsBadge(0)).toBeNull();
-    expect(pendingApprovalsBadge(null)).toBeNull();
+    expect(pendingApprovalsBadge(0, title)).toBeNull();
+    expect(pendingApprovalsBadge(null, title)).toBeNull();
   });
 
   it('asks nothing of a caller who may not list the manifests', async () => {

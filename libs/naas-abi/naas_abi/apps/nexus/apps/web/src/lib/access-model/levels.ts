@@ -1,3 +1,5 @@
+import { msg, type Message } from '@/i18n/message';
+
 /**
  * The names of the access model (ADR `20261120_access_levels_and_groups`, epic #1583) as the
  * web reads them. Two axes: **where** someone works is a workspace group ("<W> workspace", a
@@ -15,34 +17,34 @@ export type Level = 'external_viewer' | 'viewer' | 'member' | 'admin';
 /** The generic level policies: one each, written once and owned by the platform (S2). Viewer and
  *  Member access are held by "Viewers" and "Members" at `${my workspaces}`; Workspace admin access
  *  by each "<W> admins" there. */
-export const LEVEL_POLICIES: { level: Level; name: string; group: string; summary: string }[] = [
+export const LEVEL_POLICIES: { level: Level; name: string; group: string; summary: Message }[] = [
   {
     level: 'external_viewer',
     name: 'External viewer access',
     group: 'External viewers',
     summary:
-      'A client on a portal (#2047): no built-in role. Features: chat, files and apps; the agent and app of their portal group, the workspace’s files, their own chats. The member model set.',
+      msg('access.levelPolicies.external_viewer'),
   },
   {
     level: 'viewer',
     name: 'Viewer access',
     group: 'Viewers',
     summary:
-      'Read only, in the workspaces they belong to. Features: apps. No model.',
+      msg('access.levelPolicies.viewer'),
   },
   {
     level: 'member',
     name: 'Member access',
     group: 'Members',
     summary:
-      'Work in the workspaces they belong to: read and write. Features: apps, chat, files, datasets, graph, maps, ontology, search, tasks and vectors. The workspace’s agents and apps, and the deployment’s member model set.',
+      msg('access.levelPolicies.member'),
   },
   {
     level: 'admin',
     name: 'Workspace admin access',
     group: '<W> admins',
     summary:
-      'Administer a workspace: its settings, people, workflows and maps. Every feature, the workspace’s workflows, pipelines and maps, and every model.',
+      msg('access.levelPolicies.admin'),
   },
 ];
 
@@ -52,8 +54,8 @@ export function levelPolicyOf(policy: { name: string }): (typeof LEVEL_POLICIES)
 }
 
 /** What a level's policy grants, in plain words. */
-export function levelSummary(level: Level): string {
-  return LEVEL_POLICIES.find((p) => p.level === level)?.summary ?? '';
+export function levelSummary(level: Level): Message | null {
+  return LEVEL_POLICIES.find((p) => p.level === level)?.summary ?? null;
 }
 
 /** The level groups, platform-owned and marked `level_group` (S2). */
@@ -76,17 +78,17 @@ export const orgPeopleGroupName = (org: string) => `${org} people`;
 /** A capability group adds one thing to a level, made on demand (S3, `iam/capabilities.py`). */
 export type Capability = 'workflow_runners' | 'models_all';
 
-export const CAPABILITY_GROUPS: { capability: Capability; name: string; summary: string; level: 'organization' | 'platform' }[] = [
+export const CAPABILITY_GROUPS: { capability: Capability; name: string; summary: Message; level: 'organization' | 'platform' }[] = [
   {
     capability: 'workflow_runners',
     name: 'Workflow runners',
-    summary: 'Lets its Members run the workflows and pipelines their workspaces offer.',
+    summary: msg('access.capabilityGroups.workflow_runners'),
     level: 'organization',
   },
   {
     capability: 'models_all',
     name: 'Models · all',
-    summary: 'Lets its Members chat with every model, beyond the member model set.',
+    summary: msg('access.capabilityGroups.models_all'),
     level: 'platform',
   },
 ];
@@ -103,15 +105,15 @@ export type GroupKind =
   | 'capability'
   | 'custom';
 
-export const GROUP_KIND_LABELS: Record<GroupKind, string> = {
-  'platform-admins': 'Platform admins',
-  level: 'Level',
-  'org-admins': 'Org admins',
-  'workspace-admins': 'Workspace admins',
-  workspace: 'Workspace',
-  people: 'Org people',
-  capability: 'Capability',
-  custom: 'Custom',
+export const GROUP_KIND_LABELS: Record<GroupKind, Message> = {
+  'platform-admins': msg('access.groupKinds.platform-admins'),
+  level: msg('access.groupKinds.level'),
+  'org-admins': msg('access.groupKinds.org-admins'),
+  'workspace-admins': msg('access.groupKinds.workspace-admins'),
+  workspace: msg('access.groupKinds.workspace'),
+  people: msg('access.groupKinds.people'),
+  capability: msg('access.groupKinds.capability'),
+  custom: msg('access.groupKinds.custom'),
 };
 
 const ORDER: GroupKind[] = ['platform-admins', 'level', 'org-admins', 'workspace-admins', 'workspace', 'people', 'capability', 'custom'];

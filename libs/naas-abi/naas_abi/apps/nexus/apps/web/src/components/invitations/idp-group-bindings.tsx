@@ -1,12 +1,16 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { AlertCircle, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input, Select } from '@/components/ui/input';
 import { settingsTable } from '@/components/settings/settings-ui';
+import { isBuiltInRole, useRoleLabel } from '@/components/access/roles/role-change';
+import { msg, useText, type Text } from '@/i18n/message';
 import {
   bindGroup,
+  failureText,
   fetchGroupBindings,
   unbindGroup,
   type GroupBinding,
@@ -16,7 +20,8 @@ import {
 import { Notice } from '@/components/ui/notice';
 import { Card } from '@/components/ui/card';
 
-const label = (role: string) => role.charAt(0).toUpperCase() + role.slice(1);
+/** A role the API names: a built-in one in the page's language, any other as it is, capitalised. */
+const capitalised = (role: string) => role.charAt(0).toUpperCase() + role.slice(1);
 
 /**
  * The identity provider's groups that hold a role here: the members of the
@@ -32,8 +37,13 @@ export function IdpGroupBindings({
   id: string;
   canManage: boolean;
 }) {
+  const t = useTranslations('invitations.groupBindings');
+  const tc = useTranslations('common');
+  const text = useText();
+  const roleLabel = useRoleLabel();
+  const label = (role: string) => (isBuiltInRole(role) ? roleLabel(role) : capitalised(role));
   const [state, setState] = useState<GroupBindings | null>(null);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<Text>('');
   const [provider, setProvider] = useState('');
   const [group, setGroup] = useState('');
   const [role, setRole] = useState('');
@@ -55,7 +65,7 @@ export function IdpGroupBindings({
         if (!cancelled) apply(next);
       })
       .catch((failure) => {
-        if (!cancelled) setError(failure instanceof Error ? failure.message : 'Failed to load groups');
+        if (!cancelled) setError(failureText(failure, msg('invitations.groupBindings.loadFailed')));
       });
     return () => {
       cancelled = true;
@@ -71,7 +81,7 @@ export function IdpGroupBindings({
       apply(await work());
       return true;
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'The change failed');
+      setError(failureText(failure, msg('invitations.groupBindings.changeFailed')));
       return false;
     } finally {
       setBusy(false);
@@ -86,12 +96,12 @@ export function IdpGroupBindings({
 
   return (
     <Card
-      title="Identity provider groups"
-      description="Everyone in a group of your identity provider gets the role here when they sign in. Group names are the ones the provider sends."
+      title={t('title')}
+      description={t('description')}
     >
       {error && (
         <Notice tone="error" icon={<AlertCircle size={14} />} className="mb-4">
-          {error}
+          {text(error)}
         </Notice>
       )}
       {state.bindings.length > 0 && (
@@ -99,10 +109,10 @@ export function IdpGroupBindings({
           <table className={settingsTable.table}>
             <thead>
               <tr className={settingsTable.headRow}>
-                <th className={settingsTable.th}>Provider</th>
-                <th className={settingsTable.th}>Group</th>
-                <th className={settingsTable.th}>Role</th>
-                <th className={`${settingsTable.th} text-right`}>Actions</th>
+                <th className={settingsTable.th}>{t('provider')}</th>
+                <th className={settingsTable.th}>{tc('group')}</th>
+                <th className={settingsTable.th}>{tc('role')}</th>
+                <th className={`${settingsTable.th} text-right`}>{tc('actions')}</th>
               </tr>
             </thead>
             <tbody>
@@ -118,7 +128,7 @@ export function IdpGroupBindings({
                     <Button
                       variant="destructive-ghost"
                       size="icon"
-                      title="Remove this binding"
+                      title={t('removeTitle')}
                       disabled={busy}
                       onClick={() => void run(() => unbindGroup(scope, id, binding))}
                     >
@@ -137,7 +147,7 @@ export function IdpGroupBindings({
             value={provider}
             onChange={(event) => setProvider(event.target.value)}
             className="sm:w-48"
-            aria-label="Identity provider"
+            aria-label={tc('identityProvider')}
           >
             {state.providers.map((p) => (
               <option key={p.name} value={p.name}>
@@ -149,15 +159,15 @@ export function IdpGroupBindings({
         <Input
           value={group}
           onChange={(event) => setGroup(event.target.value)}
-          placeholder="Group name, e.g. data-team"
+          placeholder={t('groupPlaceholder')}
           className="flex-1"
-          aria-label="Group name"
+          aria-label={t('groupAria')}
         />
         <Select
           value={role}
           onChange={(event) => setRole(event.target.value)}
           className="sm:w-40"
-          aria-label="Role"
+          aria-label={tc('role')}
         >
           {state.roles.map((r) => (
             <option key={r} value={r}>
@@ -166,7 +176,7 @@ export function IdpGroupBindings({
           ))}
         </Select>
         <Button onClick={() => void add()} disabled={busy || !group.trim()}>
-          Bind group
+          {t('bind')}
         </Button>
       </div>
     </Card>

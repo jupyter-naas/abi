@@ -2,6 +2,8 @@
 
 import { useEffect, useRef } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
+import type { Text } from '@/i18n/message';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { OfficeCreateLoader } from './office-create-loader';
 import {
@@ -47,7 +49,7 @@ function useOfficeCreateRouteSync(pathname: string | null) {
 }
 
 /** A failed create must not hold the canvas: leaving the page dismisses it. */
-function useOfficeCreateErrorRelease(pathname: string | null, error: string | null) {
+function useOfficeCreateErrorRelease(pathname: string | null, error: Text | null) {
   const failedOn = useRef<string | null>(null);
 
   useEffect(() => {
@@ -70,6 +72,7 @@ export function OfficeCreateOverlay() {
   const kind = useOfficeCreateStore((s) => s.kind);
   const phase = useOfficeCreateStore((s) => s.phase);
   const error = useOfficeCreateStore((s) => s.error);
+  const tc = useTranslations('common');
   useOfficeCreatePrefetch();
   useOfficeCreateRouteSync(pathname);
   useOfficeCreateErrorRelease(pathname, error);
@@ -96,7 +99,7 @@ export function OfficeCreateOverlay() {
               else clearOfficeCreate();
             }}
           >
-            Dismiss
+            {tc('dismiss')}
           </button>
         </div>
       ) : null}

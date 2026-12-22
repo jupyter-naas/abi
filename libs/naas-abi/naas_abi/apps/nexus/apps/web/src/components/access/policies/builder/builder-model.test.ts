@@ -15,9 +15,12 @@ import {
   searchPublishers,
   serviceGroups,
   splitStatements,
-  wildcardProblem,
+  wildcardProblem as wildcardMessage,
   type Choices,
 } from './builder-model';
+import { say } from '../../text.testkit';
+
+const wildcardProblem = (...args: Parameters<typeof wildcardMessage>) => say(wildcardMessage(...args));
 
 const keys = (view: PublishersView) => builderPublishers(view).flatMap((p) => p.types.map((t) => t.key));
 

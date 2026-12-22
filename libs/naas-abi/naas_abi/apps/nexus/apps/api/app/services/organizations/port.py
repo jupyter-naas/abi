@@ -4,6 +4,8 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import datetime
 
+from naas_abi.apps.nexus.apps.api.app.core.languages import DEFAULT_LANGUAGE
+
 
 @dataclass
 class OrganizationRecord:
@@ -44,6 +46,10 @@ class OrganizationRecord:
     country: str | None = None
     # IANA time zone of the analytics periods (migration 0073).
     timezone: str = "UTC"
+    # The web app's language for the people of its workspaces who chose none and whose
+    # workspace sets none (migration 0086): always one; an organization stored without one
+    # (created before #2186) reads as English.
+    default_language: str = DEFAULT_LANGUAGE
     created_at: datetime | None = None
     updated_at: datetime | None = None
 
@@ -87,6 +93,10 @@ class OrganizationCreateInput:
     country: str | None = None
     # IANA time zone of the analytics periods (migration 0073).
     timezone: str = "UTC"
+    # The web app's language for the people of its workspaces who chose none and whose
+    # workspace sets none (migration 0086): always one; an organization stored without one
+    # (created before #2186) reads as English.
+    default_language: str = DEFAULT_LANGUAGE
     created_at: datetime | None = None
     updated_at: datetime | None = None
 
@@ -127,6 +137,7 @@ class OrganizationUpdateInput:
     city: str | None = None
     country: str | None = None
     timezone: str | None = None
+    default_language: str | None = None
     updated_at: datetime | None = None
     set_fields: set[str] | None = None
 

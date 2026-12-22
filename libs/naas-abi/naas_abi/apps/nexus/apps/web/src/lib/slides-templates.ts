@@ -1,3 +1,4 @@
+import { msg, type Text } from '@/i18n/message';
 export type SlidesTemplateSlide = {
   index: number;
   id?: string | null;
@@ -79,7 +80,8 @@ export const SLIDES_HOME_BLANK_TEMPLATE_ID = 'abi/minimal-light-v1';
 
 export type SlidesHomeTemplateCard = {
   id: string;
-  label: string;
+  /** A template's own name, or Blank's (a message of the catalog). */
+  label: Text;
   blank?: boolean;
 };
 
@@ -97,7 +99,7 @@ export function slidesHomeTemplateCards(
     templateStem(SLIDES_HOME_BLANK_TEMPLATE_ID),
   ]);
   const cards: SlidesHomeTemplateCard[] = [
-    { id: SLIDES_HOME_BLANK_TEMPLATE_ID, label: 'Blank', blank: true },
+    { id: SLIDES_HOME_BLANK_TEMPLATE_ID, label: msg('documents.office.templates.blank'), blank: true },
   ];
 
   for (const template of templates) {
@@ -161,18 +163,23 @@ export function slidesTemplateMenuRows(
 }
 
 /** Sidebar line: eyebrow plus section title from the seed outline. */
-export function templateSlideLabel(slide: Pick<SlidesTemplateSlide, 'eyebrow' | 'title'>): string {
+export function templateSlideLabel(slide: Pick<SlidesTemplateSlide, 'eyebrow' | 'title'>): Text {
   const eyebrow = (slide.eyebrow || '').trim();
   const title = (slide.title || '').trim();
   if (eyebrow && title && eyebrow.toLowerCase() !== title.toLowerCase()) {
-    return `${eyebrow}: ${title}`;
+    return msg('documents.office.templates.partLabel', { eyebrow, title });
   }
-  return title || eyebrow || 'Untitled slide';
+  return title || eyebrow || msg('slides.templates.untitledSlide');
 }
 
-export function templateAssetLabel(asset: Pick<SlidesTemplateAsset, 'name' | 'kind'>): string {
-  const name = (asset.name || '').trim() || 'asset';
-  return asset.kind === 'embedded' ? `${name} (embedded)` : name;
+export function templateAssetLabel(asset: Pick<SlidesTemplateAsset, 'name' | 'kind'>): Text {
+  const name = (asset.name || '').trim();
+  if (asset.kind === 'embedded') {
+    return name
+      ? msg('documents.office.templates.embeddedAsset', { name })
+      : msg('documents.office.templates.embeddedUnnamed');
+  }
+  return name || msg('documents.office.templates.asset');
 }
 
 export type SlidesTemplatePreview = Pick<

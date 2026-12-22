@@ -1,5 +1,8 @@
 'use client';
 
+import { useFormatter, useTranslations } from 'next-intl';
+import { msg, useText, UserError } from '@/i18n/message';
+import { mediumDate } from '@/i18n/format';
 import { useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import { useRouter, useParams, usePathname, useSearchParams } from 'next/navigation';
 import ReactMarkdown from 'react-markdown';
@@ -51,7 +54,7 @@ import { CsvPreview } from '@/components/files/csv-preview';
 import { FilesAddSheet } from '../components/files-add-sheet';
 import { FilesMenuBar } from '../components/files-menu-bar';
 import { requestFilesExplorerRefresh } from '../lib/explorer-refresh';
-import { canPrepareInBackground, downloadBlob } from '../lib/download-errors';
+import { canPrepareInBackground, downloadBlob, formatDownloadBytes } from '../lib/download-errors';
 import { PrepareArchiveDialog } from '../components/prepare-archive-dialog';
 import { MyDownloadsDialog } from '../components/my-downloads-dialog';
 import { FolderDetailsDialog } from '../components/folder-details-dialog';
@@ -137,7 +140,7 @@ async function collectEntries(
   return out;
 }
 
-const SYSTEM_FILES_READ_ONLY = 'System files (names starting with ".") are read-only.';
+const SYSTEM_FILES_READ_ONLY = msg('files.browse.systemReadOnly');
 
 /** My Files is the person's own: in a view it is private, and nothing is asked for. */
 /**
@@ -151,8 +154,14 @@ const currentFilesSearch = (): string => window.location.search.replace(/^\?/, '
 export default function FilesPage() {
   const activeSource = useFilesStore((s) => s.activeSource);
   const privateTo = usePrivateTo();
-  if (privateTo && activeSource === 'my-files') return <PrivateToPerson what="My Files" />;
+  if (privateTo && activeSource === 'my-files') return <PrivateMyFiles />;
   return <FilesBrowser />;
+}
+
+/** My Files, private to the person the view is of. */
+function PrivateMyFiles() {
+  const text = useText();
+  return <PrivateToPerson what={text(viewLabel('my-files'))} />;
 }
 
 function FilesBrowser() {
@@ -161,6 +170,11 @@ function FilesBrowser() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const workspaceId = params.workspaceId as string;
+  // The files store's error is a message of the catalog or the API's text (#2138).
+  const text = useText();
+  const t = useTranslations('files.browse');
+  const tc = useTranslations('common');
+  const format = useFormatter();
   const spacing = ontologySpacing(searchParams?.toString() || '', 'comfortable');
   const setSpacing = useCallback(
     (value: OntologySpacingValue) => {
@@ -484,9 +498,9 @@ function FilesBrowser() {
   const { actions: platformActions } = usePlatformSettingsAccess();
   const showDriveSettings = driveSettingsShown(platformActions);
   // All Views' search filters its folders by name (a view lists from the API).
-  const shownViewFolders = allowedViewFolders.filter((folder) =>
-    folder.label.toLowerCase().includes(searchQuery.trim().toLowerCase()),
-  );
+  const shownViewFolders = allowedViewFolders
+    .map((folder) => ({ source: folder.source, label: text(folder.label) }))
+    .filter((folder) => folder.label.toLowerCase().includes(searchQuery.trim().toLowerCase()));
 
   const authUserId = useAuthStore((state) => state.user?.id);
   const workspaceRow = useWorkspaceStore((state) =>
@@ -498,7 +512,7 @@ function FilesBrowser() {
     authUserId,
     workspaceRow?.organizationId,
   );
-  const driveLabel = viewLabel(activeSource);
+  const driveLabel = text(viewLabel(activeSource));
   // Under All Views, an open view's breadcrumb starts at All Views.
   const showAllViewsCrumb = viewChoice === ALL_VIEWS && !isViewsRoot;
   const relativePath = relativeDrivePath(currentPath, driveRoot, activeSource, workspaceId);
@@ -713,10 +727,10 @@ function FilesBrowser() {
   const handleNewFile = async () => {
     const defaultName = getUniqueName('untitled', '.txt');
     const name = await prompt({
-      title: 'New File',
-      description: 'Enter a name for the new file',
+      title: t('newFile'),
+      description: t('newFileDescription'),
       defaultValue: defaultName,
-      confirmLabel: 'Create',
+      confirmLabel: tc('create'),
     });
     if (name) {
       const fullPath = currentPath ? `${currentPath}/${name}` : name;
@@ -731,10 +745,10 @@ function FilesBrowser() {
   const handleNewFolder = async () => {
     const defaultName = getUniqueName('new-folder');
     const name = await prompt({
-      title: 'New Folder',
-      description: 'Enter a name for the new folder',
+      title: t('newFolder'),
+      description: t('newFolderDescription'),
       defaultValue: defaultName,
-      confirmLabel: 'Create',
+      confirmLabel: tc('create'),
     });
     if (name) {
       const fullPath = currentPath ? `${currentPath}/${name}` : name;
@@ -750,19 +764,19 @@ function FilesBrowser() {
     if (isSystemPath(file.path)) return;
     const existingNames = new Set(files.map((f) => f.name.toLowerCase()));
     const newName = await prompt({
-      title: 'Rename',
-      description: `Rename "${file.name}" to:`,
+      title: tc('rename'),
+      description: t('renameDescription', { name: file.name }),
       defaultValue: file.name,
-      confirmLabel: 'Rename',
+      confirmLabel: tc('rename'),
     });
     if (newName && newName !== file.name) {
       if (existingNames.has(newName.toLowerCase()) && newName.toLowerCase() !== file.name.toLowerCase()) {
         // Show a second prompt with the error -- re-trigger rename
         await prompt({
-          title: 'Name already exists',
-          description: `A file or folder named "${newName}" already exists. Choose a different name.`,
+          title: t('nameExists'),
+          description: t('nameExistsDescription', { name: newName }),
           defaultValue: newName,
-          confirmLabel: 'Rename',
+          confirmLabel: tc('rename'),
         }).then(async (retryName) => {
           if (retryName && retryName !== file.name) {
             if (isSystemPath(retryName)) {
@@ -790,11 +804,9 @@ function FilesBrowser() {
   const handleDelete = async (file: FileInfo) => {
     if (isSystemPath(file.path)) return;
     const confirmed = await confirm({
-      title: `Delete "${file.name}"?`,
-      description: file.type === 'folder'
-        ? 'This folder and all its contents will be permanently deleted.'
-        : 'This file will be permanently deleted.',
-      confirmLabel: 'Delete',
+      title: tc('deleteNamedConfirm', { name: file.name }),
+      description: file.type === 'folder' ? t('deleteFolderDescription') : t('deleteFileDescription'),
+      confirmLabel: tc('delete'),
       destructive: true,
     });
     if (confirmed) {
@@ -808,9 +820,9 @@ function FilesBrowser() {
     if (deletable.length === 0) return;
     const count = deletable.length;
     const confirmed = await confirm({
-      title: `Delete ${count} item${count === 1 ? '' : 's'}?`,
-      description: 'The selected files and folders will be permanently deleted.',
-      confirmLabel: 'Delete',
+      title: t('deleteSelectedTitle', { count }),
+      description: t('deleteSelectedDescription'),
+      confirmLabel: tc('delete'),
       destructive: true,
     });
     if (!confirmed) return;
@@ -966,18 +978,12 @@ function FilesBrowser() {
 
   const formatSize = (bytes?: number) => {
     if (!bytes) return '—';
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    return formatDownloadBytes(bytes, format);
   };
 
   const formatDate = (date?: string) => {
     if (!date) return '—';
-    return new Date(date).toLocaleDateString('en-US', {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-    });
+    return mediumDate(format, date) || '—';
   };
 
   const getFileExtension = (name: string) => {
@@ -1134,11 +1140,12 @@ function FilesBrowser() {
     return OFFICE_PREVIEW_EXTENSIONS.has(getFileExtension(file.name));
   };
 
-  const officeKindLabel = (file: FileInfo): string => {
+  /** Which kind of office file it is, for "Preview Document" and the like. */
+  const officeKind = (file: FileInfo): 'document' | 'spreadsheet' | 'presentation' => {
     const ext = getFileExtension(file.name);
-    if (['doc', 'docx', 'odt', 'rtf'].includes(ext)) return 'Document';
-    if (['xls', 'xlsx', 'xlsm', 'xlsb', 'ods'].includes(ext)) return 'Spreadsheet';
-    return 'Presentation';
+    if (['doc', 'docx', 'odt', 'rtf'].includes(ext)) return 'document';
+    if (['xls', 'xlsx', 'xlsm', 'xlsb', 'ods'].includes(ext)) return 'spreadsheet';
+    return 'presentation';
   };
 
   const openPdfViewer = async (file: FileInfo) => {
@@ -1161,7 +1168,7 @@ function FilesBrowser() {
         `/api/files/raw/${encodedPath}?${fileQueryParams}`
       );
       if (!response.ok) {
-        throw new Error('Failed to load PDF preview');
+        throw new Error(String(response.status));
       }
       const blob = await response.blob();
       const blobUrl = URL.createObjectURL(
@@ -1169,7 +1176,7 @@ function FilesBrowser() {
       );
       setPdfViewerUrl(blobUrl);
     } catch (error) {
-      setPdfViewerError(error instanceof Error ? error.message : 'Failed to load PDF preview');
+      setPdfViewerError(t('pdfFailed'));
     } finally {
       setPdfViewerLoading(false);
     }
@@ -1185,7 +1192,7 @@ function FilesBrowser() {
     clearTextViewerState();
     setPdfViewerError(null);
     setPdfViewerLoading(true);
-    setPdfViewerFileName(`${file.name} (PDF preview)`);
+    setPdfViewerFileName(t('pdfPreviewName', { name: file.name }));
     setPdfViewerDownloadFile(file);
 
     if (pdfViewerUrl) {
@@ -1202,7 +1209,7 @@ function FilesBrowser() {
         { timeoutMs: LONG_READ_TIMEOUT_MS },
       );
       if (!response.ok) {
-        throw new Error(`${officeKindLabel(file)} preview unavailable right now`);
+        throw new Error(String(response.status));
       }
       const blob = await response.blob();
       const blobUrl = URL.createObjectURL(
@@ -1240,13 +1247,13 @@ function FilesBrowser() {
         `/api/files/raw/${encodedPath}?${fileQueryParams}`
       );
       if (!response.ok) {
-        throw new Error('Failed to load image preview');
+        throw new Error(String(response.status));
       }
       const blob = await response.blob();
       const blobUrl = URL.createObjectURL(blob);
       setImageViewerUrl(blobUrl);
     } catch (error) {
-      setImageViewerError(error instanceof Error ? error.message : 'Failed to load image preview');
+      setImageViewerError(t('imageFailed'));
     } finally {
       setImageViewerLoading(false);
     }
@@ -1280,15 +1287,12 @@ function FilesBrowser() {
         `/api/files/${encodedPath}?${fileQueryParams}`
       );
       if (!response.ok) {
-        if (response.status === 415 || response.status === 422) {
-          throw new Error('This file is not a UTF-8 text file.');
-        }
-        throw new Error('Failed to load preview');
+        throw new Error(response.status === 415 || response.status === 422 ? 'not-text' : String(response.status));
       }
       const data = await response.json();
       setTextViewerContent(typeof data.content === 'string' ? data.content : '');
     } catch (error) {
-      setTextViewerError(error instanceof Error ? error.message : 'Failed to load preview');
+      setTextViewerError(error instanceof Error && error.message === 'not-text' ? t('notText') : t('previewFailed'));
     } finally {
       setTextViewerLoading(false);
     }
@@ -1333,8 +1337,8 @@ function FilesBrowser() {
     if (folder.type !== 'folder' || preparingDownloads.has(folder.path)) return;
     setPreparingDownloads((prev) => new Set(prev).add(folder.path));
     const toastId = toast({
-      title: `Preparing “${folder.name}.zip”…`,
-      detail: 'The download starts when the archive is ready.',
+      title: msg('files.browse.preparingZip', { name: folder.name }),
+      detail: msg('files.browse.preparingZipDetail'),
     });
     try {
       const encodedPath = folder.path.split('/').map(encodeURIComponent).join('/');
@@ -1376,20 +1380,20 @@ function FilesBrowser() {
         { method: 'POST' },
       );
       if (!response.ok) {
-        let detail = 'Failed to extract archive';
+        let detail: string | null = null;
         try {
           const data = await response.json();
           if (data?.detail) detail = data.detail;
         } catch {
           /* ignore */
         }
-        throw new Error(detail);
+        throw detail ? new Error(detail) : new UserError(msg('files.browse.extractFailed'));
       }
       const extracted = (await response.json().catch(() => null)) as { path?: string } | null;
       invalidateFolderStats(extracted?.path ?? file.path);
       await refreshFiles();
     } catch (error) {
-      setError(error instanceof Error ? error.message : 'Failed to extract archive');
+      setError(error instanceof UserError ? error.text : error instanceof Error ? error.message : msg('files.browse.extractFailed'));
     }
   };
 
@@ -1434,7 +1438,7 @@ function FilesBrowser() {
       <div className={cn('files-browse-row-actions', menuClassName)}>
         <button
           type="button"
-          title={starred ? 'Remove from starred' : 'Add to starred'}
+          title={starred ? t('unstar') : t('star')}
           onClick={(e) => {
             e.stopPropagation();
             if (starred) {
@@ -1452,7 +1456,7 @@ function FilesBrowser() {
         </button>
         <button
           type="button"
-          title={file.type === 'folder' ? 'Download as ZIP' : 'Download'}
+          title={file.type === 'folder' ? t('downloadZip') : tc('download')}
           onClick={(e) => {
             e.stopPropagation();
             if (file.type === 'folder') {
@@ -1468,7 +1472,7 @@ function FilesBrowser() {
         {isExtractableArchive(file) && !readOnly && (
           <button
             type="button"
-            title="Unzip"
+            title={t('unzip')}
             onClick={(e) => {
               e.stopPropagation();
               extractArchiveInPlace(file);
@@ -1480,7 +1484,7 @@ function FilesBrowser() {
         )}
         <button
           type="button"
-          title="More options"
+          title={t('moreOptions')}
           onClick={(e) => {
             e.stopPropagation();
             setActiveContextMenu(activeContextMenu === file.path ? null : file.path);
@@ -1502,7 +1506,7 @@ function FilesBrowser() {
                 className="files-browse-row-context-item"
               >
                 <Eye size={14} />
-                Preview {officeKindLabel(file)}
+                {t('previewOffice', { kind: officeKind(file) })}
               </button>
             )}
             {isPdfFile(file) && (
@@ -1516,7 +1520,7 @@ function FilesBrowser() {
                 className="files-browse-row-context-item"
               >
                 <Eye size={14} />
-                View PDF
+                {t('viewPdf')}
               </button>
             )}
             {isImageFile(file) && (
@@ -1530,7 +1534,7 @@ function FilesBrowser() {
                 className="files-browse-row-context-item"
               >
                 <Eye size={14} />
-                View Image
+                {t('viewImage')}
               </button>
             )}
             {isTextFile(file) && !isPdfFile(file) && !isImageFile(file) && !isOfficeFile(file) && (
@@ -1545,10 +1549,10 @@ function FilesBrowser() {
               >
                 <Eye size={14} />
                 {isMarkdownFile(file)
-                  ? 'View Markdown'
+                  ? t('viewMarkdown')
                   : isCsvFile(file)
-                    ? 'View Spreadsheet'
-                    : 'Preview'}
+                    ? t('viewSpreadsheet')
+                    : tc('preview')}
               </button>
             )}
             {starred ? (
@@ -1562,7 +1566,7 @@ function FilesBrowser() {
                 className="files-browse-row-context-item"
               >
                 <Star size={14} />
-                Remove from starred
+                {t('unstar')}
               </button>
             ) : (
               <button
@@ -1575,7 +1579,7 @@ function FilesBrowser() {
                 className="files-browse-row-context-item"
               >
                 <Star size={14} />
-                Add to starred
+                {t('star')}
               </button>
             )}
             {file.type === 'file' && (
@@ -1589,7 +1593,7 @@ function FilesBrowser() {
                 className="files-browse-row-context-item"
               >
                 <Download size={14} />
-                Download
+                {tc('download')}
               </button>
             )}
             {isExtractableArchive(file) && !readOnly && (
@@ -1603,7 +1607,7 @@ function FilesBrowser() {
                 className="files-browse-row-context-item"
               >
                 <PackageOpen size={14} />
-                Unzip
+                {t('unzip')}
               </button>
             )}
             {file.type === 'folder' && statsContext && (
@@ -1617,7 +1621,7 @@ function FilesBrowser() {
                 className="files-browse-row-context-item"
               >
                 <Info size={14} />
-                Details
+                {tc('details')}
               </button>
             )}
             {file.type === 'folder' && (
@@ -1631,7 +1635,7 @@ function FilesBrowser() {
                 className="files-browse-row-context-item"
               >
                 <Download size={14} />
-                Download as ZIP
+                {t('downloadZip')}
               </button>
             )}
             {file.type === 'folder' && !viewFlagActive() && (
@@ -1646,12 +1650,12 @@ function FilesBrowser() {
                 className="files-browse-row-context-item"
               >
                 <Archive size={14} />
-                Prepare archive…
+                {t('prepareArchive')}
               </button>
             )}
             {readOnly ? (
-              <p className="files-browse-row-context-item text-muted-foreground" title={SYSTEM_FILES_READ_ONLY}>
-                System file · read-only
+              <p className="files-browse-row-context-item text-muted-foreground" title={text(SYSTEM_FILES_READ_ONLY)}>
+                {t('systemFile')}
               </p>
             ) : (
               <>
@@ -1664,7 +1668,7 @@ function FilesBrowser() {
                   }}
                   className="files-browse-row-context-item"
                 >
-                  Rename
+                  {tc('rename')}
                 </button>
                 <button
                   type="button"
@@ -1675,7 +1679,7 @@ function FilesBrowser() {
                   }}
                   className="files-browse-row-context-item files-browse-row-context-item-destructive"
                 >
-                  Delete
+                  {tc('delete')}
                 </button>
               </>
             )}
@@ -1744,13 +1748,13 @@ function FilesBrowser() {
       {/* Error banner */}
       {error && (
         <div className="files-browse-error-banner">
-          <span>{error}</span>
+          <span>{text(error)}</span>
           <button
             type="button"
             onClick={() => setError(null)}
             className="files-browse-error-banner-dismiss"
           >
-            Dismiss
+            {tc('dismiss')}
           </button>
         </div>
       )}
@@ -1789,15 +1793,15 @@ function FilesBrowser() {
         {/* Desktop canvas chrome: path + search (File/View live in app nav) */}
         <div className="files-browse-canvas-chrome">
           {isPreviewOpen ? (
-            <div className="files-browse-preview-chrome" aria-label="File preview">
+            <div className="files-browse-preview-chrome" aria-label={t('filePreview')}>
               <button
                 type="button"
                 onClick={closeActivePreview}
                 className="files-browse-preview-back"
-                aria-label="Back to folder"
+                aria-label={t('backToFolder')}
               >
                 <ArrowLeft size={14} />
-                <span>Back</span>
+                <span>{tc('back')}</span>
               </button>
               <span className="files-browse-preview-filename" title={previewFileName ?? undefined}>
                 {previewFileName}
@@ -1808,8 +1812,8 @@ function FilesBrowser() {
                     <button
                       type="button"
                       onClick={() => setHtmlPreview(true)}
-                      title="Preview"
-                      aria-label="Preview rendered HTML"
+                      title={tc('preview')}
+                      aria-label={t('previewHtml')}
                       className={cn(
                         'files-browse-preview-toggle-btn',
                         htmlPreview && 'is-active',
@@ -1820,8 +1824,8 @@ function FilesBrowser() {
                     <button
                       type="button"
                       onClick={() => setHtmlPreview(false)}
-                      title="View source"
-                      aria-label="View HTML source"
+                      title={t('viewSource')}
+                      aria-label={t('viewHtmlSource')}
                       className={cn(
                         'files-browse-preview-toggle-btn',
                         !htmlPreview && 'is-active',
@@ -1838,14 +1842,14 @@ function FilesBrowser() {
                     className="files-browse-preview-action-btn"
                   >
                     <Download size={12} />
-                    Download original
+                    {t('downloadOriginal')}
                   </button>
                 )}
                 <button
                   type="button"
                   onClick={closeActivePreview}
                   className="files-browse-preview-close"
-                  aria-label="Close file preview"
+                  aria-label={t('closePreview')}
                 >
                   <X size={16} />
                 </button>
@@ -1854,7 +1858,7 @@ function FilesBrowser() {
           ) : (
             <>
           {(!isMobile || relativePath) && (
-            <div className="files-browse-breadcrumb" aria-label="Current folder">
+            <div className="files-browse-breadcrumb" aria-label={t('currentFolder')}>
               {showAllViewsCrumb && (
                 <>
                   <button
@@ -1863,7 +1867,7 @@ function FilesBrowser() {
                     className="files-browse-breadcrumb-link"
                     data-testid="files-breadcrumb-all-views"
                   >
-                    {viewLabel(ALL_VIEWS)}
+                    {text(viewLabel(ALL_VIEWS))}
                   </button>
                   <span className="files-browse-breadcrumb-separator">/</span>
                 </>
@@ -1907,21 +1911,21 @@ function FilesBrowser() {
           <div className="files-browse-toolbar-desktop">
             <p className="files-browse-canvas-meta">
               {isViewsRoot
-                ? `${shownViewFolders.length} view${shownViewFolders.length === 1 ? '' : 's'}`
+                ? tc('viewCount', { count: shownViewFolders.length })
                 : loading && filteredFiles.length === 0
-                  ? 'Loading…'
-                  : `${pageCount} item${pageCount === 1 ? '' : 's'}`}
+                  ? tc('loading')
+                  : tc('items', { count: pageCount })}
             </p>
             <div className="files-browse-toolbar-search-wrap">
               <div className="files-browse-toolbar-search">
                 <Search size={14} className="files-browse-toolbar-search-icon" />
                 <input
                   type="search"
-                  placeholder="Search files…"
+                  placeholder={t('searchPlaceholder')}
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   className="files-browse-toolbar-search-input"
-                  aria-label="Search files"
+                  aria-label={t('search')}
                 />
               </div>
             </div>
@@ -1934,7 +1938,7 @@ function FilesBrowser() {
         {!isPreviewOpen && viewMode === 'list' && !isViewsRoot && !isMobile && selectedFiles.length > 0 && (
           <div className="files-browse-selection-bar">
             <span className="files-browse-selection-count">
-              {selectedFiles.length} selected
+              {t('selected', { count: selectedFiles.length })}
             </span>
             <div className="files-browse-selection-actions">
               <button
@@ -1942,7 +1946,7 @@ function FilesBrowser() {
                 onClick={() => setSelectedFiles([])}
                 className="files-browse-selection-btn"
               >
-                Clear
+                {tc('clear')}
               </button>
               <button
                 type="button"
@@ -1950,7 +1954,7 @@ function FilesBrowser() {
                 className="files-browse-selection-btn files-browse-selection-btn-destructive"
               >
                 <Trash2 size={14} />
-                Delete
+                {tc('delete')}
               </button>
             </div>
           </div>
@@ -1975,10 +1979,10 @@ function FilesBrowser() {
                   type="button"
                   onClick={closeActivePreview}
                   className="files-browse-preview-back"
-                  aria-label="Back to folder"
+                  aria-label={t('backToFolder')}
                 >
                   <ArrowLeft size={14} />
-                  <span>Back</span>
+                  <span>{tc('back')}</span>
                 </button>
                 <span className="files-browse-preview-filename" title={previewFileName ?? undefined}>
                   {previewFileName}
@@ -1987,7 +1991,7 @@ function FilesBrowser() {
                   type="button"
                   onClick={closeActivePreview}
                   className="files-browse-preview-close"
-                  aria-label="Close file preview"
+                  aria-label={t('closePreview')}
                 >
                   <X size={16} />
                 </button>
@@ -1996,7 +2000,7 @@ function FilesBrowser() {
                 {pdfViewerFileName && (
                   <>
                     {pdfViewerLoading && (
-                      <div className="files-browse-preview-status">Loading PDF preview...</div>
+                      <div className="files-browse-preview-status">{t('loadingPdf')}</div>
                     )}
                     {pdfViewerError && !pdfViewerLoading && (
                       <div className="files-browse-preview-status is-error">{pdfViewerError}</div>
@@ -2009,7 +2013,7 @@ function FilesBrowser() {
                 {imageViewerFileName && (
                   <>
                     {imageViewerLoading && (
-                      <div className="files-browse-preview-status">Loading image preview...</div>
+                      <div className="files-browse-preview-status">{t('loadingImage')}</div>
                     )}
                     {imageViewerError && !imageViewerLoading && (
                       <div className="files-browse-preview-status is-error">{imageViewerError}</div>
@@ -2029,14 +2033,14 @@ function FilesBrowser() {
                 {textViewerFileName && (
                   <>
                     {textViewerLoading && (
-                      <div className="files-browse-preview-status">Loading preview...</div>
+                      <div className="files-browse-preview-status">{t('loadingPreview')}</div>
                     )}
                     {textViewerError && !textViewerLoading && (
                       <div className="files-browse-preview-status is-error">{textViewerError}</div>
                     )}
                     {!textViewerLoading && !textViewerError && textViewerIsHtml && htmlPreview && (
                       <iframe
-                        title={textViewerFileName ?? 'HTML preview'}
+                        title={textViewerFileName ?? t('htmlPreview')}
                         srcDoc={textViewerContent}
                         sandbox="allow-scripts allow-popups allow-forms allow-modals"
                         className="files-browse-preview-html"
@@ -2069,8 +2073,8 @@ function FilesBrowser() {
             <div className="files-browse-drag-overlay">
               <div className="files-browse-drag-panel">
                 <Upload size={48} className="files-browse-drag-icon" />
-                <p className="files-browse-drag-title">Drop files here to upload</p>
-                <p className="files-browse-drag-subtitle">Files and folders will be uploaded to the current folder</p>
+                <p className="files-browse-drag-title">{t('dropTitle')}</p>
+                <p className="files-browse-drag-subtitle">{t('dropSubtitle')}</p>
               </div>
             </div>
           )}
@@ -2088,10 +2092,14 @@ function FilesBrowser() {
                   />
                   <p className="files-browse-upload-title">
                     {uploadProgress.active
-                      ? `Uploading ${uploadProgress.completed + 1} of ${uploadProgress.total}`
+                      ? t('uploading', { current: uploadProgress.completed + 1, total: uploadProgress.total })
                       : uploadProgress.failed > 0
-                        ? `Uploaded ${uploadProgress.completed} of ${uploadProgress.total} (${uploadProgress.failed} failed)`
-                        : `Uploaded ${uploadProgress.completed} file${uploadProgress.completed === 1 ? '' : 's'}`}
+                        ? t('uploadedWithFailures', {
+                            completed: uploadProgress.completed,
+                            total: uploadProgress.total,
+                            failed: uploadProgress.failed,
+                          })
+                        : t('uploaded', { count: uploadProgress.completed })}
                   </p>
                 </div>
               </div>
@@ -2111,7 +2119,7 @@ function FilesBrowser() {
                 )}
                 {uploadProgress.active && (
                   <p className="files-browse-upload-hint">
-                    Please keep this page open until the upload finishes.
+                    {t('keepOpen')}
                   </p>
                 )}
               </div>
@@ -2120,7 +2128,7 @@ function FilesBrowser() {
 
           {error && (
             <div className="files-browse-error-inline">
-              {error}
+              {text(error)}
             </div>
           )}
 
@@ -2132,17 +2140,15 @@ function FilesBrowser() {
             />
           ) : loading && filteredFiles.length === 0 ? (
             <div className="files-browse-empty">
-              <p className="files-browse-empty-state">Loading files…</p>
+              <p className="files-browse-empty-state">{t('loadingFiles')}</p>
             </div>
           ) : filteredFiles.length === 0 ? (
             <div className="files-browse-empty">
               <h3 className="files-browse-empty-title">
-                {searchQuery ? 'No files found' : 'No files yet'}
+                {searchQuery ? t('noMatchTitle') : t('emptyTitle')}
               </h3>
               <p className="files-browse-empty-text">
-                {searchQuery
-                  ? 'Try a different search term'
-                  : 'Create a file, make a folder, or upload from File in the app menu. You can also drop files here.'}
+                {searchQuery ? t('noMatchText') : t('emptyText')}
               </p>
               {!searchQuery && (
                 <div className="files-browse-empty-actions">
@@ -2153,7 +2159,7 @@ function FilesBrowser() {
                       className="files-browse-empty-btn files-browse-empty-btn-primary"
                     >
                       <FileCode size={14} />
-                      New File
+                      {t('newFile')}
                     </button>
                     <button
                       type="button"
@@ -2161,7 +2167,7 @@ function FilesBrowser() {
                       className="files-browse-empty-btn files-browse-empty-btn-outline"
                     >
                       <FolderPlus size={14} />
-                      New Folder
+                      {t('newFolder')}
                     </button>
                     <button
                       type="button"
@@ -2169,7 +2175,7 @@ function FilesBrowser() {
                       className="files-browse-empty-btn files-browse-empty-btn-outline"
                     >
                       <Upload size={14} />
-                      Upload Files
+                      {t('uploadFiles')}
                     </button>
                   </div>
                 </div>
@@ -2184,7 +2190,7 @@ function FilesBrowser() {
                   <th className="files-browse-table-head-cell files-browse-table-head-cell-checkbox">
                     <input
                       type="checkbox"
-                      aria-label="Select all"
+                      aria-label={tc('selectAll')}
                       checked={allSelected}
                       ref={(el) => {
                         if (el) el.indeterminate = someSelected;
@@ -2194,13 +2200,13 @@ function FilesBrowser() {
                     />
                   </th>
                   <th className="files-browse-table-head-cell">
-                    <SortHeader column="name" label="Name" />
+                    <SortHeader column="name" label={tc('name')} />
                   </th>
                   <th className="files-browse-table-head-cell">
-                    <SortHeader column="size" label="Size" />
+                    <SortHeader column="size" label={tc('size')} />
                   </th>
                   <th className="files-browse-table-head-cell">
-                    <SortHeader column="modified" label="Modified" />
+                    <SortHeader column="modified" label={t('modified')} />
                   </th>
                   <th className="files-browse-table-head-cell files-browse-table-head-cell-actions"></th>
                 </tr>
@@ -2223,7 +2229,7 @@ function FilesBrowser() {
                     <td className="files-browse-table-cell files-browse-table-cell-checkbox">
                       <input
                         type="checkbox"
-                        aria-label={`Select ${file.name}`}
+                        aria-label={tc('selectNamed', { name: file.name })}
                         checked={selectedFiles.includes(file.path)}
                         onChange={() => toggleSelectFile(file.path)}
                         className="files-browse-table-checkbox"
@@ -2242,7 +2248,7 @@ function FilesBrowser() {
                     <td className="files-browse-table-cell files-browse-table-cell-meta">
                       {file.type === 'folder' ? (
                         preparingDownloads.has(file.path) ? (
-                          'Preparing download…'
+                          t('preparingDownload')
                         ) : (
                           <FolderSizeLabel path={file.path} context={statsContext} batcher={statsBatcher} />
                         )
@@ -2261,7 +2267,7 @@ function FilesBrowser() {
               </tbody>
             </table>
 
-            <ul className="files-mobile-list" aria-label="Files">
+            <ul className="files-mobile-list" aria-label={tc('files')}>
               {pagedFiles.map((file) => (
                 <FilesMobileRow
                   key={file.path}
@@ -2270,7 +2276,7 @@ function FilesBrowser() {
                   icon={getFileIcon(file, 20)}
                   sizeLabel={
                     preparingDownloads.has(file.path) ? (
-                      'Preparing download…'
+                      t('preparingDownload')
                     ) : file.type === 'folder' ? (
                       <FolderSizeLabel path={file.path} context={statsContext} batcher={statsBatcher} />
                     ) : (
@@ -2331,7 +2337,7 @@ function FilesBrowser() {
                     return (
                       <button
                         type="button"
-                        title={starred ? 'Remove from starred' : 'Add to starred'}
+                        title={starred ? t('unstar') : t('star')}
                         onClick={(e) => {
                           e.stopPropagation();
                           if (starred) {
@@ -2351,7 +2357,7 @@ function FilesBrowser() {
                   })()}
                   <button
                     type="button"
-                    title={file.type === 'folder' ? 'Download as ZIP' : 'Download'}
+                    title={file.type === 'folder' ? t('downloadZip') : tc('download')}
                     onClick={(e) => {
                       e.stopPropagation();
                       if (file.type === 'folder') {
@@ -2379,7 +2385,7 @@ function FilesBrowser() {
             isMobile && 'files-browse-pagination-compact',
           )}>
             <div className="files-browse-pagination-page-size">
-              <span>Rows per page</span>
+              <span>{tc('rowsPerPage')}</span>
               <select
                 value={pageSize}
                 onChange={(e) => changePageSize(Number(e.target.value))}
@@ -2394,7 +2400,7 @@ function FilesBrowser() {
             </div>
             <div className="files-browse-pagination-controls">
               <span className="files-browse-pagination-range">
-                {`${rangeStart}–${rangeEnd} of ${pageCount}`}
+                {t('range', { start: rangeStart, end: rangeEnd, total: pageCount })}
               </span>
               <div className="files-browse-pagination-nav">
                 <button
@@ -2403,11 +2409,11 @@ function FilesBrowser() {
                   disabled={loading || safePage <= 1}
                   className="files-browse-pagination-nav-btn"
                 >
-                  Previous
+                  {tc('previous')}
                 </button>
                 {!isMobile && (
                   <span className="files-browse-pagination-page-info">
-                    {`Page ${safePage} of ${totalPages}`}
+                    {t('page', { page: safePage, total: totalPages })}
                   </span>
                 )}
                 <button
@@ -2416,7 +2422,7 @@ function FilesBrowser() {
                   disabled={loading || safePage >= totalPages}
                   className="files-browse-pagination-nav-btn"
                 >
-                  Next
+                  {tc('next')}
                 </button>
               </div>
             </div>

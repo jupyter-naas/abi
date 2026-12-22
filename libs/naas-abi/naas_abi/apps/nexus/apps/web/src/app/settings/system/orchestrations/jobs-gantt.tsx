@@ -6,6 +6,8 @@
  * (`axis`) is the page's: its window and where it was moved to (`RunsFrameBar`).
  */
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
 import { Button } from '@/components/ui/button';
 import { Tabs } from '@/components/ui/tabs';
 import { absoluteTime } from '../data/data-model';
@@ -45,36 +47,38 @@ export function RunsFrameBar({
   offset: number;
   onOffset: (offset: number) => void;
 }) {
+  const t = useTranslations('settings.platform.system.orchestrations.gantt');
+  const text = useText();
   return (
-    <div className="orch-frame-bar" role="toolbar" aria-label="Runs frame">
+    <div className="orch-frame-bar" role="toolbar" aria-label={t('frame')}>
       <Tabs
         variant="segmented"
-        label="Runs kind"
+        label={t('kind')}
         value={kind}
         onChange={onKind}
-        items={TYPE_FILTERS.map((f) => ({ id: f.value, label: f.label }))}
+        items={TYPE_FILTERS.map((f) => ({ id: f.value, label: text(f.label) }))}
       />
       <span className="orch-frame-controls">
         <Tabs
           variant="segmented"
-          label="Timeline window"
+          label={t('window')}
           value={window}
           onChange={onWindow}
-          items={GANTT_WINDOWS.map((w) => ({ id: w.value, label: w.label }))}
+          items={GANTT_WINDOWS.map((w) => ({ id: w.value, label: t('hours', { hours: w.value }) }))}
         />
-        <Hint label="Back one window">
-          <Button variant="secondary" size="icon" aria-label="Back one window" onClick={() => onOffset(offset + 1)}>
+        <Hint label={t('back')}>
+          <Button variant="secondary" size="icon" aria-label={t('back')} onClick={() => onOffset(offset + 1)}>
             <ChevronLeft size={15} aria-hidden="true" />
           </Button>
         </Hint>
         <Button variant="secondary" size="sm" aria-pressed={offset === 0} disabled={offset === 0} onClick={() => onOffset(0)}>
-          Now
+          {t('now')}
         </Button>
-        <Hint label="Forward one window">
+        <Hint label={t('forward')}>
           <Button
             variant="secondary"
             size="icon"
-            aria-label="Forward one window"
+            aria-label={t('forward')}
             disabled={offset === 0}
             onClick={() => onOffset(Math.max(0, offset - 1))}
           >
@@ -106,19 +110,21 @@ export function JobsGantt({
   onOpenJob: (job: JobView) => void;
   onOpenRun: (run: RunSummary) => void;
 }) {
+  const t = useTranslations('settings.platform.system.orchestrations');
+  const text = useText();
   const tz = useTimeZone();
   const rows = ganttRows(jobs, runs, axis, now);
   const nowShown = axis.now >= 0 && axis.now <= 100;
   // A day or more: a row of days above the hours, as Dagster's.
   const days = hours >= DAYS_FROM_HOURS ? ganttDays(axis, tz) : null;
   return (
-    <section className="orch-gantt" aria-label="Timeline">
+    <section className="orch-gantt" aria-label={t('gantt.timeline')}>
       <header className="orch-gantt-head">
-        <h3 className="job-card-title">Timeline</h3>
+        <h3 className="job-card-title">{t('gantt.timeline')}</h3>
       </header>
       <div className="orch-gantt-grid">
         <div className={`orch-gantt-axis${days ? ' orch-gantt-axis-days' : ''}`}>
-          <span className="orch-gantt-label orch-gantt-col-title">Runs</span>
+          <span className="orch-gantt-label orch-gantt-col-title">{t('gantt.runs')}</span>
           <span className="orch-gantt-scale" aria-hidden="true">
             {days && (
               <span className="orch-gantt-days">
@@ -140,21 +146,21 @@ export function JobsGantt({
               ))}
             {nowShown && (
               <span className="orch-gantt-mark orch-gantt-mark-now" style={{ left: `${axis.now}%` }}>
-                now
+                {t('gantt.nowMark')}
               </span>
             )}
           </span>
           </span>
         </div>
         {rows.length === 0 && (
-          <p className="orch-gantt-empty">{loading ? 'Loading the runs…' : 'No run and no tick in this frame.'}</p>
+          <p className="orch-gantt-empty">{loading ? t('gantt.loading') : t('gantt.empty')}</p>
         )}
         {rows.map(({ job, bars, next }) => (
           <div key={job.key} className="orch-gantt-row" data-gantt-row={job.key}>
             <button type="button" className="orch-gantt-label orch-list-name" title={`${job.name} · ${job.module_id}`} onClick={() => onOpenJob(job)}>
               <KindIcon job={job} />
               <span className="orch-gantt-name">{job.name}</span>
-              {job.paused && <span className="orch-gantt-paused">paused</span>}
+              {job.paused && <span className="orch-gantt-paused">{t('gantt.paused')}</span>}
             </button>
             <span className="orch-gantt-track">
               {axis.marks.map((mark) => (
@@ -164,20 +170,20 @@ export function JobsGantt({
               {bars.map(({ run, left, width }) => (
                 <Hint
                   key={run.key}
-                  label={`${statusLabel(run.status)} · ${absoluteTime(run.started_at ?? run.fired_at, tz)} · ${formatMs(runDuration(run))}`}
+                  label={`${text(statusLabel(run.status))} · ${absoluteTime(run.started_at ?? run.fired_at, tz)} · ${formatMs(runDuration(run))}`}
                 >
                   <button
                     type="button"
                     className={`orch-gantt-bar jobs-strip-${run.status.toLowerCase()}`}
                     style={{ left: `${left}%`, width: `${width}%` }}
-                    aria-label={`${statusLabel(run.status)} run ${run.run_id}`}
+                    aria-label={t('runLabel', { status: text(statusLabel(run.status)), id: run.run_id })}
                     data-gantt-run={run.key}
                     onClick={() => onOpenRun(run)}
                   />
                 </Hint>
               ))}
               {next !== null && (
-                <Hint label={`Next tick · ${absoluteTime(job.next_at, tz)}`}>
+                <Hint label={t('gantt.nextTick', { at: absoluteTime(job.next_at, tz) })}>
                   <span className="orch-gantt-tick" style={{ left: `${next}%` }} data-gantt-next={job.key} />
                 </Hint>
               )}

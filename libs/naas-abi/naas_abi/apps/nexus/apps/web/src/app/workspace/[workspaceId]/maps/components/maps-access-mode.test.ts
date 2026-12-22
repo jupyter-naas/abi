@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, type Mounted } from '@/lib/testing/mount';
+import { testText } from '@/i18n/testing';
 import type { MapsAccessMode } from '../lib/permissions-api';
 
 const api = vi.hoisted(() => ({ mode: vi.fn(), setMode: vi.fn() }));
@@ -57,6 +58,7 @@ describe('Maps access mode', () => {
   });
 
   it('sums up each choice', () => {
-    expect(modeSummary(EVERY.basemap, 'basemaps')).toBe('Every basemap of the deployment, the ones added later too');
+    const m = modeSummary(EVERY.basemap, 'basemap');
+    expect(testText()(m)).toBe('Every basemap of the deployment, the ones added later too');
   });
 });

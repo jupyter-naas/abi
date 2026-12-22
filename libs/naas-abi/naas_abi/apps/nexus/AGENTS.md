@@ -194,6 +194,18 @@ Next.js 14 App Router under `apps/web/`. State is Zustand (`src/stores/*.ts`, on
 
 Cloudflare Pages deploy: `pnpm build:cf` then `wrangler pages deploy` (see `apps/web/package.json`, `wrangler.toml`). Standard `pnpm dev` runs Next.js on port 3000.
 
+### Decision: every label comes from the catalog (#2138)
+
+Nexus speaks English and French. Every label, message, `aria-label`, `title`, toast, error shown to a person, page title, date, number and plural the web app writes comes from the catalog: `apps/web/messages/en.json` (the source) and `fr.json`, in ICU, read with next-intl (`useTranslations`, `getTranslations`, `useFormatter`). Not translated: what the API says, names and descriptions given by modules, agents and people, identifiers. How-to, the checklist for a new feature, recipe, namespace map and glossary: `apps/web/src/i18n/README.md`. ADR `docs/adr/20261221_nexus_i18n.md`.
+
+- **The rule is a test.** `src/i18n/guard/guard.test.ts` (in `pnpm test`, so in `nexus-web-tests`) audits `src/` and fails when any file holds a hardcoded string: there is no baseline, the count is zero. What is not language goes on `src/i18n/guard-allowlist.json` with its reason.
+- **Add a string:** a key under your feature's namespace in `en.json` and `fr.json` (same variables, plurals and tags: `catalog.test.ts`), named by the place, read with `t('key')`; plurals and sentences are one ICU message; dates and numbers through the formatter, never `toLocaleString('en-US')`. A store or `lib` returns `msg(key, values)` or throws `UserError`, and the component shows it with `useText()`.
+- **Add a namespace:** it exists in both catalogs; a feature's server layout passes it with `IntlScope` (the root sends `common`, `ui` and `shell` only). `common` is frozen: an area's new shared words stay in its namespace.
+- **Add a language:** `messages/<code>.json` and one line in `languages.json` (at the root of the Nexus app: the web's `LANGUAGES` in `src/i18n/config.ts` and the API's `SUPPORTED_LANGUAGES` in `apps/api/app/core/languages.py` both read it; the wheel packages it and the web images copy it).
+- **Tests** render under the English catalog: `mount` does it, else `renderWithIntl` / `withIntl` (`src/i18n/testing.tsx`).
+- **The language of a page** (D4, changed by #2186): the person's choice (Account › Appearance: Not set, English or Français), else the workspace's (Workspace settings › General › Language: Not set, English or Français; `workspaces.language`), else the organization's (Organization settings › General › Language: English or Français, never empty, English by default; `organizations.default_language` reads `en` when unset and refuses to be cleared), else English (`src/i18n/resolve.ts`, one pure function). No platform default (`tenant.default_language` is gone) and no browser language, except the sign-in page without an organization (`/auth/login`), which follows the browser; `/org/<slug>/auth/login` follows that organization. Outside a workspace (Account, Platform settings) the last workspace opened (`nexus-last-workspace`) applies; an organization's settings pages follow that organization.
+- **The server reads a scope's language from two public API routes** (`GET /api/workspaces/<id or slug>/language`, `GET /api/organizations/<id or slug>/language`): each answers `{ "language": "fr" }` and nothing else, an unknown id reads as `en` (they reveal no workspace or organization), because the Next server has no session to ask with (see "Server routes that fetch for a page"). `middleware.ts` hands the page's path in the `x-nexus-pathname` request header; `src/i18n/request.ts` reads the scope from it; `src/i18n/scope-language.ts` fetches with `next: { revalidate: 60 }` and a 2 s timeout. **A save at any of the three levels waits for the API's OK, then reloads the page** (`reloadInNewLanguage`, `src/i18n/reload.ts`); a workspace or organization save first writes the time in the `nexus-language-saved` cookie (two minutes; the person's own language is a cookie, never cached, so it writes none), which goes into those URLs as `?v=<time>` so the reloaded page is not served from the one-minute cache. A new route that reads a language the same way follows the same two rules; do not add a platform or browser fallback.
+
 ### Server routes that fetch for a page
 
 `/api/image-data`, `/api/link-preview` and `/api/maps/*` run on the web host, which never sees the API's
@@ -426,7 +438,8 @@ The account settings surface is a self-contained module under `apps/web/src/app/
 
 ```
 src/app/account/
-├── layout.tsx                 # Shell: header, settings column, org branding (reuses org-settings-layout.css)
+├── layout.tsx                 # Server: the `account` namespace (IntlScope), then account-layout.tsx
+├── account-layout.tsx         # Shell: header, settings column, org branding (reuses org-settings-layout.css)
 ├── lib/
 │   ├── nav.ts                 # accountSettingsNav + AccountSettingsNavItem type
 │   └── account-route.ts       # parseAccountRoute: the phone's list or a section
@@ -435,7 +448,7 @@ src/app/account/
 │   ├── account-page-header.tsx
 │   └── account-section-card.tsx
 ├── profile/                   # page.tsx + profile.tsx + profile.css
-├── appearance/
+├── appearance/                # Theme and Language (language-card.tsx, #2138)
 └── api-keys/
 ```
 
@@ -1119,6 +1132,7 @@ WEB_URL=http://localhost:<nexus-web> NEXUS_API_URL=http://localhost:<api> pnpm t
 
 - Sign-in: the `setup` project signs in as `NEXUS_ADMIN_EMAIL` with the code mailed to `storage/email` (`e2e/sign-in.ts`, `NEXUS_E2E_MAIL_DIR` to read another directory) and saves the session under `test-results/.auth/` (git-ignored). `NEXUS_E2E_STORAGE_STATE=<file>` uses a saved session instead (a web app served on its own port against a shared API).
 - `NEXUS_E2E_WORKSPACE` names the workspace (else the first the API lists); the chat and the document are its first. `NEXUS_E2E_WORKERS` (4) bounds the workers: a dev server compiles each route on its first visit.
+- `NEXUS_E2E_LANGUAGE=fr` runs the same screens in French (the person's cookie: the signed-in account must have chosen French, which the page mirrors), `NEXUS_E2E_LANGUAGE=en-XA` in the pseudo-language (development only): each screen also checks `<html lang>` and keeps a screenshot (#2138, `apps/web/src/i18n/README.md`).
 - Pass `--trace off` for a quick run, `--project phone` for one screen size, `-g "chat list"` for one screen. A failure names what it measured (`input "Search 5 scopes…": 14px`, `h2 "Agents": its text 146px wide`) and keeps a screenshot under `test-results/responsive/`.
 - Not in CI yet: it needs a stack with a signed-in administrator and a few items. `scripts/cli_smoke.sh` already starts one in CI (5 to 10 minutes); running this spec there, by hand (`workflow_dispatch`) first, is the next step. Until then, run it before a pull request that changes the shell, the kit or a page's layout. No screenshot baselines (`toHaveScreenshot`): whether to keep them is the repository's decision.
 

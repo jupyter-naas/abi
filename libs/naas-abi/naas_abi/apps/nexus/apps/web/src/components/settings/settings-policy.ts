@@ -15,7 +15,7 @@ const ACCESS_POLICY_PAGES = ['/settings/features', '/settings/core-services', '/
 const PAGE_FEATURES: Record<string, string> = { '/settings/files': 'files' };
 
 function featuresGroup(groups: SettingsNavGroup[]) {
-  return groups.find((group) => group.label === 'Features')?.items ?? [];
+  return groups.find((group) => group.id === 'features')?.items ?? [];
 }
 
 /** Whether the page at `path` (a link, or a page under it) sets the policy picked. */

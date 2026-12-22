@@ -12,6 +12,9 @@ import { RelativeTime, type Tone } from '../data-ui';
 import { CopyButton } from '@/components/ui/copy-button';
 import { JsonTree } from '../viewers/json-tree';
 import { LogTime } from './event';
+import { useFormatter, useTranslations } from 'next-intl';
+import { msg, type Text } from '@/i18n/message';
+import { dm, noun, Say } from '../data-text';
 import type { ServiceView } from './types';
 
 const KIND_ICONS: Record<string, LucideIcon> = {
@@ -45,9 +48,13 @@ export function StatusCode({ status }: { status: string | number | undefined }) 
 }
 
 function Duration({ ms }: { ms: string | number | undefined }) {
+  const format = useFormatter();
   if (ms === undefined || ms === '') return <span className="data-muted">—</span>;
   const value = Number(ms);
-  const shown = value >= SLOW_MS ? `${(value / 1000).toFixed(value >= 10_000 ? 0 : 1)} s` : `${value} ms`;
+  const shown =
+    value >= SLOW_MS
+      ? format.number(value / 1000, { style: 'unit', unit: 'second', unitDisplay: 'short', maximumFractionDigits: value >= 10_000 ? 0 : 1 })
+      : format.number(value, { style: 'unit', unit: 'millisecond', unitDisplay: 'short' });
   return <span className={value >= SLOW_MS ? 'data-num data-activity-log-slow' : 'data-num'}>{shown}</span>;
 }
 
@@ -83,22 +90,25 @@ const SHOWN = new Set([
 ]);
 
 /** "[PATH_SKIPPED]" or "[MULTIPART:1234]": why the middleware kept no body. */
-function skippedBody(body: unknown): string | null {
+function skippedBody(body: unknown): Text | null {
   if (typeof body !== 'string') return null;
   const match = body.match(/^\[([A-Z_]+)(?::(\d+))?\]$/);
   if (!match) return null;
-  const why: Record<string, string> = {
-    PATH_SKIPPED: 'not recorded for this path (it can carry secrets or raw values)',
-    MULTIPART: 'not recorded (multipart upload)',
-    DISABLED: 'body capture is disabled',
-  };
-  const size = match[2] ? ` · ${match[2]} bytes` : '';
-  return `${why[match[1]] ?? match[1].toLowerCase().replace(/_/g, ' ')}${size}`;
+  const known = ['PATH_SKIPPED', 'MULTIPART', 'DISABLED'].includes(match[1]);
+  return dm('services.activityLog.skipped', {
+    why: known ? match[1] : 'other',
+    // The middleware's own marker, as it wrote it, when we do not know it.
+    marker: match[1].toLowerCase().replace(/_/g, ' '),
+    size: match[2] ?? '',
+    hasSize: match[2] ? 'true' : 'false',
+  });
 }
 
 export function RequestPreview({ detail }: { detail: ResourceDetail }) {
+  const t = useTranslations('settings.platform.system.data.services.activityLog');
+  const tc = useTranslations('common');
   const doc = documentOf(detail);
-  if (!doc) return <EmptyState icon={<ScrollText size={22} strokeWidth={1.5} />} title="Nothing recorded" />;
+  if (!doc) return <EmptyState icon={<ScrollText size={22} strokeWidth={1.5} />} title={t('nothingRecorded')} />;
   const a = doc.attributes ?? {};
   if (!a.method && !a.path) {
     return (
@@ -121,49 +131,49 @@ export function RequestPreview({ detail }: { detail: ResourceDetail }) {
             {String(a.path ?? '')}
             <span className="data-activity-log-query">{queryString}</span>
           </code>
-          <CopyButton value={`${a.path ?? ''}${queryString}`} label="Copy path" />
+          <CopyButton value={`${a.path ?? ''}${queryString}`} label={t('copyPath')} />
         </div>
         <dl className="data-activity-log-stats">
           <div>
-            <dt>Status</dt>
+            <dt>{tc('status')}</dt>
             <dd>
               <StatusCode status={a.status_code as number | undefined} />
             </dd>
           </div>
           <div>
-            <dt>Duration</dt>
+            <dt>{tc('duration')}</dt>
             <dd>
               <Duration ms={a.duration_ms as number | undefined} />
             </dd>
           </div>
           <div>
-            <dt>At</dt>
+            <dt>{t('at')}</dt>
             <dd>
               <RelativeTime iso={doc.timestamp} />
             </dd>
           </div>
           <div>
-            <dt>Client</dt>
+            <dt>{t('client')}</dt>
             <dd className="data-mono">{String(a.ip ?? '—')}</dd>
           </div>
           <div>
-            <dt>Signed in</dt>
-            <dd>{a.has_auth_header ? <Badge variant="success">yes</Badge> : <Badge>no</Badge>}</dd>
+            <dt>{t('signedIn')}</dt>
+            <dd>{a.has_auth_header ? <Badge variant="success">{t('yes')}</Badge> : <Badge>{t('no')}</Badge>}</dd>
           </div>
         </dl>
-        {typeof a.error === 'string' && <Notice tone="error">Raised {a.error}</Notice>}
+        {typeof a.error === 'string' && <Notice tone="error">{t('raised', { error: a.error })}</Notice>}
         {a.user_agent ? <p className="data-activity-log-agent">{String(a.user_agent)}</p> : null}
         {doc.correlation_id && (
           <p className="data-activity-log-correlation">
-            <span className="data-muted">Correlation</span>
+            <span className="data-muted">{t('correlation')}</span>
             <code className="data-mono">{doc.correlation_id}</code>
-            <CopyButton value={doc.correlation_id} label="Copy correlation id" />
+            <CopyButton value={doc.correlation_id} label={t('copyCorrelation')} />
           </p>
         )}
       </div>
       {query && (
         <section className="data-section">
-          <h4 className="data-section-title">Query parameters</h4>
+          <h4 className="data-section-title">{t('queryParameters')}</h4>
           <table className="data-kv">
             <tbody>
               {Object.entries(query).map(([k, v]) => (
@@ -179,22 +189,24 @@ export function RequestPreview({ detail }: { detail: ResourceDetail }) {
       {a.request_body !== undefined && (
         <section className="data-section">
           <h4 className="data-section-title">
-            Request body
+            {t('requestBody')}
             {typeof a.content_type === 'string' && <span className="data-activity-log-ctype">{a.content_type}</span>}
           </h4>
           {skipped ? (
-            <Notice tone="info">Body {skipped}.</Notice>
+            <Notice tone="info">
+              <Say text={skipped} />
+            </Notice>
           ) : typeof a.request_body === 'string' ? (
             <pre className="data-text">{a.request_body}</pre>
           ) : (
             <JsonTree value={a.request_body} />
           )}
-          {a.request_body_truncated ? <p className="data-muted">Truncated when recorded.</p> : null}
+          {a.request_body_truncated ? <p className="data-muted">{t('truncated')}</p> : null}
         </section>
       )}
       {Object.keys(rest).length > 0 && (
         <section className="data-section">
-          <h4 className="data-section-title">Other attributes</h4>
+          <h4 className="data-section-title">{t('otherAttributes')}</h4>
           <JsonTree value={rest} />
         </section>
       )}
@@ -209,57 +221,56 @@ function actorIcon(entry: ResourceEntry): LucideIcon {
 
 export const activityLogView: ServiceView = {
   name: 'activity_log',
-  label: 'Activity log',
-  description: 'Every API request and recorded action, per actor: who called what, how it answered, how long it took.',
+  label: dm('services.activityLog.label'),
+  description: dm('services.activityLog.description'),
   icon: ScrollText,
   readOnly: true,
-  noun: { one: 'event', many: 'events' },
-  nounFor: (entry) =>
-    entry.kind === 'container' ? { one: 'actor', many: 'actors' } : { one: 'request', many: 'requests' },
+  noun: noun('event'),
+  nounFor: (entry) => (entry.kind === 'container' ? noun('actor') : noun('request')),
   entryIcon: actorIcon,
   level: (depth) =>
     depth === 0
       ? {
-          noun: { one: 'actor', many: 'actors' },
+          noun: noun('actor'),
           columns: [
             {
               id: 'kind',
-              label: 'Kind',
+              label: dm('columns.kind'),
               width: '96px',
               render: (e) =>
                 e.attributes.kind ? <Badge variant={KIND_TONES[e.attributes.kind] ?? 'neutral'}>{e.attributes.kind}</Badge> : null,
             },
-            { id: 'last', label: 'Last active', width: '104px', render: (e) => <RelativeTime iso={e.modified} /> },
+            { id: 'last', label: dm('services.activityLog.lastActive'), width: '104px', render: (e) => <RelativeTime iso={e.modified} /> },
           ],
-          emptyTitle: 'No activity yet',
-          emptyText: 'Requests to the API are recorded here per actor as soon as anyone signs in or calls it.',
+          emptyTitle: dm('services.activityLog.actorsEmptyTitle'),
+          emptyText: dm('services.activityLog.actorsEmptyText'),
         }
       : {
-          noun: { one: 'request', many: 'requests' },
+          noun: noun('request'),
           columns: [
-            { id: 'method', label: 'Method', width: '64px', render: (e) => <MethodPill method={e.attributes.method} /> },
-            { id: 'status', label: 'Status', width: '48px', render: (e) => <StatusCode status={e.attributes.status} /> },
+            { id: 'method', label: dm('services.activityLog.method'), width: '64px', render: (e) => <MethodPill method={e.attributes.method} /> },
+            { id: 'status', label: msg('common.status'), width: '48px', render: (e) => <StatusCode status={e.attributes.status} /> },
             {
               id: 'duration',
-              label: 'Took',
+              label: dm('services.activityLog.took'),
               width: '64px',
               align: 'end',
               render: (e) => <Duration ms={e.attributes.duration_ms} />,
             },
-            { id: 'when', label: 'When', width: '96px', render: (e) => <LogTime iso={e.modified} /> },
+            { id: 'when', label: dm('services.activityLog.when'), width: '96px', render: (e) => <LogTime iso={e.modified} /> },
           ],
           groupBy: (e) => dayLabel(e.modified),
-          emptyTitle: 'No requests recorded',
-          emptyText: 'This actor has no recorded activity yet.',
+          emptyTitle: dm('services.activityLog.requestsEmptyTitle'),
+          emptyText: dm('services.activityLog.requestsEmptyText'),
         },
   facts: (detail) => {
     const a = detail.entry.attributes;
     if (detail.entry.kind === 'container') return [];
     return [
-      ...(a.method ? [{ label: 'Method', value: <MethodPill method={a.method} /> }] : []),
-      ...(a.status ? [{ label: 'Status', value: <StatusCode status={a.status} /> }] : []),
-      ...(a.duration_ms ? [{ label: 'Took', value: <Duration ms={a.duration_ms} /> }] : []),
-      { label: 'At', value: <RelativeTime iso={detail.entry.modified} /> },
+      ...(a.method ? [{ label: dm('services.activityLog.method'), value: <MethodPill method={a.method} /> }] : []),
+      ...(a.status ? [{ label: msg('common.status'), value: <StatusCode status={a.status} /> }] : []),
+      ...(a.duration_ms ? [{ label: dm('services.activityLog.took'), value: <Duration ms={a.duration_ms} /> }] : []),
+      { label: dm('services.activityLog.at'), value: <RelativeTime iso={detail.entry.modified} /> },
     ];
   },
   preview: (detail) => (detail.entry.kind === 'item' ? <RequestPreview detail={detail} /> : null),

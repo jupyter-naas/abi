@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Globe, Image as ImageIcon, LogIn, Network, Palette, RefreshCw, RotateCcw, Save } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { msg, UserError, useText, type Text } from '@/i18n/message';
 import { getApiUrl } from '@/lib/config';
 import { OrgSettingsPageHeader } from '@/app/organizations/[orgId]/settings/components/org-settings-page-header';
 import { ColorChoices } from '@/components/settings/color-choices';
@@ -12,6 +14,7 @@ import { useTenantStatus } from '@/contexts/tenant-context';
 import { usePageDraft } from '@/hooks/use-page-state';
 import { usePlatformSettingsAccess } from '@/hooks/use-platform-settings-access';
 import { authFetch } from '@/stores/auth';
+import { readApiError } from '../lib/page-helpers';
 import {
   configuredColors,
   PLATFORM_GENERAL_DRAFT,
@@ -41,6 +44,7 @@ const SECTION_ICONS: Record<SiteSection['id'], typeof Globe> = {
 };
 
 function Value({ value }: { value: SiteValue }) {
+  const t = useTranslations('settings.platform.general');
   switch (value.kind) {
     case 'unset':
       return <span className="platform-general-unset">—</span>;
@@ -70,18 +74,8 @@ function Value({ value }: { value: SiteValue }) {
         </span>
       );
     case 'flag':
-      return <span className="platform-general-text">{value.on ? 'Shown' : 'Hidden'}</span>;
+      return <span className="platform-general-text">{value.on ? t('shown') : t('hidden')}</span>;
   }
-}
-
-async function readApiError(response: Response, fallback: string): Promise<string> {
-  try {
-    const data = await response.json();
-    if (typeof data?.detail === 'string') return data.detail;
-  } catch {
-    // not JSON
-  }
-  return fallback;
 }
 
 /**
@@ -91,6 +85,9 @@ async function readApiError(response: Response, fallback: string): Promise<strin
  * the configuration's, saved with the page's Save, kept as a draft until then.
  */
 export default function PlatformGeneralPage() {
+  const t = useTranslations('settings.platform.general');
+  const tc = useTranslations('common');
+  const text = useText();
   const [site, setSite] = useState<SiteIdentity | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -103,7 +100,7 @@ export default function PlatformGeneralPage() {
   const dirty = canEdit && draft.dirty.length > 0;
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<Text | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -113,11 +110,11 @@ export default function PlatformGeneralPage() {
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       setSite((await response.json()) as SiteIdentity);
     } catch {
-      setError('The site identity could not be read.');
+      setError(t('readFailed'));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     void load();
@@ -136,7 +133,10 @@ export default function PlatformGeneralPage() {
           ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request.body) }
           : {}),
       });
-      if (!response.ok) throw new Error(await readApiError(response, 'The colors could not be saved.'));
+      if (!response.ok) {
+        const reason = await readApiError(response, msg('settings.platform.general.saveFailed'));
+        throw typeof reason === 'string' ? new Error(reason) : new UserError(reason);
+      }
       const next = (await response.json()) as SiteIdentity;
       draft.discard();
       setSite(next);
@@ -145,7 +145,13 @@ export default function PlatformGeneralPage() {
       setSaved(true);
       setTimeout(() => setSaved(false), 2000);
     } catch (err) {
-      setSaveError(err instanceof Error ? err.message : 'The colors could not be saved.');
+      setSaveError(
+        err instanceof UserError
+          ? err.text
+          : err instanceof Error
+            ? err.message
+            : msg('settings.platform.general.saveFailed')
+      );
     } finally {
       setSaving(false);
     }
@@ -167,8 +173,8 @@ export default function PlatformGeneralPage() {
   return (
     <div className="platform-general-page">
       <OrgSettingsPageHeader
-        title="General"
-        subtitle="The identity every organization on this platform shares: colors, name, logo, sign-in page and addresses"
+        title={t('title')}
+        subtitle={t('subtitle')}
         actions={
           <>
             <button
@@ -177,8 +183,8 @@ export default function PlatformGeneralPage() {
               data-action="refresh"
               onClick={() => void load()}
               disabled={loading}
-              title="Refresh"
-              aria-label="Refresh"
+              title={tc('refresh')}
+              aria-label={tc('refresh')}
             >
               <RefreshCw size={16} />
             </button>
@@ -194,25 +200,29 @@ export default function PlatformGeneralPage() {
                 }
               >
                 <Save size={16} />
-                {saved ? 'Saved!' : saving ? 'Saving...' : 'Save changes'}
+                {saved ? tc('savedBang') : saving ? t('saving') : tc('saveChanges')}
               </button>
             ) : null}
           </>
         }
       />
 
-      {saveError ? <Notice tone="error">{saveError}</Notice> : null}
+      {saveError ? <Notice tone="error">{text(saveError)}</Notice> : null}
       {dirty ? (
         <div className="org-settings-general-draft" role="status">
           <p className="org-settings-general-draft-text">
             {draft.conflicts.length > 0
-              ? `Changed elsewhere since you began editing: ${draft.conflicts
-                  .map((f) => ({ primary_color: 'Primary', accent_color: 'Accent', customized: 'Reset' })[f] ?? f)
-                  .join(', ')}. Saving keeps your version.`
-              : 'Unsaved changes.'}
+              ? t('conflicts', {
+                  fields: draft.conflicts
+                    .map((f) =>
+                      f === 'primary_color' || f === 'accent_color' || f === 'customized' ? t(`conflictFields.${f}`) : f
+                    )
+                    .join(', '),
+                })
+              : tc('unsavedChanges')}
           </p>
           <button type="button" onClick={discard} className="org-settings-general-draft-discard">
-            Discard changes
+            {tc('discardChanges')}
           </button>
         </div>
       ) : null}
@@ -222,7 +232,7 @@ export default function PlatformGeneralPage() {
           <div className="account-profile-avatar-wrapper">
             {site.logo_url?.trim() ? (
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={site.logo_url} alt="Platform logo" className="account-profile-avatar-image platform-general-logo" />
+              <img src={site.logo_url} alt={t('logoAlt')} className="account-profile-avatar-image platform-general-logo" />
             ) : (
               <div
                 className="account-profile-avatar-placeholder platform-general-logo"
@@ -236,28 +246,28 @@ export default function PlatformGeneralPage() {
           <div className="min-w-0">
             <h3 className="account-profile-avatar-info-name">{siteName(site)}</h3>
             <p className="account-profile-avatar-info-email">
-              {webAddress ? `${webAddress.replace(/^https?:\/\//, '')} · ` : ''}Shared by every organization
+              {webAddress
+                ? t('sharedAt', { address: webAddress.replace(/^https?:\/\//, '') })
+                : t('shared')}
             </p>
             <p className="account-profile-avatar-info-hint">
-              Set in the platform configuration, under <code>tenant:</code>, and applied at the next start; the
-              colors are set here, over the configuration&apos;s. An organization&apos;s own logo and colors, in its
-              Branding settings, take over inside it, and a workspace&apos;s colors inside the workspace.
+              {t.rich('identityHint', { code: (chunks) => <code>{chunks}</code> })}
             </p>
           </div>
         </div>
       ) : null}
 
-      {loading && !site ? <div className="org-settings-loading">Loading…</div> : null}
+      {loading && !site ? <div className="org-settings-loading">{tc('loading')}</div> : null}
 
       {site && colors ? (
         <Card
           title={
             <span className="flex items-center gap-2">
               <Palette size={16} className="text-muted-foreground" />
-              Colors
+              {t('colors')}
             </span>
           }
-          description="The platform's own screens: Platform Settings, the sign-in page, the page with no workspace."
+          description={t('colorsHint')}
           actions={
             canEdit ? (
               <button
@@ -266,18 +276,18 @@ export default function PlatformGeneralPage() {
                 data-action="reset-colors"
                 onClick={() => draft.set(configuredColors(site))}
                 disabled={!colors.customized || saving}
-                title="Back to the configuration's colors (tenant:)"
+                title={t('resetTitle')}
               >
                 <RotateCcw size={14} />
-                Reset to configuration
+                {t('reset')}
               </button>
             ) : undefined
           }
         >
           <div className="space-y-6">
             <Field
-              label="Primary Color"
-              hint={`Current: ${colors.primary_color}${colors.customized ? '' : ' (configuration)'}`}
+              label={t('primaryColor')}
+              hint={t('current', { color: colors.primary_color, configured: colors.customized ? 'no' : 'yes' })}
             >
               <div data-platform-colors="primary">
                 <ColorChoices
@@ -290,8 +300,8 @@ export default function PlatformGeneralPage() {
               </div>
             </Field>
             <Field
-              label="Accent Color"
-              hint={`Current: ${colors.accent_color}${colors.customized ? '' : ' (configuration)'}`}
+              label={t('accentColor')}
+              hint={t('current', { color: colors.accent_color, configured: colors.customized ? 'no' : 'yes' })}
             >
               <div data-platform-colors="accent">
                 <ColorChoices
@@ -318,15 +328,15 @@ export default function PlatformGeneralPage() {
             title={
               <span className="flex items-center gap-2">
                 <Icon size={16} className="text-muted-foreground" />
-                {section.title}
+                {t(`sections.${section.id}`)}
               </span>
             }
           >
             <dl className="platform-general-rows">
               {section.rows.map((row) => (
-                <div key={row.label} className="platform-general-row">
+                <div key={row.id} className="platform-general-row">
                   <dt className="platform-general-label">
-                    {row.label}
+                    {t(`rows.${row.id}`)}
                     {row.key ? <code className="platform-general-key">{row.key}</code> : null}
                   </dt>
                   <dd className="platform-general-value">

@@ -6,6 +6,7 @@
  * changes, and the "Unsaved changes / Discard changes" bar floating at the bottom of the window. The edits themselves
  * are the page's, kept with `usePageDraft`.
  */
+import { useTranslations } from 'next-intl';
 import { Save } from 'lucide-react';
 import { SettingsBackButton } from '@/components/settings/settings-ui';
 // The unsaved-changes bar of the General pages, and their Save button.
@@ -19,7 +20,7 @@ export function FormSaveButton({
   saving,
   saved = false,
   onSave,
-  label = 'Save changes',
+  label,
   action = 'save',
   disabled = false,
 }: {
@@ -33,6 +34,8 @@ export function FormSaveButton({
   /** Beyond `dirty`: a form that cannot be sent yet (a required field left empty), or read-only. */
   disabled?: boolean;
 }) {
+  const t = useTranslations('settings.workspace.shared.instanceForm');
+  const tc = useTranslations('common');
   return (
     <button
       type="button"
@@ -42,7 +45,7 @@ export function FormSaveButton({
       className={saved ? 'org-settings-primary-button org-settings-primary-button-saved' : 'org-settings-primary-button'}
     >
       <Save size={16} />
-      {saved ? 'Saved!' : saving ? 'Saving...' : label}
+      {saved ? tc('savedBang') : saving ? t('saving') : (label ?? tc('saveChanges'))}
     </button>
   );
 }
@@ -60,16 +63,18 @@ export function UnsavedBar({
   onDiscard: () => void;
   disabled?: boolean;
 }) {
+  const t = useTranslations('settings.workspace.shared.instanceForm');
+  const tCommon = useTranslations('common');
   if (!show) return null;
   return (
     <div className="org-settings-general-draft" role="status" data-unsaved-bar="">
       <p className="org-settings-general-draft-text">
         {conflicts.length > 0
-          ? `Changed elsewhere since you began editing: ${conflicts.join(', ')}. Saving keeps your version.`
-          : 'Unsaved changes.'}
+          ? t('conflicts', { fields: conflicts.join(', ') })
+          : tCommon('unsavedChanges')}
       </p>
       <button type="button" onClick={onDiscard} disabled={disabled} className="org-settings-general-draft-discard" data-action="discard">
-        Discard changes
+        {tCommon('discardChanges')}
       </button>
     </div>
   );

@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { ORG, WS, attachment } from '../access-fixtures';
 import { principal } from '../service-fixtures';
-import { holdingRows, levelLabel, roleTargetOf } from './holdings-model';
+import { holdingRows, levelText, roleTargetOf } from './holdings-model';
+import { say } from '../text.testkit';
+
+const levelLabel = (scope: string | null | undefined, names?: Record<string, string>) => say(levelText(scope, names));
 
 const DEMO = 'abi:nexus:organization/demo-org/nexus:workspace/demo';
 const names = { [ORG]: 'Acme', [WS]: 'Sales', 'abi:nexus:organization/demo-org': 'Demo org', [DEMO]: 'Ontology demo' };

@@ -9,6 +9,8 @@
 import React, { useEffect, useMemo } from 'react';
 import { Boxes, LayoutGrid, Search } from 'lucide-react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { useFormatter, useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
 import { cn } from '@/lib/utils';
 import { useIsMobile } from '@/hooks/use-is-mobile';
 import { SearchPicker } from '@/components/shell/sidebar/search-picker';
@@ -18,17 +20,23 @@ import {
   groupByModel,
   matchesModelDimension,
   modelDimensionOptions,
-  NO_MODEL,
   NO_MODEL_CHOICE,
 } from '@/components/vectors/vectors-model';
 import { useVectorsStore } from '@/stores/vectors';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { CollapsibleSection } from '@/components/shell/sidebar/collapsible-section';
+import { useNavText } from '@/components/shell/nav-registry';
 import { getWorkspacePath } from '@/components/shell/sidebar/utils';
 import { parseVectorsRoute, vectorsCatalogPath, vectorsCollectionPath } from '../lib/vectors-route';
 import './vectors-section.css';
 
 export function VectorsCollectionList({ dense }: { dense?: boolean }) {
+  // The shell renders this outside the Vectors route: its words are the shell's.
+  const t = useTranslations('shell.sidebar.vectors');
+  const tc = useTranslations('common');
+  const format = useFormatter();
+  const text = useText();
+  const noModel = t('noModel');
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -53,17 +61,18 @@ export function VectorsCollectionList({ dense }: { dense?: boolean }) {
   const modelItems = useMemo(
     () => [
       ...options.models.map((model) => ({ value: model, label: model })),
-      ...(options.noModel ? [{ value: NO_MODEL_CHOICE, label: NO_MODEL }] : []),
+      ...(options.noModel ? [{ value: NO_MODEL_CHOICE, label: noModel }] : []),
     ],
-    [options],
+    [options, noModel],
   );
   const dimensionItems = useMemo(
-    () => options.dimensions.map((dimension) => ({ value: String(dimension), label: formatCount(dimension) })),
-    [options],
+    () => options.dimensions.map((dimension) => ({ value: String(dimension), label: formatCount(dimension, format) })),
+    [options, format],
   );
   const modelLabel =
-    modelDimension.model === '' ? 'All models' : modelDimension.model === NO_MODEL_CHOICE ? NO_MODEL : modelDimension.model;
-  const dimensionLabel = modelDimension.dimension === '' ? 'All dimensions' : formatCount(Number(modelDimension.dimension));
+    modelDimension.model === '' ? t('allModels') : modelDimension.model === NO_MODEL_CHOICE ? noModel : modelDimension.model;
+  const dimensionLabel =
+    modelDimension.dimension === '' ? t('allDimensions') : formatCount(Number(modelDimension.dimension), format);
   // One choice each: picking the chosen one again goes back to all.
   const pickModel = (model: string) => setModelDimension({ model: model === modelDimension.model ? '' : model });
   const pickDimension = (dimension: string) =>
@@ -72,13 +81,13 @@ export function VectorsCollectionList({ dense }: { dense?: boolean }) {
     () => filterCollections(mine, query).filter((c) => matchesModelDimension(c, modelDimension)),
     [mine, query, modelDimension],
   );
-  const groups = useMemo(() => groupByModel(shown), [shown]);
+  const groups = useMemo(() => groupByModel(shown, noModel), [shown, noModel]);
 
   let body: React.ReactNode;
-  if (loading && mine.length === 0) body = <p className="vectors-section-empty">Loading collections…</p>;
-  else if (error) body = <p className="vectors-section-empty">{error}</p>;
-  else if (mine.length === 0) body = <p className="vectors-section-empty">No collections yet</p>;
-  else if (shown.length === 0) body = <p className="vectors-section-empty">No collection matches</p>;
+  if (loading && mine.length === 0) body = <p className="vectors-section-empty">{t('loading')}</p>;
+  else if (error) body = <p className="vectors-section-empty">{text(error)}</p>;
+  else if (mine.length === 0) body = <p className="vectors-section-empty">{t('empty')}</p>;
+  else if (shown.length === 0) body = <p className="vectors-section-empty">{t('noMatch')}</p>;
   else
     body = (
       <div className="vectors-section-list">
@@ -104,8 +113,8 @@ export function VectorsCollectionList({ dense }: { dense?: boolean }) {
             >
               <Boxes size={14} className="vectors-section-row__icon" aria-hidden="true" />
               <span className="vectors-section-row__label">{collection.name}</span>
-              <span className="vectors-section-row__count" title="Vectors">
-                {formatCount(collection.vectors)}
+              <span className="vectors-section-row__count" title={tc('vectors')}>
+                {formatCount(collection.vectors, format)}
               </span>
             </button>
           );
@@ -124,7 +133,7 @@ export function VectorsCollectionList({ dense }: { dense?: boolean }) {
         onClick={() => router.push(vectorsCatalogPath(workspaceId))}
       >
         <LayoutGrid size={14} aria-hidden="true" />
-        <span>All collections</span>
+        <span>{t('allCollections')}</span>
       </button>
       {mine.length > 0 && (
         <div className="vectors-section-filters search-picker-stack">
@@ -138,8 +147,8 @@ export function VectorsCollectionList({ dense }: { dense?: boolean }) {
             loading={false}
             error={null}
             label={modelLabel}
-            noun="models"
-            allLabel="All models"
+            noun={t('modelsNoun')}
+            allLabel={t('allModels')}
           />
           <SearchPicker
             key={`dimensions:${workspaceId}`}
@@ -151,8 +160,8 @@ export function VectorsCollectionList({ dense }: { dense?: boolean }) {
             loading={false}
             error={null}
             label={dimensionLabel}
-            noun="dimensions"
-            allLabel="All dimensions"
+            noun={t('dimensionsNoun')}
+            allLabel={t('allDimensions')}
           />
         </div>
       )}
@@ -161,8 +170,8 @@ export function VectorsCollectionList({ dense }: { dense?: boolean }) {
           <label className="relative block">
             <Search size={13} className="absolute left-2 top-2.5 text-muted-foreground" />
             <input
-              aria-label="Search collections"
-              placeholder="Search collections…"
+              aria-label={t('searchLabel')}
+              placeholder={t('searchPlaceholder')}
               value={query}
               onChange={(event) => setSearchQuery(event.target.value)}
               className="w-full rounded-md border bg-background py-2 pl-7 pr-2 text-xs"
@@ -176,6 +185,7 @@ export function VectorsCollectionList({ dense }: { dense?: boolean }) {
 }
 
 export function VectorsSection({ collapsed, detailOnly }: { collapsed: boolean; detailOnly?: boolean }) {
+  const nav = useNavText();
   const router = useRouter();
   const isMobile = useIsMobile();
   const workspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
@@ -183,8 +193,8 @@ export function VectorsSection({ collapsed, detailOnly }: { collapsed: boolean; 
     <CollapsibleSection
       id="vectors"
       icon={<Boxes size={18} />}
-      label="Vectors"
-      description="Vector collections: inspect and search embeddings"
+      label={nav.label('vectors')}
+      description={nav.description('vectors')}
       href={getWorkspacePath(workspaceId, '/vectors')}
       collapsed={collapsed}
       detailOnly={detailOnly}

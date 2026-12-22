@@ -1,4 +1,4 @@
-import { accountSettingsNav } from './nav';
+import { ACCOUNT_SECTIONS, type AccountSection } from './nav';
 
 export const ACCOUNT_INDEX = '/account';
 
@@ -9,27 +9,24 @@ export interface AccountRoute {
   isDetail: boolean;
   /** Section slug from the URL, or null for the index. */
   section: string | null;
-  /** Human label for the active section, if any. */
-  sectionLabel: string | null;
+  /** The active section, if any: its name is `shell.accountNav.<sectionId>`. */
+  sectionId: AccountSection | null;
 }
 
-const navBySlug = Object.fromEntries(
-  accountSettingsNav.map((item) => {
-    const slug = item.href.replace(`${ACCOUNT_INDEX}/`, '');
-    return [slug, item.label];
-  })
+const sectionBySlug: Record<string, AccountSection> = Object.fromEntries(
+  ACCOUNT_SECTIONS.map((item) => [item.href.replace(`${ACCOUNT_INDEX}/`, ''), item.id]),
 );
 
 const ACCOUNT_SEGMENT = /^\/account(?:\/([^/?#]+))?(?:[/?#]|$)/;
 
 export function parseAccountRoute(pathname: string | null | undefined): AccountRoute {
   if (!pathname) {
-    return { isAccountRoute: false, isDetail: false, section: null, sectionLabel: null };
+    return { isAccountRoute: false, isDetail: false, section: null, sectionId: null };
   }
 
   const match = ACCOUNT_SEGMENT.exec(pathname);
   if (!match) {
-    return { isAccountRoute: false, isDetail: false, section: null, sectionLabel: null };
+    return { isAccountRoute: false, isDetail: false, section: null, sectionId: null };
   }
 
   const section = match[1] ?? null;
@@ -37,6 +34,6 @@ export function parseAccountRoute(pathname: string | null | undefined): AccountR
     isAccountRoute: true,
     isDetail: section !== null,
     section,
-    sectionLabel: section ? navBySlug[section] ?? null : null,
+    sectionId: section ? sectionBySlug[section] ?? null : null,
   };
 }

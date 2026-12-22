@@ -3,6 +3,8 @@ import {
   MessageSquare, Network, Presentation, Search, Settings, SquareKanban, Store, Table2,
   type LucideIcon,
 } from 'lucide-react';
+import { useMemo } from 'react';
+import { useTranslations } from 'next-intl';
 import type { FeatureKey } from '@/lib/feature-access';
 import type { SidebarSection } from '@/stores/workspace';
 import { VectorsIcon } from '@/components/vectors/vectors-icon';
@@ -19,11 +21,12 @@ export type PhonePlace = 'tab' | 'more';
 
 export type NavFeatureId = Exclude<SidebarSection, 'workspaces'>;
 
+/**
+ * Its name and the dock's tooltip are in the catalog, by id (`shell.nav.items.<id>.label` and
+ * `.description`): read them with `useNavText()`, or `navLabelKey(id)` where a key is wanted.
+ */
 export interface NavFeature {
   id: NavFeatureId;
-  label: string;
-  /** The dock's tooltip. */
-  description: string;
   icon: LucideIcon;
   /** The feature's pages, under the workspace: a page under it is the feature's. */
   href: string;
@@ -50,28 +53,58 @@ export interface NavFeature {
  * person's own order.
  */
 export const NAV_FEATURES: readonly NavFeature[] = [
-  { id: 'chat', label: 'Chat', description: 'Conversations with Abi and your team', icon: MessageSquare, href: '/chat', feature: 'chat', dock: 'nav', mobile: 'full', phone: 'tab' },
-  { id: 'apps', label: 'Apps', description: 'Installed and available apps', icon: LayoutGrid, href: '/apps', dock: 'nav', mobile: 'read', phone: 'tab', phoneFlag: 'apps' },
-  { id: 'files', label: 'Files', description: 'Browse and manage workspace files', icon: Files, href: '/files', feature: 'files', dock: 'nav', mobile: 'full', phone: 'tab' },
-  { id: 'home', label: 'Home', description: 'Workspace overview and shortcuts', icon: Home, href: '/home', dock: 'nav', mobile: 'read', phone: 'more' },
-  { id: 'search', label: 'Search', description: 'Search people, organizations and more', icon: Search, href: '/search', feature: 'search', dock: 'nav', mobile: 'full', phone: 'more' },
-  { id: 'documents', label: 'Documents', description: 'Create and edit rich documents', icon: FileText, href: '/documents', feature: 'documents', dock: 'nav', mobile: 'read', phone: 'more' },
-  { id: 'slides', label: 'Slides', description: 'Create and edit presentation decks', icon: Presentation, href: '/slides', feature: 'slides', dock: 'nav', mobile: 'read', phone: 'more' },
-  { id: 'sheets', label: 'Sheets', description: 'Spreadsheets with HTML source and XLSX export', icon: Table2, href: '/sheets', feature: 'sheets', dock: 'nav', mobile: 'read', phone: 'more' },
-  { id: 'maps', label: 'Maps', description: 'Geographic and network presence maps', icon: MapIcon, href: '/maps', feature: 'maps', dock: 'nav', mobile: 'read', phone: 'more' },
+  { id: 'chat', icon: MessageSquare, href: '/chat', feature: 'chat', dock: 'nav', mobile: 'full', phone: 'tab' },
+  { id: 'apps', icon: LayoutGrid, href: '/apps', dock: 'nav', mobile: 'read', phone: 'tab', phoneFlag: 'apps' },
+  { id: 'files', icon: Files, href: '/files', feature: 'files', dock: 'nav', mobile: 'full', phone: 'tab' },
+  { id: 'home', icon: Home, href: '/home', dock: 'nav', mobile: 'read', phone: 'more' },
+  { id: 'search', icon: Search, href: '/search', feature: 'search', dock: 'nav', mobile: 'full', phone: 'more' },
+  { id: 'documents', icon: FileText, href: '/documents', feature: 'documents', dock: 'nav', mobile: 'read', phone: 'more' },
+  { id: 'slides', icon: Presentation, href: '/slides', feature: 'slides', dock: 'nav', mobile: 'read', phone: 'more' },
+  { id: 'sheets', icon: Table2, href: '/sheets', feature: 'sheets', dock: 'nav', mobile: 'read', phone: 'more' },
+  { id: 'maps', icon: MapIcon, href: '/maps', feature: 'maps', dock: 'nav', mobile: 'read', phone: 'more' },
   // Not in D1 (the work platform was not audited): read, like the other boards.
-  { id: 'tasks', label: 'Tasks', description: 'Project tasks in weekly iterations', icon: SquareKanban, href: '/tasks', feature: 'tasks', dock: 'nav', mobile: 'read', phone: 'more' },
-  { id: 'orchestrations', label: 'Orchestrations', description: 'Jobs and workflows: schedules, runs and failures', icon: Network, href: '/orchestrations', feature: 'orchestrations', dock: 'nav', mobile: 'read', phone: 'more' },
-  { id: 'marketplace', label: 'Marketplace', description: 'Discover and install new apps', icon: Store, href: '/marketplace', feature: 'marketplace', dock: 'nav', mobile: 'read', phone: 'more' },
-  { id: 'ontology', label: 'Ontology', description: 'Explore ontology classes and relations', icon: BrainCircuit, href: '/ontology', feature: 'ontology', dock: 'nav', mobile: 'desktop-only' },
-  { id: 'graph', label: 'Knowledge Graph', description: 'Browse the knowledge graph', icon: GraphStar, href: '/graph', home: '/graph/explorer', feature: 'graph', dock: 'nav', mobile: 'desktop-only' },
-  { id: 'datasets', label: 'Datasets', description: 'Manage structured datasets', icon: Database, href: '/datasets', feature: 'datasets', dock: 'nav', mobile: 'desktop-only' },
-  { id: 'vectors', label: 'Vectors', description: 'Vector collections: inspect and search embeddings', icon: VectorsIcon, href: '/vectors', feature: 'vectors', dock: 'nav', mobile: 'desktop-only' },
-  { id: 'code', label: 'Code', description: 'Code editor and repositories', icon: Code, href: '/code', feature: 'code', dock: 'nav', mobile: 'desktop-only' },
+  { id: 'tasks', icon: SquareKanban, href: '/tasks', feature: 'tasks', dock: 'nav', mobile: 'read', phone: 'more' },
+  { id: 'orchestrations', icon: Network, href: '/orchestrations', feature: 'orchestrations', dock: 'nav', mobile: 'read', phone: 'more' },
+  { id: 'marketplace', icon: Store, href: '/marketplace', feature: 'marketplace', dock: 'nav', mobile: 'read', phone: 'more' },
+  { id: 'ontology', icon: BrainCircuit, href: '/ontology', feature: 'ontology', dock: 'nav', mobile: 'desktop-only' },
+  { id: 'graph', icon: GraphStar, href: '/graph', home: '/graph/explorer', feature: 'graph', dock: 'nav', mobile: 'desktop-only' },
+  { id: 'datasets', icon: Database, href: '/datasets', feature: 'datasets', dock: 'nav', mobile: 'desktop-only' },
+  { id: 'vectors', icon: VectorsIcon, href: '/vectors', feature: 'vectors', dock: 'nav', mobile: 'desktop-only' },
+  { id: 'code', icon: Code, href: '/code', feature: 'code', dock: 'nav', mobile: 'desktop-only' },
   // The last Settings page visited, at every level. On a phone, Account only (D3): the
   // workspace, organization and platform levels are desktop-only.
-  { id: 'settings', label: 'Settings', description: 'Account, workspace, organization and platform settings', icon: Settings, href: '/settings', dock: 'bottom', mobile: 'full', phone: 'more' },
+  { id: 'settings', icon: Settings, href: '/settings', dock: 'bottom', mobile: 'full', phone: 'more' },
 ];
+
+/** What the navigation names: its features, and the desktop-only pages that are not one (Verticals). */
+export type NavLabelId = NavFeatureId | 'verticals';
+
+/** The catalog key of a navigation name, for code that translates it elsewhere (quick open, a `Message`). */
+export function navLabelKey<Id extends NavLabelId>(id: Id) {
+  return `shell.nav.items.${id}.label` as const;
+}
+
+/** The catalog key of a feature's description (the dock's tooltip). */
+export function navDescriptionKey<Id extends NavFeatureId>(id: Id) {
+  return `shell.nav.items.${id}.description` as const;
+}
+
+/**
+ * In a component: the navigation's names and descriptions in the page's language. `section`
+ * names any column of the dock, the Workspaces directory included (the top bar's title, a drawer).
+ */
+export function useNavText() {
+  const t = useTranslations('shell.nav.items');
+  const tc = useTranslations('common');
+  return useMemo(
+    () => ({
+      label: (id: NavLabelId) => t(`${id}.label`),
+      description: (id: NavFeatureId) => t(`${id}.description`),
+      section: (id: SidebarSection) => (id === 'workspaces' ? tc('workspaces') : t(`${id}.label`)),
+    }),
+    [t, tc],
+  );
+}
 
 const BY_ID = new Map<NavFeatureId, NavFeature>(NAV_FEATURES.map((entry) => [entry.id, entry]));
 
@@ -119,8 +152,8 @@ export function isNavFeaturePath(entry: Pick<NavFeature, 'href'>, pathname: stri
   return pathname === base || pathname.startsWith(`${base}/`);
 }
 
-/** What the desktop-only gate names: the feature, and its icon. */
-export type DesktopOnlyFeature = { label: string; icon: LucideIcon };
+/** What the desktop-only gate names: the feature (its name is `shell.nav.items.<id>.label`), and its icon. */
+export type DesktopOnlyFeature = { id: NavLabelId; icon: LucideIcon };
 
 /**
  * What a phone gates: the registry's desktop-only features, then the pages that are not a
@@ -128,7 +161,7 @@ export type DesktopOnlyFeature = { label: string; icon: LucideIcon };
  */
 const DESKTOP_ONLY_PAGES: readonly (DesktopOnlyFeature & Pick<NavFeature, 'href'>)[] = [
   ...NAV_FEATURES.filter((entry) => entry.mobile === 'desktop-only'),
-  { label: 'Verticals', icon: Boxes, href: '/verticals' },
+  { id: 'verticals', icon: Boxes, href: '/verticals' },
 ];
 
 /**

@@ -97,6 +97,7 @@ class WorkspaceSecondaryAdapterPostgres(WorkspacePermissionPort):
             font_family=model.font_family,
             description=model.description,
             workspace_group=model.workspace_group,
+            language=model.language,
             catalog_seed=parse_catalog_seed(getattr(model, "catalog_seed", None)),
             created_at=model.created_at,
             updated_at=model.updated_at,
@@ -120,7 +121,7 @@ class WorkspaceSecondaryAdapterPostgres(WorkspacePermissionPort):
         )
 
     async def _apply_organizations(self, rows: list[WorkspaceRecord]) -> list[WorkspaceRecord]:
-        """Each workspace's organization: its name, slug and logos."""
+        """Each workspace's organization: its name, slug, logos and language."""
         org_ids = {row.organization_id for row in rows if row.organization_id}
         if not org_ids:
             return rows
@@ -132,6 +133,7 @@ class WorkspaceSecondaryAdapterPostgres(WorkspacePermissionPort):
                 OrganizationModel.slug,
                 OrganizationModel.logo_url,
                 OrganizationModel.logo_rectangle_url,
+                OrganizationModel.default_language,
             ).where(OrganizationModel.id.in_(org_ids))
         )
         organizations = {org_id: rest for org_id, *rest in org_res.all()}
@@ -144,6 +146,7 @@ class WorkspaceSecondaryAdapterPostgres(WorkspacePermissionPort):
                     row.organization_slug,
                     row.organization_logo_url,
                     row.organization_logo_rectangle_url,
+                    row.organization_language,
                 ) = found
         return rows
 
@@ -238,6 +241,9 @@ class WorkspaceSecondaryAdapterPostgres(WorkspacePermissionPort):
         if updates.workspace_group is not None:
             # A blank group clears it (the workspace lists under "Others").
             workspace.workspace_group = updates.workspace_group.strip() or None
+        if updates.language is not None:
+            # "" is Not set: the organization's language applies.
+            workspace.language = updates.language or None
         if updates.owner_id is not None and updates.owner_id != workspace.owner_id:
             # The owner's role is IAM's: the service moves it (``update_workspace``).
             workspace.owner_id = updates.owner_id

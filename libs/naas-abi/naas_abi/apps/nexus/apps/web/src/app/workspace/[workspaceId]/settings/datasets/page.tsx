@@ -6,6 +6,7 @@
  * holders (`?policy=`), laid out as Settings › Users.
  */
 import { Suspense } from 'react';
+import { useTranslations } from 'next-intl';
 import { useParams, useSearchParams } from 'next/navigation';
 import { Loading } from '@/components/ui/spinner';
 import { policyOfSearch } from '@/components/settings/settings-policy';
@@ -30,8 +31,9 @@ function Datasets() {
 }
 
 export default function DatasetsSettingsPage() {
+  const t = useTranslations('settings.workspace.datasets');
   return (
-    <Suspense fallback={<Loading label="Loading datasets…" />}>
+    <Suspense fallback={<Loading label={t('loading')} />}>
       <Datasets />
     </Suspense>
   );

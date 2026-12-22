@@ -10,6 +10,7 @@
  * graph centres on.
  */
 import { useMemo, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import type { PlatformEvent } from '@/app/settings/system/events/bfo-event-projection';
 import { buildEventGraphModel, emptyFilters, type GraphFilters } from '@/app/settings/system/events/event-graph-model';
 import { EventGraphCanvas, useGraphParams } from './graph-canvas';
@@ -37,9 +38,11 @@ export function EventsGraph({
     [rows, graphFilters, focusUri, params.processCount],
   );
   const drawn = model.nodes.filter((node) => node.isProcess).length;
+  const t = useTranslations('activity.graph');
+  const tc = useTranslations('common');
 
   return (
-    <div className="activity-graph-view" aria-label="Graph" data-activity-graph="">
+    <div className="activity-graph-view" aria-label={tc('graph')} data-activity-graph="">
       <div className="activity-graph-canvas">
         <EventGraphCanvas
           model={model}
@@ -57,7 +60,7 @@ export function EventsGraph({
         />
       </div>
       <span className="activity-graph-count" data-graph-count="">
-        {drawn} of {model.matchedProcessCount} processes drawn, from the {rows.length.toLocaleString('en-US')} newest events
+        {t('count', { drawn, matched: model.matchedProcessCount, rows: rows.length })}
       </span>
     </div>
   );

@@ -7,7 +7,9 @@
  * asked first. The items come from `useModuleItems`.
  */
 import { StatusLine } from '@/components/ui/status-line';
-import type { MouseEvent } from 'react';
+import { useMemo, type MouseEvent } from 'react';
+import { useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
 import { AlertCircle } from 'lucide-react';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Notice } from '@/components/ui/notice';
@@ -17,16 +19,20 @@ import { moduleItemKey, type ModuleItem } from './module-items-model';
 import type { ModuleItems } from './use-module-items';
 
 /** The batch actions: enable the items selected, or disable them. */
-export const ENABLE_ACTIONS = onOffActions({ on: 'Enable', off: 'Disable' }, (on) =>
-  on
-    ? 'They are enabled in one save.'
-    : 'They are disabled in one save; a module enabled whole goes item by item, its other items kept.'
-);
+export function useEnableActions() {
+  const t = useTranslations('settings.workspace.shared.moduleItems');
+  return useMemo(
+    () => onOffActions({ on: t('enable'), off: t('disable') }, (on) => (on ? t('onDetail') : t('offDetail'))),
+    [t]
+  );
+}
 
 const stop = (event: MouseEvent) => event.stopPropagation();
 
 /** What a save did, why it failed, and whether the policy may change here. */
 export function ModuleItemsStatus({ state }: { state: ModuleItems }) {
+  const t = useTranslations('settings.workspace.shared.moduleItems');
+  const text = useText();
   const edited = state.offer?.policy ?? state.offer?.access_policy ?? null;
   return (
     <>
@@ -40,7 +46,7 @@ export function ModuleItemsStatus({ state }: { state: ModuleItems }) {
         <UnnarrowedNotice policy={edited?.name} />
       ) : state.offer && !state.editable ? (
         <Notice tone="info">
-          {edited ? `Read-only: IAM does not let you change ${edited.name}.` : noAccessPolicyText(state.target)}
+          {edited ? t('readOnly', { name: edited.name }) : text(noAccessPolicyText(state.target))}
         </Notice>
       ) : null}
     </>
@@ -64,11 +70,12 @@ export function EnabledCell({
   label: string;
   builtHere?: boolean;
 }) {
+  const t = useTranslations('settings.workspace.shared.moduleItems');
   if (builtHere) {
     return (
       <td data-field="enabled" onClick={stop}>
         <span className="text-xs text-muted-foreground" data-enabled-always="">
-          Always enabled
+          {t('alwaysEnabled')}
         </span>
       </td>
     );
@@ -80,8 +87,8 @@ export function EnabledCell({
           <Checkbox
             checked
             disabled
-            aria-label={`${label} is enabled`}
-            title="Not among the module items this policy sets"
+            aria-label={t('isEnabled', { label })}
+            title={t('notSet')}
             data-enabled=""
           />
         ) : null}
@@ -94,9 +101,9 @@ export function EnabledCell({
         checked={item.offered}
         // Enabling needs the right to give its module here.
         disabled={!state.editable || state.saving || (!item.grantable && !item.offered)}
-        aria-label={`Enable ${label}`}
+        aria-label={t('enableItem', { label })}
         data-enabled={moduleItemKey(item)}
-        onCheckedChange={(on) => void state.setEnabled([item], on, () => `${label} ${on ? 'enabled' : 'disabled'}.`)}
+        onCheckedChange={(on) => void state.setEnabled([item], on, () => t('savedOne', { label, on: String(on) }))}
       />
     </td>
   );
@@ -107,13 +114,15 @@ export function EnableBulkBar({
   state,
   selection,
   noun,
-  plural = `${noun}s`,
+  plural,
 }: {
   state: ModuleItems;
   selection: RowSelection;
   noun: string;
-  plural?: string;
+  plural: string;
 }) {
+  const t = useTranslations('settings.workspace.shared.moduleItems');
+  const actions = useEnableActions();
   const targets = () =>
     [...selection.selected].map((key) => state.byKey.get(key)).filter((item): item is ModuleItem => !!item);
   // A policy that narrows nothing switches no item: no batch either.
@@ -123,14 +132,14 @@ export function EnableBulkBar({
       selection={selection}
       noun={noun}
       plural={plural}
-      actions={ENABLE_ACTIONS}
+      actions={actions}
       onApply={(id) => {
         const on = id === 'on';
-        return state.setEnabled(targets(), on, (count) => `${count} ${count === 1 ? noun : plural} ${on ? 'enabled' : 'disabled'}.`);
+        return state.setEnabled(targets(), on, (count) => t('savedMany', { count, noun: count === 1 ? noun : plural, on: String(on) }));
       }}
       // Enabling an item needs the right to give its module here.
       skippedFor={(id) => (id === 'on' ? targets().filter((item) => !item.offered && !item.grantable).length : 0)}
-      change="this change"
+      change={t('thisChange')}
       disabled={!state.editable || state.saving}
     />
   );

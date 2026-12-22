@@ -10,6 +10,8 @@ import './action-emits.css';
 
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
+import { useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
 import { Badge } from '@/components/ui/badge';
 import { useAuthStore } from '@/stores/auth';
 import {
@@ -55,12 +57,13 @@ export function ActionEmitsChips({
   action: string;
   index: EmitsIndex;
 }) {
+  const text = useText();
   const types = useMemo(() => index.of(action), [index, action]);
   if (!index.knows(action)) return null;
   if (types.length === 0) {
     return (
       <span className="action-emits-none" data-emits={action} data-emits-none="">
-        {index.without(action)}
+        {text(index.without(action))}
       </span>
     );
   }
@@ -72,7 +75,7 @@ export function ActionEmitsChips({
           href={activityTypeHref(type.event_type)}
           className="action-emits-chip"
           data-emits-type={type.event_type}
-          title={emittedTitle(type)}
+          title={text(emittedTitle(type))}
         >
           <Badge variant="info" mono>
             {type.label}
@@ -84,4 +87,7 @@ export function ActionEmitsChips({
 }
 
 /** What the chips are, said once where they show. */
-export const EMITS_NOTE = 'Each action’s event types; open one in Activity to see its events.';
+export function EmitsNote() {
+  const t = useTranslations('activity.emits');
+  return <>{t('note')}</>;
+}

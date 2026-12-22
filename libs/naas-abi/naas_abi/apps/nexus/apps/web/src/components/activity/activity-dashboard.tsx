@@ -17,6 +17,7 @@ import './activity.css';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import * as Tooltip from '@radix-ui/react-tooltip';
 import { Activity, BarChart3, Layers, List, Lock, RefreshCw, ShieldCheck } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -40,7 +41,6 @@ import {
   activityLocation,
   activityQuery,
   frameBounds,
-  typesBadge,
   type ActivityLocation,
   type ActivityView,
 } from './activity-model';
@@ -55,9 +55,6 @@ const TAB_ICONS: Record<ActivityView, React.ReactNode> = {
   types: <Layers size={14} aria-hidden="true" />,
 };
 
-const TABS: TabItem<ActivityView>[] = ACTIVITY_TABS.map((tab) => ({ id: tab.id, label: tab.label, icon: TAB_ICONS[tab.id] }));
-
-export const ACTIVITY_TITLE = 'Activity';
 
 /** The event a page opens by IRI: among the rows held, else found by a search on its IRI. */
 async function findEvent(api: ActivityApi, uri: string, held: PlatformEvent[]): Promise<PlatformEvent | null> {
@@ -75,17 +72,6 @@ export interface ActivityDashboardProps {
   nonce?: number;
 }
 
-/** What the page says when its log is not the caller's to read. */
-const DENIED: Record<ActivityScope, { title: string; description: string }> = {
-  platform: {
-    title: 'The event log is not yours to read',
-    description: "Reading the platform's activity takes a platform administrator.",
-  },
-  admin: {
-    title: 'The administration changes are not yours to read',
-    description: 'Reading the changes made to access and to the platform takes a platform administrator.',
-  },
-};
 
 /** The page starts over for another person: nothing read for the last one is kept, and the
  *  answers still on their way to it are dropped. */
@@ -99,9 +85,15 @@ export function ActivityDashboard(props: ActivityDashboardProps) {
 }
 
 function ActivityDashboardBody({ api: injected, tracesApi: injectedTraces, nonce: outerNonce = 0 }: ActivityDashboardProps) {
+  const t = useTranslations('activity');
+  const tc = useTranslations('common');
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
+  const tabs = useMemo<TabItem<ActivityView>[]>(
+    () => ACTIVITY_TABS.map((tab) => ({ id: tab.id, label: t(`tabs.${tab.id}.label`), icon: TAB_ICONS[tab.id] })),
+    [t],
+  );
   const location = useMemo<ActivityLocation>(() => activityLocation(new URLSearchParams(params.toString())), [params]);
   const scope: ActivityScope = location.scope;
   const api = useMemo(() => injected ?? createActivityApi(scope), [injected, scope]);
@@ -206,7 +198,6 @@ function ActivityDashboardBody({ api: injected, tracesApi: injectedTraces, nonce
     return () => window.removeEventListener('keydown', onKey);
   }, [eventUri, closeEvent]);
 
-  const meta = ACTIVITY_TABS.find((tab) => tab.id === location.view);
   const denied = typesFailure && (typesFailure.status === 401 || typesFailure.status === 403);
   const liveToggle =
     location.view === 'types' || denied ? null : (
@@ -215,23 +206,23 @@ function ActivityDashboardBody({ api: injected, tracesApi: injectedTraces, nonce
         paused={paused}
         onPaused={setPaused}
         onRetry={refresh}
-        off={location.view === 'overview' && location.offset !== 0 ? 'Live follows the present: go back to now' : undefined}
+        off={location.view === 'overview' && location.offset !== 0 ? t('header.liveOff') : undefined}
       />
     );
 
   return (
     <div className="activity-root" data-activity-view={location.view} data-scope={scope}>
       <section className="activity-main">
-        <Tabs items={TABS} value={location.view} onChange={(view) => go({ view, event: null })} label="Activity views" />
+        <Tabs items={tabs} value={location.view} onChange={(view) => go({ view, event: null })} label={t('tabs.label')} />
         <PageHeader
           leading={
             <span className="activity-head-icon" aria-hidden="true">
               <Activity size={18} />
             </span>
           }
-          title={ACTIVITY_TITLE}
-          badge={types && !typesFailure ? typesBadge(types.length) : undefined}
-          description={meta?.description}
+          title={tc('activity')}
+          badge={types && !typesFailure ? t('typesBadge', { count: types.length }) : undefined}
+          description={t(`tabs.${location.view}.description`)}
           actions={
             <div className="activity-head-actions" data-page-actions="">
               <Button
@@ -240,23 +231,19 @@ function ActivityDashboardBody({ api: injected, tracesApi: injectedTraces, nonce
                 className="activity-scope-toggle"
                 data-admin-filter=""
                 aria-pressed={scope === 'admin'}
-                title={
-                  scope === 'admin'
-                    ? 'Administration: only the changes made to access and to the platform. Click for every event.'
-                    : 'Only the changes made to access and to the platform: who changed what, and how it ended'
-                }
+                title={scope === 'admin' ? t('header.adminOnTitle') : t('header.adminOffTitle')}
                 onClick={toggleAdmin}
               >
                 <ShieldCheck size={13} aria-hidden="true" />
-                Administration
+                {t('header.administration')}
               </Button>
               {/* Refresh reads the frame and the list again (live adds to the Overview's figures,
                   Refresh recounts them) and tries live again when it was unavailable. */}
               <Button
                 variant="secondary"
                 size="icon"
-                aria-label="Refresh"
-                title="Refresh: read the frame and the events again"
+                aria-label={tc('refresh')}
+                title={t('header.refreshTitle')}
                 onClick={refresh}
               >
                 <RefreshCw size={14} aria-hidden="true" />
@@ -269,12 +256,12 @@ function ActivityDashboardBody({ api: injected, tracesApi: injectedTraces, nonce
           <EmptyState
             framed
             icon={<Lock size={22} strokeWidth={1.5} />}
-            title={DENIED[scope].title}
-            description={DENIED[scope].description}
+            title={t(`denied.${scope}.title`)}
+            description={t(`denied.${scope}.description`)}
           />
         ) : (
           <>
-            {typesFailure ? <Notice tone="warning">The event types cannot be read: {typesFailure.reason}</Notice> : null}
+            {typesFailure ? <Notice tone="warning">{t('typesFailed', { reason: typesFailure.reason })}</Notice> : null}
             {location.view === 'overview' ? (
               <ActivityOverview
                 key={scope}

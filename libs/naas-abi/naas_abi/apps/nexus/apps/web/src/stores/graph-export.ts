@@ -13,6 +13,7 @@ import {
 } from '@/lib/graph-export-records';
 import { authFetch, LONG_READ_TIMEOUT_MS } from '@/stores/auth';
 import { toast } from '@/components/ui/toast';
+import { errorText, msg, translate, UserError } from '@/i18n/message';
 
 interface GraphExportState {
   recordsByWorkspace: Record<string, ExportRecord[]>;
@@ -48,7 +49,7 @@ async function fetchExport(
   const url = `${getApiUrl()}/api/graph/export?workspace_id=${encodeURIComponent(workspaceId)}&graph_uri=${encodeURIComponent(graphUri)}&format=${format}`;
   // An export: a long read, under its own bound (#2065).
   const response = await authFetch(url, {}, { timeoutMs: LONG_READ_TIMEOUT_MS });
-  if (!response.ok) throw new Error(`Export failed (${response.status})`);
+  if (!response.ok) throw new UserError(msg('shell.graphExport.failedStatus', { status: response.status }));
   const tripleCount = parseCountHeader(response.headers.get('X-Triple-Count'));
   const namedIndividualCount = parseCountHeader(response.headers.get('X-Named-Individual-Count'));
   // The counts come first, as headers; the download itself happens on click.
@@ -65,7 +66,7 @@ async function triggerBrowserDownload(
   const url = `${getApiUrl()}/api/graph/export?workspace_id=${encodeURIComponent(workspaceId)}&graph_uri=${encodeURIComponent(graph.uri)}&format=${format}`;
   // An export: a long read, under its own bound (#2065).
   const response = await authFetch(url, {}, { timeoutMs: LONG_READ_TIMEOUT_MS });
-  if (!response.ok) throw new Error(`Export failed (${response.status})`);
+  if (!response.ok) throw new UserError(msg('shell.graphExport.failedStatus', { status: response.status }));
   const blob = await response.blob();
   const filename = `${graph.label || 'graph'}.${format}`;
   const downloadUrl = URL.createObjectURL(blob);
@@ -118,18 +119,21 @@ async function runExportJob(
     const formatLabel = EXPORT_FORMAT_LABELS[format];
 
     if (!isExportPageActive) {
-      const individualsLabel =
+      toast.success(
+        msg('shell.graphExport.ready'),
         individuals != null
-          ? `${individuals.toLocaleString()} individuals`
-          : 'Export';
-      toast.success('Export ready', `${graphLabel} (${formatLabel}) — ${individualsLabel} ready to download`);
+          ? msg('shell.graphExport.readyIndividuals', { graph: graphLabel, format: formatLabel, count: individuals })
+          : msg('shell.graphExport.readyDetail', { graph: graphLabel, format: formatLabel }),
+      );
     }
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Export failed';
+    // A refusal names its status; an error of the browser (a network failure) speaks English: the
+    // record keeps the catalog's message.
+    const message = errorText(err, msg('shell.graphExport.failed'));
     updateRecord(workspaceId, recordId, { status: 'error', error: message });
 
     if (!useGraphExportStore.getState().isExportPageActive) {
-      toast.error('Export failed', `${graphLabel}: ${message}`);
+      toast.error(msg('shell.graphExport.failed'), msg('shell.graphExport.failedDetail', { graph: graphLabel, reason: translate(message) }));
     }
   } finally {
     runningJobs.delete(recordId);

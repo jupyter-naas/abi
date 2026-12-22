@@ -18,6 +18,7 @@ import {
   type EventGraphNode,
   type PlatformEvent,
 } from './bfo-event-projection';
+import { msg, type Message } from '@/i18n/message';
 
 export interface ModelNode {
   id: string;
@@ -268,12 +269,14 @@ export function filterSummary(
   instances: FilterInstance[],
   hiddenTypes: Set<string>,
   hiddenInstances: Set<string>,
-): string {
-  if (instances.length === 0) return 'None';
+): Message {
+  if (instances.length === 0) return msg('settings.platform.system.events.filter.none');
   const visible = instances.filter(
     (instance) => !hiddenTypes.has(instance.type) && !hiddenInstances.has(instance.id),
   ).length;
-  return visible === instances.length ? `All ${instances.length}` : `${visible} of ${instances.length}`;
+  return visible === instances.length
+    ? msg('settings.platform.system.events.filter.all', { count: instances.length })
+    : msg('settings.platform.system.events.filter.some', { visible, total: instances.length });
 }
 
 /** `HH:MM:SS · YYYY-MM-DD` for the slicer's end labels. */

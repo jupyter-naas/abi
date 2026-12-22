@@ -2,28 +2,32 @@
 
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Lock, Users } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { msg, useText, type Message, type Text } from '@/i18n/message';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog } from '@/components/ui/dialog';
 import { useMapsStore } from '@/stores/maps';
 import { LayoutApiError } from '../lib/layouts-api';
 import {
-  accessSummary,
+  accessSummaryText,
   mapsPermissionsApi,
   type MapsAccessItem,
   type MapsItemKind,
   type MapsPermissionsResponse,
 } from '../lib/permissions-api';
 
-function errorText(error: unknown, fallback: string): string {
+/** The API's errors as it sent them, else ours. */
+function apiErrorText(error: unknown, fallback: Message): Text {
   if (error instanceof LayoutApiError && error.errors.length) return error.errors.join('\n');
   return error instanceof Error ? error.message : fallback;
 }
 
 /** Settings → Maps access policy for the current workspace (admins only). */
 export function useMapsPermissions(workspaceId: string, enabled: boolean) {
+  const text = useText();
   const [data, setData] = useState<MapsPermissionsResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Text | null>(null);
 
   const reload = useCallback(async () => {
     if (!enabled || !workspaceId) return;
@@ -31,7 +35,7 @@ export function useMapsPermissions(workspaceId: string, enabled: boolean) {
       setData(await mapsPermissionsApi.list(workspaceId));
       setError(null);
     } catch (e) {
-      setError(errorText(e, 'Could not load map access'));
+      setError(apiErrorText(e, msg('maps.access.loadFailed')));
     }
   }, [workspaceId, enabled]);
 
@@ -49,7 +53,8 @@ export function useMapsPermissions(workspaceId: string, enabled: boolean) {
     [data],
   );
 
-  return { data, error, names, find, reload };
+  // `error` stays a string (Settings › Maps shows it), in the page's language.
+  return { data, error: error === null ? null : text(error), names, find, reload };
 }
 
 export type MapsPermissions = ReturnType<typeof useMapsPermissions>;
@@ -66,14 +71,16 @@ export function MapsAccessCell({
   itemId: string;
   permissions: MapsPermissions;
 }) {
+  const t = useTranslations('maps.access');
+  const text = useText();
   const [open, setOpen] = useState(false);
   const item = permissions.find(kind, itemId);
   if (!item) return <span className="text-muted-foreground">—</span>;
-  const summary = accessSummary(item, permissions.names);
+  const summary = text(accessSummaryText(item, permissions.names));
   if (!item.editable) {
     const why = item.owner
-      ? `Shared from ${permissions.names.get(item.owner) ?? item.owner}`
-      : 'Deployment item: a platform admin sets where it is available';
+      ? t('sharedFrom', { name: permissions.names.get(item.owner) ?? item.owner })
+      : t('deploymentLocked');
     return (
       <span className="inline-flex min-w-0 items-center gap-1 text-muted-foreground" title={why}>
         <Lock size={12} className="shrink-0" aria-hidden />
@@ -87,7 +94,7 @@ export function MapsAccessCell({
         type="button"
         className="inline-flex min-w-0 max-w-full items-center gap-1 text-left underline-offset-2 hover:underline"
         onClick={() => setOpen(true)}
-        title="Choose the workspaces that can use it"
+        title={t('chooseHint')}
       >
         <Users size={12} className="shrink-0" aria-hidden />
         <span className="truncate">{summary}</span>
@@ -120,6 +127,9 @@ function MapsAccessModal({
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const t = useTranslations('maps.access');
+  const tc = useTranslations('common');
+  const text = useText();
   const titleId = useId();
   const loadLayouts = useMapsStore((s) => s.loadLayouts);
   const deployment = item.owner === '';
@@ -130,7 +140,7 @@ function MapsAccessModal({
   const all = scope === 'all';
   const [selected, setSelected] = useState<Set<string>>(() => new Set(item.workspace_ids));
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Text | null>(null);
   // Workspaces already in the list that this user does not administer stay as they are.
   const others = item.workspace_ids.filter((id) => !data.workspaces.some((w) => w.id === id));
 
@@ -155,7 +165,7 @@ function MapsAccessModal({
       onSaved();
       onClose();
     } catch (e) {
-      setError(errorText(e, 'Could not change access'));
+      setError(apiErrorText(e, msg('maps.access.saveFailed')));
       setBusy(false);
     }
   };
@@ -163,24 +173,17 @@ function MapsAccessModal({
   return (
     <Dialog
       size="xl"
-      title={`Access: ${item.title}`}
-      description={
-        <>
-          {deployment
-            ? 'Deployment item. Choose every workspace, or only some of them.'
-            : 'Owned by this workspace. Share it read-only with other workspaces you administer.'}{' '}
-          Members can still hide it in their own workspace.
-        </>
-      }
+      title={t('modalTitle', { title: item.title })}
+      description={deployment ? t('deploymentDescription') : t('ownedDescription')}
       onClose={onClose}
       onSubmit={busy ? undefined : () => void save()}
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>
-            Cancel
+            {tc('cancel')}
           </Button>
           <Button onClick={() => void save()} disabled={busy}>
-            Save access
+            {t('save')}
           </Button>
         </>
       }
@@ -194,7 +197,7 @@ function MapsAccessModal({
             disabled={!data.superadmin}
             onChange={() => setScope('all')}
           />
-          All workspaces{!data.superadmin ? ' (platform admins only)' : ''}
+          {data.superadmin ? t('scope.all') : t('scope.allAdminsOnly')}
         </label>
         <label className="flex items-center gap-2 text-sm">
           <input
@@ -203,7 +206,7 @@ function MapsAccessModal({
             checked={scope === 'some'}
             onChange={() => setScope('some')}
           />
-          {deployment ? 'Only these workspaces' : 'This workspace, plus'}
+          {deployment ? t('scope.only') : t('scope.plus')}
         </label>
         {deployment ? (
           <label className="flex items-center gap-2 text-sm">
@@ -213,15 +216,15 @@ function MapsAccessModal({
               checked={scope === 'none'}
               onChange={() => setScope('none')}
             />
-            No workspace
-            <span className="text-xs text-muted-foreground">(kept, but not available anywhere)</span>
+            {t('scope.none')}
+            <span className="text-xs text-muted-foreground">{t('scope.noneHint')}</span>
           </label>
         ) : null}
       </fieldset>
       {scope === 'some' ? (
         <div className="max-h-64 space-y-1 overflow-y-auto border border-border p-2">
           {data.workspaces.length === 0 ? (
-            <p className="text-sm text-muted-foreground">You do not administer other workspaces.</p>
+            <p className="text-sm text-muted-foreground">{t('noOtherWorkspaces')}</p>
           ) : null}
           {data.workspaces.map((w) => {
             const owner = w.id === item.owner;
@@ -234,21 +237,21 @@ function MapsAccessModal({
                   aria-label={w.name}
                 />
                 <span className="truncate">{w.name}</span>
-                {owner ? <span className="text-xs text-muted-foreground">(owner)</span> : null}
+                {owner ? <span className="text-xs text-muted-foreground">{t('ownerTag')}</span> : null}
                 {w.id === workspaceId && !owner ? (
-                  <span className="text-xs text-muted-foreground">(this workspace)</span>
+                  <span className="text-xs text-muted-foreground">{t('thisWorkspaceTag')}</span>
                 ) : null}
               </label>
             );
           })}
           {others.length > 0 ? (
             <p className="pt-1 text-xs text-muted-foreground">
-              Also kept: {others.length} workspace{others.length === 1 ? '' : 's'} you do not administer.
+              {t('alsoKept', { count: others.length })}
             </p>
           ) : null}
         </div>
       ) : null}
-      {error ? <p className="maps-form-field__error whitespace-pre-line">{error}</p> : null}
+      {error ? <p className="maps-form-field__error whitespace-pre-line">{text(error)}</p> : null}
     </Dialog>
   );
 }

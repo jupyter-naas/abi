@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
 import { resolveSlidesPreviewAssets } from '@/components/office/office-assets';
 import { OfficePartThumb } from '@/components/office/office-cover-thumb';
@@ -27,6 +28,7 @@ export function SlidesFilmstrip({
   onSelect: (index: number) => void;
   onReorder: (fromIndex: number, toIndex: number) => void;
 }) {
+  const t = useTranslations('slides.filmstrip');
   const [dragging, setDragging] = useState<number | null>(null);
   const [thumbHtml, setThumbHtml] = useState(html);
   const scrollerRef = useRef<HTMLOListElement>(null);
@@ -65,7 +67,7 @@ export function SlidesFilmstrip({
   return (
     <div
       className="flex min-h-0 min-w-0 flex-1 flex-col"
-      aria-label="Slide filmstrip"
+      aria-label={t('label')}
       data-testid="slides-filmstrip"
       data-orientation="vertical"
     >
@@ -75,7 +77,7 @@ export function SlidesFilmstrip({
       >
         {slides.map((slide) => {
           const active = slide.index === selectedIndex;
-          const label = slide.title || `Slide ${slide.index + 1}`;
+          const label = slide.title || t('untitledSlide', { number: slide.index + 1 });
           return (
             <li key={`${slide.index}-${slide.id || 'slide'}`} className="w-full max-w-[12rem]">
               <button

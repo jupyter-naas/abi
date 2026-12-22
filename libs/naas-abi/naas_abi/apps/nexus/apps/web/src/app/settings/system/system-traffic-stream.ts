@@ -1,4 +1,5 @@
 import { getApiUrl } from '@/lib/config';
+import { UserError, msg } from '@/i18n/message';
 import { withAuth } from '@/stores/auth';
 import { SYSTEM_API } from './system-api';
 import { parseSseFrames, type TrafficFrame } from './system-traffic-model';
@@ -21,7 +22,8 @@ export async function streamTraffic({
     await withAuth({ headers: { Accept: 'text/event-stream' }, signal }),
   );
   if (!res.ok || !res.body) {
-    throw new Error(res.status === 403 ? 'Platform admin role required' : `HTTP ${res.status}`);
+    if (res.status === 403) throw new UserError(msg('settings.platform.system.traffic.adminRequired'));
+    throw new Error(`HTTP ${res.status}`);
   }
   const reader = res.body.getReader();
   const decoder = new TextDecoder();

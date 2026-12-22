@@ -6,6 +6,9 @@
  * detail sections. The search page renders every topic with the same
  * components, so a new topic is a settings entry, never new UI.
  */
+import type { useTranslations } from 'next-intl';
+import type { Formatter } from '@/i18n/format';
+
 export type QueryRole = 'results' | 'header' | 'section' | 'image' | 'row';
 export type TopicSource = 'builtin' | 'override' | 'custom';
 
@@ -184,15 +187,19 @@ export function displayUrl(value: string): string {
   return value.trim().replace(/^https?:\/\//i, '').replace(/^www\./i, '').replace(/\/$/, '');
 }
 
-export function formatPeriod(start: string | null, end: string | null): string | null {
+/** The words of a period (`search.period`), in the page's language. */
+export type PeriodText = ReturnType<typeof useTranslations<'search.period'>>;
+
+/** "Oct 2019 – present", "until Dec 2022" (in French "oct. 2019 – aujourd’hui"). */
+export function formatPeriod(start: string | null, end: string | null, format: Formatter, t: PeriodText): string | null {
   const fmt = (value: string) => {
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return value;
-    return date.toLocaleDateString('en', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+    return format.dateTime(date, { month: 'short', year: 'numeric', timeZone: 'UTC' });
   };
   if (!start && !end) return null;
-  if (!start) return `until ${fmt(end!)}`;
-  return `${fmt(start)} – ${end ? fmt(end) : 'present'}`;
+  if (!start) return t('until', { end: fmt(end!) });
+  return end ? t('range', { start: fmt(start), end: fmt(end) }) : t('since', { start: fmt(start) });
 }
 
 /** A blank custom topic that already fits the contract, for the settings editor. */

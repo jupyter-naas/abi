@@ -3,11 +3,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Loader2, Plus, Search, X } from 'lucide-react'
+import { useTranslations } from 'next-intl'
 import { cn } from '@/lib/utils'
 import {
   LIST_OPERATORS,
   NULLARY_OPERATORS,
-  OPERATOR_LABELS,
   RANGE_OPERATORS,
   operatorsFor,
 } from '@/lib/graph-query/columns'
@@ -45,11 +45,13 @@ export function ColumnFilterPopover({
   loadFacets,
   onClose,
 }: ColumnFilterPopoverProps) {
+  const t = useTranslations('ui.columnFilter')
+  const tc = useTranslations('common')
   const ref = useRef<HTMLDivElement>(null)
   const [search, setSearch] = useState('')
   const [buckets, setBuckets] = useState<FacetBucket[]>([])
   const [facetsLoading, setFacetsLoading] = useState(false)
-  const [facetsError, setFacetsError] = useState<string | null>(null)
+  const [facetsError, setFacetsError] = useState(false)
 
   const selected = useMemo(() => new Set(state?.selected ?? []), [state?.selected])
   const conds = useMemo<ColumnCondition[]>(() => conditionsOf(state), [state])
@@ -70,14 +72,14 @@ export function ColumnFilterPopover({
     if (!facetable) return
     let cancelled = false
     setFacetsLoading(true)
-    setFacetsError(null)
+    setFacetsError(false)
     const handle = setTimeout(() => {
       loadFacets(columnId, search)
         .then((b) => {
           if (!cancelled) setBuckets(b)
         })
         .catch(() => {
-          if (!cancelled) setFacetsError('Could not load values')
+          if (!cancelled) setFacetsError(true)
         })
         .finally(() => {
           if (!cancelled) setFacetsLoading(false)
@@ -139,7 +141,7 @@ export function ColumnFilterPopover({
             data-testid={`column-filter-clear-${columnId}`}
             className="flex items-center gap-1 px-1 py-0.5 text-[10px] text-muted-foreground hover:bg-muted"
           >
-            <X size={10} /> Clear
+            <X size={10} /> {tc('clear')}
           </button>
         )}
       </div>
@@ -155,7 +157,7 @@ export function ColumnFilterPopover({
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search values…"
+                placeholder={tc('searchValues')}
                 data-testid={`column-filter-search-${columnId}`}
                 className="w-full border bg-background py-1 pl-7 pr-2 text-xs outline-none focus:ring-1 focus:ring-primary"
               />
@@ -164,12 +166,12 @@ export function ColumnFilterPopover({
           <div className="max-h-48 overflow-y-auto py-1" data-testid={`column-filter-values-${columnId}`}>
             {facetsLoading ? (
               <p className="flex items-center gap-2 px-3 py-2 text-xs text-muted-foreground">
-                <Loader2 size={12} className="animate-spin" /> Loading…
+                <Loader2 size={12} className="animate-spin" /> {tc('loading')}
               </p>
             ) : facetsError ? (
-              <p className="px-3 py-2 text-xs text-destructive">{facetsError}</p>
+              <p className="px-3 py-2 text-xs text-destructive">{t('loadFailed')}</p>
             ) : buckets.length === 0 ? (
-              <p className="px-3 py-2 text-xs text-muted-foreground">No values</p>
+              <p className="px-3 py-2 text-xs text-muted-foreground">{tc('noValues')}</p>
             ) : (
               buckets.map((b) => {
                 const checked = selected.has(b.value)
@@ -185,7 +187,7 @@ export function ColumnFilterPopover({
                       className="h-3 w-3"
                     />
                     <span className="flex-1 truncate" title={b.value}>
-                      {b.value || <em className="text-muted-foreground">empty</em>}
+                      {b.value || <em className="text-muted-foreground">{t('empty')}</em>}
                     </span>
                     <span className="text-[10px] text-muted-foreground">{b.count}</span>
                   </label>
@@ -200,7 +202,7 @@ export function ColumnFilterPopover({
       <div className="space-y-2 border-t p-2">
         {conds.length > 1 && (
           <div className="flex items-center gap-1 text-[10px]" data-testid={`column-filter-combinator-${columnId}`}>
-            <span className="text-muted-foreground">Match</span>
+            <span className="text-muted-foreground">{t('match')}</span>
             <button
               onClick={() => setCombinator('and')}
               className={cn(
@@ -208,7 +210,7 @@ export function ColumnFilterPopover({
                 combinator === 'and' ? 'bg-workspace-accent-10 text-workspace-accent' : 'hover:bg-muted',
               )}
             >
-              all (AND)
+              {t('matchAll')}
             </button>
             <button
               onClick={() => setCombinator('or')}
@@ -217,7 +219,7 @@ export function ColumnFilterPopover({
                 combinator === 'or' ? 'bg-workspace-accent-10 text-workspace-accent' : 'hover:bg-muted',
               )}
             >
-              any (OR)
+              {t('matchAny')}
             </button>
           </div>
         )}
@@ -237,7 +239,7 @@ export function ColumnFilterPopover({
                 >
                   {conditionOps.map((op) => (
                     <option key={op} value={op}>
-                      {OPERATOR_LABELS[op]}
+                      {t(`operators.${op}`)}
                     </option>
                   ))}
                 </select>
@@ -245,7 +247,7 @@ export function ColumnFilterPopover({
                   onClick={() => removeCondition(i)}
                   data-testid={`column-filter-remove-condition-${columnId}-${i}`}
                   className="shrink-0 p-1 text-muted-foreground hover:text-destructive"
-                  title="Remove condition"
+                  title={t('removeCondition')}
                 >
                   <X size={12} />
                 </button>
@@ -255,7 +257,7 @@ export function ColumnFilterPopover({
                 <input
                   value={typeof c.value === 'string' || typeof c.value === 'number' ? String(c.value) : ''}
                   onChange={(e) => setRowValue(i, e.target.value)}
-                  placeholder="Value…"
+                  placeholder={t('value')}
                   data-testid={`column-filter-value-${columnId}-${i}`}
                   className="w-full border bg-background px-2 py-1 text-xs outline-none focus:ring-1 focus:ring-primary"
                 />
@@ -265,7 +267,7 @@ export function ColumnFilterPopover({
                   <input
                     value={Array.isArray(c.value) ? String(c.value[0] ?? '') : ''}
                     onChange={(e) => setRowValue(i, [e.target.value, Array.isArray(c.value) ? c.value[1] ?? '' : ''])}
-                    placeholder="From"
+                    placeholder={t('from')}
                     data-testid={`column-filter-from-${columnId}-${i}`}
                     className="w-full border bg-background px-2 py-1 text-xs outline-none focus:ring-1 focus:ring-primary"
                   />
@@ -273,7 +275,7 @@ export function ColumnFilterPopover({
                   <input
                     value={Array.isArray(c.value) ? String(c.value[1] ?? '') : ''}
                     onChange={(e) => setRowValue(i, [Array.isArray(c.value) ? c.value[0] ?? '' : '', e.target.value])}
-                    placeholder="To"
+                    placeholder={t('to')}
                     data-testid={`column-filter-to-${columnId}-${i}`}
                     className="w-full border bg-background px-2 py-1 text-xs outline-none focus:ring-1 focus:ring-primary"
                   />
@@ -288,7 +290,7 @@ export function ColumnFilterPopover({
           data-testid={`column-filter-add-condition-${columnId}`}
           className="flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground"
         >
-          <Plus size={11} /> Add condition
+          <Plus size={11} /> {t('addCondition')}
         </button>
       </div>
     </div>,

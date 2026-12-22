@@ -4,6 +4,7 @@ import '../access-base.css';
 import '../access.css';
 
 import { useMemo } from 'react';
+import { useTranslations } from 'next-intl';
 import { createIamAdminApi, type IamAdminApi } from '@/lib/iam-admin/api';
 import { useIamAccess } from '@/lib/iam-admin/use-access';
 import { createAccessDirectory, type AccessDirectory } from '../access-directory';
@@ -47,6 +48,7 @@ export function PersonPage({
   directory?: AccessDirectory;
   changeRole?: (target: RoleTarget, userId: string, role: BuiltInRole) => Promise<void>;
 }) {
+  const t = useTranslations('access.people');
   const client = useMemo(() => api ?? createIamAdminApi(), [api]);
   const people = useMemo(() => directory ?? createAccessDirectory(), [directory]);
   const { access, loading, error, can } = useIamAccess(scope.value ?? undefined, client, { reload: nonce });
@@ -58,7 +60,7 @@ export function PersonPage({
   if (!loading && error) {
     return (
       <p className="access-source-note" role="status">
-        <strong>Access unavailable.</strong> {error}
+        {t.rich('accessUnavailable', { error, strong: (chunks) => <strong>{chunks}</strong> })}
       </p>
     );
   }

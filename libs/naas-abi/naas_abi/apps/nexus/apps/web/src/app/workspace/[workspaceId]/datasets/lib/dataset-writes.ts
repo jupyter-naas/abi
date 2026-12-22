@@ -7,7 +7,7 @@
  */
 import { create } from 'zustand';
 import type { MenuEntry } from '@/components/ui/menu';
-import { plural } from '@/components/datasets/datasets-model';
+import { msg, type Message } from '@/i18n/message';
 import { MAX_CSV_BYTES, csvDropName, csvProblem, nameProblem, newTableCsvProblem } from '@/components/datasets/dataset-csv';
 import type { DatasetInfo } from '@/components/datasets/datasets-types';
 import { useWorkspaceStore } from '@/stores/workspace';
@@ -45,9 +45,10 @@ export const useDatasetWrites = create<DatasetWritesState>()((set) => ({
 }));
 
 /** What a delete says before it drops the table. */
-export function deleteTableMessage(name: string, rows: number | null | undefined): string {
-  const what = typeof rows === 'number' && Number.isFinite(rows) ? `its ${plural(rows, 'row')}` : 'all its rows';
-  return `Drops ${name} and ${what}. Jobs and queries reading it fail afterwards.`;
+export function deleteTableMessage(name: string, rows: number | null | undefined): Message {
+  return typeof rows === 'number' && Number.isFinite(rows)
+    ? msg('datasets.writes.deleteMessage', { name, count: rows })
+    : msg('datasets.writes.deleteMessageAll', { name });
 }
 
 export interface FileMenuContext {
@@ -57,15 +58,17 @@ export interface FileMenuContext {
   /** The table on screen, if any. */
   name: string | null;
   open: (dialog: WriteDialog) => void;
+  /** A row's name in the page's language. */
+  label: (id: 'newTable' | 'uploadCsv' | 'deleteTable') => string;
 }
 
 /** The File menu's write rows: none for who can't write; the table rows on a table page. */
-export function fileMenuWriteEntries({ canWrite, namespace, name, open }: FileMenuContext): MenuEntry[] {
+export function fileMenuWriteEntries({ canWrite, namespace, name, open, label }: FileMenuContext): MenuEntry[] {
   if (!canWrite) return [];
   const entries: MenuEntry[] = [
     {
       id: 'new-table',
-      label: 'New table…',
+      label: label('newTable'),
       onSelect: () => open({ kind: 'create', namespace: namespace ?? '' }),
     },
   ];
@@ -73,13 +76,13 @@ export function fileMenuWriteEntries({ canWrite, namespace, name, open }: FileMe
     entries.push(
       {
         id: 'upload-csv',
-        label: 'Upload CSV…',
+        label: label('uploadCsv'),
         onSelect: () => open({ kind: 'upload', namespace, name }),
       },
       { kind: 'separator', id: 'write-sep' },
       {
         id: 'delete-table',
-        label: 'Delete table…',
+        label: label('deleteTable'),
         destructive: true,
         onSelect: () => open({ kind: 'delete', namespace, name }),
       },
@@ -89,15 +92,15 @@ export function fileMenuWriteEntries({ canWrite, namespace, name, open }: FileMe
   return entries;
 }
 
-function sizeProblem(csv: string): string | null {
+function sizeProblem(csv: string): Message | null {
   const bytes = new TextEncoder().encode(csv).length;
-  return bytes > MAX_CSV_BYTES ? `The CSV is over ${MAX_CSV_BYTES / (1024 * 1024)} MB: split it into smaller uploads.` : null;
+  return bytes > MAX_CSV_BYTES ? msg('datasets.writes.tooLarge', { megabytes: MAX_CSV_BYTES / (1024 * 1024) }) : null;
 }
 
 export interface NewTableProblems {
-  namespace?: string;
-  name?: string;
-  csv?: string;
+  namespace?: Message;
+  name?: Message;
+  csv?: Message;
 }
 
 /** What stops a new table, by field: nothing when it can be sent. */
@@ -111,7 +114,7 @@ export function newTableProblems(
   const named = nameProblem(name);
   if (named) problems.name = named;
   else if (tables.some((t) => t.namespace === namespace.trim() && t.name === name.trim())) {
-    problems.name = `${namespace.trim()} already has a table named ${name.trim()}.`;
+    problems.name = msg('datasets.writes.nameTaken', { namespace: namespace.trim(), name: name.trim() });
   }
   const content = newTableCsvProblem(csv) ?? sizeProblem(csv);
   if (content) problems.csv = content;
@@ -119,7 +122,7 @@ export function newTableProblems(
 }
 
 /** What stops an upload, or null. */
-export function uploadProblem(csv: string): string | null {
+export function uploadProblem(csv: string): Message | null {
   return csvProblem(csv) ?? sizeProblem(csv);
 }
 

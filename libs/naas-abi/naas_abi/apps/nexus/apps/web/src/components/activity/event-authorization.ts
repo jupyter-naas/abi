@@ -4,6 +4,7 @@
  * event's trace, the one of an action its type realizes first (`GET …/events/authorization`), or
  * the record itself when the event is one. Without React.
  */
+import { msg, type Message } from '@/i18n/message';
 import type { PlatformEvent } from '@/app/settings/system/events/bfo-event-projection';
 import { platformAccessPath } from '@/components/access/access-paths';
 import { simulatorHref } from '@/components/access/simulator/simulator-model';
@@ -118,9 +119,9 @@ export function ownAuthorization(event: PlatformEvent): AuthorizationRecord | nu
 }
 
 /** "Allowed", "Denied", or "Denied (hidden)" for a refusal answered as not found. */
-export function decisionText(record: Pick<AuthorizationRecord, 'decision' | 'outcome'>): string {
-  if (record.decision === 'allowed') return 'Allowed';
-  return record.outcome === 'not_found' ? 'Denied (hidden as not found)' : 'Denied';
+export function decisionText(record: Pick<AuthorizationRecord, 'decision' | 'outcome'>): Message {
+  if (record.decision === 'allowed') return msg('activity.authorization.allowed');
+  return record.outcome === 'not_found' ? msg('activity.authorization.deniedHidden') : msg('activity.authorization.denied');
 }
 
 /** The deciding statement: its sid, else its index. */
@@ -144,11 +145,6 @@ export function recordSimulatorHref(record: Pick<AuthorizationRecord, 'principal
 }
 
 /** The heading of the block: the record authorized the event, or only shares its call. */
-export function authorizationHeading(record: Pick<AuthorizationRecord, 'match'>): string {
-  return record.match === 'trace' ? 'In the same call' : 'Authorized by';
+export function authorizationHeading(record: Pick<AuthorizationRecord, 'match'>): Message {
+  return record.match === 'trace' ? msg('activity.authorization.sameCall') : msg('activity.authorization.authorizedBy');
 }
-
-/** Why there is no record, in plain words. */
-export const NO_RECORD =
-  'No authorization record for this event. IAM records the write and admin actions it allowed and every refusal; an allowed read, the engine’s own account, a record sampled out or an event recorded before the log of actions has none.';
-export const NO_TRACE = 'This event names no trace, so its authorization cannot be found.';

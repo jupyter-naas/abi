@@ -16,6 +16,11 @@ from naas_abi.apps.nexus.apps.api.app.core.config import settings
 from naas_abi.apps.nexus.apps.api.app.core.database import get_db
 from naas_abi.apps.nexus.apps.api.app.core.datetime_compat import UTC
 from naas_abi.apps.nexus.apps.api.app.core.feature_flags import offered_features
+from naas_abi.apps.nexus.apps.api.app.core.languages import (
+    DEFAULT_LANGUAGE,
+    LanguageResponse,
+    OrganizationLanguage,
+)
 from naas_abi.apps.nexus.apps.api.app.core.timezones import valid_timezone
 from naas_abi.apps.nexus.apps.api.app.services.audit import audited_change
 from naas_abi.apps.nexus.apps.api.app.services.auth import avatar_store, user_drive_profile
@@ -214,6 +219,9 @@ class Organization(BaseModel):
     country: str | None = None
     # IANA time zone the analytics periods follow (Organization Settings > General).
     timezone: str = "UTC"
+    # The web app's language for the people of its workspaces who chose none and whose
+    # workspace sets none (Organization Settings > General): always one, ``en`` by default.
+    default_language: str = DEFAULT_LANGUAGE
     created_at: datetime | None = None
     updated_at: datetime | None = None
     current_user_role: str | None = None
@@ -319,6 +327,10 @@ class OrganizationUpdate(OrganizationIdentityFields):
     # An IANA time zone (``Europe/Paris``): the organization's analytics periods
     # (and its workspaces') start at midnight there.
     timezone: str | None = Field(default=None, max_length=64)
+
+    # The web app's language for the people of its workspaces who chose none and whose
+    # workspace sets none (``core/languages.py``). Never empty: null and "" are refused.
+    default_language: OrganizationLanguage = Field(default=DEFAULT_LANGUAGE, max_length=16)
 
     @field_validator("timezone")
     @classmethod
@@ -649,6 +661,17 @@ async def get_organization_branding(
     if row is None:
         raise HTTPException(status_code=404, detail="Organization not found")
     return _to_branding(row)
+
+
+@public_router.get("/{org}/language")
+async def get_organization_language(
+    org: str,
+    service: OrganizationService = Depends(get_organization_service),
+) -> LanguageResponse:
+    """The organization's language and nothing else, by id or by slug: the web server renders the
+    organization's pages, and its sign-in page before anyone signs in, in it (#2186). An unknown
+    organization reads as English."""
+    return LanguageResponse(language=await service.language_of(org))
 
 
 @router.get("", dependencies=[declares("ListOrganizations")])

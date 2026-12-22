@@ -11,10 +11,13 @@
  * URL. Scopes are listed in `lib/search-scopes.ts`, searched by
  * `lib/search-providers.ts`; topics are configured in Settings → Search.
  */
+import { useText } from '@/i18n/message';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { LayoutGrid, RefreshCw, Search as SearchIcon, Settings2, X } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { useNavText } from '@/components/shell/nav-registry';
 import { Header } from '@/components/shell/header';
 import { WorkspaceMark, WorkspaceMarkFrame } from '@/components/shell/workspace-mark';
 import { AllScopesView, FeatureScopeView } from '@/components/search/scope-views';
@@ -40,6 +43,10 @@ export default function SearchPage() {
 }
 
 function Search() {
+  const t = useTranslations('search.page');
+  const text = useText();
+  const tc = useTranslations('common');
+  const nav = useNavText();
   const workspaceId = useParams().workspaceId as string;
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -67,7 +74,9 @@ function Search() {
     return () => clearTimeout(id);
   }, [input, go]);
 
-  const placeholder = active ? `Search ${active.label.toLowerCase()}…` : `Search ${onScopes.length} scopes…`;
+  const placeholder = active
+    ? t('placeholderScope', { scope: text(active.label).toLowerCase() })
+    : t('placeholderAll', { count: onScopes.length });
   // Nothing asked yet: the landing, search box in the middle. The same form
   // moves to the top once there is a query, so typing never loses focus.
   const landing = !active && !route.q;
@@ -93,16 +102,16 @@ function Search() {
   return (
     <div className="flex h-full flex-col">
       <Header
-        title="Search"
-        subtitle={active?.description || 'People, organizations, apps, files, chats, ontology and more'}
+        title={nav.label('search')}
+        subtitle={(active && text(active.description)) || t('subtitle')}
         nav={<SearchMenuBar workspaceId={workspaceId} canEdit={canEdit} />}
         actions={
           <button
             type="button"
             onClick={() => void refresh()}
             disabled={refreshing}
-            title="Refresh: search the graphs again instead of the results kept for a day"
-            aria-label="Refresh search results"
+            title={t('refreshHint')}
+            aria-label={t('refresh')}
             className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-all hover:bg-muted hover:text-foreground disabled:opacity-60"
           >
             <RefreshCw size={16} className={cn(refreshing && 'animate-spin')} />
@@ -143,7 +152,7 @@ function Search() {
               className={cn('min-w-0 flex-1 bg-transparent caret-[color:var(--workspace-accent,#22c55e)] outline-none focus-visible:ring-0 placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:appearance-none', landing ? 'text-base' : 'text-sm')}
             />
             {input && (
-              <button type="button" aria-label="Clear search" onClick={() => { typing.current = false; setInput(''); go({ q: '' }, 'replace'); }}
+              <button type="button" aria-label={tc('clearSearch')} onClick={() => { typing.current = false; setInput(''); go({ q: '' }, 'replace'); }}
                 className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground">
                 <X size={16} />
               </button>
@@ -152,40 +161,40 @@ function Search() {
 
           {landing ? (
             /* The scopes switched on in the sidebar, i.e. what a search here will cover; one click opens it. */
-            <nav aria-label="Search scopes" className="flex flex-wrap items-center justify-center gap-2">
+            <nav aria-label={t('scopes')} className="flex flex-wrap items-center justify-center gap-2">
               {onScopes.map(scope => (
                 <Link
                   key={scope.id}
                   href={searchHref(workspaceId, { scope: scope.id })}
-                  title={scope.description}
+                  title={text(scope.description)}
                   className="inline-flex items-center gap-1.5 border bg-secondary px-3 py-1 text-sm text-foreground transition-colors hover:border-workspace-accent hover:bg-workspace-accent-10 hover:text-workspace-accent"
                 >
-                  <TopicIcon name={scope.icon} /> {scope.label}
+                  <TopicIcon name={scope.icon} /> {text(scope.label)}
                 </Link>
               ))}
             </nav>
           ) : (
             /* Same scopes as the sidebar, for narrow screens where it is hidden. */
-            <nav aria-label="Search scopes" className="-mx-1 flex items-center gap-1.5 overflow-x-auto px-1 pb-1">
-              <ScopeChip active={!active} href={searchHref(workspaceId, { q: route.q })}><LayoutGrid size={14} /> All</ScopeChip>
+            <nav aria-label={t('scopes')} className="-mx-1 flex items-center gap-1.5 overflow-x-auto px-1 pb-1">
+              <ScopeChip active={!active} href={searchHref(workspaceId, { q: route.q })}><LayoutGrid size={14} /> {tc('all')}</ScopeChip>
               {onScopes.map(scope => (
                 <ScopeChip key={scope.id} active={scope.id === activeId} href={searchHref(workspaceId, { scope: scope.id, q: route.q })}>
-                  <TopicIcon name={scope.icon} /> {scope.label}
+                  <TopicIcon name={scope.icon} /> {text(scope.label)}
                 </ScopeChip>
               ))}
               {active && !isOn(active) && (
-                <ScopeChip active href={searchHref(workspaceId, { scope: active.id, q: route.q })}><TopicIcon name={active.icon} /> {active.label}</ScopeChip>
+                <ScopeChip active href={searchHref(workspaceId, { scope: active.id, q: route.q })}><TopicIcon name={active.icon} /> {text(active.label)}</ScopeChip>
               )}
               {canEdit && (
                 <Link href={`/workspace/${encodeURIComponent(workspaceId)}/settings/search${topic ? `?topic=${encodeURIComponent(topic.id)}` : ''}`}
                   className="ml-auto inline-flex flex-shrink-0 items-center gap-1 px-2 py-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground">
-                  <Settings2 size={14} /> Topics
+                  <Settings2 size={14} /> {t('topics')}
                 </Link>
               )}
             </nav>
           )}
 
-          {topicsError && <div role="alert" className="rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-500">{topicsError}</div>}
+          {topicsError && <div role="alert" className="rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-500">{text(topicsError)}</div>}
 
           {landing ? null : !active ? (
             <AllScopesView workspaceId={workspaceId} scopes={onScopes} q={route.q} onScopes={onScopes.length} highlight={highlight} />
@@ -211,6 +220,8 @@ function Search() {
 
 /** The workspace's own mark and name, as on the workspace switcher. */
 function LandingHero() {
+  const t = useTranslations('search.page');
+  const nav = useNavText();
   const workspace = useWorkspaceStore(state => state.getCurrentWorkspace());
   return (
     <div className="flex flex-col items-center gap-3">
@@ -226,8 +237,8 @@ function LandingHero() {
           letterClassName="text-3xl font-bold text-white"
         />
       </WorkspaceMarkFrame>
-      <h1 className="text-3xl font-semibold tracking-tight">{workspace?.name || 'Search'}</h1>
-      <p className="text-sm text-muted-foreground">Search people, organizations, apps, files, chats, the ontology and more.</p>
+      <h1 className="text-3xl font-semibold tracking-tight">{workspace?.name || nav.label('search')}</h1>
+      <p className="text-sm text-muted-foreground">{t('landing')}</p>
     </div>
   );
 }

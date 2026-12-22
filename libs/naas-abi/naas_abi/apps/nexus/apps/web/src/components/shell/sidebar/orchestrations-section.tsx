@@ -8,11 +8,19 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
 import { CalendarClock, ChevronRight, LayoutDashboard, ListTree, Network, Search, Workflow } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { useOrchestrationsOverview } from '@/components/orchestrations/workspace-orchestrations';
-import { FAILED, isActive, isWorkflow, statusLabel, triggerClass } from '@/app/settings/system/orchestrations/jobs-model';
+import {
+  FAILED,
+  isActive,
+  isWorkflow,
+  triggerClass,
+  useRunStatusText,
+} from '@/app/settings/system/orchestrations/jobs-model';
 import type { JobView } from '@/app/settings/system/orchestrations/jobs-types';
 import {
   ORCHESTRATIONS_LAYOUTS,
@@ -60,6 +68,9 @@ function JobMark({ job }: { job: JobView }) {
 }
 
 export function OrchestrationsSection({ collapsed, detailOnly }: { collapsed: boolean; detailOnly?: boolean }) {
+  const t = useTranslations('shell.sidebar.orchestrations');
+  const statusLabel = useRunStatusText();
+  const text = useText();
   const workspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
   const basePath = getWorkspacePath(workspaceId, '/orchestrations');
   const pathname = usePathname();
@@ -114,13 +125,14 @@ export function OrchestrationsSection({ collapsed, detailOnly }: { collapsed: bo
   const renderJob = (job: JobView) => {
     const active = openJob === job.key;
     const failed = unseen.get(job.key) ?? 0;
-    const status = job.running > 0 ? `${job.running} running` : job.last_run ? statusLabel(job.last_run.status) : 'Never ran';
+    const status =
+      job.running > 0 ? t('running', { count: job.running }) : job.last_run ? statusLabel(job.last_run.status) : t('neverRan');
     return (
       <Link
         key={job.key}
         href={href(basePath, withFacets(search, facets, job.key))}
         aria-current={active ? 'page' : undefined}
-        title={`${job.name} · ${job.module_id} · ${status}`}
+        title={t('rowTitle', { name: job.name, module: job.module_id, status })}
         data-orchestration={job.key}
         className={cn(
           'flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-xs coarse:min-h-10',
@@ -132,7 +144,7 @@ export function OrchestrationsSection({ collapsed, detailOnly }: { collapsed: bo
         {failed > 0 && (
           <span
             className="shrink-0 rounded-full bg-destructive px-1.5 text-micro font-semibold leading-4 text-destructive-foreground"
-            aria-label={`${failed} failed runs not seen`}
+            aria-label={t('unseenFailures', { count: failed })}
           >
             {failed}
           </span>
@@ -146,8 +158,8 @@ export function OrchestrationsSection({ collapsed, detailOnly }: { collapsed: bo
       <CollapsibleSection
         id="orchestrations"
         icon={<Network size={18} />}
-        label="Orchestrations"
-        description="Jobs and workflows of the workspace's modules"
+        label={t('label')}
+        description={t('description')}
         href={basePath}
         collapsed={collapsed}
       >
@@ -166,7 +178,7 @@ export function OrchestrationsSection({ collapsed, detailOnly }: { collapsed: bo
         className="shell-sidebar-home"
       >
         <LayoutDashboard size={14} aria-hidden="true" />
-        <span>Dashboard</span>
+        <span>{t('dashboard')}</span>
       </Link>
       <div className="shell-sidebar-home-gutter space-y-2 pb-2 pt-1">
         <div className="search-picker-stack">
@@ -179,35 +191,35 @@ export function OrchestrationsSection({ collapsed, detailOnly }: { collapsed: bo
             onClear={() => setFacets({ module: null })}
             loading={!shared?.overview}
             error={null}
-            label={pickerLabel('module', facets)}
-            allLabel="All modules"
-            noun="modules"
+            label={text(pickerLabel('module', facets))}
+            allLabel={t('allModules')}
+            noun={t('modulesNoun')}
           />
           <SearchPicker
             key={`type:${workspaceId}`}
             single
-            items={TYPE_OPTIONS}
+            items={TYPE_OPTIONS.map((option) => ({ value: option.value, label: text(option.label) }))}
             value={facets.type === 'all' ? [] : [facets.type]}
             onToggle={(type) => setFacets({ type: type === facets.type ? 'all' : (type as typeof facets.type) })}
             onClear={() => setFacets({ type: 'all' })}
             loading={false}
             error={null}
-            label={pickerLabel('type', facets)}
-            allLabel="All jobs"
-            noun="types"
+            label={text(pickerLabel('type', facets))}
+            allLabel={t('allJobs')}
+            noun={t('typesNoun')}
           />
         </div>
         <label className="relative block">
           <Search size={13} className="absolute left-2 top-2.5 text-muted-foreground" aria-hidden="true" />
           <input
-            aria-label="Search orchestrations"
-            placeholder="Search orchestrations…"
+            aria-label={t('searchLabel')}
+            placeholder={t('searchPlaceholder')}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             className="w-full rounded-md border bg-background py-2 pl-7 pr-2 text-xs"
           />
         </label>
-        <div className="flex flex-wrap gap-1" aria-label="Sidebar view">
+        <div className="flex flex-wrap gap-1" aria-label={t('sidebarView')}>
           {ORCHESTRATIONS_LAYOUTS.map(({ value, label }) => (
             <button
               key={value}
@@ -219,13 +231,13 @@ export function OrchestrationsSection({ collapsed, detailOnly }: { collapsed: bo
                 layout === value ? 'bg-workspace-accent-10 text-workspace-accent' : 'text-muted-foreground hover:bg-muted',
               )}
             >
-              {label}
+              {text(label)}
             </button>
           ))}
         </div>
         {shared?.overview && jobs.length > 0 && (
           <p className="px-1 text-xs text-muted-foreground" data-orchestrations-count="">
-            {orchestrationsCount(shown.length, jobs.length)}
+            {text(orchestrationsCount(shown.length, jobs.length))}
           </p>
         )}
       </div>
@@ -237,10 +249,10 @@ export function OrchestrationsSection({ collapsed, detailOnly }: { collapsed: bo
         </div>
       )}
       {shared?.overview && jobs.length === 0 && (
-        <p className="px-3 py-1 text-xs text-muted-foreground">No orchestration is shared with this workspace yet.</p>
+        <p className="px-3 py-1 text-xs text-muted-foreground">{t('emptyShared')}</p>
       )}
       {shared?.overview && jobs.length > 0 && shown.length === 0 && (
-        <p className="px-3 py-1 text-xs text-muted-foreground">No matching orchestrations.</p>
+        <p className="px-3 py-1 text-xs text-muted-foreground">{t('noMatches')}</p>
       )}
       {layout === 'alphabetical'
         ? shown.map(renderJob)
@@ -263,7 +275,7 @@ export function OrchestrationsSection({ collapsed, detailOnly }: { collapsed: bo
                   className="flex w-full min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs font-medium text-muted-foreground hover:bg-muted"
                 >
                   <ChevronRight size={12} className={cn('shrink-0', open && 'rotate-90')} aria-hidden="true" />
-                  <span className="min-w-0 truncate">{group.label}</span>
+                  <span className="min-w-0 truncate">{text(group.label)}</span>
                   <span className="ml-auto shrink-0">{group.jobs.length}</span>
                 </button>
                 {open && <div className="space-y-0.5 pl-2">{group.jobs.map(renderJob)}</div>}

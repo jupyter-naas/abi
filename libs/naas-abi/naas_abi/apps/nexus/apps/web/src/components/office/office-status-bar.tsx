@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
+import { useTranslations } from 'next-intl';
 import { usePlatformStatusStore } from '@/stores/platform-status';
 import type { OfficeKind } from './office-kinds';
 
@@ -18,19 +19,21 @@ export function OfficeStatusBar({
   onRefresh,
   refreshing,
 }: OfficeStatusBarProps & Pick<OfficeKind, 'noun'>) {
+  const t = useTranslations('documents.office.statusBar');
+  const title = t('refresh', { noun });
   useEffect(() => {
     const store = usePlatformStatusStore.getState();
     if (onRefresh) {
       store.setRefresh({
         onRefresh,
-        title: `Refresh ${noun} from workspace (⌘R)`,
+        title,
       });
     }
     store.setRefreshing(Boolean(refreshing));
     return () => {
       usePlatformStatusStore.getState().clearRefresh();
     };
-  }, [noun, onRefresh, refreshing]);
+  }, [title, onRefresh, refreshing]);
 
   useEffect(() => {
     usePlatformStatusStore.getState().setRefreshing(Boolean(refreshing));

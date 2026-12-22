@@ -15,6 +15,8 @@ import { ToolbarButton } from '@/components/database-view/primitives';
 import { Notice } from '@/components/ui/notice';
 import { Loading } from '@/components/ui/spinner';
 import { readGraph } from '@/hooks/use-graph-request';
+import { useFormatter, useTranslations } from 'next-intl';
+import { msg, useText, type Text, failureText } from '@/i18n/message';
 import { bfoBucketName, type BfoBucketDef } from '@/lib/bfo-buckets';
 import { explorerRequest, type KnowledgeGraphTarget } from '@/lib/graph-explorer';
 import {
@@ -48,8 +50,13 @@ import { NETWORK_SEARCH_INPUT, type NetworkBarSlots } from './graph-network-bar'
 
 const OntologyFileNetworkFlow = dynamic(
   () => import('@/components/ontology/ontology-file-network-flow').then((mod) => mod.OntologyFileNetworkFlow),
-  { ssr: false, loading: () => <Loading label="Loading network…" /> },
+  { ssr: false, loading: () => <NetworkLoading /> },
 );
+
+function NetworkLoading() {
+  const t = useTranslations('graph.exploreMode');
+  return <Loading label={t('loadingNetwork')} />;
+}
 
 /** A card of the canvas (180 × 48) with a margin: what two cards must keep between their centres. */
 const EXPLORE_CARD_BOX = { width: 200, height: 66 };
@@ -66,7 +73,7 @@ type NeighborPage = {
   has_more: boolean;
 };
 /** What the panel knows of the selected individual's neighbours: its groups and what was loaded of each. */
-type Neighbourhood = { uri: string; groups: NeighborGroup[]; total: number; loaded: Record<string, number>; loading: string | null; error: string | null };
+type Neighbourhood = { uri: string; groups: NeighborGroup[]; total: number; loaded: Record<string, number>; loading: string | null; error: Text | null };
 
 const groupKey = (group: Pick<NeighborGroup, 'direction' | 'predicate'>) => `${group.direction}|${group.predicate}`;
 
@@ -116,9 +123,15 @@ export function GraphExploreMode({
   seed: string;
   onOpenIndividual?: (uri: string) => void;
 }) {
+  const t = useTranslations('graph.exploreMode');
+  const tl = useTranslations('graph.exploration.layouts');
+  const tc = useTranslations('common');
+  const text = useText();
+  const format = useFormatter();
   const workspaceId = target.scope === 'workspace' ? target.workspaceId : '';
-  const [loading, setLoading] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  /** What is being read, named in the notice: the seed, an individual's neighbours, a category. */
+  const [loading, setLoading] = useState<'seed' | 'neighbours' | 'category' | null>(null);
+  const [error, setError] = useState<Text | null>(null);
   const [truncated, setTruncated] = useState(false);
   // The filters show from the start (closed from their panel or the bar); the inspector opens on a click on an individual.
   const [left, setLeft] = useState(filtersOpen);
@@ -140,7 +153,7 @@ export function GraphExploreMode({
   useEffect(() => {
     if (seeded) return;
     const controller = new AbortController();
-    setLoading('Loading the seed…');
+    setLoading('seed');
     setError(null);
     const [kind, ...rest] = seed.split(':');
     const uri = rest.join(':');
@@ -170,7 +183,7 @@ export function GraphExploreMode({
         setFitKey((value) => value + 1);
       })
       .catch((reason: unknown) => {
-        if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : 'Could not load the network.');
+        if (!controller.signal.aborted) setError(failureText(reason, msg('graph.exploreMode.errors.network')));
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(null);
@@ -201,7 +214,7 @@ export function GraphExploreMode({
   const expand = useCallback(
     async (uri: string) => {
       const controller = new AbortController();
-      setLoading('Loading neighbours…');
+      setLoading('neighbours');
       setError(null);
       try {
         const page = await read<NeighborPage>('neighbors', { instance_uri: uri, direction: 'any', offset: 0, limit: EXPLORE_BUDGET.autoNeighbors }, controller.signal);
@@ -213,7 +226,7 @@ export function GraphExploreMode({
         setHood({ uri, groups: page.distribution, total: page.total, loaded, loading: null, error: null });
         setRight(true);
       } catch (reason) {
-        setError(reason instanceof Error ? reason.message : 'Could not load the neighbours.');
+        setError(failureText(reason, msg('graph.exploreMode.errors.neighbours')));
       } finally {
         setLoading(null);
       }
@@ -237,7 +250,7 @@ export function GraphExploreMode({
         setState((current) => addToExploration(current, page.items, page.relations, { expanded: hood.uri }));
         setHood((current) => (current ? { ...current, loading: null, loaded: { ...current.loaded, [key]: offset + page.items.length } } : current));
       } catch (reason) {
-        setHood((current) => (current ? { ...current, loading: null, error: reason instanceof Error ? reason.message : 'Could not load the neighbours.' } : current));
+        setHood((current) => (current ? { ...current, loading: null, error: failureText(reason, msg('graph.exploreMode.errors.neighbours')) } : current));
       }
     },
     [hood, read, setState],
@@ -258,7 +271,7 @@ export function GraphExploreMode({
     const classUris = bucketClasses(bucketType);
     if (!classUris.length) return;
     const controller = new AbortController();
-    setLoading('Loading the category…');
+    setLoading('category');
     read<NetworkPage>('network', { class_uris: classUris, search: '', offset: 0, limit: EXPLORE_BUDGET.seed }, controller.signal)
       .then((page) => {
         setState((current) => ({
@@ -267,7 +280,7 @@ export function GraphExploreMode({
         }));
         setFitKey((value) => value + 1);
       })
-      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : 'Could not load the category.'))
+      .catch((reason: unknown) => setError(failureText(reason, msg('graph.exploreMode.errors.category'))))
       .finally(() => setLoading(null));
   };
   const [allClasses, setAllClasses] = useState(false);
@@ -316,10 +329,10 @@ export function GraphExploreMode({
   };
 
   let canvas;
-  if (error && !visible.nodes.length) canvas = <Notice tone="error">{error}</Notice>;
-  else if (!seeded && loading) canvas = <Loading label={loading} />;
+  if (error && !visible.nodes.length) canvas = <Notice tone="error">{text(error)}</Notice>;
+  else if (!seeded && loading) canvas = <Loading label={t(`loading.${loading}`)} />;
   else if (!visible.nodes.length)
-    canvas = <p className="ontology-dashboard-empty">{Object.keys(state.nodes).length ? 'Every instance is hidden or filtered out.' : 'Nothing to explore in this graph yet.'}</p>;
+    canvas = <p className="ontology-dashboard-empty">{Object.keys(state.nodes).length ? t('allHidden') : t('nothingToExplore')}</p>;
   else if (state.layout === 'zones')
     canvas = (
       <OntologyFileNetworkFlow
@@ -350,13 +363,13 @@ export function GraphExploreMode({
         fitKey={`${state.layout}:${fitKey}:${state.layout === 'radial' ? centre : ''}:${state.hiddenBuckets.join(',')}:${(state.hiddenClasses ?? []).join(',')}`}
         onSelect={select}
         onOpen={(id) => void expand(id)}
-        ariaLabel="Explore canvas"
+        ariaLabel={t('canvasLabel')}
         ctrlWheelZoom={ctrlWheelZoom}
       />
     );
 
   const slots: NetworkBarSlots = {
-    count: `${visible.nodes.length.toLocaleString()} ${visible.nodes.length === 1 ? 'instance' : 'instances'} · ${visible.edges.length.toLocaleString()} ${visible.edges.length === 1 ? 'relation' : 'relations'}`,
+    count: t('count', { instances: visible.nodes.length, relations: visible.edges.length }),
     search: (
       <IndividualSearch
         read={read}
@@ -369,13 +382,13 @@ export function GraphExploreMode({
     ),
     tools: (
       <>
-        <ToolbarButton active={left} title="Filters" aria-label="Filters" aria-pressed={left} onClick={() => setLeft((open) => !open)}>
+        <ToolbarButton active={left} title={t('filters')} aria-label={t('filters')} aria-pressed={left} onClick={() => setLeft((open) => !open)}>
           <SlidersHorizontal size={13} aria-hidden />
         </ToolbarButton>
         <ToolbarButton
           active={!!selected && right}
-          title={selected ? 'Inspector' : 'Select an instance to inspect it'}
-          aria-label="Inspector"
+          title={selected ? tc('inspector') : t('selectToInspect')}
+          aria-label={tc('inspector')}
           aria-pressed={!!selected && right}
           disabled={!selected}
           className={selected ? undefined : 'cursor-not-allowed opacity-40'}
@@ -383,10 +396,10 @@ export function GraphExploreMode({
         >
           <PanelRight size={13} aria-hidden />
         </ToolbarButton>
-        <ToolbarButton title="Start again from the seed" aria-label="Reset the canvas" onClick={() => setState((current) => ({ ...current, seed: '' }))}>
+        <ToolbarButton title={t('resetTitle')} aria-label={t('resetLabel')} onClick={() => setState((current) => ({ ...current, seed: '' }))}>
           <RotateCcw size={13} aria-hidden />
         </ToolbarButton>
-        <ToolbarButton title="Full screen" aria-label="Full screen" onClick={fullscreen}>
+        <ToolbarButton title={t('fullScreen')} aria-label={t('fullScreen')} onClick={fullscreen}>
           <Maximize2 size={13} aria-hidden />
         </ToolbarButton>
       </>
@@ -398,10 +411,10 @@ export function GraphExploreMode({
     {bar(slots)}
     <div ref={root} className="graph-workspace-body" data-mode="explore">
       {left ? (
-        <aside className="graph-workspace-panel graph-workspace-left" aria-label="Exploration filters">
+        <aside className="graph-workspace-panel graph-workspace-left" aria-label={t('filtersPanel')}>
           <div className="graph-workspace-panel-head">
-            <strong>Filters</strong>
-            <button type="button" className="graph-icon-button" aria-label="Close the filters" onClick={() => setLeft(false)}>
+            <strong>{t('filters')}</strong>
+            <button type="button" className="graph-icon-button" aria-label={t('closeFilters')} onClick={() => setLeft(false)}>
               <X size={14} aria-hidden />
             </button>
           </div>
@@ -410,13 +423,13 @@ export function GraphExploreMode({
               type="button"
               disabled={!filtered}
               onClick={() => setState(resetFilters)}
-              title="Show every category, class, relationship and hidden instance again"
+              title={t('resetFiltersTitle')}
             >
-              Reset all filters
+              {t('resetFilters')}
             </button>
           </div>
-          <section className="graph-workspace-section" aria-label="Instances">
-            <h4>Instances</h4>
+          <section className="graph-workspace-section" aria-label={tc('instances')}>
+            <h4>{tc('instances')}</h4>
             {picked.length ? (
               picked.map((id) => {
                 const node = state.nodes[id];
@@ -435,29 +448,29 @@ export function GraphExploreMode({
                 );
               })
             ) : (
-              <p className="graph-browser-muted">Click an instance on the canvas to select it.</p>
+              <p className="graph-browser-muted">{t('clickToSelect')}</p>
             )}
             {picked.length ? (
               <button type="button" className="graph-link-row graph-clear-picked" onClick={clearPicked}>
-                Clear all instances
+                {t('clearInstances')}
               </button>
             ) : null}
           </section>
           <section className="graph-workspace-section">
-            <h4>Scope</h4>
+            <h4>{tc('scope')}</h4>
             <label className="graph-check">
-              <input type="radio" checked readOnly /> Current graph
+              <input type="radio" checked readOnly /> {t('currentGraph')}
             </label>
-            <label className="graph-check is-disabled" title="Connected knowledge and Workspace scopes come with #2029">
-              <input type="radio" disabled /> Connected knowledge
+            <label className="graph-check is-disabled" title={t('scopesLater')}>
+              <input type="radio" disabled /> {t('connectedKnowledge')}
             </label>
-            <label className="graph-check is-disabled" title="Connected knowledge and Workspace scopes come with #2029">
-              <input type="radio" disabled /> Workspace
+            <label className="graph-check is-disabled" title={t('scopesLater')}>
+              <input type="radio" disabled /> {tc('workspace')}
             </label>
           </section>
           <section className="graph-workspace-section">
             <FacetHead
-              title="BFO categories"
+              title={t('bfoCategories')}
               all={!state.hiddenBuckets.length}
               none={facets.buckets.every(({ bucket }) => state.hiddenBuckets.includes(bucket.type))}
               onAll={() => setState((current) => ({ ...current, hiddenBuckets: [] }))}
@@ -468,7 +481,7 @@ export function GraphExploreMode({
                 <label
                   key={bucket.type}
                   className={drawn ? 'graph-check' : 'graph-check is-absent'}
-                  title={drawn ? undefined : `${total.toLocaleString()} in the graph: tick to draw some`}
+                  title={drawn ? undefined : t('absentBucket', { total })}
                 >
                   <input
                     type="checkbox"
@@ -477,17 +490,17 @@ export function GraphExploreMode({
                     onChange={() => (drawn ? setState((current) => ({ ...current, hiddenBuckets: toggleIn(current.hiddenBuckets, bucket.type) })) : drawBucket(bucket.type))}
                   />
                   <span className="graph-check-swatch" style={{ background: bucket.color }} />
-                  <span className="graph-check-label">{bfoBucketName(bucket)}</span>
+                  <span className="graph-check-label">{bfoBucketName(bucket, text)}</span>
                   <span className="graph-check-count">{count}</span>
                 </label>
               ))
             ) : (
-              <p className="graph-browser-muted">None drawn yet.</p>
+              <p className="graph-browser-muted">{t('noneDrawn')}</p>
             )}
           </section>
           <section className="graph-workspace-section">
             <FacetHead
-              title="Classes"
+              title={tc('classes')}
               all={facets.classes.every((item) => classShown(classFilters, item))}
               none={!!facets.classes.length && facets.classes.every((item) => !classShown(classFilters, item))}
               onAll={() => setState((current) => ({ ...current, hiddenClasses: [], hiddenBuckets: [] }))}
@@ -511,23 +524,23 @@ export function GraphExploreMode({
                       }
                     />
                     <span className="graph-check-swatch" style={{ background: item.color }} />
-                    <span className="graph-check-label">{item.label}</span>
-                    <span className="graph-check-count">{item.count}</span>
+                    <span className="graph-check-label">{item.label || t('noClass')}</span>
+                    <span className="graph-check-count">{format.number(item.count)}</span>
                   </label>
                 ))}
                 {facets.classes.length > CLASSES_SHOWN ? (
                   <button type="button" className="graph-link-row" onClick={() => setAllClasses((open) => !open)}>
-                    {allClasses ? 'Show fewer' : `Show all ${facets.classes.length}`}
+                    {allClasses ? t('showFewer') : t('showAll', { count: facets.classes.length })}
                   </button>
                 ) : null}
               </>
             ) : (
-              <p className="graph-browser-muted">None drawn yet.</p>
+              <p className="graph-browser-muted">{t('noneDrawn')}</p>
             )}
           </section>
           <section className="graph-workspace-section">
             <FacetHead
-              title="Relationships"
+              title={t('relationships')}
               all={!state.hiddenPredicates.length}
               none={!!facets.predicates.length && facets.predicates.every((item) => state.hiddenPredicates.includes(item.predicate))}
               onAll={() => setState((current) => ({ ...current, hiddenPredicates: [] }))}
@@ -546,26 +559,26 @@ export function GraphExploreMode({
                 </label>
               ))
             ) : (
-              <p className="graph-browser-muted">No relation drawn.</p>
+              <p className="graph-browser-muted">{t('noRelation')}</p>
             )}
           </section>
           <section className="graph-workspace-section">
-            <h4>Display</h4>
+            <h4>{t('display')}</h4>
             <label className="graph-check">
-              <input type="checkbox" checked={state.showRelations} onChange={() => setState((current) => ({ ...current, showRelations: !current.showRelations }))} /> Relations
+              <input type="checkbox" checked={state.showRelations} onChange={() => setState((current) => ({ ...current, showRelations: !current.showRelations }))} /> {t('relations')}
             </label>
-            <label className="graph-check" title={visible.dense ? `Left out above ${EXPLORE_BUDGET.labelledEdges} relations` : undefined}>
-              <input type="checkbox" checked={state.showPredicates} onChange={() => setState((current) => ({ ...current, showPredicates: !current.showPredicates }))} /> Predicate labels
+            <label className="graph-check" title={visible.dense ? t('predicatesLeftOut', { count: EXPLORE_BUDGET.labelledEdges }) : undefined}>
+              <input type="checkbox" checked={state.showPredicates} onChange={() => setState((current) => ({ ...current, showPredicates: !current.showPredicates }))} /> {t('predicateLabels')}
             </label>
             {state.layout === 'zones' ? (
               <label className="graph-check">
-                <input type="checkbox" checked={state.zones} onChange={() => setState((current) => ({ ...current, zones: !current.zones }))} /> Zones
+                <input type="checkbox" checked={state.zones} onChange={() => setState((current) => ({ ...current, zones: !current.zones }))} /> {t('zones')}
               </label>
             ) : null}
           </section>
           {state.pinned.length ? (
             <section className="graph-workspace-section">
-              <h4>Pinned</h4>
+              <h4>{t('pinned')}</h4>
               {state.pinned.map((id) => (
                 <button key={id} type="button" className="graph-link-row" onClick={() => select(id)}>
                   {state.nodes[id]?.label ?? id}
@@ -575,25 +588,25 @@ export function GraphExploreMode({
           ) : null}
           {state.hidden.length ? (
             <section className="graph-workspace-section">
-              <h4>Hidden</h4>
+              <h4>{t('hidden')}</h4>
               <button type="button" className="graph-link-row" onClick={() => setState((current) => ({ ...current, hidden: [] }))}>
-                Show the {state.hidden.length} hidden
+                {t('showHidden', { count: state.hidden.length })}
               </button>
             </section>
           ) : null}
           <section className="graph-workspace-section graph-workspace-layout-section">
-            <h4>Layout</h4>
-            <div className="ontology-hierarchy-gap-quick graph-workspace-layouts" role="group" aria-label="Layout">
-              {EXPLORE_LAYOUTS.map((item) => (
+            <h4>{tc('layout')}</h4>
+            <div className="ontology-hierarchy-gap-quick graph-workspace-layouts" role="group" aria-label={tc('layout')}>
+              {EXPLORE_LAYOUTS.map((id) => (
                 <button
-                  key={item.id}
+                  key={id}
                   type="button"
                   className="ontology-quick-filter"
-                  title={item.title}
-                  aria-pressed={state.layout === item.id}
-                  onClick={() => setState((current) => ({ ...current, layout: item.id as ExploreLayout }))}
+                  title={tl(`${id}.title`)}
+                  aria-pressed={state.layout === id}
+                  onClick={() => setState((current) => ({ ...current, layout: id as ExploreLayout }))}
                 >
-                  {item.label}
+                  {tl(`${id}.label`)}
                 </button>
               ))}
             </div>
@@ -601,39 +614,41 @@ export function GraphExploreMode({
         </aside>
       ) : null}
 
-      <section className="graph-workspace-centre" aria-label="Explore">
+      <section className="graph-workspace-centre" aria-label={t('explore')}>
         {state.notice || truncated || (error && visible.nodes.length) || loading ? (
           <p className="graph-workspace-notice" role="status">
-            {loading ? `${loading} ` : ''}
-            {state.notice ? `${state.notice} ` : ''}
-            {truncated ? 'Some relations of the seed were left out (200 at most): expand an instance to page through its own. ' : ''}
-            {error && visible.nodes.length ? error : ''}
+            {[
+              loading ? t(`loading.${loading}`) : '',
+              state.notice ? text(state.notice) : '',
+              truncated ? t('relationsTruncated') : '',
+              error && visible.nodes.length ? text(error) : '',
+            ].filter(Boolean).join(' ')}
           </p>
         ) : null}
         <div className="graph-workspace-canvas">{canvas}</div>
         {/* The BFO categories show, with their colours, in the filters on the left. */}
-        <ul className="graph-workspace-legend" aria-label="Legend">
-          <li className="graph-workspace-legend-note">Double click an instance to load its neighbours.</li>
+        <ul className="graph-workspace-legend" aria-label={t('legend')}>
+          <li className="graph-workspace-legend-note">{t('legendNote')}</li>
         </ul>
       </section>
 
       {selected && right ? (
-        <aside className="graph-workspace-panel graph-workspace-right" aria-label="Selected instance">
+        <aside className="graph-workspace-panel graph-workspace-right" aria-label={t('selectedInstance')}>
           <div className="graph-workspace-panel-head">
             <strong className="truncate" title={selected.label}>{selected.label}</strong>
             {onOpenIndividual ? (
-              <button type="button" className="graph-icon-button" aria-label={`Open the page of ${selected.label}`} title="Open its page" onClick={() => onOpenIndividual(selected.id)}>
+              <button type="button" className="graph-icon-button" aria-label={t('openPageOf', { name: selected.label })} title={t('openPage')} onClick={() => onOpenIndividual(selected.id)}>
                 <ArrowUpRight size={14} aria-hidden />
               </button>
             ) : null}
             <span className="flex-1" />
-            <button type="button" className="graph-icon-button" aria-label="Close the inspector" onClick={() => setRight(false)}>
+            <button type="button" className="graph-icon-button" aria-label={t('closeInspector')} onClick={() => setRight(false)}>
               <X size={14} aria-hidden />
             </button>
           </div>
           <p className="graph-workspace-meta">
             <span className="graph-check-swatch" style={{ background: bucketOf(selected.classUri).color }} />
-            {selected.classLabel || 'No class'} · {bfoBucketName(bucketOf(selected.classUri))}
+            {selected.classLabel || t('noClass')} · {bfoBucketName(bucketOf(selected.classUri), text)}
           </p>
           <p className="graph-inspector-uri" title={selected.id}>
             {selected.id}
@@ -641,30 +656,30 @@ export function GraphExploreMode({
           <div className="graph-workspace-actions">
             {selected.expanded ? (
               <button type="button" className="ontology-quick-filter" onClick={() => setState((current) => collapseIndividual(current, selected.id))}>
-                Collapse
+                {tc('collapse')}
               </button>
             ) : null}
             <button type="button" className="ontology-quick-filter" onClick={() => void expand(selected.id)}>
-              {selected.expanded ? 'Neighbours' : 'Expand'}
+              {selected.expanded ? t('neighbours') : tc('expand')}
             </button>
             <button type="button" className="ontology-quick-filter" aria-pressed={state.pinned.includes(selected.id)} onClick={() => setState((current) => togglePinned(current, selected.id))}>
-              <Pin size={12} aria-hidden /> Pin
+              <Pin size={12} aria-hidden /> {tc('pin')}
             </button>
             <button type="button" className="ontology-quick-filter" onClick={() => setState((current) => ({ ...current, focus: selected.id, layout: 'radial' }))}>
-              <Crosshair size={12} aria-hidden /> Centre
+              <Crosshair size={12} aria-hidden /> {t('centre')}
             </button>
             <button type="button" className="ontology-quick-filter" onClick={() => setState((current) => hideIndividual(current, selected.id))}>
-              <EyeOff size={12} aria-hidden /> Hide
+              <EyeOff size={12} aria-hidden /> {tc('hide')}
             </button>
           </div>
           {hood && hood.uri === selected.id ? (
-            <section className="graph-workspace-section" aria-label="Neighbours">
+            <section className="graph-workspace-section" aria-label={t('neighbours')}>
               <h4>
-                Neighbours <small>{hood.total.toLocaleString()}</small>
+                {t('neighbours')} <small>{format.number(hood.total)}</small>
               </h4>
               {hood.total > EXPLORE_BUDGET.autoNeighbors ? (
                 <p className="graph-browser-muted">
-                  {hood.total.toLocaleString()} neighbours: load them group by group, {EXPLORE_BUDGET.neighborPage} at a time.
+                  {t('manyNeighbours', { total: hood.total, page: EXPLORE_BUDGET.neighborPage })}
                 </p>
               ) : null}
               {hood.groups.map((group) => {
@@ -676,18 +691,18 @@ export function GraphExploreMode({
                       {group.direction === 'out' ? '→' : '←'} {group.label}
                     </span>
                     <span className="graph-check-count">
-                      {done ? `${Math.min(done, group.count).toLocaleString()} / ` : ''}
-                      {group.count.toLocaleString()}
+                      {done ? `${format.number(Math.min(done, group.count))} / ` : ''}
+                      {format.number(group.count)}
                     </span>
                     {done < group.count ? (
                       <button type="button" className="graph-link-row" disabled={hood.loading === key} onClick={() => void loadGroup(group)}>
-                        {hood.loading === key ? 'Loading…' : done ? 'Next' : 'Load'}
+                        {hood.loading === key ? tc('loading') : done ? tc('next') : t('load')}
                       </button>
                     ) : null}
                   </div>
                 );
               })}
-              {hood.error ? <p className="text-xs text-destructive">{hood.error}</p> : null}
+              {hood.error ? <p className="text-xs text-destructive">{text(hood.error)}</p> : null}
             </section>
           ) : null}
           {workspaceId ? (
@@ -724,6 +739,8 @@ function IndividualSearch({
   read: <T>(kind: 'network' | 'neighbors' | 'instances', body: Record<string, unknown>, signal: AbortSignal) => Promise<T>;
   onPick: (item: ReadIndividual) => void;
 }) {
+  const t = useTranslations('graph.exploreMode');
+  const tCommon = useTranslations('common');
   const [text, setText] = useState('');
   const [hits, setHits] = useState<ReadIndividual[] | null>(null);
   const [busy, setBusy] = useState(false);
@@ -754,15 +771,15 @@ function IndividualSearch({
     <ViewBarSearch
       value={text}
       onChange={setText}
-      placeholder="Find an instance"
-      ariaLabel="Find an instance"
+      placeholder={t('findInstance')}
+      ariaLabel={t('findInstance')}
       inputClassName={NETWORK_SEARCH_INPUT}
       className="graph-workspace-search"
     >
       {hits ? (
-        <ul className="graph-workspace-hits" role="listbox" aria-label="Instances found">
-          {busy && !hits.length ? <li className="graph-browser-muted">Searching…</li> : null}
-          {!busy && !hits.length ? <li className="graph-browser-muted">No instance matches.</li> : null}
+        <ul className="graph-workspace-hits" role="listbox" aria-label={t('instancesFound')}>
+          {busy && !hits.length ? <li className="graph-browser-muted">{tCommon('searching')}</li> : null}
+          {!busy && !hits.length ? <li className="graph-browser-muted">{t('noMatch')}</li> : null}
           {hits.map((item) => (
             <li key={item.uri}>
               <button

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, type Mounted } from '../../system-render';
 import type { ResourceDetail } from '../data-types';
 import { Composer, buildMessage, emailView, parseAddresses } from './email';
+import { en } from '../data-text.testkit';
 
 let mounted: Mounted | null = null;
 afterEach(async () => {
@@ -68,7 +69,7 @@ describe('email view', () => {
     expect(host.querySelector('.mail-subject')?.textContent).toBe('Hello');
     expect(host.textContent).toContain('Body text');
     expect(host.textContent).toContain('report.pdf');
-    expect(emailView.createLabel).toBe('Compose');
-    expect(emailView.level!(0, '').emptyText).toContain('only when the adapter keeps a copy');
+    expect(en(emailView.createLabel)).toBe('Compose');
+    expect(en(emailView.level!(0, '').emptyText)).toContain('only when the adapter keeps a copy');
   });
 });

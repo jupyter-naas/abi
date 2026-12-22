@@ -4,16 +4,32 @@
  * (search, sort, filter, export). Pure: the view is `page.tsx`.
  */
 import type { SettingsColumn } from '@/components/settings/users-table/settings-table';
+import { msg, type Message, type Text } from '@/i18n/message';
 import type { WorkspaceFeedLayer } from '@/app/workspace/[workspaceId]/maps/lib/layouts';
 import type { FeedSource, FeedVisibilityRow } from '@/app/workspace/[workspaceId]/maps/lib/maps-feed-visibility';
-import { accessSummary, type MapsAccessItem } from '@/app/workspace/[workspaceId]/maps/lib/permissions-api';
+import { accessSummaryText, type MapsAccessItem } from '@/app/workspace/[workspaceId]/maps/lib/permissions-api';
+
+/** Shows a `Text` in the page's language (`useText()`). */
+export type ShowText = (text: Text) => string;
 
 /** The Access cell as `MapsAccessCell` shows it, '—' while it is not known. */
-export function mapsAccessText(item: MapsAccessItem | undefined, names: ReadonlyMap<string, string>): string {
+export function mapsAccessText(item: MapsAccessItem | undefined, names: ReadonlyMap<string, string>): Text {
   if (!item) return '—';
-  if (!item.editable && item.owner) return `Shared from ${names.get(item.owner) ?? item.owner}`;
-  return accessSummary(item, names);
+  if (!item.editable && item.owner) return msg('settings.workspace.maps.access.sharedFrom', { name: names.get(item.owner) ?? item.owner });
+  return accessSummaryText(item, names);
 }
+
+const FEED_SOURCE_IDS: Record<FeedSource, 'builtin' | 'api' | 'stored' | 'sparql' | 'graph'> = {
+  'Built-in': 'builtin',
+  'API feed': 'api',
+  'Stored feed': 'stored',
+  'SPARQL feed': 'sparql',
+  Graph: 'graph',
+};
+
+/** What a feed is (Built-in, API feed, Stored feed, SPARQL feed, Graph), in the page's language. */
+export const feedSourceLabel = (source: FeedSource): Message =>
+  msg(`settings.workspace.maps.sources.${FEED_SOURCE_IDS[source]}`);
 
 /** A row of Feed Layers: a feed of the workspace, or a deployment feed it may not use. */
 export type MapsFeedEntry = {
@@ -27,7 +43,7 @@ export type MapsFeedEntry = {
   /** null for a feed this workspace may not use. */
   layers: number | null;
   shown: boolean;
-  access: string;
+  access: Text;
   row: FeedVisibilityRow | null;
   unavailable: MapsAccessItem | null;
 };
@@ -59,7 +75,7 @@ export function mapsFeedEntries({
       source: row.source,
       layers: row.layers,
       shown: row.shown,
-      access: !feedIds.has(row.id) ? 'All workspaces' : canEdit ? mapsAccessText(find(row.id), names) : '—',
+      access: !feedIds.has(row.id) ? msg('settings.workspace.maps.access.allWorkspaces') : canEdit ? mapsAccessText(find(row.id), names) : '—',
       row,
       unavailable: null,
     })),
@@ -79,48 +95,60 @@ export function mapsFeedEntries({
 }
 
 export type FeedColumnId = 'name' | 'group' | 'layers' | 'access' | 'enabled';
-export const FEED_COLUMNS: SettingsColumn<FeedColumnId>[] = [
-  { id: 'name', label: 'Name' },
-  { id: 'group', label: 'Group', className: 'w-44' },
-  { id: 'layers', label: 'Layers', className: 'w-24' },
-  { id: 'access', label: 'Access', className: 'w-44' },
-  { id: 'enabled', label: 'Enabled', className: 'w-28' },
-];
+export function feedColumns(text: ShowText): SettingsColumn<FeedColumnId>[] {
+  return [
+    { id: 'name', label: text(msg('common.name')) },
+    { id: 'group', label: text(msg('settings.workspace.maps.columns.group')), className: 'w-44' },
+    { id: 'layers', label: text(msg('settings.workspace.maps.columns.layers')), className: 'w-24' },
+    { id: 'access', label: text(msg('settings.workspace.maps.columns.access')), className: 'w-44' },
+    { id: 'enabled', label: text(msg('common.enabled')), className: 'w-28' },
+  ];
+}
 
-export const NO_GROUP = 'No group';
+export const NO_GROUP = msg('settings.workspace.maps.noGroup');
 
 /** What a column filter sees of a row: unavailable feeds are disabled and in no group. */
-export function feedCellValues(entry: MapsFeedEntry, column: FeedColumnId): string[] {
+export function feedCellValues(entry: MapsFeedEntry, column: FeedColumnId, text: ShowText): string[] {
   if (column === 'name') return [entry.title];
-  if (column === 'group') return [entry.group || NO_GROUP];
+  if (column === 'group') return [entry.group || text(NO_GROUP)];
   if (column === 'layers') return [entry.layers === null ? '—' : String(entry.layers)];
-  if (column === 'access') return [entry.access];
-  return [entry.shown ? 'Enabled' : 'Disabled'];
+  if (column === 'access') return [text(entry.access)];
+  return [text(msg(entry.shown ? 'common.enabled' : 'common.disabled'))];
 }
 
 /** Groups in their listed order, layers as numbers. */
-export function feedSortValue(entry: MapsFeedEntry, column: FeedColumnId): string | number {
+export function feedSortValue(entry: MapsFeedEntry, column: FeedColumnId, text: ShowText): string | number {
   if (column === 'group') return entry.groupRank;
   if (column === 'layers') return entry.layers ?? -1;
-  return feedCellValues(entry, column).join(', ');
+  return feedCellValues(entry, column, text).join(', ');
 }
 
 /** What the search bar reads of a row: its name, id, group and source. */
-export function feedSearchTexts(entry: MapsFeedEntry): string[] {
-  return [entry.title, entry.id, entry.group, entry.source];
+export function feedSearchTexts(entry: MapsFeedEntry, text: ShowText): string[] {
+  return [entry.title, entry.id, entry.group, text(feedSourceLabel(entry.source))];
 }
 
-export const FEED_EXPORT_HEADERS = ['Name', 'Id', 'Group', 'Source', 'Layers', 'Access', 'Enabled'];
+export function feedExportHeaders(text: ShowText): string[] {
+  return [
+    msg('common.name'),
+    msg('settings.workspace.maps.columns.id'),
+    msg('settings.workspace.maps.columns.group'),
+    msg('settings.workspace.maps.columns.source'),
+    msg('settings.workspace.maps.columns.layers'),
+    msg('settings.workspace.maps.columns.access'),
+    msg('common.enabled'),
+  ].map(text);
+}
 
-export function feedExportRow(entry: MapsFeedEntry): string[] {
+export function feedExportRow(entry: MapsFeedEntry, text: ShowText): string[] {
   return [
     entry.title,
     entry.id,
     entry.group,
-    entry.unavailable ? 'Not available in this workspace' : entry.source,
+    text(entry.unavailable ? msg('settings.workspace.maps.notAvailable') : feedSourceLabel(entry.source)),
     entry.layers === null ? '' : String(entry.layers),
-    entry.access,
-    entry.shown ? 'Yes' : 'No',
+    text(entry.access),
+    text(msg(entry.shown ? 'common.yes' : 'common.no')),
   ];
 }
 
@@ -135,29 +163,31 @@ export function mapsLayerEntries(layers: readonly WorkspaceFeedLayer[], hidden: 
 }
 
 export type LayerColumnId = 'layer' | 'types' | 'order' | 'color' | 'shown';
-export const LAYER_COLUMNS: SettingsColumn<LayerColumnId>[] = [
-  { id: 'layer', label: 'Layer' },
-  { id: 'types', label: 'Feature types' },
-  { id: 'order', label: 'Order', className: 'w-24' },
-  { id: 'color', label: 'Color', className: 'w-24' },
-  { id: 'shown', label: 'Shown', className: 'w-24' },
-];
+export function layerColumns(text: ShowText): SettingsColumn<LayerColumnId>[] {
+  return [
+    { id: 'layer', label: text(msg('settings.workspace.maps.columns.layer')) },
+    { id: 'types', label: text(msg('settings.workspace.maps.columns.types')) },
+    { id: 'order', label: text(msg('settings.workspace.maps.columns.order')), className: 'w-24' },
+    { id: 'color', label: text(msg('settings.workspace.maps.columns.color')), className: 'w-24' },
+    { id: 'shown', label: text(msg('settings.workspace.maps.columns.shown')), className: 'w-24' },
+  ];
+}
 
-export const EVERY_FEATURE = 'Every feature';
+export const EVERY_FEATURE = msg('settings.workspace.maps.everyFeature');
 
-export function layerCellValues(layer: MapsLayerEntry, column: LayerColumnId): string[] {
+export function layerCellValues(layer: MapsLayerEntry, column: LayerColumnId, text: ShowText): string[] {
   if (column === 'layer') return [layer.title];
-  if (column === 'types') return layer.class_labels.length ? layer.class_labels : [EVERY_FEATURE];
+  if (column === 'types') return layer.class_labels.length ? layer.class_labels : [text(EVERY_FEATURE)];
   if (column === 'order') return [String(layer.order)];
   if (column === 'color') return [layer.color];
-  return [layer.shown ? 'Shown' : 'Hidden'];
+  return [text(msg(layer.shown ? 'settings.workspace.maps.shown' : 'settings.workspace.maps.hidden'))];
 }
 
-export function layerSortValue(layer: MapsLayerEntry, column: LayerColumnId): string | number {
+export function layerSortValue(layer: MapsLayerEntry, column: LayerColumnId, text: ShowText): string | number {
   if (column === 'order') return layer.order;
-  return layerCellValues(layer, column).join(', ');
+  return layerCellValues(layer, column, text).join(', ');
 }
 
-export function layerSearchTexts(layer: MapsLayerEntry): string[] {
-  return [layer.title, layer.id, ...layer.class_labels, layer.system ? 'seeded' : ''];
+export function layerSearchTexts(layer: MapsLayerEntry, text: ShowText): string[] {
+  return [layer.title, layer.id, ...layer.class_labels, layer.system ? text(msg('settings.workspace.maps.seeded')) : ''];
 }

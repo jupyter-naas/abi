@@ -16,6 +16,7 @@
 import { useMemo } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { FolderOpen } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
 import { KnowledgeGraphPage } from '@/components/graph/explorer/knowledge-graph-page';
 import { useGraphRequest } from '@/hooks/use-graph-request';
@@ -27,6 +28,9 @@ import { KnowledgeGraphSnapshots } from './knowledge-graph-snapshots';
 const PLATFORM: KnowledgeGraphTarget = { scope: 'platform' };
 
 export function PlatformKnowledgeGraph() {
+  const t = useTranslations('settings.platform.system.data.dashboards');
+  const tNav = useTranslations('settings.platform.nav.items');
+  const tc = useTranslations('common');
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
@@ -35,7 +39,7 @@ export function PlatformKnowledgeGraph() {
   const request = useGraphRequest<ExplorerCatalog>(read.endpoint, read.body);
   const catalog = useMemo(() => ({ data: request.data, revision: 0 }), [request.data]);
   return (
-    <SystemFrame title="Knowledge graph" subtitle="Named graphs of the triple store, by role." bare>
+    <SystemFrame title={tc('knowledgeGraph')} subtitle={t('graphSubtitle')} bare>
       <div className="p-6">
         <KnowledgeGraphPage
           target={PLATFORM}
@@ -47,10 +51,10 @@ export function PlatformKnowledgeGraph() {
                 variant="secondary"
                 size="sm"
                 onClick={() => router.push(`${pathname}?browse=1`)}
-                title="Create a graph by IRI, replace its Turtle or delete it"
+                title={t('graphBrowseTitle')}
               >
                 <FolderOpen size={14} aria-hidden="true" />
-                Browse and edit
+                {t('browseAndEdit')}
               </Button>
               {/* Every Explorer read listens for it and loads again. */}
               <SystemRefresh onClick={() => window.dispatchEvent(new Event('graph-cache-refresh'))} />

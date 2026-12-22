@@ -3,6 +3,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { XCircle } from 'lucide-react';
 import { useParams } from 'next/navigation';
+import { useFormatter, useTranslations } from 'next-intl';
+import { msg, UserError, useText, type Text } from '@/i18n/message';
+import { useWorkspaceSettingsText } from '@/components/shell/settings-nav';
 import { cn } from '@/lib/utils';
 import { getLogoUrl } from '@/lib/logo-url';
 import { readAgentRoster, useAgentsStore } from '@/stores/agents';
@@ -47,14 +50,9 @@ type ServiceAgent = {
   intents?: ServiceIntent[] | null;
 };
 
-const FIELD_LABELS: Record<string, string> = {
-  name: 'Name',
-  description: 'Description',
-  systemPrompt: 'System Prompt',
-  provider: 'Provider',
-  modelId: 'Model ID',
-  logoUrl: 'Logo URL',
-};
+/** The fields of the form, by the key of their name in the catalog. */
+type FieldId = 'name' | 'description' | 'systemPrompt' | 'provider' | 'modelId' | 'logoUrl';
+const FIELD_IDS: readonly string[] = ['name', 'description', 'systemPrompt', 'provider', 'modelId', 'logoUrl'];
 
 /**
  * An agent's page under Workspace settings › Agents: the header of an instance's page (its logo,
@@ -65,13 +63,19 @@ export default function AgentEditPage() {
   const params = useParams();
   const workspaceId = params.workspaceId as string;
   const agentId = params.agentId as string;
+  const t = useTranslations('settings.workspace.agents.detail');
+  const tc = useTranslations('common');
+  const text = useText();
+  const format = useFormatter();
+  const pages = useWorkspaceSettingsText();
+  const fieldLabel = (id: FieldId) => (id === 'name' || id === 'description' ? tc(id) : t(`fields.${id}`));
 
   const { agents, updateAgent } = useAgentsStore();
   const { refreshProviders } = useIntegrationsStore();
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Text | null>(null);
   const [saved, setSaved] = useState(false);
   const [serviceAgent, setServiceAgent] = useState<ServiceAgent | null>(null);
 
@@ -124,7 +128,7 @@ export default function AgentEditPage() {
         // providers are independent and read meanwhile.
         const [roster] = await Promise.all([
           readAgentRoster(workspaceId).catch(() => {
-            throw new Error('Failed to load agent from service');
+            throw new UserError(msg('settings.workspace.agents.detail.loadServiceFailed'));
           }),
           refreshProviders(),
         ]);
@@ -132,7 +136,7 @@ export default function AgentEditPage() {
         const serviceAgents = roster as ServiceAgent[];
         const selectedServiceAgent = serviceAgents.find((agent) => agent.id === agentId) || null;
         if (!selectedServiceAgent) {
-          setError('Agent not found in service');
+          setError(msg('settings.workspace.agents.detail.notFoundInService'));
           return;
         }
 
@@ -141,7 +145,13 @@ export default function AgentEditPage() {
       } catch (err) {
         if (cancelled) return;
         console.error(err);
-        setError(err instanceof Error ? err.message : 'Failed to load agent');
+        setError(
+          err instanceof UserError
+            ? err.text
+            : err instanceof Error
+              ? err.message
+              : msg('settings.workspace.agents.detail.loadFailed')
+        );
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -183,16 +193,16 @@ export default function AgentEditPage() {
       setTimeout(() => setSaved(false), 2000);
     } catch (err) {
       console.error(err);
-      setError(err instanceof Error ? err.message : 'Failed to save agent');
+      setError(err instanceof Error ? err.message : msg('settings.workspace.agents.detail.saveFailed'));
     } finally {
       setSaving(false);
     }
   };
 
-  const backButton = <InstanceBack href={`/workspace/${workspaceId}/settings/agents`} label="agents" />;
+  const backButton = <InstanceBack href={`/workspace/${workspaceId}/settings/agents`} label={pages.item('agents')} />;
 
   if (loading) {
-    return <Loading label="Loading agent…" />;
+    return <Loading label={t('loading')} />;
   }
 
   if (error && !serviceAgent) {
@@ -200,7 +210,7 @@ export default function AgentEditPage() {
       <div className="space-y-4">
         {backButton}
         <Notice tone="error" icon={<XCircle size={14} />}>
-          {error}
+          {text(error)}
         </Notice>
       </div>
     );
@@ -210,7 +220,7 @@ export default function AgentEditPage() {
     return (
       <div className="space-y-4">
         {backButton}
-        <EmptyState framed title="Agent not found." />
+        <EmptyState framed title={t('notFound')} />
       </div>
     );
   }
@@ -247,10 +257,12 @@ export default function AgentEditPage() {
         meta={
           moduleName ? (
             <span>
-              From the module <ModuleLink workspaceId={workspaceId} module={moduleName} />
+              {t.rich('fromModule', {
+                module: () => <ModuleLink workspaceId={workspaceId} module={moduleName} />,
+              })}
             </span>
           ) : (
-            <span>Built in this workspace</span>
+            <span>{t('builtHere')}</span>
           )
         }
         actions={<FormSaveButton dirty={dirty} saving={saving} saved={saved} onSave={() => void handleSave()} />}
@@ -258,33 +270,33 @@ export default function AgentEditPage() {
 
       {error && (
         <Notice tone="error" icon={<XCircle size={14} />}>
-          {error}
+          {text(error)}
         </Notice>
       )}
       <UnsavedBar
         show={dirty}
-        conflicts={draft.conflicts.map((field) => FIELD_LABELS[field] ?? field)}
+        conflicts={draft.conflicts.map((field) => (FIELD_IDS.includes(field) ? fieldLabel(field as FieldId) : field))}
         onDiscard={draft.discard}
         disabled={saving}
       />
 
-      <Card title="General">
+      <Card title={t('cards.general')}>
         <div className="space-y-4">
-          <Field label="Name">
-            <Input aria-label="Name" value={values.name} onChange={(e) => set('name')(e.target.value)} />
+          <Field label={fieldLabel('name')}>
+            <Input aria-label={fieldLabel('name')} value={values.name} onChange={(e) => set('name')(e.target.value)} />
           </Field>
-          <Field label="Description">
+          <Field label={fieldLabel('description')}>
             <Textarea
-              aria-label="Description"
+              aria-label={fieldLabel('description')}
               value={values.description}
               onChange={(e) => set('description')(e.target.value)}
               rows={3}
               className="resize-none"
             />
           </Field>
-          <Field label="System Prompt">
+          <Field label={fieldLabel('systemPrompt')}>
             <Textarea
-              aria-label="System Prompt"
+              aria-label={fieldLabel('systemPrompt')}
               value={values.systemPrompt}
               onChange={(e) => set('systemPrompt')(e.target.value)}
               rows={12}
@@ -292,20 +304,20 @@ export default function AgentEditPage() {
             />
           </Field>
           <div className="grid grid-cols-2 gap-3">
-            <Field label="Provider">
-              <Input aria-label="Provider" value={values.provider} onChange={(e) => set('provider')(e.target.value)} />
+            <Field label={fieldLabel('provider')}>
+              <Input aria-label={fieldLabel('provider')} value={values.provider} onChange={(e) => set('provider')(e.target.value)} />
             </Field>
-            <Field label="Model ID">
-              <Input aria-label="Model ID" value={values.modelId} onChange={(e) => set('modelId')(e.target.value)} />
+            <Field label={fieldLabel('modelId')}>
+              <Input aria-label={fieldLabel('modelId')} value={values.modelId} onChange={(e) => set('modelId')(e.target.value)} />
             </Field>
           </div>
-          <Field label="Logo URL">
-            <Input aria-label="Logo URL" value={values.logoUrl} onChange={(e) => set('logoUrl')(e.target.value)} />
+          <Field label={fieldLabel('logoUrl')}>
+            <Input aria-label={fieldLabel('logoUrl')} value={values.logoUrl} onChange={(e) => set('logoUrl')(e.target.value)} />
           </Field>
         </div>
       </Card>
 
-      <Card title="Logo Preview">
+      <Card title={t('cards.logoPreview')}>
         {serviceAgent.logo_url ? (
           <div className="flex items-center gap-3">
             <div className="h-10 w-10 overflow-hidden border border-border bg-white">
@@ -315,11 +327,11 @@ export default function AgentEditPage() {
             <p className="break-all text-xs text-muted-foreground">{serviceAgent.logo_url}</p>
           </div>
         ) : (
-          <p className="text-sm text-muted-foreground">No logo defined</p>
+          <p className="text-sm text-muted-foreground">{t('noLogo')}</p>
         )}
       </Card>
 
-      <Card title="Suggestions">
+      <Card title={t('cards.suggestions')}>
         {serviceAgent.suggestions && serviceAgent.suggestions.length > 0 ? (
           <ul className="space-y-1 text-sm">
             {serviceAgent.suggestions.map((suggestion) => (
@@ -330,44 +342,44 @@ export default function AgentEditPage() {
             ))}
           </ul>
         ) : (
-          <p className="text-sm text-muted-foreground">No suggestions</p>
+          <p className="text-sm text-muted-foreground">{t('noSuggestions')}</p>
         )}
       </Card>
 
-      <Card title="Intents">
+      <Card title={t('cards.intents')}>
         {serviceAgent.intents && serviceAgent.intents.length > 0 ? (
           <div className="space-y-2">
             {serviceAgent.intents.map((intent, index) => (
               <div key={`${intent.intent_value}-${index}`} className="bg-muted/50 px-2 py-2 text-xs">
-                <p><span className="text-muted-foreground">Value:</span> {intent.intent_value || '-'}</p>
-                <p><span className="text-muted-foreground">Type:</span> {intent.intent_type || '-'}</p>
-                <p><span className="text-muted-foreground">Target:</span> {intent.intent_target || '-'}</p>
-                <p><span className="text-muted-foreground">Scope:</span> {intent.intent_scope || '-'}</p>
+                <p><span className="text-muted-foreground">{t('intent.value')}</span> {intent.intent_value || '-'}</p>
+                <p><span className="text-muted-foreground">{t('intent.type')}</span> {intent.intent_type || '-'}</p>
+                <p><span className="text-muted-foreground">{t('intent.target')}</span> {intent.intent_target || '-'}</p>
+                <p><span className="text-muted-foreground">{t('intent.scope')}</span> {intent.intent_scope || '-'}</p>
               </div>
             ))}
           </div>
         ) : (
           <p className="inline-flex items-center gap-2 text-sm text-muted-foreground">
             <XCircle size={14} />
-            No intents
+            {t('noIntents')}
           </p>
         )}
       </Card>
 
-      {listSection('Tools', tools, 'No tools configured')}
-      {listSection('Subagents', subagents, 'No subagents configured')}
+      {listSection(tc('tools'), tools, t('noTools'))}
+      {listSection(t('cards.subagents'), subagents, t('noSubagents'))}
 
-      <Card title="Service Metadata">
+      <Card title={t('cards.metadata')}>
         <dl className="grid grid-cols-2 gap-3 text-sm">
           {(
             [
-              ['ID', serviceAgent.id, true],
-              ['Workspace', serviceAgent.workspace_id, true],
-              ['Class', serviceAgent.class_name || 'None', true],
-              ['Provider', serviceAgent.provider || 'None', false],
-              ['Model', serviceAgent.model_id || 'None', false],
-              ['Created', new Date(serviceAgent.created_at).toLocaleString(), false],
-              ['Updated', new Date(serviceAgent.updated_at).toLocaleString(), false],
+              [t('metadata.id'), serviceAgent.id, true],
+              [tc('workspace'), serviceAgent.workspace_id, true],
+              [tc('class'), serviceAgent.class_name || tc('none'), true],
+              [t('fields.provider'), serviceAgent.provider || tc('none'), false],
+              [t('metadata.model'), serviceAgent.model_id || tc('none'), false],
+              [tc('created'), format.dateTime(new Date(serviceAgent.created_at), { dateStyle: 'short', timeStyle: 'medium' }), false],
+              [tc('updated'), format.dateTime(new Date(serviceAgent.updated_at), { dateStyle: 'short', timeStyle: 'medium' }), false],
             ] as const
           ).map(([label, value, mono]) => (
             <div key={label}>

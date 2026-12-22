@@ -10,13 +10,16 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import { LayoutGrid, List, Table2 } from 'lucide-react';
+import { useFormatter, useTranslations } from 'next-intl';
+import { msg, translate, useText } from '@/i18n/message';
+import { formatter, type Formatter } from '@/i18n/format';
 import { DataCard } from '@/components/data-card';
 import { Badge } from '@/components/ui/badge';
-import { createSchema, type Filter, type PropertyDef, type ViewConfig } from '@/components/database-view/model';
+import { createSchema, type DatabaseSchema, type Filter, type PropertyDef, type ViewConfig } from '@/components/database-view/model';
 import { useDatabaseViews, type DatabaseViewsOptions } from '@/components/database-view/use-database-views';
 import { ViewBar, type ViewTypeDef } from '@/components/database-view/view-bar';
 import { DatabaseBody } from '@/components/database-view/views';
-import { formatCount, modelOf, NO_MODEL_CHOICE, PLATFORM_PLACEMENT, placementLabel } from './vectors-model';
+import { formatCount, modelOf, NO_MODEL_CHOICE, placementLabel, type TextOf } from './vectors-model';
 import type { VectorCollection } from './vectors-types';
 import { VectorsIcon } from './vectors-icon';
 import './vectors.css';
@@ -55,35 +58,61 @@ export function collectionRecords(
   }));
 }
 
-/** The workspace's words for a collection's placement. */
-export function workspacePlacement(workspaceId: string | null): (collection: VectorCollection) => string {
-  return (collection) => placementLabel(collection, workspaceId);
+/** The workspace's words for a collection's placement (`text`: the page's, `useText()`). */
+export function workspacePlacement(
+  workspaceId: string | null,
+  text: TextOf = translate,
+): (collection: VectorCollection) => string {
+  return (collection) => placementLabel(collection, workspaceId, text);
 }
 
-const PROPERTIES: PropertyDef<CollectionRecord, CollectionKey>[] = [
-  { key: 'name', label: 'Collection', type: 'title', values: (r) => [r.name] },
-  { key: 'model', label: 'Model', type: 'select', values: (r) => one(r.model) },
-  { key: 'placement', label: 'Placement', type: 'select', values: (r) => [r.placement] },
-  { key: 'distance', label: 'Distance', type: 'select', values: (r) => one(r.distance) },
-  {
-    key: 'dimension',
-    label: 'Dimension',
-    type: 'text',
-    values: (r) => (r.dimension === null ? [] : [formatCount(r.dimension)]),
-    sortValue: (r) => numberKey(r.dimension),
-  },
-  {
-    key: 'vectors',
-    label: 'Vectors',
-    type: 'text',
-    values: (r) => [formatCount(r.vectors)],
-    sortValue: (r) => numberKey(r.vectors),
-  },
-];
+const COLLECTION_KEYS: CollectionKey[] = ['name', 'model', 'placement', 'distance', 'dimension', 'vectors'];
 
-export const COLLECTIONS_SCHEMA = createSchema<CollectionRecord, CollectionKey>(PROPERTIES);
+export type CollectionsSchema = DatabaseSchema<CollectionRecord, CollectionKey>;
 
-const VIEW_TYPE_LABELS: Record<CollectionViewType, string> = { gallery: 'Gallery', table: 'Table', list: 'List' };
+/** The collections' properties, named in the page's language (`useText()`, `useFormatter()`). */
+export function collectionsSchema(text: TextOf = translate, format: Formatter = formatter()): CollectionsSchema {
+  const label = (key: CollectionKey) => text(msg(`vectors.collections.columns.${key}`));
+  const properties: PropertyDef<CollectionRecord, CollectionKey>[] = [
+    { key: 'name', label: label('name'), type: 'title', values: (r) => [r.name] },
+    { key: 'model', label: label('model'), type: 'select', values: (r) => one(r.model) },
+    { key: 'placement', label: label('placement'), type: 'select', values: (r) => [r.placement] },
+    { key: 'distance', label: label('distance'), type: 'select', values: (r) => one(r.distance) },
+    {
+      key: 'dimension',
+      label: label('dimension'),
+      type: 'text',
+      values: (r) => (r.dimension === null ? [] : [formatCount(r.dimension, format)]),
+      sortValue: (r) => numberKey(r.dimension),
+    },
+    {
+      key: 'vectors',
+      label: label('vectors'),
+      type: 'text',
+      values: (r) => [formatCount(r.vectors, format)],
+      sortValue: (r) => numberKey(r.vectors),
+    },
+  ];
+  return createSchema<CollectionRecord, CollectionKey>(properties);
+}
+
+/** `collectionsSchema` in a component, in the page's language. */
+export function useCollectionsSchema(): CollectionsSchema {
+  const text = useText();
+  const format = useFormatter();
+  return useMemo(() => collectionsSchema(text, format), [text, format]);
+}
+
+const VIEW_TYPE_ICONS = { gallery: LayoutGrid, table: Table2, list: List } as const;
+
+/** The view types' names: also the default views'. */
+function viewTypeLabels(text: TextOf): Record<CollectionViewType, string> {
+  return {
+    gallery: text(msg('vectors.collections.views.gallery')),
+    table: text(msg('vectors.collections.views.table')),
+    list: text(msg('vectors.collections.views.list')),
+  };
+}
 
 const DEFAULT_VISIBLE: Record<CollectionViewType, CollectionKey[]> = {
   gallery: ['model', 'dimension', 'placement', 'distance', 'vectors'],
@@ -91,41 +120,61 @@ const DEFAULT_VISIBLE: Record<CollectionViewType, CollectionKey[]> = {
   list: ['model', 'dimension', 'vectors'],
 };
 
-export const COLLECTION_VIEWS: DatabaseViewsOptions<CollectionKey, CollectionViewType> = {
-  // v2: the Model property (#1748), shown by default.
-  storagePrefix: 'nexus.vectors.collections.views.v2',
-  viewTypeLabels: VIEW_TYPE_LABELS,
-  propertyKeys: PROPERTIES.map((p) => p.key),
-  titleKey: 'name',
-  createView: (type, name) => ({ name, type, visible: [...DEFAULT_VISIBLE[type]], filters: [], sort: null, groupBy: null }),
-  defaultViews: () => [
-    COLLECTION_VIEWS.createView('gallery', 'Gallery'),
-    COLLECTION_VIEWS.createView('table', 'Table'),
-    COLLECTION_VIEWS.createView('list', 'List'),
-  ],
-};
+/** The views' options, the view types named in the page's language (`useText()`). */
+export function collectionViews(text: TextOf = translate): DatabaseViewsOptions<CollectionKey, CollectionViewType> {
+  const labels = viewTypeLabels(text);
+  const createView = (type: CollectionViewType, name: string) => ({
+    name,
+    type,
+    visible: [...DEFAULT_VISIBLE[type]],
+    filters: [],
+    sort: null,
+    groupBy: null,
+  });
+  return {
+    // v2: the Model property (#1748), shown by default.
+    storagePrefix: 'nexus.vectors.collections.views.v2',
+    viewTypeLabels: labels,
+    propertyKeys: COLLECTION_KEYS,
+    titleKey: 'name',
+    createView,
+    defaultViews: () => [
+      createView('gallery', labels.gallery),
+      createView('table', labels.table),
+      createView('list', labels.list),
+    ],
+  };
+}
 
-const VIEW_TYPES: ViewTypeDef<CollectionViewType>[] = [
-  { type: 'gallery', label: VIEW_TYPE_LABELS.gallery, icon: LayoutGrid },
-  { type: 'table', label: VIEW_TYPE_LABELS.table, icon: Table2 },
-  { type: 'list', label: VIEW_TYPE_LABELS.list, icon: List },
-];
+function viewTypes(text: TextOf): ViewTypeDef<CollectionViewType>[] {
+  const labels = viewTypeLabels(text);
+  return (['gallery', 'table', 'list'] as const).map((type) => ({ type, label: labels[type], icon: VIEW_TYPE_ICONS[type] }));
+}
 
 /** The rows a view shows: its filters, the search, its sort, then its grouping. */
 export function collectionGroups(
   records: CollectionRecord[],
   view: ViewConfig<CollectionKey, CollectionViewType>,
   search: string,
+  schema: CollectionsSchema = collectionsSchema(),
 ) {
-  const { applyFilters, applySearch, applySort, groupRecords } = COLLECTIONS_SCHEMA;
+  const { applyFilters, applySearch, applySort, groupRecords } = schema;
   return groupRecords(
     applySort(applySearch(applyFilters(records, view.filters, view.columnFilters), search), view.sort),
     view.groupBy,
   );
 }
 
-function PropertyText({ record, propertyKey }: { record: CollectionRecord; propertyKey: CollectionKey }) {
-  const text = COLLECTIONS_SCHEMA.propertyText(record, propertyKey);
+function PropertyText({
+  schema,
+  record,
+  propertyKey,
+}: {
+  schema: CollectionsSchema;
+  record: CollectionRecord;
+  propertyKey: CollectionKey;
+}) {
+  const text = schema.propertyText(record, propertyKey);
   return <span className={text ? undefined : 'text-muted-foreground'}>{text || '—'}</span>;
 }
 
@@ -156,24 +205,27 @@ export function withoutQuickFilters(filters: CollectionFilter[]): CollectionFilt
 }
 
 function CollectionCard({
+  schema,
   record,
   visible,
   onOpen,
 }: {
+  schema: CollectionsSchema;
   record: CollectionRecord;
   /** The properties the view shows, in its order: the card shows those and the title only. */
   visible: CollectionKey[];
   onOpen: () => void;
 }) {
+  const t = useTranslations('vectors.collections');
   const { shown, hidden } = cardProperties(visible);
   const badges = shown
     .filter((key) => BADGE_KEYS.includes(key))
     .map((key) => {
-      const text = COLLECTIONS_SCHEMA.propertyText(record, key);
+      const text = schema.propertyText(record, key);
       // The platform's collections are the default: only a workspace's own gets a placement badge.
-      if (key === 'placement' && text === PLATFORM_PLACEMENT) return null;
+      if (key === 'placement' && !record.collection.workspace_id) return null;
       return text ? (
-        <Badge key={key} title={COLLECTIONS_SCHEMA.propertyByKey[key].label}>
+        <Badge key={key} title={schema.propertyByKey[key].label}>
           {text}
         </Badge>
       ) : null;
@@ -184,7 +236,7 @@ function CollectionCard({
       <Badge
         key="more"
         data-more-properties={hidden.length}
-        title={hidden.map((key) => COLLECTIONS_SCHEMA.propertyByKey[key].label).join(', ')}
+        title={hidden.map((key) => schema.propertyByKey[key].label).join(', ')}
       >
         +{hidden.length}
       </Badge>,
@@ -194,8 +246,8 @@ function CollectionCard({
     .filter((key) => !BADGE_KEYS.includes(key))
     .map((key) => ({
       id: key,
-      label: COLLECTIONS_SCHEMA.propertyByKey[key].label,
-      value: <PropertyText record={record} propertyKey={key} />,
+      label: schema.propertyByKey[key].label,
+      value: <PropertyText schema={schema} record={record} propertyKey={key} />,
     }));
   return (
     <DataCard
@@ -205,7 +257,7 @@ function CollectionCard({
       badges={badges.length > 0 ? badges : undefined}
       facts={facts}
       data-collection={record.name}
-      aria-label={`Open ${record.name}`}
+      aria-label={t('open', { name: record.name })}
       role="button"
       tabIndex={0}
       onClick={onOpen}
@@ -234,7 +286,12 @@ export function CollectionsDatabase({
   /** The collections shown (the sidebar's model and dimension); all when none. */
   include?: (collection: VectorCollection) => boolean;
 }) {
-  const api = useDatabaseViews(workspaceId, COLLECTION_VIEWS);
+  const t = useTranslations('vectors.collections');
+  const text = useText();
+  const schema = useCollectionsSchema();
+  const options = useMemo(() => collectionViews(text), [text]);
+  const types = useMemo(() => viewTypes(text), [text]);
+  const api = useDatabaseViews(workspaceId, options);
   const [search, setSearch] = useState('');
   const narrowed = useMemo(() => (include ? collections.filter(include) : collections), [collections, include]);
   const records = useMemo(() => collectionRecords(narrowed, placementOf), [narrowed, placementOf]);
@@ -245,20 +302,20 @@ export function CollectionsDatabase({
   useEffect(() => {
     if (staleQuick) updateActiveView({ filters: withoutQuickFilters(view.filters) });
   }, [staleQuick, updateActiveView, view.filters]);
-  const shown = useMemo(() => collectionGroups(records, view, search), [records, view, search]);
+  const shown = useMemo(() => collectionGroups(records, view, search, schema), [records, view, search, schema]);
   const count = shown.reduce((n, group) => n + group.records.length, 0);
 
   return (
     <div className="vectors-collections-db">
       <ViewBar
         api={api}
-        schema={COLLECTIONS_SCHEMA}
-        viewTypes={VIEW_TYPES}
+        schema={schema}
+        viewTypes={types}
         records={records}
         search={search}
         onSearchChange={setSearch}
         count={count}
-        countLabel={(n) => `${n} ${n === 1 ? 'collection' : 'collections'}`}
+        countLabel={(n) => t('count', { count: n })}
         defaultFilterProperty="placement"
         groupedTypes={[]}
         defaultGroupBy="placement"
@@ -268,10 +325,10 @@ export function CollectionsDatabase({
       />
       {api.hydrated || !workspaceId ? (
         count === 0 ? (
-          <p className="vectors-collections-db__empty">No collection matches this view. Change the search or the filters.</p>
+          <p className="vectors-collections-db__empty">{t('noMatch')}</p>
         ) : (
           <DatabaseBody
-            schema={COLLECTIONS_SCHEMA}
+            schema={schema}
             view={view}
             groups={shown}
             facetRecords={records}
@@ -279,9 +336,9 @@ export function CollectionsDatabase({
             getId={(record) => record.name}
             onOpen={(record) => onOpen(record.collection)}
             renderCard={(record, visible) => (
-              <CollectionCard record={record} visible={visible} onOpen={() => onOpen(record.collection)} />
+              <CollectionCard schema={schema} record={record} visible={visible} onOpen={() => onOpen(record.collection)} />
             )}
-            renderValue={(record, key) => <PropertyText record={record} propertyKey={key} />}
+            renderValue={(record, key) => <PropertyText schema={schema} record={record} propertyKey={key} />}
           />
         )
       ) : null}

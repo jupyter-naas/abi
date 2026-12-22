@@ -227,3 +227,27 @@ describe('middleware: routes that fetch for a page', () => {
     }
   });
 });
+
+describe('middleware hands the page’s path to the language of the request (#2186)', () => {
+  const forwarded = (response: Response) => response.headers.get('x-middleware-request-x-nexus-pathname');
+
+  it('forwards the address the browser asked for, on a page, a rewrite and the sign-in pages', () => {
+    process.env.NODE_ENV = 'production';
+    const loggedIn = { 'nexus-auth-flag': 'true' };
+    expect(forwarded(middleware(requestFor('/workspace/ws-1/home', loggedIn)))).toBe('/workspace/ws-1/home');
+    // The org address is rewritten to /workspace/..., the header keeps what was asked.
+    expect(forwarded(middleware(requestFor('/org/acme/workspace/ws-1/chat', loggedIn)))).toBe('/org/acme/workspace/ws-1/chat');
+    expect(forwarded(middleware(requestFor('/org/acme/auth/login')))).toBe('/org/acme/auth/login');
+    expect(forwarded(middleware(requestFor('/org/acme/login')))).toBe('/org/acme/login');
+    expect(forwarded(middleware(requestFor('/organizations/org-1/settings/general', loggedIn)))).toBe('/organizations/org-1/settings/general');
+  });
+
+  it('is the path of this request: a client cannot choose it', () => {
+    process.env.NODE_ENV = 'production';
+    const request = new NextRequest('https://nexus.example.com/workspace/ws-1/home', {
+      headers: { 'x-nexus-pathname': '/workspace/another/home' },
+    });
+    request.cookies.set('nexus-auth-flag', 'true');
+    expect(forwarded(middleware(request))).toBe('/workspace/ws-1/home');
+  });
+});

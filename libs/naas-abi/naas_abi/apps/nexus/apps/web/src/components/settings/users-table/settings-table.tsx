@@ -7,8 +7,9 @@
  * its own rows and cells. Styles: `org-settings-users-*` (`users.css`, imported here).
  */
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
+import { useTranslations } from 'next-intl';
 import { ChevronDown, ChevronUp, Filter } from 'lucide-react';
-import { ColumnFilterPopover } from '@/components/graph/explore/ColumnFilterPopover';
+import { ColumnFilterPopover } from '@/components/ui/column-filter-popover';
 import { matchesSearch } from '@/app/settings/lib/search';
 import { countFacets } from '@/app/settings/lib/page-helpers';
 import { isBlank, type ColumnFilterState } from '@/lib/graph-query/filters';
@@ -163,6 +164,7 @@ export function SettingsTableHead<T, C extends string>({
   leading?: ReactNode;
   trailing?: ReactNode;
 }) {
+  const tc = useTranslations('common');
   const [open, setOpen] = useState<{ id: C; left: number; top: number } | null>(null);
   return (
     <thead>
@@ -186,7 +188,7 @@ export function SettingsTableHead<T, C extends string>({
                   className="org-settings-users-sort"
                   data-sort={column.id}
                   onClick={() => table.toggleSort(column.id)}
-                  title="Sort"
+                  title={tc('sort')}
                 >
                   <span>{column.label}</span>
                   {sorted && table.sortDir === 'asc' && <ChevronUp size={12} />}
@@ -196,7 +198,7 @@ export function SettingsTableHead<T, C extends string>({
                   type="button"
                   className={`org-settings-users-filter${active ? ' is-active' : ''}`}
                   data-filter-trigger={column.id}
-                  title="Filter"
+                  title={tc('filter')}
                   onClick={(event) => {
                     if (open?.id === column.id) {
                       setOpen(null);
@@ -234,6 +236,8 @@ export function SettingsTableHead<T, C extends string>({
 
 /** "Clear search and filters", shown while either is on. */
 export function SettingsTableClear<T, C extends string>({ table }: { table: SettingsTable<T, C> }) {
+  const t = useTranslations('access.kit.settingsTable');
+  const tCommon = useTranslations('common');
   if (!table.narrowed) return null;
   return (
     <button
@@ -242,17 +246,18 @@ export function SettingsTableClear<T, C extends string>({ table }: { table: Sett
       data-action="clear-filters"
       onClick={table.clear}
     >
-      Clear search and filters
+      {tCommon('clearSearchAndFilters')}
     </button>
   );
 }
 
 /** The row under the header when nothing matches. */
-export function SettingsTableNoMatch({ colSpan, noun }: { colSpan: number; noun: string }) {
+export function SettingsTableNoMatch({ colSpan, noun }: { colSpan: number; noun?: string }) {
+  const t = useTranslations('access.kit.settingsTable');
   return (
     <tr>
       <td colSpan={colSpan} className="org-settings-users-no-match">
-        No {noun} match the current search and filters
+        {noun === undefined ? t('noMatchRows') : t('noMatch', { noun })}
       </td>
     </tr>
   );

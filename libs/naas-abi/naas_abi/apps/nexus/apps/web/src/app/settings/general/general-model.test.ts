@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { testTranslator } from '@/i18n/testing';
 import { configuredColors, platformColorChoices, platformColors, platformColorsRequest } from './colors-model';
-import { siteIdentitySections, siteName, type SiteIdentity } from './general-model';
+import { siteIdentitySections, siteName, type SiteIdentity, type SiteRow } from './general-model';
 
 const SITE: SiteIdentity = {
   name: 'Acme Portal',
@@ -29,9 +30,13 @@ const SITE: SiteIdentity = {
 
 const ADDRESSES = { webAddress: 'https://nexus.acme.example', apiAddress: 'https://api.acme.example' };
 
+// A row as the page shows it under the English catalog: its name, its key and its value.
+const t = testTranslator('en');
+const labelled = (r: SiteRow) => ({ key: r.key, label: t(`settings.platform.general.rows.${r.id}`), value: r.value });
+
 function row(sectionId: string, label: string) {
   const section = siteIdentitySections(SITE, ADDRESSES).find((s) => s.id === sectionId);
-  return section?.rows.find((r) => r.label === label);
+  return section?.rows.map(labelled).find((r) => r.label === label);
 }
 
 describe('siteName', () => {
@@ -73,7 +78,7 @@ describe('siteIdentitySections', () => {
 
   it('lists the addresses the deployment decides, with no configuration key', () => {
     const addresses = siteIdentitySections(SITE, ADDRESSES).find((s) => s.id === 'addresses');
-    expect(addresses?.rows).toEqual([
+    expect(addresses?.rows.map(labelled)).toEqual([
       { key: null, label: 'Web address', value: { kind: 'url', url: 'https://nexus.acme.example' } },
       { key: null, label: 'API address', value: { kind: 'url', url: 'https://api.acme.example' } },
       { key: null, label: 'Ontology namespace', value: { kind: 'text', text: 'https://ontology.acme.example/' } },
@@ -82,7 +87,7 @@ describe('siteIdentitySections', () => {
 
   it('shows the domain in the site identity, under the name', () => {
     const identity = siteIdentitySections(SITE, ADDRESSES).find((s) => s.id === 'identity');
-    expect(identity?.rows.slice(0, 2).map((r) => r.label)).toEqual(['Name', 'Domain']);
+    expect(identity?.rows.slice(0, 2).map((r) => labelled(r).label)).toEqual(['Name', 'Domain']);
     expect(row('identity', 'Domain')).toEqual({
       key: 'domain',
       label: 'Domain',
@@ -93,7 +98,7 @@ describe('siteIdentitySections', () => {
   it('shows no domain and no namespace as not set', () => {
     const sections = siteIdentitySections({ ...SITE, domain: null, ontology_namespace: undefined }, ADDRESSES);
     const find = (id: string, label: string) =>
-      sections.find((s) => s.id === id)?.rows.find((r) => r.label === label)?.value;
+      sections.find((s) => s.id === id)?.rows.map(labelled).find((r) => r.label === label)?.value;
     expect(find('identity', 'Domain')).toEqual({ kind: 'unset' });
     expect(find('addresses', 'Ontology namespace')).toEqual({ kind: 'unset' });
   });

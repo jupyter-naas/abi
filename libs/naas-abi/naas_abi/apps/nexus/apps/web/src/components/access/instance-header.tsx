@@ -1,6 +1,7 @@
 'use client';
 
 import type { ReactNode, Ref } from 'react';
+import { useTranslations } from 'next-intl';
 import { CopyButton } from '@/components/ui/copy-button';
 import '@/app/account/profile/profile.css';
 import './instance-header.css';
@@ -44,6 +45,7 @@ export function InstanceHeader({
   /** Where other parts of the page put their actions (a portal's target), after `actions`. */
   actionsRef?: Ref<HTMLSpanElement>;
 }) {
+  const t = useTranslations('access.instanceHeader');
   const ids = [slug ? `/${slug}` : null, showId ? id : null].filter(Boolean).join(' · ');
   return (
     <div className="access-instance-header" data-instance-header="">
@@ -62,7 +64,7 @@ export function InstanceHeader({
               {name}
             </h2>
             {badge}
-            {id && !showId && <CopyButton value={id} label="Copy id" />}
+            {id && !showId && <CopyButton value={id} label={t('copyId')} />}
           </div>
           {ids && (
             <p className="account-profile-avatar-info-email access-instance-ids" data-instance-ids="">

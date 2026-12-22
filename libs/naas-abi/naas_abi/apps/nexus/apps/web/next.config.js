@@ -1,4 +1,8 @@
 const path = require('path');
+const createNextIntlPlugin = require('next-intl/plugin');
+
+// The language of a request and its catalog (#2138): no language in the URL, see src/i18n/README.md.
+const withNextIntl = createNextIntlPlugin('./src/i18n/request.ts');
 
 // A workspace page that was retired, and the one that replaced it. The IDE and code
 // review moved into Code; Lab is retired; the Knowledge Graph explorer replaced Network
@@ -110,4 +114,4 @@ const nextConfig = {
   },
 };
 
-module.exports = nextConfig;
+module.exports = withNextIntl(nextConfig);

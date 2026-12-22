@@ -1,3 +1,4 @@
+import { msg, UserError } from '@/i18n/message';
 import type { GeoJSON as GeoJSONLayer, Map as LeafletMap } from 'leaflet';
 
 import type { BasemapPalette } from './basemaps-api';
@@ -14,10 +15,10 @@ export function fetchNaturalEarthCountries(): Promise<NaturalEarthFeatureCollect
   if (!bordersPromise) {
     bordersPromise = fetch('/api/maps/natural-earth')
       .then(async (response) => {
-        if (!response.ok) throw new Error('Country borders unavailable');
+        if (!response.ok) throw new UserError(msg('maps.errors.countryBordersUnavailable'));
         const data = (await response.json()) as NaturalEarthFeatureCollection;
         if (data.type !== 'FeatureCollection' || !Array.isArray(data.features)) {
-          throw new Error('Invalid country borders');
+          throw new UserError(msg('maps.errors.countryBordersInvalid'));
         }
         return data;
       })

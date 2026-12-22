@@ -22,7 +22,7 @@ vi.mock('@/contexts/tenant-context', () => ({
 }));
 
 import { createElement } from 'react';
-import PlatformSettingsLayout from './layout';
+import { PlatformSettingsLayout } from './platform-settings-layout';
 
 let mounted: Mounted | null = null;
 afterEach(async () => {

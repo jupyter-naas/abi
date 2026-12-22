@@ -13,6 +13,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Code2, DatabaseCog, FileQuestion, Rows3 } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { msg, useText, type Message, type Text } from '@/i18n/message';
+import { useNavText } from '@/components/shell/nav-registry';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Notice } from '@/components/ui/notice';
@@ -20,7 +23,7 @@ import { PageHeader } from '@/components/ui/page-header';
 import { SettingsBackButton } from '@/components/settings/settings-ui';
 import { Loading } from '@/components/ui/spinner';
 import { Tabs, type TabItem } from '@/components/ui/tabs';
-import type { DatasetsApi } from './datasets-api';
+import { datasetsErrorText, type DatasetsApi } from './datasets-api';
 import { DatasetSchemaTable } from './dataset-schema';
 import { DatasetDataTable } from './dataset-data-table';
 import { DatasetSqlEditor } from './dataset-sql-editor';
@@ -85,8 +88,8 @@ function snapshotFrom(params: URLSearchParams): number | null {
   return Number.isInteger(id) && id >= 0 ? id : null;
 }
 
-function message(failure: unknown, fallback: string): string {
-  return failure instanceof Error ? failure.message : fallback;
+function message(failure: unknown, fallback: Message): Text {
+  return datasetsErrorText(failure, fallback);
 }
 
 function statusOf(failure: unknown): number {
@@ -100,6 +103,7 @@ function Crumbs({
   onOpenDatasets,
   onOpenNamespace,
 }: Pick<DatasetTablePageProps, 'namespace' | 'name' | 'onOpenDatasets' | 'onOpenNamespace'>) {
+  const datasets = useNavText().label('datasets');
   const sep = (
     <span className="dataset-table-crumb-sep" aria-hidden="true">
       ›
@@ -109,10 +113,10 @@ function Crumbs({
     <span className="dataset-table-crumbs">
       {onOpenDatasets ? (
         <button type="button" onClick={onOpenDatasets}>
-          Datasets
+          {datasets}
         </button>
       ) : (
-        <span className="dataset-table-crumb-sep">Datasets</span>
+        <span className="dataset-table-crumb-sep">{datasets}</span>
       )}
       {sep}
       {onOpenNamespace ? (
@@ -140,6 +144,8 @@ export function DatasetTablePage({
   extraTabs = [],
   scheduleIntervals = null,
 }: DatasetTablePageProps) {
+  const t = useTranslations('datasets.table');
+  const text = useText();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -167,7 +173,7 @@ export function DatasetTablePage({
   // The description: columns, key, partitions (and Platform's row count).
   const [info, setInfo] = useState<DatasetInfo | null>(null);
   const [describing, setDescribing] = useState(true);
-  const [describeError, setDescribeError] = useState<{ message: string; status: number } | null>(null);
+  const [describeError, setDescribeError] = useState<{ message: Text; status: number } | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     setInfo(null);
@@ -180,7 +186,7 @@ export function DatasetTablePage({
       })
       .catch((failure: unknown) => {
         if (!controller.signal.aborted)
-          setDescribeError({ message: message(failure, 'Failed to load the table'), status: statusOf(failure) });
+          setDescribeError({ message: message(failure, msg('datasets.table.loadFailed')), status: statusOf(failure) });
       })
       .finally(() => {
         if (!controller.signal.aborted) setDescribing(false);
@@ -192,7 +198,7 @@ export function DatasetTablePage({
   // page opens on Schema), then kept for that table and snapshot.
   const [preview, setPreview] = useState<DatasetQueryResult | null>(null);
   const [previewing, setPreviewing] = useState(true);
-  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [previewError, setPreviewError] = useState<Text | null>(null);
   const rowsWanted = tab === 'data';
   const previewKey = useRef<string | null>(null);
   useEffect(() => {
@@ -210,7 +216,7 @@ export function DatasetTablePage({
         if (!controller.signal.aborted) setPreview(rows);
       })
       .catch((failure: unknown) => {
-        if (!controller.signal.aborted) setPreviewError(message(failure, 'Failed to load the rows'));
+        if (!controller.signal.aborted) setPreviewError(message(failure, msg('datasets.table.rowsFailed')));
       })
       .finally(() => {
         settled = true;
@@ -246,12 +252,12 @@ export function DatasetTablePage({
         <EmptyState
           framed
           icon={<FileQuestion size={20} />}
-          title="Table not found"
-          description={`${namespace}.${name} does not exist, or you can't read it.`}
+          title={t('notFound')}
+          description={t('notFoundHint', { table: `${namespace}.${name}` })}
           action={
             onOpenNamespace ? (
               <Button variant="secondary" size="sm" onClick={() => onOpenNamespace(namespace)}>
-                Back to {namespace}
+                {t('backTo', { namespace })}
               </Button>
             ) : undefined
           }
@@ -263,12 +269,12 @@ export function DatasetTablePage({
   const items: TabItem[] = [
     {
       id: 'schema',
-      label: 'Schema',
+      label: t('tabs.schema'),
       icon: <DatabaseCog size={14} aria-hidden="true" />,
       count: info ? info.columns.length : undefined,
     },
     { id: 'sql', label: 'SQL', icon: <Code2 size={14} aria-hidden="true" /> },
-    { id: 'data', label: 'Table', icon: <Rows3 size={14} aria-hidden="true" /> },
+    { id: 'data', label: t('tabs.data'), icon: <Rows3 size={14} aria-hidden="true" /> },
     ...extraTabs.map(({ id, label, icon, count }) => ({ id, label, icon, count })),
   ];
 
@@ -279,18 +285,18 @@ export function DatasetTablePage({
       <>
         {snapshotId !== null ? (
           <Notice>
-            The table as of snapshot {snapshotId}.{' '}
+            {t('asOfSnapshot', { id: String(snapshotId) })}{' '}
             <Button variant="link" size="sm" className="h-auto" onClick={() => openSnapshot(null)}>
-              Back to the latest
+              {t('backToLatest')}
             </Button>
           </Notice>
         ) : null}
         {previewing ? (
-          <Loading label="Loading rows…" />
+          <Loading label={t('loadingRows')} />
         ) : previewError ? (
-          <Notice tone="error">{previewError}</Notice>
+          <Notice tone="error">{text(previewError)}</Notice>
         ) : !grid || grid.rows.length === 0 ? (
-          <EmptyState framed icon={<Rows3 size={20} />} title="No rows yet" description="The table is empty." />
+          <EmptyState framed icon={<Rows3 size={20} />} title={t('noRows')} description={t('empty')} />
         ) : (
           <DatasetDataTable columns={grid.columns} rows={grid.rows} total={stats.rows} exportName={`${namespace}_${name}`} />
         )}
@@ -298,9 +304,9 @@ export function DatasetTablePage({
     );
   } else if (tab === 'schema') {
     panel = describing ? (
-      <Loading label="Loading the schema…" />
+      <Loading label={t('loadingSchema')} />
     ) : !info ? null : info.columns.length === 0 ? (
-      <EmptyState framed icon={<DatabaseCog size={20} />} title="No columns" />
+      <EmptyState framed icon={<DatabaseCog size={20} />} title={t('noColumns')} />
     ) : (
       <DatasetSchemaTable
         columns={info.columns}
@@ -317,9 +323,9 @@ export function DatasetTablePage({
   return (
     <div className="dataset-table" data-scope={api.scope}>
       {header}
-      {describeError ? <Notice tone="error">{describeError.message}</Notice> : null}
+      {describeError ? <Notice tone="error">{text(describeError.message)}</Notice> : null}
       <DatasetTableStats stats={stats} now={now} freshness={fresh} intervals={scheduleIntervals ?? undefined} />
-      <Tabs items={items} value={tab} onChange={openTab} label="Table views" />
+      <Tabs items={items} value={tab} onChange={openTab} label={t('views')} />
       <div className="dataset-table-panel" role="tabpanel" aria-label={String(tab)}>
         {panel}
       </div>

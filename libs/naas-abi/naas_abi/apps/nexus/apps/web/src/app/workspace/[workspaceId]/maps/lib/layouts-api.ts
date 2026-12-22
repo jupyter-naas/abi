@@ -1,3 +1,4 @@
+import { msg, translate } from '@/i18n/message';
 import { getApiUrl } from '@/lib/config';
 import { authFetch } from '@/stores/auth';
 import type { WorkspaceFeedLayer, WorkspaceMapLayout } from './layouts';
@@ -27,13 +28,15 @@ export interface LayoutPreview {
 
 export function layoutPreviewPinRows(
   preview: LayoutPreview,
+  /** The label of a point the query gave none (the page's word for "Point"). */
+  unnamed = '',
 ): { id: string; label: string; lat: number; lng: number; detail?: string }[] {
   return preview.features.map((feature) => {
     const [lng, lat] = feature.geometry.coordinates;
     const props = feature.properties;
     return {
       id: String(feature.id ?? props.id ?? `${lat},${lng}`),
-      label: typeof props.label === 'string' ? props.label : 'Point',
+      label: typeof props.label === 'string' ? props.label : unnamed,
       lat,
       lng,
       detail: typeof props.detail === 'string' ? props.detail : undefined,
@@ -65,7 +68,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
     const errors = (detail as { errors: string[] }).errors;
     throw new LayoutApiError(errors.join('\n'), errors);
   }
-  throw new LayoutApiError(typeof detail === 'string' ? detail : `Request failed (${response.status})`);
+  throw new LayoutApiError(typeof detail === 'string' ? detail : translate(msg('maps.errors.requestFailed', { status: response.status })));
 }
 
 const json = (method: string, body: unknown): RequestInit => ({

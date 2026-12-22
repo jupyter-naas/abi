@@ -11,12 +11,9 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
+import { renderWithIntl as renderToStaticMarkup, testTranslator } from '@/i18n/testing';
 
-vi.mock('next/link', () => ({
-  default: ({ children, ...props }: Record<string, unknown> & { children?: unknown }) =>
-    createElement('a', props, children as never),
-}));
+vi.mock('next/link', async () => (await import('@/lib/testing/next-link-mock')).nextLinkMock());
 
 import { OFFICE_KINDS } from '@/components/office/office-kinds';
 import { OfficeTreeView } from './office-tree-view';
@@ -24,6 +21,8 @@ import { buildOfficeTree, type OfficeProjectTree } from './office-tree';
 
 describe.each(OFFICE_KINDS)('OfficeTreeView ($id)', (kind) => {
   const id = kind.id;
+  const t = testTranslator();
+  const allRowLabel = t(`documents.office.kinds.${id}.allRow`);
   const dir = `${id}/ws/materiaux`;
   const itemTree: OfficeProjectTree = {
     slug: 'materiaux',
@@ -112,9 +111,9 @@ describe.each(OFFICE_KINDS)('OfficeTreeView ($id)', (kind) => {
     expect(html).toContain('bg-workspace-accent-15');
   });
 
-  it(`puts ${kind.allRowLabel} first and marks it current on the gallery`, () => {
+  it(`puts ${allRowLabel} first and marks it current on the gallery`, () => {
     const html = markup({ currentPath: `/workspace/ws-1/${id}` });
-    expect(html).toContain(`>${kind.allRowLabel}</span>`);
+    expect(html).toContain(`>${allRowLabel}</span>`);
     expect(html.indexOf(`${id}-tree-all`)).toBeLessThan(html.indexOf(`${id}-tree-root`));
     expect(html).toMatch(
       new RegExp(`data-testid="${id}-tree-all"[^>]*aria-current="page"|aria-current="page"[^>]*data-testid="${id}-tree-all"`),
@@ -122,7 +121,7 @@ describe.each(OFFICE_KINDS)('OfficeTreeView ($id)', (kind) => {
     expect(html).toContain(`href="/workspace/ws-1/${id}"`);
   });
 
-  it(`does not highlight ${kind.allRowLabel} on an open item`, () => {
+  it(`does not highlight ${allRowLabel} on an open item`, () => {
     const all = markup().match(new RegExp(`<a[^>]*data-testid="${id}-tree-all"[^>]*>`, 'g')) ?? [];
     expect(all.length).toBe(1);
     expect(all[0]).not.toContain('aria-current');
@@ -173,7 +172,7 @@ describe.each(OFFICE_KINDS)('OfficeTreeView ($id)', (kind) => {
   });
 
   it('says so when the workspace has no item yet', () => {
-    expect(markup({ items: [] })).toContain(kind.emptyLabel);
+    expect(markup({ items: [] })).toContain(t(`documents.office.kinds.${id}.empty`));
   });
 
   it('puts Rename and Archive on an item row when the chat actions are wired', () => {
@@ -193,7 +192,7 @@ describe.each(OFFICE_KINDS)('OfficeTreeView ($id)', (kind) => {
   });
 
   it('lists archived items without a second root', () => {
-    const html = markup({ hideRoot: true, emptyLabel: kind.archivedEmptyLabel });
+    const html = markup({ hideRoot: true, emptyLabel: t(`documents.office.kinds.${id}.archivedEmpty`) });
     expect(html).toContain(`data-testid="${id}-tree-archived"`);
     expect(html).not.toContain(`data-testid="${id}-tree-root"`);
     expect(html).not.toContain(`data-testid="${id}-tree-all"`);

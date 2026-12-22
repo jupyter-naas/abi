@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import { Search } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { getWorkspacePath } from '@/components/shell/sidebar/utils';
@@ -16,10 +17,11 @@ import {
   filterQuickOpenItems,
   groupQuickOpenItems,
   QUICK_OPEN_EVENT,
-  QUICK_OPEN_GROUP_LABEL,
   QUICK_OPEN_SECTIONS,
   type QuickOpenItem,
+  type QuickOpenSectionId,
 } from '@/lib/quick-open';
+import { useNavText } from '@/components/shell/nav-registry';
 import { useAppsStore } from '@/stores/apps';
 import { useFilesStore } from '@/stores/files';
 import { filesNavigationQuery } from '@/app/workspace/[workspaceId]/files/lib/files-route';
@@ -28,6 +30,11 @@ import { useWorkspaceStore, type SidebarSection } from '@/stores/workspace';
 import { useOpensWorkspaceSettings } from '@/hooks/use-workspace-settings-access';
 
 export function QuickOpen() {
+  const t = useTranslations('shell.quickOpen');
+  const tc = useTranslations('common');
+  const navText = useNavText();
+  const sectionLabel = (id: QuickOpenSectionId) =>
+    id === 'new-document' ? t('newDocument') : id === 'new-presentation' ? t('newPresentation') : navText.label(id);
   const router = useRouter();
   const featureEntryPath = useFeatureEntryPath();
   const [open, setOpen] = useState(false);
@@ -175,7 +182,7 @@ export function QuickOpen() {
       return featureOn[section.feature];
     }).map((section) => ({
       id: section.id,
-      label: section.label,
+      label: sectionLabel(section.id),
       href: getWorkspacePath(currentWorkspaceId, section.href),
       panel: section.panel,
     }));
@@ -202,6 +209,7 @@ export function QuickOpen() {
       apps: listedApps,
       chats,
       files,
+      text: { current: t('current'), untitledChat: t('untitledChat') },
     });
     // Individual feature flags are listed below; featureOn is derived from them.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -226,6 +234,8 @@ export function QuickOpen() {
     canSlides,
     canDocuments,
     canSettingsWorkspace,
+    // The labels' language.
+    t,
   ]);
 
   const results = useMemo(() => filterQuickOpenItems(catalog, query), [catalog, query]);
@@ -322,7 +332,7 @@ export function QuickOpen() {
     }
   };
 
-  const workspaceName = workspace?.name || 'Search';
+  const workspaceName = workspace?.name || tc('search');
 
   return (
     <div ref={wrapRef} className="relative w-full">
@@ -330,7 +340,7 @@ export function QuickOpen() {
         type="button"
         onClick={() => (open ? close() : openPalette())}
         className="flex h-7 w-full min-w-40 items-center justify-center rounded-md px-2.5 text-sm text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground"
-        aria-label={open ? 'Close quick open' : `Open quick open for ${workspaceName}`}
+        aria-label={open ? t('close') : t('openFor', { workspace: workspaceName })}
         aria-expanded={open}
         aria-haspopup="listbox"
         aria-controls="quick-open-list"
@@ -358,22 +368,22 @@ export function QuickOpen() {
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   onKeyDown={onInputKeyDown}
-                  placeholder={`Search ${workspaceName}`}
+                  placeholder={t('searchIn', { workspace: workspaceName })}
                   className="min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none focus-visible:ring-0 placeholder:text-muted-foreground"
-                  aria-label={`Search ${workspaceName}`}
+                  aria-label={t('searchIn', { workspace: workspaceName })}
                   aria-autocomplete="list"
                   aria-controls="quick-open-list"
                 />
               </div>
               {groups.length === 0 ? (
                 <p className="px-3 py-6 text-center text-sm text-muted-foreground">
-                  {query.trim() ? 'No matches' : 'Nothing to jump to yet'}
+                  {query.trim() ? t('noMatches') : t('empty')}
                 </p>
               ) : (
                 groups.map((entry) => (
                   <div key={entry.group}>
                     <div className="px-3 pb-1 pt-2 text-micro font-semibold uppercase tracking-wide text-muted-foreground">
-                      {QUICK_OPEN_GROUP_LABEL[entry.group]}
+                      {t(`groups.${entry.group}`)}
                     </div>
                     {entry.items.map((item) => {
                       const index = results.indexOf(item);

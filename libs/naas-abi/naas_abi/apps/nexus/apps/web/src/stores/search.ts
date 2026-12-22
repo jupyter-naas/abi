@@ -1,6 +1,7 @@
 'use client';
 
 import { useWorkspaceStore } from '@/stores/workspace';
+import { msg, UserError, type MessageKey, type Text } from '@/i18n/message';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { authFetch, useAuthStore } from './auth';
@@ -22,6 +23,7 @@ export interface SearchSource {
   category: SourceCategory;
   icon: string; // lucide icon name
   enabled: boolean;
+  /** Older browsers stored an English one; the page shows `sourceDescription` instead. */
   description?: string;
   // For API-based sources
   apiEndpoint?: string;
@@ -52,7 +54,8 @@ export interface SearchState {
   query: string;
   results: SearchResult[];
   loading: boolean;
-  error: string | null;
+  /** Why every engine failed: an engine's message (`UserError`), the browser's, else the catalog's. */
+  error: Text | null;
   
   // Recent searches
   recentSearches: string[];
@@ -83,7 +86,6 @@ const defaultPublicSources: SearchSource[] = [
     category: 'public',
     icon: 'BookOpen',
     enabled: false, // the query leaves Nexus: off until switched on
-    description: 'Search Wikipedia articles (free API)',
   },
   {
     id: 'duckduckgo',
@@ -91,7 +93,6 @@ const defaultPublicSources: SearchSource[] = [
     category: 'public',
     icon: 'Search',
     enabled: false, // the query leaves Nexus: off until switched on
-    description: 'DuckDuckGo instant answers (free API)',
   },
   {
     id: 'google',
@@ -99,7 +100,6 @@ const defaultPublicSources: SearchSource[] = [
     category: 'public',
     icon: 'Globe',
     enabled: false,
-    description: 'Search the web with Google (requires API key)',
     apiKeyConfigKey: 'GOOGLE_API_KEY',
   },
   {
@@ -108,7 +108,6 @@ const defaultPublicSources: SearchSource[] = [
     category: 'public',
     icon: 'Shield',
     enabled: false,
-    description: 'Privacy-focused web search (requires API key)',
     apiKeyConfigKey: 'BRAVE_API_KEY',
   },
 ];
@@ -121,7 +120,6 @@ const defaultPrivateSources: SearchSource[] = [
     category: 'private',
     icon: 'MessageSquare',
     enabled: true,
-    description: 'Search your chat history',
   },
   {
     id: 'files',
@@ -129,7 +127,6 @@ const defaultPrivateSources: SearchSource[] = [
     category: 'private',
     icon: 'FileCode',
     enabled: true,
-    description: 'Search files in Lab',
   },
   {
     id: 'knowledge-graph',
@@ -137,7 +134,6 @@ const defaultPrivateSources: SearchSource[] = [
     category: 'private',
     icon: 'GitBranch',
     enabled: true,
-    description: 'Search entities and relationships',
   },
   {
     id: 'ontology',
@@ -145,7 +141,6 @@ const defaultPrivateSources: SearchSource[] = [
     category: 'private',
     icon: 'Network',
     enabled: true,
-    description: 'Search ontology definitions',
   },
 ];
 
@@ -157,10 +152,18 @@ const defaultCustomSources: SearchSource[] = [
     category: 'custom',
     icon: 'Users',
     enabled: false,
-    description: 'Search your contacts',
     dataType: 'contacts',
   },
 ];
+
+/** The sources whose description the web app gives (`search.sources.<id>`). */
+const SOURCE_TEXT_IDS = ['wikipedia', 'duckduckgo', 'google', 'brave', 'conversations', 'files', 'knowledge-graph', 'ontology', 'contacts'];
+
+/** What a source searches, in the page's language; a custom source's own description otherwise. */
+export function sourceDescription(source: Pick<SearchSource, 'id' | 'description'>): Text | undefined {
+  if (SOURCE_TEXT_IDS.includes(source.id)) return msg(`search.sources.${source.id}` as MessageKey);
+  return source.description;
+}
 
 /** Engines queried at once by a single search. */
 export const SEARCH_ENGINE_CONCURRENCY = 4;
@@ -322,7 +325,9 @@ export const useSearchStore = create<SearchState>()(
         set({
           results,
           loading: false,
-          error: allFailed ? (reason instanceof Error ? reason.message : 'Search failed') : null,
+          error: allFailed
+            ? reason instanceof UserError ? reason.text : reason instanceof Error ? reason.message : msg('search.web.failed')
+            : null,
         });
         if (settled.length && analyticsSession?.csrfToken && analyticsSession.user) {
           void import('@/lib/analytics-tracking').then(({ trackEvent }) => {
@@ -354,11 +359,15 @@ export const useSearchStore = create<SearchState>()(
     {
       name: 'nexus-search',
       // v1: web engines start off (the Web scope sends the query outside Nexus).
-      version: 1,
+      // v2: descriptions are no longer stored; the page says them in its language (`sourceDescription`).
+      version: 2,
       migrate: (persisted, version) => {
         const state = persisted as Partial<SearchState>;
         if (version < 1 && Array.isArray(state.sources)) {
           state.sources = state.sources.map((s) => (WEB_ENGINE_IDS.includes(s.id) ? { ...s, enabled: false } : s));
+        }
+        if (version < 2 && Array.isArray(state.sources)) {
+          state.sources = state.sources.map(({ description: _stored, ...source }) => source);
         }
         return state as SearchState;
       },
@@ -398,7 +407,7 @@ async function searchSource(
         signal: context.signal,
       });
       if (!webResponse.ok) {
-        throw new Error(`Web search failed: ${webResponse.status}`);
+        throw new UserError(msg('search.web.engineFailed', { status: webResponse.status }));
       }
       const webData = await webResponse.json();
       return (webData.results || []).map((r: Record<string, unknown>) => ({
@@ -422,7 +431,7 @@ async function searchSource(
         signal: context.signal,
       });
       if (!privateResponse.ok) {
-        throw new Error(`Private search failed: ${privateResponse.status}`);
+        throw new UserError(msg('search.web.privateFailed', { status: privateResponse.status }));
       }
       const privateData = await privateResponse.json();
       return (privateData.results || []).map((r: Record<string, unknown>) => ({
@@ -440,7 +449,7 @@ async function searchSource(
           signal: context.signal,
         });
         if (!customResponse.ok) {
-          throw new Error(`Custom search failed: ${customResponse.status}`);
+          throw new UserError(msg('search.web.customFailed', { status: customResponse.status }));
         }
         const customData = await customResponse.json();
         return (customData.results || []).map((r: Record<string, unknown>) => ({

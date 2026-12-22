@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import { msg } from '@/i18n/message';
 import {
   deleteConfirmed,
   errorText,
   matchesOrganization,
-  ORGANIZATION_EXPORT_HEADERS,
+  ORGANIZATION_EXPORT_COLUMNS,
   organizationCellValues,
-  organizationCount,
   organizationExportRow,
   organizationLocation,
   slugFromName,
@@ -42,9 +42,9 @@ describe('errorText', () => {
   });
   it('reads a validation error, else names the status', () => {
     expect(errorText(422, { detail: [{ msg: 'field required' }] })).toBe('field required');
-    expect(errorText(403, null)).toBe('You may not do this.');
-    expect(errorText(404, {})).toBe('Organization not found.');
-    expect(errorText(500, {})).toBe('The API answered 500.');
+    expect(errorText(403, null)).toEqual(msg('settings.platform.api.forbidden'));
+    expect(errorText(404, {})).toEqual(msg('settings.platform.organizations.notFound'));
+    expect(errorText(500, {})).toEqual(msg('settings.platform.api.answered', { status: 500 }));
   });
 });
 
@@ -86,10 +86,6 @@ describe('the organizations table', () => {
     expect(ids('desc')).toEqual(['org-a', 'org-b', 'org-c']);
   });
 
-  it('counts organizations', () => {
-    expect(organizationCount(1)).toBe('1 organization');
-    expect(organizationCount(3)).toBe('3 organizations');
-  });
 });
 
 describe('the organizations filters and export', () => {
@@ -112,16 +108,16 @@ describe('the organizations filters and export', () => {
 
   it('exports a row under each header', () => {
     const row = organizationExportRow(acme);
-    expect(row).toHaveLength(ORGANIZATION_EXPORT_HEADERS.length);
-    expect(Object.fromEntries(ORGANIZATION_EXPORT_HEADERS.map((h, i) => [h, row[i]]))).toEqual({
-      Name: 'Acme',
-      Slug: 'acme',
-      ID: 'org-a',
-      'Legal name': 'Acme SAS',
-      City: 'Paris',
-      Country: 'France',
-      Website: 'https://acme.example',
-      Created: '2026-01-15',
+    expect(row).toHaveLength(ORGANIZATION_EXPORT_COLUMNS.length);
+    expect(Object.fromEntries(ORGANIZATION_EXPORT_COLUMNS.map((h, i) => [h, row[i]]))).toEqual({
+      name: 'Acme',
+      slug: 'acme',
+      id: 'org-a',
+      legalName: 'Acme SAS',
+      city: 'Paris',
+      country: 'France',
+      website: 'https://acme.example',
+      created: '2026-01-15',
     });
   });
 });

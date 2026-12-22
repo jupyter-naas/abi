@@ -1,5 +1,6 @@
 'use client';
 
+import { msg, type Text } from '@/i18n/message';
 import { useEffect, useRef } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { OfficeCreateLoader } from '@/components/office/office-create-loader';
@@ -27,13 +28,13 @@ export default function NewSlidesProjectPage() {
       typeof window === 'undefined' ? null : new URLSearchParams(window.location.search),
     );
     void (async () => {
-      const fallback = 'Could not create the deck.';
-      let errorMessage = (detail: unknown) => (detail ? String(detail) : fallback);
+      const fallback = msg('documents.office.create.failed', { kind: 'deck' });
+      let errorMessage = (detail: unknown): Text => (detail ? String(detail) : fallback);
       try {
         // A failed chunk load (deploy, network) must surface too, not spin.
         const lib = await import('@/lib/create-slides-project');
         const { slidesApiErrorMessage, startNewPresentation } = lib;
-        errorMessage = (detail) => slidesApiErrorMessage(detail, fallback);
+        errorMessage = (detail) => slidesApiErrorMessage(detail, '') || fallback;
         await startNewPresentation(
           workspaceId,
           (href) => {

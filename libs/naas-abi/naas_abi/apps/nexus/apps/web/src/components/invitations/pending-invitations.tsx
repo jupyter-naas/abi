@@ -1,11 +1,15 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { useFormatter, useTranslations } from 'next-intl';
 import { AlertCircle, Mail, RefreshCw, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useConfirm } from '@/components/ui/dialogs';
 import { settingsTable } from '@/components/settings/settings-ui';
+import { msg, useText, type Text } from '@/i18n/message';
+import { parseDate } from '@/i18n/format';
 import {
+  failureText,
   fetchInvitations,
   invitationRoles,
   resendInvitation,
@@ -32,8 +36,12 @@ export function PendingInvitations({
   canManage: boolean;
   refreshKey?: number;
 }) {
+  const t = useTranslations('invitations.pending');
+  const tc = useTranslations('common');
+  const text = useText();
+  const format = useFormatter();
   const [invitations, setInvitations] = useState<Invitation[]>([]);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<Text>('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const { confirm, dialog } = useConfirm();
@@ -44,7 +52,7 @@ export function PendingInvitations({
       setError('');
     } catch (failure) {
       setInvitations([]);
-      setError(failure instanceof Error ? failure.message : 'Failed to load invitations');
+      setError(failureText(failure, msg('invitations.api.loadFailed')));
     }
   }, [scope, id]);
 
@@ -62,11 +70,11 @@ export function PendingInvitations({
       const sent = await resendInvitation(invitation.id);
       setNotice(
         sent.sign_in_email_sent
-          ? `Invitation emailed again to ${invitation.email}.`
-          : `No email could be sent to ${invitation.email}.`
+          ? t('emailedAgain', { email: invitation.email })
+          : t('notSent', { email: invitation.email })
       );
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Failed to resend the invitation');
+      setError(failureText(failure, msg('invitations.api.resendFailed')));
     } finally {
       setBusy(null);
     }
@@ -75,8 +83,8 @@ export function PendingInvitations({
   const revoke = async (invitation: Invitation) => {
     if (
       !(await confirm({
-        title: `Revoke the invitation of ${invitation.email}?`,
-        confirmLabel: 'Revoke',
+        title: t('revokeConfirm', { email: invitation.email }),
+        confirmLabel: tc('revoke'),
       }))
     ) {
       return;
@@ -88,7 +96,7 @@ export function PendingInvitations({
       await revokeInvitation(invitation.id);
       await load();
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Failed to revoke the invitation');
+      setError(failureText(failure, msg('invitations.api.revokeFailed')));
     } finally {
       setBusy(null);
     }
@@ -96,12 +104,12 @@ export function PendingInvitations({
 
   return (
     <Card
-      title="Pending invitations"
-      description="Invited people who have not signed in yet. Their roles apply the first time they sign in with this email."
+      title={t('title')}
+      description={t('description')}
     >
       {error && (
         <Notice tone="error" icon={<AlertCircle size={14} />} className="mb-4">
-          {error}
+          {text(error)}
         </Notice>
       )}
       {notice && (
@@ -113,28 +121,30 @@ export function PendingInvitations({
         <table className={settingsTable.table}>
           <thead>
             <tr className={settingsTable.headRow}>
-              <th className={settingsTable.th}>Email</th>
-              <th className={settingsTable.th}>Role</th>
-              <th className={settingsTable.th}>Provider</th>
-              <th className={settingsTable.th}>Invited</th>
-              <th className={`${settingsTable.th} text-right`}>Actions</th>
+              <th className={settingsTable.th}>{tc('email')}</th>
+              <th className={settingsTable.th}>{tc('role')}</th>
+              <th className={settingsTable.th}>{t('provider')}</th>
+              <th className={settingsTable.th}>{t('invited')}</th>
+              <th className={`${settingsTable.th} text-right`}>{tc('actions')}</th>
             </tr>
           </thead>
           <tbody>
             {invitations.map((invitation) => (
               <tr key={invitation.id} className={settingsTable.row}>
                 <td className={settingsTable.td}>{invitation.email}</td>
-                <td className={settingsTable.td}>{invitationRoles(invitation)}</td>
+                <td className={settingsTable.td}>{invitationRoles(invitation).map(text).join(' · ') || '—'}</td>
                 <td className={settingsTable.td}>{invitation.provider}</td>
                 <td className={`${settingsTable.td} text-muted-foreground`}>
-                  {invitation.created_at ? new Date(invitation.created_at).toLocaleDateString() : '—'}
+                  {invitation.created_at
+                    ? format.dateTime(parseDate(invitation.created_at) ?? new Date(invitation.created_at), { dateStyle: 'short' })
+                    : '—'}
                 </td>
                 <td className={`${settingsTable.td} text-right`}>
                   <div className="flex justify-end gap-1">
                     <Button
                       variant="secondary"
                       size="icon"
-                      title="Resend the invitation"
+                      title={t('resendTitle')}
                       disabled={busy === invitation.id}
                       onClick={() => void resend(invitation)}
                     >
@@ -143,7 +153,7 @@ export function PendingInvitations({
                     <Button
                       variant="destructive-ghost"
                       size="icon"
-                      title="Revoke the invitation"
+                      title={t('revokeTitle')}
                       disabled={busy === invitation.id}
                       onClick={() => void revoke(invitation)}
                     >

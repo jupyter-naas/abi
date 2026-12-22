@@ -1,3 +1,4 @@
+import { msg, type Text } from '@/i18n/message';
 import type { DictionaryTerm } from './ontology-dictionary-tree';
 import type { FeatureResource } from './feature-office-agents';
 
@@ -164,9 +165,9 @@ export function mergeInstanceHits<T extends { uri: string; graph_uri?: string }>
 }
 
 /** A row's graph hint: its graph's name, or "N graphs" when it is in several. */
-export function instanceGraphsHint(graphUris: string[], graphLabels: Record<string, string>): { text: string; title: string } {
+export function instanceGraphsHint(graphUris: string[], graphLabels: Record<string, string>): { text: Text; title: string } {
   const names = graphUris.map((uri) => graphLabels[uri] || uri);
-  return { text: names.length > 1 ? `${names.length} graphs` : names[0] || '', title: names.join('\n') };
+  return { text: names.length > 1 ? msg('common.graphCount', { count: names.length }) : names[0] || '', title: names.join('\n') };
 }
 
 export interface ClassInstanceGroup {

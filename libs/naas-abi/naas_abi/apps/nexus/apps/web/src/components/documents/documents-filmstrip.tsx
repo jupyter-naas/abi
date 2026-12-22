@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
 import { type SectionOutlineItem } from './documents-outline';
 
@@ -23,6 +24,7 @@ export function DocumentsOutline({
   onSelect: (index: number) => void;
   onReorder: (fromIndex: number, toIndex: number) => void;
 }) {
+  const t = useTranslations('documents.outline');
   const [dragging, setDragging] = useState<number | null>(null);
   const scrollerRef = useRef<HTMLOListElement>(null);
   const selectedRef = useRef<HTMLButtonElement>(null);
@@ -48,7 +50,7 @@ export function DocumentsOutline({
   return (
     <div
       className="flex min-h-0 min-w-0 flex-1 flex-col"
-      aria-label="Document outline"
+      aria-label={t('label')}
       data-testid="documents-outline"
       data-orientation="vertical"
     >
@@ -58,7 +60,7 @@ export function DocumentsOutline({
       >
         {sections.map((section) => {
           const active = section.index === selectedIndex;
-          const label = section.title || `Heading ${section.index + 1}`;
+          const label = section.title || t('untitledHeading', { number: section.index + 1 });
           return (
             <li key={`${section.index}-${section.id || 'section'}`} className="w-full">
               <button
