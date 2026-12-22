@@ -4907,7 +4907,9 @@
       "deleteOntologyHint": "Deletes it with all its terms, for every workspace it was given to.",
       "deleteOntologyTitle": "Delete {name}?",
       "deleteOntologyDescription": "{name} is deleted with all its terms, and every workspace it was given to loses it. This cannot be undone.",
-      "ontologyDeleted": "Ontology deleted"
+      "ontologyDeleted": "Ontology deleted",
+      "nothingChanged": "Nothing to change here",
+      "nothingChangedDetail": "What you removed comes from another ontology: it stays there."
     }
   },
   "maps": {

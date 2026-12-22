@@ -592,3 +592,16 @@ async def test_an_org_wide_created_ontology_is_withdrawn_from_every_workspace(wo
     for workspace in ("ws-1", "ws-2"):
         assert made.iri not in world.offer(workspace).ontologies_org
     assert made.iri not in await world.refs("member2", "ws-2")
+
+
+@pytest.mark.asyncio
+async def test_a_punned_class_is_changed_as_a_class(world):
+    """A class that is also an individual (OWL 2 punning) takes parents as a class."""
+    text = SOURCE + "ex:Food a owl:NamedIndividual .\n"
+    await imported(world, text=text)
+    target = await editable(world)
+    _item, changed = await world.service.update_term(
+        target, str(ex("Food")), parents=[str(ex("Animal"))]
+    )
+    assert changed
+    assert (ex("Food"), RDFS.subClassOf, ex("Animal")) in world.graph(ZOO)

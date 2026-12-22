@@ -43,12 +43,11 @@ ONTOLOGY_DESCRIPTION = (DCTERMS.description, DC.description, RDFS.comment)
 
 
 def term_kind(graph: Graph, iri: URIRef) -> str | None:
-    """The kind of term ``graph`` declares ``iri`` to be, else None."""
-    for rdf_type in graph.objects(iri, RDF.type):
-        kind = TERM_KINDS.get(rdf_type)  # type: ignore[call-overload]
-        if kind is not None:
-            return kind
-    return None
+    """The kind of term ``graph`` declares ``iri`` to be, else None. A punned term (a
+    class that is also an individual) is its class or property kind first, in the order
+    of ``TERM_KINDS``."""
+    declared = set(graph.objects(iri, RDF.type))
+    return next((kind for rdf_type, kind in TERM_KINDS.items() if rdf_type in declared), None)
 
 
 def term_label(graph: Graph, iri: Node) -> str:

@@ -77,8 +77,10 @@ export function useTermEditor(term: DictionaryTerm | undefined, ontology: string
       if (!changes || invalid || saving) return;
       setSaving(true);
       try {
-        await updateTerm(ontology, term.id, changes);
-        toast.success(t('saved'), draft.label.trim());
+        const { changed } = await updateTerm(ontology, term.id, changes);
+        // A value from another ontology stays there: nothing of this one changed.
+        if (changed) toast.success(t('saved'), draft.label.trim());
+        else toast({ tone: 'info', title: t('nothingChanged'), detail: t('nothingChangedDetail') });
         refreshOntologies();
       } catch (error) {
         toast.error(t('saveFailed'), text(failureText(error) ?? t('saveFailed')));

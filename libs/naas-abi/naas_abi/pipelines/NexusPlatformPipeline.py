@@ -318,7 +318,12 @@ class NexusPlatformPipeline(Pipeline):
                 )
             )
             pairs = {(row[0], row[1]) for row in rows}  # type: ignore[index]
-            if (RDF.type, knowledge_graph) not in pairs:
+            owned = any(
+                predicate == URIRef(f"{self.__nexus_namespace}graphWorkspaceId")
+                for predicate, _ in pairs
+            )
+            # A graph a workspace owns is a durable record: left as it is.
+            if (RDF.type, knowledge_graph) not in pairs or owned:
                 continue
             stale.add((ontology, RDF.type, knowledge_graph))
             stale.add((ontology, RDF.type, OWL.NamedIndividual))

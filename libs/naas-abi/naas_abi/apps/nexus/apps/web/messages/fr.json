@@ -4907,7 +4907,9 @@
       "deleteOntologyHint": "La supprime avec tous ses termes, pour chaque espace de travail qui l’a reçue.",
       "deleteOntologyTitle": "Supprimer {name} ?",
       "deleteOntologyDescription": "{name} est supprimée avec tous ses termes, et chaque espace de travail qui l’a reçue la perd. Cette action est irréversible.",
-      "ontologyDeleted": "Ontologie supprimée"
+      "ontologyDeleted": "Ontologie supprimée",
+      "nothingChanged": "Rien à modifier ici",
+      "nothingChangedDetail": "Ce que vous avez retiré vient d’une autre ontologie : il y reste."
     }
   },
   "maps": {

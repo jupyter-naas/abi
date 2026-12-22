@@ -85,9 +85,10 @@ def test_a_workspace_ontology_is_an_ontology_not_a_knowledge_graph():
     zoo = URIRef('https://example.org/zoo')
     sales = URIRef('https://example.org/Sales_pipeline')
     other = URIRef('http://example.org/daily-observation-graph')
-    for named in (zoo, sales, other):
+    placed = URIRef('https://example.org/Placed')
+    for named in (zoo, sales, other, placed):
         store.dataset.graph(named).add((named, RDFS.label, Literal('content')))
-    for ontology, label in ((zoo, 'Zoo'), (sales, 'Our sales')):
+    for ontology, label in ((zoo, 'Zoo'), (sales, 'Our sales'), (placed, 'Placed')):
         catalog.add((ontology, RDF.type, URIRef(NEXUS + 'Ontology')))
         catalog.add((ontology, RDFS.label, Literal(label)))
     # An earlier rebuild took the Sales ontology's graph for a knowledge graph.
@@ -97,6 +98,10 @@ def test_a_workspace_ontology_is_an_ontology_not_a_knowledge_graph():
         (sales, RDF.type, OWL.NamedIndividual),
         (sales, has_role, role),
         (sales, RDFS.label, Literal('Sales Pipeline')),
+        # One a workspace owns as a graph: a durable record, left as it is.
+        (placed, RDF.type, kg),
+        (placed, URIRef(NEXUS + 'graphWorkspaceId'), Literal('workspace-a')),
+        (placed, has_role, role),
     ):
         catalog.add(triple)
     pipeline = NexusPlatformPipeline(NexusPlatformPipelineConfiguration(
@@ -109,3 +114,4 @@ def test_a_workspace_ontology_is_an_ontology_not_a_knowledge_graph():
     assert set(catalog.objects(sales, RDF.type)) == {URIRef(NEXUS + 'Ontology')}
     assert set(catalog.objects(zoo, RDFS.label)) == {Literal('Zoo')}
     assert (other, RDF.type, kg) in catalog
+    assert (placed, RDF.type, kg) in catalog and (placed, has_role, role) in catalog
