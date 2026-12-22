@@ -25,6 +25,13 @@ import {
 import { JobFailuresContext, useJobFailures } from './system/orchestrations/failures';
 import { createJobsApi } from './system/orchestrations/jobs-api';
 import { systemViewPath } from './system/system-tabs';
+import { platformAccessPath } from '@/components/access/access-paths';
+import {
+  PendingApprovalsContext,
+  pendingApprovalsBadge,
+  usePendingApprovals,
+} from '@/components/access/approvals/pending-approvals';
+import { createIamAdminApi } from '@/lib/iam-admin/api';
 // Same shell as Organization Settings, so both settings areas look alike.
 import '@/app/organizations/[orgId]/settings/org-settings-layout.css';
 import '@/app/organizations/[orgId]/settings/components/org-settings-components.css';
@@ -86,13 +93,19 @@ function PlatformSettingsShell({ brand, children }: { brand: SettingsBrand | nul
   const failures = jobFailures.failures;
   const jobsBadge =
     failures && failures.count > 0 ? (failures.more ? `${failures.count}+` : String(failures.count)) : null;
-  const badges = useMemo(
-    () =>
-      jobsBadge
-        ? { [systemViewPath('orchestrations')]: { text: jobsBadge, title: `${jobsBadge} failed runs since you last looked` } }
-        : undefined,
-    [jobsBadge]
-  );
+  // Modules waiting for a decision: the Module approvals item's badge, reloaded by the page.
+  const iamApi = useMemo(() => createIamAdminApi(), []);
+  const pendingApprovals = usePendingApprovals(iamApi, pagesReady && holds({ action: 'iam:ListManifests' }, actions));
+  const approvalsBadge = useMemo(() => pendingApprovalsBadge(pendingApprovals.count), [pendingApprovals.count]);
+  const badges = useMemo(() => {
+    const shown = {
+      ...(jobsBadge && {
+        [systemViewPath('orchestrations')]: { text: jobsBadge, title: `${jobsBadge} failed runs since you last looked` },
+      }),
+      ...(approvalsBadge && { [platformAccessPath('approvals')]: approvalsBadge }),
+    };
+    return Object.keys(shown).length > 0 ? shown : undefined;
+  }, [jobsBadge, approvalsBadge]);
 
   const { item, table, rowId } = parsePlatformSettingsRoute(pathname);
   const isTables = item?.id === 'tables';
@@ -123,6 +136,7 @@ function PlatformSettingsShell({ brand, children }: { brand: SettingsBrand | nul
 
   return (
     <JobFailuresContext.Provider value={jobFailures}>
+    <PendingApprovalsContext.Provider value={pendingApprovals}>
       <SettingsLayoutRoot brand={brand} className="platform-settings-root">
         <div className="org-settings-layout-left">
           <SettingsShellHeader
@@ -160,6 +174,7 @@ function PlatformSettingsShell({ brand, children }: { brand: SettingsBrand | nul
           </div>
         </div>
       </SettingsLayoutRoot>
+    </PendingApprovalsContext.Provider>
     </JobFailuresContext.Provider>
   );
 }
