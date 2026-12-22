@@ -37,23 +37,27 @@ is kept by a test (the guard, below) that every pull request runs. Decisions: AD
   workspace) the **last workspace opened** (the `nexus-last-workspace` cookie) applies, else English.
 - **Reading a workspace's or organization's language on the server (`scope-language.ts`).** The Next
   server cannot call the API with the person's session (Nexus `AGENTS.md`, "Server routes that fetch for
-  a page"), so it reads three small public routes that answer `{ "language": "fr" }` and nothing else:
-  `GET /api/workspaces/<id or slug>/language` (its own, else its organization's, else `en`),
-  `GET /api/organizations/<id>/language` and `GET /api/organizations/slug/<slug>/language`. An unknown id
-  reads as `en`, so they reveal no workspace or organization. Each answer is cached for a minute
-  (`fetch` with `next: { revalidate: 60 }`, 2 s timeout, as `lib/tenant-branding.ts`); when the API
-  fails the page falls back to the next level, then to English.
+  a page"), so it reads two small public routes that answer `{ "language": "fr" }` and nothing else:
+  `GET /api/workspaces/<id or slug>/language` (its own, else its organization's, else `en`) and
+  `GET /api/organizations/<id or slug>/language` (tries the id, then the slug). An unknown one reads as
+  `en`, so they reveal no workspace or organization. Each answer is cached for a minute
+  (`fetchPublicJson` in `lib/internal-api.ts`: `next: { revalidate: 60 }`, 2 s timeout, 10 s failure
+  backoff, shared with `lib/tenant-branding.ts`); when the API fails the page falls back to the next
+  level, then to English.
 - **A change reloads the page.** Saving the language at any of the three levels (the Language card, the
   workspace's field, the organization's field) waits for the API's OK, then reloads the platform
-  (`reload.ts`, `reloadInNewLanguage`: `window.location.reload()`), so every label, title and format is
-  in the new language. Others see a change at their next page load, once the one-minute cache of the
-  server has run out.
-- **Why the reload shows the new language at once: the save stamp.** Before reloading, the saving
-  browser writes the time in the `nexus-language-saved` cookie (`markLanguageSaved`). The server puts it
-  in the URL of the three routes (`/language?v=<time>`): a new time is a new cache key, read from the
-  API, and an older entry is never served for it. A cookie that only said "bypass the cache" would
-  leave the old entry to be served once, after it expires, by Next's stale-while-revalidate; and
-  `revalidateTag` would need a route to call and reaches one server only.
+  (`reload.ts`, `reloadInNewLanguage({ scopeChanged })`: `window.location.reload()`), so every label,
+  title and format is in the new language. Others see a change at their next page load, once the
+  one-minute cache of the server has run out.
+- **Why the reload shows the new language at once: the save stamp.** When a workspace's or an
+  organization's language changed (`scopeChanged`; not for the person's own language, which is a cookie
+  and never cached), the saving browser writes the time in the `nexus-language-saved` cookie
+  (`markLanguageSaved`) before reloading. It lives two minutes (`LANGUAGE_SAVED_MAX_AGE`, two revalidate
+  windows), so nobody keeps a private cache key for long. The server puts it in the URL of the two
+  routes (`/language?v=<time>`): a new time is a new cache key, read from the API, and an older entry is
+  never served for it. A cookie that only said "bypass the cache" would leave the old entry to be served
+  once, after it expires, by Next's stale-while-revalidate; and `revalidateTag` would need a route to
+  call and reaches one server only.
 - **First paint:** the server renders `<html lang>`, the metadata and every component in that language.
   `locale-sync.tsx` (in the root layout) has one job left: it mirrors the account's language in the
   cookie (a person who signs in on a new device, or who changed it on another), and renders the page

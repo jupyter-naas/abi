@@ -3,7 +3,7 @@ import type { NextRequest } from 'next/server';
 import { isPlatformSettingsPath, platformSettingsRedirect } from './app/settings/lib/redirects';
 import { orgSettingsRedirect } from './app/organizations/[orgId]/settings/lib/redirects';
 import { VIEW_FLAG_COOKIE, parseViewFlag } from './lib/view-flag';
-import { PATHNAME_HEADER } from './i18n/config';
+import { LAST_WORKSPACE_COOKIE, PATHNAME_HEADER } from './i18n/config';
 import { WEB_PASS_COOKIE } from './lib/web-pass';
 
 /**
@@ -39,14 +39,14 @@ function viewOf(request: NextRequest) {
 function resolveDefaultWorkspace(request: NextRequest): string {
   const view = viewOf(request);
   if (view) return view.workspaceId || CONFIGURED_DEFAULT;
-  return request.cookies.get('nexus-last-workspace')?.value || CONFIGURED_DEFAULT;
+  return request.cookies.get(LAST_WORKSPACE_COOKIE)?.value || CONFIGURED_DEFAULT;
 }
 
 /** Remember the last workspace, except during a view: that cookie would outlive it. */
 function rememberWorkspace(request: NextRequest, workspaceId: string, forwarded: { headers: Headers }): NextResponse {
   const res = NextResponse.next({ request: forwarded });
   if (!viewOf(request)) {
-    res.cookies.set('nexus-last-workspace', workspaceId, { path: '/', maxAge: 60 * 60 * 24 * 30, sameSite: 'lax' });
+    res.cookies.set(LAST_WORKSPACE_COOKIE, workspaceId, { path: '/', maxAge: 60 * 60 * 24 * 30, sameSite: 'lax' });
   }
   return res;
 }

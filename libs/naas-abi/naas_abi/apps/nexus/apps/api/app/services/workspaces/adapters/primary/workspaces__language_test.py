@@ -179,11 +179,10 @@ async def test_a_workspace_answers_its_effective_language_and_only_that(
     ("path", "language"),
     [
         ("/api/organizations/org-fr/language", "fr"),
-        ("/api/organizations/slug/acme/language", "fr"),
+        ("/api/organizations/acme/language", "fr"),
         ("/api/organizations/org-en/language", "en"),
-        ("/api/organizations/slug/plain/language", "en"),
+        ("/api/organizations/plain/language", "en"),
         ("/api/organizations/unknown/language", "en"),
-        ("/api/organizations/slug/unknown/language", "en"),
     ],
 )
 async def test_an_organization_answers_its_language_and_only_that(public, path, language) -> None:

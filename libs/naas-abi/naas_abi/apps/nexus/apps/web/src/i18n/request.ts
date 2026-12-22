@@ -24,13 +24,13 @@ export const readLocaleInputs = cache(async (): Promise<LocaleInputs> => {
       return {
         person,
         isAnonymousSignIn: true,
-        organization: scope.organizationSlug ? await organizationLanguage('slug', scope.organizationSlug, stamp) : null,
+        organization: scope.organizationSlug ? await organizationLanguage(scope.organizationSlug, stamp) : null,
         acceptLanguage: headerStore.get('accept-language'),
       };
     case 'workspace':
       return { person, workspace: await workspaceLanguage(scope.workspace, stamp) };
     case 'organization':
-      return { person, organization: await organizationLanguage(scope.by, scope.key, stamp) };
+      return { person, organization: await organizationLanguage(scope.key, stamp) };
     case 'elsewhere': {
       const last = cookieStore.get(LAST_WORKSPACE_COOKIE)?.value;
       return { person, workspace: last ? await workspaceLanguage(last, stamp) : null };

@@ -5,13 +5,14 @@
  * - `sign-in`: the sign-in pages. `/auth/*` names no organization (the browser's language);
  *   `/org/<slug>/auth/*` and `/org/<slug>/login` follow that organization.
  * - `workspace`: `/workspace/<id>/…` and `/org/<slug>/workspace/<id>/…` (an id or a slug).
- * - `organization`: `/organizations/<id>/…` (its settings pages) and `/org/<slug>` (its workspaces).
+ * - `organization`: `/organizations/<id>/…` (its settings pages) and `/org/<slug>` (its workspaces);
+ *   `key` is an id or a slug, the route takes either.
  * - `elsewhere`: Account, Platform settings, no workspace: the last workspace opened.
  */
 export type LanguageScope =
   | { kind: 'sign-in'; organizationSlug: string | null }
   | { kind: 'workspace'; workspace: string }
-  | { kind: 'organization'; by: 'id' | 'slug'; key: string }
+  | { kind: 'organization'; key: string }
   | { kind: 'elsewhere' };
 
 function segments(pathname: string): string[] {
@@ -34,9 +35,9 @@ export function languageScope(pathname: string): LanguageScope {
   if (first === 'org' && second) {
     if (third === 'auth' || third === 'login') return { kind: 'sign-in', organizationSlug: second };
     if (third === 'workspace' && fourth) return { kind: 'workspace', workspace: fourth };
-    return { kind: 'organization', by: 'slug', key: second };
+    return { kind: 'organization', key: second };
   }
   if (first === 'workspace' && second) return { kind: 'workspace', workspace: second };
-  if (first === 'organizations' && second) return { kind: 'organization', by: 'id', key: second };
+  if (first === 'organizations' && second) return { kind: 'organization', key: second };
   return { kind: 'elsewhere' };
 }

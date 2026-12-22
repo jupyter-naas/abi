@@ -1,4 +1,5 @@
 import { cache } from 'react';
+import { type FailureBackoff, fetchPublicJson } from '@/lib/internal-api';
 
 const THEMES = new Set(['light', 'dark', 'system']);
 // Past it, a page renders with the defaults (title, light) rather than wait.
@@ -43,27 +44,14 @@ export function parseTenantBranding(data: Record<string, unknown>): TenantBrandi
  */
 // When `/api/tenant` failed, the defaults are kept this long before asking again, so an API that is
 // down does not cost every page the whole timeout.
-const FAILURE_BACKOFF_MS = 10_000;
-let failedAt = 0;
+const backoff: FailureBackoff = { ms: 10_000, failedAt: 0 };
 
 export const fetchTenantBranding = cache(async (): Promise<TenantBranding> => {
-  if (Date.now() - failedAt < FAILURE_BACKOFF_MS) return FALLBACK_BRANDING;
-  const apiBase =
-    process.env.NEXUS_INTERNAL_API_URL ||
-    process.env.NEXUS_API_URL ||
-    process.env.NEXT_PUBLIC_API_URL ||
-    'http://localhost:9879';
-
-  try {
-    // The root layout waits on it: an API that hangs must not hold every page.
-    const res = await fetch(`${apiBase}/api/tenant`, {
-      next: { revalidate: 60 },
-      signal: AbortSignal.timeout(TENANT_FETCH_TIMEOUT_MS),
-    });
-    if (!res.ok) throw new Error(`tenant ${res.status}`);
-    return parseTenantBranding((await res.json()) as Record<string, unknown>);
-  } catch {
-    failedAt = Date.now();
-    return FALLBACK_BRANDING;
-  }
+  // The root layout waits on it: an API that hangs must not hold every page.
+  const data = await fetchPublicJson<Record<string, unknown>>('/api/tenant', {
+    revalidate: 60,
+    timeoutMs: TENANT_FETCH_TIMEOUT_MS,
+    backoff,
+  });
+  return data ? parseTenantBranding(data) : FALLBACK_BRANDING;
 });

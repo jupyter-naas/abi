@@ -42,7 +42,7 @@ export function LanguageCard({ pseudoEnabled = PSEUDO_ENABLED }: { pseudoEnabled
     // The pseudo-language is a browser's own, and a view is read-only: neither is saved.
     if ((code !== null && !isLocale(code)) || view) {
       writeLanguageChoice(code);
-      reloadInNewLanguage();
+      reloadInNewLanguage({ scopeChanged: false });
       return;
     }
     if (await saveToAccount(code)) {
@@ -51,7 +51,7 @@ export function LanguageCard({ pseudoEnabled = PSEUDO_ENABLED }: { pseudoEnabled
       writeLanguageChoice(code);
       const { user, setUser } = useAuthStore.getState();
       if (user) setUser({ ...user, language: code });
-      reloadInNewLanguage();
+      reloadInNewLanguage({ scopeChanged: false });
       return;
     }
     toast.error(msg('account.appearance.language.saveFailed'));

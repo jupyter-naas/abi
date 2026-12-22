@@ -80,6 +80,8 @@ describe('Account › Appearance › Language (D5, #2186)', () => {
     expect(patches).toEqual([{ language: 'fr' }]);
     expect(document.cookie).toContain('nexus-language=fr');
     expect(useAuthStore.getState().user?.language).toBe('fr');
+    // The person's language is a cookie, never cached: no save stamp for the server's cache.
+    expect(document.cookie).not.toContain('nexus-language-saved');
     expect(reload).toHaveBeenCalledTimes(1);
   });
 

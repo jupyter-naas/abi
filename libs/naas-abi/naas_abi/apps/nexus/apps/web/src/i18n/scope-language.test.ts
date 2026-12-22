@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { languageUrl, organizationLanguage, resetLanguageBackoff, savedStamp, workspaceLanguage } from './scope-language';
+import { organizationLanguage, resetLanguageBackoff, savedStamp, workspaceLanguage } from './scope-language';
 
 const calls: { url: string; init: RequestInit & { next?: { revalidate?: number } } }[] = [];
 let answer: () => Response | Promise<Response>;
@@ -17,14 +17,14 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('the language of a workspace or an organization, as the web server reads it (#2186)', () => {
-  it('reads the public route of a workspace, an organization by id and by slug', async () => {
+  it('reads the public route of a workspace and of an organization (an id or a slug)', async () => {
     expect(await workspaceLanguage('ws-1', null)).toBe('fr');
-    expect(await organizationLanguage('id', 'org-1', null)).toBe('fr');
-    expect(await organizationLanguage('slug', 'acme', null)).toBe('fr');
+    expect(await organizationLanguage('org-1', null)).toBe('fr');
+    expect(await organizationLanguage('acme', null)).toBe('fr');
     expect(calls.map((c) => new URL(c.url).pathname)).toEqual([
       '/api/workspaces/ws-1/language',
       '/api/organizations/org-1/language',
-      '/api/organizations/slug/acme/language',
+      '/api/organizations/acme/language',
     ]);
   });
 
@@ -40,9 +40,11 @@ describe('the language of a workspace or an organization, as the web server read
     expect(calls[0].init.credentials).toBeUndefined();
   });
 
-  it('puts the time of the last save in the address, so a save is not served from before it', () => {
-    expect(languageUrl('/api/workspaces/ws-1/language', null)).toMatch(/\/api\/workspaces\/ws-1\/language$/);
-    expect(languageUrl('/api/workspaces/ws-1/language', '1766400000000')).toMatch(/language\?v=1766400000000$/);
+  it('puts the time of the last save in the address, so a save is not served from before it', async () => {
+    await workspaceLanguage('ws-1', null);
+    await organizationLanguage('org-1', '1766400000000');
+    expect(calls[0].url).toMatch(/\/api\/workspaces\/ws-1\/language$/);
+    expect(calls[1].url).toMatch(/\/api\/organizations\/org-1\/language\?v=1766400000000$/);
   });
 
   it('reads a stamp only when it is a time: it goes into a URL', () => {
@@ -77,6 +79,6 @@ describe('the language of a workspace or an organization, as the web server read
     answer = () => {
       throw new TypeError('fetch failed');
     };
-    expect(await organizationLanguage('id', 'org-9', null)).toBeNull();
+    expect(await organizationLanguage('org-9', null)).toBeNull();
   });
 });

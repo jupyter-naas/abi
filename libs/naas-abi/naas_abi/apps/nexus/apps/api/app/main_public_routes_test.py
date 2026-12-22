@@ -21,12 +21,8 @@ PUBLIC_ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/api/organizations/slug/{slug}/branding"): "org login page branding",
     (
         "GET",
-        "/api/organizations/slug/{slug}/language",
-    ): "an organization's language code, for the first paint of its sign-in page",
-    (
-        "GET",
-        "/api/organizations/{org_id}/language",
-    ): "an organization's language code, for the first paint of its settings pages",
+        "/api/organizations/{org}/language",
+    ): "an organization's language code (id or slug), for the first paint of its pages and sign-in",
     (
         "GET",
         "/api/workspaces/{workspace_id}/language",

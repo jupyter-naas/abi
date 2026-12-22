@@ -663,24 +663,15 @@ async def get_organization_branding(
     return _to_branding(row)
 
 
-@public_router.get("/slug/{slug}/language")
-async def get_organization_language_by_slug(
-    slug: str,
-    service: OrganizationService = Depends(get_organization_service),
-) -> LanguageResponse:
-    """The organization's language and nothing else: the web server renders the sign-in page of
-    ``/org/<slug>`` in it before anyone signs in (#2186). An unknown slug reads as English."""
-    return LanguageResponse(language=await service.language_of(slug=slug))
-
-
-@public_router.get("/{org_id}/language")
+@public_router.get("/{org}/language")
 async def get_organization_language(
-    org_id: str,
+    org: str,
     service: OrganizationService = Depends(get_organization_service),
 ) -> LanguageResponse:
-    """The organization's language and nothing else, by id: the web server renders the
-    organization's settings pages in it (#2186). An unknown id reads as English."""
-    return LanguageResponse(language=await service.language_of(org_id=org_id))
+    """The organization's language and nothing else, by id or by slug: the web server renders the
+    organization's pages, and its sign-in page before anyone signs in, in it (#2186). An unknown
+    organization reads as English."""
+    return LanguageResponse(language=await service.language_of(org))
 
 
 @router.get("", dependencies=[declares("ListOrganizations")])

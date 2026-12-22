@@ -203,7 +203,7 @@ export default function OrganizationGeneralPage() {
         draft.discard();
         // A new language: reload, so every label shows in it (#2186).
         if ('default_language' in changes) {
-          reloadInNewLanguage();
+          reloadInNewLanguage({ scopeChanged: true });
         } else {
           setSaved(true);
           setTimeout(() => setSaved(false), 2000);

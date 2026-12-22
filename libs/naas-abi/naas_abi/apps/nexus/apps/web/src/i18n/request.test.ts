@@ -14,7 +14,7 @@ const languages: Record<string, string> = {};
 vi.mock('./scope-language', async () => ({
   ...(await vi.importActual<typeof import('./scope-language')>('./scope-language')),
   workspaceLanguage: vi.fn(async (workspace: string) => languages[`ws:${workspace}`] ?? null),
-  organizationLanguage: vi.fn(async (by: string, key: string) => languages[`org:${by}:${key}`] ?? null),
+  organizationLanguage: vi.fn(async (key: string) => languages[`org:${key}`] ?? null),
 }));
 
 import { readLocaleInputs } from './request';
@@ -55,7 +55,7 @@ describe('the language of a request (#2186)', () => {
   });
 
   it('the organization’s settings pages follow that organization', async () => {
-    languages['org:id:org-1'] = 'fr';
+    languages['org:org-1'] = 'fr';
     expect((await request('/organizations/org-1/settings/general')).locale).toBe('fr');
     expect((await request('/organizations/org-1/settings/general', { 'nexus-language': 'en' })).locale).toBe('en');
   });
@@ -75,7 +75,7 @@ describe('the language of a request (#2186)', () => {
   });
 
   it('an organization’s sign-in page follows that organization', async () => {
-    languages['org:slug:acme'] = 'fr';
+    languages['org:acme'] = 'fr';
     expect((await request('/org/acme/auth/login', {}, { 'accept-language': 'en' })).locale).toBe('fr');
   });
 

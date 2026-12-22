@@ -35,10 +35,10 @@ export type RenderLocale = Locale | typeof PSEUDO_LOCALE;
 export const LANGUAGE_COOKIE = 'nexus-language';
 
 /**
- * When this browser last saved a language, at any of the three levels (the person's, a workspace's,
- * an organization's): a timestamp. The web server asks the API for a workspace's or an
- * organization's language through a cache (a minute); it puts this stamp in the request, so the
- * page a save reloads is not served from before the save (`scope-language.ts`).
+ * When this browser last saved a workspace's or an organization's language: a timestamp, kept two
+ * minutes (`LANGUAGE_SAVED_MAX_AGE`). The web server asks the API for their language through a
+ * cache (a minute); it puts this stamp in the request, so the page a save reloads is not served
+ * from before the save (`scope-language.ts`). The person's own language is a cookie, never cached.
  */
 export const LANGUAGE_SAVED_COOKIE = 'nexus-language-saved';
 
@@ -47,6 +47,9 @@ export const LAST_WORKSPACE_COOKIE = 'nexus-last-workspace';
 
 /** The request header the middleware puts the page's path in, for the request's language. */
 export const PATHNAME_HEADER = 'x-nexus-pathname';
+
+/** Two minutes: two revalidate windows of the server's cache (`scope-language.ts`), then the stamp is gone. */
+export const LANGUAGE_SAVED_MAX_AGE = 120;
 
 /** A year: the choice lasts until the person changes it (their account keeps it too). */
 export const LANGUAGE_COOKIE_MAX_AGE = 60 * 60 * 24 * 365;

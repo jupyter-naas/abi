@@ -281,7 +281,7 @@ export default function GeneralSettingsPage() {
       draft.discard();
       if ('language' in languageChanged) {
         // A new language: reload, so every label shows in it (#2186).
-        reloadInNewLanguage();
+        reloadInNewLanguage({ scopeChanged: true });
         return;
       }
       setSaved(true);

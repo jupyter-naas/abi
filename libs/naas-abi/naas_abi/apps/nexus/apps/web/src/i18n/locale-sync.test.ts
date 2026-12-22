@@ -77,13 +77,28 @@ describe('the language cookies', () => {
     markLanguageSaved(1766400000000);
     expect(document.cookie).toContain('nexus-language-saved=1766400000000');
   });
+
+  it('keep the note two minutes, not a year', () => {
+    const set = vi.spyOn(document, 'cookie', 'set');
+    markLanguageSaved(1766400000000);
+    expect(set).toHaveBeenCalledWith(expect.stringContaining('Max-Age=120;'));
+    set.mockRestore();
+  });
 });
 
 describe('reloadInNewLanguage', () => {
-  it('notes the save, then reloads the page', () => {
+  it('notes a workspace or organization save, then reloads the page', () => {
     const reload = vi.spyOn(navigation, 'reload').mockImplementation(() => undefined);
-    reloadInNewLanguage();
+    reloadInNewLanguage({ scopeChanged: true });
     expect(document.cookie).toMatch(/nexus-language-saved=\d{13}/);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('notes nothing for the person’s own language: it is a cookie, never cached', () => {
+    document.cookie = 'nexus-language-saved=; Max-Age=0; Path=/';
+    const reload = vi.spyOn(navigation, 'reload').mockImplementation(() => undefined);
+    reloadInNewLanguage({ scopeChanged: false });
+    expect(document.cookie).not.toContain('nexus-language-saved');
     expect(reload).toHaveBeenCalledTimes(1);
   });
 });

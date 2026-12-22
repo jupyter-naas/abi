@@ -21,9 +21,9 @@ describe('languageScope (#2186)', () => {
   });
 
   it('an organization’s pages follow that organization', () => {
-    expect(languageScope('/organizations/org-1/settings/general')).toEqual({ kind: 'organization', by: 'id', key: 'org-1' });
-    expect(languageScope('/org/acme/workspace')).toEqual({ kind: 'organization', by: 'slug', key: 'acme' });
-    expect(languageScope('/org/acme')).toEqual({ kind: 'organization', by: 'slug', key: 'acme' });
+    expect(languageScope('/organizations/org-1/settings/general')).toEqual({ kind: 'organization', key: 'org-1' });
+    expect(languageScope('/org/acme/workspace')).toEqual({ kind: 'organization', key: 'acme' });
+    expect(languageScope('/org/acme')).toEqual({ kind: 'organization', key: 'acme' });
   });
 
   it('everything else is outside a workspace: the last one opened applies', () => {

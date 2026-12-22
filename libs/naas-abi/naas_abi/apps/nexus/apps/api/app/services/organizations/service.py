@@ -290,13 +290,12 @@ class OrganizationService:
     async def get_organization_by_slug(self, slug: str) -> OrganizationRecord | None:
         return await self.adapter.get_organization_by_slug(slug=slug)
 
-    async def language_of(self, *, org_id: str | None = None, slug: str | None = None) -> str:
-        """An organization's language, by id or by slug: always one (``en`` when it has none).
+    async def language_of(self, key: str) -> str:
+        """An organization's language, by id, else by slug: always one (``en`` when it has none).
         Unknown: English, so the answer tells nothing of which organizations exist."""
-        if org_id is not None:
-            record = await self.adapter.get_organization_by_id(org_id=org_id)
-        else:
-            record = await self.adapter.get_organization_by_slug(slug=slug or "")
+        record = await self.adapter.get_organization_by_id(org_id=key)
+        if record is None:
+            record = await self.adapter.get_organization_by_slug(slug=key)
         return effective_language(None, record.default_language if record else None)
 
     async def create_organization(
