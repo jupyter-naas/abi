@@ -1,0 +1,249 @@
+# The Nexus Slides layouts, as individuals of the presentation ontology.
+# Generated from layouts/*/layout.yaml by `python -m naas_abi.apps.nexus.slides.generate`.
+# Do not edit: a test fails when this file is stale.
+# Decision: docs/adr/20261222_nexus_slides_deck_contract.md (#2202).
+
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix pres: <http://ontology.naas.ai/presentation/> .
+@prefix layout: <http://ontology.naas.ai/presentation/layout/> .
+@prefix slot: <http://ontology.naas.ai/presentation/slot/> .
+@prefix shape: <http://ontology.naas.ai/presentation/shape/> .
+
+<http://ontology.naas.ai/presentation/layout/> a owl:Ontology ;
+  owl:imports <http://ontology.naas.ai/abi/PresentationOntology> ;
+  rdfs:label "Nexus Slides layouts"@en ;
+  rdfs:comment "Canvas 1280x720 px. Boxes in CSS pixels."@en .
+
+layout:agenda a owl:NamedIndividual , pres:Layout ;
+  rdfs:label "Agenda"@en ;
+  skos:definition "Lists the deck's sections, in the order of the section dividers."@en ;
+  pres:layoutId "agenda" ;
+  pres:layoutRole "agenda" ;
+  pres:pptxLayoutName "Agenda" ;
+  pres:hasSlot <http://ontology.naas.ai/presentation/layout/agenda/title> , <http://ontology.naas.ai/presentation/layout/agenda/items> .
+
+<http://ontology.naas.ai/presentation/layout/agenda/title> a owl:NamedIndividual , pres:TitleSlot ;
+  pres:slotName "title" ;
+  pres:slotPredicate slot:title ;
+  pres:readingOrder 0 ;
+  pres:required true ;
+  pres:capacity 40 ;
+  pres:boxX 48 ;
+  pres:boxY 48 ;
+  pres:boxWidth 1184 ;
+  pres:boxHeight 72 ;
+  pres:pptxPlaceholderType "title" ;
+  pres:pptxPlaceholderIdx 0 .
+
+<http://ontology.naas.ai/presentation/layout/agenda/items> a owl:NamedIndividual , pres:BulletsSlot ;
+  rdfs:comment "One entry per section divider, numbered by the render"@en ;
+  pres:slotName "items" ;
+  pres:slotPredicate slot:items ;
+  pres:readingOrder 1 ;
+  pres:required true ;
+  pres:minItems 3 ;
+  pres:maxItems 7 ;
+  pres:capacity 50 ;
+  pres:boxX 48 ;
+  pres:boxY 152 ;
+  pres:boxWidth 1184 ;
+  pres:boxHeight 488 ;
+  pres:pptxPlaceholderType "body" ;
+  pres:pptxPlaceholderIdx 1 .
+
+layout:cover a owl:NamedIndividual , pres:Layout ;
+  rdfs:label "Cover"@en ;
+  skos:definition "Opens the deck with its title, a subtitle, a date or recipient and an optional picture."@en ;
+  pres:layoutId "cover" ;
+  pres:layoutRole "cover" ;
+  pres:pptxLayoutName "Title Slide" ;
+  pres:hasSlot <http://ontology.naas.ai/presentation/layout/cover/title> , <http://ontology.naas.ai/presentation/layout/cover/subtitle> , <http://ontology.naas.ai/presentation/layout/cover/date> , <http://ontology.naas.ai/presentation/layout/cover/picture> .
+
+<http://ontology.naas.ai/presentation/layout/cover/title> a owl:NamedIndividual , pres:TitleSlot ;
+  pres:slotName "title" ;
+  pres:slotPredicate slot:title ;
+  pres:readingOrder 0 ;
+  pres:required true ;
+  pres:capacity 60 ;
+  pres:boxX 48 ;
+  pres:boxY 248 ;
+  pres:boxWidth 704 ;
+  pres:boxHeight 128 ;
+  pres:pptxPlaceholderType "ctrTitle" ;
+  pres:pptxPlaceholderIdx 0 .
+
+<http://ontology.naas.ai/presentation/layout/cover/subtitle> a owl:NamedIndividual , pres:SubtitleSlot ;
+  pres:slotName "subtitle" ;
+  pres:slotPredicate slot:subtitle ;
+  pres:readingOrder 1 ;
+  pres:required false ;
+  pres:capacity 120 ;
+  pres:boxX 48 ;
+  pres:boxY 392 ;
+  pres:boxWidth 704 ;
+  pres:boxHeight 64 ;
+  pres:pptxPlaceholderType "subTitle" ;
+  pres:pptxPlaceholderIdx 1 .
+
+<http://ontology.naas.ai/presentation/layout/cover/date> a owl:NamedIndividual , pres:CaptionSlot ;
+  rdfs:comment "Date or recipient"@en ;
+  pres:slotName "date" ;
+  pres:slotPredicate slot:date ;
+  pres:readingOrder 2 ;
+  pres:required false ;
+  pres:capacity 60 ;
+  pres:boxX 48 ;
+  pres:boxY 600 ;
+  pres:boxWidth 704 ;
+  pres:boxHeight 32 ;
+  pres:pptxPlaceholderType "body" ;
+  pres:pptxPlaceholderIdx 13 .
+
+<http://ontology.naas.ai/presentation/layout/cover/picture> a owl:NamedIndividual , pres:ImageSlot ;
+  pres:slotName "picture" ;
+  pres:slotPredicate slot:picture ;
+  pres:readingOrder 3 ;
+  pres:required false ;
+  pres:boxX 800 ;
+  pres:boxY 48 ;
+  pres:boxWidth 432 ;
+  pres:boxHeight 624 ;
+  pres:pptxPlaceholderType "pic" ;
+  pres:pptxPlaceholderIdx 14 .
+
+layout:one-column a owl:NamedIndividual , pres:Layout ;
+  rdfs:label "One column"@en ;
+  skos:definition "A title, a lead and one column of text."@en ;
+  pres:layoutId "one-column" ;
+  pres:layoutRole "content" ;
+  pres:pptxLayoutName "Title and Content" ;
+  pres:hasSlot <http://ontology.naas.ai/presentation/layout/one-column/title> , <http://ontology.naas.ai/presentation/layout/one-column/lead> , <http://ontology.naas.ai/presentation/layout/one-column/body> .
+
+<http://ontology.naas.ai/presentation/layout/one-column/title> a owl:NamedIndividual , pres:TitleSlot ;
+  pres:slotName "title" ;
+  pres:slotPredicate slot:title ;
+  pres:readingOrder 0 ;
+  pres:required true ;
+  pres:capacity 80 ;
+  pres:boxX 48 ;
+  pres:boxY 48 ;
+  pres:boxWidth 1184 ;
+  pres:boxHeight 72 ;
+  pres:pptxPlaceholderType "title" ;
+  pres:pptxPlaceholderIdx 0 .
+
+<http://ontology.naas.ai/presentation/layout/one-column/lead> a owl:NamedIndividual , pres:LeadSlot ;
+  pres:slotName "lead" ;
+  pres:slotPredicate slot:lead ;
+  pres:readingOrder 1 ;
+  pres:required false ;
+  pres:capacity 160 ;
+  pres:boxX 48 ;
+  pres:boxY 136 ;
+  pres:boxWidth 1184 ;
+  pres:boxHeight 56 ;
+  pres:pptxPlaceholderType "body" ;
+  pres:pptxPlaceholderIdx 13 .
+
+<http://ontology.naas.ai/presentation/layout/one-column/body> a owl:NamedIndividual , pres:TextSlot ;
+  pres:slotName "body" ;
+  pres:slotPredicate slot:body ;
+  pres:readingOrder 2 ;
+  pres:required true ;
+  pres:capacity 480 ;
+  pres:boxX 48 ;
+  pres:boxY 208 ;
+  pres:boxWidth 1184 ;
+  pres:boxHeight 432 ;
+  pres:pptxPlaceholderType "body" ;
+  pres:pptxPlaceholderIdx 1 .
+
+layout:section a owl:NamedIndividual , pres:Layout ;
+  rdfs:label "Section"@en ;
+  skos:definition "Opens a section with its number, its title and an optional description."@en ;
+  pres:layoutId "section" ;
+  pres:layoutRole "section" ;
+  pres:pptxLayoutName "Section Header" ;
+  pres:hasSlot <http://ontology.naas.ai/presentation/layout/section/number> , <http://ontology.naas.ai/presentation/layout/section/title> , <http://ontology.naas.ai/presentation/layout/section/description> .
+
+<http://ontology.naas.ai/presentation/layout/section/number> a owl:NamedIndividual , pres:FigureSlot ;
+  pres:slotName "number" ;
+  pres:slotPredicate slot:number ;
+  pres:readingOrder 0 ;
+  pres:required false ;
+  pres:capacity 3 ;
+  pres:boxX 48 ;
+  pres:boxY 200 ;
+  pres:boxWidth 200 ;
+  pres:boxHeight 96 ;
+  pres:pptxPlaceholderType "body" ;
+  pres:pptxPlaceholderIdx 13 .
+
+<http://ontology.naas.ai/presentation/layout/section/title> a owl:NamedIndividual , pres:TitleSlot ;
+  pres:slotName "title" ;
+  pres:slotPredicate slot:title ;
+  pres:readingOrder 1 ;
+  pres:required true ;
+  pres:capacity 50 ;
+  pres:boxX 48 ;
+  pres:boxY 312 ;
+  pres:boxWidth 1184 ;
+  pres:boxHeight 112 ;
+  pres:pptxPlaceholderType "title" ;
+  pres:pptxPlaceholderIdx 0 .
+
+<http://ontology.naas.ai/presentation/layout/section/description> a owl:NamedIndividual , pres:LeadSlot ;
+  pres:slotName "description" ;
+  pres:slotPredicate slot:description ;
+  pres:readingOrder 2 ;
+  pres:required false ;
+  pres:capacity 140 ;
+  pres:boxX 48 ;
+  pres:boxY 440 ;
+  pres:boxWidth 1184 ;
+  pres:boxHeight 72 ;
+  pres:pptxPlaceholderType "body" ;
+  pres:pptxPlaceholderIdx 1 .
+
+# Each slot name is a predicate of the deck graph, from a slide to its value.
+
+slot:body a owl:ObjectProperty ;
+  rdfs:subPropertyOf pres:hasSlotContent ;
+  rdfs:label "body"@en .
+
+slot:date a owl:ObjectProperty ;
+  rdfs:subPropertyOf pres:hasSlotContent ;
+  rdfs:label "date"@en .
+
+slot:description a owl:ObjectProperty ;
+  rdfs:subPropertyOf pres:hasSlotContent ;
+  rdfs:label "description"@en .
+
+slot:items a owl:ObjectProperty ;
+  rdfs:subPropertyOf pres:hasSlotContent ;
+  rdfs:label "items"@en .
+
+slot:lead a owl:ObjectProperty ;
+  rdfs:subPropertyOf pres:hasSlotContent ;
+  rdfs:label "lead"@en .
+
+slot:number a owl:ObjectProperty ;
+  rdfs:subPropertyOf pres:hasSlotContent ;
+  rdfs:label "number"@en .
+
+slot:picture a owl:ObjectProperty ;
+  rdfs:subPropertyOf pres:hasSlotContent ;
+  rdfs:label "picture"@en .
+
+slot:subtitle a owl:ObjectProperty ;
+  rdfs:subPropertyOf pres:hasSlotContent ;
+  rdfs:label "subtitle"@en .
+
+slot:title a owl:ObjectProperty ;
+  rdfs:subPropertyOf pres:hasSlotContent ;
+  rdfs:label "title"@en .

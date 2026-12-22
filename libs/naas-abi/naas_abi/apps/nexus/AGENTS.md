@@ -1188,6 +1188,18 @@ Not yet bounded (proposed follow-ups): Nexus tables (`core/platform_tables.py`: 
 NEXUS uses Conventional Commits enforced via `CONTRIBUTING.md` (`feat:`, `fix:`, `docs:`, `refactor:`, and so on). Consistent prefixes make cherry-picks and release notes tractable when syncing with upstream ABI. Match the style of recent commits when authoring messages.
 
 
+## Slides deck contract
+
+Decision: `docs/adr/20261222_nexus_slides_deck_contract.md` (epic #2201, #2202). A v2 deck is
+`deck.json`, each slide a layout and its slot values; the agent and the editor write values, never
+HTML or CSS. Layouts are one spec each under `apps/nexus/slides/layouts/<id>/layout.yaml` (fixed
+boxes on 1280×720, slots, capacities, PPTX placeholders). Every write goes through
+`naas_abi.apps.nexus.slides` (`contract_for_theme(theme).validate(deck)`): the schema check, then the
+SHACL structure shapes, then the render check of #2205, all returning one report
+(`slide s4, slot body: 612 characters, capacity 480`). The package is shared by this API and the
+agent tools, like `apps/nexus/sheets`; read `apps/nexus/slides/AGENTS.md` before touching it, and run
+`python -m naas_abi.apps.nexus.slides.generate` after changing a spec.
+
 ## Sheets UI and agent
 
 The Sheets editor uses `apps/web/src/components/sheets/workbook-grid.tsx`, a

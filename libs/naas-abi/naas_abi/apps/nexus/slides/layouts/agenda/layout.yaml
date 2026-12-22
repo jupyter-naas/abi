@@ -1,0 +1,23 @@
+# Sample spec, for the deck contract's fixtures (#2202): #2204 authors the real
+# layout and its measured capacities, and replaces this file.
+id: agenda
+name: Agenda
+description: Lists the deck's sections, in the order of the section dividers.
+role: agenda
+pptx_layout: Agenda
+slots:
+  title:
+    kind: title
+    required: true
+    capacity: 40
+    box: {x: 48, y: 48, w: 1184, h: 72}
+    pptx: {type: title, idx: 0}
+  items:
+    kind: bullets
+    description: One entry per section divider, numbered by the render
+    required: true
+    min_items: 3
+    max_items: 7
+    capacity: 50
+    box: {x: 48, y: 152, w: 1184, h: 488}
+    pptx: {type: body, idx: 1}

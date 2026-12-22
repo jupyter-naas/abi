@@ -1,0 +1,320 @@
+# SHACL structure shapes of a Nexus Slides deck graph.
+# Generated from layouts/*/layout.yaml by `python -m naas_abi.apps.nexus.slides.generate`.
+# Do not edit: a test fails when this file is stale.
+# Decision: docs/adr/20261222_nexus_slides_deck_contract.md (#2202).
+
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix pres: <http://ontology.naas.ai/presentation/> .
+@prefix layout: <http://ontology.naas.ai/presentation/layout/> .
+@prefix slot: <http://ontology.naas.ai/presentation/slot/> .
+@prefix shape: <http://ontology.naas.ai/presentation/shape/> .
+
+<http://ontology.naas.ai/presentation/shape/> a owl:Ontology ;
+  rdfs:label "Nexus Slides structure shapes"@en ;
+  sh:declare [ sh:prefix "pres" ; sh:namespace "http://ontology.naas.ai/presentation/"^^xsd:anyURI ] ,
+    [ sh:prefix "layout" ; sh:namespace "http://ontology.naas.ai/presentation/layout/"^^xsd:anyURI ] ,
+    [ sh:prefix "slot" ; sh:namespace "http://ontology.naas.ai/presentation/slot/"^^xsd:anyURI ] .
+
+shape:slide-layout a sh:NodeShape ;
+  sh:targetClass pres:Slide ;
+  sh:property [
+    sh:path pres:usesLayout ;
+    sh:minCount 1 ;
+    sh:maxCount 1 ;
+    sh:class pres:Layout ;
+    sh:message "The slide's layout is unknown."
+  ] .
+
+shape:image-alt a sh:NodeShape ;
+  sh:targetSubjectsOf pres:src ;
+  sh:property [
+    sh:path pres:alt ;
+    sh:minCount 1 ;
+    sh:pattern "\\S" ;
+    sh:message "The image has no alt text."
+  ] .
+
+shape:layout-agenda a sh:NodeShape ;
+  rdfs:label "Agenda slides"@en ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?this pres:usesLayout layout:agenda . }
+"""
+  ] ;
+  sh:closed true ;
+  sh:ignoredProperties ( rdf:type pres:slideId pres:position pres:usesLayout pres:isSlideOf pres:notes ) ;
+  sh:property shape:layout-agenda-title , shape:layout-agenda-items .
+
+shape:layout-agenda-title a sh:PropertyShape ;
+  sh:path slot:title ;
+  sh:minCount 1 ;
+  sh:maxCount 1 ;
+  sh:node shape:layout-agenda-title-value .
+
+shape:layout-agenda-title-value a sh:NodeShape ;
+  sh:property [ sh:path pres:text ; sh:maxLength 40 ] .
+
+shape:layout-agenda-items a sh:PropertyShape ;
+  sh:path slot:items ;
+  sh:minCount 3 ;
+  sh:maxCount 7 ;
+  sh:node shape:layout-agenda-items-value .
+
+shape:layout-agenda-items-value a sh:NodeShape ;
+  sh:property [ sh:path pres:text ; sh:maxLength 50 ] .
+
+shape:layout-cover a sh:NodeShape ;
+  rdfs:label "Cover slides"@en ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?this pres:usesLayout layout:cover . }
+"""
+  ] ;
+  sh:closed true ;
+  sh:ignoredProperties ( rdf:type pres:slideId pres:position pres:usesLayout pres:isSlideOf pres:notes ) ;
+  sh:property shape:layout-cover-title , shape:layout-cover-subtitle , shape:layout-cover-date , shape:layout-cover-picture .
+
+shape:layout-cover-title a sh:PropertyShape ;
+  sh:path slot:title ;
+  sh:minCount 1 ;
+  sh:maxCount 1 ;
+  sh:node shape:layout-cover-title-value .
+
+shape:layout-cover-title-value a sh:NodeShape ;
+  sh:property [ sh:path pres:text ; sh:maxLength 60 ] .
+
+shape:layout-cover-subtitle a sh:PropertyShape ;
+  sh:path slot:subtitle ;
+  sh:maxCount 1 ;
+  sh:node shape:layout-cover-subtitle-value .
+
+shape:layout-cover-subtitle-value a sh:NodeShape ;
+  sh:property [ sh:path pres:text ; sh:maxLength 120 ] .
+
+shape:layout-cover-date a sh:PropertyShape ;
+  sh:path slot:date ;
+  sh:maxCount 1 ;
+  sh:node shape:layout-cover-date-value .
+
+shape:layout-cover-date-value a sh:NodeShape ;
+  sh:property [ sh:path pres:text ; sh:maxLength 60 ] .
+
+shape:layout-cover-picture a sh:PropertyShape ;
+  sh:path slot:picture ;
+  sh:maxCount 1 .
+
+shape:layout-one-column a sh:NodeShape ;
+  rdfs:label "One column slides"@en ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?this pres:usesLayout layout:one-column . }
+"""
+  ] ;
+  sh:closed true ;
+  sh:ignoredProperties ( rdf:type pres:slideId pres:position pres:usesLayout pres:isSlideOf pres:notes ) ;
+  sh:property shape:layout-one-column-title , shape:layout-one-column-lead , shape:layout-one-column-body .
+
+shape:layout-one-column-title a sh:PropertyShape ;
+  sh:path slot:title ;
+  sh:minCount 1 ;
+  sh:maxCount 1 ;
+  sh:node shape:layout-one-column-title-value .
+
+shape:layout-one-column-title-value a sh:NodeShape ;
+  sh:property [ sh:path pres:text ; sh:maxLength 80 ] .
+
+shape:layout-one-column-lead a sh:PropertyShape ;
+  sh:path slot:lead ;
+  sh:maxCount 1 ;
+  sh:node shape:layout-one-column-lead-value .
+
+shape:layout-one-column-lead-value a sh:NodeShape ;
+  sh:property [ sh:path pres:text ; sh:maxLength 160 ] .
+
+shape:layout-one-column-body a sh:PropertyShape ;
+  sh:path slot:body ;
+  sh:minCount 1 ;
+  sh:maxCount 1 ;
+  sh:node shape:layout-one-column-body-value .
+
+shape:layout-one-column-body-value a sh:NodeShape ;
+  sh:property [ sh:path pres:text ; sh:maxLength 480 ] .
+
+shape:layout-section a sh:NodeShape ;
+  rdfs:label "Section slides"@en ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?this pres:usesLayout layout:section . }
+"""
+  ] ;
+  sh:closed true ;
+  sh:ignoredProperties ( rdf:type pres:slideId pres:position pres:usesLayout pres:isSlideOf pres:notes ) ;
+  sh:property shape:layout-section-number , shape:layout-section-title , shape:layout-section-description .
+
+shape:layout-section-number a sh:PropertyShape ;
+  sh:path slot:number ;
+  sh:maxCount 1 ;
+  sh:node shape:layout-section-number-value .
+
+shape:layout-section-number-value a sh:NodeShape ;
+  sh:property [ sh:path pres:text ; sh:maxLength 3 ] .
+
+shape:layout-section-title a sh:PropertyShape ;
+  sh:path slot:title ;
+  sh:minCount 1 ;
+  sh:maxCount 1 ;
+  sh:node shape:layout-section-title-value .
+
+shape:layout-section-title-value a sh:NodeShape ;
+  sh:property [ sh:path pres:text ; sh:maxLength 50 ] .
+
+shape:layout-section-description a sh:PropertyShape ;
+  sh:path slot:description ;
+  sh:maxCount 1 ;
+  sh:node shape:layout-section-description-value .
+
+shape:layout-section-description-value a sh:NodeShape ;
+  sh:property [ sh:path pres:text ; sh:maxLength 140 ] .
+
+shape:rule-cover-missing a sh:NodeShape ;
+  sh:targetClass pres:Deck ;
+  sh:sparql [
+    a sh:SPARQLConstraint ;
+    sh:message "The deck has no cover slide." ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT $this WHERE {
+  FILTER NOT EXISTS { $this pres:hasSlide/pres:usesLayout/pres:layoutRole "cover" . }
+}
+"""
+  ] .
+
+shape:rule-cover-first a sh:NodeShape ;
+  sh:targetClass pres:Deck ;
+  sh:sparql [
+    a sh:SPARQLConstraint ;
+    sh:message "A deck has one cover, its first slide." ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT $this ?value WHERE {
+  $this pres:hasSlide ?value .
+  ?value pres:usesLayout/pres:layoutRole "cover" ; pres:position ?position .
+  FILTER (?position != 0)
+}
+"""
+  ] .
+
+shape:rule-agenda-entry a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?this pres:usesLayout/pres:layoutRole "agenda" . }
+"""
+  ] ;
+  sh:sparql [
+    a sh:SPARQLConstraint ;
+    sh:message "An agenda entry differs from the title of the section divider at its rank." ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT $this ?path ?value WHERE {
+  $this pres:usesLayout/pres:hasSlot [ a pres:BulletsSlot ; pres:slotPredicate ?path ] .
+  $this ?path ?value .
+  ?value pres:position ?rank ; pres:text ?entry .
+  FILTER NOT EXISTS {
+  {
+    SELECT $this ?section (COUNT(DISTINCT ?earlier) AS ?rank) WHERE {
+      $this pres:isSlideOf/pres:hasSlide ?section .
+      ?section pres:usesLayout/pres:layoutRole "section" ; pres:position ?p .
+      OPTIONAL {
+        $this pres:isSlideOf/pres:hasSlide ?earlier .
+        ?earlier pres:usesLayout/pres:layoutRole "section" ; pres:position ?q .
+        FILTER (?q < ?p)
+      }
+    } GROUP BY $this ?section
+  }
+    ?section pres:usesLayout/pres:hasSlot [ a pres:TitleSlot ; pres:slotPredicate ?titlePath ] .
+    ?section ?titlePath ?titleNode .
+    ?titleNode pres:text ?title .
+    FILTER (LCASE(STR(?title)) = LCASE(STR(?entry)))
+  }
+}
+"""
+  ] .
+
+shape:rule-agenda-missing a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?this pres:usesLayout/pres:layoutRole "agenda" . }
+"""
+  ] ;
+  sh:sparql [
+    a sh:SPARQLConstraint ;
+    sh:message "A section divider has no entry in the agenda." ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT $this ?path ?value WHERE {
+  $this pres:usesLayout/pres:hasSlot [ a pres:BulletsSlot ; pres:slotPredicate ?path ] .
+  {
+    SELECT $this ?value (COUNT(DISTINCT ?earlier) AS ?rank) WHERE {
+      $this pres:isSlideOf/pres:hasSlide ?value .
+      ?value pres:usesLayout/pres:layoutRole "section" ; pres:position ?p .
+      OPTIONAL {
+        $this pres:isSlideOf/pres:hasSlide ?earlier .
+        ?earlier pres:usesLayout/pres:layoutRole "section" ; pres:position ?q .
+        FILTER (?q < ?p)
+      }
+    } GROUP BY $this ?value
+  }
+  FILTER NOT EXISTS {
+    $this ?path ?entry .
+    ?entry pres:position ?rank .
+  }
+}
+"""
+  ] .
+
+shape:rule-unique-title a sh:NodeShape ;
+  sh:targetClass pres:Deck ;
+  sh:sparql [
+    a sh:SPARQLConstraint ;
+    sh:message "A slide before this one has the same title." ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT $this ?path ?value WHERE {
+  {
+    SELECT $this ?value ?position ?path (LCASE(STR(?textvalue)) AS ?keyvalue) WHERE {
+      {
+        $this pres:hasSlide ?slidevalue .
+        ?slidevalue pres:usesLayout ?layoutvalue ; pres:position ?position .
+        ?layoutvalue pres:hasSlot ?slotvalue .
+        ?slotvalue a pres:TitleSlot ; pres:slotPredicate ?path .
+      }
+      {
+        ?slidevalue ?path ?value .
+        ?value pres:text ?textvalue .
+      }
+    }
+  }
+  {
+    SELECT $this ?earlier ?before ?earlierPath (LCASE(STR(?textearlier)) AS ?keyearlier) WHERE {
+      {
+        $this pres:hasSlide ?slideearlier .
+        ?slideearlier pres:usesLayout ?layoutearlier ; pres:position ?before .
+        ?layoutearlier pres:hasSlot ?slotearlier .
+        ?slotearlier a pres:TitleSlot ; pres:slotPredicate ?earlierPath .
+      }
+      {
+        ?slideearlier ?earlierPath ?earlier .
+        ?earlier pres:text ?textearlier .
+      }
+    }
+  }
+  FILTER (?keyearlier = ?keyvalue && ?before < ?position)
+}
+"""
+  ] .
