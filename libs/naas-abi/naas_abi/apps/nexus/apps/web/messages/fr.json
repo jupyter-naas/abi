@@ -1558,10 +1558,11 @@
       },
       "language": {
         "title": "Langue",
-        "description": "Choisissez la langue de l’interface",
-        "hint": "Les changements de langue s’appliquent immédiatement et sont enregistrés sur votre compte.",
+        "description": "Votre propre langue. Non définie, c’est celle de votre espace de travail, puis de votre organisation.",
+        "hint": "L’enregistrement recharge la page dans la nouvelle langue. Le choix est enregistré sur votre compte.",
         "pseudo": "Pseudo-langue (développement)",
-        "saveFailed": "Impossible d’enregistrer votre langue sur votre compte"
+        "saveFailed": "Impossible d’enregistrer votre langue sur votre compte",
+        "notSet": "Non définie"
       }
     },
     "usage": {
@@ -6499,6 +6500,12 @@
           "skill": "Compétence : {name}",
           "analyticsHistory": "L’historique des analyses de cet espace de travail",
           "viewSessions": "{count, plural, one {# session « voir en tant que »} other {# sessions « voir en tant que »}} sur cet espace de travail"
+        },
+        "language": {
+          "title": "Langue",
+          "label": "Langue",
+          "notSet": "Non définie",
+          "hint": "La langue de Nexus dans cet espace de travail, pour les personnes qui n’en ont pas choisi dans Compte › Apparence. Non définie, c’est la langue de l’organisation. L’enregistrement recharge la page."
         }
       },
       "maps": {
@@ -7658,9 +7665,8 @@
       "general": {
         "language": {
           "title": "Langue",
-          "label": "Langue par défaut",
-          "platformDefault": "Celle de la plateforme",
-          "hint": "La langue de Nexus dans les espaces de travail de l’organisation, pour les personnes qui n’en ont pas choisi dans Compte › Apparence."
+          "label": "Langue",
+          "hint": "La langue de Nexus dans les espaces de travail de l’organisation, pour les personnes qui n’en ont pas choisi dans Compte › Apparence et dont l’espace de travail n’en définit pas. L’enregistrement recharge la page."
         },
         "identity": {
           "fields": {

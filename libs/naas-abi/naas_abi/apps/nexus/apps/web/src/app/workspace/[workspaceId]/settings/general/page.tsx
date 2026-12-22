@@ -39,6 +39,9 @@ import { readableAccentChoices } from '@/lib/accent-contrast';
 import { BackgroundImageEditor, type WallpaperControl } from '../../home/components/background-image-editor';
 import { resolveDeskImageUrl } from '../../home/home-desk';
 import { WorkspaceConfiguration } from './workspace-configuration';
+import { languageChange, languageOf } from './language';
+import { LanguageFieldCard } from '@/components/settings/language-field-card';
+import { reloadInNewLanguage } from '@/i18n/reload';
 import { organizationChoices } from './organization-choices';
 import { MoveOrganizationDialog } from './move-organization-dialog';
 import { moveTargets, refreshAfterMove, type MoveChoice } from './organization-move';
@@ -95,9 +98,13 @@ export default function GeneralSettingsPage() {
   const savedName = workspace?.name ?? '';
   const savedDescription = workspace?.description ?? '';
   const savedGroup = workspace?.group ?? '';
+  const savedLanguage = languageOf(workspace?.language);
   const server = useMemo(
-    () => (workspace ? { name: savedName, description: savedDescription, group: savedGroup } : null),
-    [workspace, savedName, savedDescription, savedGroup]
+    () =>
+      workspace
+        ? { name: savedName, description: savedDescription, group: savedGroup, language: savedLanguage }
+        : null,
+    [workspace, savedName, savedDescription, savedGroup, savedLanguage]
   );
   const draft = usePageDraft(
     currentWorkspaceId ? { scope: `workspace:${currentWorkspaceId}`, page: 'general' } : null,
@@ -106,9 +113,11 @@ export default function GeneralSettingsPage() {
   const name = draft.values?.name ?? savedName;
   const description = draft.values?.description ?? savedDescription;
   const group = draft.values?.group ?? savedGroup;
+  const language = draft.values?.language ?? savedLanguage;
   const setName = (next: string) => draft.set({ name: next });
   const setDescription = (next: string) => draft.set({ description: next });
   const setGroup = (next: string) => draft.set({ group: next });
+  const setLanguage = (next: string) => draft.set({ language: next });
   const [existingGroups, setExistingGroups] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -212,7 +221,8 @@ export default function GeneralSettingsPage() {
     draft.dirty.length > 0 &&
     (trimmedName !== workspace.name ||
       trimmedDescription !== (workspace.description ?? '') ||
-      trimmedGroup !== (workspace.group ?? ''));
+      trimmedGroup !== (workspace.group ?? '') ||
+      language !== savedLanguage);
   const dirty = detailsDirty || wallpaperDirty;
   // The organization's colors first, then the presets they are not among.
   const colorChoices = [
@@ -250,6 +260,7 @@ export default function GeneralSettingsPage() {
         setTimeout(() => setSaved(false), 2000);
         return;
       }
+      const languageChanged = languageChange(savedLanguage, language);
       const res = await authFetch(`/api/workspaces/${currentWorkspaceId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -257,6 +268,7 @@ export default function GeneralSettingsPage() {
           name: trimmedName,
           description: trimmedDescription,
           workspace_group: trimmedGroup,
+          ...languageChanged,
         }),
       });
       if (!res.ok) throw new Error(await readApiError(res, t('errors.save')));
@@ -264,8 +276,14 @@ export default function GeneralSettingsPage() {
         name: trimmedName,
         description: trimmedDescription,
         group: trimmedGroup || undefined,
+        ...('language' in languageChanged ? { language: language || undefined } : {}),
       });
       draft.discard();
+      if ('language' in languageChanged) {
+        // A new language: reload, so every label shows in it (#2186).
+        reloadInNewLanguage();
+        return;
+      }
       setSaved(true);
       setTimeout(() => setSaved(false), 2000);
     } catch (err) {
@@ -382,7 +400,7 @@ export default function GeneralSettingsPage() {
             {draft.conflicts.length > 0
               ? t('draft.conflicts', {
                   fields: draft.conflicts
-                    .map((f) => ({ name: tc('name'), description: tc('description'), group: t('fields.group') })[f] ?? f)
+                    .map((f) => ({ name: tc('name'), description: tc('description'), group: t('fields.group'), language: t('language.title') })[f] ?? f)
                     .join(', '),
                 })
               : tc('unsavedChanges')}
@@ -549,6 +567,19 @@ export default function GeneralSettingsPage() {
           />
         </div>
       </AccountSectionCard>
+
+      {/* #2186: the language of the people who chose none (Account › Appearance). Not set: the
+          organization's applies. */}
+      <LanguageFieldCard
+        id="workspace-language"
+        title={t('language.title')}
+        label={t('language.label')}
+        hint={t('language.hint')}
+        value={language}
+        onChange={setLanguage}
+        notSetLabel={t('language.notSet')}
+        disabled={!canEdit || saving}
+      />
 
       <Card
         title={

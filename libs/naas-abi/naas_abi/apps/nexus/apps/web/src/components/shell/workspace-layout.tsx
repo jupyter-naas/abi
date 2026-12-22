@@ -1,6 +1,5 @@
 'use client';
 
-import { writeOrganizationLanguage } from '@/i18n/locale-cookies';
 import { shellBrandColors } from './shell-brand';
 import { useEffect, useState } from 'react';
 import { rememberBrandColors } from '@/lib/brand-color-cache';
@@ -151,11 +150,8 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
       const branding = orgId ? await loadOrgBranding(orgId) : null;
       if (cancelled) return;
       setOrgBorderRadius(branding?.borderRadius ?? '0');
-      // A failed lookup leaves the current theme and language alone.
+      // A failed lookup leaves the current theme alone.
       if (!branding) return;
-      // The organization's language, inside this workspace only (D4 of #2138): LocaleSync renders
-      // the page in it again when it changes what the person sees.
-      writeOrganizationLanguage(window.location.pathname, branding.defaultLanguage ?? null);
       // Apply org theme ONLY if user hasn't explicitly overridden it
       const hasUserOverride = localStorage.getItem('nexus-theme-user-override') === 'true';
       // Default to light when org has no theme

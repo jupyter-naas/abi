@@ -1,0 +1,63 @@
+'use client';
+
+import { Languages } from 'lucide-react';
+import { Card } from '@/components/ui/card';
+import { LANGUAGES } from '@/i18n/config';
+
+/**
+ * The Language field of a settings page (#2186): a Card with one select, each language by its own
+ * name. Workspace › General passes `notSetLabel` (Not set: its organization's applies);
+ * Organization › General passes none (an organization always has a language). The page decides
+ * what saving does: the field only edits a value ('' for Not set).
+ */
+export function LanguageFieldCard({
+  id,
+  title,
+  label,
+  hint,
+  value,
+  onChange,
+  notSetLabel,
+  disabled = false,
+}: {
+  id: string;
+  title: string;
+  label: string;
+  hint: string;
+  value: string;
+  onChange: (value: string) => void;
+  notSetLabel?: string;
+  disabled?: boolean;
+}) {
+  return (
+    <Card
+      title={
+        <span className="flex items-center gap-2">
+          <Languages size={16} className="text-muted-foreground" />
+          {title}
+        </span>
+      }
+    >
+      <div className="org-settings-field">
+        <label className="org-settings-field-label" htmlFor={id}>
+          {label}
+        </label>
+        <select
+          id={id}
+          value={value}
+          disabled={disabled}
+          onChange={(event) => onChange(event.target.value)}
+          className="org-settings-input"
+        >
+          {notSetLabel ? <option value="">{notSetLabel}</option> : null}
+          {LANGUAGES.map(({ code, name }) => (
+            <option key={code} value={code} lang={code}>
+              {name}
+            </option>
+          ))}
+        </select>
+        <p className="org-settings-field-hint">{hint}</p>
+      </div>
+    </Card>
+  );
+}

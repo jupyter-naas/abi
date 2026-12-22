@@ -1,35 +1,52 @@
-import { DEFAULT_LOCALE, isLocale, isRenderLocale, LOCALES, PSEUDO_ENABLED, type Locale, type RenderLocale } from './config';
+import { DEFAULT_LOCALE, isLocale, isRenderLocale, LOCALES, PSEUDO_ENABLED, PSEUDO_LOCALE, type Locale, type RenderLocale } from './config';
 
-/** What the language of a page is decided from (D4). Any of them may be missing or invalid. */
+/** What the language of a page is decided from (D4, as changed by #2186). Any of them may be missing or invalid. */
 export interface LocaleInputs {
-  /** The person's choice: their account's, mirrored in the `nexus-language` cookie. */
-  choice?: string | null;
-  /** Inside a workspace, its organization's default (the `nexus-org-language` cookie of its path). */
+  /** The person's choice: their account's, mirrored in the `nexus-language` cookie. Null: Not set. */
+  person?: string | null;
+  /**
+   * The language the page's workspace gives: its own, else its organization's (the API settles
+   * which, `GET /api/workspaces/<id>/language`). Null: no workspace, or none known.
+   */
+  workspace?: string | null;
+  /** The page's organization's language (its settings pages, its sign-in page, a workspace's fallback). */
   organization?: string | null;
-  /** The platform's default: the configuration's `tenant.default_language` (`/api/tenant`). */
-  platform?: string | null;
-  /** The browser's `Accept-Language` header. */
+  /**
+   * The sign-in page: nobody is identified yet, so neither the person's choice nor a workspace
+   * applies. It follows its organization when the address names one (`/org/<slug>/auth/login`),
+   * else the browser (`/auth/login`).
+   */
+  isAnonymousSignIn?: boolean;
+  /** The browser's `Accept-Language` header: used by the sign-in page without an organization only. */
   acceptLanguage?: string | null;
   /** Whether the pseudo-language may be chosen (development). */
   pseudoEnabled?: boolean;
 }
 
 /**
- * The language a page renders in (D4): the person's choice, else (inside a workspace) its
- * organization's default, else the platform's default, else the browser's language when Nexus has
- * it, else English. Pure: the server and the browser decide with it alike.
+ * The language a page renders in (D4, #2186): the person's choice, else the workspace's, else the
+ * organization's, else English. There is no platform default and no browser language, with one
+ * exception: the sign-in page without an organization follows the browser (else English). Pure: the
+ * server and the tests decide with it alike.
  */
 export function resolveLocale({
-  choice,
+  person,
+  workspace,
   organization,
-  platform,
+  isAnonymousSignIn = false,
   acceptLanguage,
   pseudoEnabled = PSEUDO_ENABLED,
 }: LocaleInputs): RenderLocale {
-  if (isRenderLocale(choice, pseudoEnabled)) return choice;
+  // The pseudo-language is a development tool: it holds everywhere, the sign-in page included.
+  if (pseudoEnabled && person === PSEUDO_LOCALE) return PSEUDO_LOCALE;
+  if (isAnonymousSignIn) {
+    if (isLocale(organization)) return organization;
+    return negotiateLocale(acceptLanguage) ?? DEFAULT_LOCALE;
+  }
+  if (isRenderLocale(person, pseudoEnabled)) return person;
+  if (isLocale(workspace)) return workspace;
   if (isLocale(organization)) return organization;
-  if (isLocale(platform)) return platform;
-  return negotiateLocale(acceptLanguage) ?? DEFAULT_LOCALE;
+  return DEFAULT_LOCALE;
 }
 
 /**

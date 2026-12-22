@@ -3,6 +3,7 @@ import type { NextRequest } from 'next/server';
 import { isPlatformSettingsPath, platformSettingsRedirect } from './app/settings/lib/redirects';
 import { orgSettingsRedirect } from './app/organizations/[orgId]/settings/lib/redirects';
 import { VIEW_FLAG_COOKIE, parseViewFlag } from './lib/view-flag';
+import { PATHNAME_HEADER } from './i18n/config';
 import { WEB_PASS_COOKIE } from './lib/web-pass';
 
 /**
@@ -42,8 +43,8 @@ function resolveDefaultWorkspace(request: NextRequest): string {
 }
 
 /** Remember the last workspace, except during a view: that cookie would outlive it. */
-function rememberWorkspace(request: NextRequest, workspaceId: string): NextResponse {
-  const res = NextResponse.next();
+function rememberWorkspace(request: NextRequest, workspaceId: string, forwarded: { headers: Headers }): NextResponse {
+  const res = NextResponse.next({ request: forwarded });
   if (!viewOf(request)) {
     res.cookies.set('nexus-last-workspace', workspaceId, { path: '/', maxAge: 60 * 60 * 24 * 30, sameSite: 'lax' });
   }
@@ -79,7 +80,19 @@ function needsWebPass(pathname: string): boolean {
   );
 }
 
+/**
+ * The request the page is rendered for carries its own path (`PATHNAME_HEADER`): the language of
+ * a page depends on where it is (a workspace, an organization, the sign-in page), and the server
+ * renders it from the rewritten path (`i18n/request.ts`, `i18n/request-scope.ts`). Set here for
+ * every request, so a client cannot choose it for another.
+ */
 export function middleware(request: NextRequest) {
+  const headers = new Headers(request.headers);
+  headers.set(PATHNAME_HEADER, request.nextUrl.pathname);
+  return route(request, { headers });
+}
+
+function route(request: NextRequest, forwarded: { headers: Headers }) {
   const { pathname } = request.nextUrl;
 
   // Before the org rewrite: /org/<slug>/workspace/<id>/admin/system moved too.
@@ -97,7 +110,7 @@ export function middleware(request: NextRequest) {
   }
 
   if (pathname.match(orgAuthRegex)) {
-    return NextResponse.next();
+    return NextResponse.next({ request: forwarded });
   }
 
   // Rewrite /org/[slug]/workspace/[id]/... -> /workspace/[id]/...
@@ -107,11 +120,11 @@ export function middleware(request: NextRequest) {
     const [, , workspaceId, rest] = orgWsMatch;
     const rewriteUrl = new URL(`/workspace/${workspaceId}${rest || ''}`, request.url);
     rewriteUrl.search = request.nextUrl.search;
-    return NextResponse.rewrite(rewriteUrl);
+    return NextResponse.rewrite(rewriteUrl, { request: forwarded });
   }
 
   if (/^\/org\/[^/]+\/workspace\/?$/.test(pathname)) {
-    return NextResponse.next();
+    return NextResponse.next({ request: forwarded });
   }
 
   if (/^\/org\/[^/]+\/?$/.test(pathname)) {
@@ -178,8 +191,8 @@ export function middleware(request: NextRequest) {
   // production redirects work correctly after switching NODE_ENV.
   if (process.env.NODE_ENV === 'development') {
     const wsMatch = pathname.match(/^\/workspace\/([^/]+)/);
-    if (wsMatch) return rememberWorkspace(request, wsMatch[1]);
-    return NextResponse.next();
+    if (wsMatch) return rememberWorkspace(request, wsMatch[1], forwarded);
+    return NextResponse.next({ request: forwarded });
   }
 
   if (isProtectedRoute && !hasAuthCookie) {
@@ -193,9 +206,9 @@ export function middleware(request: NextRequest) {
   }
 
   const wsMatch = pathname.match(/^\/workspace\/([^/]+)/);
-  if (wsMatch) return rememberWorkspace(request, wsMatch[1]);
+  if (wsMatch) return rememberWorkspace(request, wsMatch[1], forwarded);
 
-  return NextResponse.next();
+  return NextResponse.next({ request: forwarded });
 }
 
 export const config = {

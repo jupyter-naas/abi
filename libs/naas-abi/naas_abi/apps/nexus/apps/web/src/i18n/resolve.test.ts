@@ -1,39 +1,60 @@
 import { describe, expect, it } from 'vitest';
 import { baseLocale, negotiateLocale, resolveLocale } from './resolve';
 
-describe('resolveLocale (D4)', () => {
+describe('resolveLocale (D4, #2186)', () => {
   const none = { pseudoEnabled: false };
 
-  it('takes the person’s choice first, mirrored in a cookie', () => {
-    expect(resolveLocale({ ...none, choice: 'fr', organization: 'en', platform: 'en', acceptLanguage: 'en' })).toBe('fr');
+  it('takes the person’s choice first, over the workspace and the organization', () => {
+    expect(resolveLocale({ ...none, person: 'fr', workspace: 'en', organization: 'en' })).toBe('fr');
+    expect(resolveLocale({ ...none, person: 'en', workspace: 'fr', organization: 'fr' })).toBe('en');
   });
 
-  it('else, inside a workspace, its organization’s default', () => {
-    expect(resolveLocale({ ...none, organization: 'fr', platform: 'en', acceptLanguage: 'en' })).toBe('fr');
+  it('a person who chose none (Not set) gets the workspace’s language', () => {
+    expect(resolveLocale({ ...none, person: null, workspace: 'fr', organization: 'en' })).toBe('fr');
+    expect(resolveLocale({ ...none, workspace: 'en', organization: 'fr' })).toBe('en');
   });
 
-  it('else the platform’s default', () => {
-    expect(resolveLocale({ ...none, platform: 'fr', acceptLanguage: 'en-US' })).toBe('fr');
+  it('a workspace that sets none leaves the organization’s', () => {
+    expect(resolveLocale({ ...none, person: null, workspace: null, organization: 'fr' })).toBe('fr');
+    expect(resolveLocale({ ...none, organization: 'en' })).toBe('en');
   });
 
-  it('else the browser’s language when Nexus has it', () => {
-    expect(resolveLocale({ ...none, acceptLanguage: 'fr-CA,fr;q=0.9,en;q=0.8' })).toBe('fr');
-    expect(resolveLocale({ ...none, acceptLanguage: 'de-DE,de;q=0.9,fr;q=0.5' })).toBe('fr');
-  });
-
-  it('else English', () => {
+  it('else English: no platform default, and the browser’s language does not count', () => {
     expect(resolveLocale({ ...none })).toBe('en');
-    expect(resolveLocale({ ...none, acceptLanguage: 'de,es;q=0.8' })).toBe('en');
+    expect(resolveLocale({ ...none, acceptLanguage: 'fr-CA,fr;q=0.9' })).toBe('en');
+    expect(resolveLocale({ ...none, workspace: null, organization: null, acceptLanguage: 'fr' })).toBe('en');
   });
 
   it('skips a value Nexus does not have, at every step', () => {
-    expect(resolveLocale({ ...none, choice: 'es', organization: 'de', platform: 'xx', acceptLanguage: 'fr' })).toBe('fr');
-    expect(resolveLocale({ ...none, choice: '', organization: null, platform: undefined })).toBe('en');
+    expect(resolveLocale({ ...none, person: 'es', workspace: 'de', organization: 'fr' })).toBe('fr');
+    expect(resolveLocale({ ...none, person: '', workspace: 'xx', organization: 'yy' })).toBe('en');
   });
 
-  it('takes the pseudo-language as a choice only in development', () => {
-    expect(resolveLocale({ choice: 'en-XA', pseudoEnabled: true })).toBe('en-XA');
-    expect(resolveLocale({ choice: 'en-XA', pseudoEnabled: false, acceptLanguage: 'fr' })).toBe('fr');
+  describe('the sign-in page', () => {
+    const signIn = { ...none, isAnonymousSignIn: true };
+
+    it('without an organization (/auth/login) follows the browser, else English', () => {
+      expect(resolveLocale({ ...signIn, acceptLanguage: 'fr-CA,fr;q=0.9,en;q=0.8' })).toBe('fr');
+      expect(resolveLocale({ ...signIn, acceptLanguage: 'de-DE,de;q=0.9,fr;q=0.5' })).toBe('fr');
+      expect(resolveLocale({ ...signIn, acceptLanguage: 'de,es;q=0.8' })).toBe('en');
+      expect(resolveLocale({ ...signIn })).toBe('en');
+    });
+
+    it('with an organization (/org/<slug>/auth/login) follows that organization, not the browser', () => {
+      expect(resolveLocale({ ...signIn, organization: 'fr', acceptLanguage: 'en' })).toBe('fr');
+      expect(resolveLocale({ ...signIn, organization: 'en', acceptLanguage: 'fr' })).toBe('en');
+    });
+
+    it('nobody is identified: a person’s choice or a workspace does not apply', () => {
+      expect(resolveLocale({ ...signIn, person: 'fr', workspace: 'fr', acceptLanguage: 'en' })).toBe('en');
+      expect(resolveLocale({ ...signIn, person: 'en', organization: 'fr' })).toBe('fr');
+    });
+  });
+
+  it('takes the pseudo-language as a choice only in development, everywhere', () => {
+    expect(resolveLocale({ person: 'en-XA', workspace: 'fr', pseudoEnabled: true })).toBe('en-XA');
+    expect(resolveLocale({ person: 'en-XA', isAnonymousSignIn: true, acceptLanguage: 'fr', pseudoEnabled: true })).toBe('en-XA');
+    expect(resolveLocale({ person: 'en-XA', workspace: 'fr', pseudoEnabled: false })).toBe('fr');
   });
 });
 

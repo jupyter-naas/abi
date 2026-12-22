@@ -4,8 +4,8 @@ import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
-import { BadgeCheck, Clock, Languages, Mail, MapPin, Save } from 'lucide-react';
-import { LANGUAGES } from '@/i18n/config';
+import { BadgeCheck, Clock, Mail, MapPin, Save } from 'lucide-react';
+import { DEFAULT_LOCALE } from '@/i18n/config';
 import { Card } from '@/components/ui/card';
 import { getApiUrl } from '@/lib/config';
 import { selectSession, useAuthStore } from '@/stores/auth';
@@ -26,6 +26,8 @@ import {
 } from './identity';
 import { DEFAULT_TIMEZONE, timezoneChange, timezoneFrom, timezoneLabel, timezoneOptions } from './timezone';
 import { languageChange, languageFrom } from './language';
+import { LanguageFieldCard } from '@/components/settings/language-field-card';
+import { reloadInNewLanguage } from '@/i18n/reload';
 import '@/app/account/profile/profile.css';
 import '../components/org-settings-components.css';
 import './general.css';
@@ -42,10 +44,10 @@ function usePersistedAuthReady(): boolean {
   return ready;
 }
 
-/** What the form edits: the identity, the timezone and the default language ('' for none). */
+/** What the form edits: the identity, the timezone and the language (never empty). */
 type GeneralFields = OrganizationIdentity & { timezone: string; language: string };
 
-const BLANK: GeneralFields = { ...identityFrom({}), timezone: DEFAULT_TIMEZONE, language: '' };
+const BLANK: GeneralFields = { ...identityFrom({}), timezone: DEFAULT_TIMEZONE, language: DEFAULT_LOCALE };
 
 const generalFrom = (body: Record<string, unknown>): GeneralFields => ({
   ...identityFrom(body),
@@ -199,8 +201,13 @@ export default function OrganizationGeneralPage() {
         // The save answers the organization without the caller's role: keep it.
         setSummary((current) => ({ ...summaryFrom(saved), role: current?.role ?? '' }));
         draft.discard();
-        setSaved(true);
-        setTimeout(() => setSaved(false), 2000);
+        // A new language: reload, so every label shows in it (#2186).
+        if ('default_language' in changes) {
+          reloadInNewLanguage();
+        } else {
+          setSaved(true);
+          setTimeout(() => setSaved(false), 2000);
+        }
       } else {
         const payload = await response.json().catch(() => null);
         setSaveError(text(identitySaveError(response.status, payload?.detail)));
@@ -402,35 +409,16 @@ export default function OrganizationGeneralPage() {
         </div>
       </Card>
 
-      {/* #2138: the language of the people of its workspaces who chose none (Account › Appearance). */}
-      <Card
-        title={
-          <span className="flex items-center gap-2">
-            <Languages size={16} className="text-muted-foreground" />
-            {tLanguage('title')}
-          </span>
-        }
-      >
-        <div className="org-settings-field">
-          <label className="org-settings-field-label" htmlFor="org-language">
-            {tLanguage('label')}
-          </label>
-          <select
-            id="org-language"
-            value={values.language}
-            onChange={(e) => draft.set({ language: e.target.value })}
-            className="org-settings-input"
-          >
-            <option value="">{tLanguage('platformDefault')}</option>
-            {LANGUAGES.map(({ code, name }) => (
-              <option key={code} value={code} lang={code}>
-                {name}
-              </option>
-            ))}
-          </select>
-          <p className="org-settings-field-hint">{tLanguage('hint')}</p>
-        </div>
-      </Card>
+      {/* #2186: the language of the organization's workspaces, for the people who chose none and
+          whose workspace sets none. Always one: English or Français. */}
+      <LanguageFieldCard
+        id="org-language"
+        title={tLanguage('title')}
+        label={tLanguage('label')}
+        hint={tLanguage('hint')}
+        value={values.language}
+        onChange={(language) => draft.set({ language })}
+      />
 
       <Card
         title={

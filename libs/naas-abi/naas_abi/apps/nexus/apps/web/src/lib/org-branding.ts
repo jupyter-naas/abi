@@ -1,14 +1,11 @@
 import { authFetch, hasSession, useAuthStore } from '@/stores/auth';
 import { getApiUrl } from '@/lib/config';
 import { readOrganization } from '@/lib/organization-resource';
-import { isLocale, type Locale } from '@/i18n/config';
 
 /** The slice of organization branding the workspace shell applies. */
 export interface OrgShellBranding {
   borderRadius: string;
   defaultTheme?: 'light' | 'dark' | 'system';
-  /** The language of its workspaces for the people who chose none (#2138, D4). */
-  defaultLanguage?: Locale;
 }
 
 const THEMES = new Set(['light', 'dark', 'system']);
@@ -51,13 +48,11 @@ export function parseOrgShellBranding(data: Record<string, unknown>): OrgShellBr
   // Allow "0": only fall back when the radius is absent.
   const radius = data.loginBorderRadius ?? data.login_border_radius;
   const theme = data.defaultTheme || data.default_theme;
-  const language = data.defaultLanguage ?? data.default_language;
   return {
     borderRadius: radius == null ? '0' : String(radius),
     defaultTheme: typeof theme === 'string' && THEMES.has(theme)
       ? (theme as OrgShellBranding['defaultTheme'])
       : undefined,
-    defaultLanguage: isLocale(language) ? language : undefined,
   };
 }
 

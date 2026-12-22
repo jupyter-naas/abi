@@ -8,6 +8,7 @@ vi.mock('next/link', async () => (await import('@/lib/testing/next-link-mock')).
 
 import { clearPageState } from '@/lib/page-state';
 import { clearResources } from '@/lib/resource-cache';
+import { navigation } from '@/lib/view-model';
 import { clearViewFlag } from '@/lib/view-flag';
 import { useAuthStore, type User } from '@/stores/auth';
 import OrganizationGeneralPage from './general';
@@ -137,30 +138,49 @@ describe('Organization › General is laid out as Workspace › General', () => 
   });
 });
 
-describe('Organization › General › Language (#2138)', () => {
+describe('Organization › General › Language (#2186)', () => {
   const select = () => mounted!.host.querySelector<HTMLSelectElement>('#org-language')!;
   const save = () => [...mounted!.host.querySelectorAll('button')].find((b) => b.textContent?.includes('Save'))!;
+  let reload: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    reload = vi.spyOn(navigation, 'reload').mockImplementation(() => undefined);
+  });
 
-  it('offers the platform’s default and each language by its own name', async () => {
+  it('offers English and Français only, by their own names: an organization always has one', async () => {
     await open();
     expect([...select().options].map((o) => [o.value, o.textContent])).toEqual([
-      ['', 'The platform’s default'],
       ['en', 'English'],
       ['fr', 'Français'],
     ]);
-    expect(select().value).toBe('');
   });
 
-  it('saves a default, and clears it back to the platform’s', async () => {
+  it('reads as English when the organization has none stored', async () => {
+    await open();
+    expect(select().value).toBe('en');
+    await mounted!.unmount();
+    clearResources();
+    organization = { ...organization, default_language: 'fr' };
+    await open();
+    expect(select().value).toBe('fr');
+  });
+
+  it('saves a language, then reloads the page so every label is in it', async () => {
     await open();
     await mounted!.select(select(), 'fr');
     await mounted!.click(save());
     await mounted!.flush();
     expect(patches.at(-1)).toEqual({ default_language: 'fr' });
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(document.cookie).toMatch(/nexus-language-saved=\d+/);
+  });
 
-    await mounted!.select(select(), '');
+  it('does not reload for another field, nor when the save fails', async () => {
+    await open();
+    const city = mounted!.host.querySelector<HTMLInputElement>('#org-city')!;
+    await mounted!.type(city, 'Lyon');
     await mounted!.click(save());
     await mounted!.flush();
-    expect(patches.at(-1)).toEqual({ default_language: null });
+    expect(patches.at(-1)).toEqual({ city: 'Lyon' });
+    expect(reload).not.toHaveBeenCalled();
   });
 });
