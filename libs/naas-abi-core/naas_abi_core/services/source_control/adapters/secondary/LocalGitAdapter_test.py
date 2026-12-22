@@ -309,3 +309,80 @@ def test_checkout_refuses_a_ref_that_reads_as_an_option(
         adapter._checkout(tmp_path, branch, env={})
 
     assert calls == []
+
+
+def _head(adapter: LocalGitAdapter, repo_id: str, branch: str) -> str:
+    return adapter.list_commits(repo_id=repo_id, ref=branch, limit=1)[0].sha
+
+
+def test_get_diff_reports_the_files_changed_between_two_commits(
+    adapter: LocalGitAdapter,
+) -> None:
+    """A deck's history diff (``/slides/projects/{slug}/history/diff``) works on
+    the local runtime, as on Forgejo: added, modified, deleted and renamed files,
+    with their line counts and patch."""
+    repo = adapter.ensure_repo(owner="abi", name="demo")
+    repo_id = f"{repo.owner}/{repo.name}"
+    branch = "slides/q3-review"
+    adapter.create_branch(repo_id=repo_id, name=branch, from_ref="main")
+    adapter.upsert_files(
+        repo_id=repo_id,
+        files=(
+            FileWrite(
+                path="slides/q3-review/deck.json", content='{\n  "slides": []\n}\n'
+            ),
+            FileWrite(path="slides/q3-review/notes.md", content="one\ntwo\n"),
+            FileWrite(path="slides/q3-review/old.txt", content="gone\n"),
+        ),
+        message="feat(slides): create q3-review",
+        branch=branch,
+    )
+    base = _head(adapter, repo_id, branch)
+    adapter.upsert_files(
+        repo_id=repo_id,
+        files=(
+            FileWrite(
+                path="slides/q3-review/deck.json",
+                content='{\n  "slides": [1]\n}\n',
+            ),
+            FileWrite(path="slides/q3-review/old.txt", content="", delete=True),
+            FileWrite(path="slides/q3-review/project.json", content="{}\n"),
+            FileWrite(path="slides/q3-review/notes.md", content="", delete=True),
+            FileWrite(path="slides/q3-review/speaker.md", content="one\ntwo\n"),
+        ),
+        message="feat(slides): edit q3-review",
+        branch=branch,
+    )
+    head = _head(adapter, repo_id, branch)
+
+    diff = adapter.get_diff(repo_id=repo_id, base=base, head=head)
+
+    by_path = {f.path: f for f in diff.files}
+    assert set(by_path) == {
+        "slides/q3-review/deck.json",
+        "slides/q3-review/old.txt",
+        "slides/q3-review/project.json",
+        "slides/q3-review/speaker.md",
+    }
+    changed = by_path["slides/q3-review/deck.json"]
+    assert (changed.status, changed.additions, changed.deletions) == ("modified", 1, 1)
+    assert changed.patch and '+  "slides": [1]' in changed.patch
+    assert by_path["slides/q3-review/old.txt"].status == "removed"
+    assert by_path["slides/q3-review/project.json"].status == "added"
+    renamed = by_path["slides/q3-review/speaker.md"]
+    assert (renamed.status, renamed.old_path) == (
+        "renamed",
+        "slides/q3-review/notes.md",
+    )
+    assert adapter.get_diff(repo_id=repo_id, base=head, head=head).files == ()
+
+
+def test_get_diff_refuses_what_is_not_a_commit_id(adapter: LocalGitAdapter) -> None:
+    repo = adapter.ensure_repo(owner="abi", name="demo")
+    repo_id = f"{repo.owner}/{repo.name}"
+    head = _head(adapter, repo_id, "main")
+    for bad in ("--output=/tmp/x", "main", "HEAD~1", f"{head}..{head}"):
+        with pytest.raises(ValidationError):
+            adapter.get_diff(repo_id=repo_id, base=bad, head=head)
+    with pytest.raises(RepoNotFoundError):
+        adapter.get_diff(repo_id="abi/missing", base=head, head=head)
