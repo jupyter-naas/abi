@@ -7,10 +7,17 @@ Every read and write here is Nexus's own (``api``): who may read an ontology is 
 before (the workspace's offer names it, ``ontology_access``), who may change it too (the
 creating workspace's writers). The kernel never places these graphs in a workspace, so
 the Knowledge graph pages do not list them as graphs.
+
+Blank nodes (an imported ontology's restrictions, unions, lists, axiom annotations) are
+stored skolemized (RDF 1.1, section 3.5): each is the IRI ``<SKOLEM_BASE><id>`` in the
+store, which every adapter keeps and can remove (the Oxigraph and Jena adapters drop
+blank nodes), and a blank node again, ``id`` its label, in what ``graph`` gives. A blank
+node ``graph`` gave is the same IRI when ``change`` removes it.
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from datetime import datetime
 from typing import Any
@@ -21,12 +28,36 @@ from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology__schema import 
 )
 from naas_abi.apps.nexus.apps.api.app.services.ontology.port import OntologyGraphs
 from naas_abi_core.engine.call_context import as_service_account
-from rdflib import Graph, Literal, URIRef
+from rdflib import BNode, Graph, Literal, URIRef
 from rdflib.namespace import DCTERMS, OWL, RDF, RDFS, XSD
+from rdflib.term import Node
+
+# Where a stored blank node's IRI starts (``/.well-known/genid/``, RDF 1.1 skolem IRIs).
+SKOLEM_BASE = "https://ontology.naas.ai/.well-known/genid/nexus/"
+# A prefix the store's Turtle may bind for the ontology's own namespace.
+_PREFIX = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*$")
 
 
 def date_literal(when: datetime) -> Literal:
     return Literal(when.replace(microsecond=0).isoformat(), datatype=XSD.dateTime)
+
+
+def _stored(node: Node) -> Node:
+    return URIRef(SKOLEM_BASE + str(node)) if isinstance(node, BNode) else node
+
+
+def _read(node: Node) -> Node:
+    if isinstance(node, URIRef) and str(node).startswith(SKOLEM_BASE):
+        return BNode(str(node)[len(SKOLEM_BASE) :])
+    return node
+
+
+def skolemized(graph: Graph) -> Graph:
+    """``graph`` with each blank node as its skolem IRI, as the store keeps it."""
+    out = Graph()
+    for s, p, o in graph:
+        out.add((_stored(s), p, _stored(o)))
+    return out
 
 
 class TripleStoreOntologyGraphs(OntologyGraphs):
@@ -44,12 +75,14 @@ class TripleStoreOntologyGraphs(OntologyGraphs):
         query = f"CONSTRUCT {{ ?s ?p ?o }} WHERE {{ GRAPH {sparql_iri(iri)} {{ ?s ?p ?o }} }}"
         graph = Graph()
         with as_service_account("api"):
-            for triple in self._getter().query(query):
-                graph.add(triple)  # type: ignore[arg-type]
+            for s, p, o in self._getter().query(query):  # type: ignore[misc]
+                graph.add((_read(s), p, _read(o)))
         graph.bind("owl", OWL)
         graph.bind("rdfs", RDFS)
         graph.bind("dcterms", DCTERMS)
-        graph.bind(iri.rstrip("/").rsplit("/", 1)[-1].lower(), iri.rstrip("/") + "/")
+        prefix = iri.rstrip("/").rsplit("/", 1)[-1].lower()
+        if _PREFIX.match(prefix):
+            graph.bind(prefix, iri.rstrip("/") + "/")
         return graph
 
     def write_header(self, entry: CreatedOntologyData) -> None:
@@ -64,26 +97,18 @@ class TripleStoreOntologyGraphs(OntologyGraphs):
         with as_service_account("api"):
             self._getter().insert(header, graph_name=subject)
 
-    def add(self, iri: str, triples: Graph, when: datetime) -> None:
+    def change(self, iri: str, removed: Graph, added: Graph) -> None:
         subject = URIRef(iri)
         with as_service_account("api"):
             store = self._getter()
-            store.insert(triples, graph_name=subject)
-            stale = Graph()
-            for row in store.query(
-                f"SELECT ?m WHERE {{ GRAPH {sparql_iri(iri)} "
-                f"{{ {sparql_iri(iri)} {sparql_iri(str(DCTERMS.modified))} ?m }} }}"
-            ):
-                stale.add((subject, DCTERMS.modified, row[0]))  # type: ignore[arg-type]
-            if len(stale):
-                store.remove(stale, graph_name=subject)
-            modified = Graph()
-            modified.add((subject, DCTERMS.modified, date_literal(when)))
-            store.insert(modified, graph_name=subject)
+            if len(removed):
+                store.remove(skolemized(removed), graph_name=subject)
+            if len(added):
+                store.insert(skolemized(added), graph_name=subject)
 
     def drop(self, iri: str) -> None:
         with as_service_account("api"):
             self._getter().drop_graph(URIRef(iri))
 
 
-__all__ = ["TripleStoreOntologyGraphs", "date_literal"]
+__all__ = ["SKOLEM_BASE", "TripleStoreOntologyGraphs", "date_literal", "skolemized"]

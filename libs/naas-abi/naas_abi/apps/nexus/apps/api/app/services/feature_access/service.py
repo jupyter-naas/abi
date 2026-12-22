@@ -2979,6 +2979,47 @@ class FeatureAccessService:
         _log.info(f"Ontology {ref} {verb}d with organization {org_id}: {written}")
         return list(written or [])
 
+    async def withdraw_ontology(self, user: Any, ref: str) -> list[str]:
+        """Take the created ontology ``ref`` out of every workspace's offer, given to it
+        (``OfferOntologies``) or shared by its organization (``OfferOntologiesOrg``): the
+        ontology is deleted (#2199). Nexus decided it already (``DeleteOntology`` in the
+        workspace that made it). Answers the containers of the workspaces written."""
+
+        def write(iam: Any) -> list[str]:
+            written: list[str] = []
+            after: str | None = None
+            while True:
+                page = iam.list_policies(limit=500, after=after)
+                for policy in page.items:
+                    owner = str(getattr(policy, "owner_scope", ""))
+                    if not is_workspace_container(owner):
+                        continue
+                    offer = offer_of(policy.document)
+                    if ref not in offer.ontologies and ref not in offer.ontologies_org:
+                        continue
+                    iam.update_policy(
+                        policy.id,
+                        expected_revision=policy.revision,
+                        document=with_offer(
+                            policy.document,
+                            replace(
+                                offer,
+                                ontologies=offer.ontologies - {ref},
+                                ontologies_org=offer.ontologies_org - {ref},
+                            ),
+                        ),
+                    )
+                    written.append(owner)
+                after = page.next_after
+                if not after:
+                    return written
+
+        written = await self._change_as_nexus(
+            user, "workspace-offer.ontologies", ref, write, detail=f"withdraw={ref}"
+        )
+        _log.info(f"Ontology {ref} withdrawn from {written}")
+        return list(written or [])
+
     async def set_maps(
         self,
         user: Any,

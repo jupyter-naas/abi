@@ -15,6 +15,9 @@ decisions as for a graph. The offers are written by Nexus (``FeatureAccessServic
 give_ontology``): nobody holds a new ontology's ref yet, so IAM's "grant only what you
 hold" cannot decide it. Nothing is half done: a grant that fails takes back the ones
 written before it, and the caller of ``share_new_ontology`` discards the ontology.
+
+An imported ontology is given the same way, to its workspace (#2199). A deleted one is
+taken out of every workspace's offer first (``withdraw_ontology``).
 """
 
 from __future__ import annotations
@@ -71,4 +74,11 @@ async def share_new_ontology(
     return done
 
 
-__all__ = ["share_new_ontology"]
+async def withdraw_ontology(user: Any, iri: str, *, offers: Any = None) -> list[str]:
+    """Take the ontology ``iri`` out of every workspace that reads it, given or shared by
+    its organization: it is being deleted (#2199). Answers the workspaces' containers."""
+    offers = offers or get_feature_access_service()
+    return await offers.withdraw_ontology(user, iri)
+
+
+__all__ = ["share_new_ontology", "withdraw_ontology"]

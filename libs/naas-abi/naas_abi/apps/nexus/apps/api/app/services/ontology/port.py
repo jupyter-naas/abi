@@ -8,7 +8,8 @@ A created ontology is two things kept apart:
   (today the Nexus graph of the triple store; Nexus's own tables are an option): the
   routes and the service never depend on it;
 - its **content**, a named graph at its IRI in the engine's triple store
-  (``OntologyGraphs``): the ``owl:Ontology`` header, the classes and properties.
+  (``OntologyGraphs``): the ``owl:Ontology`` header, the classes and properties, and
+  for an imported one every triple of its file, blank nodes included.
 """
 
 from __future__ import annotations
@@ -50,6 +51,10 @@ class OntologyRegistry(ABC):
         """Say ``iri`` last changed ``when``."""
 
     @abstractmethod
+    def update(self, entry: CreatedOntologyData) -> None:
+        """Replace the label and the description of ``entry.iri`` with ``entry``'s."""
+
+    @abstractmethod
     def remove(self, iri: str) -> None:
         """Forget ``iri`` (a creation taken back). No entry is no error."""
 
@@ -71,8 +76,9 @@ class OntologyGraphs(ABC):
         """Start the named graph with the ``owl:Ontology`` header of ``entry``."""
 
     @abstractmethod
-    def add(self, iri: str, triples: Graph, when: datetime) -> None:
-        """Add ``triples`` to ``iri``; its header says it changed ``when``."""
+    def change(self, iri: str, removed: Graph, added: Graph) -> None:
+        """Remove ``removed`` from the named graph ``iri``, then add ``added``. Blank
+        nodes are kept: one of ``removed`` is one ``graph`` gave."""
 
     @abstractmethod
     def drop(self, iri: str) -> None:

@@ -94,7 +94,9 @@ SERVICE = "nexus"
 #     platform companions reach ``dataset/-`` and ``vector_collection/-`` alone (a
 #     workspace's own, decided in it); the others are given by its offer (``GivenDatasets``,
 #     ``GivenVectors``) or shared by the deployment.
-VERSION = 27
+# 28: a workspace's ontologies maintained (#2199): ``UpdateOntologyEntity``,
+#     ``UpdateOntology`` and ``DeleteOntology``, ``write`` (its members).
+VERSION = 28
 
 _MODULES = (
     organizations,

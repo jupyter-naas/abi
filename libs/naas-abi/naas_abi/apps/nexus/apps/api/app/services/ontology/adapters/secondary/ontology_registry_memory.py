@@ -35,6 +35,12 @@ class InMemoryOntologyRegistry(OntologyRegistry):
         if iri in self._entries:
             self._entries[iri] = replace(self._entries[iri], updated=when)
 
+    def update(self, entry: CreatedOntologyData) -> None:
+        if entry.iri in self._entries:
+            self._entries[entry.iri] = replace(
+                self._entries[entry.iri], label=entry.label, description=entry.description
+            )
+
     def remove(self, iri: str) -> None:
         self._entries.pop(iri, None)
 
