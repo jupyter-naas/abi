@@ -9916,6 +9916,7 @@
           "organizations": "Organizations",
           "users": "Users",
           "groups": "Groups",
+          "analytics": "Analytics",
           "policies": "Policies",
           "features": "Features",
           "coreServices": "Core Services",
@@ -10326,6 +10327,10 @@
           "administers": "Administers it",
           "theirPage": "Their page there"
         }
+      },
+      "analytics": {
+        "title": "Analytics",
+        "subtitle": "How people use Nexus, across every organization"
       },
       "general": {
         "title": "General",
@@ -11182,6 +11187,7 @@
           "users": "Every account, and what each holds at every level",
           "workflows": "Every workflow and pipeline of the modules, read only",
           "access-groups": "Groups of people, to give rights to many at once",
+          "analytics": "How people use the platform, across every organization",
           "access-policies": "The policies that decide who may do what, at every level",
           "access-features": "The Nexus features an organization offers its workspaces",
           "access-core-services": "How far an organization’s people go with each engine service",
@@ -12086,7 +12092,7 @@
     "section": {
       "accessFailed": "The analytics access could not be read.",
       "refusedTitle": "You cannot read these analytics",
-      "refusedDescription": "Your role and policies do not let you read this {scope, select, organization {organization’s} other {workspace’s}} analytics. Its owners and admins can.",
+      "refusedDescription": "{scope, select, platform {Your role and policies do not let you read the platform’s analytics. The platform admins can.} organization {Your role and policies do not let you read this organization’s analytics. Its owners and admins can.} other {Your role and policies do not let you read this workspace’s analytics. Its owners and admins can.}}",
       "includeAdmins": "Include admins",
       "includeAdminsTitle": "Count the platform admins’ visits too (platform admins only)",
       "views": "Analytics views"
@@ -12120,6 +12126,9 @@
     "filters": {
       "dialog": "Filter: {label}",
       "noMatches": "No matches.",
+      "allOrganizations": "All organizations",
+      "searchOrganizations": "Search organizations…",
+      "clearOrganization": "Clear the organization filter",
       "allUsers": "All users",
       "searchUsers": "Search by email…",
       "clearUser": "Clear the user filter",

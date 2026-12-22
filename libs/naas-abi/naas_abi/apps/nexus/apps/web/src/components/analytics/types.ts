@@ -64,11 +64,22 @@ export interface UsersDirectoryEntry {
   user_id: string;
   user_email: string;
   workspace_ids: string[];
+  /** The organizations they are counted in (platform scope only). */
+  organization_ids?: string[];
 }
 
 export interface WorkspacesDirectoryEntry {
   workspace_id: string;
   workspace_name: string;
+  /** Its organization (platform scope only). */
+  organization_id?: string | null;
+}
+
+/** An organization of the platform, whose figures are read in its own time zone. */
+export interface OrganizationsDirectoryEntry {
+  organization_id: string;
+  organization_name: string;
+  timezone: string;
 }
 
 export interface TimeseriesPoint {
@@ -181,6 +192,8 @@ export interface UsersResponse {
 export interface WorkspacesResponse {
   workspaces: WorkspaceRow[];
   directory: WorkspacesDirectoryEntry[];
+  /** Every organization (platform scope only). */
+  organizations?: OrganizationsDirectoryEntry[];
 }
 
 export interface SessionsResponse {

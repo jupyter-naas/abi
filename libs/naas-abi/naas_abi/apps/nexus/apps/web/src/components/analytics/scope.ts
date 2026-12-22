@@ -2,27 +2,38 @@
  * Nexus Analytics: where a scope's analytics live in the API, and the query each read
  * sends. Pure, so the URLs are tested without a page.
  *
+ * - Platform: `/api/admin/analytics/...`, every organization, filtered by `organization_id`,
+ *   `workspace_id` and `user_id`.
  * - Organization: `/api/organizations/{org_id}/analytics/...`, filtered by `workspace_id`
  *   (one of the org's workspaces) and `user_id`.
  * - Workspace: `/api/workspaces/{workspace_id}/analytics/...`, filtered by `user_id` only.
  *
- * Both count their members; a platform admin may include the platform admins too
+ * Each counts its members (the platform, each organization's); a platform admin may include the platform admins too
  * (`include_admins=true`).
  */
-import type { AnalyticsGranularity, AnalyticsPeriod, UsersDirectoryEntry } from './types';
+import type {
+  AnalyticsGranularity,
+  AnalyticsPeriod,
+  UsersDirectoryEntry,
+  WorkspacesDirectoryEntry,
+  WorkspacesResponse,
+} from './types';
 
 export type AnalyticsScope =
+  | { kind: 'platform' }
   | { kind: 'organization'; orgId: string }
   | { kind: 'workspace'; workspaceId: string };
 
-/** No filter: every in-scope user, or every workspace of the organization. */
+/** No filter: every in-scope user, workspace or organization. */
 export const ALL = 'all';
 
 export interface AnalyticsFilters {
   period: AnalyticsPeriod;
   /** `ALL` or an in-scope member's `user_id`. */
   userId: string;
-  /** `ALL` or one of the organization's workspaces; ignored in the workspace scope. */
+  /** `ALL` or one of the platform's organizations; ignored in the other scopes. */
+  organizationId: string;
+  /** `ALL` or one of the scope's workspaces; ignored in the workspace scope. */
   workspaceId: string;
   /** Count the platform admins too (a platform admin's toggle). */
   includeAdmins?: boolean;
@@ -39,7 +50,7 @@ export const ANALYTICS_PERIODS: { id: AnalyticsPeriod }[] = [
 export const DEFAULT_PERIOD: AnalyticsPeriod = 'today';
 
 export function initialAnalyticsFilters(): AnalyticsFilters {
-  return { period: DEFAULT_PERIOD, userId: ALL, workspaceId: ALL, includeAdmins: false };
+  return { period: DEFAULT_PERIOD, userId: ALL, organizationId: ALL, workspaceId: ALL, includeAdmins: false };
 }
 
 /**
@@ -58,6 +69,48 @@ export function keepUserInWorkspace(
   return { ...filters, workspaceId, userId: member ? filters.userId : ALL };
 }
 
+/**
+ * The filters once `organizationId` is picked: a picked workspace or user of another
+ * organization is let go (both lists only offer that organization's).
+ */
+export function keepInOrganization(
+  filters: AnalyticsFilters,
+  organizationId: string,
+  users: UsersDirectoryEntry[],
+  workspaces: WorkspacesDirectoryEntry[]
+): AnalyticsFilters {
+  if (organizationId === ALL) return { ...filters, organizationId };
+  const workspaceKept = workspaces.some(
+    (w) => w.workspace_id === filters.workspaceId && w.organization_id === organizationId
+  );
+  const userKept = users.some(
+    (u) => u.user_id === filters.userId && u.organization_ids?.includes(organizationId)
+  );
+  return {
+    ...filters,
+    organizationId,
+    workspaceId: workspaceKept ? filters.workspaceId : ALL,
+    userId: userKept ? filters.userId : ALL,
+  };
+}
+
+/**
+ * The time zone the figures are read in: the scope's own, or, once the platform is cut to an
+ * organization or to a workspace, that organization's (the server's rule).
+ */
+export function filteredTimeZone(
+  filters: AnalyticsFilters,
+  directory: Pick<WorkspacesResponse, 'directory' | 'organizations'> | null,
+  scopeTimeZone: string
+): string {
+  const organizationId =
+    filters.organizationId !== ALL
+      ? filters.organizationId
+      : directory?.directory.find((w) => w.workspace_id === filters.workspaceId)?.organization_id;
+  const organization = directory?.organizations?.find((o) => o.organization_id === organizationId);
+  return organization?.timezone ?? scopeTimeZone;
+}
+
 export function isAnalyticsPeriod(value: unknown): value is AnalyticsPeriod {
   return ANALYTICS_PERIODS.some((p) => p.id === value);
 }
@@ -69,16 +122,23 @@ export function periodGranularity(period: AnalyticsPeriod): AnalyticsGranularity
 
 /** One key per scope: the access cache and the hooks' dependencies. */
 export function analyticsScopeKey(scope: AnalyticsScope): string {
+  if (scope.kind === 'platform') return 'platform';
   return scope.kind === 'organization' ? `organization:${scope.orgId}` : `workspace:${scope.workspaceId}`;
 }
 
 /** Whether the scope spans several workspaces (a Workspaces tab and a workspace filter). */
 export function scopeHasWorkspaces(scope: AnalyticsScope): boolean {
-  return scope.kind === 'organization';
+  return scope.kind !== 'workspace';
 }
 
-/** `/api/organizations/{id}/analytics` or `/api/workspaces/{id}/analytics`. */
+/** Whether the scope spans several organizations (an organization filter). */
+export function scopeHasOrganizations(scope: AnalyticsScope): boolean {
+  return scope.kind === 'platform';
+}
+
+/** `/api/admin/analytics`, `/api/organizations/{id}/analytics` or `/api/workspaces/{id}/analytics`. */
 export function analyticsBasePath(scope: AnalyticsScope): string {
+  if (scope.kind === 'platform') return '/api/admin/analytics';
   return scope.kind === 'organization'
     ? `/api/organizations/${encodeURIComponent(scope.orgId)}/analytics`
     : `/api/workspaces/${encodeURIComponent(scope.workspaceId)}/analytics`;
@@ -92,7 +152,10 @@ export function analyticsQuery(
 ): string {
   const params = new URLSearchParams();
   params.set('period', filters.period);
-  if (scope.kind === 'organization' && filters.workspaceId && filters.workspaceId !== ALL) {
+  if (scopeHasOrganizations(scope) && filters.organizationId && filters.organizationId !== ALL) {
+    params.set('organization_id', filters.organizationId);
+  }
+  if (scopeHasWorkspaces(scope) && filters.workspaceId && filters.workspaceId !== ALL) {
     params.set('workspace_id', filters.workspaceId);
   }
   if (filters.userId && filters.userId !== ALL) params.set('user_id', filters.userId);

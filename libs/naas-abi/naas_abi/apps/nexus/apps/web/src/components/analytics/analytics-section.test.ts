@@ -62,8 +62,32 @@ const CHAT_ANALYTICS = {
   ],
 };
 
+const PLATFORM_WORKSPACES = {
+  workspaces: [
+    { workspace_id: 'ws-1', workspace_name: 'General', active_users: 1, sessions: 1, events: 1 },
+    { workspace_id: 'ws-2', workspace_name: 'General', active_users: 1, sessions: 1, events: 1 },
+  ],
+  directory: [
+    { workspace_id: 'ws-1', workspace_name: 'General', organization_id: 'org-1' },
+    { workspace_id: 'ws-2', workspace_name: 'General', organization_id: 'org-2' },
+  ],
+  organizations: [
+    { organization_id: 'org-1', organization_name: 'Acme', timezone: 'Europe/Paris' },
+    { organization_id: 'org-2', organization_name: 'Globex', timezone: 'America/New_York' },
+  ],
+};
+const PLATFORM_USERS = {
+  users: [],
+  directory: [
+    { user_id: 'u-ann', user_email: 'ann@acme.test', workspace_ids: ['ws-1'], organization_ids: ['org-1'] },
+    { user_id: 'u-gus', user_email: 'gus@globex.test', workspace_ids: ['ws-2'], organization_ids: ['org-2'] },
+  ],
+};
+
 function answer(url: string): unknown {
   const path = url.split('?')[0];
+  if (path === '/api/admin/analytics/workspaces') return PLATFORM_WORKSPACES;
+  if (path === '/api/admin/analytics/users') return PLATFORM_USERS;
   if (path.endsWith('/access')) return state.access[path] ?? { can_read: false };
   if (path.endsWith('/overview')) return EMPTY_OVERVIEW;
   if (path.endsWith('/users')) {
@@ -181,6 +205,43 @@ describe('AnalyticsSection', () => {
     expect(m.host.textContent).toContain('All workspaces');
     expect(state.seen).toContain('/api/organizations/org-b/analytics/overview?period=today');
     expect(state.seen).toContain('/api/organizations/org-b/analytics/workspaces?period=today');
+  });
+
+  it('reads the platform across its organizations, then one of them in its own time zone (#2192)', async () => {
+    state.access['/api/admin/analytics/access'] = { can_read: true, can_include_admins: true, timezone: 'UTC' };
+    const m = await render({ kind: 'platform' });
+    expect(m.host.textContent).toContain('Times in UTC');
+    expect(state.seen).toContain('/api/admin/analytics/overview?period=today');
+
+    // Two organizations have a workspace of one name: each is shown with its organization.
+    await m.click(button(m, 'Workspaces'));
+    await m.flush();
+    expect(m.host.textContent).toContain('GeneralAcme');
+    expect(m.host.textContent).toContain('GeneralGlobex');
+    await m.click(button(m, 'All workspaces'));
+    const options = () =>
+      Array.from(m.host.querySelectorAll('[role="dialog"] button')).map((b) => b.textContent);
+    expect(options()).toEqual(['All workspaces2', 'GeneralAcme', 'GeneralGlobex']);
+    await m.click(button(m, 'All workspaces'));
+
+    await m.click(button(m, 'All organizations'));
+    await m.click(buttons(m).filter((b) => b.textContent === 'Globex').pop() ?? null);
+    await m.flush();
+    expect(state.seen).toContain('/api/admin/analytics/workspaces?period=today&organization_id=org-2');
+    expect(m.host.textContent).toContain('Times in America/New_York');
+    // The other lists offer its own only.
+    await m.click(button(m, 'All workspaces'));
+    expect(options()).toEqual(['All workspaces1', 'General']);
+    await m.click(button(m, 'All workspaces'));
+    await m.click(button(m, 'All users'));
+    expect(options().some((label) => label?.endsWith('gus@globex.test'))).toBe(true);
+    expect(options().some((label) => label?.endsWith('ann@acme.test'))).toBe(false);
+  });
+
+  it('says who may read the platform to someone who may not', async () => {
+    state.access['/api/admin/analytics/access'] = { can_read: false };
+    const m = await render({ kind: 'platform' });
+    expect(m.host.textContent).toContain('The platform admins can.');
   });
 
   it('says so when the caller may not read the scope', async () => {

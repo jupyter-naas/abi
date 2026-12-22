@@ -16,6 +16,7 @@ import {
   movedTracesPath,
   systemViewPath,
 } from '../system/system-tabs';
+import { PLATFORM_ANALYTICS_PATH } from '../analytics/analytics-path';
 import { PLATFORM_DRIVES_PATH } from '../drives/drives-model';
 import { PLATFORM_FEATURE_PAGES, isPlatformFeaturePath } from '../features/features-paths';
 import { PLATFORM_GENERAL_PATH } from '../general/general-model';
@@ -55,6 +56,7 @@ export const PLATFORM_SETTINGS_SECTIONS: readonly string[] = [
   SECTION_PATHS.data,
   PLATFORM_ORGANIZATIONS_PATH,
   PLATFORM_USERS_PATH,
+  PLATFORM_ANALYTICS_PATH,
   PLATFORM_ACCESS_PATH,
   PLATFORM_DRIVES_PATH,
 ].map((path) => path.split('/')[2]);
