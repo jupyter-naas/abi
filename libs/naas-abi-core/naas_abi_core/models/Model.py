@@ -239,6 +239,107 @@ class CanonicalModelId(StrEnum):
     NEMOTRON_NANO_12B_V2_VL_FREE = "nemotron-nano-12b-v2-vl:free"
     LLAMA_3_3_NEMOTRON_SUPER_49B_V1_5 = "llama-3.3-nemotron-super-49b-v1.5"
 
+    # Chat — Anthropic family (OpenRouter catalog, 2026-12)
+    CLAUDE_OPUS_5_6 = "claude-opus-5.6"
+    CLAUDE_SONNET_5_6 = "claude-sonnet-5.6"
+    CLAUDE_FABLE_5_2 = "claude-fable-5.2"
+    CLAUDE_MYTHOS_5_2 = "claude-mythos-5.2"
+    CLAUDE_MYTHOS_5 = "claude-mythos-5"
+    CLAUDE_MYTHOS_5_1 = "claude-mythos-5.1"
+    CLAUDE_OPUS_5 = "claude-opus-5"
+
+    # Chat — OpenAI family (OpenRouter catalog, 2026-12)
+    GPT_6_2_CYBER = "gpt-6.2-cyber"
+    GPT_6_3_ASTRA = "gpt-6.3-astra"
+    GPT_6_2_ASTRA_PRO = "gpt-6.2-astra-pro"
+    GPT_6_2_ASTRA = "gpt-6.2-astra"
+    GPT_6_2_SOL_PRO = "gpt-6.2-sol-pro"
+    GPT_6_2_SOL = "gpt-6.2-sol"
+    GPT_5_6_CYBER = "gpt-5.6-cyber"
+    GPT_6_1_TERRA_PRO = "gpt-6.1-terra-pro"
+    GPT_6_1_TERRA = "gpt-6.1-terra"
+    GPT_6_1_SOL_PRO = "gpt-6.1-sol-pro"
+    GPT_6_1_SOL = "gpt-6.1-sol"
+    GPT_6_LUNA_PRO = "gpt-6-luna-pro"
+    GPT_6_LUNA = "gpt-6-luna"
+    GPT_6_SOL_PRO = "gpt-6-sol-pro"
+    GPT_6_SOL = "gpt-6-sol"
+    GPT_6_ASTRA = "gpt-6-astra"
+    GPT_6_ASTRA_PRO = "gpt-6-astra-pro"
+    GPT_5_6_LUNA_PRO = "gpt-5.6-luna-pro"
+    GPT_5_6_LUNA = "gpt-5.6-luna"
+    GPT_5_6_TERRA_PRO = "gpt-5.6-terra-pro"
+    GPT_5_6_TERRA = "gpt-5.6-terra"
+    GPT_5_6_SOL_PRO = "gpt-5.6-sol-pro"
+
+    # Chat — Google family (OpenRouter catalog, 2026-12)
+    GEMINI_HELIUM = "gemini-helium"
+    GEMINI_4_NEON = "gemini-4-neon"
+    GEMINI_4_HYDROGEN = "gemini-4-hydrogen"
+    GEMINI_4_CARBON = "gemini-4-carbon"
+    GEMINI_4_ARGON = "gemini-4-argon"
+    GEMINI_3_8_FLASH = "gemini-3.8-flash"
+    GEMINI_3_7_FLASH = "gemini-3.7-flash"
+    GEMINI_3_6_FLASH = "gemini-3.6-flash"
+    GEMINI_3_5_FLASH_LITE = "gemini-3.5-flash-lite"
+    GEMINI_3_5_FLASH = "gemini-3.5-flash"
+    GEMINI_3_1_FLASH_LITE = "gemini-3.1-flash-lite"
+
+    # Embedding — Google family (OpenRouter catalog, 2026-12)
+    GEMINI_EMBEDDING_2 = "gemini-embedding-2"
+    GEMINI_EMBEDDING_2_PREVIEW = "gemini-embedding-2-preview"
+
+    # Chat — Mistral family (OpenRouter catalog, 2026-12)
+    MISTRAL_5_FLASH = "mistral-5-flash"
+    MISTRAL_5_NANO = "mistral-5-nano"
+    PIXTRAL_LARGE_2502 = "pixtral-large-2502"
+    MISTRAL_LARGE_4_0 = "mistral-large-4-0"
+
+    # Chat — Nvidia family (OpenRouter catalog, 2026-12)
+    NEMOTRON_3_5_SUPER_VL = "nemotron-3.5-super-vl"
+    NEMOTRON_3_5_SUPER_VL_FREE = "nemotron-3.5-super-vl:free"
+    NEMOTRON_3_5_LIGHTNING = "nemotron-3.5-lightning"
+    NEMOTRON_3_5_LIGHTNING_FREE = "nemotron-3.5-lightning:free"
+    SWITCHYARD = "switchyard"
+
+    # Embedding — Nvidia family (OpenRouter catalog, 2026-12)
+    NEMOTRON_3_5_EMBED_1B = "nemotron-3.5-embed-1b"
+    NEMOTRON_3_5_EMBED_1B_FREE = "nemotron-3.5-embed-1b:free"
+    NEMOTRON_3_5_EMBED_8B_FREE = "nemotron-3.5-embed-8b:free"
+
+    # Chat — DeepSeek family (OpenRouter catalog, 2026-12)
+    DEEPSEEK_V4_1_FLASH_1214 = "deepseek-v4.1-flash-1214"
+    DEEPSEEK_V4_1_FLASH_1017 = "deepseek-v4.1-flash-1017"
+    DEEPSEEK_V4_1_FLASH = "deepseek-v4.1-flash"
+    DEEPSEEK_V4_FLASH_VISION_EXP = "deepseek-v4-flash-vision-exp"
+    DEEPSEEK_V4_PRO_0813 = "deepseek-v4-pro-0813"
+    DEEPSEEK_V4_FLASH_0731 = "deepseek-v4-flash-0731"
+    DEEPSEEK_V4_PRO = "deepseek-v4-pro"
+    DEEPSEEK_V4_FLASH = "deepseek-v4-flash"
+
+    # Chat — xAI family (OpenRouter catalog, 2026-12)
+    GROK_4_7 = "grok-4.7"
+    GROK_4_6 = "grok-4.6"
+    GROK_4_5 = "grok-4.5"
+    GROK_4_3 = "grok-4.3"
+    GROK_4_20_MULTI_AGENT = "grok-4.20-multi-agent"
+    GROK_4_20 = "grok-4.20"
+
+    # Embedding — Perplexity family (OpenRouter catalog, 2026-12)
+    PPLX_EMBED_V2_CONTEXT_0_6B = "pplx-embed-v2-context-0.6b"
+    PPLX_EMBED_V2_CONTEXT_9B = "pplx-embed-v2-context-9b"
+    PPLX_EMBED_V1_4B = "pplx-embed-v1-4b"
+    PPLX_EMBED_V1_0_6B = "pplx-embed-v1-0.6b"
+
+    # Chat — Qwen family (OpenRouter catalog, 2026-12)
+    QWEN4_MAX = "qwen4-max"
+    QWEN4_35B_A3B = "qwen4-35b-a3b"
+
+    # Embedding — Qwen family (OpenRouter catalog, 2026-12)
+    QWEN3_EMBEDDING_4B = "qwen3-embedding-4b"
+    QWEN3_EMBEDDING_8B = "qwen3-embedding-8b"
+    QWEN3_EMBEDDING_0_6B = "qwen3-embedding-0.6b"
+
 
 # Type aliases for registry call sites — accept enum or raw string.
 CanonicalModelIdLike = CanonicalModelId | str
