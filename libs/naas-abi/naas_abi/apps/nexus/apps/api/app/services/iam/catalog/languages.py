@@ -25,7 +25,7 @@ ACTIONS = (
         "UpdatePlatformLanguages",
         "admin",
         "platform_languages",
-        description="Change the texts of Nexus in any language, or add a language.",
+        description="Change the texts of Nexus in any language; add, rename or remove a language.",
         events=CONFIGURATION_CHANGE,
     ),
 )

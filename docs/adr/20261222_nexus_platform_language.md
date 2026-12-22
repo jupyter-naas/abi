@@ -16,7 +16,9 @@ run a platform want to do both from Nexus, and an upgrade must not undo what the
    keeps the texts changed, English included, and `ui_languages` (code, own name) the languages added
    (migration 0088). The page never writes the files. No row is the file's text.
 2. **An added language starts from English** and is active at once: its catalog is the English one,
-   edits included, with its own texts on top. A key not translated shows the English.
+   edits included, with its own texts on top. A key not translated shows the English. It can be
+   renamed, or deleted with its translations; who chose it keeps the code, which counts for nothing
+   until the language comes back, so a deletion rewrites no one's settings.
 3. **The web server applies the overlay at each render**, from two public API routes, since it has no
    session (as for a scope's language, #2186). The list of languages, cached a minute, carries a
    revision per language; the texts are read once per revision and merged in memory. A save changes

@@ -326,6 +326,8 @@ def test_the_platform_color_routes_declare_what_they_authorize(table) -> None:
 PLATFORM_LANGUAGE_ROUTES: dict[tuple[str, str], tuple[str, ...]] = {
     ("POST", "/api/languages"): ("UpdatePlatformLanguages",),
     ("PUT", "/api/languages/texts"): ("UpdatePlatformLanguages",),
+    ("PATCH", "/api/languages/{code}"): ("UpdatePlatformLanguages",),
+    ("DELETE", "/api/languages/{code}"): ("UpdatePlatformLanguages",),
     ("GET", "/api/languages"): (),
     ("GET", "/api/languages/{code}/texts"): (),
 }

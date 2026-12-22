@@ -21,6 +21,7 @@ from babel.core import UnknownLocaleError
 from naas_abi.apps.nexus.apps.api.app.core.languages import (
     CATALOG_LANGUAGES,
     ENGLISH_CATALOG_FILE,
+    SUPPORTED_LANGUAGES,
 )
 from naas_abi.apps.nexus.apps.api.app.services.languages.icu import compare_messages
 from naas_abi.apps.nexus.apps.api.app.services.languages.port import (
@@ -43,6 +44,10 @@ MAX_REASONS = 5
 
 class InvalidLanguageError(ValueError):
     """A code no language has, or a name that is empty or too long."""
+
+
+class UnknownLanguageError(LookupError):
+    """Not a language an administrator added: one with a catalog is the code's."""
 
 
 class InvalidTextsError(ValueError):
@@ -105,13 +110,33 @@ class LanguagesService:
             raise InvalidLanguageError(
                 f"{code or 'An empty code'} is not a language code (such as de or pt-BR)"
             )
-        if not name or len(name) > MAX_NAME:
-            raise InvalidLanguageError(f"A language has a name of 1 to {MAX_NAME} characters")
+        _check_name(name)
         if code in await self.codes():
             raise LanguageExistsError(code)
         await self._store.add(AddedLanguage(code, name), user_id=user_id)
         logger.info("Language %s (%s) added by %s", code, name, user_id)
         return Language(code, name, None)
+
+    async def rename(self, code: str, name: str, *, user_id: str | None) -> None:
+        """Change the name of an added language. Raises ``UnknownLanguageError``."""
+        name = name.strip()
+        _check_name(name)
+        await self._require_added(code)
+        await self._store.rename(code, name)
+        logger.info("Language %s renamed %s by %s", code, name, user_id)
+
+    async def remove(self, code: str, *, user_id: str | None) -> None:
+        """Remove an added language and its translations. The people, workspaces and
+        organizations that chose it follow the next level, as for any language Nexus does not
+        have (``effective_language``). Raises ``UnknownLanguageError``."""
+        await self._require_added(code)
+        await self._store.remove(code)
+        logger.info("Language %s removed by %s", code, user_id)
+
+    async def _require_added(self, code: str) -> None:
+        added = {language.code for language in await self._store.added()}
+        if code in SUPPORTED_LANGUAGES or code not in added:
+            raise UnknownLanguageError(code)
 
     async def save_texts(self, changes: Collection[TextChange], *, user_id: str | None) -> None:
         """Save the edits, all or none. Raises ``InvalidTextsError``."""
@@ -127,6 +152,11 @@ class LanguagesService:
         latest = {(change.language, change.key): change for change in changes}
         await self._store.save(list(latest.values()), user_id=user_id)
         logger.info("%d texts saved by %s", len(latest), user_id)
+
+
+def _check_name(name: str) -> None:
+    if not name or len(name) > MAX_NAME:
+        raise InvalidLanguageError(f"A language has a name of 1 to {MAX_NAME} characters")
 
 
 def _known_to_cldr(code: str) -> bool:

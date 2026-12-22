@@ -10649,6 +10649,12 @@
         "showChanges": "Show them",
         "loadFailed": "The texts could not be read.",
         "saveFailed": "The texts were not saved.",
+        "manage": "Actions on {name}",
+        "renameTitle": "Rename {name}",
+        "renameFailed": "The language was not renamed.",
+        "removeTitle": "Delete {name}?",
+        "removeDescription": "{count, plural, =0 {It has no translation yet.} one {Its translation is deleted.} other {Its # translations are deleted.}} Whoever chose it sees the language of their workspace or organization, else English.",
+        "removeFailed": "The language was not deleted.",
         "problems": {
           "syntax": "A brace or a tag is not closed, or a form is missing.",
           "variable-missing": "Keep {name}.",

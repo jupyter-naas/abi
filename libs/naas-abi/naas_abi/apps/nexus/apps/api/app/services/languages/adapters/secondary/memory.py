@@ -27,6 +27,13 @@ class InMemoryLanguagesStore(LanguagesStorePort):
             raise LanguageExistsError(language.code)
         self._added.append(language)
 
+    async def rename(self, code: str, name: str) -> None:
+        self._added = [AddedLanguage(a.code, name) if a.code == code else a for a in self._added]
+
+    async def remove(self, code: str) -> None:
+        self._added = [language for language in self._added if language.code != code]
+        self._texts.pop(code, None)
+
     async def texts(self, language: str) -> Mapping[str, str]:
         return dict(self._texts.get(language, {}))
 

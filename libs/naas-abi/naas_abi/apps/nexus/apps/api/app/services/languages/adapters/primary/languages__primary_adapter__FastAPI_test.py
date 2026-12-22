@@ -86,6 +86,19 @@ def test_the_platform_admin_adds_a_language_and_translates_it(world, store) -> N
     assert root.post("/api/languages", json={"code": "xx", "name": "X"}).status_code == 422
 
 
+def test_the_platform_admin_renames_and_removes_an_added_language(world, store) -> None:
+    root = client(store, "root")
+    root.post("/api/languages", json=GERMAN)
+    assert root.patch("/api/languages/de", json={"name": "Hochdeutsch"}).status_code == 204
+    assert root.get("/api/languages").json()["languages"][-1]["name"] == "Hochdeutsch"
+    assert root.patch("/api/languages/de", json={"name": " "}).status_code == 422
+    assert root.delete("/api/languages/de").status_code == 204
+    assert len(root.get("/api/languages").json()["languages"]) == len(SUPPORTED_LANGUAGES)
+    for code in ("de", "fr"):
+        assert root.delete(f"/api/languages/{code}").status_code == 404
+        assert root.patch(f"/api/languages/{code}", json={"name": "X"}).status_code == 404
+
+
 def test_null_brings_the_catalogs_text_back(world, store) -> None:
     root = client(store, "root")
     root.put("/api/languages/texts", json=change("Style"))
@@ -105,6 +118,8 @@ def test_refused_to_anyone_but_a_platform_admin(world, store, user) -> None:
     http = client(store, user)
     assert http.post("/api/languages", json=GERMAN).status_code == 403
     assert http.put("/api/languages/texts", json=change("Style")).status_code == 403
+    assert http.patch("/api/languages/de", json={"name": "X"}).status_code == 403
+    assert http.delete("/api/languages/de").status_code == 403
     assert store.saves == 0
     assert len(http.get("/api/languages").json()["languages"]) == len(SUPPORTED_LANGUAGES)
 
@@ -145,3 +160,9 @@ async def test_a_workspace_and_an_organization_choose_an_added_language(api, nex
             saved = await http.patch(path, json={field: "de"})
             assert saved.status_code == 200, saved.text
             assert saved.json()[field] == "de"
+        assert (await http.get("/api/workspaces/ws-1/language")).json() == {"language": "de"}
+
+        # Removed: whoever chose it follows the next level, here English.
+        async with nexus_db() as db:
+            await PostgresLanguagesStore(db).remove("de")
+        assert (await http.get("/api/workspaces/ws-1/language")).json() == {"language": "en"}

@@ -171,6 +171,8 @@ SETTINGS_OPERATIONS: dict[str, ChangeClass] = dict.fromkeys(
         "update_provider_model",
         "set_default_repo",
         "add_platform_language",
+        "rename_platform_language",
+        "remove_platform_language",
         "save_platform_texts",
     ),
     ConfigurationChange,

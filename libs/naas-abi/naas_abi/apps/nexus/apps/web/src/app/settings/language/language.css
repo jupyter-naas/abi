@@ -21,6 +21,31 @@
   padding: 10px 12px;
 }
 
+.platform-language-name {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.platform-language-menu {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin: -4px 0;
+  border: none;
+  background: transparent;
+  color: var(--muted-foreground-hex);
+  cursor: pointer;
+}
+
+.platform-language-menu:hover,
+.platform-language-menu[data-state='open'] {
+  color: var(--foreground-hex);
+}
+
 /* The key stays in view when the languages scroll. */
 .platform-language-table :is(th, td):first-child {
   position: sticky;

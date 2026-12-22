@@ -14,7 +14,7 @@ from naas_abi.apps.nexus.apps.api.app.services.languages.port import (
     LanguagesStorePort,
     TextChange,
 )
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -48,6 +48,17 @@ class PostgresLanguagesStore(LanguagesStorePort):
         except IntegrityError as exc:
             await self.db.rollback()
             raise LanguageExistsError(language.code) from exc
+
+    async def rename(self, code: str, name: str) -> None:
+        await self.db.execute(
+            update(UiLanguageModel).where(UiLanguageModel.code == code).values(name=name)
+        )
+        await self.db.commit()
+
+    async def remove(self, code: str) -> None:
+        await self.db.execute(delete(UiTextModel).where(UiTextModel.language == code))
+        await self.db.execute(delete(UiLanguageModel).where(UiLanguageModel.code == code))
+        await self.db.commit()
 
     async def texts(self, language: str) -> Mapping[str, str]:
         rows = await self.db.execute(

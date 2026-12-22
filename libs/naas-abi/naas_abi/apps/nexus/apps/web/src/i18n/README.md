@@ -138,7 +138,9 @@ only what was changed or added, and the server lays it over the files. ADR
 - **An added language** has no file: it starts from the English texts (edits included), so a key not
   translated yet shows the English. It is active at once in the three Language fields, and the API
   accepts it for a person, a workspace and an organization (`require_language`). Its code is one CLDR
-  knows; dates, numbers and plurals follow it.
+  knows; dates, numbers and plurals follow it. Its column's menu renames it or deletes it, its
+  translations with it: whoever chose it follows the next level (their stored code is one Nexus no
+  longer has, and counts again if the language comes back). A language with a file is the code's.
 - **What a text must keep** (`compare.ts`): the variables with their types, the tags, the select
   options and the plural forms the language has. The page says what is wrong and the API refuses it
   (`apps/api/app/services/languages/icu.py`, the same rules in Python; both run
@@ -409,6 +411,5 @@ The French was reviewed by Florent (product owner) on 2026-12-21; do not reword 
   one key in `common`. Words an area reads through a label table (a record of ids, a dynamic key such
   as `columns.${id}`) stay in the area's namespace: moving them means reworking that code.
 - **Right to left:** an added language such as Arabic shows its texts, but the layout stays left to right.
-- An added language cannot be renamed or removed in the page yet.
 - `app/global-error.tsx` (the root layout failed) reads the files: no edited text, no added language.
 - **First load:** the shell's namespaces (`common`, `ui`, `shell`) travel with every page.

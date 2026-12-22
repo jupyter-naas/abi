@@ -41,8 +41,11 @@ export async function readTexts(): Promise<TextSources> {
   return { languages, catalogs, saved: Object.fromEntries(saved) };
 }
 
-async function write(path: string, method: 'POST' | 'PUT', body: unknown): Promise<Response> {
-  return authFetch(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+async function write(path: string, method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', body?: unknown): Promise<Response> {
+  return authFetch(path, {
+    method,
+    ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+  });
 }
 
 /** Save the changes, all or none. Throws a `TextError`. */
@@ -57,4 +60,16 @@ export async function addLanguage(code: string, name: string): Promise<void> {
   if (response.ok) return;
   if (response.status === 409) throw new TextError(msg('settings.platform.language.dialog.exists'));
   throw new TextError(await readApiError(response, msg('settings.platform.language.dialog.failed')));
+}
+
+/** Rename an added language. Throws a `TextError`. */
+export async function renameLanguage(code: string, name: string): Promise<void> {
+  const response = await write(`/api/languages/${encodeURIComponent(code)}`, 'PATCH', { name });
+  if (!response.ok) throw new TextError(await readApiError(response, msg('settings.platform.language.renameFailed')));
+}
+
+/** Remove an added language, its translations with it. Throws a `TextError`. */
+export async function removeLanguage(code: string): Promise<void> {
+  const response = await write(`/api/languages/${encodeURIComponent(code)}`, 'DELETE');
+  if (!response.ok) throw new TextError(await readApiError(response, msg('settings.platform.language.removeFailed')));
 }

@@ -42,6 +42,14 @@ class LanguagesStorePort(ABC):
         """Keep a new language. Raises ``LanguageExistsError``."""
 
     @abstractmethod
+    async def rename(self, code: str, name: str) -> None:
+        """Give an added language another name."""
+
+    @abstractmethod
+    async def remove(self, code: str) -> None:
+        """Forget an added language and every text edited in it."""
+
+    @abstractmethod
     async def texts(self, language: str) -> Mapping[str, str]:
         """The texts edited in a language, by key."""
 

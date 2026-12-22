@@ -17,6 +17,7 @@ from naas_abi.apps.nexus.apps.api.app.services.languages.service import (
     InvalidLanguageError,
     InvalidTextsError,
     LanguagesService,
+    UnknownLanguageError,
     english_texts,
 )
 
@@ -101,6 +102,33 @@ async def test_one_refused_text_saves_nothing(service, store, change, reason) ->
         await service.save_texts([TextChange("fr", THEME, "Style"), change], user_id="root")
     assert str(refused.value).startswith(f"{change.key} ({change.language}) {reason}")
     assert store.saves == 0
+
+
+@pytest.mark.asyncio
+async def test_an_added_language_is_renamed_and_removed_with_its_texts(service) -> None:
+    await service.add("de", "Deutsh", user_id="root")
+    await service.save_texts([TextChange("de", THEME, "Design")], user_id="root")
+    await service.rename("de", " Deutsch ", user_id="root")
+    assert (await service.languages())[-1].name == "Deutsch"
+    with pytest.raises(InvalidLanguageError):
+        await service.rename("de", " ", user_id="root")
+
+    await service.remove("de", user_id="root")
+    assert "de" not in await service.codes()
+    # Added again, it starts from the English.
+    await service.add("de", "Deutsch", user_id="root")
+    assert await service.texts("de") == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("code", ["fr", "en", "es"])
+async def test_only_an_added_language_is_renamed_or_removed(service, code) -> None:
+    await service.save_texts([TextChange("fr", THEME, "Style")], user_id="root")
+    with pytest.raises(UnknownLanguageError):
+        await service.rename(code, "Name", user_id="root")
+    with pytest.raises(UnknownLanguageError):
+        await service.remove(code, user_id="root")
+    assert await service.texts("fr") == {THEME: "Style"}
 
 
 @pytest.mark.asyncio

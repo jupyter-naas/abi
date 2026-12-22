@@ -1405,7 +1405,7 @@
     rdfs:subClassOf abi:ActionType ;
     rdfs:label "nexus:UpdatePlatformLanguages"@en ;
     skos:definition "A run of the IAM action nexus:UpdatePlatformLanguages, a admin action on platform_languages."@en ;
-    rdfs:comment "Change the texts of Nexus in any language, or add a language."@en ;
+    rdfs:comment "Change the texts of Nexus in any language; add, rename or remove a language."@en ;
     abi:iamAction "nexus:UpdatePlatformLanguages" ;
     abi:actionLevel "admin" .
 

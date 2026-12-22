@@ -10649,6 +10649,12 @@
         "showChanges": "Les afficher",
         "loadFailed": "Impossible de lire les textes.",
         "saveFailed": "Les textes n’ont pas été enregistrés.",
+        "manage": "Actions sur {name}",
+        "renameTitle": "Renommer {name}",
+        "renameFailed": "La langue n’a pas été renommée.",
+        "removeTitle": "Supprimer {name} ?",
+        "removeDescription": "{count, plural, =0 {Elle n’a pas encore de traduction.} one {Sa traduction est supprimée.} many {Ses # de traductions sont supprimées.} other {Ses # traductions sont supprimées.}} Les personnes qui l’ont choisie verront la langue de leur espace de travail ou de leur organisation, sinon l’anglais.",
+        "removeFailed": "La langue n’a pas été supprimée.",
         "problems": {
           "syntax": "Une accolade ou une balise n’est pas fermée, ou une forme manque.",
           "variable-missing": "Conservez {name}.",

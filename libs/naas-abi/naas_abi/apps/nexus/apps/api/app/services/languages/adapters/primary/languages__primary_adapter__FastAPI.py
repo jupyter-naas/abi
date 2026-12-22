@@ -5,7 +5,8 @@ The two ``GET`` are public: the web server renders every page with them, the sig
 included, and has no session to ask with (as the language routes of #2186). They answer what
 the pages show anyone: the languages with their own names, and the edited labels.
 
-``POST`` adds a language and ``PUT /texts`` saves edited texts; both declare
+``POST`` adds a language, ``PATCH`` and ``DELETE /{code}`` rename and remove an added one, and
+``PUT /texts`` saves edited texts; all declare
 ``nexus:UpdatePlatformLanguages`` on ``abi:nexus:platform_languages/-``, which no role holds:
 the platform admin does, or whoever a policy grants it. Each change is recorded in the event
 log as the settings' ``ConfigurationChange`` (``audited_change``): when it cannot be recorded,
@@ -37,6 +38,7 @@ from naas_abi.apps.nexus.apps.api.app.services.languages.service import (
     InvalidTextsError,
     Language,
     LanguagesService,
+    UnknownLanguageError,
 )
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -74,6 +76,12 @@ class LanguageCreate(BaseModel):
     name: str = Field(max_length=200)
 
 
+class LanguageUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(max_length=200)
+
+
 class TextChangeItem(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -87,6 +95,12 @@ class TextsUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     changes: list[TextChangeItem] = Field(min_length=1, max_length=MAX_CHANGES)
+
+
+NOT_ADDED = HTTPException(
+    status_code=404,
+    detail="Not a language added in Platform settings: it is part of Nexus or unknown",
+)
 
 
 def _item(language: Language) -> LanguageItem:
@@ -156,3 +170,48 @@ async def save_texts(
         )
     except InvalidTextsError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.patch("/{code}", status_code=204, dependencies=[UPDATE_LANGUAGES])
+async def rename_language(
+    code: str,
+    body: LanguageUpdate,
+    user: User = Depends(get_current_user_required),
+    service: LanguagesService = Depends(get_languages_service),
+) -> None:
+    """Rename an added language (its own name, in every Language field)."""
+    try:
+        await audited_change(
+            AUDIT_PREFIX,
+            AUDIT_SERVICE,
+            "rename_platform_language",
+            RESOURCE_ID,
+            lambda: service.rename(code, body.name, user_id=user.id),
+            user=user,
+            detail=f"{code} ({body.name})",
+        )
+    except UnknownLanguageError as exc:
+        raise NOT_ADDED from exc
+    except InvalidLanguageError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.delete("/{code}", status_code=204, dependencies=[UPDATE_LANGUAGES])
+async def remove_language(
+    code: str,
+    user: User = Depends(get_current_user_required),
+    service: LanguagesService = Depends(get_languages_service),
+) -> None:
+    """Remove an added language with its translations. Whoever chose it follows the next level."""
+    try:
+        await audited_change(
+            AUDIT_PREFIX,
+            AUDIT_SERVICE,
+            "remove_platform_language",
+            RESOURCE_ID,
+            lambda: service.remove(code, user_id=user.id),
+            user=user,
+            detail=code,
+        )
+    except UnknownLanguageError as exc:
+        raise NOT_ADDED from exc

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createElement } from 'react';
 import { mount, type Mounted } from '@/lib/testing/mount';
 import { clearCookies } from '@/i18n/testing';
 
@@ -8,6 +9,17 @@ const router = vi.hoisted(() => ({ refresh: vi.fn() }));
 vi.mock('next/navigation', () => ({
   useRouter: () => router,
   useSearchParams: () => new URLSearchParams(window.location.search),
+}));
+
+// The kit's menu has its own tests, and Radix closes it at once here (jsdom, a second React root on
+// the same body): its rows as plain buttons.
+vi.mock('@/components/ui/menu', () => ({
+  Menu: ({ testId, items }: { testId: string; items: { id: string; label: string; onSelect: () => void }[] }) =>
+    createElement(
+      'span',
+      { 'data-testid': testId },
+      items.map((item) => createElement('button', { key: item.id, 'data-item': item.id, onClick: item.onSelect })),
+    ),
 }));
 
 import { clearPageState } from '@/lib/page-state';
@@ -46,11 +58,14 @@ beforeEach(() => {
     'fetch',
     vi.fn(async (input: string, init: RequestInit = {}) => {
       const path = new URL(input).pathname;
-      if (init.method === 'PUT' || init.method === 'POST') {
-        const body = JSON.parse(String(init.body)) as { code: string; name: string };
+      if (init.method && init.method !== 'GET') {
+        const body = init.body ? (JSON.parse(String(init.body)) as { code: string; name: string }) : { code: '', name: '' };
         writes.push({ method: init.method, path, body });
         if (refusal) return refusal;
         if (init.method === 'POST') languages = [...languages, { ...body, revision: null }];
+        const target = path.split('/')[3];
+        if (init.method === 'PATCH') languages = languages.map((l) => (l.code === target ? { ...l, name: body.name } : l));
+        if (init.method === 'DELETE') languages = languages.filter((l) => l.code !== target);
         return Response.json({});
       }
       const code = /^\/api\/languages\/([^/]+)\/texts$/.exec(path)?.[1];
@@ -73,14 +88,16 @@ const button = (action: string) => $<HTMLButtonElement>(`button[data-action="${a
 const bar = () => $('.org-settings-general-draft');
 const keys = () => [...document.querySelectorAll('tr[data-key]')].map((row) => row.getAttribute('data-key'));
 
+/** Let the page's reads and renders land until `done` passes. */
 async function settle(done: () => void) {
-  await vi.waitFor(
-    async () => {
-      await mounted!.flush();
-      done();
-    },
-    { timeout: 5000, interval: 10 },
-  );
+  for (let i = 0; ; i += 1) {
+    await mounted!.flush();
+    try {
+      return done();
+    } catch (error) {
+      if (i > 200) throw error;
+    }
+  }
 }
 
 async function open(search = THEME, locale: 'en' | 'fr' = 'en') {
@@ -198,6 +215,47 @@ describe('Platform settings › Language (#2193)', () => {
     expect(router.refresh).toHaveBeenCalledTimes(1);
     expect(document.cookie).toContain('nexus-language-saved');
     expect($('[data-dialog="add-language"]')).toBeNull();
+  });
+
+  describe('an added language', () => {
+    const german = () => [...document.querySelectorAll('th')].find((th) => th.getAttribute('data-language') === 'de');
+    const menu = (item: string) => mounted!.click($(`[data-testid="language-menu-de"] [data-item="${item}"]`));
+    const dialogButton = (label: string) =>
+      [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((b) => b.textContent === label) ?? null;
+
+    beforeEach(() => {
+      languages.push({ code: 'de', name: 'Deutsh', revision: '1-a' });
+      texts.de = { [THEME]: 'Design' };
+    });
+
+    it('is the only kind with a menu: the others are part of Nexus', async () => {
+      await open();
+      expect(document.querySelectorAll('[data-testid^="language-menu-"]')).toHaveLength(1);
+    });
+
+    it('is renamed, the edits kept', async () => {
+      await open();
+      await mounted!.type(field('fr', THEME), 'Allure');
+      await menu('rename');
+      await mounted!.type($('[role="dialog"] input'), 'Deutsch');
+      await mounted!.click(dialogButton('Rename'));
+      await settle(() => expect(german()?.textContent).toContain('Deutsch'));
+      expect(writes[0]).toEqual({ method: 'PATCH', path: '/api/languages/de', body: { name: 'Deutsch' } });
+      expect(field('fr', THEME)?.value).toBe('Allure');
+      expect(router.refresh).toHaveBeenCalledTimes(1);
+    });
+
+    it('is deleted with its translations once its name is typed', async () => {
+      await open();
+      await menu('delete');
+      expect($('[role="dialog"]')?.textContent).toContain('Its translation is deleted.');
+      expect(dialogButton('Delete')?.disabled).toBe(true);
+      await mounted!.type($('[role="dialog"] input'), 'Deutsh');
+      await mounted!.click(dialogButton('Delete'));
+      await settle(() => expect(german()).toBeUndefined());
+      expect(writes.map(({ method, path }) => [method, path])).toEqual([['DELETE', '/api/languages/de']]);
+      expect(reload).not.toHaveBeenCalled();
+    });
   });
 
   it('refuses what is not a code, and a language Nexus has', async () => {

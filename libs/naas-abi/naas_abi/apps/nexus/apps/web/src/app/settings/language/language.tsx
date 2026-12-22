@@ -2,21 +2,24 @@
 
 import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useTranslations } from 'next-intl';
-import { Plus } from 'lucide-react';
+import { useLocale, useTranslations } from 'next-intl';
+import { MoreHorizontal, Plus } from 'lucide-react';
 import { OrgSettingsPageHeader } from '@/app/organizations/[orgId]/settings/components/org-settings-page-header';
 import { BreakableUrl } from '@/components/chat/url-wrap';
 import { FormSaveButton } from '@/components/settings/instance-form';
 import { TablePager, usePagedRows } from '@/components/settings/users-table/table-pager';
+import { useConfirm, usePrompt } from '@/components/ui/dialogs';
 import { Select } from '@/components/ui/input';
+import { Menu } from '@/components/ui/menu';
 import { LoadError, Notice } from '@/components/ui/notice';
 import { SearchBox } from '@/components/ui/search-box';
 import { usePageState } from '@/hooks/use-page-state';
+import { isLocale, type Language } from '@/i18n/config';
 import { markLanguageSaved } from '@/i18n/locale-cookies';
 import { failureText, msg, useText, type Text } from '@/i18n/message';
 import { reloadInNewLanguage } from '@/i18n/reload';
 import { AddLanguageDialog } from './add-language-dialog';
-import { readTexts, saveTexts } from './languages-api';
+import { readTexts, removeLanguage, renameLanguage, saveTexts } from './languages-api';
 import { TextCell } from './text-cell';
 import {
   changeOf,
@@ -49,6 +52,7 @@ export default function PlatformLanguagePage() {
   const t = useTranslations('settings.platform.language');
   const tc = useTranslations('common');
   const text = useText();
+  const locale = useLocale();
   const router = useRouter();
   const params = useSearchParams();
 
@@ -57,6 +61,8 @@ export default function PlatformLanguagePage() {
   const [saveError, setSaveError] = useState<Text | null>(null);
   const [saving, setSaving] = useState(false);
   const [adding, setAdding] = useState(false);
+  const { prompt, dialog: promptDialog } = usePrompt();
+  const { confirm, dialog: confirmDialog } = useConfirm();
   const [edits, setEdits] = usePageState<Edits>(PLATFORM_LANGUAGE_DRAFT, NO_EDITS);
   const [filters, setFilters] = useState<TextFilters>(() => readFilters(params));
 
@@ -125,13 +131,46 @@ export default function PlatformLanguagePage() {
     if (filters.status === 'changed') narrow({ status: 'all' });
   };
 
-  /** The new column, and the language in every Language field: the page's layouts are rendered
-   *  again, without a reload, so the texts being edited stay. */
-  const onAdded = () => {
-    setAdding(false);
+  /** The columns, and the choices of every Language field: the page's layouts are rendered again,
+   *  without a reload, so the texts being edited stay. */
+  const onLanguagesChanged = () => {
     markLanguageSaved();
     router.refresh();
     void load();
+  };
+
+  const rename = async ({ code, name }: Language) => {
+    const next = await prompt({ title: t('renameTitle', { name }), defaultValue: name, confirmLabel: tc('rename') });
+    if (!next || next === name) return;
+    setSaveError(null);
+    try {
+      await renameLanguage(code, next);
+      onLanguagesChanged();
+    } catch (reason) {
+      setSaveError(failureText(reason, msg('settings.platform.language.renameFailed')));
+    }
+  };
+
+  const remove = async ({ code, name }: Language) => {
+    const translated = Object.keys(sources?.saved[code] ?? {}).length;
+    const sure = await confirm({
+      title: t('removeTitle', { name }),
+      description: t('removeDescription', { count: translated }),
+      confirmLabel: tc('delete'),
+      // Translations cannot be brought back: the name is typed first.
+      confirmText: translated > 0 ? name : undefined,
+    });
+    if (!sure) return;
+    setSaveError(null);
+    try {
+      await removeLanguage(code);
+    } catch (reason) {
+      setSaveError(failureText(reason, msg('settings.platform.language.removeFailed')));
+      return;
+    }
+    // The page itself was in it: it is rendered whole in the next language.
+    if (locale === code) reloadInNewLanguage({ scopeChanged: true });
+    else onLanguagesChanged();
   };
 
   const statuses = TEXT_STATUSES.filter((status) => status !== 'changed' || dirty || filters.status === 'changed');
@@ -230,7 +269,35 @@ export default function PlatformLanguagePage() {
                   <th scope="col">{t('text')}</th>
                   {sources.languages.map(({ code, name }) => (
                     <th key={code} scope="col" lang={code} data-language={code}>
-                      {name}
+                      <span className="platform-language-name">
+                        {name}
+                        {/* A language with a catalog is part of Nexus: only an added one is managed here. */}
+                        {isLocale(code) ? null : (
+                          <Menu
+                            align="end"
+                            testId={`language-menu-${code}`}
+                            trigger={
+                              <button
+                                type="button"
+                                className="platform-language-menu"
+                                aria-label={t('manage', { name })}
+                                disabled={saving}
+                              >
+                                <MoreHorizontal size={14} />
+                              </button>
+                            }
+                            items={[
+                              { id: 'rename', label: tc('rename'), onSelect: () => void rename({ code, name }) },
+                              {
+                                id: 'delete',
+                                label: tc('delete'),
+                                destructive: true,
+                                onSelect: () => void remove({ code, name }),
+                              },
+                            ]}
+                          />
+                        )}
+                      </span>
                     </th>
                   ))}
                 </tr>
@@ -276,7 +343,17 @@ export default function PlatformLanguagePage() {
         </>
       ) : null}
 
-      {adding ? <AddLanguageDialog onClose={() => setAdding(false)} onAdded={onAdded} /> : null}
+      {adding ? (
+        <AddLanguageDialog
+          onClose={() => setAdding(false)}
+          onAdded={() => {
+            setAdding(false);
+            onLanguagesChanged();
+          }}
+        />
+      ) : null}
+      {promptDialog}
+      {confirmDialog}
     </div>
   );
 }

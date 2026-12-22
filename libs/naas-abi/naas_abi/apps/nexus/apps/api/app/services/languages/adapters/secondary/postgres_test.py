@@ -67,6 +67,19 @@ async def test_a_revision_changes_with_every_save_of_its_language(nexus_db) -> N
 
 
 @pytest.mark.asyncio
+async def test_a_language_is_renamed_then_removed_with_its_texts_alone(nexus_db) -> None:
+    async with nexus_db() as db:
+        store = PostgresLanguagesStore(db)
+        await store.add(GERMAN, user_id=None)
+        await store.save([TextChange("de", "a", "1"), TextChange("fr", "a", "1")], user_id=None)
+        await store.rename("de", "Hochdeutsch")
+        assert await store.added() == [AddedLanguage("de", "Hochdeutsch")]
+        await store.remove("de")
+        assert await store.added() == []
+        assert (await store.texts("de"), await store.texts("fr")) == ({}, {"a": "1"})
+
+
+@pytest.mark.asyncio
 async def test_a_whole_language_is_saved_at_once(nexus_db) -> None:
     async with nexus_db() as db:
         store = PostgresLanguagesStore(db)
