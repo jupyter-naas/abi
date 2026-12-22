@@ -7,8 +7,9 @@ import { LANGUAGES } from '@/i18n/config';
 /**
  * The Language field of a settings page (#2186): a Card with one select, each language by its own
  * name. Workspace › General passes `notSetLabel` (Not set: its organization's applies);
- * Organization › General passes none (an organization always has a language). The page decides
- * what saving does: the field only edits a value ('' for Not set).
+ * Organization › General passes none (an organization always has a language); Account › Appearance
+ * passes it too, with the pseudo-language in development (`extraOptions`). The page decides what a
+ * change does: the field only edits a value ('' for Not set).
  */
 export function LanguageFieldCard({
   id,
@@ -18,6 +19,8 @@ export function LanguageFieldCard({
   value,
   onChange,
   notSetLabel,
+  description,
+  extraOptions = [],
   disabled = false,
 }: {
   id: string;
@@ -27,6 +30,10 @@ export function LanguageFieldCard({
   value: string;
   onChange: (value: string) => void;
   notSetLabel?: string;
+  /** A line under the title. */
+  description?: string;
+  /** Choices after the languages (the pseudo-language in development). */
+  extraOptions?: readonly { value: string; name: string }[];
   disabled?: boolean;
 }) {
   return (
@@ -37,6 +44,7 @@ export function LanguageFieldCard({
           {title}
         </span>
       }
+      description={description}
     >
       <div className="org-settings-field">
         <label className="org-settings-field-label" htmlFor={id}>
@@ -52,6 +60,11 @@ export function LanguageFieldCard({
           {notSetLabel ? <option value="">{notSetLabel}</option> : null}
           {LANGUAGES.map(({ code, name }) => (
             <option key={code} value={code} lang={code}>
+              {name}
+            </option>
+          ))}
+          {extraOptions.map(({ value: extra, name }) => (
+            <option key={extra} value={extra}>
               {name}
             </option>
           ))}
