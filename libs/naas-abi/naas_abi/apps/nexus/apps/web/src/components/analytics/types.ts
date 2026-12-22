@@ -95,7 +95,7 @@ export interface OverviewKpi {
   workspaces_used: number;
   avg_session_duration_seconds: number;
   returning_users: number;
-  most_active_workspace: { id: string; name: string; events: number } | null;
+  most_active_workspace: { id: string; name: string; events: number; organization_name?: string | null } | null;
 }
 
 export interface UserRow {
@@ -123,6 +123,8 @@ export interface WorkspaceRow {
   active_users: number;
   sessions: number;
   events: number;
+  /** Its organization's name (platform scope only): two may have a workspace of one name. */
+  organization_name?: string | null;
 }
 
 export interface SessionRow {

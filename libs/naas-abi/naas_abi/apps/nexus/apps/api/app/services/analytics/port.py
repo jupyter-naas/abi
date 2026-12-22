@@ -72,6 +72,8 @@ class MostActiveWorkspace(BaseModel):
     id: str
     name: str
     events: int
+    # Its organization's name (platform scope only).
+    organization_name: str | None = None
 
 
 class OverviewKpi(BaseModel):
@@ -110,6 +112,8 @@ class WorkspaceRow(BaseModel):
     active_users: int
     sessions: int
     events: int
+    # Its organization's name (platform scope only): two may have a workspace of one name.
+    organization_name: str | None = None
 
 
 class SessionRow(BaseModel):

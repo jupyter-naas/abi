@@ -64,8 +64,8 @@ const CHAT_ANALYTICS = {
 
 const PLATFORM_WORKSPACES = {
   workspaces: [
-    { workspace_id: 'ws-1', workspace_name: 'General', active_users: 1, sessions: 1, events: 1 },
-    { workspace_id: 'ws-2', workspace_name: 'General', active_users: 1, sessions: 1, events: 1 },
+    { workspace_id: 'ws-1', workspace_name: 'General', active_users: 1, sessions: 1, events: 1, organization_name: 'Acme' },
+    { workspace_id: 'ws-2', workspace_name: 'General', active_users: 1, sessions: 1, events: 1, organization_name: 'Globex' },
   ],
   directory: [
     { workspace_id: 'ws-1', workspace_name: 'General', organization_id: 'org-1' },

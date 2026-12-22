@@ -21,10 +21,6 @@ export function WorkspacesTab({ scope, filters }: AnalyticsTabProps) {
   if (loading && !data) return <LoadingBlock />;
   if (error) return <ErrorBlock message={error} />;
   const ws = data?.workspaces ?? [];
-  const organizationName = (workspaceId: string) => {
-    const organizationId = data?.directory.find((w) => w.workspace_id === workspaceId)?.organization_id;
-    return data?.organizations?.find((o) => o.organization_id === organizationId)?.organization_name;
-  };
   return (
     <Card title={tc('workspaces')} subtitle={t('subtitle')}>
       {ws.length === 0 ? (
@@ -36,9 +32,11 @@ export function WorkspacesTab({ scope, filters }: AnalyticsTabProps) {
               <div className="flex items-center gap-2">
                 <Layers size={14} className="text-primary" />
                 <h4 className="truncate font-medium text-foreground">{w.workspace_name}</h4>
-                <span className="ml-auto max-w-[45%] flex-shrink-0 truncate text-xs text-muted-foreground">
-                  {organizationName(w.workspace_id)}
-                </span>
+                {w.organization_name && (
+                  <span className="ml-auto max-w-[45%] flex-shrink-0 truncate text-xs text-muted-foreground">
+                    {w.organization_name}
+                  </span>
+                )}
               </div>
               <div className="mt-3 grid grid-cols-3 gap-2 text-center">
                 {(

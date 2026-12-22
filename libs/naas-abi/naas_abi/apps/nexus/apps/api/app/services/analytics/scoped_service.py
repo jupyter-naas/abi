@@ -137,6 +137,20 @@ class ScopedAnalyticsService:
     async def _names(self, workspace_ids: list[str]) -> dict[str, str]:
         return await self.queries.workspace_names(sorted(set(filter(None, workspace_ids))))
 
+    async def _organization_names(self, scope: AnalyticsScope) -> dict[str, str]:
+        """The names of a platform scope's organizations, by id; nothing for another."""
+        ids = sorted(org.organization_id or "" for org in scope.organizations)
+        return await self.queries.organization_names(ids) if ids else {}
+
+    async def _organization_of_workspaces(self, scope: AnalyticsScope) -> dict[str, str]:
+        """Each workspace of a platform scope -> its organization's name."""
+        names = await self._organization_names(scope)
+        return {
+            wid: names.get(org.organization_id or "", "")
+            for org in scope.organizations
+            for wid in org.workspace_ids
+        }
+
     @staticmethod
     def _user_row(
         user: UserAggregate, emails: dict[str, str], admins: tuple[str, ...] = ()
@@ -162,13 +176,16 @@ class ScopedAnalyticsService:
         )
 
     @staticmethod
-    def _workspace_row(row: WorkspaceAggregate, names: dict[str, str]) -> WorkspaceRow:
+    def _workspace_row(
+        row: WorkspaceAggregate, names: dict[str, str], organizations: dict[str, str]
+    ) -> WorkspaceRow:
         return WorkspaceRow(
             workspace_id=row.workspace_id,
             workspace_name=names.get(row.workspace_id, row.workspace_id),
             active_users=row.active_users,
             sessions=row.sessions,
             events=row.events,
+            organization_name=organizations.get(row.workspace_id),
         )
 
     @staticmethod
@@ -217,6 +234,7 @@ class ScopedAnalyticsService:
             [u.user_id for u in users[:TOP]] + [str(e.get("user_id") or "") for e in recent]
         )
         names = await self._names([w.workspace_id for w in workspaces])
+        organizations = await self._organization_of_workspaces(scope)
         busiest = max(workspaces, key=lambda w: w.events, default=None)
         active_users = sum(1 for u in users if u.total_events)
         return OverviewResponse(
@@ -235,6 +253,7 @@ class ScopedAnalyticsService:
                         id=busiest.workspace_id,
                         name=names.get(busiest.workspace_id, busiest.workspace_id),
                         events=busiest.events,
+                        organization_name=organizations.get(busiest.workspace_id),
                     )
                     if busiest is not None
                     else None
@@ -244,7 +263,7 @@ class ScopedAnalyticsService:
             active_users_over_time=series(window, aggregate.users_per_slot),
             top_users=[self._user_row(u, emails, scope.admin_ids) for u in users[:TOP]],
             top_pages=[self._page_row(p) for p in pages[:TOP]],
-            workspace_activity=[self._workspace_row(w, names) for w in workspaces],
+            workspace_activity=[self._workspace_row(w, names, organizations) for w in workspaces],
             recent_activity=self._events(recent, emails),
             period=window.info(),
         )
@@ -333,12 +352,10 @@ class ScopedAnalyticsService:
         organization_of = {
             wid: org.organization_id for org in whole.organizations for wid in org.workspace_ids
         }
-        organizations = {org.organization_id or "": org for org in whole.organizations}
-        organization_names = (
-            await self.queries.organization_names(sorted(organizations)) if organizations else {}
-        )
+        organization_names = await self._organization_names(whole)
+        organizations = await self._organization_of_workspaces(scope)
         return WorkspacesResponse(
-            workspaces=[self._workspace_row(r, names) for r in rows],
+            workspaces=[self._workspace_row(r, names, organizations) for r in rows],
             directory=sorted(
                 (
                     WorkspacesDirectoryEntry(
@@ -353,11 +370,11 @@ class ScopedAnalyticsService:
             organizations=sorted(
                 (
                     OrganizationsDirectoryEntry(
-                        organization_id=oid,
-                        organization_name=organization_names.get(oid, oid),
+                        organization_id=org.organization_id or "",
+                        organization_name=organization_names.get(org.organization_id or "", ""),
                         timezone=org.timezone,
                     )
-                    for oid, org in organizations.items()
+                    for org in whole.organizations
                 ),
                 key=lambda entry: entry.organization_name.lower(),
             ),
