@@ -1,0 +1,10 @@
+{
+  "theme": "contrast",
+  "slots": {
+    "title": 104,
+    "lead": 133,
+    "left": 353,
+    "right": 353,
+    "source": 137
+  }
+}

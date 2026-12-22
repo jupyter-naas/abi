@@ -1,0 +1,9 @@
+{
+  "theme": "contrast",
+  "slots": {
+    "title": 60,
+    "lead": 95,
+    "body": 353,
+    "source": 80
+  }
+}

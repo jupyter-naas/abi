@@ -289,6 +289,11 @@ pres:LeadSlot a owl:Class ;
     rdfs:label "Lead Slot"@en ;
     skos:definition "A slot that takes the sentence introducing the slide's content."@en .
 
+pres:HeadingSlot a owl:Class ;
+    rdfs:subClassOf pres:Slot ;
+    rdfs:label "Heading Slot"@en ;
+    skos:definition "A slot that takes the one-line heading of a box: a column, a cell or a side of a comparison."@en .
+
 pres:TextSlot a owl:Class ;
     rdfs:subClassOf pres:Slot ;
     rdfs:label "Text Slot"@en ;
@@ -320,4 +325,4 @@ pres:TablePlaceholderSlot a owl:Class ;
     skos:definition "A slot that takes the rows of a table."@en .
 
 [] a owl:AllDisjointClasses ;
-    owl:members ( pres:TitleSlot pres:SubtitleSlot pres:LeadSlot pres:TextSlot pres:BulletsSlot pres:ImageSlot pres:FigureSlot pres:CaptionSlot pres:TablePlaceholderSlot ) .
+    owl:members ( pres:TitleSlot pres:SubtitleSlot pres:LeadSlot pres:HeadingSlot pres:TextSlot pres:BulletsSlot pres:ImageSlot pres:FigureSlot pres:CaptionSlot pres:TablePlaceholderSlot ) .

@@ -1,0 +1,8 @@
+/* Steps in order, side by side. */
+.slide .el-steps { display: flex; gap: 24px; list-style: none; }
+.el-steps__step { flex: 1 1 0; min-width: 0; }
+.el-steps__number {
+  display: block; margin-bottom: 0.5em; font-family: var(--slide-font-heading);
+  font-size: var(--slide-size-lead); font-weight: 700; color: var(--slide-accent-text);
+}
+.slide .el-steps__text { margin-top: 0.3em; color: var(--slide-ink-muted); }

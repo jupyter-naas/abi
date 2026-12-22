@@ -1,0 +1,8 @@
+/* A picture, cropped to fill its box. */
+.el-picture { width: 100%; height: 100%; }
+.el-picture img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.el-picture__empty {
+  display: flex; align-items: flex-end; width: 100%; height: 100%;
+  padding: 24px; background: var(--slide-surface);
+  font-size: var(--slide-size-caption); color: var(--slide-ink-muted);
+}

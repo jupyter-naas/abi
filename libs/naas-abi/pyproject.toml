@@ -87,6 +87,8 @@ naas_abi = [
     "apps/nexus/ontology/**/*",
     "apps/nexus/slides/layouts/**/*",
     "apps/nexus/slides/generated/*",
+    "apps/nexus/slides/elements/*",
+    "apps/nexus/slides/themes_fixtures/*",
     "ontologies/**/*",
     "apps/nexus/demo/**/*",
 ]

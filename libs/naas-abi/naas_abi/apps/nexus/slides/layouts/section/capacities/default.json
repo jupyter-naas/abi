@@ -1,0 +1,8 @@
+{
+  "theme": "default",
+  "slots": {
+    "number": 4,
+    "title": 41,
+    "description": 166
+  }
+}

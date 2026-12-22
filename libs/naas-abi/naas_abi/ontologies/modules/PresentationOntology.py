@@ -1,4 +1,4 @@
-# onto2py-source-sha256: 8f9c27a64627731d905a457b0c98e65fcec933dd5fa1b05a48375d35304fc43a
+# onto2py-source-sha256: fa42f5b8d68fc0d2da5f9eb00e184826fb7b502d7c269917536c0b279957562c
 from __future__ import annotations
 
 import contextlib
@@ -1078,6 +1078,126 @@ class LeadSlot(Slot, RDFEntity):
     ] = os.environ.get("USER")
 
 
+class HeadingSlot(Slot, RDFEntity):
+    """
+    Heading Slot
+    """
+
+    _class_uri: ClassVar[str] = "http://ontology.naas.ai/presentation/HeadingSlot"
+    _name: ClassVar[str] = "Heading Slot"
+    _property_uris: ClassVar[dict] = {
+        "box_height": "http://ontology.naas.ai/presentation/boxHeight",
+        "box_width": "http://ontology.naas.ai/presentation/boxWidth",
+        "box_x": "http://ontology.naas.ai/presentation/boxX",
+        "box_y": "http://ontology.naas.ai/presentation/boxY",
+        "capacity": "http://ontology.naas.ai/presentation/capacity",
+        "created": "http://purl.org/dc/terms/created",
+        "creator": "http://purl.org/dc/terms/creator",
+        "label": "http://www.w3.org/2000/01/rdf-schema#label",
+        "max_items": "http://ontology.naas.ai/presentation/maxItems",
+        "min_items": "http://ontology.naas.ai/presentation/minItems",
+        "pptx_placeholder_idx": "http://ontology.naas.ai/presentation/pptxPlaceholderIdx",
+        "pptx_placeholder_type": "http://ontology.naas.ai/presentation/pptxPlaceholderType",
+        "reading_order": "http://ontology.naas.ai/presentation/readingOrder",
+        "required": "http://ontology.naas.ai/presentation/required",
+        "slot_name": "http://ontology.naas.ai/presentation/slotName",
+    }
+    _object_properties: ClassVar[set[str]] = set()
+
+    # Data properties
+    slot_name: (
+        Annotated[
+            str,
+            Field(
+                description="Name of a slot in its layout, the key of its value in deck.json."
+            ),
+        ]
+        | None
+    ) = None
+    reading_order: (
+        Annotated[
+            int,
+            Field(description="Rank of a slot in its layout's reading order, from 0."),
+        ]
+        | None
+    ) = None
+    required: (
+        Annotated[
+            bool,
+            Field(description="Whether every slide on the layout must fill the slot."),
+        ]
+        | None
+    ) = None
+    min_items: (
+        Annotated[int, Field(description="Fewest items a list slot takes.")] | None
+    ) = None
+    max_items: (
+        Annotated[int, Field(description="Most items a list slot takes.")] | None
+    ) = None
+    capacity: (
+        Annotated[
+            int,
+            Field(
+                description="Characters that fit in the slot, per item for a list slot, measured for a theme."
+            ),
+        ]
+        | None
+    ) = None
+    box_x: (
+        Annotated[
+            int,
+            Field(
+                description="Left edge of the slot's box on the 1280x720 canvas, in CSS pixels."
+            ),
+        ]
+        | None
+    ) = None
+    box_y: (
+        Annotated[
+            int,
+            Field(
+                description="Top edge of the slot's box on the 1280x720 canvas, in CSS pixels."
+            ),
+        ]
+        | None
+    ) = None
+    box_width: (
+        Annotated[int, Field(description="Width of the slot's box, in CSS pixels.")]
+        | None
+    ) = None
+    box_height: (
+        Annotated[int, Field(description="Height of the slot's box, in CSS pixels.")]
+        | None
+    ) = None
+    pptx_placeholder_type: (
+        Annotated[
+            str,
+            Field(
+                description="OOXML type of the placeholder that carries the slot in the PowerPoint layout (title, body, pic, ...)."
+            ),
+        ]
+        | None
+    ) = None
+    pptx_placeholder_idx: (
+        Annotated[
+            int,
+            Field(
+                description="Index of the placeholder that carries the slot in the PowerPoint layout."
+            ),
+        ]
+        | None
+    ) = None
+    label: Annotated[str, Field(description="Label of the resource.")] | None = None
+    created: Annotated[
+        datetime.datetime | None,
+        Field(description="Date of creation of the resource."),
+    ] = datetime.datetime.now(datetime.UTC)
+    creator: Annotated[
+        Any | None,
+        Field(description="An entity responsible for making the resource."),
+    ] = os.environ.get("USER")
+
+
 class TextSlot(Slot, RDFEntity):
     """
     Text Slot
@@ -1810,6 +1930,7 @@ Slide.model_rebuild()
 TitleSlot.model_rebuild()
 SubtitleSlot.model_rebuild()
 LeadSlot.model_rebuild()
+HeadingSlot.model_rebuild()
 TextSlot.model_rebuild()
 BulletsSlot.model_rebuild()
 ImageSlot.model_rebuild()

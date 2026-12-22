@@ -60,6 +60,7 @@ KIND_CLASS = {
     SlotKind.TITLE: "pres:TitleSlot",
     SlotKind.SUBTITLE: "pres:SubtitleSlot",
     SlotKind.LEAD: "pres:LeadSlot",
+    SlotKind.HEADING: "pres:HeadingSlot",
     SlotKind.TEXT: "pres:TextSlot",
     SlotKind.BULLETS: "pres:BulletsSlot",
     SlotKind.IMAGE: "pres:ImageSlot",

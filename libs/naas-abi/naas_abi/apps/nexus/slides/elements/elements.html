@@ -1,0 +1,97 @@
+{#- The element bank: the blocks every layout is drawn from.
+
+An element draws one value, the value of a slot, and reads only the theme's roles
+(the --slide-* custom properties) from its stylesheet, elements/<element>.css. A
+layout places elements in the boxes of its spec and sets nothing else: no colour, no
+font, no size. Each element marks the node its text fills with data-fill: the
+capacity measurement writes there, and the render check reads the box around it.
+
+Values arrive as the deck holds them (inline or block Markdown, lists, images) and are
+turned into HTML by the inline and block filters, the subset of markdown.py.
+-#}
+
+{#- The slide's title, in the title band: two lines at most. -#}
+{% macro title(value) -%}
+<h2 class="el-title" data-fill>{{ value | inline }}</h2>
+{%- endmacro %}
+
+{#- A title set large, on structure slides (cover, section, closing, a message). -#}
+{% macro display(value, level=2) -%}
+<h{{ level }} class="el-display" data-fill>{{ value | inline }}</h{{ level }}>
+{%- endmacro %}
+
+{#- The sentence that introduces a slide, or a subtitle. -#}
+{% macro lead(value) -%}
+<p class="el-lead" data-fill>{{ value | inline }}</p>
+{%- endmacro %}
+
+{#- Paragraphs and bullets. -#}
+{% macro text(value) -%}
+<div class="el-text" data-fill>{{ value | block }}</div>
+{%- endmacro %}
+
+{#- A list of short items, one per line. -#}
+{% macro bullets(items) -%}
+<ul class="el-bullets">
+{%- for item in items %}<li data-fill>{{ item | inline }}</li>{% endfor -%}
+</ul>
+{%- endmacro %}
+
+{#- The one-line heading of a box: a column, a cell, a side of a comparison. -#}
+{% macro heading(value) -%}
+<h3 class="el-heading" data-fill>{{ value | inline }}</h3>
+{%- endmacro %}
+
+{#- A key figure, set large in the accent. -#}
+{% macro figure(value) -%}
+<p class="el-figure" data-fill>{{ value | inline }}</p>
+{%- endmacro %}
+
+{#- What a figure counts, under it. -#}
+{% macro label(value) -%}
+<p class="el-label" data-fill>{{ value | inline }}</p>
+{%- endmacro %}
+
+{#- A short line of small text: a date, a source. -#}
+{% macro caption(value) -%}
+<p class="el-caption" data-fill>{{ value | inline }}</p>
+{%- endmacro %}
+
+{#- A picture, cropped to its box. Without a source the render can read, a quiet
+    tile in the surface colour stands in, with the alt text. -#}
+{% macro picture(value, src=None) -%}
+<figure class="el-picture">
+{%- if src %}<img src="{{ src }}" alt="{{ value.alt or '' }}">
+{%- else %}<div class="el-picture__empty" role="img" aria-label="{{ value.alt or '' }}"><span>{{ value.alt or '' }}</span></div>
+{%- endif -%}
+</figure>
+{%- endmacro %}
+
+{#- Numbered entries, one per row of the box (the agenda). Each row is its own box:
+    an entry that does not fit its row overflows, whatever the others hold. -#}
+{% macro entries(items, rows) -%}
+<ol class="el-entries" style="--el-rows:{{ rows }}">
+{%- for item in items %}<li class="el-entries__row" data-fit><span class="el-entries__number">{{ item.number }}</span><span class="el-entries__text" data-fill>{{ item.text | inline }}</span></li>{% endfor -%}
+</ol>
+{%- endmacro %}
+
+{#- A quotation and who said it. -#}
+{% macro quote(value, attribution=None) -%}
+<blockquote class="el-quote"><p class="el-quote__text" data-fill>{{ value | inline }}</p>
+{%- if attribution %}<p class="el-quote__by">{{ attribution | inline }}</p>{% endif -%}
+</blockquote>
+{%- endmacro %}
+
+{#- Steps in order, each a number, a heading and a line of text. -#}
+{% macro steps(items) -%}
+<ol class="el-steps">
+{%- for item in items %}<li class="el-steps__step"><span class="el-steps__number">{{ loop.index }}</span><h3 class="el-heading">{{ item.heading | inline }}</h3><p class="el-steps__text">{{ item.text | inline }}</p></li>{% endfor -%}
+</ol>
+{%- endmacro %}
+
+{#- Cards: a heading over its text, on the surface colour. -#}
+{% macro cards(items) -%}
+<div class="el-cards">
+{%- for item in items %}<div class="el-cards__card"><h3 class="el-heading">{{ item.heading | inline }}</h3><div class="el-text">{{ item.text | block }}</div></div>{% endfor -%}
+</div>
+{%- endmacro %}

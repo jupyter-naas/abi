@@ -1,0 +1,14 @@
+{
+  "theme": "default",
+  "slots": {
+    "title": 95,
+    "lead": 133,
+    "header_1": 26,
+    "body_1": 291,
+    "header_2": 26,
+    "body_2": 291,
+    "header_3": 26,
+    "body_3": 291,
+    "source": 137
+  }
+}

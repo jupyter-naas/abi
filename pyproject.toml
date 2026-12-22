@@ -114,6 +114,10 @@ dev = [
     "coverage>=7.10.7",
     "coverage-badge>=1.1.2",
     "types-protobuf",
+    # Headless Chromium for the Slides layouts: capacity measurement and the stress
+    # gallery (naas_abi.apps.nexus.slides.measure). Not a runtime dependency yet:
+    # the render check of #2205 adds Chromium to the image.
+    "playwright>=1.49",
 ]
 
 [tool.mypy]

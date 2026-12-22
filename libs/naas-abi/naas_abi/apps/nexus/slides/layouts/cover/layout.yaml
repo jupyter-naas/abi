@@ -1,29 +1,27 @@
-# Sample spec, for the deck contract's fixtures (#2202): #2204 authors the real
-# layout and its measured capacities, and replaces this file.
 id: cover
 name: Cover
-description: Opens the deck with its title, a subtitle, a date or recipient and an optional picture.
+description: "Opens the deck: its title, a subtitle, a date or recipient and an optional picture."
 role: cover
 pptx_layout: Title Slide
 slots:
   title:
     kind: title
     required: true
-    capacity: 60
-    box: {x: 48, y: 248, w: 704, h: 128}
+    capacity: 63
+    box: {x: 48, y: 184, w: 681, h: 208}
     pptx: {type: ctrTitle, idx: 0}
   subtitle:
     kind: subtitle
-    capacity: 120
-    box: {x: 48, y: 392, w: 704, h: 64}
+    capacity: 166
+    box: {x: 48, y: 408, w: 681, h: 96}
     pptx: {type: subTitle, idx: 1}
   date:
     kind: caption
     description: Date or recipient
-    capacity: 60
-    box: {x: 48, y: 600, w: 704, h: 32}
+    capacity: 95
+    box: {x: 48, y: 624, w: 681, h: 24}
     pptx: {type: body, idx: 13}
   picture:
     kind: image
-    box: {x: 800, y: 48, w: 432, h: 624}
+    box: {x: 753, y: 48, w: 479, h: 568}
     pptx: {type: pic, idx: 14}

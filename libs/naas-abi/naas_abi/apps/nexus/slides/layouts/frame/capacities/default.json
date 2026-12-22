@@ -1,0 +1,8 @@
+{
+  "theme": "default",
+  "slots": {
+    "title": 95,
+    "lead": 133,
+    "source": 137
+  }
+}

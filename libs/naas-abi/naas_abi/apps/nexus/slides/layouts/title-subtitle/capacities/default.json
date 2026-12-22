@@ -1,0 +1,7 @@
+{
+  "theme": "default",
+  "slots": {
+    "title": 60,
+    "subtitle": 253
+  }
+}

@@ -58,7 +58,7 @@
       },
       {
         "id": "s6",
-        "layout": "three-columns",
+        "layout": "timeline",
         "slots": {
           "title": "Retention is the story",
           "body": "Nine customers in ten renewed."
@@ -86,12 +86,12 @@
     {
       "level": "structure",
       "rule": "unknown-layout",
-      "message": "slide s6: unknown layout \"three-columns\"",
+      "message": "slide s6: unknown layout \"timeline\"",
       "slide": "s6",
       "slot": null,
       "item": null,
       "limit": null,
-      "actual": "three-columns"
+      "actual": "timeline"
     }
   ]
 }

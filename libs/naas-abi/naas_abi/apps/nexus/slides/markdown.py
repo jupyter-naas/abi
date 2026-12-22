@@ -13,6 +13,7 @@ the link targets.
 
 from __future__ import annotations
 
+import html
 import re
 
 _LINK = re.compile(r"\[([^\]]*)\]\(([^)\s]*)\)")
@@ -100,3 +101,58 @@ def _inline_plain(text: str) -> str:
         chr(ord(c) - _SET_ASIDE) if ord(c) >= _SET_ASIDE else c for c in text
     )
     return " ".join(text.split())
+
+
+def inline_html(text: str) -> str:
+    """One line of the subset as HTML: ``<strong>``, ``<em>``, ``<a>``, the rest
+    escaped. A link to anything but http, https or mailto stays its text."""
+    text = _ESCAPE.sub(lambda match: chr(_SET_ASIDE + ord(match.group(1))), text)
+    text = html.escape(" ".join(text.split()), quote=True)
+
+    def link(match: re.Match[str]) -> str:
+        label, target = match.group(1), match.group(2)
+        if not target.startswith(_LINK_SCHEMES):
+            return label
+        return f'<a href="{target}">{label}</a>'
+
+    text = _LINK.sub(link, text)
+    text = _STRONG.sub(r"<strong>\2</strong>", text)
+    text = _EMPHASIS_STAR.sub(r"<em>\1</em>", text)
+    text = _EMPHASIS_UNDERSCORE.sub(r"<em>\1</em>", text)
+    return "".join(
+        html.escape(chr(ord(c) - _SET_ASIDE)) if ord(c) >= _SET_ASIDE else c
+        for c in text
+    )
+
+
+def block_html(text: str) -> str:
+    """Paragraphs and bullets as ``<p>`` and ``<ul><li>``: a blank line ends a
+    paragraph, the lines of one paragraph join with a space, consecutive bullets
+    make one list."""
+    parts: list[str] = []
+    paragraph: list[str] = []
+    bullets: list[str] = []
+
+    def flush() -> None:
+        if paragraph:
+            parts.append(f"<p>{inline_html(' '.join(paragraph))}</p>")
+            paragraph.clear()
+        if bullets:
+            items = "".join(f"<li>{inline_html(item)}</li>" for item in bullets)
+            parts.append(f"<ul>{items}</ul>")
+            bullets.clear()
+
+    for raw in text.replace("\r\n", "\n").split("\n"):
+        line = raw.strip()
+        if not line:
+            flush()
+        elif _BULLET.match(line):
+            if paragraph:
+                flush()
+            bullets.append(_BULLET.sub("", line, count=1))
+        else:
+            if bullets:
+                flush()
+            paragraph.append(line)
+    flush()
+    return "".join(parts)

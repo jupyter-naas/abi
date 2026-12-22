@@ -35,6 +35,7 @@ class SlotKind(str, Enum):
     TITLE = "title"
     SUBTITLE = "subtitle"
     LEAD = "lead"
+    HEADING = "heading"
     TEXT = "text"
     BULLETS = "bullets"
     IMAGE = "image"
@@ -49,6 +50,7 @@ INLINE_KINDS = frozenset(
         SlotKind.TITLE,
         SlotKind.SUBTITLE,
         SlotKind.LEAD,
+        SlotKind.HEADING,
         SlotKind.FIGURE,
         SlotKind.CAPTION,
     }

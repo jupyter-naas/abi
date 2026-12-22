@@ -1,0 +1,16 @@
+{
+  "theme": "default",
+  "slots": {
+    "title": 95,
+    "lead": 133,
+    "figure_1": 8,
+    "label_1": 95,
+    "figure_2": 8,
+    "label_2": 95,
+    "figure_3": 8,
+    "label_3": 95,
+    "figure_4": 8,
+    "label_4": 95,
+    "source": 137
+  }
+}

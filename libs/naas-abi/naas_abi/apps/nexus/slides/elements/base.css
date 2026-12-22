@@ -1,0 +1,41 @@
+/* The canvas, the slot boxes and the type steps derived from the theme's scale.
+   Every value below is a theme role (--slide-*) or derived from one; the boxes'
+   positions come from the layout spec, as inline styles. */
+html, body { margin: 0; padding: 0; background: var(--slide-surface); }
+.deck {
+  display: flex; flex-direction: column; align-items: center; gap: 24px;
+  padding: 24px 0; margin: 0;
+}
+.slide {
+  /* The steps of the type scale that are not in theme.json: a display title
+     one and a half times the slide title. */
+  --el-size-display: calc(var(--slide-size-title) * 1.5);
+  position: relative; flex: none; box-sizing: border-box;
+  width: 1280px; height: 720px; overflow: hidden;
+  background: var(--slide-background); color: var(--slide-ink);
+  font-family: var(--slide-font-body); font-size: var(--slide-size-body);
+  line-height: var(--slide-line-body);
+  font-kerning: normal; text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  overflow-wrap: break-word; hyphens: manual;
+}
+.slide * { box-sizing: border-box; }
+.slide h1, .slide h2, .slide h3, .slide p, .slide ul, .slide ol,
+.slide figure, .slide blockquote { margin: 0; padding: 0; }
+.slide a { color: var(--slide-link); text-decoration: underline; text-underline-offset: 0.12em; }
+.slide strong { font-weight: 700; }
+.slide em { font-style: italic; }
+.slot {
+  position: absolute; display: flex; flex-direction: column;
+  justify-content: flex-start; overflow: hidden;
+}
+.slot > * { flex: none; }
+.slot--bottom { justify-content: flex-end; }
+.slot--center { text-align: center; }
+@media print {
+  @page { size: 13.333in 7.5in; margin: 0; }
+  html, body { background: none; }
+  .deck { display: block; padding: 0; }
+  .slide { break-after: page; }
+  .slide:last-child { break-after: auto; }
+}

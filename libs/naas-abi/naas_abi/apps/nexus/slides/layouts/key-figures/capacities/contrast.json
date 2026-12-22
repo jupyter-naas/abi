@@ -1,0 +1,16 @@
+{
+  "theme": "contrast",
+  "slots": {
+    "title": 104,
+    "lead": 133,
+    "figure_1": 9,
+    "label_1": 95,
+    "figure_2": 9,
+    "label_2": 95,
+    "figure_3": 9,
+    "label_3": 95,
+    "figure_4": 9,
+    "label_4": 95,
+    "source": 137
+  }
+}
