@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { Plus, Save } from 'lucide-react';
@@ -267,7 +267,18 @@ export default function PlatformLanguagePage() {
                 {paged.pageRows.map((row) => (
                   <tr key={row.key} data-key={row.key}>
                     <td>
-                      <p className="platform-language-key">{row.key}</p>
+                      <p className="platform-language-key">
+                        {row.key.split('.').map((part, index) => (
+                          <Fragment key={index}>
+                            {index > 0 ? (
+                              <>
+                                .<wbr />
+                              </>
+                            ) : null}
+                            {part}
+                          </Fragment>
+                        ))}
+                      </p>
                       <p className="platform-language-section">{t(`sections.${row.section}`)}</p>
                     </td>
                     {sources.languages.map(({ code, name }) => {
