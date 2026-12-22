@@ -281,7 +281,9 @@ def _slot_placer(
             classes.append(f"slot--{anchor}")
         if align != "start":
             classes.append(f"slot--{align}")
-        return Markup(
+        # The slot's name and options come from the locked template, its box from the
+        # spec, and ``inner`` from an autoescaped macro: no deck text is unescaped.
+        return Markup(  # nosec B704
             f'<div class="{" ".join(classes)}" data-slot="{name}"'
             f' data-kind="{slot_spec.kind.value}" data-fit'
             f' style="{box_style(slot_spec.box)}">{inner}</div>'
@@ -384,6 +386,7 @@ def _environment(layout_dirs: tuple[str, ...]) -> Environment:
         trim_blocks=True,
         lstrip_blocks=True,
     )
-    env.filters["inline"] = lambda value: Markup(inline_html(str(value)))
-    env.filters["block"] = lambda value: Markup(block_html(str(value)))
+    # inline_html and block_html escape the text and emit only the subset's tags.
+    env.filters["inline"] = lambda value: Markup(inline_html(str(value)))  # nosec B704
+    env.filters["block"] = lambda value: Markup(block_html(str(value)))  # nosec B704
     return env
