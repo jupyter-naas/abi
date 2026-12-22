@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { useText } from '@/i18n/message';
@@ -264,7 +264,7 @@ export function OntologyDictionaryEntry({
                 <TermLinksField key={field} id={`term-${field}`} label={t(field)} values={editor.draft[field]} options={options.classes} names={names} onChange={(values) => editor.set({ [field]: values })} />
               ))}
               {([['domain', term.domain], ['range', term.range], ['inverse', term.inverse]] as const).map(([field, links]) => links?.length && !(editor && field !== 'inverse' && isPropertyTerm(term.type))
-                ? profileField(`term-${field}`, t(field), renderLinks(links, field === 'inverse' ? 'relationship' : undefined))
+                ? <Fragment key={field}>{profileField(`term-${field}`, t(field), renderLinks(links, field === 'inverse' ? 'relationship' : undefined))}</Fragment>
                 : null)}
             </div>
           </Card>
