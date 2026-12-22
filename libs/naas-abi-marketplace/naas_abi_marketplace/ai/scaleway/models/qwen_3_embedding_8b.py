@@ -12,7 +12,7 @@ _cfg = ABIModule.get_instance().configuration
 
 
 class Qwen3Embedding8BModel(ModelDefinition):
-    CANONICAL_ID = CanonicalModelId.QWEN_3_EMBEDDING_8B
+    CANONICAL_ID = CanonicalModelId.QWEN3_EMBEDDING_8B
     MODEL_ID = "qwen3-embedding-8b"
     PROVIDER = ModelProvider.SCALEWAY
 

@@ -88,9 +88,8 @@ class CanonicalModelId(StrEnum):
     # Embedding — Nomic family
     NOMIC_EMBED_TEXT = "nomic-embed-text"
 
-    # Embedding — BAAI and Qwen families
+    # Embedding — BAAI family
     BGE_MULTILINGUAL_GEMMA2 = "bge-multilingual-gemma2"
-    QWEN_3_EMBEDDING_8B = "qwen3-embedding-8b"
 
     # Chat — Amazon family
     NOVA_PRO = "nova-pro"
@@ -134,8 +133,6 @@ class CanonicalModelId(StrEnum):
 
     # Chat — DeepSeek family
     DEEPSEEK_V3_2 = "deepseek-v3.2"
-    DEEPSEEK_V4_FLASH = "deepseek-v4-flash"
-    DEEPSEEK_V4_1_FLASH = "deepseek-v4.1-flash"
 
     # Chat — Z.ai family
     GLM_5_3 = "glm-5.3"

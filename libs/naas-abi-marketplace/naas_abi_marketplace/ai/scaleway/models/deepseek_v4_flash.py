@@ -12,7 +12,7 @@ _cfg = ABIModule.get_instance().configuration
 
 
 class DeepSeekV4FlashModel(ModelDefinition):
-    CANONICAL_ID = CanonicalModelId.DEEPSEEK_V4_FLASH
+    CANONICAL_ID = CanonicalModelId.DEEPSEEK_V4_FLASH_0731
     MODEL_ID = "deepseek-v4-flash-0731"
     PROVIDER = ModelProvider.SCALEWAY
 

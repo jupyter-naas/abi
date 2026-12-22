@@ -21,8 +21,8 @@ from naas_abi_core.services.model_registry.ModelRegistryService import (
 )
 
 CHAT_MODELS = {
-    CanonicalModelId.DEEPSEEK_V4_FLASH: "deepseek-v4-flash-0731",
-    CanonicalModelId.DEEPSEEK_V4_1_FLASH: "deepseek-v4.1-flash-1017",
+    CanonicalModelId.DEEPSEEK_V4_FLASH_0731: "deepseek-v4-flash-0731",
+    CanonicalModelId.DEEPSEEK_V4_1_FLASH_1017: "deepseek-v4.1-flash-1017",
     CanonicalModelId.GEMMA_4_26B_A4B_IT: "gemma-4-26b-a4b-it",
     CanonicalModelId.GLM_5_3: "glm-5.3",
     CanonicalModelId.GPT_OSS_120B: "gpt-oss-120b",
@@ -37,7 +37,7 @@ CHAT_MODELS = {
 
 EMBEDDING_MODELS = {
     CanonicalModelId.BGE_MULTILINGUAL_GEMMA2: ("bge-multilingual-gemma2", 3584),
-    CanonicalModelId.QWEN_3_EMBEDDING_8B: ("qwen3-embedding-8b", 4096),
+    CanonicalModelId.QWEN3_EMBEDDING_8B: ("qwen3-embedding-8b", 4096),
 }
 
 
