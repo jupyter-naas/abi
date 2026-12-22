@@ -31,7 +31,9 @@ from rdflib.query import ResultRow
 
 # Bump when the schema of what the pipeline writes changes (so old signatures
 # from older code versions trigger a rebuild even if inputs look identical).
-_SIGNATURE_VERSION = "1"
+# 2: workspace ontologies are not knowledge graphs (#2199): one rebuild takes back
+#    what earlier ones registered for them.
+_SIGNATURE_VERSION = "2"
 
 _CCO = Namespace("https://www.commoncoreontologies.org/")
 _CCO_ORGANIZATION = _CCO["ont00001180"]
