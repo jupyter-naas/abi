@@ -6,6 +6,13 @@ from naas_abi.apps.nexus.slides.theme import color_map, resolve_roles, to_theme1
 from naas_abi.apps.nexus.slides.theme.ooxml import DRAWINGML
 
 A = {"a": DRAWINGML}
+
+
+def _parse(xml: bytes) -> ET.Element:
+    # The XML is this module's own output, not untrusted input.
+    return ET.fromstring(xml)  # nosec B314
+
+
 SLOTS = (
     ["dk1", "lt1", "dk2", "lt2"]
     + [f"accent{i}" for i in range(1, 7)]
@@ -14,14 +21,14 @@ SLOTS = (
 
 
 def _scheme(xml: bytes) -> dict[str, str]:
-    root = ET.fromstring(xml)
+    root = _parse(xml)
     scheme = root.find("a:themeElements/a:clrScheme", A)
     assert scheme is not None
     return {child.tag.split("}")[1]: child[0].get("val") for child in scheme}
 
 
 def _fonts(xml: bytes) -> tuple[str, str]:
-    root = ET.fromstring(xml)
+    root = _parse(xml)
     major = root.find("a:themeElements/a:fontScheme/a:majorFont/a:latin", A)
     minor = root.find("a:themeElements/a:fontScheme/a:minorFont/a:latin", A)
     return major.get("typeface"), minor.get("typeface")
@@ -61,7 +68,7 @@ def test_the_dark_brand_theme1_swaps_the_pairs(dark_theme) -> None:
 
 
 def test_theme1_has_the_parts_powerpoint_requires(light_theme) -> None:
-    root = ET.fromstring(to_theme1_xml(light_theme))
+    root = _parse(to_theme1_xml(light_theme))
     assert root.tag == f"{{{DRAWINGML}}}theme" and root.get("name") == "Acme"
     elements = root.find("a:themeElements", A)
     assert [c.tag.split("}")[1] for c in elements] == [
