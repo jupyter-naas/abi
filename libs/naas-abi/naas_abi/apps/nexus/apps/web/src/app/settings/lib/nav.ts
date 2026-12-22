@@ -3,6 +3,7 @@ import {
   ServerCog,
   Activity,
   Archive,
+  BarChart3,
   Blocks,
   Bot,
   BrainCircuit,
@@ -54,6 +55,7 @@ import {
   systemViewPath,
   type SystemView,
 } from '../system/system-tabs';
+import { PLATFORM_ANALYTICS_PATH } from '../analytics/analytics-path';
 import { PLATFORM_WORKFLOWS_PATH } from '../resources/workflows/workflows-path';
 import { PLATFORM_DRIVES_PATH } from '../drives/drives-model';
 import { PLATFORM_GENERAL_PATH } from '../general/general-model';
@@ -233,6 +235,15 @@ export const USERS_ITEM: PlatformSettingsNavItem = {
   needs: { anyOf: ['nexus:ListUsers', 'iam:ListAttachments'] },
 };
 
+/** The platform's usage across every organization, as an organization's Analytics shows its own. */
+export const ANALYTICS_ITEM: PlatformSettingsNavItem = {
+  id: 'analytics',
+  labelKey: 'analytics',
+  href: PLATFORM_ANALYTICS_PATH,
+  icon: BarChart3,
+  needs: READ_SYSTEM,
+};
+
 /** The storage backends: where the platform stores files (read-only). */
 /** Resources › Workflows: every workflow and pipeline of the modules, read only. */
 export const WORKFLOWS_ITEM: PlatformSettingsNavItem = {
@@ -335,7 +346,7 @@ export const DIAGRAMS_ITEM: PlatformSettingsNavItem = {
 
 // Discovery sits by Modules and Bus by NATS: each shows the same things as its neighbour,
 // until the two pages are one.
-/** Pages that keep the shell's padding (Administration: General, Organizations, Users;
+/** Pages that keep the shell's padding (Administration: General, Organizations, Users, Analytics;
  * Resources › Drives; and Access). The other pages (System, Activity, Resources, Data)
  * lay out their own panes with their own padding; Nexus tables have their own layout.
  * No page is width-capped anymore: the centered column is retired everywhere. */
@@ -344,6 +355,7 @@ const PADDED_ITEM_IDS: ReadonlySet<string> = new Set([
   THEME_ITEM.id,
   ORGANIZATIONS_ITEM.id,
   USERS_ITEM.id,
+  ANALYTICS_ITEM.id,
   DRIVES_ITEM.id,
   WORKFLOWS_ITEM.id,
   MODELS_ITEM.id,
@@ -361,7 +373,7 @@ export const platformSettingsGroups: PlatformSettingsNavGroupDef[] = [
   {
     // No heading: the Platform tab names it, as an organization's first group.
     labelKey: null,
-    items: [GENERAL_ITEM, THEME_ITEM, ORGANIZATIONS_ITEM, USERS_ITEM, GROUPS_ITEM],
+    items: [GENERAL_ITEM, THEME_ITEM, ORGANIZATIONS_ITEM, USERS_ITEM, GROUPS_ITEM, ANALYTICS_ITEM],
   },
   {
     labelKey: 'access',

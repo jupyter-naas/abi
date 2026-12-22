@@ -47,6 +47,9 @@ API_PREFIX = "/api/"
 # IAM's admin reads that take a ``scope`` (a place, by IAM's name): the workspace's Roles & permissions
 # pages call them with the container they manage.
 IAM_ADMIN_PREFIX = "/api/iam/admin/"
+# The platform's own reads: outside every view, whatever they are filtered by (the
+# platform's analytics take a ``workspace_id``, and answer about every organization).
+PLATFORM_ADMIN_PREFIX = "/api/admin/"
 
 # Writes that end the view, or the session it runs on: (method, route template).
 STOP_ROUTE = ("DELETE", "/api/iam/view-as")
@@ -222,6 +225,8 @@ def classify(
         method == "HEAD" and ("GET", route.path) in ANSWERED_WITHOUT_A_WORKSPACE
     ):
         return Verdict.LISTED
+    if route.path.startswith(PLATFORM_ADMIN_PREFIX):
+        return Verdict.OUTSIDE
     named: list[str] = []
     if "workspace_id" in route.param_convertors:
         named.append(str(path_params.get("workspace_id", "")))

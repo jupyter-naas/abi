@@ -335,6 +335,7 @@ assistant) and the names of modules stay as they are.
 | Members, Users | Membres, Utilisateurs |
 | Policies, Groups | Permissions, Groupes |
 | Activity | Activité |
+| Analytics (the page) | Analytique |
 | API key | Clé API |
 | Identity provider | Fournisseur d’identité |
 | Sign in, Sign out | Se connecter, Se déconnecter |
