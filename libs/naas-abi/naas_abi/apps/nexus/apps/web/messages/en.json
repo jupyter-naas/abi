@@ -1559,7 +1559,7 @@
       "language": {
         "title": "Language",
         "description": "Your own language. Not set follows your workspace, then your organization.",
-        "hint": "Saving reloads the page in the new language. The choice is saved to your account.",
+        "hint": "Choosing a language reloads the page in it. The choice is saved to your account.",
         "pseudo": "Pseudo-language (development)",
         "saveFailed": "Could not save your language to your account",
         "notSet": "Not set"

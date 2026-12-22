@@ -1559,7 +1559,7 @@
       "language": {
         "title": "Langue",
         "description": "Votre propre langue. Non définie, c’est celle de votre espace de travail, puis de votre organisation.",
-        "hint": "L’enregistrement recharge la page dans la nouvelle langue. Le choix est enregistré sur votre compte.",
+        "hint": "Choisir une langue recharge la page dans cette langue. Le choix est enregistré sur votre compte.",
         "pseudo": "Pseudo-langue (développement)",
         "saveFailed": "Impossible d’enregistrer votre langue sur votre compte",
         "notSet": "Non définie"
