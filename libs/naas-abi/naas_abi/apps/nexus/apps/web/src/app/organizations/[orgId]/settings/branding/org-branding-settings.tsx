@@ -16,6 +16,7 @@ import {
   Moon,
   Palette,
   PanelBottom,
+  Presentation,
   RectangleHorizontal,
   Square,
   Sun,
@@ -27,6 +28,12 @@ import type { ReactNode } from 'react';
 import { useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
 import { accentProblem } from '@/lib/accent-contrast';
+import {
+  accentsDraft,
+  accentsPayload,
+  fetchOrganizationSlidesTheme,
+  type SlidesTheme,
+} from '@/lib/slides-theme';
 import { AccentTooLight } from '@/components/settings/color-choices';
 import { useOrganizationStore, type Organization } from '@/stores/organization';
 import { authFetch } from '@/stores/auth';
@@ -36,6 +43,7 @@ import { buttonVariants } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
 import { Card } from '@/components/ui/card';
 import '../components/org-settings-components.css';
+import { DeckThemeFields, type DeckLogoKind, type DeckThemeDraft } from './deck-theme-fields';
 import './branding.css';
 
 // The fields of the other settings pages (Organization › General).
@@ -99,7 +107,21 @@ type BrandingSnapshot = {
   loginCardMaxWidth: string;
   loginCardPadding: string;
   defaultTheme: string;
+  /** The deck theme fields (#2203), as JSON: one value to compare. */
+  deckTheme: string;
 };
+
+function deckDraftFromOrg(org: Organization): DeckThemeDraft {
+  return {
+    paletteInk: org.paletteInk || '',
+    paletteBackground: org.paletteBackground || '',
+    paletteAccents: accentsDraft(org.paletteAccents),
+    headingFont: org.headingFont || '',
+    bodyFont: org.bodyFont || '',
+    logoLightUrl: org.logoLightUrl || '',
+    logoDarkUrl: org.logoDarkUrl || '',
+  };
+}
 
 function snapshotFromOrg(org: Organization): BrandingSnapshot {
   return {
@@ -122,6 +144,7 @@ function snapshotFromOrg(org: Organization): BrandingSnapshot {
     loginCardMaxWidth: org.loginCardMaxWidth || '',
     loginCardPadding: org.loginCardPadding || '',
     defaultTheme: org.defaultTheme || '',
+    deckTheme: JSON.stringify(deckDraftFromOrg(org)),
   };
 }
 
@@ -194,6 +217,17 @@ export const OrgBrandingSettings = forwardRef<
   const [loginCardMaxWidth, setLoginCardMaxWidth] = useState('');
   const [loginCardPadding, setLoginCardPadding] = useState('');
   const [defaultTheme, setDefaultTheme] = useState('');
+  const [deck, setDeck] = useState<DeckThemeDraft>(() => ({
+    paletteInk: '',
+    paletteBackground: '',
+    paletteAccents: accentsDraft(null),
+    headingFont: '',
+    bodyFont: '',
+    logoLightUrl: '',
+    logoDarkUrl: '',
+  }));
+  const [derivedTheme, setDerivedTheme] = useState<SlidesTheme | null>(null);
+  const [uploadingDeck, setUploadingDeck] = useState<DeckLogoKind | null>(null);
   const baselineRef = useRef<BrandingSnapshot | null>(null);
 
   const [uploadingSquare, setUploadingSquare] = useState(false);
@@ -206,6 +240,14 @@ export const OrgBrandingSettings = forwardRef<
   useEffect(() => {
     void fetchOrganizations();
   }, [fetchOrganizations]);
+
+  // What decks get for the fields left on Auto: the theme derived from the saved branding.
+  const refreshDerivedTheme = useCallback(async () => {
+    setDerivedTheme(await fetchOrganizationSlidesTheme(orgId));
+  }, [orgId]);
+  useEffect(() => {
+    void refreshDerivedTheme();
+  }, [refreshDerivedTheme]);
 
   const applySnapshot = useCallback((snapshot: BrandingSnapshot) => {
     setPrimaryColor(snapshot.primaryColor);
@@ -227,6 +269,7 @@ export const OrgBrandingSettings = forwardRef<
     setLoginCardMaxWidth(snapshot.loginCardMaxWidth);
     setLoginCardPadding(snapshot.loginCardPadding);
     setDefaultTheme(snapshot.defaultTheme);
+    setDeck(JSON.parse(snapshot.deckTheme) as DeckThemeDraft);
     baselineRef.current = snapshot;
   }, []);
 
@@ -256,6 +299,7 @@ export const OrgBrandingSettings = forwardRef<
     loginCardMaxWidth,
     loginCardPadding,
     defaultTheme,
+    deckTheme: JSON.stringify(deck),
   });
 
   const isDirty = useCallback(() => {
@@ -285,6 +329,7 @@ export const OrgBrandingSettings = forwardRef<
     loginCardMaxWidth,
     loginCardPadding,
     defaultTheme,
+    deck,
   ]);
 
   useEffect(() => {
@@ -313,9 +358,18 @@ export const OrgBrandingSettings = forwardRef<
       showPoweredBy,
       loginFooterText: loginFooterText || undefined,
       defaultTheme: defaultTheme || undefined,
+      // Null clears a deck field: it is derived again.
+      paletteInk: deck.paletteInk || null,
+      paletteBackground: deck.paletteBackground || null,
+      paletteAccents: accentsPayload(deck.paletteAccents),
+      headingFont: deck.headingFont || null,
+      bodyFont: deck.bodyFont || null,
+      logoLightUrl: deck.logoLightUrl || null,
+      logoDarkUrl: deck.logoDarkUrl || null,
     });
     if (updated) {
       applySnapshot(snapshotFromOrg(updated));
+      void refreshDerivedTheme();
       window.dispatchEvent(new CustomEvent('org-branding-updated'));
       return true;
     }
@@ -343,7 +397,9 @@ export const OrgBrandingSettings = forwardRef<
     showPoweredBy,
     loginFooterText,
     defaultTheme,
+    deck,
     applySnapshot,
+    refreshDerivedTheme,
   ]);
 
   useImperativeHandle(ref, () => ({ save, isDirty }), [save, isDirty]);
@@ -352,8 +408,10 @@ export const OrgBrandingSettings = forwardRef<
     return <div className="org-settings-loading">{t('loadingBranding')}</div>;
   }
 
-  /** Upload a square or a wide logo: the API stores it and answers its URL. */
-  const uploadLogo = async (kind: 'square' | 'rectangle', input: HTMLInputElement) => {
+  const resolveApiUrl = (url: string) => (url.startsWith('/') ? `${API_BASE}${url}` : url);
+
+  /** Upload a logo (square, wide, or a deck's light or dark one): the API stores it and answers its URL. */
+  const uploadLogo = async (kind: 'square' | 'rectangle' | DeckLogoKind, input: HTMLInputElement) => {
     const file = input.files?.[0];
     if (!file) return;
     setUploadError(null);
@@ -362,7 +420,11 @@ export const OrgBrandingSettings = forwardRef<
       input.value = '';
       return;
     }
-    const setUploading = kind === 'square' ? setUploadingSquare : setUploadingRect;
+    const setUploading = (on: boolean) => {
+      if (kind === 'square') setUploadingSquare(on);
+      else if (kind === 'rectangle') setUploadingRect(on);
+      else setUploadingDeck(on ? kind : null);
+    };
     setUploading(true);
     try {
       const fd = new FormData();
@@ -376,8 +438,15 @@ export const OrgBrandingSettings = forwardRef<
         throw new Error(err.detail || t('upload.failed'));
       }
       const data = await res.json();
+      if (kind === 'light' || kind === 'dark') {
+        const url: string | undefined = data[`logo_${kind}_url`];
+        if (url) setDeck((current) => ({ ...current, [kind === 'light' ? 'logoLightUrl' : 'logoDarkUrl']: resolveApiUrl(url) }));
+        await fetchOrganizations();
+        void refreshDerivedTheme();
+        return;
+      }
       const url: string | undefined = kind === 'square' ? data.logo_url : data.logo_rectangle_url;
-      const full = url?.startsWith('/') ? `${API_BASE}${url}` : url;
+      const full = url ? resolveApiUrl(url) : url;
       if (full) (kind === 'square' ? setLogoUrl : setLogoRectangleUrl)(full);
       await fetchOrganizations();
     } catch (err: unknown) {
@@ -546,6 +615,17 @@ export const OrgBrandingSettings = forwardRef<
             <p className={hintClass}>{t('font.urlHint')}</p>
           </div>
         </div>
+      </Section>
+
+      <Section icon={Presentation} title={t('deck.title')} description={t('deck.description')}>
+        <DeckThemeFields
+          draft={deck}
+          derived={derivedTheme}
+          uploading={uploadingDeck}
+          resolveUrl={resolveApiUrl}
+          onChange={(patch) => setDeck((current) => ({ ...current, ...patch }))}
+          onUpload={(kind, input) => void uploadLogo(kind, input)}
+        />
       </Section>
 
       <Section icon={Wallpaper} title={t('background.title')}>

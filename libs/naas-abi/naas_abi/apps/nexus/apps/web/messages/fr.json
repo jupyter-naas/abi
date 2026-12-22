@@ -2142,7 +2142,7 @@
       "browse": "Parcourir toute la bibliothèque",
       "loadMore": "Charger plus ({shown} sur {total})",
       "uploadHint": "Importez une image carrée. PNG, JPG, GIF, WEBP, SVG ou AVIF. {size} Mo maximum.",
-      "uploading": "Import…",
+      "uploading": "Importation…",
       "choose": "Choisir une image",
       "saveUrl": "Enregistrer l’URL",
       "savePath": "Enregistrer le chemin"
@@ -7931,6 +7931,29 @@
           "url": "URL de la police",
           "urlPlaceholder": "https://p.typekit.net/... ou URL CSS Google Fonts",
           "urlHint": "Facultatif : URL de la feuille de style qui charge la police (Typekit, Google Fonts)"
+        },
+        "deck": {
+          "title": "Présentations",
+          "description": "Le thème de chaque présentation. Ce qui reste sur Auto suit les couleurs, la police et les logos de votre marque.",
+          "palette": "Palette",
+          "ink": "Encre",
+          "background": "Fond",
+          "accent": "Accent {n}",
+          "auto": "Auto",
+          "reset": "Réinitialiser",
+          "paletteHint": "Le texte reste lisible : une couleur trop claire pour du texte sur le fond sert d’aplat sous l’encre.",
+          "headingFont": "Police des titres",
+          "bodyFont": "Police du texte",
+          "fontAuto": "Automatique ({font})",
+          "fontHint": "Polices Office uniquement, pour que l’export PowerPoint soit le même sur tous les ordinateurs.",
+          "logoLight": "Logo sur fond clair",
+          "logoDark": "Logo sur fond sombre",
+          "logoNone": "Pas de logo",
+          "logoLightHint": "Tant que vous n’en importez pas : le logo large, sinon le logo carré.",
+          "logoDarkHint": "Les diapositives sombres n’affichent pas de logo tant que vous n’en importez pas.",
+          "upload": "Importer",
+          "uploading": "Importation…",
+          "remove": "Retirer"
         },
         "background": {
           "title": "Arrière-plan de la page de connexion",
