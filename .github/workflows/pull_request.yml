@@ -115,6 +115,27 @@ jobs:
         if: always()
         run: uv run python -m naas_abi.apps.nexus.apps.api.app.services.iam.action_coverage
 
+  # The Slides deck contract (docs/adr/20261222_nexus_slides_deck_contract.md): the
+  # files generated from the layout specs are up to date, a valid deck passes, and
+  # each check keeps its exact report.
+  slides-contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          enable-cache: true
+          python-version: '3.12'
+      - name: Install dependencies
+        run: uv sync --python 3.12
+      - name: The generated files are those of the layout specs
+        run: uv run python -m naas_abi.apps.nexus.slides.generate --check
+      - name: The deck contract and the presentation ontology
+        run: |
+          uv run pytest -q -c /dev/null --rootdir libs/naas-abi \
+            libs/naas-abi/naas_abi/apps/nexus/slides \
+            libs/naas-abi/naas_abi/ontologies/modules/PresentationOntology_test.py
+
   # The Nexus web app's vitest suite (`pnpm test`): every *.test.ts under src/
   # runs on vitest, none on node:test.
   nexus-web-tests:
