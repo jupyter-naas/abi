@@ -403,6 +403,15 @@ aside.glass :focus-visible {
   @apply outline-none ring-0;
 }
 
+/* Database view bar (tabs, Search, Filter, Sort, ⋯): no coloured ring on a focused button,
+   like the rail and the app menus. */
+[data-view-bar] button:focus-visible {
+  outline: none !important;
+  --tw-ring-offset-shadow: 0 0 #0000 !important;
+  --tw-ring-shadow: 0 0 #0000 !important;
+  box-shadow: none !important;
+}
+
 /*
  * Radix DropdownMenu content is portaled under body, so the app-menu-bar
  * rule above never reaches it. Global :focus-visible { ring-2 ring-ring/30 }

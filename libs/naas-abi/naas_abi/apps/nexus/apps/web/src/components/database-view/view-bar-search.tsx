@@ -2,7 +2,8 @@
 
 /**
  * The database view bar's Search: a field on a wide screen; on a phone, an icon that opens
- * the field. A filled query keeps the field open so the text stays visible.
+ * the field. A filled query keeps the field open so the text stays visible. `onExpandedChange`
+ * says when a phone shows the field, so the bar can give it the room of the tabs.
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Search } from 'lucide-react';
@@ -18,6 +19,7 @@ export function ViewBarSearch({
   inputClassName,
   className,
   children,
+  onExpandedChange,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -27,12 +29,19 @@ export function ViewBarSearch({
   className?: string;
   /** Drawn under the open field (Graph Explore's hits). */
   children?: ReactNode;
+  /** True while a phone shows the field instead of the icon. */
+  onExpandedChange?: (expanded: boolean) => void;
 }) {
   const isMobile = useIsMobile();
   const [open, setOpen] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const showField = !isMobile || open || value.length > 0;
   const name = ariaLabel ?? placeholder;
+  const expanded = isMobile && showField;
+
+  useEffect(() => {
+    onExpandedChange?.(expanded);
+  }, [expanded, onExpandedChange]);
 
   useEffect(() => {
     if (open && showField) input.current?.focus();

@@ -66,6 +66,19 @@ describe('ViewBarSearch on a phone', () => {
     expect(mounted.host.querySelector('button[aria-label="Search"]')).toBeNull();
   });
 
+  it('says when the field is shown instead of the icon', async () => {
+    const seen: boolean[] = [];
+    function Reported() {
+      const [value, setValue] = useState('');
+      return createElement(ViewBarSearch, { value, onChange: setValue, onExpandedChange: (open: boolean) => seen.push(open) });
+    }
+    mounted = await mount(Reported, {});
+    await mounted.click(mounted.host.querySelector('button[aria-label="Search"]'));
+    mounted.host.querySelector<HTMLInputElement>('input[placeholder="Search"]')!.blur();
+    await mounted.flush();
+    expect(seen).toEqual([false, true, false]);
+  });
+
   it('returns to the icon when an empty field is left', async () => {
     mounted = await mount(SearchBox, {});
     await mounted.click(mounted.host.querySelector('button[aria-label="Search"]'));
