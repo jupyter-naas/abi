@@ -536,13 +536,13 @@ class LocalGitAdapter(ISourceControlAdapter):
                 i += 2
             pathspec = (old_path, path) if old_path else (path,)
             patch = self._run(*options, "--", *pathspec, cwd=repo_path)
-            added, deleted = counts.get(path, (0, 0))
+            additions, deletions = counts.get(path, (0, 0))
             files.append(
                 DiffFile(
                     path=path,
                     status=_DIFF_STATUS.get(code[0], "modified"),
-                    additions=added,
-                    deletions=deleted,
+                    additions=additions,
+                    deletions=deletions,
                     patch=patch or None,
                     old_path=old_path,
                 )
