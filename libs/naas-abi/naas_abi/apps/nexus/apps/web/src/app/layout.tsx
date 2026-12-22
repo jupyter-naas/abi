@@ -17,7 +17,6 @@ import { fetchTenantBranding } from '@/lib/tenant-branding';
 import { IntlRootProvider } from '@/i18n/client-provider';
 import { LocaleSync } from '@/i18n/locale-sync';
 import { pickMessages, ROOT_NAMESPACES, type CatalogMessages } from '@/i18n/messages';
-import { readServerLocaleDefaults } from '@/i18n/request';
 import './globals.css';
 
 const inter = localFont({
@@ -131,11 +130,10 @@ export default async function RootLayout({
   // A browser with no theme stored yet starts in the platform's (the sign-in landing
   // and the pages outside a workspace); a workspace then applies its organization's.
   // Same cached request as generateMetadata.
-  const [{ defaultTheme }, locale, messages, localeDefaults] = await Promise.all([
+  const [{ defaultTheme }, locale, messages] = await Promise.all([
     fetchTenantBranding(),
     getLocale(),
     getMessages(),
-    readServerLocaleDefaults(),
   ]);
 
   return (
@@ -168,11 +166,11 @@ export default async function RootLayout({
           enableSystem
           disableTransitionOnChange
         >
-          {/* The page's language (D4) and the namespaces every page needs; a feature adds its own
+          {/* The page's language (D4, #2186) and the namespaces every page needs; a feature adds its own
               (IntlScope, src/i18n/README.md). */}
           <IntlRootProvider locale={locale} messages={pickMessages(messages as CatalogMessages, ROOT_NAMESPACES)}>
             <TenantProvider>
-              <LocaleSync platform={localeDefaults.platform} browser={localeDefaults.browser} />
+              <LocaleSync />
               <AuthSessionManager />
               <ViewBanner />
               <WebSocketProvider>

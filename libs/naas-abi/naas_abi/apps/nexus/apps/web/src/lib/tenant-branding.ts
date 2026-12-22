@@ -1,11 +1,10 @@
 import { cache } from 'react';
-import { isLocale, type Locale } from '@/i18n/config';
 
 const THEMES = new Set(['light', 'dark', 'system']);
-// Past it, a page renders with the defaults (title, light, the browser's language) rather than wait.
+// Past it, a page renders with the defaults (title, light) rather than wait.
 const TENANT_FETCH_TIMEOUT_MS = 2000;
 
-/** What the root layout and the language resolution read of `/api/tenant`, on the server. */
+/** What the root layout reads of `/api/tenant`, on the server. */
 export type TenantBranding = {
   /** The configuration's tab or Open Graph title; null: the catalog's. */
   title: string | null;
@@ -14,8 +13,6 @@ export type TenantBranding = {
   faviconUrl: string | null;
   logoUrl: string | null;
   defaultTheme: string | null;
-  /** The configuration's `tenant.default_language` (D4), when it is a language Nexus has. */
-  defaultLanguage: Locale | null;
 };
 
 export const FALLBACK_BRANDING: TenantBranding = {
@@ -25,7 +22,6 @@ export const FALLBACK_BRANDING: TenantBranding = {
   faviconUrl: null,
   logoUrl: null,
   defaultTheme: null,
-  defaultLanguage: null,
 };
 
 export function parseTenantBranding(data: Record<string, unknown>): TenantBranding {
@@ -38,13 +34,12 @@ export function parseTenantBranding(data: Record<string, unknown>): TenantBrandi
     logoUrl: text(data.logo_url),
     // Platform Settings: the configuration's `tenant.default_theme`.
     defaultTheme: typeof data.default_theme === 'string' && THEMES.has(data.default_theme) ? data.default_theme : null,
-    defaultLanguage: isLocale(data.default_language) ? data.default_language : null,
   };
 }
 
 /**
- * One read per request for the metadata, the viewport, the layout and the request's language: a
- * fetch with an abort signal is not deduplicated by Next.
+ * One read per request for the metadata, the viewport and the layout: a fetch with an abort signal
+ * is not deduplicated by Next.
  */
 // When `/api/tenant` failed, the defaults are kept this long before asking again, so an API that is
 // down does not cost every page the whole timeout.

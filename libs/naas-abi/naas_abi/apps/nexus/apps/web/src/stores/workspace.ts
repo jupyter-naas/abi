@@ -176,6 +176,8 @@ export interface Workspace {
   description?: string;
   /** Workspace group (Settings → General); empty shows under "Others". */
   group?: string;
+  /** Its language for the people who chose none (Settings → General); unset: its organization's. */
+  language?: string;
   /** Organization the workspace belongs to (Organization Settings links). */
   organizationId?: string;
   /** Its organization's name and slug: the Workspaces list groups by them. */
@@ -1555,6 +1557,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         slug: ws.slug || undefined,
         description: ws.description,
         group: ws.workspace_group || undefined,
+        language: ws.language || undefined,
         organizationId: ws.organization_id || undefined,
         organizationName: ws.organization_name || undefined,
         organizationSlug: ws.organization_slug || undefined,

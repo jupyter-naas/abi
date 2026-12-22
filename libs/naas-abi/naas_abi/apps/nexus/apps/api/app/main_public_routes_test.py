@@ -19,6 +19,18 @@ PUBLIC_ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/health"): "liveness probe",
     ("GET", "/api/tenant"): "branding for the login page",
     ("GET", "/api/organizations/slug/{slug}/branding"): "org login page branding",
+    (
+        "GET",
+        "/api/organizations/slug/{slug}/language",
+    ): "an organization's language code, for the first paint of its sign-in page",
+    (
+        "GET",
+        "/api/organizations/{org_id}/language",
+    ): "an organization's language code, for the first paint of its settings pages",
+    (
+        "GET",
+        "/api/workspaces/{workspace_id}/language",
+    ): "a workspace's effective language code, for the first paint of its pages",
     ("POST", "/api/iam/token"): "OAuth2 token endpoint: a personal API key is the credential",
     ("GET", "/api/auth/avatar/{filename}"): "avatar images used in <img> tags",
     ("GET", "/api/auth/oidc/providers"): "the identity providers a login page offers",

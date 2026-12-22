@@ -1558,10 +1558,11 @@
       },
       "language": {
         "title": "Language",
-        "description": "Select the language of the interface",
-        "hint": "Language changes are applied immediately and saved to your account.",
+        "description": "Your own language. Not set follows your workspace, then your organization.",
+        "hint": "Saving reloads the page in the new language. The choice is saved to your account.",
         "pseudo": "Pseudo-language (development)",
-        "saveFailed": "Could not save your language to your account"
+        "saveFailed": "Could not save your language to your account",
+        "notSet": "Not set"
       }
     },
     "usage": {
@@ -6499,6 +6500,12 @@
           "skill": "Skill: {name}",
           "analyticsHistory": "The analytics history of this workspace",
           "viewSessions": "{count, plural, one {# view-as session} other {# view-as sessions}} on this workspace"
+        },
+        "language": {
+          "title": "Language",
+          "label": "Language",
+          "notSet": "Not set",
+          "hint": "The language of Nexus in this workspace for people who have not chosen one in Account › Appearance. Not set follows the organization’s language. Saving reloads the page."
         }
       },
       "maps": {
@@ -7658,9 +7665,8 @@
       "general": {
         "language": {
           "title": "Language",
-          "label": "Default language",
-          "platformDefault": "The platform’s default",
-          "hint": "The language of Nexus in the organization’s workspaces for people who have not chosen one in Account › Appearance."
+          "label": "Language",
+          "hint": "The language of Nexus in the organization’s workspaces, for people who have not chosen one in Account › Appearance and whose workspace sets none. Saving reloads the page."
         },
         "identity": {
           "fields": {

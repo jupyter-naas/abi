@@ -17,9 +17,10 @@ import { LIMITS, auditPage, watchConsole } from './responsive-audit';
  * document are the workspace's first. A screen whose item is missing is skipped. Read-only: the
  * pages are only opened. Run it: AGENTS.md › Testing and verification › Responsive checks.
  *
- * `NEXUS_E2E_LANGUAGE` runs the same screens in another language (#2138): `fr` opens the browser in
- * French (its `Accept-Language`: an account whose own language is set keeps it), `en-XA` sets the
- * pseudo-language's cookie (development only). Each screen then also checks `<html lang>` and keeps a
+ * `NEXUS_E2E_LANGUAGE` runs the same screens in another language (#2138, #2186): the person's
+ * choice, set as the `nexus-language` cookie. `fr` needs an account that chose French (Account ›
+ * Appearance), which the page mirrors in that cookie; `en-XA` is the pseudo-language (development
+ * only, any account). Each screen then also checks `<html lang>` and keeps a
  * screenshot, `<language>-<screen>.png`, beside the test's results.
  */
 
@@ -57,10 +58,12 @@ let targets: Targets | undefined;
 
 const LANGUAGE = process.env.NEXUS_E2E_LANGUAGE || '';
 const PSEUDO = 'en-XA';
-// A language Nexus has comes from the browser; the pseudo-language only from its cookie.
-if (LANGUAGE && LANGUAGE !== PSEUDO) test.use({ locale: LANGUAGE });
+// The language is the person's choice (#2186): its cookie. The browser's language no longer counts
+// inside the app. A language Nexus has must also be the signed-in account's own (Account ›
+// Appearance), which the page mirrors in that cookie: an account that chose none clears it. The
+// pseudo-language is a browser's own and is never mirrored.
 test.beforeEach(async ({ context, baseURL }) => {
-  if (LANGUAGE === PSEUDO) await context.addCookies([{ name: 'nexus-language', value: PSEUDO, url: baseURL! }]);
+  if (LANGUAGE) await context.addCookies([{ name: 'nexus-language', value: LANGUAGE, url: baseURL! }]);
 });
 
 test.beforeAll(async ({ playwright }, testInfo) => {

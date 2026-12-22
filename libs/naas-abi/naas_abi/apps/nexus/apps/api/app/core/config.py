@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import Any, Literal
 
 from naas_abi.apps.nexus.access_config import NexusMigrationConfig, NexusModelsConfig
-from naas_abi.apps.nexus.apps.api.app.core.languages import DefaultLanguage
 from naas_abi.apps.nexus.apps.api.app.services.relying_apps.registry import (
     RelyingAppConfig,
     validate_relying_apps,
@@ -70,10 +69,6 @@ class TenantConfig(BaseModel):
     # (sign-in landing, account, organization): a workspace applies its
     # organization's. Unset keeps the web app's own default (dark).
     default_theme: Literal["light", "dark", "system"] | None = None
-    # The web app's language for a person who chose none, outside a workspace whose
-    # organization sets one (#2138): ``en`` or ``fr`` (``core/languages.py`` of the
-    # Nexus API). Unset: the browser's language when the web app has it, else English.
-    default_language: DefaultLanguage = None
     apps: list["ExternalAppConfig"] = Field(default_factory=list)
 
     @field_validator("domain")

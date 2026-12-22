@@ -1,38 +1,47 @@
 import { cache } from 'react';
 import { cookies, headers } from 'next/headers';
 import { getRequestConfig } from 'next-intl/server';
-import { fetchTenantBranding } from '@/lib/tenant-branding';
-import { LANGUAGE_COOKIE, ORG_LANGUAGE_COOKIE } from './config';
+import { LANGUAGE_COOKIE, LANGUAGE_SAVED_COOKIE, LAST_WORKSPACE_COOKIE, PATHNAME_HEADER } from './config';
 import { loadMessages } from './messages';
-import { negotiateLocale, resolveLocale } from './resolve';
+import { languageScope } from './request-scope';
+import { type LocaleInputs, resolveLocale } from './resolve';
+import { organizationLanguage, savedStamp, workspaceLanguage } from './scope-language';
 
 /**
- * The language of a request (D4) and its catalog, read by next-intl (`next.config.js` names this
- * file). No language in the URL (D3): the person's choice and the organization's default come as
- * cookies, the platform's default from `/api/tenant`, then the browser's `Accept-Language`.
+ * What the language of a request is decided from (D4, #2186). No language in the URL (D3): the
+ * person's choice is a cookie (mirrored from their account); the workspace's or the organization's
+ * language is read from the API's public language routes (`scope-language.ts`) for the scope the
+ * middleware names (`PATHNAME_HEADER`); outside a workspace, the last workspace opened applies.
  */
-export const readLocaleInputs = cache(async () => {
-  const [cookieStore, headerStore, tenant] = await Promise.all([cookies(), headers(), fetchTenantBranding()]);
-  return {
-    choice: cookieStore.get(LANGUAGE_COOKIE)?.value ?? null,
-    // Sent only on the workspace's own path (`/workspace/<id>`): outside a workspace it is absent.
-    organization: cookieStore.get(ORG_LANGUAGE_COOKIE)?.value ?? null,
-    platform: tenant.defaultLanguage,
-    acceptLanguage: headerStore.get('accept-language'),
-  };
+export const readLocaleInputs = cache(async (): Promise<LocaleInputs> => {
+  const [cookieStore, headerStore] = await Promise.all([cookies(), headers()]);
+  const person = cookieStore.get(LANGUAGE_COOKIE)?.value ?? null;
+  const stamp = savedStamp(cookieStore.get(LANGUAGE_SAVED_COOKIE)?.value);
+  const scope = languageScope(headerStore.get(PATHNAME_HEADER) ?? '');
+
+  switch (scope.kind) {
+    case 'sign-in':
+      return {
+        person,
+        isAnonymousSignIn: true,
+        organization: scope.organizationSlug ? await organizationLanguage('slug', scope.organizationSlug, stamp) : null,
+        acceptLanguage: headerStore.get('accept-language'),
+      };
+    case 'workspace':
+      return { person, workspace: await workspaceLanguage(scope.workspace, stamp) };
+    case 'organization':
+      return { person, organization: await organizationLanguage(scope.by, scope.key, stamp) };
+    case 'elsewhere': {
+      const last = cookieStore.get(LAST_WORKSPACE_COOKIE)?.value;
+      return { person, workspace: last ? await workspaceLanguage(last, stamp) : null };
+    }
+  }
 });
 
 export default getRequestConfig(async () => {
-  const inputs = await readLocaleInputs();
-  const locale = resolveLocale(inputs);
+  const locale = resolveLocale(await readLocaleInputs());
   return {
     locale,
     messages: await loadMessages(locale),
   };
 });
-
-/** What the browser needs to decide the language as the server did (`LocaleSync`). */
-export async function readServerLocaleDefaults() {
-  const inputs = await readLocaleInputs();
-  return { platform: inputs.platform, browser: negotiateLocale(inputs.acceptLanguage) };
-}

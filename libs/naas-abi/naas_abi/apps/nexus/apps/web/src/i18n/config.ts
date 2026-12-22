@@ -35,10 +35,18 @@ export type RenderLocale = Locale | typeof PSEUDO_LOCALE;
 export const LANGUAGE_COOKIE = 'nexus-language';
 
 /**
- * The organization's default language, inside a workspace (D4). Set by the workspace shell on the
- * workspace's own path (`/workspace/<id>`), so the browser sends it only there.
+ * When this browser last saved a language, at any of the three levels (the person's, a workspace's,
+ * an organization's): a timestamp. The web server asks the API for a workspace's or an
+ * organization's language through a cache (a minute); it puts this stamp in the request, so the
+ * page a save reloads is not served from before the save (`scope-language.ts`).
  */
-export const ORG_LANGUAGE_COOKIE = 'nexus-org-language';
+export const LANGUAGE_SAVED_COOKIE = 'nexus-language-saved';
+
+/** The workspace the person opened last (the middleware keeps it): outside a workspace, its language. */
+export const LAST_WORKSPACE_COOKIE = 'nexus-last-workspace';
+
+/** The request header the middleware puts the page's path in, for the request's language. */
+export const PATHNAME_HEADER = 'x-nexus-pathname';
 
 /** A year: the choice lasts until the person changes it (their account keeps it too). */
 export const LANGUAGE_COOKIE_MAX_AGE = 60 * 60 * 24 * 365;

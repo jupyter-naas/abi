@@ -82,8 +82,9 @@ class OrganizationModel(Base):
         Boolean, nullable=False, default=False
     )  # Vertical bar between primary and secondary logo
     default_theme = Column(String, nullable=True, default=None)  # "light", "dark", or null (system)
-    # The web app's language for the people of its workspaces who chose none (migration
-    # 0084, ``core/languages.py``); null: the platform's default.
+    # The web app's language for the people of its workspaces who chose none and whose
+    # workspace sets none (migration 0086, ``core/languages.py``). Never empty in the API:
+    # null (an organization from before #2186) reads as ``en``.
     default_language = Column(String(16), nullable=True)
 
     # Identity (Organization Settings > General), edited in the app: never seeded.
@@ -312,6 +313,9 @@ class WorkspaceModel(Base):
     font_family = Column(String, nullable=True)  # Custom font family name
     description = Column(Text, nullable=True)  # Settings → General
     workspace_group = Column(String(100), nullable=True)  # workspace lists ("Others" if empty)
+    # The web app's language for the people of the workspace who chose none (migration 0087,
+    # ``core/languages.py``); null: Not set, the organization's applies.
+    language = Column(String(16), nullable=True)
     # JSON {feature: bool} saved in Organization Settings; NULL = config overrides.
     feature_overrides = Column(Text, nullable=True)
     # JSON catalog chosen at workspace create (agents, apps, ontologies, …).
