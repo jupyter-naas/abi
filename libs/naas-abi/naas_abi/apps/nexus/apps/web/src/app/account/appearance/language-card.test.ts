@@ -8,6 +8,8 @@ vi.mock('@/lib/config', () => ({ getApiUrl: () => 'https://api.example.test', ge
 import { clearViewFlag } from '@/lib/view-flag';
 import { navigation } from '@/lib/view-model';
 import { useAuthStore, type User } from '@/stores/auth';
+import { createElement } from 'react';
+import { LanguagesProvider } from '@/i18n/languages';
 import { LanguageCard } from './language-card';
 
 const ada: User = { id: 'ada', email: 'ada@example.invalid', name: 'Ada', createdAt: new Date() };
@@ -60,6 +62,21 @@ describe('Account › Appearance › Language (D5, #2186)', () => {
       ['fr', 'Français'],
     ]);
     expect(field().value).toBe('');
+  });
+
+  it('offers and saves a language an administrator added (#2193)', async () => {
+    const languages = [
+      { code: 'en', name: 'English' },
+      { code: 'de', name: 'Deutsch' },
+    ];
+    const card = createElement(LanguageCard, { pseudoEnabled: false });
+    mounted = await mount(LanguagesProvider, { languages, children: card });
+    expect(options()).toEqual([['', 'Not set'], ['en', 'English'], ['de', 'Deutsch']]);
+    await choose('de');
+    await settle();
+    expect(patches).toEqual([{ language: 'de' }]);
+    expect(document.cookie).toContain('nexus-language=de');
+    expect(reload).toHaveBeenCalledTimes(1);
   });
 
   it('selects the language the account holds', async () => {

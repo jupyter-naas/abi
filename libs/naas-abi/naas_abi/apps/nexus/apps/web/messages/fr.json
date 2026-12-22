@@ -9913,6 +9913,7 @@
         "items": {
           "general": "Général",
           "theme": "Thème",
+          "language": "Langue",
           "organizations": "Organisations",
           "users": "Utilisateurs",
           "groups": "Groupes",
@@ -10619,6 +10620,87 @@
           "toastDownloading": "Téléchargement de reports.zip",
           "withAction": "Avec une action"
         }
+      },
+      "language": {
+        "title": "Langue",
+        "subtitle": "Tous les textes de Nexus, dans chaque langue. Videz un texte pour revenir à l’original.",
+        "count": "{count, plural, one {# texte} many {# de textes} other {# textes}}",
+        "add": "Ajouter une langue",
+        "searchPlaceholder": "Rechercher un texte ou sa clé",
+        "section": "Section",
+        "allSections": "Toutes les sections",
+        "status": {
+          "label": "Textes affichés",
+          "all": "Tous les textes",
+          "missing": "Non traduits",
+          "edited": "Modifiés",
+          "changed": "Modifications non enregistrées"
+        },
+        "text": "Texte",
+        "cell": "{language} : {key}",
+        "noMatch": "Aucun texte ne correspond.",
+        "unsaved": "{count, plural, one {# modification non enregistrée.} many {# de modifications non enregistrées.} other {# modifications non enregistrées.}}",
+        "invalid": "{count, plural, one {# texte à corriger.} many {# de textes à corriger.} other {# textes à corriger.}}",
+        "showChanges": "Les afficher",
+        "loadFailed": "Impossible de lire les textes.",
+        "saveFailed": "Les textes n’ont pas été enregistrés.",
+        "problems": {
+          "syntax": "Une accolade ou une balise n’est pas fermée, ou une forme manque.",
+          "variable-missing": "Conservez {name}.",
+          "variable-extra": "L’anglais n’a pas de {name}.",
+          "variable-type": "Conservez {name} écrit comme en anglais.",
+          "tag-missing": "Conservez la balise {name}.",
+          "tag-extra": "L’anglais n’a pas de balise {name}.",
+          "options": "{name} doit avoir les formes {forms}."
+        },
+        "dialog": {
+          "title": "Ajouter une langue",
+          "description": "Chacun peut la choisir aussitôt. Ses textes sont d’abord en anglais.",
+          "code": "Code",
+          "codeHint": "Par exemple de, es ou pt-BR",
+          "name": "Nom",
+          "nameHint": "Dans la langue elle-même : Deutsch, Español",
+          "invalidCode": "Ce n’est pas un code de langue.",
+          "exists": "Nexus a déjà cette langue.",
+          "failed": "La langue n’a pas été ajoutée."
+        },
+        "sections": {
+          "common": "Mots communs",
+          "ui": "Kit de design",
+          "shell": "Navigation",
+          "auth": "Connexion",
+          "account": "Compte",
+          "chat": "Chat",
+          "home": "Accueil",
+          "search": "Recherche",
+          "files": "Fichiers",
+          "documents": "Documents",
+          "sheets": "Feuilles de calcul",
+          "slides": "Présentations",
+          "tasks": "Tâches",
+          "apps": "Applications",
+          "marketplace": "Marketplace",
+          "orchestrations": "Automatisations",
+          "verticals": "Verticales",
+          "help": "Aide",
+          "graph": "Graphe",
+          "ontology": "Ontologie",
+          "maps": "Cartes",
+          "datasets": "Jeux de données",
+          "vectors": "Bases de données vectorielles",
+          "code": "Code",
+          "settings": {
+            "workspace": "Paramètres de l’espace de travail",
+            "organization": "Paramètres de l’organisation",
+            "platform": "Paramètres de la plateforme"
+          },
+          "access": "Accès",
+          "people": "Personnes",
+          "invitations": "Invitations",
+          "activity": "Activité",
+          "analytics": "Analytics",
+          "requests": "Requêtes"
+        }
       }
     }
   },
@@ -11178,6 +11260,7 @@
         "platform": {
           "general": "Nom et identité que toutes les organisations partagent",
           "theme": "Chaque composant du kit de design, dans ses états",
+          "language": "Tous les textes de Nexus, dans chaque langue",
           "organizations": "Toutes les organisations de la plateforme",
           "users": "Chaque compte, et ce qu’il détient à chaque niveau",
           "workflows": "Chaque workflow et pipeline des modules, en lecture seule",

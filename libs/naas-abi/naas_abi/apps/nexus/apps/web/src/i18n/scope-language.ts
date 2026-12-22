@@ -1,6 +1,6 @@
 import { cache } from 'react';
 import { type FailureBackoff, fetchPublicJson } from '@/lib/internal-api';
-import { isLocale, type Locale } from './config';
+import { isLanguageCode, type Locale } from './config';
 
 /**
  * The language a workspace or an organization gives, read by the web server for the first paint
@@ -38,7 +38,7 @@ async function readLanguage(path: string, stamp: string | null): Promise<Locale 
     timeoutMs: TIMEOUT_MS,
     backoff,
   });
-  return isLocale(body?.language) ? body.language : null;
+  return isLanguageCode(body?.language) ? body.language : null;
 }
 
 /** For tests: forget a failure. */

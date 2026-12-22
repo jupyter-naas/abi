@@ -18,6 +18,7 @@ import {
   Hash,
   IdCardLanyard,
   KeyRound,
+  Languages,
   Layers,
   LayoutGrid,
   LockKeyhole,
@@ -57,6 +58,7 @@ import {
 import { PLATFORM_WORKFLOWS_PATH } from '../resources/workflows/workflows-path';
 import { PLATFORM_DRIVES_PATH } from '../drives/drives-model';
 import { PLATFORM_GENERAL_PATH } from '../general/general-model';
+import { PLATFORM_LANGUAGE_PATH } from '../language/language-path';
 import { PLATFORM_ORGANIZATIONS_PATH } from '../organizations/organizations-model';
 import { PLATFORM_THEME_PATH } from '../theme/theme-model';
 import { PLATFORM_USERS_PATH } from '../users/users-model';
@@ -215,6 +217,15 @@ export const THEME_ITEM: PlatformSettingsNavItem = {
   needs: READ_SYSTEM,
 };
 
+/** Every text of Nexus, in every language: for whoever may change them. */
+export const LANGUAGE_ITEM: PlatformSettingsNavItem = {
+  id: 'language',
+  labelKey: 'language',
+  href: PLATFORM_LANGUAGE_PATH,
+  icon: Languages,
+  needs: { action: 'nexus:UpdatePlatformLanguages' },
+};
+
 export const ORGANIZATIONS_ITEM: PlatformSettingsNavItem = {
   id: 'organizations',
   labelKey: 'organizations',
@@ -342,6 +353,7 @@ export const DIAGRAMS_ITEM: PlatformSettingsNavItem = {
 const PADDED_ITEM_IDS: ReadonlySet<string> = new Set([
   GENERAL_ITEM.id,
   THEME_ITEM.id,
+  LANGUAGE_ITEM.id,
   ORGANIZATIONS_ITEM.id,
   USERS_ITEM.id,
   DRIVES_ITEM.id,
@@ -361,7 +373,7 @@ export const platformSettingsGroups: PlatformSettingsNavGroupDef[] = [
   {
     // No heading: the Platform tab names it, as an organization's first group.
     labelKey: null,
-    items: [GENERAL_ITEM, THEME_ITEM, ORGANIZATIONS_ITEM, USERS_ITEM, GROUPS_ITEM],
+    items: [GENERAL_ITEM, THEME_ITEM, LANGUAGE_ITEM, ORGANIZATIONS_ITEM, USERS_ITEM, GROUPS_ITEM],
   },
   {
     labelKey: 'access',

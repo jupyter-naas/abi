@@ -197,6 +197,7 @@ describe('PLATFORM_SETTINGS_SECTIONS', () => {
     expect(PLATFORM_SETTINGS_SECTIONS).toEqual([
       'general',
       'theme',
+      'language',
       'tables',
       'system',
       'activity',

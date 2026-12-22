@@ -6,7 +6,7 @@ describe('the organization’s language (#2186)', () => {
     expect(languageFrom({ default_language: 'fr' })).toBe('fr');
     expect(languageFrom({ default_language: 'en' })).toBe('en');
     expect(languageFrom({ default_language: null })).toBe('en');
-    expect(languageFrom({ default_language: 'es' })).toBe('en');
+    expect(languageFrom({ default_language: 'spanish' })).toBe('en');
     expect(languageFrom(null)).toBe('en');
   });
 
