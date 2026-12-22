@@ -193,6 +193,8 @@ export function matchingActions(pattern: string, catalogs: Catalog[]): ActionEnt
 export type Suggestion = {
   /** What picking it puts in the field. */
   value: string;
+  /** Its key in the list, when two suggestions can show the same value. */
+  id?: string;
   /** Shown beside the value: a level, a hint. */
   badge?: Text;
   detail?: Text;

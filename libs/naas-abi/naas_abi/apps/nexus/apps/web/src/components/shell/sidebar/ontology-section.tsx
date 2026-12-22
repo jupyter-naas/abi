@@ -3,8 +3,8 @@
 import { useEffect, useMemo, useState, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  BrainCircuit, ChevronRight, Box, LayoutGrid,
-  BookOpen, FileCode, Folder,
+  BrainCircuit, ChevronRight, LayoutGrid,
+  FileCode, Folder,
 } from 'lucide-react';
 import { useRouter, useSearchParams, usePathname } from 'next/navigation';
 import { useTranslations } from 'next-intl';
@@ -67,9 +67,6 @@ export function OntologySection({ collapsed, detailOnly }: { collapsed: boolean;
   const currentWorkspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
   const {
     graphRefreshTrigger,
-    referenceOntologies,
-    expandedReferences,
-    toggleReference,
     selectedOntologyPath,
     setSelectedOntologyPath,
   } = useOntologyStore();
@@ -362,63 +359,6 @@ export function OntologySection({ collapsed, detailOnly }: { collapsed: boolean;
           <p className="px-2 py-1 text-xs text-muted-foreground">{t('loadingOntologies')}</p>
         )}
       </nav>
-
-      {/* Reference Ontologies */}
-      {referenceOntologies.length > 0 && (
-        <div className="space-y-0.5 border-t border-border/50 pt-2 mt-2">
-          <p className="px-2 py-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-            {t('references', { count: referenceOntologies.length })}
-          </p>
-          {referenceOntologies.map((ref) => {
-            const isExpanded = expandedReferences.includes(ref.id);
-            return (
-              <div key={ref.id} className="space-y-0.5">
-                <button
-                  onClick={() => toggleReference(ref.id)}
-                  className="group flex w-full items-center gap-1 rounded-md px-2 py-1 text-left text-xs leading-[18px] transition-colors hover:bg-workspace-accent-10"
-                >
-                  <ChevronRight
-                    size={10}
-                    className={cn('flex-shrink-0 transition-transform', isExpanded && 'rotate-90')}
-                  />
-                  <BookOpen size={12} className="flex-shrink-0 text-amber-500" />
-                  <span className="flex-1 truncate font-medium">{ref.name}</span>
-                  <span className="text-xs text-muted-foreground">
-                    {t('referenceCounts', { classes: ref.classes.length, properties: ref.properties.length })}
-                  </span>
-                </button>
-                {isExpanded && (
-                  <div className="ml-4 space-y-0.5 text-xs">
-                    {ref.classes.slice(0, 10).map((cls) => (
-                      <button
-                        key={cls.iri}
-                        onClick={() => {
-                          const params = new URLSearchParams({
-                            view: 'create-entity',
-                            baseClass: cls.iri,
-                          });
-                          router.push(getWorkspacePath(currentWorkspaceId, `/ontology?${params.toString()}`));
-                        }}
-                        className="flex w-full items-center gap-2 rounded-md px-2 py-0.5 text-left transition-colors hover:bg-workspace-accent-10"
-                        title={cls.definition || cls.iri}
-                      >
-                        <Box size={10} className="flex-shrink-0 text-blue-400" />
-                        <span className="flex-1 truncate">{cls.label}</span>
-                      </button>
-                    ))}
-                    {ref.classes.length > 10 && (
-                      <p className="px-2 py-0.5 text-xs text-muted-foreground">
-                        {t('moreClasses', { count: ref.classes.length - 10 })}
-                      </p>
-                    )}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
-
       </>}
     </CollapsibleSection>
   );
