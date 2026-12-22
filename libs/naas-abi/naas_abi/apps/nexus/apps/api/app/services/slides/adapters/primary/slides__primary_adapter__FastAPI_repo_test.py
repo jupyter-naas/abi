@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 
 import pytest
+import pytest_asyncio
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
@@ -97,7 +98,7 @@ class World:
         )
 
 
-@pytest.fixture
+@pytest_asyncio.fixture
 async def world(nexus_db, tmp_path):
     with code_iam() as nexus:
         async with nexus_db() as session:
