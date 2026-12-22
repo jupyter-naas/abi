@@ -9,7 +9,7 @@
  * relations (Explore's seed), coloured by BFO category.
  */
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { ArrowLeft, ArrowUpRight, Search, SlidersHorizontal, X } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, SlidersHorizontal, X } from 'lucide-react';
 import { ToolbarButton } from '@/components/database-view/primitives';
 import { Notice } from '@/components/ui/notice';
 import { useFormatter, useTranslations } from 'next-intl';
@@ -31,6 +31,7 @@ import {
 } from '@/lib/graph-exploration';
 import { FacetHead } from './graph-facet-head';
 import { GraphFlowCanvas } from './graph-flow-canvas';
+import { ViewBarSearch } from '@/components/database-view/view-bar-search';
 import { NETWORK_SEARCH_INPUT, type NetworkBarSlots } from './graph-network-bar';
 
 type Grouping = ClusterGrouping | 'instances';
@@ -229,10 +230,12 @@ export function GraphClustersMode({
         : ''
       : t('clusterCount', { clusters: model.clusters.length, links: shownLinks.length }),
     search: (
-      <div className="relative">
-        <Search size={13} className="absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground" aria-hidden />
-        <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder={tc('search')} aria-label={showInstances ? t('searchInstances') : t('searchClusters')} className={NETWORK_SEARCH_INPUT} />
-      </div>
+      <ViewBarSearch
+        value={search}
+        onChange={setSearch}
+        ariaLabel={showInstances ? t('searchInstances') : t('searchClusters')}
+        inputClassName={NETWORK_SEARCH_INPUT}
+      />
     ),
     tools: (
       <ToolbarButton active={left} title={t('filters')} aria-label={t('filters')} aria-pressed={left} onClick={() => setLeft((open) => !open)}>

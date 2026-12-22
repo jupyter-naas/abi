@@ -24,6 +24,14 @@
 
 <!-- version list -->
 
+## v7.7.0 (2026-12-22)
+
+### Bug Fixes
+
+- **marketplace**: Reuse main's DeepSeek and Qwen embedding canonical ids for Scaleway
+  ([`ab118a3`](https://github.com/jupyter-naas/abi/commit/ab118a3af0cc8f4a4e39703927968d2d1f7d1b5f))
+
+
 ## v7.6.0 (2026-12-22)
 
 ### Features

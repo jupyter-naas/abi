@@ -5,13 +5,14 @@ import { Fragment, useState, type ReactNode } from 'react';
 import { useTranslations } from 'next-intl';
 import {
   ArrowUpDown, ChevronDown, Copy, Eye, EyeOff, Filter as FilterIcon, Group,
-  MoreHorizontal, Plus, Search, Settings2, Trash2, ArrowUp, ArrowDown, X,
+  MoreHorizontal, Plus, Settings2, Trash2, ArrowUp, ArrowDown, X,
   type LucideIcon,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { MenuEntry } from '@/components/ui/menu';
 import { ToolbarItems, type ToolbarItem } from '@/components/ui/toolbar';
 import { MenuSelect, Popover, ToolbarButton } from './primitives';
+import { ViewBarSearch } from './view-bar-search';
 import type { DatabaseViewsApi } from './use-database-views';
 import {
   isBoundedType, operatorNeedsValue, operatorsFor,
@@ -501,24 +502,25 @@ export function ViewBar<R, K extends string, T extends string>({
   };
 
   const titleLabel = schema.propertyByKey[schema.titleKey].label;
+  // A phone showing the Search field: it takes the room of the tabs, the other tools fold.
+  const [searchExpanded, setSearchExpanded] = useState(false);
 
   // The tools. On a narrow bar Sort, Group and Properties fold into the ⋯ menu.
   const searchNode = (
-    <div className="relative">
-      <Search size={13} className="absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground" />
-      <input
-        value={search}
-        onChange={(e) => onSearchChange(e.target.value)}
-        placeholder={tc('search')}
-        className={cn(
-          'h-8 border bg-background pl-7 pr-2 text-xs focus:outline-none',
-          singleRow
+    <ViewBarSearch
+      value={search}
+      onChange={onSearchChange}
+      onExpandedChange={setSearchExpanded}
+      className={searchExpanded ? 'w-full' : undefined}
+      inputClassName={
+        searchExpanded
+          ? 'w-full'
+          : singleRow
             ? // Neutral border while typing: no colored ring.
               'w-32 focus:w-44 focus:ring-0 focus-visible:ring-0 sm:w-48 sm:focus:w-72 md:w-64 md:focus:w-[22rem]'
-            : 'w-36 focus:w-52 focus:ring-1 focus:ring-workspace-accent/40',
-        )}
-      />
-    </div>
+            : 'w-36 focus:w-52 focus:ring-1 focus:ring-workspace-accent/40'
+      }
+    />
   );
 
   // A network view keeps the button and refuses it: only Properties adds detail.
@@ -854,7 +856,7 @@ export function ViewBar<R, K extends string, T extends string>({
     ...(toolsHidden
       ? []
       : [
-          { id: 'search', node: searchNode },
+          { id: 'search', node: searchNode, grow: searchExpanded },
           { id: 'filter', node: filterNode },
           { id: 'sort', node: sortNode, menu: [sortEntry] },
           { id: 'group', node: groupNode, menu: [groupEntry] },
@@ -865,13 +867,14 @@ export function ViewBar<R, K extends string, T extends string>({
 
   return (
     <div
+      data-view-bar=""
       className={cn(
         'flex items-center border-b border-border/50',
         singleRow ? 'flex-nowrap gap-2' : 'flex-wrap gap-x-2 gap-y-1',
         flush ? 'px-0' : singleRow ? 'px-2 sm:px-4' : 'px-4',
       )}
     >
-      {singleRow ? (
+      {singleRow && searchExpanded ? null : singleRow ? (
         // On a phone the tabs keep at most half the bar; the tools fold into the rest.
         <div className="flex min-w-0 flex-1 items-center phone:max-w-[50%] phone:flex-none">
           <div className="min-w-0">

@@ -55,6 +55,8 @@ export interface ToolbarItem {
   menu?: MenuEntry[];
   /** Pushes it, and the items after it, to the row's end. */
   end?: boolean;
+  /** Takes the room the row has left (an open search field). Folding counts its CSS min-width. */
+  grow?: boolean;
 }
 
 /** The ⋯ button's width before it was ever drawn: an icon button. */
@@ -113,7 +115,7 @@ export function ToolbarItems({
   const moreWidth = useRef(MORE_WIDTH);
   const [fitFolded, setFitFolded] = useState<ReadonlySet<string>>(() => new Set());
   // What to measure: the items' ids, and which of them may fold (the open tab may not).
-  const ids = items.map((item) => item.id).join('|');
+  const ids = items.map((item) => (item.grow ? `${item.id}+` : item.id)).join('|');
   const foldableIds = items.filter((item) => item.menu).map((item) => item.id).join('|');
   const measureRef = useRef(() => {});
 
@@ -126,7 +128,12 @@ export function ToolbarItems({
       for (const element of root.querySelectorAll<HTMLElement>(':scope > [data-toolbar-item]')) {
         const id = element.dataset.toolbarItem ?? '';
         shown.push(id);
-        if (element.dataset.folded === undefined) widths.current.set(id, element.getBoundingClientRect().width);
+        if (element.dataset.folded !== undefined) continue;
+        // A growing item is as wide as the room it is given: it needs only its min-width.
+        const width = element.dataset.grow === undefined
+          ? element.getBoundingClientRect().width
+          : parseFloat(getComputedStyle(element).minWidth) || 0;
+        widths.current.set(id, width);
       }
       const drawn = root.querySelector<HTMLElement>(':scope > [data-toolbar-more]')?.getBoundingClientRect().width;
       if (drawn) moreWidth.current = drawn;
@@ -168,9 +175,10 @@ export function ToolbarItems({
           key={item.id}
           data-toolbar-item={item.id}
           data-folded={isFolded(item) ? '' : undefined}
+          data-grow={item.grow ? '' : undefined}
           // A class, not `hidden`: the attribute loses to `flex` in the cascade.
           className={cn(
-            isFolded(item) ? 'hidden' : 'flex shrink-0 items-center',
+            isFolded(item) ? 'hidden' : item.grow ? 'flex min-w-40 flex-1 items-center' : 'flex shrink-0 items-center',
             collapseOnPhone && item.menu && 'phone:hidden',
             index === firstEnd && 'ml-auto',
           )}

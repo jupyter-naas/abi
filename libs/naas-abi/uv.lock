@@ -2085,7 +2085,7 @@ wheels = [
 
 [[package]]
 name = "naas-abi"
-version = "8.20.1"
+version = "8.20.2"
 source = { virtual = "." }
 dependencies = [
     { name = "aiosqlite" },
@@ -2178,7 +2178,7 @@ dev = [
 
 [[package]]
 name = "naas-abi-core"
-version = "7.5.1"
+version = "7.7.0"
 source = { editable = "../naas-abi-core" }
 dependencies = [
     { name = "click" },
@@ -2299,7 +2299,7 @@ dev = [
 
 [[package]]
 name = "naas-abi-marketplace"
-version = "6.1.1"
+version = "6.3.0"
 source = { editable = "../naas-abi-marketplace" }
 dependencies = [
     { name = "ijson" },
@@ -2335,7 +2335,7 @@ requires-dist = [
     { name = "torch", marker = "extra == 'domains-document'", index = "https://download.pytorch.org/whl/cpu" },
     { name = "torchvision", marker = "extra == 'domains-document'", index = "https://download.pytorch.org/whl/cpu" },
 ]
-provides-extras = ["ai-bedrock", "ai-chatgpt", "ai-claude", "ai-deepseek", "ai-gemini", "ai-gemma", "ai-grok", "ai-llama", "ai-mistral", "ai-ollama", "ai-openrouter", "ai-perplexity", "ai-qwen", "applications-bodo", "applications-git", "applications-naas", "domains-support", "domains-ontology-engineer", "domains-document"]
+provides-extras = ["ai-bedrock", "ai-chatgpt", "ai-claude", "ai-deepseek", "ai-gemini", "ai-gemma", "ai-grok", "ai-llama", "ai-mistral", "ai-ollama", "ai-openrouter", "ai-perplexity", "ai-qwen", "ai-scaleway", "applications-bodo", "applications-git", "applications-naas", "domains-support", "domains-ontology-engineer", "domains-document"]
 
 [package.metadata.requires-dev]
 dev = [
