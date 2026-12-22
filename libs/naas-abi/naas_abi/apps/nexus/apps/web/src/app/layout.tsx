@@ -25,6 +25,9 @@ const inter = localFont({
   variable: '--font-inter',
   display: 'swap',
   weight: '100 900',
+  // The file holds Latin alone: Cyrillic, Han, kana, Hangul and Devanagari take the system's
+  // sans-serif (picked by `<html lang>`), never the browser's serif.
+  fallback: ['system-ui', 'sans-serif'],
 });
 
 const jetbrainsMono = localFont({
@@ -32,6 +35,7 @@ const jetbrainsMono = localFont({
   variable: '--font-mono',
   display: 'swap',
   weight: '100 800',
+  fallback: ['ui-monospace', 'monospace'],
 });
 
 const DEFAULT_OG_IMAGE = '/abi-logo-rounded.png';
