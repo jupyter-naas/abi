@@ -3,6 +3,9 @@ the OpenAI-compatible endpoint of the configured project."""
 
 from __future__ import annotations
 
+from typing import cast
+
+from langchain_openai import ChatOpenAI
 from naas_abi_core.engine.engine_configuration.EngineConfiguration import GlobalConfig
 from naas_abi_core.engine.EngineProxy import EngineProxy
 from naas_abi_core.engine.IEngine import IEngine
@@ -49,7 +52,9 @@ def _load() -> ModelRegistryService:
 
     registry = ModelRegistryService()
     proxy = EngineProxy(
-        engine=_DummyEngine(services=IEngine.Services(model_registry=registry)),
+        engine=cast(
+            IEngine, _DummyEngine(services=IEngine.Services(model_registry=registry))
+        ),
         module_name="naas_abi_marketplace.ai.scaleway",
         module_dependencies=ModuleDependencies(
             modules=[], services=[ModelRegistryService]
@@ -70,6 +75,7 @@ def test_chat_models_register_on_scaleway() -> None:
         assert isinstance(got, ChatModel)
         assert got.provider == ModelProvider.SCALEWAY
         assert got.model_id == model_id
+        assert isinstance(got.model, ChatOpenAI)
         assert str(got.model.openai_api_base) == "https://api.scaleway.ai/v1"
 
 
