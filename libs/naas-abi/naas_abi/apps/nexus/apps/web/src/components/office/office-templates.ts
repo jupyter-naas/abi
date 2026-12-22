@@ -8,7 +8,6 @@ import {
   templateSectionLabel,
 } from '@/lib/documents-templates';
 import { DEFAULT_SHEETS_TEMPLATE_ID } from '@/lib/create-sheets-project';
-import { DEFAULT_SLIDES_TEMPLATE_ID } from '@/lib/create-slides-project';
 import {
   sheetsHomeTemplateCards,
   sheetsTemplateMenuRows,
@@ -16,6 +15,7 @@ import {
   templateTabLabel,
 } from '@/lib/sheets-templates';
 import {
+  resolveSlidesTemplateId,
   slidesHomeTemplateCards,
   slidesTemplateMenuRows,
   templatePreviewColors as slidesPreviewColors,
@@ -60,6 +60,6 @@ export const OFFICE_TEMPLATE_CATALOGS: Record<OfficeKindId, OfficeTemplateCatalo
     menuRows: slidesTemplateMenuRows,
     previewColors: slidesPreviewColors,
     partLabel: templateSlideLabel,
-    defaultTemplateId: () => DEFAULT_SLIDES_TEMPLATE_ID,
+    defaultTemplateId: (templates) => resolveSlidesTemplateId(templates),
   },
 };

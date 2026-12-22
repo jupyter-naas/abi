@@ -1,6 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { SLIDES_STAGE_HEIGHT, SLIDES_STAGE_WIDTH } from './slides-preview-fit';
 import {
@@ -46,15 +43,6 @@ const FIXTURE = `<!doctype html>
 <script>const FOOTER_TXT = "Presentation Title"; function buildPptx(){ /* seed strings */ }</script>
 </body></html>`;
 
-function seedHtml(): string {
-  const here = dirname(fileURLToPath(import.meta.url));
-  const path = resolve(
-    here,
-    '../../../../../assets/slides/templates/minimal-light-v1.html',
-  );
-  return readFileSync(path, 'utf8');
-}
-
 describe('planSlidesPptxFromHtml', () => {
   it('uses the 1280x720 / 13.333x7.5 stage', () => {
     const plan = planSlidesPptxFromHtml(FIXTURE);
@@ -95,31 +83,6 @@ describe('planSlidesPptxFromHtml', () => {
     expect(plan.slideCount).toBe(5);
     expect(plan.slides[3].title).toBe('Roadmap');
     expect(plan.slides[4].title).toBe('Next');
-  });
-});
-
-describe('seed template contract', () => {
-  it('plans all Minimal Light slides and the cover h1 from HTML', () => {
-    const html = seedHtml();
-    const plan = planSlidesPptxFromHtml(html);
-    expect(plan.slideCount).toBe(10);
-    expect(plan.coverH1).toBe('Presentation Title');
-    expect(plan.colors.panel).toBe('ffffff');
-    expect(plan.slides[0].kind).toBe('cover');
-    expect(plan.slides.some((s) => s.kind === 'divider')).toBe(true);
-    const edited = html.replace(
-      '<h1>Presentation Title</h1>',
-      '<h1>Board update</h1>',
-    );
-    expect(planSlidesPptxFromHtml(edited).coverH1).toBe('Board update');
-  });
-
-  it('ships the DOM walker instead of a 4-slide hardcoded export', () => {
-    const html = seedHtml();
-    expect(html).toContain(SLIDES_PPTX_FROM_DOM_FINGERPRINT);
-    expect(html).toContain('querySelectorAll("main.deck > section.slide');
-    expect(html).not.toContain('[["1","Context"],["2","Approach"]');
-    expect(html).not.toContain('txt(s, "Presentation Title", 56, 380');
   });
 });
 

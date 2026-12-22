@@ -83,6 +83,7 @@ def _kind(
     read_parts: tuple[str, ...],
     extra_writes: tuple[tuple[str, str, dict[str, Any]], ...] = (),
     queried_writes: tuple[tuple[str, str], ...] = (("POST", f"{PROJECT}/runtime"),),
+    template_id: str | None = None,
 ) -> Kind:
     reads = [
         ("/projects", {}),
@@ -99,7 +100,11 @@ def _kind(
         ("POST", "/projects", {"title": "Blocked", "slug": "blocked"}),
         ("PATCH", PROJECT, {"title": "Renamed"}),
         ("PUT", f"{PROJECT}/{content}", {"html": html}),
-        ("POST", f"{PROJECT}/apply-template", {"template_id": module._discover_seed_ids()[0]}),
+        (
+            "POST",
+            f"{PROJECT}/apply-template",
+            {"template_id": template_id or module._discover_seed_ids()[0]},
+        ),
         ("POST", f"{PROJECT}/{parts}/insert", {"after_index": -1}),
         ("POST", f"{PROJECT}/{parts}/delete", {"index": 0}),
         ("POST", f"{PROJECT}/{parts}/duplicate", {"index": 0}),
@@ -127,6 +132,8 @@ KINDS = (
         read_parts=("deck", "slides"),
         # A deck starts no Coder runtime (#2209).
         queried_writes=(),
+        # A base template, not a seed (#2204).
+        template_id="abi/default",
     ),
     _kind(
         "documents",

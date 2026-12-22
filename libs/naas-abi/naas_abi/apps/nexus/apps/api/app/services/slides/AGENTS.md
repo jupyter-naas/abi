@@ -14,7 +14,8 @@ and the agent's operation tools, the editor and the exports are #2202, #2206, #2
 | `decks.py` | `DeckKey` / `LegacyDeckKey`, `SlidesDecks`: list, find, create, commit, `read_document` / `write_document` (`deck.json`), history, diff, publish; legacy decks read-only |
 | `factory.py` | `slides_decks` (the workspace's repository, then the platform's legacy decks), `open_decks` (from a request, the repository made on the first deck) |
 | `drive_assets.py` | A deck's images in the workspace drive: `save_deck_asset`, `read_deck_asset`, `list_deck_assets` |
-| `adapters/primary/slides__primary_adapter__FastAPI.py` | The routes (`/api/slides/...`), the seed templates and the HTML slide mutations |
+| `templates.py` | Base templates: `abi/default` and those of `slides_template_sources`, the default and hidden ones (settings), the starter deck and its files |
+| `adapters/primary/slides__primary_adapter__FastAPI.py` | The routes (`/api/slides/...`) and the HTML slide mutations |
 
 ## Storage (#2209)
 
@@ -44,6 +45,23 @@ and the agent's operation tools, the editor and the exports are #2202, #2206, #2
   tools commit to git only. Documents and Sheets keep their own runtime
   (`coding_environments.label` / `sidecar_base` / `sidecar_secret`, migration 0039, are
   theirs now; rows labelled `slides/...` are no longer read).
+
+## Templates (#2204)
+
+- A base template is a theme and the base layouts (`apps/nexus/slides`). ABI serves
+  `abi/default` (the built-in theme). A deploy adds others with `slides_template_sources`:
+  a directory of `<stem>/theme.json` folders, each with optional `<stem>/layouts/`, served
+  as `<namespace>/<stem>` (`abi` is reserved). `slides_default_template_id` picks the
+  template of a plain New (unknown: ABI's, with a warning); `slides_hidden_template_ids`
+  leaves ids out of `GET /templates`, which flags the default (`is_default`). No template id
+  is named in code, here or in the web app.
+- `POST /projects` writes `deck.json` (a cover holding the title, on the template's theme)
+  and `deck.html`, its render (`apps/nexus/slides/render.py`), which the HTML tools edit until
+  #2206. `project.json` keeps `template_id` and `theme`.
+- `POST /projects/{slug}/apply-template` sets the deck's theme in `deck.json` and renders
+  `deck.html` again, in one commit; a deck without `deck.json` answers 409, a legacy one 409.
+- The HTML seeds, their catalog and their image folders are gone (#2204); a deck made from
+  one keeps its `deck.html`.
 
 ## Tests
 

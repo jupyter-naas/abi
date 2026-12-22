@@ -7,7 +7,6 @@ import {
   slidesPaneConversationKey,
 } from '@/lib/slides-pane-conversation';
 
-export const DEFAULT_SLIDES_TEMPLATE_ID = 'abi/minimal-light-v1';
 export const DEFAULT_SLIDES_TITLE = 'Untitled presentation';
 
 const REPO_ID_RE = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
@@ -101,9 +100,11 @@ export function openSlidesAgentPane(opts?: {
   openFeatureAgentPane('slides', { freshChat: opts?.freshChat, resourceId: slug });
 }
 
+/** A new deck. Without a template id the server starts it on its default template
+ * (`slides_default_template_id`). */
 export async function createUntitledSlidesProject(
   workspaceId: string,
-  templateId: string = DEFAULT_SLIDES_TEMPLATE_ID,
+  templateId?: string,
 ): Promise<CreatedSlidesProject> {
   let lastError = 'Failed to create presentation';
   for (let attempt = 0; attempt < 4; attempt += 1) {
@@ -115,7 +116,7 @@ export async function createUntitledSlidesProject(
         workspace_id: workspaceId,
         title: DEFAULT_SLIDES_TITLE,
         slug,
-        template_id: templateId,
+        ...(templateId ? { template_id: templateId } : {}),
       }),
     });
     if (res.ok) {
@@ -167,11 +168,12 @@ export function jumpToSlidesDeck(opts: {
   }
 }
 
-/** One click: seed a template (default Minimal Light), open the deck, open the pane. */
+/** One click: a deck on a template (the server's default without one), open the
+ * deck, open the pane. */
 export async function startNewPresentation(
   workspaceId: string,
   navigate: (href: string) => void,
-  templateId: string = DEFAULT_SLIDES_TEMPLATE_ID,
+  templateId?: string,
 ): Promise<CreatedSlidesProject> {
   const created = await createUntitledSlidesProject(workspaceId, templateId);
   jumpToSlidesDeck({
@@ -183,7 +185,7 @@ export async function startNewPresentation(
   return created;
 }
 
-/** Swap the open deck to a seed, or create a new presentation from that template. */
+/** Put the open deck on a template, or create a new presentation from it. */
 export async function applySlidesTemplate(
   workspaceId: string,
   templateId: string,

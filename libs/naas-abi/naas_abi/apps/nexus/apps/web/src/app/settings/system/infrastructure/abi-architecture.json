@@ -566,8 +566,6 @@
         "naas_abi/apps/nexus/apps/api/run_migrations.py",
         "naas_abi/apps/nexus/apps/api/src/worker.py",
         "naas_abi/apps/nexus/assets/__init__.py",
-        "naas_abi/apps/nexus/assets/slides/__init__.py",
-        "naas_abi/apps/nexus/assets/slides/templates/__init__.py",
         "naas_abi/apps/nexus/ontology/scripts/generate_all_processes.py",
         "naas_abi/apps/nexus/ontology/scripts/generate_process_ontologies.py",
         "naas_abi/apps/nexus/scripts/build_abi_architecture.py"

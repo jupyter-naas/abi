@@ -4,7 +4,7 @@ import {
   SLIDES_PPTX_FROM_DOM_SCRIPT_ID,
 } from './slides-pptx-from-dom';
 
-/** Canonical slide stage used by Nexus deck seeds. */
+/** Canonical slide stage of a Nexus deck (1280×720). */
 export const SLIDES_STAGE_WIDTH = 1280;
 export const SLIDES_STAGE_HEIGHT = 720;
 
@@ -421,11 +421,7 @@ export const SLIDES_PREVIEW_PRINT_CSS = `
       -webkit-print-color-adjust: exact !important;
       print-color-adjust: exact !important;
     }
-    .deck-menubar,
-    .slide-index,
-    .deck-export-menu { display: none !important; }
     iframe { overflow: hidden !important; }
-    body.deck-has-menubar .deck,
     .deck {
       display: block !important;
       padding: 0 !important;
@@ -519,21 +515,19 @@ export function prepareSlidesPreviewHtml(
     const hero = coverHeroCss(html);
     const inject = `<style id="${SLIDES_PREVIEW_FIT_STYLE_ID}">
   ${hero}
-  .deck-menubar { display: none !important; }
   html, body {
     margin: 0 !important;
     overflow-x: hidden !important;
     background: transparent !important;
     min-height: 0 !important;
   }
-  body.deck-has-menubar .deck,
   .deck {
     padding: 0 !important;
     gap: 0 !important;
     align-items: stretch !important;
     width: ${SLIDES_STAGE_WIDTH}px !important;
     max-width: ${SLIDES_STAGE_WIDTH}px !important;
-    /* Standalone seeds scale the deck to the window. The parent iframe
+    /* Legacy standalone decks scale the deck to the window. The parent iframe
        already contain-scales the 1280 stage; a second scale() shrinks
        text-on-white covers into a blank card. */
     transform: none !important;
@@ -577,8 +571,8 @@ ${SLIDES_PREVIEW_PRINT_CSS}
     }
   }
 
-  // Override window.buildPptx so File → Export reads the live .slide DOM,
-  // even when the seeded deck still has a hardcoded 4-slide exporter.
+  // The PPTX export: window.buildPptx reads the live .slide DOM (until the
+  // server-side export of #2208).
   if (!next.includes(`id="${SLIDES_PPTX_FROM_DOM_SCRIPT_ID}"`)) {
     if (next.includes('</body>')) {
       next = next.replace('</body>', `${SLIDES_PPTX_FROM_DOM_SCRIPT}</body>`);
@@ -664,7 +658,7 @@ function stripHeadScripts(head: string): string {
   );
 }
 
-/** Optional `--hero` from a seed `const IMG` block, when it is a small data URL. */
+/** Optional `--hero` from a legacy deck's `const IMG` block, when it is a small data URL. */
 export function coverHeroCss(html: string): string {
   const match = HERO_RE.exec(html);
   if (!match || match[1].length > HERO_MAX_CHARS) return '';
@@ -694,13 +688,11 @@ export function prepareSlidesCoverHtml(html: string, index = 0): string | null {
   const hero = coverHeroCss(html);
   const fit = `<style id="${SLIDES_COVER_FIT_STYLE_ID}">
   ${hero}
-  .deck-menubar, .slide-index, .deck-export-menu { display: none !important; }
   html, body {
     margin: 0 !important;
     overflow: hidden !important;
     background: transparent !important;
   }
-  body.deck-has-menubar .deck,
   .deck {
     padding: 0 !important;
     gap: 0 !important;
