@@ -5,6 +5,23 @@ English (`messages/en.json`) is the source; French (`messages/fr.json`) is its t
 is kept by a test (the guard, below) that every pull request runs. Decisions: ADR
 `docs/adr/20261221_nexus_i18n.md` (D1 to D8; D4 amended on 2026-12-22, #2186).
 
+## Building a feature: the checklist
+
+Any page, component, store or `lib` file that shows text to a person, in the same pull request:
+
+1. **No literal text in the code.** Each label, message, `aria-label`, `title`, `placeholder`, toast
+   and error a person reads is a key of your feature's namespace in `messages/en.json` **and**
+   `messages/fr.json` (French from the glossary below, vouvoiement), read with `t('key')`.
+2. **Your namespace reaches your routes:** an `IntlScope` in the route's server layout (recipe, step 1).
+3. **Sentences, plurals, dates and numbers** are one ICU message and the formatter, never pieces glued
+   in code or `toLocaleString` (steps 6 to 8).
+4. **Code outside components** returns `msg(key, values)` or throws `UserError`; the component shows
+   it with `useText()` (step 9). The API's own messages are shown as received.
+5. **Shared words** come from `common` (Save, Cancel, Delete…); a new one stays in your namespace.
+6. **Check:** `pnpm test` (the guard and the catalog parity fail on a literal or a missing French key),
+   `pnpm typecheck` (a missing English key), and the page in French and in the pseudo-language
+   (How to, below).
+
 ## How it works
 
 - **Library:** next-intl (D1), without the language in the URL (D3): URLs, redirects and
@@ -147,9 +164,10 @@ Yesterday, and `items` (`{count, plural, one {# item} other {# items}}`).
 collide. A word an area needs that is not there goes into the area's own namespace, and the pull
 request lists it; S7 moves the words several areas share into `common`.
 
-## Migration recipe (S2 to S6)
+## Recipe
 
-For each file of your area, until the guard counts it at zero:
+How to write each kind of text with the catalog, for a new feature or a file that still has a literal
+(this recipe also served the migration of every area, S2 to S6):
 
 1. **Your namespaces.** Give the routes of your area their namespaces once, in a server layout:
    ```tsx
@@ -209,8 +227,7 @@ For each file of your area, until the guard counts it at zero:
     ontologies and people, the agents' answers, technical identifiers (IRIs, SPARQL, JSON, code, IAM
     action names), brand names. A string the guard counts that is not language goes on the allowlist
     (below), with its reason.
-11. **French:** in the same pull request, `fr.json` gets every key you add, from the glossary below
-    (Florent reviews the French in S7). Same variables, plural options and tags (the parity test checks
+11. **French:** in the same pull request, `fr.json` gets every key you add, from the glossary below. Same variables, plural options and tags (the parity test checks
     them). Typographic apostrophe `’` (an ASCII `'` starts an ICU quote); a no-break space before
     `: ; ? !` and inside `« »`. Do not reword the English.
 12. **Tests:** a component test renders under the English catalog: `mount(Component, props)`
@@ -253,7 +270,7 @@ one file's, its `file`; the test fails on an entry without a reason or that no l
 - **Add a string:** a key in `messages/en.json` under your namespace, named by the place; the same key
   in `fr.json`; read it with `t('key')`. `pnpm typecheck` checks the key exists; `pnpm test` checks the
   French has it, with the same variables.
-- **Add a namespace:** an empty object in every catalog (all of them exist already for S2 to S6), then
+- **Add a namespace:** an object in every catalog (`en.json`, `fr.json`), then
   give it to your routes with `IntlScope`. A namespace every page needs goes into `ROOT_NAMESPACES`
   (rarely: it is sent with every page).
 - **Add a language:** `messages/<code>.json` with every key of `en.json` (start from a copy), and one
