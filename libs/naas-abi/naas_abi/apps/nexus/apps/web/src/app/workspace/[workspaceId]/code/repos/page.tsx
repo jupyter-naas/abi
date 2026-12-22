@@ -2,9 +2,9 @@
 
 /**
  * All repositories: the header every feature page has (Vectors, Datasets), then the workspace's
- * repositories, narrowed by the sidebar's search (`useCodeStore`).
+ * repositories, narrowed by the sidebar's search (`useCodeRepos`).
  */
-import { useMemo, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
@@ -15,8 +15,7 @@ import { Notice } from '@/components/ui/notice';
 import { PageHeader } from '@/components/ui/page-header';
 import { Loading } from '@/components/ui/spinner';
 import { useText } from '@/i18n/message';
-import { filterCodeRepos } from '@/lib/code-repos';
-import { useCodeRepos, useCodeStore } from '@/stores/code';
+import { useCodeRepos } from '@/stores/code';
 import { useTimeAgo } from '../r/[owner]/[repo]/pulls/_components/prkit';
 
 export default function ReposIndexPage() {
@@ -28,9 +27,7 @@ export default function ReposIndexPage() {
   const params = useParams();
   const workspaceId = typeof params?.workspaceId === 'string' ? params.workspaceId : '';
   const codeBase = `/workspace/${workspaceId}/code`;
-  const { repos, loading, loaded, error } = useCodeRepos(workspaceId);
-  const query = useCodeStore((s) => s.searchQuery);
-  const shown = useMemo(() => filterCodeRepos(repos, query), [repos, query]);
+  const { repos, shown, loading, loaded, error } = useCodeRepos(workspaceId);
 
   let body: ReactNode = null;
   if (loading) body = <Loading />;
