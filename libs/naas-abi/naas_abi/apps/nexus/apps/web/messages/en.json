@@ -2628,7 +2628,6 @@
       "newPresentation": "New presentation",
       "subtitle": "HTML source · PPTX is a 1280x720 reconstruction (closest fit)",
       "agentWriting": "Abi is updating the deck…",
-      "sidecarWarming": "Live edit sidecar warming; Preview uses saved HTML.",
       "liveEditUnavailable": "Slides live-edit unavailable: {detail}",
       "liveEditUnavailableDefault": "Preview still uses saved HTML.",
       "liveEditDegraded": "Slides live-edit degraded: {detail}",
