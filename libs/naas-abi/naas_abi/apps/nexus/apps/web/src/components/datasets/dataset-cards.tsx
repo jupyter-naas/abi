@@ -6,7 +6,7 @@ import { useTranslations } from 'next-intl';
 import { DataCard } from '@/components/data-card';
 import { Badge } from '@/components/ui/badge';
 import { useOrgTimeZone } from '@/app/settings/system/orchestrations/time-zone';
-import { namespaceAbout } from './datasets-model';
+import { namespaceAbout, namespaceIdUnderLabel } from './datasets-model';
 import { formatAbsolute, namespaceDescription, tableChips, tableSubtitle, useDatasetsFormat } from './datasets-format';
 import type { DatasetInfo, DatasetPartition } from './datasets-types';
 import './datasets.css';
@@ -80,6 +80,7 @@ export function NamespaceCard({
       icon={NAMESPACE_ICON}
       title={namespaceAbout(tables).label ?? namespace}
       titleHint={namespace}
+      subtitle={namespaceIdUnderLabel(namespace, tables)}
       badges={badges}
       data-namespace={namespace}
       aria-label={t('open', { name: namespace })}

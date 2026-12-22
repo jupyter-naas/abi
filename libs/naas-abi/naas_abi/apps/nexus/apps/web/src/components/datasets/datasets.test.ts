@@ -5,7 +5,7 @@ import { useDatasetsStore } from '@/stores/datasets';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { createPlatformDatasetsApi, createWorkspaceDatasetsApi, parsePartitions, tableFromEntry } from './datasets-api';
 import { DatasetsDashboard, type DatasetsDashboardProps } from './datasets-dashboard';
-import { datasetsTotals, filterDatasets, namespaceAbout } from './datasets-model';
+import { datasetsTotals, filterDatasets, namespaceAbout, namespaceIdUnderLabel } from './datasets-model';
 import {
   filterParts as filterPartsIn,
   formatMo as formatMoIn,
@@ -59,6 +59,9 @@ describe('filterDatasets', () => {
     expect(filterDatasets(TABLES, [], 'customer').map((t) => t.name)).toEqual(['invoices', 'orders']);
     expect(filterDatasets(TABLES, [], 'HR').map((t) => t.name)).toEqual(['employees']);
     expect(filterDatasets(TABLES, ['sales'], 'customer orders').map((t) => t.name)).toEqual(['orders']);
+    const labelled = TABLES.map((table) => (table.namespace === 'finance' ? { ...table, namespace_label: 'Finance' } : table));
+    expect(filterDatasets(labelled, [], 'Finance').map((t) => t.name)).toEqual(['invoices', 'budgets']);
+    expect(filterDatasets(labelled, [], 'finance').map((t) => t.name)).toEqual(['invoices', 'budgets']);
   });
 });
 
@@ -183,6 +186,8 @@ describe('the datasets APIs', () => {
     expect(namespaceAbout(ops)).toEqual({ label: null, description: null });
     // No description said: the namespace's tables and rows describe it.
     expect(namespaceDescription(ops)).toBe(namespaceSubtitle(ops));
+    expect(namespaceIdUnderLabel('crm', listed.filter((t) => t.namespace === 'crm'))).toBe('crm');
+    expect(namespaceIdUnderLabel('ops', ops)).toBeNull();
   });
 
   it('reads a namespace\'s row counts from /rows', async () => {
@@ -306,6 +311,17 @@ describe('DatasetsDashboard', () => {
     expect(mounted.host.textContent).toContain('Ledgers, closed monthly.');
   });
 
+  it('shows a labelled namespace card with its identifier under the label', async () => {
+    const tables = TABLES.map((t) => (t.namespace === 'finance' ? { ...t, namespace_label: 'Finance' } : t));
+    mounted = await mount(DatasetsDashboard, props({ tables, workspaceId: null }));
+    const finance = mounted.host.querySelector('[data-namespace="finance"]')!;
+    expect(finance.querySelector('.data-card-title')?.textContent).toBe('Finance');
+    expect(finance.querySelector('.data-card-id')?.textContent).toBe('finance');
+    const hr = mounted.host.querySelector('[data-namespace="hr"]')!;
+    expect(hr.querySelector('.data-card-title')?.textContent).toBe('hr');
+    expect(hr.querySelector('.data-card-id')).toBeNull();
+  });
+
   it('says when nothing is there, nothing matches, or it is loading', async () => {
     mounted = await mount(DatasetsDashboard, props({ tables: [], loading: true }));
     expect(mounted.host.textContent).toContain('Loading tables…');
@@ -318,11 +334,14 @@ describe('DatasetsDashboard', () => {
     expect(mounted.host.textContent).toContain('No table matches');
   });
 
-  it('goes back to the namespaces from a namespace, by the arrow before its title', async () => {
+  it('goes back to the namespaces from a namespace, by Datasets above its title', async () => {
     const onBack = vi.fn();
     mounted = await mount(DatasetsDashboard, props({ namespace: 'finance', onBack }));
     const back = mounted.host.querySelector('[data-action="back"]')!;
+    const title = mounted.host.querySelector('h2')!;
     expect(back.getAttribute('aria-label')).toBe('Back to Datasets');
+    expect(back.textContent).toContain('Datasets');
+    expect(back.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await mounted.click(back);
     expect(onBack).toHaveBeenCalled();
     await mounted.unmount();

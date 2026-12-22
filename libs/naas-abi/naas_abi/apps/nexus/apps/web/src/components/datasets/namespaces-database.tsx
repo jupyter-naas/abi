@@ -15,7 +15,7 @@ import { useDatabaseViews, type DatabaseViewsOptions } from '@/components/databa
 import { ViewBar, type ViewTypeDef } from '@/components/database-view/view-bar';
 import { DatabaseBody } from '@/components/database-view/views';
 import { TableChips } from './dataset-cards';
-import { namespaceAbout, sumKnown } from './datasets-model';
+import { namespaceAbout, namespaceIdUnderLabel, sumKnown } from './datasets-model';
 import { formatMo, formatRows, namespaceDescription, tableChips, useDatasetsFormat, type DatasetsFormat } from './datasets-format';
 import type { DatasetInfo } from './datasets-types';
 import './datasets.css';
@@ -236,6 +236,7 @@ function NamespaceDatabaseCard({
     <DataCard
       title={namespaceAbout(record.tables).label ?? record.name}
       titleHint={record.name}
+      subtitle={namespaceIdUnderLabel(record.name, record.tables)}
       badges={badges.length > 0 ? badges : undefined}
       facts={facts}
       data-namespace={record.name}

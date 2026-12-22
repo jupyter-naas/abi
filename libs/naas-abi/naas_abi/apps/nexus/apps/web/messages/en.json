@@ -5713,6 +5713,7 @@
       "tablesOf": "Tables of {namespace}",
       "namespaces": "Namespaces",
       "namespaceDescription": "The tables of {namespace}",
+      "backTo": "Back to {label}",
       "filtered": "Filtered:"
     },
     "cards": {

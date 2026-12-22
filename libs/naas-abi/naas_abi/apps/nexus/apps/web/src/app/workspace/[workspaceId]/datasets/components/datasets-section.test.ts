@@ -63,6 +63,7 @@ describe('Datasets in the sidebar', () => {
   afterEach(async () => {
     await mounted?.unmount();
     mounted = null;
+    vi.unstubAllGlobals();
   });
 
   it('opens on Dashboard, with Ontology\'s filters, every namespace open, and a search that keeps what it finds', async () => {
@@ -92,5 +93,33 @@ describe('Datasets in the sidebar', () => {
     expect(rows).toEqual(['invoices', 'budgets', 'employees', 'orders']);
     await mounted.click(mounted.host.querySelector('[data-namespace-gallery="hr"]'));
     expect(nav.push).toHaveBeenCalledWith('/workspace/ws-1/datasets/hr');
+  });
+
+  it('shows a namespace label in the header and the picker, and keeps the identifier on hover', async () => {
+    useDatasetsStore.setState({
+      datasets: TABLES.map((row) => (row.namespace === 'finance' ? { ...row, namespace_label: 'Finance' } : row)),
+    } as never);
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    mounted = await mount(DatasetsNamespaceGroups, {});
+    const finance = mounted.host.querySelector('[data-namespace-gallery="finance"]')!;
+    expect(finance.textContent).toBe('Finance');
+    expect(finance.getAttribute('title')).toBe('finance');
+    const hr = mounted.host.querySelector('[data-namespace-gallery="hr"]')!;
+    expect(hr.textContent).toBe('hr');
+    expect(hr.getAttribute('title')).toBe('hr');
+    await mounted.click(mounted.host.querySelector('.search-picker-trigger'));
+    const option = [...document.querySelectorAll('[role="option"]')].find((row) => row.textContent?.includes('Finance'));
+    expect(option?.getAttribute('title')).toBe('finance');
+    const search = mounted.host.querySelector<HTMLInputElement>('input[aria-label="Search tables"]')!;
+    await mounted.type(search, 'Finance');
+    const rows = [...mounted.host.querySelectorAll('.datasets-section-row__label')].map((row) => row.textContent);
+    expect(rows).toEqual(['invoices', 'budgets']);
   });
 });

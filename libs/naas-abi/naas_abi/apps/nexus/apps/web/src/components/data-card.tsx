@@ -14,6 +14,7 @@ export function DataCard({
   iconNode,
   title,
   titleHint,
+  subtitle,
   actions,
   badges,
   summary,
@@ -30,6 +31,8 @@ export function DataCard({
   title: ReactNode;
   /** The title's tooltip (the full id when the title is shortened). */
   titleHint?: string;
+  /** The identifier under the title, when the title is a label. */
+  subtitle?: ReactNode;
   actions?: ReactNode;
   badges?: ReactNode;
   /** The line under the title (muted); ignored when there is a body. */
@@ -41,7 +44,7 @@ export function DataCard({
 } & Omit<HTMLAttributes<HTMLDivElement>, 'title'>) {
   return (
     <div className={cn('data-card', selected && 'data-card-selected', className)} {...rest}>
-      <div className="data-card-head">
+      <div className={cn('data-card-head', subtitle ? 'data-card-head--stacked' : undefined)}>
         {Icon ? (
           <span className="data-card-icon">
             <Icon size={16} strokeWidth={1.75} aria-hidden="true" />
@@ -51,9 +54,20 @@ export function DataCard({
             {iconNode}
           </span>
         ) : null}
-        <span className="data-card-title" title={titleHint}>
-          {title}
-        </span>
+        {subtitle ? (
+          <span className="data-card-heading">
+            <span className="data-card-title" title={titleHint}>
+              {title}
+            </span>
+            <span className="data-card-id" title={typeof subtitle === 'string' ? subtitle : undefined}>
+              {subtitle}
+            </span>
+          </span>
+        ) : (
+          <span className="data-card-title" title={titleHint}>
+            {title}
+          </span>
+        )}
         {actions}
       </div>
       {badges ? <div className="data-card-badges">{badges}</div> : null}
