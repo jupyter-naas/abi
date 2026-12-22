@@ -7,7 +7,7 @@ from naas_abi.pipelines.NexusPlatformPipeline import (
     NexusPlatformPipelineParameters,
 )
 from rdflib import Dataset, Graph, Literal, URIRef
-from rdflib.namespace import RDF, RDFS
+from rdflib.namespace import OWL, RDF, RDFS
 
 NEXUS = 'http://ontology.naas.ai/nexus/'
 CATALOG = URIRef('http://ontology.naas.ai/graph/nexus')
@@ -94,6 +94,7 @@ def test_a_workspace_ontology_is_an_ontology_not_a_knowledge_graph():
     role = URIRef('http://example.org/unknown-role')
     for triple in (
         (sales, RDF.type, kg),
+        (sales, RDF.type, OWL.NamedIndividual),
         (sales, has_role, role),
         (sales, RDFS.label, Literal('Sales Pipeline')),
     ):
@@ -105,5 +106,6 @@ def test_a_workspace_ontology_is_an_ontology_not_a_knowledge_graph():
         assert (ontology, RDF.type, kg) not in catalog
         assert not list(catalog.objects(ontology, has_role))
     assert set(catalog.objects(sales, RDFS.label)) == {Literal('Our sales')}
+    assert set(catalog.objects(sales, RDF.type)) == {URIRef(NEXUS + 'Ontology')}
     assert set(catalog.objects(zoo, RDFS.label)) == {Literal('Zoo')}
     assert (other, RDF.type, kg) in catalog

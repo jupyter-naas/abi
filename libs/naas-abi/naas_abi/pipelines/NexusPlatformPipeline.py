@@ -305,7 +305,7 @@ class NexusPlatformPipeline(Pipeline):
 
     def _untangle_workspace_ontologies(self, ontologies: set[URIRef]) -> None:
         """Take back what an earlier rebuild wrote when it took a workspace ontology's
-        graph for a knowledge graph: its type, its role and the label made from its IRI
+        graph for a knowledge graph: its types, its role and the label made from its IRI
         (kept when it is the ontology's only label)."""
         knowledge_graph = URIRef(KnowledgeGraph._class_uri)
         role = URIRef(f"{self.__nexus_namespace}hasKnowledgeGraphRole")
@@ -321,6 +321,7 @@ class NexusPlatformPipeline(Pipeline):
             if (RDF.type, knowledge_graph) not in pairs:
                 continue
             stale.add((ontology, RDF.type, knowledge_graph))
+            stale.add((ontology, RDF.type, OWL.NamedIndividual))
             for predicate, value in pairs:
                 if predicate == role:
                     stale.add((ontology, predicate, value))
