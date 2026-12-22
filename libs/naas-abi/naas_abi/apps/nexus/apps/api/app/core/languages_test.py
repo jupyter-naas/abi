@@ -11,7 +11,6 @@ from naas_abi.apps.nexus.apps.api.app.core.languages import (
     DEFAULT_LANGUAGE,
     LANGUAGES_FILE,
     SUPPORTED_LANGUAGES,
-    drop_retired_default_language,
     effective_language,
     language_error,
     valid_language,
@@ -65,15 +64,3 @@ def test_a_workspace_gives_its_own_language_else_its_organizations_else_english(
     workspace: str | None, organization: str | None, expected: str
 ) -> None:
     assert effective_language(workspace, organization) == expected
-
-
-def test_the_retired_platform_default_is_dropped_with_a_warning(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    with caplog.at_level("WARNING"):
-        assert drop_retired_default_language({"name": "X", "default_language": "fr"}) == {
-            "name": "X"
-        }
-    assert "tenant.default_language is ignored" in caplog.text
-    assert drop_retired_default_language({"name": "X"}) == {"name": "X"}
-    assert drop_retired_default_language(None) is None

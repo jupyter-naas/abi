@@ -15,9 +15,8 @@ then the workspace (Not set or a language), then the organization (always a lang
 from __future__ import annotations
 
 import json
-import logging
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated
 
 from pydantic import AfterValidator, BaseModel
 
@@ -78,18 +77,3 @@ def _workspace_language(value: str | None) -> str:
 # A workspace's language on update: a language the web app has, or "" (null reads the same) for
 # Not set, which clears it.
 WorkspaceLanguage = Annotated[str | None, AfterValidator(_workspace_language)]
-
-_log = logging.getLogger(__name__)
-
-
-def drop_retired_default_language(data: Any) -> Any:
-    """``tenant.default_language`` is gone (#2186): the platform has no default language. A
-    configuration that still sets it is read without it, with a warning, instead of failing to
-    start (the tenant block refuses unknown keys)."""
-    if isinstance(data, dict) and "default_language" in data:
-        _log.warning(
-            "tenant.default_language is ignored: a page's language comes from the person, "
-            "their workspace and its organization (Nexus #2186). Remove it from the configuration."
-        )
-        return {key: value for key, value in data.items() if key != "default_language"}
-    return data

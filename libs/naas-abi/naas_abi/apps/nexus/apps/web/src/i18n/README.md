@@ -25,8 +25,7 @@ is kept by a test (the guard, below) that every pull request runs. Decisions: AD
      empty (English by default; the API reads an unset one as `en` and refuses to clear it,
      `organizations.default_language`).
 
-  There is **no platform default** (`tenant.default_language` is gone: a configuration that still sets
-  it is read without it, with a warning) and **no browser language**, with one exception: the sign-in
+  There is **no platform default** (`tenant.default_language` is gone) and **no browser language**, with one exception: the sign-in
   page without an organization (`/auth/login`) follows the browser (`Accept-Language`), else English.
   `/org/<slug>/auth/login` follows that organization. Nobody is identified on a sign-in page, so a
   person's cookie does not apply there.
