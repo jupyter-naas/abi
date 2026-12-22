@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { MoreHorizontal } from 'lucide-react';
+import { openBrowserTab, PANE_FEATURES } from '../pane-features';
 import { useRouter, usePathname } from 'next/navigation';
 import { cn } from '@/lib/utils';
 import { useFeatures } from '@/hooks/use-feature';
@@ -92,6 +93,22 @@ export function Sidebar() {
   const setSidebarNavOrder = useWorkspaceStore((s) => s.setSidebarNavOrder);
   const dockWidth = useWorkspaceStore((s) => s.dockWidth);
   const setDockWidth = useWorkspaceStore((s) => s.setDockWidth);
+
+  const browserActive = useWorkspaceStore((s) => s.browserInMain);
+  const setBrowserInMain = useWorkspaceStore((s) => s.setBrowserInMain);
+  const desktopBrowser = mounted ? window.abiDesktop?.mainBrowser : undefined;
+  const showBrowserShortcut = Boolean(desktopBrowser);
+  const { label: browserLabel, icon: BrowserIcon } = PANE_FEATURES.browser;
+
+  async function showMainBrowser() {
+    if (!desktopBrowser) return;
+    try {
+      const state = await desktopBrowser.browserCommand('state');
+      if (!state?.tabs.length) await openBrowserTab(desktopBrowser);
+    } finally {
+      setBrowserInMain(true);
+    }
+  }
 
   const fetchFiles = useFilesStore((s) => s.fetchFiles);
 
@@ -202,7 +219,7 @@ export function Sidebar() {
   }, [sidebarNavOrder, features]);
 
   const dockLayout = layoutDockNav(
-    navMeasure?.available ?? Number.POSITIVE_INFINITY,
+    (navMeasure?.available ?? Number.POSITIVE_INFINITY) - (showBrowserShortcut ? (navMeasure?.item ?? 40) + 10 : 0),
     orderedSections.length,
     navMeasure?.item ?? 40,
     navMeasure?.padding ?? 24,
@@ -253,6 +270,7 @@ export function Sidebar() {
   };
 
   const handleSectionClick = (section: NavFeature) => {
+    setBrowserInMain(false);
     setHoverTip(null);
     // The list read starts with the click, alongside the route's code.
     hoverIntent.leave();
@@ -707,6 +725,18 @@ export function Sidebar() {
                 )}
               />
             )}
+          </button>
+        )}
+        {showBrowserShortcut && (
+          <button type="button" aria-label={browserLabel} title={browserLabel} aria-pressed={browserActive}
+            onClick={() => void showMainBrowser().catch(() => {})}
+            className={cn(
+              'flex shrink-0 items-center rounded-lg hover:bg-workspace-accent-10 hover:text-workspace-accent',
+              browserActive ? 'bg-workspace-accent-15 text-workspace-accent' : 'text-muted-foreground',
+              labeled ? 'w-full gap-3 py-2 pl-3 pr-4' : 'h-10 w-10 justify-center',
+            )}>
+            <BrowserIcon size={18} />
+            {labeled && <span className="truncate text-sm">{browserLabel}</span>}
           </button>
         )}
       </nav>

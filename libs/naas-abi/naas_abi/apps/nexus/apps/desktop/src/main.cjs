@@ -9,12 +9,13 @@ const defaultUrl = process.env.ABI_DESKTOP_NEXUS_URL || bundledUrl || 'http://lo
 const settingsFile = join(app.getPath('userData'), 'connection.json');
 let nexusUrl;
 let connectionError = '';
-let browserBounds;
 const maxPageCharacters = 12_000;
 const toolbarFile = join(__dirname, 'toolbar.html');
-const tabs = new Map();
+const browsers = new Map([
+  ['side', { tabs: new Map() }],
+  ['main', { tabs: new Map() }],
+]);
 let nextTab = 1;
-let activeTab;
 let window;
 let nexus;
 let toolbar;
@@ -49,7 +50,7 @@ function openNexus(url) {
     window.contentView.removeChildView(nexus);
     nexus.webContents.close();
   }
-  browserBounds = undefined;
+  for (const browser of browsers.values()) browser.bounds = undefined;
   nexusUrl = url;
   connectionError = '';
   const partition = createHash('sha256').update(url.origin).digest('hex');
@@ -68,7 +69,7 @@ function openNexus(url) {
   window.contentView.addChildView(nexus, 0);
   contents.on('did-start-navigation', (event) => {
     if (event.isMainFrame && !event.isSameDocument) {
-      browserBounds = undefined;
+      for (const browser of browsers.values()) browser.bounds = undefined;
       layout();
     }
   });
@@ -85,20 +86,22 @@ function openNexus(url) {
 function layout() {
   const { width, height } = window.getContentBounds();
   nexus?.setBounds({ x: 0, y: 0, width, height });
-  const active = tabs.get(activeTab);
-  if (!active) return;
-  if (!browserBounds) {
-    active.setVisible(false);
-    return;
+  for (const browser of browsers.values()) {
+    const active = browser.tabs.get(browser.activeTab);
+    if (!active) continue;
+    if (!browser.bounds) {
+      active.setVisible(false);
+      continue;
+    }
+    const { x, y, width: paneWidth, height: paneHeight } = browser.bounds;
+    const w = Math.min(paneWidth, width - x);
+    const h = Math.min(paneHeight, height - y);
+    active.setVisible(w > 0 && h > 0);
+    if (w > 0 && h > 0) active.setBounds({ x, y, width: w, height: h });
   }
-  const { x, y } = browserBounds;
-  const w = Math.min(browserBounds.width, width - x);
-  const h = Math.min(browserBounds.height, height - y);
-  active.setVisible(w > 0 && h > 0);
-  if (w > 0 && h > 0) active.setBounds({ x, y, width: w, height: h });
 }
 
-function browserState() {
+function browserState({ activeTab, tabs }) {
   return {
     activeTab,
     tabs: [...tabs].map(([id, view]) => ({
@@ -111,7 +114,9 @@ function browserState() {
 
 function updateToolbar() {
   if (nexus && !nexus.webContents.isDestroyed()) {
-    nexus.webContents.send('browser:state', browserState());
+    for (const [surface, browser] of browsers) {
+      nexus.webContents.send('browser:state', browserState(browser), surface);
+    }
   }
   if (toolbar && !toolbar.isDestroyed()) {
     toolbar.webContents.send('browser:state', { nexusUrl: nexusUrl?.href, connectionError });
@@ -138,18 +143,19 @@ function openConnectionSettings() {
   void toolbar.loadFile(toolbarFile);
 }
 
-function selectTab(id) {
+function selectTab(browser, id) {
+  const { tabs } = browser;
   const view = tabs.get(id);
   if (!view) return;
-  const previous = tabs.get(activeTab);
+  const previous = tabs.get(browser.activeTab);
   if (previous) window.contentView.removeChildView(previous);
-  activeTab = id;
+  browser.activeTab = id;
   window.contentView.addChildView(view);
   layout();
   updateToolbar();
 }
 
-function newTab() {
+function newTab(browser) {
   const view = new WebContentsView({
     webPreferences: {
       partition: 'persist:abi-desktop-browser',
@@ -160,7 +166,7 @@ function newTab() {
   });
   const page = view.webContents;
   const id = nextTab++;
-  tabs.set(id, view);
+  browser.tabs.set(id, view);
   page.setWindowOpenHandler(() => ({ action: 'deny' }));
   for (const event of ['will-navigate', 'will-redirect', 'will-frame-navigate']) {
     page.on(event, (details) => {
@@ -174,25 +180,26 @@ function newTab() {
   for (const event of ['did-navigate', 'did-navigate-in-page', 'page-title-updated']) {
     page.on(event, updateToolbar);
   }
-  selectTab(id);
+  selectTab(browser, id);
 }
 
-function closeTab(id) {
+function closeTab(browser, id) {
+  const { tabs } = browser;
   const view = tabs.get(id);
   if (!view) return;
-  if (id === activeTab) {
+  if (id === browser.activeTab) {
     window.contentView.removeChildView(view);
-    activeTab = undefined;
+    browser.activeTab = undefined;
   }
   tabs.delete(id);
   view.webContents.close();
-  if (tabs.size === 0) newTab();
-  else if (activeTab === undefined) selectTab(tabs.keys().next().value);
+  if (tabs.size === 0) newTab(browser);
+  else if (browser.activeTab === undefined) selectTab(browser, tabs.keys().next().value);
   else updateToolbar();
 }
 
-async function readActiveTab() {
-  const tabId = activeTab;
+async function readActiveTab(browser) {
+  const { tabs, activeTab: tabId } = browser;
   const view = tabs.get(tabId);
   const page = view?.webContents;
   if (!page || page.isLoadingMainFrame() || !page.getURL()) {
@@ -224,7 +231,7 @@ async function readActiveTab() {
     })()`,
   }]);
   if (
-    page.isDestroyed() || tabs.get(activeTab) !== view ||
+    page.isDestroyed() || tabs.get(browser.activeTab) !== view ||
     page.isLoadingMainFrame() || page.getURL() !== url || snapshot.url !== url
   ) {
     throw new Error('The active page changed. Attach it again.');
@@ -240,7 +247,7 @@ async function readActiveTab() {
   };
 }
 
-async function followActiveLink(target) {
+async function followActiveLink({ tabs, activeTab }, target) {
   const page = tabs.get(activeTab)?.webContents;
   if (!target || target.tabId !== activeTab || !page || page.getURL() !== target.fromUrl) {
     throw new Error('The active page changed during research.');
@@ -267,9 +274,11 @@ function isNexusFrame(event) {
     new URL(event.senderFrame.url).origin === nexusUrl.origin;
 }
 
-ipcMain.handle('nexus:read-active-tab', async (event) => {
+ipcMain.handle('nexus:read-active-tab', async (event, surface = 'side') => {
   if (!isNexusFrame(event)) throw new Error('Unexpected Nexus sender.');
-  return readActiveTab();
+  const browser = browsers.get(surface);
+  if (!browser) throw new Error('Unknown browser surface.');
+  return readActiveTab(browser);
 });
 
 ipcMain.handle('browser:connect', (event, address) => {
@@ -284,24 +293,26 @@ ipcMain.handle('browser:connect', (event, address) => {
   toolbar.close();
 });
 
-ipcMain.handle('browser:command', async (event, command, value) => {
+ipcMain.handle('browser:command', async (event, command, value, surface = 'side') => {
   if (!isNexusFrame(event)) throw new Error('Unexpected Nexus sender.');
-  const page = tabs.get(activeTab)?.webContents;
+  const browser = browsers.get(surface);
+  if (!browser) throw new Error('Unknown browser surface.');
+  const page = browser.tabs.get(browser.activeTab)?.webContents;
   switch (command) {
-    case 'state': return browserState();
+    case 'state': return browserState(browser);
     case 'bounds': {
       const keys = ['x', 'y', 'width', 'height'];
-      browserBounds = value && keys.every((key) => Number.isSafeInteger(value[key]) && value[key] >= 0)
+      browser.bounds = value && keys.every((key) => Number.isSafeInteger(value[key]) && value[key] >= 0)
         ? value : undefined;
-      if (browserBounds && tabs.size === 0) newTab();
+      if (browser.bounds && browser.tabs.size === 0) newTab(browser);
       layout();
       break;
     }
-    case 'new': newTab(); break;
-    case 'select': selectTab(value); break;
-    case 'close': closeTab(value); break;
+    case 'new': newTab(browser); break;
+    case 'select': selectTab(browser, value); break;
+    case 'close': closeTab(browser, value); break;
     case 'navigate': await page.loadURL(browserUrl(value)); break;
-    case 'follow-link': await followActiveLink(value); break;
+    case 'follow-link': await followActiveLink(browser, value); break;
     case 'back': if (page?.navigationHistory.canGoBack()) page.navigationHistory.goBack(); break;
     case 'reload': page?.reload(); break;
     default: throw new Error('Unknown browser command.');
@@ -316,11 +327,14 @@ function createWindow() {
   window = new BaseWindow({ title: 'ABI Desktop', width: 1440, height: 900, minWidth: 850, minHeight: 450 });
   window.on('resize', layout);
   window.on('closed', () => {
-    for (const view of [nexus, ...tabs.values()]) view.webContents.close();
+    nexus?.webContents.close();
     nexus = undefined;
-    browserBounds = undefined;
-    tabs.clear();
-    activeTab = undefined;
+    for (const browser of browsers.values()) {
+      browser.bounds = undefined;
+      browser.activeTab = undefined;
+      for (const view of browser.tabs.values()) view.webContents.close();
+      browser.tabs.clear();
+    }
     window = undefined;
   });
   openNexus(process.env.ABI_DESKTOP_NEXUS_URL ? connectionUrl(defaultUrl) : savedConnection());

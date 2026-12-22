@@ -37,6 +37,7 @@ import { OfficeCreateOverlay } from '@/components/office/office-create-overlay';
 import { ArchiveJobsWatcher } from '@/components/files/archive-jobs-watcher';
 import { ChatLauncher } from './chat-launcher';
 
+const MainBrowser = dynamic(() => import('./main-browser').then((m) => m.MainBrowser), { ssr: false });
 const AIPane = dynamic(() => import('./ai-pane').then((m) => m.AIPane), { ssr: false });
 const ActivityPane = dynamic(() => import('./activity-pane').then((m) => m.ActivityPane), { ssr: false });
 const ChatSection = dynamic(
@@ -90,6 +91,7 @@ function hexToHSL(hex: string): string {
 }
 
 export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
+  const browserInMain = useWorkspaceStore((s) => s.browserInMain);
   // Subscribe to reactive state to trigger re-render on workspace change
   const workspaces = useWorkspaceStore((state) => state.workspaces);
   const currentWorkspaceId = useWorkspaceStore((state) => state.currentWorkspaceId);
@@ -448,9 +450,12 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
               {currentWorkspaceId && <PresenceIndicator workspaceId={currentWorkspaceId} />}
               <ArchiveJobsWatcher />
               <div className="relative min-h-0 flex-1 overflow-hidden">
-                {children}
-                <OfficeCreateOverlay />
-                <ChatLauncher />
+                <div className={browserInMain ? "hidden" : "contents"}>
+                  {children}
+                  <OfficeCreateOverlay />
+                  <ChatLauncher />
+                </div>
+                {browserInMain && <MainBrowser />}
               </div>
             </main>
 

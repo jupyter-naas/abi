@@ -316,6 +316,8 @@ interface WorkspaceState {
   toggleActivityPanel: () => void;
   setActivityPanelOpen: (open: boolean) => void;
   /** Width of the dock (icon nav). Persisted. Same default as the feature column. */
+  browserInMain: boolean;
+  setBrowserInMain: (open: boolean) => void;
   dockWidth: number;
   setDockWidth: (width: number) => void;
   /** Width of the feature column (Chat, Files, ...). Persisted. */
@@ -623,6 +625,7 @@ function chatPaneChange(state: WorkspaceState, open: boolean): Partial<Workspace
 function paneResetOnWorkspaceChange(): Pick<
   WorkspaceState,
   | 'contextPanelOpen'
+  | 'browserInMain'
   | 'panelSectionBeforePane'
   | 'paneConversationId'
   | 'paneOpenTabIds'
@@ -631,6 +634,7 @@ function paneResetOnWorkspaceChange(): Pick<
 > {
   return {
     contextPanelOpen: false,
+    browserInMain: false,
     panelSectionBeforePane: null,
     paneConversationId: null,
     paneOpenTabIds: [],
@@ -712,6 +716,8 @@ export const useWorkspaceStore = create<WorkspaceState>()(
   activityPanelOpen: false,
   toggleActivityPanel: () => set((state) => ({ activityPanelOpen: !state.activityPanelOpen })),
   setActivityPanelOpen: (open) => set({ activityPanelOpen: open }),
+  browserInMain: false,
+  setBrowserInMain: (open) => set({ browserInMain: open }),
   dockWidth: DOCK_WIDTH_DEFAULT,
   setDockWidth: (width) => set({ dockWidth: clampDockWidth(width) }),
   sectionPanelWidth: 256,

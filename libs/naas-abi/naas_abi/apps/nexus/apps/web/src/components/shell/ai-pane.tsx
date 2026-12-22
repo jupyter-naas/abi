@@ -23,6 +23,7 @@ import {
 import { ColumnResizeHandle } from '@/components/ui/split-pane';
 import { DesktopBrowserPanel } from '@/components/chat/desktop-browser-panel';
 import dynamic from 'next/dynamic';
+import { openBrowserTab, PANE_FEATURES } from './pane-features';
 
 const ChatInterface = dynamic(
   () => import('@/components/chat/chat-interface').then((m) => m.ChatInterface),
@@ -73,11 +74,9 @@ export function AIPane() {
     if (!desktopBrowser) return;
     setBrowserError(false);
     try {
-      await desktopBrowser.browserCommand(command, id);
+      if (command === 'new') await openBrowserTab(desktopBrowser);
+      else await desktopBrowser.browserCommand(command, id);
       if (command !== 'close') setPanelMode('browser');
-      if (command === 'new') {
-        await desktopBrowser.browserCommand('navigate', 'https://www.google.com/');
-      }
     } catch {
       setBrowserError(true);
     }
@@ -492,14 +491,16 @@ export function AIPane() {
         {showChooser && (
           <div className="grid min-h-0 flex-1 place-content-center px-6" aria-label="Choose a tab type">
             <div className="grid w-56 gap-1">
-              <button type="button" onClick={() => { handleNewChat(); setPanelMode('chat'); }}
-                className="flex items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-muted focus-visible:bg-muted">
-                <MessageSquare size={16} /> Side chat
-              </button>
-              {desktopBrowser && <button type="button" onClick={() => void browserTab('new')}
-                className="flex items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-muted focus-visible:bg-muted">
-                <Globe size={16} /> Browser
-              </button>}
+              {Object.values(PANE_FEATURES).filter((entry) => entry.id !== 'browser' || desktopBrowser).map(({ id, label, icon: Icon }) => (
+                <button key={id} type="button"
+                  onClick={() => {
+                    if (id === 'browser') void browserTab('new');
+                    else { handleNewChat(); setPanelMode('chat'); }
+                  }}
+                  className="flex items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-muted focus-visible:bg-muted">
+                  <Icon size={16} /> {label}
+                </button>
+              ))}
             </div>
           </div>
         )}
