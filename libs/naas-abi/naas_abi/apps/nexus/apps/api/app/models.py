@@ -82,6 +82,15 @@ class OrganizationModel(Base):
         Boolean, nullable=False, default=False
     )  # Vertical bar between primary and secondary logo
     default_theme = Column(String, nullable=True, default=None)  # "light", "dark", or null (system)
+    # The deck theme (Slides, migration 0088): null is derived from the fields above
+    # (naas_abi/apps/nexus/slides/theme). palette_accents: JSON, six #rrggbb or null.
+    palette_ink = Column(String(16), nullable=True)
+    palette_background = Column(String(16), nullable=True)
+    palette_accents = Column(Text, nullable=True)
+    heading_font = Column(String(64), nullable=True)
+    body_font = Column(String(64), nullable=True)
+    logo_light_url = Column(Text, nullable=True)  # Logo on light backgrounds
+    logo_dark_url = Column(Text, nullable=True)  # Logo on dark backgrounds
     # The web app's language for the people of its workspaces who chose none and whose
     # workspace sets none (migration 0086, ``core/languages.py``). Never empty in the API:
     # null (an organization from before #2186) reads as ``en``.

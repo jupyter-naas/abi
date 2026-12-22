@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from datetime import datetime
 from uuid import uuid4
@@ -31,6 +32,19 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 AsyncSessionGetter = Callable[[], AsyncSession | None]
+
+
+def _accents_of(stored: str | None) -> list[str | None] | None:
+    """The deck accents as stored (JSON), None for none or anything unreadable."""
+    if not stored:
+        return None
+    try:
+        value = json.loads(stored)
+    except ValueError:
+        return None
+    if not isinstance(value, list):
+        return None
+    return [v if isinstance(v, str) else None for v in value]
 
 
 class OrganizationSecondaryAdapterPostgres(OrganizationPermissionPort):
@@ -101,6 +115,13 @@ class OrganizationSecondaryAdapterPostgres(OrganizationPermissionPort):
             secondary_logo_url=row.secondary_logo_url,
             show_logo_separator=row.show_logo_separator,
             default_theme=row.default_theme,
+            palette_ink=row.palette_ink,
+            palette_background=row.palette_background,
+            palette_accents=_accents_of(row.palette_accents),
+            heading_font=row.heading_font,
+            body_font=row.body_font,
+            logo_light_url=row.logo_light_url,
+            logo_dark_url=row.logo_dark_url,
             legal_name=row.legal_name,
             registration_number=row.registration_number,
             vat_number=row.vat_number,
@@ -201,6 +222,8 @@ class OrganizationSecondaryAdapterPostgres(OrganizationPermissionPort):
 
         update_data = updates.__dict__.copy()
         set_fields = update_data.pop("set_fields", None)
+        if update_data.get("palette_accents") is not None:
+            update_data["palette_accents"] = json.dumps(update_data["palette_accents"])
         if set_fields:
             for field in set_fields:
                 setattr(row, field, update_data[field])
