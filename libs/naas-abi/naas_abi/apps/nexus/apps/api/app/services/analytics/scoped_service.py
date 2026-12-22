@@ -190,13 +190,17 @@ class ScopedAnalyticsService:
 
     @staticmethod
     def _session_row(
-        row: SessionAggregate, emails: dict[str, str], names: dict[str, str]
+        row: SessionAggregate,
+        emails: dict[str, str],
+        names: dict[str, str],
+        organizations: dict[str, str],
     ) -> SessionRow:
         return SessionRow(
             session_id=row.session_id,
             user_id=row.user_id or None,
             user_email=emails.get(row.user_id, "unknown"),
             workspace_name=names.get(row.workspace_id, row.workspace_id) or None,
+            organization_name=organizations.get(row.workspace_id),
             started_at=iso(row.started_at),
             ended_at=iso(row.ended_at),
             duration_seconds=max(0, int((row.ended_at - row.started_at).total_seconds())),
@@ -301,6 +305,7 @@ class ScopedAnalyticsService:
         events = await self.queries.events(scope, window, limit=USER_EVENTS)
         emails = await self._emails([user_id])
         names = await self._names([w.workspace_id for w in workspaces])
+        organizations = await self._organization_of_workspaces(scope)
         user = users[0] if users else None
         first = min((s.started_at for s in sessions), default=None)
         last = max((s.ended_at for s in sessions), default=None)
@@ -325,7 +330,7 @@ class ScopedAnalyticsService:
                 if top_page is not None
                 else None
             ),
-            sessions=[self._session_row(s, emails, names) for s in sessions],
+            sessions=[self._session_row(s, emails, names, organizations) for s in sessions],
             pages=[self._page_row(p) for p in pages],
             events=self._events(events, emails),
         )
@@ -334,7 +339,10 @@ class ScopedAnalyticsService:
         rows = await self.queries.sessions(scope, window, limit=SESSIONS_LIMIT)
         emails = await self._emails([r.user_id for r in rows])
         names = await self._names([r.workspace_id for r in rows])
-        return SessionsResponse(sessions=[self._session_row(r, emails, names) for r in rows])
+        organizations = await self._organization_of_workspaces(scope)
+        return SessionsResponse(
+            sessions=[self._session_row(r, emails, names, organizations) for r in rows]
+        )
 
     async def pages(self, scope: AnalyticsScope, window: PeriodWindow) -> PagesResponse:
         return PagesResponse(

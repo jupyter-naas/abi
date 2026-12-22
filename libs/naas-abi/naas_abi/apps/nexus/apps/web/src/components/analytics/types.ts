@@ -132,6 +132,8 @@ export interface SessionRow {
   user_id?: string | null;
   user_email: string;
   workspace_name?: string;
+  /** Its workspace's organization (platform scope only). */
+  organization_name?: string | null;
   started_at: string;
   ended_at: string;
   duration_seconds: number;

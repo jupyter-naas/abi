@@ -675,6 +675,12 @@ def test_the_platform_s_directories_place_people_and_workspaces(world, nexus_db)
         "ws-9": "Two",
     }
     assert overview["kpi"]["most_active_workspace"]["organization_name"] == "One"
+    sessions = client.get(f"{PLATFORM}/sessions").json()["sessions"]
+    assert {s["user_id"]: s["organization_name"] for s in sessions} == {
+        "member": "One",
+        "viewer": "One",
+        "outsider": "Two",
+    }
     users = client.get(f"{PLATFORM}/users").json()["directory"]
     organizations = {u["user_id"]: u["organization_ids"] for u in users}
     assert organizations["member"] == ["org-1"]

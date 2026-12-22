@@ -48,7 +48,11 @@ export function SessionsTab({ scope, filters, timeZone }: AnalyticsTabProps) {
                       <span className="truncate text-foreground">{s.user_email}</span>
                     </div>
                   </td>
-                  {workspaces && <td className="px-5 py-3 text-muted-foreground">{s.workspace_name ?? '—'}</td>}
+                  {workspaces && (
+                    <td className="px-5 py-3 text-muted-foreground">
+                      {[s.workspace_name, s.organization_name].filter(Boolean).join(' · ') || '—'}
+                    </td>
+                  )}
                   <td className="px-5 py-3 text-muted-foreground">{formatDateTime(format, s.started_at, timeZone)}</td>
                   <td className="px-5 py-3 text-right tabular-nums">{formatDuration(format, s.duration_seconds)}</td>
                   <td className="px-5 py-3 text-right tabular-nums">{s.page_views}</td>

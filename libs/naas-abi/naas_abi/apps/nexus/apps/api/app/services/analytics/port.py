@@ -121,6 +121,8 @@ class SessionRow(BaseModel):
     user_id: str | None = None
     user_email: str
     workspace_name: str | None = None
+    # Its workspace's organization (platform scope only).
+    organization_name: str | None = None
     started_at: str
     ended_at: str
     duration_seconds: int
