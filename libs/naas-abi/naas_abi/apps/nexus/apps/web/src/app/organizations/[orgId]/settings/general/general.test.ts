@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CATALOG_LANGUAGES } from '@/i18n/config';
 import { mount, type Mounted } from '@/lib/testing/mount';
 
 vi.mock('@/lib/config', () => ({ getApiUrl: () => 'https://api.example.test', getOllamaUrl: () => 'http://ollama.invalid' }));
@@ -146,12 +147,9 @@ describe('Organization › General › Language (#2186)', () => {
     reload = vi.spyOn(navigation, 'reload').mockImplementation(() => undefined);
   });
 
-  it('offers English and Français only, by their own names: an organization always has one', async () => {
+  it('offers every language, by its own name: an organization always has one', async () => {
     await open();
-    expect([...select().options].map((o) => [o.value, o.textContent])).toEqual([
-      ['en', 'English'],
-      ['fr', 'Français'],
-    ]);
+    expect([...select().options].map((o) => [o.value, o.textContent])).toEqual([...CATALOG_LANGUAGES.map(({ code, name }) => [code, name])]);
   });
 
   it('reads as English when the organization has none stored', async () => {

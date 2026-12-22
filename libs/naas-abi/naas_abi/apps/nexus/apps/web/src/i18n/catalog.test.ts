@@ -8,8 +8,9 @@ import { CATALOG_LANGUAGES, DEFAULT_LOCALE } from './config';
 import { flattenMessages, type MessageTree } from './overlay';
 
 /**
- * The catalogs (D2): every language has exactly the keys of `en.json`, every message is valid ICU,
- * and a translation keeps its source's variables (with their types), plural and select options,
+ * The catalogs (D2): French has exactly the keys of `en.json`, the other languages no key it lacks
+ * (one they miss shows the English, `completeMessages`), every message is valid ICU, and a
+ * translation keeps its source's variables (with their types), plural and select options,
  * and tags. A message of the source names a place, so a missing or misspelled variable would show
  * raw (`{name}`) or throw in one language only.
  */
@@ -28,6 +29,9 @@ function groups(tree: MessageTree, prefix = ''): string[] {
 }
 
 const source = flattenMessages(readCatalog(DEFAULT_LOCALE));
+
+/** The languages every pull request keeps whole. */
+const COMPLETE = ['en', 'fr'];
 
 describe('message catalogs (#2138, D2)', () => {
   it('has one catalog per language, and a language per catalog', () => {
@@ -52,12 +56,19 @@ describe('message catalogs (#2138, D2)', () => {
       const catalog = readCatalog(code);
       const messages = flattenMessages(catalog);
 
-      it('has exactly the keys of en.json', () => {
-        const missing = [...source.keys()].filter((key) => !messages.has(key));
-        const extra = [...messages.keys()].filter((key) => !source.has(key));
-        expect({ missing, extra }).toEqual({ missing: [], extra: [] });
-        expect(groups(catalog)).toEqual(groups(readCatalog(DEFAULT_LOCALE)));
-      });
+      if (COMPLETE.includes(code)) {
+        it('has exactly the keys of en.json', () => {
+          const missing = [...source.keys()].filter((key) => !messages.has(key));
+          const extra = [...messages.keys()].filter((key) => !source.has(key));
+          expect({ missing, extra }).toEqual({ missing: [], extra: [] });
+          expect(groups(catalog)).toEqual(groups(readCatalog(DEFAULT_LOCALE)));
+        });
+      } else {
+        it('has no key en.json lacks', () => {
+          const extra = [...messages.keys()].filter((key) => !source.has(key));
+          expect(extra, 'Run `pnpm i18n:prune`').toEqual([]);
+        });
+      }
 
       it('keeps the variables, plural forms and tags of each English message, as valid ICU', () => {
         const problems: string[] = [];
@@ -66,7 +77,8 @@ describe('message catalogs (#2138, D2)', () => {
           if (translated === undefined) continue;
           problems.push(...compareMessages(english, translated, code).map((p) => `${key}: ${JSON.stringify(p)}`));
         }
-        expect(problems).toEqual([]);
+        const hint = COMPLETE.includes(code) ? undefined : 'Translate it, or run `pnpm i18n:prune`: the English shows until then';
+        expect(problems, hint).toEqual([]);
       });
 
       it('translates with typographic apostrophes (an ASCII one starts an ICU quote)', () => {

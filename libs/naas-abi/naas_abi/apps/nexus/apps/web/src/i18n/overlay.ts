@@ -18,6 +18,20 @@ export function flattenMessages(tree: MessageTree): Map<string, string> {
   return out;
 }
 
+/**
+ * `catalog` with the messages of `english` where it has none: only English and French hold every
+ * key, another language shows the English until it is translated. A key English lost is left out.
+ */
+export function completeMessages<T extends MessageTree>(english: T, catalog: MessageTree): T {
+  const out: MessageTree = {};
+  for (const [name, source] of Object.entries(english)) {
+    const own = catalog[name];
+    if (typeof source === 'string') out[name] = typeof own === 'string' ? own : source;
+    else out[name] = typeof own === 'object' ? completeMessages(source, own) : source;
+  }
+  return out as T;
+}
+
 function messageAt(tree: MessageTree, path: readonly string[]): string | null {
   let node: string | MessageTree | undefined = tree;
   for (const name of path) {

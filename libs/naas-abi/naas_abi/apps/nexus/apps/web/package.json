@@ -11,7 +11,8 @@
     "deploy:staging": "npm run build:cf && npx wrangler pages deploy .vercel/output/static --env staging",
     "lint": "next lint",
     "typecheck": "next typegen && tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "i18n:prune": "node scripts/i18n-prune.ts"
   },
   "dependencies": {
     "@embedpdf/snippet": "^2.15.1",
