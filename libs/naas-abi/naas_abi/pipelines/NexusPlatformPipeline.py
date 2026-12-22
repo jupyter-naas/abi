@@ -282,6 +282,53 @@ class NexusPlatformPipeline(Pipeline):
     def list_nexus_graphs(self) -> list[dict]:
         return self._query_nexus_instances(URIRef(KnowledgeGraph._class_uri))
 
+    @staticmethod
+    def _graph_label(uri: URIRef) -> str:
+        """The label a named graph gets in the catalog, from its IRI."""
+        return " ".join(
+            word.capitalize()
+            for word in uri.split("/")[-1].split("#")[-1].replace("_", " ").split()
+        )
+
+    def _workspace_ontologies(self) -> set[URIRef]:
+        """The ontologies of workspaces (``nexus:Ontology``, #1718, #2199): each is a
+        named graph at its IRI, an ontology and not a knowledge graph."""
+        query = f"""SELECT ?o WHERE {{ GRAPH <{self.__nexus_graph_uri}> {{
+            ?o a <{self.__nexus_namespace}Ontology> }} }}"""
+        return {
+            row[0]
+            for row in self.__triple_store.query(query)
+            if isinstance(row[0], URIRef)  # type: ignore[index]
+        }
+
+    def _untangle_workspace_ontologies(self, ontologies: set[URIRef]) -> None:
+        """Take back what an earlier rebuild wrote when it took a workspace ontology's
+        graph for a knowledge graph: its type, its role and the label made from its IRI
+        (kept when it is the ontology's only label)."""
+        knowledge_graph = URIRef(KnowledgeGraph._class_uri)
+        role = URIRef(f"{self.__nexus_namespace}hasKnowledgeGraphRole")
+        stale = Graph()
+        for ontology in ontologies:
+            rows = list(
+                self.__triple_store.query(
+                    f"""SELECT ?p ?o WHERE {{ GRAPH <{self.__nexus_graph_uri}> {{
+                    <{ontology}> ?p ?o }} }}"""
+                )
+            )
+            pairs = {(row[0], row[1]) for row in rows}  # type: ignore[index]
+            if (RDF.type, knowledge_graph) not in pairs:
+                continue
+            stale.add((ontology, RDF.type, knowledge_graph))
+            for predicate, value in pairs:
+                if predicate == role:
+                    stale.add((ontology, predicate, value))
+            labels = [value for predicate, value in pairs if predicate == RDFS.label]
+            made = Literal(self._graph_label(ontology))
+            if made in labels and len(labels) > 1:
+                stale.add((ontology, RDFS.label, made))
+        if len(stale):
+            self.__triple_store.remove(stale, graph_name=self.__nexus_graph_uri)
+
     def create_graph_to_nexus_graph(
         self,
         uri: URIRef,
@@ -294,14 +341,9 @@ class NexusPlatformPipeline(Pipeline):
         else:
             knowledge_graph_role = unknown_role or KnowledgeGraphRole(label="unknown")
 
-        label = " ".join(
-            word.capitalize()
-            for word in uri.split("/")[-1].split("#")[-1].replace("_", " ").split()
-        )
-
         knowledge_graph = KnowledgeGraph(
             _uri=uri,
-            label=label,
+            label=self._graph_label(uri),
             has_knowledge_graph_role=[knowledge_graph_role],
         )
         return knowledge_graph, knowledge_graph_role
@@ -324,7 +366,11 @@ class NexusPlatformPipeline(Pipeline):
         # Ensure the Nexus graph itself is always considered for registration.
         graph_uris = {URIRef(uri) for uri in self.__triple_store.list_graphs()}
         graph_uris.add(self.__nexus_graph_uri)
-        for graph_uri in graph_uris:
+        # A workspace's ontology is a named graph too, but not a knowledge graph: its
+        # entry is the ontology registry's (#1718, #2199).
+        ontologies = self._workspace_ontologies()
+        self._untangle_workspace_ontologies(ontologies)
+        for graph_uri in graph_uris - ontologies:
             if str(graph_uri) not in nexus_graph_uris:
                 logger.debug(f"🟢 Graph {graph_uri!s} added to nexus graph")
                 knowledge_graph, _ = self.create_graph_to_nexus_graph(
