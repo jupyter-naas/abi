@@ -1,0 +1,406 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "AgendaSlide": {
+      "additionalProperties": false,
+      "description": "A slide on the agenda layout.",
+      "properties": {
+        "id": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Notes"
+        },
+        "layout": {
+          "const": "agenda",
+          "title": "Layout",
+          "type": "string"
+        },
+        "slots": {
+          "$ref": "#/$defs/AgendaSlots"
+        }
+      },
+      "required": [
+        "id",
+        "layout",
+        "slots"
+      ],
+      "title": "AgendaSlide",
+      "type": "object"
+    },
+    "AgendaSlots": {
+      "additionalProperties": false,
+      "description": "Lists the deck's sections, in the order of the section dividers.",
+      "properties": {
+        "title": {
+          "description": "title (at most 40 characters, Markdown markup not counted)",
+          "title": "Title",
+          "type": "string",
+          "x-capacity": 40,
+          "x-kind": "title"
+        },
+        "items": {
+          "description": "One entry per section divider, numbered by the render (at most 50 characters per item, Markdown markup not counted)",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 7,
+          "minItems": 3,
+          "title": "Items",
+          "type": "array",
+          "x-capacity": 50,
+          "x-kind": "bullets"
+        }
+      },
+      "required": [
+        "title",
+        "items"
+      ],
+      "title": "AgendaSlots",
+      "type": "object"
+    },
+    "CoverSlide": {
+      "additionalProperties": false,
+      "description": "A slide on the cover layout.",
+      "properties": {
+        "id": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Notes"
+        },
+        "layout": {
+          "const": "cover",
+          "title": "Layout",
+          "type": "string"
+        },
+        "slots": {
+          "$ref": "#/$defs/CoverSlots"
+        }
+      },
+      "required": [
+        "id",
+        "layout",
+        "slots"
+      ],
+      "title": "CoverSlide",
+      "type": "object"
+    },
+    "CoverSlots": {
+      "additionalProperties": false,
+      "description": "Opens the deck with its title, a subtitle, a date or recipient and an optional picture.",
+      "properties": {
+        "title": {
+          "description": "title (at most 60 characters, Markdown markup not counted)",
+          "title": "Title",
+          "type": "string",
+          "x-capacity": 60,
+          "x-kind": "title"
+        },
+        "subtitle": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "subtitle (at most 120 characters, Markdown markup not counted)",
+          "title": "Subtitle",
+          "x-capacity": 120,
+          "x-kind": "subtitle"
+        },
+        "date": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Date or recipient (at most 60 characters, Markdown markup not counted)",
+          "title": "Date",
+          "x-capacity": 60,
+          "x-kind": "caption"
+        },
+        "picture": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ImageValue"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "image",
+          "x-kind": "image"
+        }
+      },
+      "required": [
+        "title"
+      ],
+      "title": "CoverSlots",
+      "type": "object"
+    },
+    "ImageValue": {
+      "additionalProperties": false,
+      "properties": {
+        "src": {
+          "title": "Src",
+          "type": "string"
+        },
+        "alt": {
+          "default": "",
+          "title": "Alt",
+          "type": "string"
+        }
+      },
+      "required": [
+        "src"
+      ],
+      "title": "ImageValue",
+      "type": "object"
+    },
+    "OneColumnSlide": {
+      "additionalProperties": false,
+      "description": "A slide on the one-column layout.",
+      "properties": {
+        "id": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Notes"
+        },
+        "layout": {
+          "const": "one-column",
+          "title": "Layout",
+          "type": "string"
+        },
+        "slots": {
+          "$ref": "#/$defs/OneColumnSlots"
+        }
+      },
+      "required": [
+        "id",
+        "layout",
+        "slots"
+      ],
+      "title": "OneColumnSlide",
+      "type": "object"
+    },
+    "OneColumnSlots": {
+      "additionalProperties": false,
+      "description": "A title, a lead and one column of text.",
+      "properties": {
+        "title": {
+          "description": "title (at most 80 characters, Markdown markup not counted)",
+          "title": "Title",
+          "type": "string",
+          "x-capacity": 80,
+          "x-kind": "title"
+        },
+        "lead": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "lead (at most 160 characters, Markdown markup not counted)",
+          "title": "Lead",
+          "x-capacity": 160,
+          "x-kind": "lead"
+        },
+        "body": {
+          "description": "text (at most 480 characters, Markdown markup not counted)",
+          "title": "Body",
+          "type": "string",
+          "x-capacity": 480,
+          "x-kind": "text"
+        }
+      },
+      "required": [
+        "title",
+        "body"
+      ],
+      "title": "OneColumnSlots",
+      "type": "object"
+    },
+    "SectionSlide": {
+      "additionalProperties": false,
+      "description": "A slide on the section layout.",
+      "properties": {
+        "id": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Notes"
+        },
+        "layout": {
+          "const": "section",
+          "title": "Layout",
+          "type": "string"
+        },
+        "slots": {
+          "$ref": "#/$defs/SectionSlots"
+        }
+      },
+      "required": [
+        "id",
+        "layout",
+        "slots"
+      ],
+      "title": "SectionSlide",
+      "type": "object"
+    },
+    "SectionSlots": {
+      "additionalProperties": false,
+      "description": "Opens a section with its number, its title and an optional description.",
+      "properties": {
+        "number": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "figure (at most 3 characters, Markdown markup not counted)",
+          "title": "Number",
+          "x-capacity": 3,
+          "x-kind": "figure"
+        },
+        "title": {
+          "description": "title (at most 50 characters, Markdown markup not counted)",
+          "title": "Title",
+          "type": "string",
+          "x-capacity": 50,
+          "x-kind": "title"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "lead (at most 140 characters, Markdown markup not counted)",
+          "title": "Description",
+          "x-capacity": 140,
+          "x-kind": "lead"
+        }
+      },
+      "required": [
+        "title"
+      ],
+      "title": "SectionSlots",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "A Nexus Slides deck (deck.json, version 1): each slide is a layout and its slot values, on a 1280×720 canvas.",
+  "properties": {
+    "version": {
+      "const": 1,
+      "title": "Version",
+      "type": "integer"
+    },
+    "theme": {
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+      "title": "Theme",
+      "type": "string"
+    },
+    "slides": {
+      "items": {
+        "discriminator": {
+          "mapping": {
+            "agenda": "#/$defs/AgendaSlide",
+            "cover": "#/$defs/CoverSlide",
+            "one-column": "#/$defs/OneColumnSlide",
+            "section": "#/$defs/SectionSlide"
+          },
+          "propertyName": "layout"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/$defs/AgendaSlide"
+          },
+          {
+            "$ref": "#/$defs/CoverSlide"
+          },
+          {
+            "$ref": "#/$defs/OneColumnSlide"
+          },
+          {
+            "$ref": "#/$defs/SectionSlide"
+          }
+        ]
+      },
+      "title": "Slides",
+      "type": "array"
+    }
+  },
+  "required": [
+    "version",
+    "theme"
+  ],
+  "title": "Deck",
+  "type": "object"
+}

@@ -1,0 +1,25 @@
+# Sample spec, for the deck contract's fixtures (#2202): #2204 authors the real
+# layout and its measured capacities, and replaces this file.
+id: one-column
+name: One column
+description: A title, a lead and one column of text.
+role: content
+pptx_layout: Title and Content
+slots:
+  title:
+    kind: title
+    required: true
+    capacity: 80
+    box: {x: 48, y: 48, w: 1184, h: 72}
+    pptx: {type: title, idx: 0}
+  lead:
+    kind: lead
+    capacity: 160
+    box: {x: 48, y: 136, w: 1184, h: 56}
+    pptx: {type: body, idx: 13}
+  body:
+    kind: text
+    required: true
+    capacity: 480
+    box: {x: 48, y: 208, w: 1184, h: 432}
+    pptx: {type: body, idx: 1}
