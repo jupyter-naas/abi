@@ -37,7 +37,10 @@ from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology_create_test imp
     _url,
     _user,
 )
-from naas_abi.apps.nexus.apps.api.app.services.ontology.sharing import share_new_ontology
+from naas_abi.apps.nexus.apps.api.app.services.ontology.sharing import (
+    restore_lost_ontologies,
+    share_new_ontology,
+)
 from naas_abi.apps.nexus.apps.api.app.services.workspaces.access_targets import AccessTarget
 from naas_abi_core.engine.call_context import as_service_account
 from rdflib import BNode, Graph, Literal, URIRef
@@ -605,3 +608,62 @@ async def test_a_punned_class_is_changed_as_a_class(world):
     )
     assert changed
     assert (ex("Food"), RDFS.subClassOf, ex("Animal")) in world.graph(ZOO)
+
+
+# -- ontologies a platform rebuild took out of the catalog (before #2199) ------------------------
+
+
+def _lose_entry(world: World, iri: str) -> None:
+    """What the platform rebuild did: the registry entry gone, the content kept."""
+    world.service._registry.remove(iri)
+
+
+@pytest.mark.asyncio
+async def test_a_lost_ontology_comes_back_to_the_workspace_that_made_it(world):
+    """Alice's case: made in ws-1, given to ws-2 to read, then its entry lost. ws-1 and
+    ws-2 both give it; its creator is a member of ws-1 only."""
+    await MEMBERSHIPS.grant("admin", "admin", world.nexus.containers["ws-2"])
+    made = await world.create("member", "ws-1", "Sales", description="Pipeline")
+    target = await editable(world, made.iri)
+    await world.service.add_class(target, "Deal", None, None)
+    await world.offers.give_ontology(_user("admin"), "ws-2", made.iri)
+    before = world.graph(made.iri)
+    _lose_entry(world, made.iri)
+    assert [e.iri for e in await world.service.lost_ontologies()] == [made.iri]
+
+    restored = await restore_lost_ontologies(world.service, offers=world.offers)
+    assert restored == [made.iri]
+    entry = world.service._registry.get(made.iri)
+    assert (entry.workspace_id, entry.label, entry.description, entry.creator) == (
+        "ws-1",
+        "Sales",
+        "Pipeline",
+        "member",
+    )
+    assert entry.updated is not None
+    assert isomorphic(world.graph(made.iri), before)
+    assert (await world.service.editable_ontology(made.iri, "ws-1")).iri == made.iri
+    AUTHZ.forget_offers()
+    assert made.iri in await world.refs("member2", "ws-2")
+    # Nothing left to restore: a second start does nothing.
+    assert await restore_lost_ontologies(world.service, offers=world.offers) == []
+
+
+@pytest.mark.asyncio
+async def test_a_lost_ontology_whose_workspace_is_unclear_is_left_out(world):
+    """Its creator is a member of both workspaces that give it: no guess."""
+    await MEMBERSHIPS.grant("admin", "admin", world.nexus.containers["ws-2"])
+    made = await world.create("admin", "ws-1", "Shared", AccessTarget("workspace", "ws-2"))
+    _lose_entry(world, made.iri)
+    assert await restore_lost_ontologies(world.service, offers=world.offers) == []
+    assert world.service._registry.get(made.iri) is None
+
+
+@pytest.mark.asyncio
+async def test_an_imported_ontology_is_never_taken_for_a_lost_one(world):
+    """Its header is its author's, not Nexus's: only ontologies made in Nexus are found."""
+    await imported(world)
+    created = await world.create("member", "ws-1", "Sales")
+    _lose_entry(world, ZOO)
+    assert [e.iri for e in await world.service.lost_ontologies()] == []
+    assert created.iri not in [e.iri for e in await world.service.lost_ontologies()]

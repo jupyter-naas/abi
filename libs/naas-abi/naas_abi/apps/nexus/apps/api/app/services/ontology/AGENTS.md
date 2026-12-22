@@ -46,6 +46,10 @@ module's ontology, or one given to the workspace to read, answers 409 (`_editabl
 
 - **Blank nodes**: stored as `SKOLEM_BASE` IRIs, blank nodes again when read (`graph`), so a blank node read can be
   removed. Never compare a stored IRI with `SKOLEM_BASE` outside the triple-store adapter.
+- **Lost entries** (#2199): before #2199 a platform rebuild removed the registry entries. At start, one API
+  process (`main._restore_lost_ontologies`, claimed as `ontology.restore`) gives them back
+  (`sharing.restore_lost_ontologies`): the headers Nexus wrote (`OntologyGraphs.nexus_headers`) with no entry,
+  each to the one workspace whose offer gives it (its creator's, when given to several); else left out and logged.
 - **Headers**: an ontology made in Nexus (`source_file` None) has its `dcterms:modified` updated by each change; an
   imported one's header is never touched but by a rename.
 

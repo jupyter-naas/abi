@@ -2597,6 +2597,21 @@ class OntologyService:
             await asyncio.to_thread(self._registry.update, updated)
         return updated, changed or entry_changed
 
+    async def lost_ontologies(self) -> list[CreatedOntologyData]:
+        """The ontologies made in Nexus whose content is still there but whose registry
+        entry is not (a platform rebuild removed them before #2199): each as its header
+        says it, with no workspace yet."""
+        known = {entry.iri for entry in await asyncio.to_thread(self._registry.list)}
+        headers = await asyncio.to_thread(self._graphs.nexus_headers)
+        return [entry for entry in headers if entry.iri not in known]
+
+    async def restore_entry(self, entry: CreatedOntologyData, workspace_id: str) -> None:
+        """Register again a lost ontology (``lost_ontologies``) in ``workspace_id``."""
+        await asyncio.to_thread(self._registry.add, replace(entry, workspace_id=workspace_id))
+        if entry.updated is not None:
+            await asyncio.to_thread(self._registry.touch, entry.iri, entry.updated)
+        clear_catalog_import_caches()
+
     async def delete_ontology(self, ontology: CreatedOntologyData) -> None:
         """Delete ``ontology``: its registry entry (the catalog's) and its content. The
         access given to workspaces is taken back by the caller first (``sharing``)."""

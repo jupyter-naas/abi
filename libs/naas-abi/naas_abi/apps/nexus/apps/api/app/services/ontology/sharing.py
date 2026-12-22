@@ -81,4 +81,36 @@ async def withdraw_ontology(user: Any, iri: str, *, offers: Any = None) -> list[
     return await offers.withdraw_ontology(user, iri)
 
 
-__all__ = ["share_new_ontology", "withdraw_ontology"]
+async def restore_lost_ontologies(
+    service: Any, *, offers: Any = None, memberships: Any = None
+) -> list[str]:
+    """Bring back the registry entries a platform rebuild removed before #2199
+    (``OntologyService.lost_ontologies``): each in the workspace that made it, which its
+    offer still gives it. Several workspaces give it (it was given to others): the one
+    its creator is a member of. None, or still several: left out, and said in the log
+    for an administrator. Answers the IRIs restored."""
+    if memberships is None:
+        from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import MEMBERSHIPS
+
+        memberships = MEMBERSHIPS
+    offers = offers or get_feature_access_service()
+    restored: list[str] = []
+    for entry in await service.lost_ontologies():
+        holders = await offers.ontology_holders(entry.iri)
+        if len(holders) > 1 and entry.creator:
+            own = {workspace for _org, workspace in await memberships.workspaces_of(entry.creator)}
+            holders = [workspace for workspace in holders if workspace in own]
+        if len(holders) != 1:
+            logger.warning(
+                f"Ontology {entry.iri} lost its catalog entry and was not restored: "
+                f"no single workspace made it ({holders or 'none gives it'})"
+            )
+            continue
+        await service.restore_entry(entry, holders[0])
+        restored.append(entry.iri)
+    if restored:
+        logger.info(f"Ontologies restored to their workspace's catalog: {restored}")
+    return restored
+
+
+__all__ = ["restore_lost_ontologies", "share_new_ontology", "withdraw_ontology"]

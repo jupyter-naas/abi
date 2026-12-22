@@ -84,5 +84,11 @@ class OntologyGraphs(ABC):
     def drop(self, iri: str) -> None:
         """Drop the named graph ``iri``."""
 
+    @abstractmethod
+    def nexus_headers(self) -> list[CreatedOntologyData]:
+        """Every named graph headed by an ontology Nexus made (``write_header``: the graph's
+        own IRI an ``owl:Ontology`` with ``dcterms:creator`` and ``dcterms:created``), as an
+        entry with no workspace: what can bring back a registry entry that was lost."""
+
 
 __all__ = ["OntologyGraphs", "OntologyRegistry"]

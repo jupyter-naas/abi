@@ -19,11 +19,13 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
+from datetime import datetime
 from typing import Any
 
 from naas_abi.apps.nexus.apps.api.app.services.graph.query.sparql_safe import sparql_iri
 from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology__schema import (
     CreatedOntologyData,
+    ontology_entry_name,
 )
 from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology_edit import date_literal
 from naas_abi.apps.nexus.apps.api.app.services.ontology.port import OntologyGraphs
@@ -36,6 +38,13 @@ from rdflib.term import Node
 SKOLEM_BASE = "https://ontology.naas.ai/.well-known/genid/nexus/"
 # A prefix the store's Turtle may bind for the ontology's own namespace.
 _PREFIX = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*$")
+
+
+def _date(value: Any) -> datetime | None:
+    try:
+        return datetime.fromisoformat(str(value)) if value is not None else None
+    except ValueError:
+        return None
 
 
 def _stored(node: Node) -> Node:
@@ -101,6 +110,36 @@ class TripleStoreOntologyGraphs(OntologyGraphs):
                 store.remove(skolemized(removed), graph_name=subject)
             if len(added):
                 store.insert(skolemized(added), graph_name=subject)
+
+    def nexus_headers(self) -> list[CreatedOntologyData]:
+        query = f"""SELECT ?g ?label ?description ?creator ?created ?modified WHERE {{
+            GRAPH ?g {{
+                ?g a {sparql_iri(str(OWL.Ontology))} ;
+                   {sparql_iri(str(DCTERMS.creator))} ?creator ;
+                   {sparql_iri(str(DCTERMS.created))} ?created .
+                OPTIONAL {{ ?g {sparql_iri(str(RDFS.label))} ?label }}
+                OPTIONAL {{ ?g {sparql_iri(str(DCTERMS.description))} ?description }}
+                OPTIONAL {{ ?g {sparql_iri(str(DCTERMS.modified))} ?modified }}
+            }}
+        }}"""
+        with as_service_account("api"):
+            found = list(self._getter().query(query))
+        entries: dict[str, CreatedOntologyData] = {}
+        for g, label, description, creator, created, modified in found:  # type: ignore[misc]
+            iri = str(g)
+            if iri in entries:
+                continue
+            entries[iri] = CreatedOntologyData(
+                iri=iri,
+                name=ontology_entry_name(iri),
+                label=str(label) if label is not None else ontology_entry_name(iri),
+                workspace_id="",
+                creator=str(creator),
+                created=_date(created) or datetime.fromtimestamp(0),
+                description=str(description) if description is not None else None,
+                updated=_date(modified),
+            )
+        return [entries[iri] for iri in sorted(entries)]
 
     def drop(self, iri: str) -> None:
         with as_service_account("api"):
