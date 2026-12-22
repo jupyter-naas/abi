@@ -5,6 +5,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { BookMarked, Loader2, Lock, Unlock } from 'lucide-react';
 import { authFetch } from '@/stores/auth';
+import { useCodeReposStore } from '@/stores/code';
 import { cn } from '@/lib/utils';
 import { msg, UserError, useText, type Text } from '@/i18n/message';
 import { failureText } from '../r/[owner]/[repo]/pulls/_components/prkit';
@@ -47,6 +48,8 @@ export default function NewRepoPage() {
         throw new UserError(msg('code.errors.failed', { status: res.status }));
       }
       const created = (await res.json()) as { repo_id: string };
+      // The sidebar stays mounted: it lists the new repository at once.
+      void useCodeReposStore.getState().fetchRepos(workspaceId);
       router.push(`${codeBase}/r/${created.repo_id}`);
     } catch (e) {
       setError(failureText(e));

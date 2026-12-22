@@ -3,7 +3,7 @@
 import { useFormatter, useTranslations } from 'next-intl';
 import { Avatar } from '../avatar';
 import { Card } from '../card';
-import { formatDateTime, formatDuration } from '../format';
+import { formatDateTime, formatDuration, workspaceLabel } from '../format';
 import { scopeHasWorkspaces } from '../scope';
 import { EmptyBlock, ErrorBlock, LoadingBlock } from '../states';
 import { useAnalytics } from '../use-analytics';
@@ -48,7 +48,7 @@ export function SessionsTab({ scope, filters, timeZone }: AnalyticsTabProps) {
                       <span className="truncate text-foreground">{s.user_email}</span>
                     </div>
                   </td>
-                  {workspaces && <td className="px-5 py-3 text-muted-foreground">{s.workspace_name ?? '—'}</td>}
+                  {workspaces && <td className="px-5 py-3 text-muted-foreground">{workspaceLabel(s)}</td>}
                   <td className="px-5 py-3 text-muted-foreground">{formatDateTime(format, s.started_at, timeZone)}</td>
                   <td className="px-5 py-3 text-right tabular-nums">{formatDuration(format, s.duration_seconds)}</td>
                   <td className="px-5 py-3 text-right tabular-nums">{s.page_views}</td>
