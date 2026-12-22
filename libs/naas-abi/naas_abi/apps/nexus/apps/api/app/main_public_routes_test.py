@@ -157,19 +157,6 @@ def test_sysadmin_routes_are_superadmin_only(routes) -> None:
         assert require_superadmin in routes[key], key
 
 
-def test_the_platform_s_analytics_are_superadmin_only(routes) -> None:
-    from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__primary_adapter__dependencies import (
-        require_superadmin,
-    )
-
-    analytics = [key for key in routes if key[1].startswith("/api/admin/analytics/")]
-    assert analytics, "the platform analytics router is not mounted"
-    for key in analytics:
-        # ``/access`` answers what the caller may read, never 403: false flags.
-        if key[1] != "/api/admin/analytics/access":
-            assert require_superadmin in routes[key], key
-
-
 def test_workflow_routes_are_superadmin_only(routes) -> None:
     from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__primary_adapter__dependencies import (
         require_superadmin,

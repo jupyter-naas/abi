@@ -211,12 +211,14 @@ export function WorkspaceFilter({
 }) {
   const t = useTranslations('analytics.filters');
   const options = useMemo(
-    () =>
-      workspaces.map((w) => ({
+    () => {
+      const names = new Map(organizations?.map((o) => [o.organization_id, o.organization_name]));
+      return workspaces.map((w) => ({
         id: w.workspace_id,
         label: w.workspace_name,
-        detail: organizations?.find((o) => o.organization_id === w.organization_id)?.organization_name,
-      })),
+        detail: names.get(w.organization_id ?? ''),
+      }));
+    },
     [workspaces, organizations]
   );
   return (

@@ -226,5 +226,5 @@ service, routes and responses.
 - **View as:** every `/api/admin/` route is outside a view, whatever `workspace_id` it is given.
 - **Cost:** on the seeded benchmark (`analytics/benchmark.py`: 1M events of the month over 10
   organizations, PostgreSQL 17, 10 runs) the slowest figure, this month's overview, is
-  732 ms p50 / 946 ms p95 (71 / 95 ms for one organization): it reads every organization's rollups, for a page few people open. A daily
+  758 ms p50 / 828 ms p95 (88 / 102 ms for one organization): it reads every organization's rollups, for a page few people open. A daily
   rollup per user is the first step if it grows.

@@ -239,7 +239,10 @@ async def platform_scope(
     ]
     found = await _members_of(containers) if containers else {}
     scopes = [
-        _organization_of(org.organization_id, org.workspace_ids, org.timezone, found)
+        replace(
+            _organization_of(org.organization_id, org.workspace_ids, org.timezone, found),
+            organization_name=org.name,
+        )
         for org in organizations
     ]
     # The platform has no time zone of its own: the one its organizations share.
@@ -701,6 +704,15 @@ async def _can_include_admins(user: Any) -> bool:
     return await is_platform_admin(authz_module.Authz.user_id(user) or "")
 
 
+async def _access_to(scope: AnalyticsScope, user: Any) -> AnalyticsAccess:
+    return AnalyticsAccess(
+        can_read=True,
+        can_read_conversations=await _can_read_conversations(user, scope),
+        can_include_admins=await _can_include_admins(user),
+        timezone=scope.timezone,
+    )
+
+
 # What the caller may read: never 403 to a signed-in user (the settings nav asks it).
 # The action is decided inline, hence ``declares``.
 @platform_router.get(
@@ -715,12 +727,7 @@ async def platform_access(
     if not await authz_module.AUTHZ.allowed("ReadSystem", user=user):
         return _no_access()
     scope = await platform_scope(queries)
-    return AnalyticsAccess(
-        can_read=True,
-        can_read_conversations=await _can_read_conversations(user, scope),
-        can_include_admins=await _can_include_admins(user),
-        timezone=scope.timezone,
-    )
+    return await _access_to(scope, user)
 
 
 @organization_router.get(
@@ -741,12 +748,7 @@ async def organization_access(
         scope = await organization_scope(org_id, queries)
     except HTTPException:
         return _no_access()
-    return AnalyticsAccess(
-        can_read=True,
-        can_read_conversations=await _can_read_conversations(user, scope),
-        can_include_admins=await _can_include_admins(user),
-        timezone=scope.timezone,
-    )
+    return await _access_to(scope, user)
 
 
 @workspace_router.get(
@@ -767,9 +769,4 @@ async def workspace_access(
         scope = await workspace_scope(workspace_id, queries)
     except HTTPException:
         return _no_access()
-    return AnalyticsAccess(
-        can_read=True,
-        can_read_conversations=await _can_read_conversations(user, scope),
-        can_include_admins=await _can_include_admins(user),
-        timezone=scope.timezone,
-    )
+    return await _access_to(scope, user)

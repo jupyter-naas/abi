@@ -95,6 +95,12 @@ def series(window: PeriodWindow, values: Sequence[int]) -> list[TimeseriesPoint]
     return [TimeseriesPoint(date=label, value=value) for label, value in found.items()]
 
 
+def _organization_name(scope: AnalyticsScope, workspace_id: str) -> str | None:
+    """The name of the workspace's organization, where ``scope`` holds several."""
+    organization = scope.organization_by_workspace.get(workspace_id)
+    return organization.organization_name if organization else None
+
+
 # Opens a query port on a connection of its own (closed on exit): reads that may run
 # at the same time as others.
 QueriesFactory = Callable[[], AbstractAsyncContextManager[AnalyticsQueryPort]]
@@ -137,20 +143,6 @@ class ScopedAnalyticsService:
     async def _names(self, workspace_ids: list[str]) -> dict[str, str]:
         return await self.queries.workspace_names(sorted(set(filter(None, workspace_ids))))
 
-    async def _organization_names(self, scope: AnalyticsScope) -> dict[str, str]:
-        """The names of a platform scope's organizations, by id; nothing for another."""
-        ids = sorted(org.organization_id or "" for org in scope.organizations)
-        return await self.queries.organization_names(ids) if ids else {}
-
-    async def _organization_of_workspaces(self, scope: AnalyticsScope) -> dict[str, str]:
-        """Each workspace of a platform scope -> its organization's name."""
-        names = await self._organization_names(scope)
-        return {
-            wid: names.get(org.organization_id or "", "")
-            for org in scope.organizations
-            for wid in org.workspace_ids
-        }
-
     @staticmethod
     def _user_row(
         user: UserAggregate, emails: dict[str, str], admins: tuple[str, ...] = ()
@@ -177,7 +169,7 @@ class ScopedAnalyticsService:
 
     @staticmethod
     def _workspace_row(
-        row: WorkspaceAggregate, names: dict[str, str], organizations: dict[str, str]
+        row: WorkspaceAggregate, names: dict[str, str], scope: AnalyticsScope
     ) -> WorkspaceRow:
         return WorkspaceRow(
             workspace_id=row.workspace_id,
@@ -185,7 +177,7 @@ class ScopedAnalyticsService:
             active_users=row.active_users,
             sessions=row.sessions,
             events=row.events,
-            organization_name=organizations.get(row.workspace_id),
+            organization_name=_organization_name(scope, row.workspace_id),
         )
 
     @staticmethod
@@ -193,14 +185,14 @@ class ScopedAnalyticsService:
         row: SessionAggregate,
         emails: dict[str, str],
         names: dict[str, str],
-        organizations: dict[str, str],
+        scope: AnalyticsScope,
     ) -> SessionRow:
         return SessionRow(
             session_id=row.session_id,
             user_id=row.user_id or None,
             user_email=emails.get(row.user_id, "unknown"),
             workspace_name=names.get(row.workspace_id, row.workspace_id) or None,
-            organization_name=organizations.get(row.workspace_id),
+            organization_name=_organization_name(scope, row.workspace_id),
             started_at=iso(row.started_at),
             ended_at=iso(row.ended_at),
             duration_seconds=max(0, int((row.ended_at - row.started_at).total_seconds())),
@@ -238,7 +230,6 @@ class ScopedAnalyticsService:
             [u.user_id for u in users[:TOP]] + [str(e.get("user_id") or "") for e in recent]
         )
         names = await self._names([w.workspace_id for w in workspaces])
-        organizations = await self._organization_of_workspaces(scope)
         busiest = max(workspaces, key=lambda w: w.events, default=None)
         active_users = sum(1 for u in users if u.total_events)
         return OverviewResponse(
@@ -257,7 +248,7 @@ class ScopedAnalyticsService:
                         id=busiest.workspace_id,
                         name=names.get(busiest.workspace_id, busiest.workspace_id),
                         events=busiest.events,
-                        organization_name=organizations.get(busiest.workspace_id),
+                        organization_name=_organization_name(scope, busiest.workspace_id),
                     )
                     if busiest is not None
                     else None
@@ -267,7 +258,7 @@ class ScopedAnalyticsService:
             active_users_over_time=series(window, aggregate.users_per_slot),
             top_users=[self._user_row(u, emails, scope.admin_ids) for u in users[:TOP]],
             top_pages=[self._page_row(p) for p in pages[:TOP]],
-            workspace_activity=[self._workspace_row(w, names, organizations) for w in workspaces],
+            workspace_activity=[self._workspace_row(w, names, scope) for w in workspaces],
             recent_activity=self._events(recent, emails),
             period=window.info(),
         )
@@ -305,7 +296,6 @@ class ScopedAnalyticsService:
         events = await self.queries.events(scope, window, limit=USER_EVENTS)
         emails = await self._emails([user_id])
         names = await self._names([w.workspace_id for w in workspaces])
-        organizations = await self._organization_of_workspaces(scope)
         user = users[0] if users else None
         first = min((s.started_at for s in sessions), default=None)
         last = max((s.ended_at for s in sessions), default=None)
@@ -330,7 +320,7 @@ class ScopedAnalyticsService:
                 if top_page is not None
                 else None
             ),
-            sessions=[self._session_row(s, emails, names, organizations) for s in sessions],
+            sessions=[self._session_row(s, emails, names, scope) for s in sessions],
             pages=[self._page_row(p) for p in pages],
             events=self._events(events, emails),
         )
@@ -339,10 +329,7 @@ class ScopedAnalyticsService:
         rows = await self.queries.sessions(scope, window, limit=SESSIONS_LIMIT)
         emails = await self._emails([r.user_id for r in rows])
         names = await self._names([r.workspace_id for r in rows])
-        organizations = await self._organization_of_workspaces(scope)
-        return SessionsResponse(
-            sessions=[self._session_row(r, emails, names, organizations) for r in rows]
-        )
+        return SessionsResponse(sessions=[self._session_row(r, emails, names, scope) for r in rows])
 
     async def pages(self, scope: AnalyticsScope, window: PeriodWindow) -> PagesResponse:
         return PagesResponse(
@@ -357,19 +344,15 @@ class ScopedAnalyticsService:
         directory = whole.workspace_ids
         rows = await self.queries.workspaces(scope, window)
         names = await self._names([r.workspace_id for r in rows] + list(directory))
-        organization_of = {
-            wid: org.organization_id for org in whole.organizations for wid in org.workspace_ids
-        }
-        organization_names = await self._organization_names(whole)
-        organizations = await self._organization_of_workspaces(scope)
+        owners = whole.organization_by_workspace
         return WorkspacesResponse(
-            workspaces=[self._workspace_row(r, names, organizations) for r in rows],
+            workspaces=[self._workspace_row(r, names, scope) for r in rows],
             directory=sorted(
                 (
                     WorkspacesDirectoryEntry(
                         workspace_id=wid,
                         workspace_name=names.get(wid, wid),
-                        organization_id=organization_of.get(wid),
+                        organization_id=org.organization_id if (org := owners.get(wid)) else None,
                     )
                     for wid in directory
                 ),
@@ -379,7 +362,7 @@ class ScopedAnalyticsService:
                 (
                     OrganizationsDirectoryEntry(
                         organization_id=org.organization_id or "",
-                        organization_name=organization_names.get(org.organization_id or "", ""),
+                        organization_name=org.organization_name or org.organization_id or "",
                         timezone=org.timezone,
                     )
                     for org in whole.organizations

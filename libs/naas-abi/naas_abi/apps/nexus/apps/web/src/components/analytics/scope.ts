@@ -53,45 +53,39 @@ export function initialAnalyticsFilters(): AnalyticsFilters {
   return { period: DEFAULT_PERIOD, userId: ALL, organizationId: ALL, workspaceId: ALL, includeAdmins: false };
 }
 
-/**
- * The filters once `workspaceId` is picked: a picked user who is not a member of that
- * workspace is let go (the user list only offers its members).
- */
-export function keepUserInWorkspace(
+/** The workspaces the workspace filter offers: a picked organization's only. */
+export function offeredWorkspaces(
   filters: AnalyticsFilters,
-  workspaceId: string,
-  directory: UsersDirectoryEntry[]
-): AnalyticsFilters {
-  const member =
-    filters.userId === ALL ||
-    workspaceId === ALL ||
-    directory.some((u) => u.user_id === filters.userId && u.workspace_ids.includes(workspaceId));
-  return { ...filters, workspaceId, userId: member ? filters.userId : ALL };
+  workspaces: WorkspacesDirectoryEntry[]
+): WorkspacesDirectoryEntry[] {
+  if (filters.organizationId === ALL) return workspaces;
+  return workspaces.filter((w) => w.organization_id === filters.organizationId);
+}
+
+/** The users the user filter offers: a picked organization's, a picked workspace's members. */
+export function offeredUsers(filters: AnalyticsFilters, users: UsersDirectoryEntry[]): UsersDirectoryEntry[] {
+  return users.filter(
+    (u) =>
+      (filters.organizationId === ALL || u.organization_ids?.includes(filters.organizationId)) &&
+      (filters.workspaceId === ALL || u.workspace_ids.includes(filters.workspaceId))
+  );
 }
 
 /**
- * The filters once `organizationId` is picked: a picked workspace or user of another
- * organization is let go (both lists only offer that organization's).
+ * The filters once an organization or a workspace is picked: a picked workspace or user the
+ * lists no longer offer is let go. Back to `ALL`, everything is kept.
  */
-export function keepInOrganization(
+export function narrowFilters(
   filters: AnalyticsFilters,
-  organizationId: string,
+  picked: Partial<Pick<AnalyticsFilters, 'organizationId' | 'workspaceId'>>,
   users: UsersDirectoryEntry[],
   workspaces: WorkspacesDirectoryEntry[]
 ): AnalyticsFilters {
-  if (organizationId === ALL) return { ...filters, organizationId };
-  const workspaceKept = workspaces.some(
-    (w) => w.workspace_id === filters.workspaceId && w.organization_id === organizationId
-  );
-  const userKept = users.some(
-    (u) => u.user_id === filters.userId && u.organization_ids?.includes(organizationId)
-  );
-  return {
-    ...filters,
-    organizationId,
-    workspaceId: workspaceKept ? filters.workspaceId : ALL,
-    userId: userKept ? filters.userId : ALL,
-  };
+  const next = { ...filters, ...picked };
+  if (Object.values(picked).every((id) => id === ALL)) return next;
+  if (!offeredWorkspaces(next, workspaces).some((w) => w.workspace_id === next.workspaceId)) next.workspaceId = ALL;
+  if (!offeredUsers(next, users).some((u) => u.user_id === next.userId)) next.userId = ALL;
+  return next;
 }
 
 /**

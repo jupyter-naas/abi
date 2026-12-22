@@ -10,8 +10,7 @@ import {
   filteredTimeZone,
   initialAnalyticsFilters,
   isAnalyticsPeriod,
-  keepInOrganization,
-  keepUserInWorkspace,
+  narrowFilters,
   periodGranularity,
   scopeHasOrganizations,
   scopeHasWorkspaces,
@@ -106,7 +105,8 @@ describe('analytics periods', () => {
   });
 });
 
-describe('keepUserInWorkspace', () => {
+describe('narrowFilters, to a workspace', () => {
+  const WORKSPACES = ['ws-1', 'ws-2'].map((id) => ({ workspace_id: id, workspace_name: id }));
   const directory = [
     { user_id: 'u-ann', user_email: 'ann@example.com', workspace_ids: ['ws-1'] },
     { user_id: 'u-bob', user_email: 'bob@example.com', workspace_ids: ['ws-1', 'ws-2'] },
@@ -114,19 +114,19 @@ describe('keepUserInWorkspace', () => {
   const base = { ...initialAnalyticsFilters(), workspaceId: 'ws-1' };
 
   it('lets a picked user go when the new workspace is not theirs', () => {
-    expect(keepUserInWorkspace({ ...base, userId: 'u-ann' }, 'ws-2', directory)).toMatchObject({
+    expect(narrowFilters({ ...base, userId: 'u-ann' }, { workspaceId: 'ws-2' }, directory, WORKSPACES)).toMatchObject({
       workspaceId: 'ws-2',
       userId: ALL,
     });
   });
 
   it('keeps a picked user who is a member of the new workspace', () => {
-    expect(keepUserInWorkspace({ ...base, userId: 'u-bob' }, 'ws-2', directory).userId).toBe('u-bob');
+    expect(narrowFilters({ ...base, userId: 'u-bob' }, { workspaceId: 'ws-2' }, directory, WORKSPACES).userId).toBe('u-bob');
   });
 
   it('keeps the user when every workspace is picked, and keeps "all users"', () => {
-    expect(keepUserInWorkspace({ ...base, userId: 'u-ann' }, ALL, directory).userId).toBe('u-ann');
-    expect(keepUserInWorkspace(base, 'ws-2', directory).userId).toBe(ALL);
+    expect(narrowFilters({ ...base, userId: 'u-ann' }, { workspaceId: ALL }, directory, WORKSPACES).userId).toBe('u-ann');
+    expect(narrowFilters(base, { workspaceId: 'ws-2' }, directory, WORKSPACES).userId).toBe(ALL);
   });
 });
 
@@ -146,11 +146,11 @@ describe('the platform cut to an organization (#2192)', () => {
 
   it("lets another organization's workspace and user go, and keeps its own", () => {
     const picked = filters({ workspaceId: 'ws-1', userId: 'u-ann' });
-    expect(keepInOrganization(picked, 'org-1', users, directory)).toEqual({ ...picked, organizationId: 'org-1' });
-    expect(keepInOrganization(picked, 'org-2', users, directory)).toEqual(filters({ organizationId: 'org-2' }));
+    expect(narrowFilters(picked, { organizationId: 'org-1' }, users, directory)).toEqual({ ...picked, organizationId: 'org-1' });
+    expect(narrowFilters(picked, { organizationId: 'org-2' }, users, directory)).toEqual(filters({ organizationId: 'org-2' }));
     const bob = filters({ workspaceId: 'ws-1', userId: 'u-bob' });
-    expect(keepInOrganization(bob, 'org-2', users, directory)).toMatchObject({ workspaceId: ALL, userId: 'u-bob' });
-    expect(keepInOrganization(picked, ALL, users, directory)).toEqual(picked);
+    expect(narrowFilters(bob, { organizationId: 'org-2' }, users, directory)).toMatchObject({ workspaceId: ALL, userId: 'u-bob' });
+    expect(narrowFilters(picked, { organizationId: ALL }, users, directory)).toEqual(picked);
   });
 
   it("reads the times in that organization's zone, or in the workspace's", () => {

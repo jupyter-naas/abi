@@ -12,8 +12,9 @@ import {
   ALL,
   filteredTimeZone,
   initialAnalyticsFilters,
-  keepInOrganization,
-  keepUserInWorkspace,
+  narrowFilters,
+  offeredUsers,
+  offeredWorkspaces,
   periodGranularity,
   scopeHasOrganizations,
   scopeHasWorkspaces,
@@ -74,24 +75,8 @@ export function AnalyticsSection({ scope }: { scope: AnalyticsScope }) {
   const workspaceDirectory = useMemo(() => workspaces.data?.directory ?? [], [workspaces.data]);
   const organizations = workspaces.data?.organizations;
   const timeZone = filteredTimeZone(filters, workspaces.data, access?.timezone || 'UTC');
-  // A picked organization narrows the workspaces and the users to its own; a picked
-  // workspace, the users to its members.
-  const workspaceOptions = useMemo(
-    () =>
-      filters.organizationId !== ALL
-        ? workspaceDirectory.filter((w) => w.organization_id === filters.organizationId)
-        : workspaceDirectory,
-    [workspaceDirectory, filters.organizationId]
-  );
-  const userOptions = useMemo(
-    () =>
-      directory.filter(
-        (u) =>
-          (filters.organizationId === ALL || u.organization_ids?.includes(filters.organizationId)) &&
-          (filters.workspaceId === ALL || u.workspace_ids.includes(filters.workspaceId))
-      ),
-    [directory, filters.organizationId, filters.workspaceId]
-  );
+  const workspaceOptions = useMemo(() => offeredWorkspaces(filters, workspaceDirectory), [filters, workspaceDirectory]);
+  const userOptions = useMemo(() => offeredUsers(filters, directory), [filters, directory]);
 
   const userSelected = filters.userId !== ALL;
   const tabs = analyticsTabs(scope, { userSelected });
@@ -128,7 +113,7 @@ export function AnalyticsSection({ scope }: { scope: AnalyticsScope }) {
           <OrganizationFilter
             value={filters.organizationId}
             onChange={(organizationId) =>
-              setFilters((f) => keepInOrganization(f, organizationId, directory, workspaceDirectory))
+              setFilters((f) => narrowFilters(f, { organizationId }, directory, workspaceDirectory))
             }
             organizations={organizations ?? []}
           />
@@ -136,7 +121,9 @@ export function AnalyticsSection({ scope }: { scope: AnalyticsScope }) {
         {hasWorkspaces && (
           <WorkspaceFilter
             value={filters.workspaceId}
-            onChange={(workspaceId) => setFilters((f) => keepUserInWorkspace(f, workspaceId, directory))}
+            onChange={(workspaceId) =>
+              setFilters((f) => narrowFilters(f, { workspaceId }, directory, workspaceDirectory))
+            }
             workspaces={workspaceOptions}
             organizations={filters.organizationId === ALL ? organizations : undefined}
           />
