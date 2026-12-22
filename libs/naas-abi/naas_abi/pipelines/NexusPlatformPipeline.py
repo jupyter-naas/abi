@@ -726,15 +726,19 @@ class NexusPlatformPipeline(Pipeline):
     def _remove_generated_catalog(self) -> None:
         """Rebuild agents without deleting server-owned graph metadata.
 
-        Workspace graph ownership, labels and roles are durable records. A
-        module/agent signature change must not revoke graph access on restart.
-        Remove only the other catalog triples, leaving durable records in place
-        throughout the rebuild, including if a later initialization fails.
+        Workspace graph ownership, labels and roles are durable records, and so
+        are the ontologies of workspaces (``nexus:Ontology``, the registry of the
+        ontologies made or imported in them: #1718, #2199). A module/agent
+        signature change, or a new named graph, must not revoke graph access nor
+        drop an ontology from its catalog on restart. Remove only the other
+        catalog triples, leaving durable records in place throughout the
+        rebuild, including if a later initialization fails.
         """
         obsolete = Graph()
         query = f"""SELECT ?s ?p ?o WHERE {{ GRAPH <{self.__nexus_graph_uri}> {{
             ?s ?p ?o.
             FILTER NOT EXISTS {{ ?s a <{KnowledgeGraph._class_uri}> }}
+            FILTER NOT EXISTS {{ ?s a <{self.__nexus_namespace}Ontology> }}
             FILTER NOT EXISTS {{ ?s <{self.__nexus_namespace}graphWorkspaceId> ?workspace }}
             FILTER NOT EXISTS {{
                 ?graph a <{KnowledgeGraph._class_uri}>;

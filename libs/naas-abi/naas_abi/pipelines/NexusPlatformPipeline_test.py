@@ -29,13 +29,18 @@ class CatalogStore:
 
 
 @pytest.mark.parametrize('fails', [False, True])
-def test_rebuild_keeps_ownership_empty_graph_labels_and_roles_even_on_failure(monkeypatch, fails):
+def test_rebuild_keeps_ownership_labels_roles_and_ontologies_even_on_failure(monkeypatch, fails):
     store = CatalogStore()
     catalog = store.dataset.graph(CATALOG)
     graph = URIRef('http://example.org/daily-observation-graph')
     role = URIRef('http://example.org/personal-role')
     old_agent = URIRef('http://example.org/removed-agent')
+    # An ontology of a workspace (#1718, #2199): its registry entry is a durable record.
+    ontology = URIRef('https://example.org/zoo')
     durable = [
+        (ontology, RDF.type, URIRef(NEXUS + 'Ontology')),
+        (ontology, URIRef(NEXUS + 'workspace_id'), Literal('workspace-a')),
+        (ontology, RDFS.label, Literal('Zoo')),
         (graph, RDF.type, URIRef(NEXUS + 'KnowledgeGraph')),
         (graph, URIRef(NEXUS + 'graphWorkspaceId'), Literal('workspace-a')),
         (graph, RDFS.label, Literal('My dated graph')),
