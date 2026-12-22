@@ -688,8 +688,11 @@ async def _editable(
 
 
 def _term_errors(exc: Exception) -> HTTPException:
+    """A term refused: taken (409), unknown in the ontology (404), else not one (400)."""
     if isinstance(exc, OntologyNameTakenError):
         return HTTPException(status_code=409, detail=str(exc))
+    if isinstance(exc, OntologyTermNotFoundError):
+        return HTTPException(status_code=404, detail=str(exc))
     return HTTPException(status_code=400, detail=str(exc))
 
 
@@ -763,10 +766,8 @@ async def update_term(
             domain=data.domain,
             range_=data.range,
         )
-    except OntologyTermNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except OntologyQueryError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except (OntologyTermNotFoundError, OntologyQueryError) as exc:
+        raise _term_errors(exc) from exc
     if changed:
         await record_activity(workspace_id, "updated", "ontology", item.id, item.name)
     return UpdatedTerm(**_item_to_schema(item).model_dump(), changed=changed)
@@ -785,10 +786,8 @@ async def list_term_references(
     target = await _editable(ontology, workspace_id, catalog_refs, ontology_service)
     try:
         found = await ontology_service.term_references(target, iri)
-    except OntologyTermNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except OntologyQueryError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except (OntologyTermNotFoundError, OntologyQueryError) as exc:
+        raise _term_errors(exc) from exc
     return {"items": _references(found)}
 
 
@@ -805,10 +804,8 @@ async def delete_term(
     target = await _editable(ontology, workspace_id, catalog_refs, ontology_service)
     try:
         found = await ontology_service.delete_term(target, iri)
-    except OntologyTermNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except OntologyQueryError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except (OntologyTermNotFoundError, OntologyQueryError) as exc:
+        raise _term_errors(exc) from exc
     await record_activity(workspace_id, "deleted", "ontology", iri)
     return DeletedTerm(iri=iri, references=_references(found))
 
@@ -829,7 +826,7 @@ async def update_ontology(
             target, label=payload.label, description=payload.description
         )
     except OntologyQueryError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise _term_errors(exc) from exc
     if changed:
         await record_activity(
             workspace_id, "updated", "ontology", updated.iri, updated.label, label=updated.label

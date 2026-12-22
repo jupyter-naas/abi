@@ -303,27 +303,26 @@ class NexusPlatformPipeline(Pipeline):
             if isinstance(row[0], URIRef)  # type: ignore[index]
         }
 
-    def _untangle_workspace_ontologies(self, ontologies: set[URIRef]) -> None:
+    def _untangle_workspace_ontologies(self) -> None:
         """Take back what an earlier rebuild wrote when it took a workspace ontology's
         graph for a knowledge graph: its types, its role and the label made from its IRI
-        (kept when it is the ontology's only label)."""
+        (kept when it is the ontology's only label). A graph a workspace owns
+        (``graphWorkspaceId``) is a durable record, left as it is. A one-time repair of
+        the data written before #2199 (signature version 2): in one query, and a no-op
+        once nothing is left to repair."""
         knowledge_graph = URIRef(KnowledgeGraph._class_uri)
         role = URIRef(f"{self.__nexus_namespace}hasKnowledgeGraphRole")
+        owner = URIRef(f"{self.__nexus_namespace}graphWorkspaceId")
+        rows = self.__triple_store.query(
+            f"""SELECT ?o ?p ?v WHERE {{ GRAPH <{self.__nexus_graph_uri}> {{
+                ?o a <{self.__nexus_namespace}Ontology>, <{knowledge_graph}> ; ?p ?v }} }}"""
+        )
+        records: dict[URIRef, set[tuple]] = {}
+        for row in rows:
+            records.setdefault(row[0], set()).add((row[1], row[2]))  # type: ignore[index]
         stale = Graph()
-        for ontology in ontologies:
-            rows = list(
-                self.__triple_store.query(
-                    f"""SELECT ?p ?o WHERE {{ GRAPH <{self.__nexus_graph_uri}> {{
-                    <{ontology}> ?p ?o }} }}"""
-                )
-            )
-            pairs = {(row[0], row[1]) for row in rows}  # type: ignore[index]
-            owned = any(
-                predicate == URIRef(f"{self.__nexus_namespace}graphWorkspaceId")
-                for predicate, _ in pairs
-            )
-            # A graph a workspace owns is a durable record: left as it is.
-            if (RDF.type, knowledge_graph) not in pairs or owned:
+        for ontology, pairs in records.items():
+            if any(predicate == owner for predicate, _ in pairs):
                 continue
             stale.add((ontology, RDF.type, knowledge_graph))
             stale.add((ontology, RDF.type, OWL.NamedIndividual))
@@ -377,7 +376,7 @@ class NexusPlatformPipeline(Pipeline):
         # A workspace's ontology is a named graph too, but not a knowledge graph: its
         # entry is the ontology registry's (#1718, #2199).
         ontologies = self._workspace_ontologies()
-        self._untangle_workspace_ontologies(ontologies)
+        self._untangle_workspace_ontologies()
         for graph_uri in graph_uris - ontologies:
             if str(graph_uri) not in nexus_graph_uris:
                 logger.debug(f"🟢 Graph {graph_uri!s} added to nexus graph")

@@ -10,7 +10,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useFormatter, useTranslations } from 'next-intl';
 import { AlertCircle, FileText, Loader2, Upload, X } from 'lucide-react';
-import { useText } from '@/i18n/message';
+import { failureText, msg, useText } from '@/i18n/message';
 import { fileSize } from '@/i18n/format';
 import { OntologyMenuBar } from '@/components/ontology/ontology-menu-bar';
 import { Header } from '@/components/shell/header';
@@ -20,14 +20,13 @@ import { Notice } from '@/components/ui/notice';
 import { toast } from '@/components/ui/toast';
 import { dashboardRoute } from '@/lib/ontology-dashboard';
 import {
-  failureText,
   importFileError,
   importLimits,
   importOntologyFile,
   type ImportLimits,
 } from '@/lib/ontology-edit';
 import { cn } from '@/lib/utils';
-import { useOntologyStore } from '@/stores/ontology';
+import { refreshOntologies, useOntologyStore } from '@/stores/ontology';
 import { useWorkspaceStore } from '@/stores/workspace';
 
 export default function OntologyImportPage() {
@@ -49,7 +48,7 @@ export default function OntologyImportPage() {
     let cancelled = false;
     importLimits()
       .then((found) => { if (!cancelled) setLimits(found); })
-      .catch((err) => { if (!cancelled) setLimitsError(text(failureText(err) ?? t('limitsFailed'))); });
+      .catch((err) => { if (!cancelled) setLimitsError(text(failureText(err, msg('ontology.importPage.limitsFailed')))); });
     return () => { cancelled = true; };
   }, [t, text]);
 
@@ -77,10 +76,10 @@ export default function OntologyImportPage() {
     try {
       const made = await importOntologyFile(file);
       toast.success(t('complete'), t('completeDetail', { name: made.label, classes: made.classes, properties: made.properties }));
-      useOntologyStore.setState((state) => ({ graphRefreshTrigger: state.graphRefreshTrigger + 1 }));
+      refreshOntologies();
       router.push(getWorkspacePath(workspaceId, `/ontology?${dashboardRoute('', made.path)}`));
     } catch (err) {
-      setError(text(failureText(err) ?? t('failed')));
+      setError(text(failureText(err, msg('ontology.importPage.failed'))));
       setImporting(false);
     }
   }, [file, importing, router, t, text, workspaceId]);

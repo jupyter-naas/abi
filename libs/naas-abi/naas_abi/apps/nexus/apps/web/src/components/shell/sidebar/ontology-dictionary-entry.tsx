@@ -136,7 +136,7 @@ export function OntologyDictionaryEntry({
     {errors.length > 0 && <p className="text-sm text-destructive">{t('someFilesUnreadable')}</p>}
   </div>;
   const properties = classProperties(term, terms);
-  const options = linkOptions(terms, term.type);
+  const options = editor ? linkOptions(terms, term.type) : { parents: [], classes: [] };
   const restrictions = classRestrictions(term, terms);
   const fileName = (path: string) => path.split('/').pop();
   const owlImage = instanceImageValue({

@@ -8,16 +8,13 @@
 import { useEffect, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { Loader2, Trash2 } from 'lucide-react';
-import { useText } from '@/i18n/message';
+import { failureText, msg, useText } from '@/i18n/message';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { ConfirmDialog } from '@/components/ui/dialogs';
 import { toast } from '@/components/ui/toast';
-import { deleteOntology, failureText, ontologyChanges, updateOntology } from '@/lib/ontology-edit';
-import { useOntologyStore } from '@/stores/ontology';
-
-const refreshOntologies = () =>
-  useOntologyStore.setState((state) => ({ graphRefreshTrigger: state.graphRefreshTrigger + 1 }));
+import { deleteOntology, ontologyChanges, updateOntology } from '@/lib/ontology-edit';
+import { refreshOntologies, useOntologyStore } from '@/stores/ontology';
 
 export type OntologyForm = { label: string; description: string };
 
@@ -56,7 +53,7 @@ export function useOntologyEditor(
         toast.success(t('saved'), form.label.trim());
         refreshOntologies();
       } catch (error) {
-        toast.error(t('saveFailed'), text(failureText(error) ?? t('saveFailed')));
+        toast.error(t('saveFailed'), text(failureText(error, msg('ontology.edit.saveFailed'))));
       } finally {
         setSaving(false);
       }
@@ -100,7 +97,7 @@ export function DeleteOntologyCard({ path, name, onDeleted }: { path: string; na
       refreshOntologies();
       onDeleted();
     } catch (err) {
-      setError(text(failureText(err) ?? t('deleteFailed')));
+      setError(text(failureText(err, msg('ontology.edit.deleteFailed'))));
     } finally {
       setBusy(false);
     }

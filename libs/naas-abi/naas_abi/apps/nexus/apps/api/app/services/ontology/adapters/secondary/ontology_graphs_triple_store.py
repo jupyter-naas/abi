@@ -19,27 +19,23 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from datetime import datetime
 from typing import Any
 
 from naas_abi.apps.nexus.apps.api.app.services.graph.query.sparql_safe import sparql_iri
 from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology__schema import (
     CreatedOntologyData,
 )
+from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology_edit import date_literal
 from naas_abi.apps.nexus.apps.api.app.services.ontology.port import OntologyGraphs
 from naas_abi_core.engine.call_context import as_service_account
 from rdflib import BNode, Graph, Literal, URIRef
-from rdflib.namespace import DCTERMS, OWL, RDF, RDFS, XSD
+from rdflib.namespace import DCTERMS, OWL, RDF, RDFS
 from rdflib.term import Node
 
 # Where a stored blank node's IRI starts (``/.well-known/genid/``, RDF 1.1 skolem IRIs).
 SKOLEM_BASE = "https://ontology.naas.ai/.well-known/genid/nexus/"
 # A prefix the store's Turtle may bind for the ontology's own namespace.
 _PREFIX = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*$")
-
-
-def date_literal(when: datetime) -> Literal:
-    return Literal(when.replace(microsecond=0).isoformat(), datatype=XSD.dateTime)
 
 
 def _stored(node: Node) -> Node:
@@ -111,4 +107,4 @@ class TripleStoreOntologyGraphs(OntologyGraphs):
             self._getter().drop_graph(URIRef(iri))
 
 
-__all__ = ["SKOLEM_BASE", "TripleStoreOntologyGraphs", "date_literal", "skolemized"]
+__all__ = ["SKOLEM_BASE", "TripleStoreOntologyGraphs", "skolemized"]

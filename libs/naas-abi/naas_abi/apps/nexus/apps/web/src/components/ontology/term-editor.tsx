@@ -11,7 +11,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { Loader2, Trash2, X } from 'lucide-react';
-import { useText } from '@/i18n/message';
+import { failureText, msg, useText } from '@/i18n/message';
 import { SuggestInput } from '@/components/access/policies/suggest-input';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/dialogs';
@@ -20,7 +20,6 @@ import type { DictionaryTerm } from '@/lib/ontology-dictionary-tree';
 import {
   deleteTerm,
   editableSource,
-  failureText,
   isPropertyTerm,
   termChanges,
   termDraft,
@@ -32,18 +31,16 @@ import {
   type TermReference,
 } from '@/lib/ontology-edit';
 import { termPageReturnRoute } from '@/lib/ontology-page';
-import { useOntologyStore } from '@/stores/ontology';
+import { refreshOntologies, useOntologyStore } from '@/stores/ontology';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { useOntologyInventory } from './use-ontology-inventory';
-
-const refreshOntologies = () =>
-  useOntologyStore.setState((state) => ({ graphRefreshTrigger: state.graphRefreshTrigger + 1 }));
 
 /** The ontology ``term`` is changed in here, or null (read-only). */
 export function useEditableSource(term: DictionaryTerm | undefined): string | null {
   const workspaceId = useWorkspaceStore((state) => state.currentWorkspaceId);
   const revision = useOntologyStore((state) => state.graphRefreshTrigger);
-  const { inventory } = useOntologyInventory(workspaceId, revision);
+  // The list is read only for a term the page may edit (not in the sidebar's panel).
+  const { inventory } = useOntologyInventory(term ? workspaceId : null, revision);
   return term ? editableSource(term, inventory?.meta) : null;
 }
 
@@ -83,7 +80,7 @@ export function useTermEditor(term: DictionaryTerm | undefined, ontology: string
         else toast({ tone: 'info', title: t('nothingChanged'), detail: t('nothingChangedDetail') });
         refreshOntologies();
       } catch (error) {
-        toast.error(t('saveFailed'), text(failureText(error) ?? t('saveFailed')));
+        toast.error(t('saveFailed'), text(failureText(error, msg('ontology.edit.saveFailed'))));
       } finally {
         setSaving(false);
       }
@@ -132,7 +129,7 @@ function DeleteTermDialog({ term, ontology, onClose }: { term: DictionaryTerm; o
     let cancelled = false;
     termReferences(ontology, term.id)
       .then((found) => { if (!cancelled) setReferences(found); })
-      .catch((err) => { if (!cancelled) setError(text(failureText(err) ?? t('referencesFailed'))); });
+      .catch((err) => { if (!cancelled) setError(text(failureText(err, msg('ontology.edit.referencesFailed')))); });
     return () => { cancelled = true; };
   }, [ontology, term.id, t, text]);
 
@@ -146,7 +143,7 @@ function DeleteTermDialog({ term, ontology, onClose }: { term: DictionaryTerm; o
       onClose();
       router.push(`?${termPageReturnRoute(query)}`, { scroll: false });
     } catch (err) {
-      setError(text(failureText(err) ?? t('deleteFailed')));
+      setError(text(failureText(err, msg('ontology.edit.deleteFailed'))));
       setBusy(false);
     }
   };

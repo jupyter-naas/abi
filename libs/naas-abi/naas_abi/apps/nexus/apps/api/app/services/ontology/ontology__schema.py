@@ -137,7 +137,10 @@ class CreatedOntologyData:
     source_file: str | None = None
 
 
-_RDF_EXTENSIONS = (".owl", ".ttl", ".rdf", ".xml", ".nt", ".n3", ".jsonld")
+# What an ontology import accepts (#2199): the file's extension names its format.
+ONTOLOGY_IMPORT_EXTENSIONS = (".ttl", ".owl", ".rdf", ".nt", ".n3", ".jsonld")
+# The extensions a file name drops to name the ontology (``.xml`` is RDF/XML too).
+_RDF_EXTENSIONS = (*ONTOLOGY_IMPORT_EXTENSIONS, ".xml")
 
 
 def ontology_entry_name(iri: str) -> str:

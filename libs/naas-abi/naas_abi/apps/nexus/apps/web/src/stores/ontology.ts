@@ -432,3 +432,7 @@ export const selectRelationships = (state: OntologyState) =>
 
 export const selectFolders = (state: OntologyState) =>
   state.items.filter((item) => item.type === 'folder');
+
+/** The ontologies, their list and dictionary read again (after a change made here). */
+export const refreshOntologies = () =>
+  useOntologyStore.setState((state) => ({ graphRefreshTrigger: state.graphRefreshTrigger + 1 }));

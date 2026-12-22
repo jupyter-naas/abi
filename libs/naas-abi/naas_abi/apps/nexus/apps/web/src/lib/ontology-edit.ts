@@ -6,7 +6,7 @@
  * Only an ontology made or imported in this workspace changes here (`editable` in the
  * list): a module's, or one given to the workspace to read, is read-only.
  */
-import { msg, UserError, type MessageKey, type Text } from '@/i18n/message';
+import { msg, UserError, type MessageKey } from '@/i18n/message';
 import { getApiUrl } from '@/lib/config';
 import { ontologyApiQuery } from '@/lib/ontology-query';
 import { authFetch } from '@/stores/auth';
@@ -77,10 +77,6 @@ export async function apiFailure(res: Response, fallback: MessageKey): Promise<E
   const payload = await res.json().catch(() => ({}));
   return typeof payload?.detail === 'string' ? new Error(payload.detail) : new UserError(msg(fallback, { status: res.status }));
 }
-
-/** A failure for a toast or a notice: the catalog's message, or what the API said. */
-export const failureText = (error: unknown): Text | undefined =>
-  error instanceof UserError ? error.text : error instanceof Error ? error.message : undefined;
 
 const api = (route: string, params: Record<string, string> = {}) => `${getApiUrl()}/api/ontology${route}${ontologyApiQuery(params)}`;
 const json = (method: string, body: unknown): RequestInit => ({

@@ -27,6 +27,7 @@ from naas_abi.apps.nexus.apps.api.app.services.graph_read_model.port import (
     OntologyRecord,
 )
 from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology__schema import (
+    ONTOLOGY_IMPORT_EXTENSIONS,
     CreatedOntologyData,
     ImportedOntologyData,
     OntologyExportData,
@@ -58,9 +59,10 @@ from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology_edit import (
     ONTOLOGY_LABEL,
     PROPERTY_KINDS,
     axioms_of,
+    date_literal,
     set_links,
     set_text,
-    shown_literal,
+    shown_text,
     term_kind,
     term_label,
 )
@@ -98,7 +100,7 @@ from naas_abi_core.services.cache.CachePort import DataType
 from naas_abi_core.services.triple_store.TripleStoreService import TripleStoreService
 from naas_abi_core.utils import rdf_upload
 from rdflib import BNode, Graph, Literal
-from rdflib.namespace import DC, DCTERMS, OWL, RDF, RDFS, SKOS, XSD
+from rdflib.namespace import DC, DCTERMS, OWL, RDF, RDFS, SKOS
 from rdflib.query import ResultRow
 from rdflib.term import URIRef
 
@@ -695,7 +697,6 @@ def _compute_ontology_stats_for_graph(graph: Graph) -> tuple[int, int, int, int,
 ONTOLOGY_IMPORT_PARSE_SECONDS = 60.0
 # What an ontology import accepts (#2199): the file's extension names its format.
 ONTOLOGY_IMPORT_MAX_BYTES = 10_000_000  # 10 MB, as the page says it
-ONTOLOGY_IMPORT_EXTENSIONS = (".ttl", ".owl", ".rdf", ".nt", ".n3", ".jsonld")
 _FORMAT_NAMES = {
     "turtle": "Turtle",
     "xml": "RDF/XML",
@@ -788,14 +789,6 @@ def _declared_ontology(graph: Graph, namespace: str) -> URIRef:
     if iri.startswith(graph_namespace(namespace)):
         raise OntologyImportError(f"{iri} is in the graphs' namespace: it names a graph.")
     return named[0]
-
-
-def _header_text(graph: Graph, subject: URIRef, predicates: tuple[URIRef, ...]) -> str | None:
-    for predicate in predicates:
-        shown = shown_literal(graph, subject, predicate)
-        if shown is not None and str(shown).strip():
-            return str(shown).strip()
-    return None
 
 
 def _class_iri_values(class_iris: list[str]) -> str:
@@ -2447,9 +2440,13 @@ class OntologyService:
         there is none. The registry says it changed; an ontology made in Nexus has its
         header say so too (``dcterms:modified``), an imported one's header is its
         author's."""
-        removed = removed - added
+        # Against the change's own triples, never by walking the whole graph.
+        kept = Graph()
+        for triple in removed:
+            if triple in graph and triple not in added:
+                kept.add(triple)
+        removed = kept
         added = added - graph
-        removed = removed & graph
         if not len(removed) and not len(added):
             return False
         when = datetime.now()
@@ -2457,8 +2454,7 @@ class OntologyService:
             subject = URIRef(ontology.iri)
             for stale in graph.objects(subject, DCTERMS.modified):
                 removed.add((subject, DCTERMS.modified, stale))
-            stamp = Literal(when.replace(microsecond=0).isoformat(), datatype=XSD.dateTime)
-            added.add((subject, DCTERMS.modified, stamp))
+            added.add((subject, DCTERMS.modified, date_literal(when)))
         await asyncio.to_thread(self._graphs.change, ontology.iri, removed, added)
         await asyncio.to_thread(self._registry.touch, ontology.iri, when)
         # What the workspace's dictionary and imports read of it is read again.
@@ -2507,14 +2503,14 @@ class OntologyService:
             set_text(graph, subject, LABEL, label, removed, added)
         if definition is not None:
             set_text(graph, subject, DEFINITION, definition, removed, added)
+        parent = RDFS.subClassOf if kind == "entity" else RDFS.subPropertyOf
         if parents is not None:
             if kind == "individual":
                 raise OntologyQueryError("An individual's classes are not changed here.")
             checked = [_checked_iri(value) for value in parents]
             if str(subject) in checked:
                 raise OntologyQueryError("A term cannot be its own parent.")
-            predicate = RDFS.subClassOf if kind == "entity" else RDFS.subPropertyOf
-            set_links(graph, subject, predicate, checked, removed, added)
+            set_links(graph, subject, parent, checked, removed, added)
         for predicate, values in ((RDFS.domain, domain), (RDFS.range, range_)):
             if values is None:
                 continue
@@ -2523,23 +2519,18 @@ class OntologyService:
             checked = [_checked_iri(value) for value in values]
             set_links(graph, subject, predicate, checked, removed, added)
         changed = await self._change(ontology, graph, removed, added)
-        after = (graph - removed) + added
-        parent_ids = sorted(
-            str(o)
-            for o in after.objects(
-                subject, RDFS.subClassOf if kind == "entity" else RDFS.subPropertyOf
-            )
-            if isinstance(o, URIRef)
-        )
-        definition_now = next(
-            (str(v) for p in DEFINITION if (v := shown_literal(after, subject, p)) is not None),
-            None,
-        )
+        # The term as it is now: its own triples only, the change applied.
+        after = Graph()
+        for triple in graph.triples((subject, None, None)):
+            after.add(triple)
+        after -= removed
+        after += added
+        parent_ids = sorted(str(o) for o in after.objects(subject, parent) if isinstance(o, URIRef))
         item = OntologyItemData(
             id=str(subject),
             name=term_label(after, subject),
             type=kind,
-            description=definition_now,
+            description=shown_text(after, subject, DEFINITION),
             parent_id=parent_ids[0] if parent_ids else None,
         )
         return item, changed
@@ -2652,17 +2643,16 @@ class OntologyService:
             )
         if not content.strip():
             raise OntologyParseError(f"{name} is empty.")
-        parsed = await asyncio.to_thread(_parse_import, content, name)
-        subject = _declared_ontology(parsed, namespace)
+        graph = await asyncio.to_thread(lambda: _fresh_blank_nodes(_parse_import(content, name)))
+        subject = _declared_ontology(graph, namespace)
         iri = str(subject)
         if await self._iri_taken(iri):
             raise OntologyNameTakenError(
                 f"An ontology or a graph at {iri} exists already: nothing was imported."
             )
-        graph = _fresh_blank_nodes(parsed)
         label = (
             _ontology_title(graph)
-            or _header_text(graph, subject, (RDFS.label,))
+            or shown_text(graph, subject, (RDFS.label,))
             or ontology_entry_name(iri)
         )
         entry = CreatedOntologyData(
@@ -2672,7 +2662,7 @@ class OntologyService:
             workspace_id=workspace_id,
             creator=user_id,
             created=datetime.now(),
-            description=_header_text(graph, subject, ONTOLOGY_DESCRIPTION),
+            description=shown_text(graph, subject, ONTOLOGY_DESCRIPTION),
             source_file=name,
         )
         await asyncio.to_thread(self._graphs.change, iri, Graph(), graph)

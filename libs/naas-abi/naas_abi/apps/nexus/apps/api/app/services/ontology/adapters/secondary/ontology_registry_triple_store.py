@@ -15,13 +15,11 @@ from datetime import datetime
 from typing import Any
 
 from naas_abi.apps.nexus.apps.api.app.services.graph.query.sparql_safe import sparql_iri
-from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.secondary.ontology_graphs_triple_store import (  # noqa: E501
-    date_literal,
-)
 from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology__schema import (
     CreatedOntologyData,
     ontology_entry_name,
 )
+from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology_edit import date_literal
 from naas_abi.apps.nexus.apps.api.app.services.ontology.port import OntologyRegistry
 from naas_abi.apps.nexus.graph_policy_config import NEXUS_GRAPH
 from naas_abi_core.engine.call_context import as_service_account

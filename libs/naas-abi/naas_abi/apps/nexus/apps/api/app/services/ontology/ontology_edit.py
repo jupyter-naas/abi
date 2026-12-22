@@ -17,9 +17,11 @@ it names and nothing else:
 from __future__ import annotations
 
 from collections.abc import Iterable
+from datetime import datetime
 
+from naas_abi.apps.nexus.apps.api.app.services.graph.explorer import local_name
 from rdflib import BNode, Graph, Literal, URIRef
-from rdflib.namespace import DC, DCTERMS, OWL, RDF, RDFS, SKOS
+from rdflib.namespace import DC, DCTERMS, OWL, RDF, RDFS, SKOS, XSD
 from rdflib.term import Node
 
 # The kinds of term an ontology declares, as the dictionary names them.
@@ -50,18 +52,35 @@ def term_kind(graph: Graph, iri: URIRef) -> str | None:
     return next((kind for rdf_type, kind in TERM_KINDS.items() if rdf_type in declared), None)
 
 
-def term_label(graph: Graph, iri: Node) -> str:
-    shown = shown_literal(graph, iri, RDFS.label)
-    return str(shown) if shown is not None else str(iri).rsplit("#", 1)[-1].rsplit("/", 1)[-1]
+def date_literal(when: datetime) -> Literal:
+    """``when`` as an ``xsd:dateTime``, to the second (a header's or an entry's date)."""
+    return Literal(when.replace(microsecond=0).isoformat(), datatype=XSD.dateTime)
+
+
+def shown_order(value: Literal) -> tuple[bool, str]:
+    """The order a term's values are shown in, the dictionary's: English or untagged
+    first, then by text. The value shown is the one a change replaces."""
+    return (value.language not in ("en", None), str(value))
 
 
 def shown_literal(graph: Graph, subject: Node, predicate: URIRef) -> Literal | None:
-    """The value of ``predicate`` the dictionary shows: English or untagged first."""
-    values = sorted(
-        (v for v in graph.objects(subject, predicate) if isinstance(v, Literal)),
-        key=lambda v: (v.language not in ("en", None), str(v)),
-    )
-    return values[0] if values else None
+    """The value of ``predicate`` the dictionary shows."""
+    values = [v for v in graph.objects(subject, predicate) if isinstance(v, Literal)]
+    return min(values, key=shown_order) if values else None
+
+
+def shown_text(graph: Graph, subject: Node, predicates: Iterable[URIRef]) -> str | None:
+    """The text shown of the first of ``predicates`` that has one, else None."""
+    for predicate in predicates:
+        shown = shown_literal(graph, subject, predicate)
+        if shown is not None and str(shown).strip():
+            return str(shown).strip()
+    return None
+
+
+def term_label(graph: Graph, iri: Node) -> str:
+    shown = shown_literal(graph, iri, RDFS.label)
+    return str(shown) if shown is not None else local_name(str(iri))
 
 
 def set_text(
@@ -178,9 +197,12 @@ __all__ = [
     "PROPERTY_KINDS",
     "TERM_KINDS",
     "axioms_of",
+    "date_literal",
     "set_links",
     "set_text",
     "shown_literal",
+    "shown_order",
+    "shown_text",
     "term_kind",
     "term_label",
 ]
