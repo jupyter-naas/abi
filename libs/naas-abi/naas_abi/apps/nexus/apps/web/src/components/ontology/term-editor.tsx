@@ -34,6 +34,7 @@ import { termPageReturnRoute } from '@/lib/ontology-page';
 import { refreshOntologies, useOntologyStore } from '@/stores/ontology';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { useOntologyInventory } from './use-ontology-inventory';
+import '@/app/settings/users/users.css';
 
 /** The ontology ``term`` is changed in here, or null (read-only). */
 export function useEditableSource(term: DictionaryTerm | undefined): string | null {
@@ -216,11 +217,11 @@ export function TermLinksField({
         {values.length > 0 && (
           <ul className="m-0 flex list-none flex-wrap gap-1.5 p-0">
             {values.map((iri) => (
-              <li key={iri} className="inline-flex items-center gap-1 rounded-full border bg-muted/30 py-0.5 pl-2.5 pr-1 text-xs" title={iri}>
+              <li key={iri} className="platform-users-badge !ml-0 pr-0.5" title={iri}>
                 {nameOf(iri)}
                 <button
                   type="button"
-                  className="rounded-full p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                  className="p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
                   aria-label={t('removeLink', { name: nameOf(iri) })}
                   onClick={() => onChange(values.filter((value) => value !== iri))}
                 >

@@ -103,7 +103,7 @@ export default function OntologyImportPage() {
               onClick={() => fileInputRef.current?.click()}
               disabled={!limits}
               className={cn(
-                'flex w-full flex-col items-center justify-center gap-3 rounded-lg border-2 border-dashed px-6 py-12 transition-colors disabled:cursor-default',
+                'flex w-full flex-col items-center justify-center gap-3 border-2 border-dashed px-6 py-12 transition-colors disabled:cursor-default',
                 dragOver ? 'border-foreground bg-muted/30' : 'border-border hover:border-muted-foreground hover:bg-muted/10',
               )}
             >
@@ -116,7 +116,7 @@ export default function OntologyImportPage() {
               </span>
             </button>
           ) : (
-            <div className="flex items-center gap-3 rounded-lg border bg-muted/20 px-4 py-3">
+            <div className="flex items-center gap-3 border bg-muted/20 px-4 py-3">
               <FileText size={16} className="shrink-0 text-muted-foreground" aria-hidden="true" />
               <span className="min-w-0 flex-1 truncate text-sm font-medium">{file.name}</span>
               <span className="shrink-0 text-xs text-muted-foreground">{fileSize(format, file.size)}</span>
@@ -124,7 +124,7 @@ export default function OntologyImportPage() {
                 type="button"
                 onClick={clear}
                 disabled={importing}
-                className="shrink-0 rounded p-0.5 text-muted-foreground hover:text-foreground"
+                className="shrink-0 p-0.5 text-muted-foreground hover:text-foreground"
                 aria-label={t('removeFile')}
                 title={t('removeFile')}
               >
