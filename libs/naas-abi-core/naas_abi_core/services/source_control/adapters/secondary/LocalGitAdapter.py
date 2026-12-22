@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import NoReturn
 
 from naas_abi_core.services.source_control.names import (
+    commit_ok,
     path_segments,
     ref_ok,
     segment_ok,
@@ -22,6 +23,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     Commit,
     ContentEntry,
     Diff,
+    DiffFile,
     FileContent,
     FileWrite,
     ISourceControlAdapter,
@@ -44,6 +46,21 @@ _SAFE_GIT = (
     "-c",
     "core.fsmonitor=false",
 )
+
+# ``git diff --name-status`` letters, as Forgejo's compare names them.
+_DIFF_STATUS = {
+    "A": "added",
+    "C": "copied",
+    "D": "removed",
+    "M": "modified",
+    "R": "renamed",
+    "T": "modified",
+}
+
+
+def _count(value: str) -> int:
+    """A ``--numstat`` count; ``-`` for a binary file."""
+    return int(value) if value.isdigit() else 0
 
 
 def _git_env(author_name: str | None = None, author_email: str | None = None) -> dict[str, str]:
@@ -141,6 +158,14 @@ class LocalGitAdapter(ISourceControlAdapter):
             raise RepoNotFoundError(repo_id)
         if ref:
             return self._ref(ref)
+        return self._default_branch(path)
+
+    def _default_branch(self, path: Path) -> str:
+        """``main``, which every repository starts on (``init -b main``), else
+        the checked-out branch. Not simply the checkout's HEAD: each write checks
+        its branch out, so HEAD is the branch written last."""
+        if self._run("for-each-ref", "--format=%(refname)", "refs/heads/main", cwd=path):
+            return "main"
         return self._run("rev-parse", "--abbrev-ref", "HEAD", cwd=path)
 
     def _to_repo(self, repo_id: str) -> Repo:
@@ -150,7 +175,7 @@ class LocalGitAdapter(ISourceControlAdapter):
         owner, _, name = repo_id.partition("/")
         default_branch = "main"
         try:
-            default_branch = self._run("rev-parse", "--abbrev-ref", "HEAD", cwd=path)
+            default_branch = self._default_branch(path)
         except SourceControlError:
             default_branch = "main"
         return Repo(
@@ -465,8 +490,64 @@ class LocalGitAdapter(ISourceControlAdapter):
         self._run("branch", "-D", "--end-of-options", self._ref(name), cwd=repo_path)
 
     def get_diff(self, *, repo_id: str, base: str, head: str) -> Diff:
-        del repo_id, base, head
-        self._unsupported("get_diff")
+        """The files changed from ``base`` to ``head``, as Forgejo's compare
+        (``base...head``: from their merge base), renames detected."""
+        if not commit_ok(base) or not commit_ok(head):
+            raise ValidationError("base and head are commit ids")
+        repo_path = self._repo_path(repo_id)
+        if not self._repo_exists(repo_id):
+            raise RepoNotFoundError(repo_id)
+        span = f"{base}...{head}"
+        options = ("diff", "-M", "--end-of-options", span)
+
+        def fields(flag: str) -> list[str]:
+            output = self._run(
+                *options[:2], flag, "-z", *options[2:], "--", cwd=repo_path
+            )
+            return output.split("\0") if output else []
+
+        counts: dict[str, tuple[int, int]] = {}
+        numstat = fields("--numstat")
+        i = 0
+        while i < len(numstat):
+            if not numstat[i]:
+                i += 1
+                continue
+            added, deleted, path = numstat[i].split("\t", 2)
+            if not path:  # a rename: the old path, then the new one
+                path = numstat[i + 2]
+                i += 2
+            counts[path] = (_count(added), _count(deleted))
+            i += 1
+        files: list[DiffFile] = []
+        status = fields("--name-status")
+        i = 0
+        while i < len(status):
+            code = status[i]
+            if not code:
+                i += 1
+                continue
+            old_path = None
+            if code[0] in "RC":
+                old_path, path = status[i + 1], status[i + 2]
+                i += 3
+            else:
+                path = status[i + 1]
+                i += 2
+            pathspec = (old_path, path) if old_path else (path,)
+            patch = self._run(*options, "--", *pathspec, cwd=repo_path)
+            additions, deletions = counts.get(path, (0, 0))
+            files.append(
+                DiffFile(
+                    path=path,
+                    status=_DIFF_STATUS.get(code[0], "modified"),
+                    additions=additions,
+                    deletions=deletions,
+                    patch=patch or None,
+                    old_path=old_path,
+                )
+            )
+        return Diff(files=tuple(files))
 
     def create_proposal(
         self,

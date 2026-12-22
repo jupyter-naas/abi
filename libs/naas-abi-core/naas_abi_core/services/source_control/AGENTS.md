@@ -120,6 +120,12 @@ starts with `-` before git runs, puts `--end-of-options` before refs (except in
 ForgejoAdapter, LocalGitAdapter, InMemoryAdapter, plus `SourceControlSecondaryAdapterNATSClient`.
 Unsupported methods must explicitly raise `NotImplementedError`.
 
+`get_diff(base, head)` reads like Forgejo's compare (`base...head`, from the merge
+base) on Forgejo and local git: one `DiffFile` per file with its status (`added`,
+`modified`, `removed`, `renamed`, `copied`), line counts, patch and, for a rename, the
+old path. So a deck's history diff works on `abi dev` (#2209). The in-memory adapter
+keeps no trees and reports no files.
+
 ## Factory
 
 Use `SourceControlFactory` for the existing provider composition helpers.

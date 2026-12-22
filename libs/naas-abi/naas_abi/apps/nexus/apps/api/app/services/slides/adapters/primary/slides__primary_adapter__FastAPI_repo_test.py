@@ -1,0 +1,295 @@
+"""Decks in the workspace's Code repository (#2209), on the real routes, a real IAM
+and git on disk: the repository made on the first deck and the workspace's alone,
+history, diff and version per deck, legacy decks read-only, no Coder runtime."""
+
+from __future__ import annotations
+
+import ast
+import inspect
+import json
+from pathlib import Path
+
+import pytest
+import pytest_asyncio
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
+    User,
+    get_current_user_required,
+)
+from naas_abi.apps.nexus.apps.api.app.core.database import get_db
+from naas_abi.apps.nexus.apps.api.app.models import WorkspaceModel
+from naas_abi.apps.nexus.apps.api.app.services.coding_environment.adapters.primary import (
+    coding_environment__primary_adapter__FastAPI as ce_api,
+)
+from naas_abi.apps.nexus.apps.api.app.services.coding_environment.adapters.primary import (
+    coding_environment__primary_adapter__guard as guard_api,
+)
+from naas_abi.apps.nexus.apps.api.app.services.coding_environment.testing import (
+    AsUser,
+    code_iam,
+)
+from naas_abi.apps.nexus.apps.api.app.services.slides.adapters.primary import (
+    slides__primary_adapter__FastAPI as slides_api,
+)
+from naas_abi_core.engine.call_context import as_service_account
+from naas_abi_core.engine.IEngine import IEngine
+from naas_abi_core.services.source_control.adapters.secondary.LocalGitAdapter import (
+    LocalGitAdapter,
+)
+from naas_abi_core.services.source_control.SourceControlPorts import FileWrite
+from naas_abi_core.services.source_control.SourceControlService import (
+    SourceControlService,
+)
+from sqlalchemy import select
+
+WS1 = {"workspace_id": "ws-1"}
+WS2 = {"workspace_id": "ws-2"}
+
+
+class World:
+    def __init__(self, nexus, nexus_db, tmp_path: Path) -> None:
+        self.nexus = nexus
+        self.db = nexus_db
+        self.sc = SourceControlService(LocalGitAdapter(repos_root=str(tmp_path / "git")))
+        self.sc.set_services(IEngine.Services(iam=nexus.iam))
+        self.provisioned: list[str] = []
+        self.holder = {"user": "member"}
+        app = FastAPI()
+        app.state.source_control = self.sc
+        # A coding environment service that records any provisioning: opening a
+        # deck must never ask for one.
+        app.state.coding_environment = self
+        app.include_router(slides_api.router, prefix="/slides")
+        app.include_router(ce_api.router, prefix="/coding-environments")
+        app.add_middleware(AsUser, nexus=nexus, holder=self.holder)
+        app.dependency_overrides[get_current_user_required] = lambda: User.model_construct(
+            id=self.holder["user"],
+            email=f"{self.holder['user']}@example.com",
+            name=self.holder["user"].title(),
+        )
+        app.dependency_overrides[ce_api._get_source_control_service] = lambda: self.sc
+        app.dependency_overrides[guard_api.get_iam] = lambda: nexus.iam
+
+        async def _session():
+            async with nexus_db() as session:
+                yield session
+
+        app.dependency_overrides[get_db] = _session
+        self.http = TestClient(app)
+
+    def provision(self, *args, **kwargs):  # pragma: no cover - must never run
+        self.provisioned.append("provision")
+        raise AssertionError("a Coder workspace was provisioned for a deck")
+
+    def __getattr__(self, name: str):
+        if name in {"start", "ensure", "ensure_runtime", "get_runtime_binding"}:
+            self.provisioned.append(name)
+        raise AttributeError(name)
+
+    def as_(self, user: str) -> TestClient:
+        self.holder["user"] = user
+        return self.http
+
+    def create(self, user: str, workspace: str, slug: str, title: str = "Board review"):
+        return self.as_(user).post(
+            "/slides/projects",
+            json={"workspace_id": workspace, "title": title, "slug": slug},
+        )
+
+
+@pytest_asyncio.fixture
+async def world(nexus_db, tmp_path):
+    with code_iam() as nexus:
+        async with nexus_db() as session:
+            for workspace in ("ws-1", "ws-2"):
+                session.add(
+                    WorkspaceModel(
+                        id=workspace,
+                        name=workspace,
+                        slug=f"team-{workspace}",
+                        owner_id="owner",
+                        organization_id="org-1",
+                    )
+                )
+            await session.commit()
+        yield World(nexus, nexus_db, tmp_path)
+
+
+async def _default_repo(world: World, workspace: str) -> str | None:
+    async with world.db() as session:
+        row = (
+            await session.execute(select(WorkspaceModel).where(WorkspaceModel.id == workspace))
+        ).scalar_one()
+        return row.coding_default_repo_id
+
+
+@pytest.mark.asyncio
+async def test_the_first_deck_makes_the_workspace_repo_and_another_workspace_cannot_read_it(
+    world: World,
+) -> None:
+    created = world.create("member", "ws-1", "board-review")
+    assert created.status_code == 200, created.text
+    deck = created.json()
+    assert deck["repo_id"] == "abi/team-ws-1"
+    assert (deck["branch"], deck["deck_path"]) == (
+        "slides/board-review",
+        "slides/board-review/deck.html",
+    )
+    assert await _default_repo(world, "ws-1") == "abi/team-ws-1"
+    with as_service_account("api"):
+        meta = world.sc.get_file(
+            repo_id="abi/team-ws-1",
+            path="slides/board-review/project.json",
+            ref="slides/board-review",
+        )
+    assert json.loads(meta.text or "")["workspace_id"] == "ws-1"
+
+    # A member of ws-1 reads it.
+    listed = world.as_("viewer").get("/slides/projects", params=WS1)
+    assert [p["slug"] for p in listed.json()] == ["board-review"]
+
+    # A member of ws-2 only: not in ws-2, refused in ws-1.
+    other = world.as_("other")
+    assert other.get("/slides/projects", params=WS2).json() == []
+    assert other.get("/slides/projects/board-review", params=WS2).status_code == 404
+    assert other.get("/slides/projects/board-review/deck", params=WS2).status_code == 404
+    assert other.get("/slides/projects/board-review", params=WS1).status_code == 403
+    # The repository is the workspace's in IAM: the code section does not open it
+    # to another workspace, where it does not exist.
+    contents = other.get(
+        "/coding-environments/repo-contents",
+        params={**WS2, "repo_id": "abi/team-ws-1"},
+    )
+    assert contents.status_code == 404, contents.text
+    assert world.provisioned == []
+
+
+@pytest.mark.asyncio
+async def test_history_diff_and_version_work_per_deck_on_the_workspace_repo(
+    world: World,
+) -> None:
+    assert world.create("member", "ws-1", "board-review").status_code == 200
+    assert world.create("member", "ws-1", "pipeline", "Pipeline").status_code == 200
+    http = world.as_("member")
+    base = http.get("/slides/projects/board-review", params=WS1).json()["commit_sha"]
+    html = http.get("/slides/projects/board-review/deck", params=WS1).json()["html"]
+    saved = http.put(
+        "/slides/projects/board-review/deck",
+        json={**WS1, "html": html.replace("</body>", "<p>Q3</p></body>"), "message": "fix: Q3"},
+    )
+    assert saved.status_code == 200, saved.text
+    # The other deck changes on its own branch.
+    other_html = http.get("/slides/projects/pipeline/deck", params=WS1).json()["html"]
+    http.put(
+        "/slides/projects/pipeline/deck",
+        json={**WS1, "html": other_html + "\n", "message": "fix: pipeline"},
+    )
+
+    history = http.get("/slides/projects/board-review/history", params=WS1).json()
+    assert [c["message"] for c in history][:2] == [
+        "fix: Q3",
+        "feat(slides): create board-review from abi/minimal-light-v1",
+    ]
+    assert [c["version"] for c in history][:2] == ["0.1.1", "0.1.0"]
+    version = http.get("/slides/projects/board-review/version", params=WS1).json()
+    assert version["version"] == "0.1.1"
+
+    diff = http.get("/slides/projects/board-review/history/diff", params={**WS1, "base": base})
+    assert diff.status_code == 200, diff.text
+    files = {f["path"]: f for f in diff.json()["files"]}
+    assert set(files) == {
+        "slides/board-review/deck.html",
+        "slides/board-review/project.json",
+    }
+    assert files["slides/board-review/deck.html"]["status"] == "modified"
+    assert files["slides/board-review/deck.html"]["additions"] >= 1
+    assert world.provisioned == []
+
+
+@pytest.mark.asyncio
+async def test_opening_a_deck_provisions_no_coder_workspace(world: World) -> None:
+    assert world.create("member", "ws-1", "board-review").status_code == 200
+    http = world.as_("member")
+    for path in ("", "/deck", "/slides", "/tree", "/history", "/version"):
+        response = http.get(f"/slides/projects/board-review{path}", params=WS1)
+        assert response.status_code == 200, (path, response.text)
+    runtime = http.post("/slides/projects/board-review/runtime", params=WS1)
+    assert runtime.status_code in (404, 405)
+    assert world.provisioned == []
+    assert not [route.path for route in slides_api.router.routes if route.path.endswith("/runtime")]
+
+
+def _seed_legacy(world: World, branch: str, owner: str | None) -> None:
+    """A deck of the platform repository, as Slides wrote them before #2209."""
+    meta = {"title": "Old deck"} | ({"workspace_id": owner} if owner else {})
+    with as_service_account("engine"):
+        world.sc.ensure_repo(owner="abi", name="monorepo")
+        world.sc.create_branch(repo_id="abi/monorepo", name=branch, from_ref="main")
+        world.sc.upsert_files(
+            repo_id="abi/monorepo",
+            files=[
+                FileWrite(
+                    path=f"{branch}/deck.html",
+                    content="<main><section class='slide'><h1>Old</h1></section></main>",
+                ),
+                FileWrite(path=f"{branch}/project.json", content=json.dumps(meta)),
+                FileWrite(path=f"{branch}/assets/logo.svg", content="<svg/>"),
+            ],
+            message="feat(slides): create",
+            branch=branch,
+        )
+
+
+@pytest.mark.asyncio
+async def test_legacy_decks_are_listed_and_read_but_never_written(world: World) -> None:
+    _seed_legacy(world, "slides/ws-1/old-deck", None)
+    _seed_legacy(world, "slides/older", "ws-1")
+    _seed_legacy(world, "slides/someone-else", "ws-2")
+    http = world.as_("member")
+
+    listed = {p["slug"]: p for p in http.get("/slides/projects", params=WS1).json()}
+    assert set(listed) == {"old-deck", "older"}
+    assert all(p["legacy"] and p["read_only"] for p in listed.values())
+    assert listed["old-deck"]["repo_id"] == "abi/monorepo"
+    # Listing made no repository for the workspace.
+    assert await _default_repo(world, "ws-1") is None
+
+    deck = http.get("/slides/projects/old-deck/deck", params=WS1)
+    assert deck.status_code == 200 and "<h1>Old</h1>" in deck.json()["html"]
+    assert http.get("/slides/projects/older/slides", params=WS1).json()["section_count"] == 1
+    asset = http.get("/slides/projects/old-deck/assets/logo.svg", params=WS1)
+    assert asset.status_code == 200 and asset.content == b"<svg/>"
+    assert http.get("/slides/projects/someone-else", params=WS1).status_code == 404
+
+    writes = [
+        http.put("/slides/projects/old-deck/deck", json={**WS1, "html": "<main></main>"}),
+        http.patch("/slides/projects/old-deck", json={**WS1, "title": "Renamed"}),
+        http.post("/slides/projects/old-deck/slides/insert", json={**WS1, "after_index": 0}),
+        http.post(
+            "/slides/projects/older/apply-template",
+            json={**WS1, "template_id": "abi/minimal-light-v1"},
+        ),
+    ]
+    assert [w.status_code for w in writes] == [409, 409, 409, 409]
+    assert "read-only" in writes[0].json()["detail"]
+    # A new deck cannot take a legacy deck's slug.
+    assert world.create("member", "ws-1", "old-deck").status_code == 409
+
+
+def test_slides_routes_never_call_source_control_themselves() -> None:
+    """The routes go through the project layer (``decks.py``, ``git_projects``)."""
+    source = inspect.getsource(slides_api)
+    port = {
+        name
+        for name, member in inspect.getmembers(SourceControlService, inspect.isfunction)
+        if not name.startswith("_")
+    }
+    called = {
+        node.func.attr
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+    }
+    assert called & port == set()
+    assert "SourceControlService" not in source
+    assert "CodingEnvironment" not in source

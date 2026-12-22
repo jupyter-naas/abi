@@ -1,0 +1,59 @@
+# Slides - AGENTS.md
+
+## Purpose
+
+Business slide decks of a workspace (epic #2201). This scope stores them: where a deck
+lives, its history, and its images. The deck contract (`deck.json`), the write pipeline
+and the agent's operation tools, the editor and the exports are #2202, #2206, #2207 and
+#2208.
+
+## Files
+
+| File | Role |
+|---|---|
+| `decks.py` | `DeckKey` / `LegacyDeckKey`, `SlidesDecks`: list, find, create, commit, `read_document` / `write_document` (`deck.json`), history, diff, publish; legacy decks read-only |
+| `factory.py` | `slides_decks` (the workspace's repository, then the platform's legacy decks), `open_decks` (from a request, the repository made on the first deck) |
+| `drive_assets.py` | A deck's images in the workspace drive: `save_deck_asset`, `read_deck_asset`, `list_deck_assets` |
+| `adapters/primary/slides__primary_adapter__FastAPI.py` | The routes (`/api/slides/...`), the seed templates and the HTML slide mutations |
+
+## Storage (#2209)
+
+- **One Code repository per workspace** (`git_projects/workspace_repo.py`), shaped like an
+  ABI module: a deck is the branch `slides/<deck>` and the directory `slides/<deck>/`
+  (`deck.json`, `project.json`; a deck made before `deck.json` holds `deck.html`). It is
+  published onto the default branch by `SlidesDecks.publish`. Theme overrides go under
+  `assets/slides/theme/`. Nothing goes under `ontologies/`, which a module loads as
+  ontologies.
+- **The repository is made on the first deck** (`POST /projects`): as `api`, placed in the
+  workspace in IAM, recorded as its default repository. Listing and reading make nothing.
+- **`deck.json` is opaque here**: any JSON object. Its schema and checks are the deck
+  contract's (#2202), applied by the write pipeline (#2206) on top of `write_document`.
+- **No binaries in git.** Images are in the workspace drive under
+  `operations/slides/<deck>/assets/`, by the Files rules (`PutFile`, `GetFile`,
+  `ListFiles`); `GET /projects/{slug}/assets/{file}` and the tree read them there. A
+  template's image files are written there when a deck is made from it.
+- **Legacy decks** (before #2209) are branches of the platform repository
+  (`settings.coding_repo_id`): `slides/<workspace>/<deck>`, or `slides/<deck>` whose
+  `project.json` names the workspace. They are listed with `legacy` and `read_only`, read
+  (deck, slides, tree, history, diff, version, assets from their git `assets/`), and every
+  write answers 409. A new deck cannot take a legacy deck's slug. No migration.
+- **The routes never call source control**: they go through `SlidesDecks` and the
+  project layer port. A test parses the routes module for any source control call.
+- **No Coder runtime.** The sidecar routes (`POST /projects/{slug}/runtime`), the sidecar
+  reads and writes, and the `abi-slides` Coder template are gone; the agent's Slides
+  tools commit to git only. Documents and Sheets keep their own runtime
+  (`coding_environments.label` / `sidecar_base` / `sidecar_secret`, migration 0039, are
+  theirs now; rows labelled `slides/...` are no longer read).
+
+## Tests
+
+```bash
+uv run pytest libs/naas-abi/naas_abi/apps/nexus/apps/api/app/services/slides \
+  libs/naas-abi/naas_abi/apps/nexus/apps/api/app/services/iam/office_guards_test.py -q --no-cov
+```
+
+`slides__primary_adapter__FastAPI_repo_test.py` runs the routes on a real IAM and git on
+disk: the repository made on the first deck and closed to another workspace, history,
+diff and version per deck, legacy decks read-only, no Coder runtime, no source control
+call in the routes. `decks_test.py`: `deck.json` as an opaque document, publish, legacy.
+`drive_assets_test.py`: the drive folder and the Files rules.

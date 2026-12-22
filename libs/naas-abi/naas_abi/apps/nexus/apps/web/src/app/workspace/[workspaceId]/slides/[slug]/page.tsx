@@ -39,7 +39,7 @@ import {
 } from '@/components/slides/slides-outline';
 import { SlidesStatusBar } from '@/components/office/office-status-bar';
 import { OfficeReadFooter, OfficeReadPage } from '@/components/office/office-read';
-import { isMobileViewport, useIsMobile } from '@/hooks/use-is-mobile';
+import { useIsMobile } from '@/hooks/use-is-mobile';
 import { OfficeCreateLoader } from '@/components/office/office-create-loader';
 import {
   clearOfficeCreate,
@@ -89,106 +89,6 @@ function friendlyRuntimeDetail(detail: string | null | undefined): Text | null {
   return trimmed;
 }
 
-async function ensureSlidesRuntime(
-  workspaceId: string,
-  slug: string,
-  attempts = 6,
-): Promise<{
-  ensured: boolean;
-  sidecar_ready?: boolean;
-  detail?: Text | null;
-  phase?: string | null;
-  coder_workspace?: string | null;
-  branch?: string | null;
-  coder_ui_url?: string | null;
-  environment_id?: string | null;
-}> {
-  let lastDetail: Text | null = null;
-  let lastEnsured: {
-    ensured: boolean;
-    sidecar_ready?: boolean;
-    detail?: Text | null;
-    phase?: string | null;
-    coder_workspace?: string | null;
-    branch?: string | null;
-    coder_ui_url?: string | null;
-    environment_id?: string | null;
-  } | null = null;
-  let lastMeta: {
-    coder_workspace?: string | null;
-    branch?: string | null;
-    coder_ui_url?: string | null;
-    environment_id?: string | null;
-  } = {};
-  for (let i = 0; i < attempts; i++) {
-    try {
-      const res = await authFetch(
-        `/api/slides/projects/${encodeURIComponent(slug)}/runtime?workspace_id=${encodeURIComponent(workspaceId)}`,
-        { method: 'POST' },
-      );
-      const body = (await res.json().catch(() => ({}))) as {
-        ensured?: boolean;
-        sidecar_ready?: boolean;
-        detail?: string;
-        phase?: string;
-        coder_workspace?: string;
-        branch?: string;
-        coder_ui_url?: string;
-        environment_id?: string;
-      };
-      lastMeta = {
-        coder_workspace: body.coder_workspace ?? lastMeta.coder_workspace,
-        branch: body.branch ?? lastMeta.branch,
-        coder_ui_url: body.coder_ui_url ?? lastMeta.coder_ui_url,
-        environment_id: body.environment_id ?? lastMeta.environment_id,
-      };
-      if (res.ok && body.ensured) {
-        const result = {
-          ensured: true,
-          sidecar_ready: Boolean(body.sidecar_ready),
-          detail: friendlyRuntimeDetail(body.detail) ?? null,
-          phase: body.phase ?? null,
-          coder_workspace: body.coder_workspace ?? lastMeta.coder_workspace,
-          branch: body.branch ?? lastMeta.branch,
-          coder_ui_url: body.coder_ui_url ?? lastMeta.coder_ui_url,
-          environment_id: body.environment_id ?? lastMeta.environment_id,
-        };
-        // Settle only when sidecar is healthy. Returning on the first
-        // ensured=true stuck the degraded banner while :8378 was still starting.
-        if (result.sidecar_ready) {
-          return result;
-        }
-        lastEnsured = result;
-        if (i < attempts - 1) {
-          await new Promise((r) => setTimeout(r, 1500 * Math.min(i + 1, 4)));
-          continue;
-        }
-        return result;
-      }
-      lastDetail =
-        friendlyRuntimeDetail(body.detail) || msg('documents.office.page.ensureFailed', { status: res.status });
-    } catch (err) {
-      // Network / connection-reset during optional Coder ensure must not trip
-      // the workspace Async Error overlay; Preview already loaded from Forgejo.
-      lastDetail = friendlyRuntimeDetail((err as Error)?.message) || msg('documents.office.page.ensureUnavailable');
-    }
-    if (i < attempts - 1) {
-      await new Promise((r) => setTimeout(r, 1200 * (i + 1)));
-    }
-  }
-  if (lastEnsured) {
-    return lastEnsured;
-  }
-  return {
-    ensured: false,
-    detail: lastDetail,
-    coder_workspace: lastMeta.coder_workspace ?? null,
-    branch: lastMeta.branch ?? null,
-    coder_ui_url: lastMeta.coder_ui_url ?? null,
-    environment_id: lastMeta.environment_id ?? null,
-  };
-}
-
 export default function SlidesEditorPage() {
   const { confirm, dialog: confirmDialog } = useConfirm();
   const t = useTranslations('documents.office.page');
@@ -216,7 +116,7 @@ export default function SlidesEditorPage() {
   const runtimeDetail = useSlidesStore((s) => s.runtimeDetail);
   const refreshToken = useSlidesStore((s) => s.refreshToken);
   const agentWriting = useSlidesStore((s) => s.agentWriting);
-  // A phone reads the deck; editing, and so the agent pane and the runtime, are a computer's (D1).
+  // A phone reads the deck; editing, and so the agent pane, are a computer's (D1).
   const isPhone = useIsMobile();
 
   const [title, setTitle] = useState(slug);
@@ -246,8 +146,6 @@ export default function SlidesEditorPage() {
   const saveRef = useRef<() => Promise<void>>(async () => {});
   const saveQueueRef = useRef<OfficeSaveQueue<{ commit_sha?: string }> | null>(null);
   const refreshRef = useRef<() => Promise<void>>(async () => {});
-  // A phone reads without the runtime; a window widened past a phone's width starts it then.
-  const runtimeSkippedRef = useRef(false);
 
   useEffect(() => {
     if (!slug || isPhone) return;
@@ -278,38 +176,10 @@ export default function SlidesEditorPage() {
     };
   }, []);
 
-  const applyRuntime = useCallback(
-    (runtime: Awaited<ReturnType<typeof ensureSlidesRuntime>>) => {
-      setRuntimeMeta({
-        forgejoBranch: runtime.branch ?? (slug ? `slides/${slug}` : null),
-        coderWorkspace: runtime.coder_workspace ?? (slug ? `slides-${slug}` : null),
-        coderPhase: runtime.phase ?? null,
-        coderUiUrl: runtime.coder_ui_url ?? null,
-      });
-      if (runtime.ensured && runtime.sidecar_ready) {
-        setRuntimeStatus('ready', runtime.phase ? text(msg('documents.office.page.runtimePhase', { phase: runtime.phase })) : null);
-      } else if (runtime.ensured) {
-        // Sidecar still warming; Forgejo HTML already drives Preview.
-        setRuntimeStatus(
-          'degraded',
-          text(runtime.detail || msg('slides.page.sidecarWarming')),
-        );
-      } else {
-        // Local / no coding sidecar: Preview is Forgejo HTML. Do not surface a
-        // "Coder runtime unavailable" banner — Coder is deploy-only.
-        setRuntimeStatus('idle', null);
-      }
-    },
-    [setRuntimeMeta, setRuntimeStatus, slug, text],
-  );
-
   const loadDeck = useCallback(
-    async (opts?: { quiet?: boolean; ensureRuntime?: boolean }) => {
+    async (opts?: { quiet?: boolean }) => {
       if (!workspaceId || !slug) return;
       const quiet = Boolean(opts?.quiet);
-      const wantsRuntime = opts?.ensureRuntime !== false;
-      const ensureRuntime = wantsRuntime && !isMobileViewport();
-      if (wantsRuntime && !ensureRuntime) runtimeSkippedRef.current = true;
       const gen = ++loadGenRef.current;
       if (quiet) {
         setRefreshing(true);
@@ -359,9 +229,12 @@ export default function SlidesEditorPage() {
         );
         setSelectedSlug(slug);
         setSelectedTitle(proj.title);
+        // The deck's branch; no Coder workspace (#2209).
         setRuntimeMeta({
           forgejoBranch: proj.branch || `slides/${slug}`,
-          coderWorkspace: `slides-${slug}`,
+          coderWorkspace: null,
+          coderPhase: null,
+          coderUiUrl: null,
         });
         if (quiet) {
           const src =
@@ -376,22 +249,8 @@ export default function SlidesEditorPage() {
         setRefreshing(false);
         // A quiet refresh of the page File → New left must not end that create.
         if (!quiet) clearOfficeCreate();
-        if (ensureRuntime) {
-          // Fire-and-forget: Preview already has Forgejo HTML. Coder ensure is
-          // optional (deployed sidecar) and must not block or alarm locally.
-          // Overlay and editor wait only on HTML.
-          void ensureSlidesRuntime(workspaceId, slug, quiet ? 2 : 6)
-            .then((runtime) => {
-              if (gen !== loadGenRef.current) return;
-              applyRuntime(runtime);
-            })
-            .catch(() => {
-              if (gen !== loadGenRef.current) return;
-              applyRuntime({ ensured: false, detail: null });
-            });
-        } else {
-          setRuntimeStatus('idle', null);
-        }
+        // A deck has no Coder runtime (#2209): its repository is the one copy.
+        setRuntimeStatus('idle', null);
       } catch (e) {
         if (gen !== loadGenRef.current) return;
         // A quiet refresh of the page File → New left must not end that create.
@@ -427,7 +286,6 @@ export default function SlidesEditorPage() {
       setRuntimeMeta,
       setDeckSource,
       setSelectedIndex,
-      applyRuntime,
       text,
     ],
   );
@@ -441,18 +299,12 @@ export default function SlidesEditorPage() {
       });
       if (!ok) return;
     }
-    await loadDeck({ quiet: true, ensureRuntime: true });
+    await loadDeck({ quiet: true });
   }, [loadDeck, confirm, t, tc]);
 
   useEffect(() => {
-    void loadDeck({ quiet: false, ensureRuntime: true });
+    void loadDeck({ quiet: false });
   }, [loadDeck]);
-
-  useEffect(() => {
-    if (isPhone || !runtimeSkippedRef.current) return;
-    runtimeSkippedRef.current = false;
-    void loadDeck({ quiet: true, ensureRuntime: true });
-  }, [isPhone, loadDeck]);
 
   // Auto-refresh when Abi (or store) bumps refreshToken after a slides write tool.
   useEffect(() => {
@@ -465,7 +317,7 @@ export default function SlidesEditorPage() {
       setStatus(msg('documents.office.page.updatedOnServer', { noun: 'deck' }));
       return;
     }
-    void loadDeck({ quiet: true, ensureRuntime: false });
+    void loadDeck({ quiet: true });
   }, [refreshToken, loadDeck]);
 
   useEffect(() => {

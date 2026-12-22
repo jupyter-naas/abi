@@ -1,31 +1,25 @@
 """Slides FastAPI primary adapter.
 
-Business-facing slide decks stored in Forgejo under a workspace namespace
-(branch ``slides/<workspace_id>/<slug>``, path
-``slides/<workspace_id>/<slug>/deck.html``). Legacy ``slides/<slug>`` decks
-remain available only when ``project.json.workspace_id`` matches (unscoped
-legacy decks require a verified workspace_id owner). A Coder ``abi-slides`` workspace is
-provisioned under the hood for agent sidecar access; the Nexus UI never embeds
-Coder.
+Business-facing slide decks in the workspace's Code repository: one branch per
+deck (``slides/<deck>``), its files under ``slides/<deck>/`` (``decks.py``). Decks
+made before (#2209) live in the platform repository and are read-only (legacy).
+Images are in the workspace drive under ``operations/slides/<deck>/assets/``
+(``drive_assets.py``). The routes go through the git-backed project layer
+(``services/git_projects``) and never call source control themselves; no Coder
+workspace is provisioned for a deck.
 """
 
 from __future__ import annotations
 
-import hashlib
 import html as html_lib
 import json
 import logging
 import mimetypes
 import re
-import secrets
-import time
+from datetime import UTC, datetime
 from importlib import resources
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple
-from urllib.error import URLError
-from urllib.parse import quote
-from urllib.request import Request as UrlRequest
-from urllib.request import urlopen
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
@@ -39,10 +33,12 @@ from naas_abi.apps.nexus.apps.api.app.core.config import (
     settings,
 )
 from naas_abi.apps.nexus.apps.api.app.core.database import get_db
-from naas_abi.apps.nexus.apps.api.app.models import CodingEnvironmentModel
-from naas_abi.apps.nexus.apps.api.app.services.coding_environment import agent_credentials
-from naas_abi.apps.nexus.apps.api.app.services.coding_environment.repo_access import (
-    ensure_shared_repo,
+from naas_abi.apps.nexus.apps.api.app.services.git_projects.port import (
+    ProjectAuthor,
+    ProjectCommit,
+)
+from naas_abi.apps.nexus.apps.api.app.services.git_projects.workspace_repo import (
+    WorkspaceRepoUnavailableError,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares
@@ -50,36 +46,34 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.office_guards import (
     project_guard,
     readable_projects,
 )
+from naas_abi.apps.nexus.apps.api.app.services.slides import drive_assets
+from naas_abi.apps.nexus.apps.api.app.services.slides.decks import (
+    ASSETS,
+    DECK_HTML,
+    Deck,
+    DeckDocumentError,
+    DeckError,
+    DeckExistsError,
+    DeckNotFoundError,
+    DeckReadOnlyError,
+    SlidesDecks,
+)
+from naas_abi.apps.nexus.apps.api.app.services.slides.factory import (
+    FORGEJO_NOT_CONFIGURED,
+    open_decks,
+)
 from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.recorder import (
     record_activity,
     recorded,
     settings_summary,
 )
-from naas_abi_core.services.coding_environment.adapters.secondary.CoderAdapter import (
-    _sanitize_coder_username,
-)
-from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
-    CodingEnvironmentError,
-    WorkspaceNameConflictError,
-    WorkspaceStatus,
-)
-from naas_abi_core.services.coding_environment.CodingEnvironmentService import (
-    CodingEnvironmentService,
-)
 from naas_abi_core.services.source_control.names import commit_ok
 from naas_abi_core.services.source_control.SourceControlPorts import (
-    BranchNameConflictError,
-    Commit,
-    FileWrite,
     RepoNotFoundError,
     SourceControlError,
     ValidationError,
 )
-from naas_abi_core.services.source_control.SourceControlService import (
-    SourceControlService,
-)
 from pydantic import BaseModel, Field
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 if TYPE_CHECKING:
@@ -104,7 +98,6 @@ _TEMPLATE_REF_RE = re.compile(
     r"^(?:(?P<namespace>[a-z0-9]+(?:-[a-z0-9]+)*)/)?"
     r"(?P<stem>[a-z0-9]+(?:-[a-z0-9]+)*)$"
 )
-_BRANCH_PREFIX = "slides/"
 _DEFAULT_TEMPLATE = "minimal-light-v1"
 _ABI_NAMESPACE = ABI_SLIDES_TEMPLATE_NAMESPACE
 _ABI_PACKAGE = "naas_abi.apps.nexus.assets.slides.templates"
@@ -112,55 +105,12 @@ _ABI_ORIGIN = _ABI_PACKAGE
 _DEFAULT_TEMPLATE_ID = f"{_ABI_NAMESPACE}/{_DEFAULT_TEMPLATE}"
 # Room for a namespace and a separator on top of a kebab stem.
 _TEMPLATE_ID_MAX_LEN = 96
-_SIDECAR_PORT = 8378
-# Ordered by preference. "local-directory" is what LocalDirectoryAdapter
-# advertises in the no-Docker runtime; without it the probe finds no template
-# and the deck view shows a permanent "Coder runtime unavailable" banner.
-_SLIDES_TEMPLATE_NAMES = ("abi-slides", "abi-code-server", "local-directory")
-# Cold start: agent connect + startup_script before :8378 listens. Ensure must
-# wait; a single probe races "running" phase and falsely marks degraded.
-_SIDECAR_WAIT_ATTEMPTS = 2
-_SIDECAR_WAIT_INTERVAL_S = 0.5
-
-
-def _get_source_control(request: Request) -> SourceControlService:
-    service = getattr(request.app.state, "source_control", None)
-    if service is not None:
-        return service
-    try:
-        from naas_abi import ABIModule
-
-        service = ABIModule.get_instance().engine.services.source_control
-        request.app.state.source_control = service
-        return service
-    except Exception as exc:
-        raise HTTPException(
-            status_code=503,
-            detail="Forgejo is not configured. Slides needs git storage.",
-        ) from exc
-
-
-def _get_coding_environment(request: Request) -> CodingEnvironmentService | None:
-    service = getattr(request.app.state, "coding_environment", None)
-    if service is not None:
-        return service
-    try:
-        from naas_abi import ABIModule
-
-        service = ABIModule.get_instance().engine.services.coding_environment
-        request.app.state.coding_environment = service
-        return service
-    except Exception:
-        return None
-
-
-def _repo_id() -> str:
-    return settings.coding_repo_id or "abi/monorepo"
-
 
 _REPO_ID_RE = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
-_FORGEJO_NOT_CONFIGURED = "Forgejo is not configured. Slides needs git storage."
 _FORGEJO_UNREACHABLE = "Forgejo is not reachable. Slides needs git storage."
+_READ_ONLY = (
+    "This deck was made before decks moved to the workspace's Code repository: it is read-only."
+)
 
 
 def _is_repo_id_message(text: str) -> bool:
@@ -169,10 +119,7 @@ def _is_repo_id_message(text: str) -> bool:
 
 
 def _repo_missing_detail(repo_id: str) -> str:
-    return (
-        f"Git repo '{repo_id}' is missing. Forgejo is not configured, "
-        "or coding-init did not seed it."
-    )
+    return f"Git repo '{repo_id}' is missing. Forgejo is not configured, or it was removed."
 
 
 def _is_forgejo_unreachable(exc: BaseException | str) -> bool:
@@ -196,6 +143,36 @@ def _is_forgejo_unreachable(exc: BaseException | str) -> bool:
     )
 
 
+def _is_git_write_race(exc: BaseException | str) -> bool:
+    text = str(exc or "").lower()
+    return any(
+        marker in text
+        for marker in (
+            "pushrejected",
+            "cannot lock ref",
+            "but expected",
+            "sha does not match",
+        )
+    )
+
+
+def _friendly_git_detail(exc: BaseException) -> str:
+    """Human detail for Forgejo failures; never dump raw forge JSON."""
+    if _is_git_write_race(exc):
+        return "Git write raced on the deck branch; retrying is safe"
+    if _is_forgejo_unreachable(exc):
+        return _FORGEJO_UNREACHABLE
+    text = str(exc or "").strip()
+    repo_hint = text.split(":", 1)[0].strip() if text else ""
+    if _is_repo_id_message(text) or (
+        isinstance(exc, RepoNotFoundError) and _is_repo_id_message(repo_hint)
+    ):
+        return _repo_missing_detail(repo_hint or text)
+    if len(text) > 180 or text.startswith("{") or "forgejo api request failed" in text.lower():
+        return "Git setup temporarily unavailable"
+    return text or "Git setup temporarily unavailable"
+
+
 def _source_control_http_error(exc: BaseException) -> HTTPException:
     """Map forge failures: missing/down git is 503; transient writes stay 502."""
     text = str(exc or "").strip()
@@ -207,6 +184,59 @@ def _source_control_http_error(exc: BaseException) -> HTTPException:
     if _is_forgejo_unreachable(exc):
         return HTTPException(status_code=503, detail=_FORGEJO_UNREACHABLE)
     return HTTPException(status_code=502, detail=_friendly_git_detail(exc))
+
+
+def _deck_http_error(exc: BaseException) -> HTTPException:
+    """The HTTP answer to a failure of the deck layer or of git under it."""
+    if isinstance(exc, HTTPException):
+        return exc
+    if isinstance(exc, DeckNotFoundError):
+        return HTTPException(status_code=404, detail=str(exc))
+    if isinstance(exc, (DeckExistsError, DeckReadOnlyError)):
+        return HTTPException(
+            status_code=409, detail=_READ_ONLY if isinstance(exc, DeckReadOnlyError) else str(exc)
+        )
+    if isinstance(exc, WorkspaceRepoUnavailableError):
+        return HTTPException(status_code=503, detail=str(exc) or FORGEJO_NOT_CONFIGURED)
+    if isinstance(exc, (DeckDocumentError, ValidationError)):
+        return HTTPException(status_code=422, detail=str(exc))
+    if isinstance(exc, DeckError):
+        return HTTPException(status_code=422, detail=str(exc))
+    if isinstance(exc, RepoNotFoundError) and not _is_repo_id_message(
+        str(exc).split(":", 1)[0].strip()
+    ):
+        return HTTPException(status_code=404, detail=str(exc))
+    if isinstance(exc, SourceControlError):
+        return _source_control_http_error(exc)
+    if isinstance(exc, (OSError, TimeoutError)):
+        return HTTPException(status_code=503, detail=_FORGEJO_UNREACHABLE)
+    raise exc
+
+
+_DECK_FAILURES = (
+    DeckError,
+    WorkspaceRepoUnavailableError,
+    SourceControlError,
+    OSError,
+    TimeoutError,
+)
+
+
+async def _decks(
+    request: Request, db: AsyncSession | None, workspace_id: str, *, create: bool = False
+) -> SlidesDecks:
+    try:
+        return await open_decks(request, db, workspace_id, create=create)
+    except _DECK_FAILURES as exc:
+        raise _deck_http_error(exc) from exc
+
+
+async def _in_thread(call: Any, *args: Any, **kwargs: Any) -> Any:
+    """Run a deck call off the event loop; its failures as HTTP answers."""
+    try:
+        return await run_in_threadpool(call, *args, **kwargs)
+    except _DECK_FAILURES as exc:
+        raise _deck_http_error(exc) from exc
 
 
 _CONVENTIONAL_COMMIT_RE = re.compile(
@@ -226,13 +256,13 @@ _CONVENTIONAL_TYPE_RE = re.compile(
     r"^(feat|fix|chore|style|refactor|docs|perf)(\([a-z0-9_.-]+\))?(?P<breaking>!)?: "
 )
 
-# Not paginated: the source control port has no total-commit-count API, so
-# this reflects at most the most recent 250 commits. A deck with more history
+# Not paginated: the project layer has no total-commit-count API, so this
+# reflects at most the most recent 250 commits. A deck with more history
 # than that undercounts its earliest bumps.
 _VERSION_COMMIT_SCAN_LIMIT = 250
 
 
-def _versions_from_commits(commits: list[Commit]) -> dict[str, str]:
+def _versions_from_commits(commits: list[ProjectCommit]) -> dict[str, str]:
     """Cumulative 0.x semver as of each commit (newest-first input), by sha.
 
     A deck never has a "stable public API" milestone the way a library does,
@@ -258,225 +288,25 @@ def _versions_from_commits(commits: list[Commit]) -> dict[str, str]:
     return versions
 
 
-def _semver_from_commits(commits: list[Commit]) -> str:
+def _semver_from_commits(commits: list[ProjectCommit]) -> str:
     """The deck's current version: the newest commit's cumulative semver."""
     if not commits:
         return "0.0.0"
     return _versions_from_commits(commits)[commits[0].sha]
 
 
-def _ensure_coding_repo(sc: SourceControlService) -> str:
-    """Idempotently seed CODING_REPO_ID (local in_memory starts empty)."""
-    repo_id = _repo_id()
-    owner, sep, name = repo_id.partition("/")
-    if not sep or not owner or not name or "/" in name:
-        raise HTTPException(status_code=503, detail=_FORGEJO_NOT_CONFIGURED)
-    try:
-        ensure_shared_repo(sc, owner=owner, name=name)
-    except SourceControlError as exc:
-        raise _source_control_http_error(exc) from exc
-    except (OSError, TimeoutError) as exc:
-        raise HTTPException(status_code=503, detail=_FORGEJO_UNREACHABLE) from exc
-    return repo_id
+def _author(user: User) -> ProjectAuthor:
+    """Who a commit is by: the signed-in user (Nexus writes as itself)."""
+    email = str(user.email or "")
+    name = (user.name or "").strip() or email.split("@", 1)[0] or "abi-user"
+    return ProjectAuthor(user_id=str(user.id), name=name, email=email)
 
 
-def _slides_sc(request: Request) -> tuple[SourceControlService, str]:
-    sc = _get_source_control(request)
-    return sc, _ensure_coding_repo(sc)
+def _now() -> str:
+    return datetime.now(UTC).isoformat()
 
 
-def _forge_username(name: str, email: str) -> str:
-    def slug(raw: str) -> str:
-        return re.sub(r"[^a-z0-9._-]+", "-", raw.strip().lower()).strip("-._")[:39].strip("-._")
-
-    return slug(name) or slug(email.split("@", 1)[0]) or "abi-user"
-
-
-def _workspace_segment(workspace_id: str) -> str:
-    seg = re.sub(r"[^a-zA-Z0-9._-]+", "-", (workspace_id or "").strip()).strip("-._")
-    if not seg:
-        raise HTTPException(status_code=422, detail="Invalid workspace_id")
-    return seg
-
-
-def _branch_for(workspace_id: str, slug: str) -> str:
-    return f"{_BRANCH_PREFIX}{_workspace_segment(workspace_id)}/{slug}"
-
-
-def _legacy_branch_for(slug: str) -> str:
-    return f"{_BRANCH_PREFIX}{slug}"
-
-
-def _deck_path(workspace_id: str, slug: str) -> str:
-    return f"slides/{_workspace_segment(workspace_id)}/{slug}/deck.html"
-
-
-def _legacy_deck_path(slug: str) -> str:
-    return f"slides/{slug}/deck.html"
-
-
-def _project_path(workspace_id: str, slug: str) -> str:
-    return f"slides/{_workspace_segment(workspace_id)}/{slug}/project.json"
-
-
-def _legacy_project_path(slug: str) -> str:
-    return f"slides/{slug}/project.json"
-
-
-def _assets_dir(workspace_id: str, slug: str) -> str:
-    return f"slides/{_workspace_segment(workspace_id)}/{slug}/assets"
-
-
-def _legacy_assets_dir(slug: str) -> str:
-    return f"slides/{slug}/assets"
-
-
-def _assets_gitkeep_path(workspace_id: str, slug: str) -> str:
-    return f"{_assets_dir(workspace_id, slug)}/.gitkeep"
-
-
-def _assets_readme_path(workspace_id: str, slug: str) -> str:
-    return f"{_assets_dir(workspace_id, slug)}/README.md"
-
-
-def _paths_for(workspace_id: str, slug: str, *, legacy: bool = False) -> dict[str, str]:
-    if legacy:
-        assets = _legacy_assets_dir(slug)
-        return {
-            "branch": _legacy_branch_for(slug),
-            "deck_path": _legacy_deck_path(slug),
-            "project_path": _legacy_project_path(slug),
-            "assets_dir": assets,
-            "assets_gitkeep": f"{assets}/.gitkeep",
-            "assets_readme": f"{assets}/README.md",
-        }
-    return {
-        "branch": _branch_for(workspace_id, slug),
-        "deck_path": _deck_path(workspace_id, slug),
-        "project_path": _project_path(workspace_id, slug),
-        "assets_dir": _assets_dir(workspace_id, slug),
-        "assets_gitkeep": _assets_gitkeep_path(workspace_id, slug),
-        "assets_readme": _assets_readme_path(workspace_id, slug),
-    }
-
-
-def _parse_meta(text: str | None) -> dict:
-    if not text:
-        return {}
-    try:
-        data = json.loads(text)
-    except json.JSONDecodeError:
-        return {}
-    return data if isinstance(data, dict) else {}
-
-
-def _meta_workspace_id(meta: dict) -> str | None:
-    raw = meta.get("workspace_id")
-    if raw is None:
-        return None
-    value = str(raw).strip()
-    return value or None
-
-
-def _load_project_meta(
-    sc: SourceControlService, *, repo_id: str, path: str, ref: str
-) -> dict | None:
-    """Return parsed project.json, or None when the ownership record is unreadable.
-
-    Distinguishes a successful read of missing/empty metadata (``{}``) from a
-    Forgejo/transport failure (``None``). Callers must deny on ``None``.
-    """
-    try:
-        meta = sc.get_file(repo_id=repo_id, path=path, ref=ref)
-        return _parse_meta(meta.text)
-    except SourceControlError:
-        return None
-
-
-def _resolve_project_paths(
-    sc: SourceControlService,
-    *,
-    repo_id: str,
-    workspace_id: str,
-    slug: str,
-    branch_names: set[str] | None = None,
-) -> dict[str, str] | None:
-    """Namespaced or legacy paths when the deck belongs to workspace_id."""
-    names = (
-        branch_names
-        if branch_names is not None
-        else {b.name for b in sc.list_branches(repo_id=repo_id)}
-    )
-    ns = _paths_for(workspace_id, slug, legacy=False)
-    if ns["branch"] in names:
-        meta = _load_project_meta(sc, repo_id=repo_id, path=ns["project_path"], ref=ns["branch"])
-        if meta is None:
-            return None
-        owner = _meta_workspace_id(meta)
-        if owner is not None and owner != workspace_id:
-            return None
-        return {**ns, "legacy": "0"}
-    legacy = _paths_for(workspace_id, slug, legacy=True)
-    if legacy["branch"] in names:
-        meta = _load_project_meta(
-            sc, repo_id=repo_id, path=legacy["project_path"], ref=legacy["branch"]
-        )
-        # Fail closed: legacy decks require a verified matching owner.
-        if meta is None:
-            return None
-        owner = _meta_workspace_id(meta)
-        if owner != workspace_id:
-            return None
-        return {**legacy, "legacy": "1"}
-    return None
-
-
-def _claim_workspace_in_meta(
-    sc: SourceControlService,
-    *,
-    repo_id: str,
-    paths: dict[str, str],
-    workspace_id: str,
-    slug: str,
-    author_name: str,
-    author_email: str,
-) -> None:
-    """Persist workspace_id on legacy/unscoped project.json when missing."""
-    meta = _load_project_meta(sc, repo_id=repo_id, path=paths["project_path"], ref=paths["branch"])
-    if meta is None or _meta_workspace_id(meta) is not None:
-        return
-    meta = {
-        **meta,
-        "slug": meta.get("slug") or slug,
-        "workspace_id": workspace_id,
-    }
-    sc.upsert_file(
-        repo_id=repo_id,
-        path=paths["project_path"],
-        content=json.dumps(meta, indent=2) + "\n",
-        message=f"chore(slides): claim {slug} for workspace",
-        branch=paths["branch"],
-        author_name=author_name,
-        author_email=author_email,
-    )
-
-
-_ASSETS_README = """# Presentation assets
-
-Images for this deck live here. ``deck.html`` references them as relative
-``assets/<file>`` paths.
-
-## Seed
-
-New presentations and Apply template copy the HTML plus any ``assets/``
-folder from the template catalog. Preview resolves those paths through the
-slides asset route. File, Export HTML inlines them again so the download
-is one file.
-
-Tiny URL-encoded SVG data-URLs (no ``;base64,``) may stay in the HTML.
-"""
-
-_ASSET_FILENAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+_ASSET_FILENAME_RE = drive_assets.ASSET_NAME_RE
 _SKIP_ASSET_NAMES = {".gitkeep", "README.md"}
 
 
@@ -486,62 +316,52 @@ def _count_embedded_images(html: str) -> int:
 
 def _assets_note(*, copied: int, embedded: int) -> str | None:
     if copied:
-        return f"{copied} template images copied from the catalog into assets/"
+        return f"{copied} template images copied from the catalog into the deck's drive folder"
     if embedded:
-        return "assets/ seeded empty; template images remain as data-URLs in deck.html"
+        return "No image files; template images remain as data-URLs in deck.html"
     return None
 
 
-def _file_bytes(file) -> bytes | None:
-    data = getattr(file, "data", None)
-    if isinstance(data, (bytes, bytearray)) and data:
-        return bytes(data)
-    text = getattr(file, "text", None)
-    if isinstance(text, str):
-        return text.encode("utf-8")
-    return None
+def _get_files_service(request: Request) -> Any:
+    """The Files service, built only when a deck's images are read or written."""
+    from naas_abi.apps.nexus.apps.api.app.services.files.adapters.primary.files__primary_adapter__dependencies import (  # noqa: E501
+        get_files_service,
+        get_object_storage,
+    )
+
+    return get_files_service(get_object_storage(request))
 
 
-def _asset_write_content(name: str, payload: bytes) -> str | bytes:
-    if name.endswith(".svg"):
-        try:
-            return payload.decode("utf-8")
-        except UnicodeDecodeError:
-            return payload
-    return payload
-
-
-def _seed_file_writes(
-    *,
-    paths: dict[str, str],
-    seed: str,
+async def _save_catalog_assets(
+    request: Request,
+    user: User,
+    workspace_id: str,
+    slug: str,
     assets: list[tuple[str, bytes]],
-    meta: dict,
-    include_project: bool = True,
-    include_readme: bool = True,
-) -> list[FileWrite]:
-    writes: list[FileWrite] = []
-    if include_project:
-        writes.append(
-            FileWrite(
-                path=paths["project_path"],
-                content=json.dumps(meta, indent=2) + "\n",
-            )
-        )
-    writes.append(FileWrite(path=paths["deck_path"], content=seed))
-    if assets:
-        for name, payload in assets:
-            writes.append(
-                FileWrite(
-                    path=f"{paths['assets_dir']}/{name}",
-                    content=_asset_write_content(name, payload),
-                )
-            )
-    else:
-        writes.append(FileWrite(path=paths["assets_gitkeep"], content=""))
-    if include_readme:
-        writes.append(FileWrite(path=paths["assets_readme"], content=_ASSETS_README))
-    return writes
+) -> None:
+    """A template's image files, into the deck's drive folder (never git)."""
+    if not assets:
+        return
+    files = _get_files_service(request)
+    for name, payload in assets:
+        await drive_assets.save_deck_asset(user, workspace_id, slug, name, payload, files)
+
+
+def _deck_meta(deck: Deck, workspace_id: str, **changes: Any) -> dict[str, Any]:
+    """``project.json`` of a deck with ``changes``, always naming the workspace."""
+    meta = dict(deck.meta)
+    meta.update(changes)
+    meta["slug"] = meta.get("slug") or deck.slug
+    meta["workspace_id"] = workspace_id
+    meta["updated_at"] = _now()
+    return meta
+
+
+def _read_deck_html(decks: SlidesDecks, deck: Deck) -> str:
+    html = decks.read_text(deck, DECK_HTML)
+    if html is None:
+        raise DeckNotFoundError(f"slides project {deck.slug} has no deck.html")
+    return html
 
 
 _SECTION_SLIDE_RE = re.compile(
@@ -985,6 +805,11 @@ class ProjectResponse(BaseModel):
     updated_at: str | None = None
     commit_sha: str | None = None
     archived: bool = False
+    # The repository the deck lives in: the workspace's Code repository, or the
+    # platform's for a legacy deck, which is read-only.
+    repo_id: str | None = None
+    legacy: bool = False
+    read_only: bool = False
 
 
 class ProjectUpdateRequest(BaseModel):
@@ -998,8 +823,8 @@ class DeckResponse(BaseModel):
     path: str
     html: str
     commit_sha: str | None = None
-    # Live editing SoT when runtime is ready: "sidecar". Forgejo is fallback /
-    # Save versioning snapshot when sidecar is down: "forgejo".
+    # Where the deck was read from: its git repository ("forgejo", also for
+    # local git). The Coder sidecar is gone (#2209).
     source: str | None = None
 
 
@@ -1043,267 +868,6 @@ class DeckVersionResponse(BaseModel):
     commit_count: int
 
 
-class RuntimeResponse(BaseModel):
-    ensured: bool
-    phase: str | None = None
-    environment_id: str | None = None
-    template_name: str | None = None
-    detail: str | None = None
-    sidecar_ready: bool = False
-    label: str | None = None
-    coder_workspace: str | None = None
-    branch: str | None = None
-    # Coder dashboard URL (https://coder…/@owner/slides-<slug>) when bound.
-    coder_ui_url: str | None = None
-
-
-def _runtime_label(workspace_id: str, slug: str) -> str:
-    return f"slides/{_workspace_segment(workspace_id)}/{slug}"
-
-
-def _legacy_runtime_label(slug: str) -> str:
-    return f"slides/{slug}"
-
-
-def _runtime_labels(workspace_id: str, slug: str) -> list[str]:
-    return [_runtime_label(workspace_id, slug), _legacy_runtime_label(slug)]
-
-
-def _coder_workspace_name(workspace_id: str, slug: str) -> str:
-    digest = hashlib.sha1(workspace_id.encode("utf-8")).hexdigest()[:6]
-    return f"s-{digest}-{slug}"[:32].rstrip("-")
-
-
-def _legacy_coder_workspace_name(slug: str) -> str:
-    return f"slides-{slug}"[:32].rstrip("-")
-
-
-def _coder_workspace_names(workspace_id: str, slug: str) -> list[str]:
-    return [
-        _coder_workspace_name(workspace_id, slug),
-        _legacy_coder_workspace_name(slug),
-    ]
-
-
-def _coder_ui_url(
-    coding: CodingEnvironmentService | None,
-    *,
-    environment_id: str | None = None,
-    owner: str | None = None,
-    name: str | None = None,
-) -> str | None:
-    """Prefer live Coder owner/name; fall back to access_url + owner/name."""
-    if coding is None:
-        return None
-    if environment_id:
-        url = coding.get_workspace_ui_url(workspace_id=environment_id)
-        if url:
-            return url
-    if not name:
-        return None
-    adapter = getattr(coding, "_adapter", None)
-    access = getattr(adapter, "_access_url", None)
-    build = getattr(adapter, "build_workspace_ui_url", None)
-    if not access or not callable(build):
-        return None
-    try:
-        return build(access_url=access, owner=owner or "me", name=name)
-    except Exception:
-        return None
-
-
-def _probe_sidecar(base: str | None, secret: str | None, *, timeout_s: float = 2.0) -> bool:
-    """Return True when the Coder sidecar /health responds OK on the docker network."""
-    if not base or not secret:
-        return False
-    url = f"{base.rstrip('/')}/health"
-    try:
-        req = UrlRequest(url, method="GET")
-        req.add_header("Authorization", f"Bearer {secret}")
-        with urlopen(req, timeout=timeout_s) as resp:  # nosec B310 - internal docker DNS only
-            return 200 <= int(getattr(resp, "status", 0) or 0) < 300
-    except (URLError, TimeoutError, OSError, ValueError):
-        return False
-
-
-def _wait_for_sidecar(
-    base: str | None,
-    secret: str | None,
-    *,
-    attempts: int = _SIDECAR_WAIT_ATTEMPTS,
-    interval_s: float = _SIDECAR_WAIT_INTERVAL_S,
-) -> bool:
-    """Poll sidecar /health until ready or attempts exhausted.
-
-    Coder can report phase=running while the agent startup script (and sidecar)
-    are still coming up. Callers must not treat a single failed probe as final.
-    """
-    if not base or not secret:
-        return False
-    tries = max(1, int(attempts))
-    delay = max(0.0, float(interval_s))
-    for i in range(tries):
-        if _probe_sidecar(base, secret):
-            return True
-        if i < tries - 1 and delay:
-            time.sleep(delay)
-    return False
-
-
-def _sidecar_start_params(sidecar_secret: str | None) -> dict[str, str] | None:
-    """Params to reinject on Coder start (secret + docker network for DNS)."""
-    params: dict[str, str] = {}
-    if sidecar_secret:
-        params["sidecar_secret"] = sidecar_secret
-    if settings.coding_workspace_docker_network:
-        params["docker_network"] = settings.coding_workspace_docker_network
-    return params or None
-
-
-def _sidecar_tool_call(
-    base: str | None,
-    secret: str | None,
-    tool_name: str,
-    payload: dict,
-    *,
-    timeout_s: float = 15.0,
-) -> dict:
-    """Call a Coder workspace sidecar tool over the docker network."""
-    if not base or not secret:
-        return {"error": "sidecar not bound"}
-    if not base.startswith(("http://", "https://")):
-        return {"error": f"invalid sidecar base url: {base}"}
-    url = f"{base.rstrip('/')}/tools/{tool_name}"
-    try:
-        body = json.dumps(payload).encode("utf-8")
-        req = UrlRequest(
-            url,
-            data=body,
-            method="POST",
-            headers={
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {secret}",
-            },
-        )
-        with urlopen(req, timeout=timeout_s) as resp:  # nosec B310 - internal docker DNS only
-            return json.loads(resp.read().decode("utf-8"))
-    except Exception as exc:
-        return {"error": f"sidecar {tool_name} failed: {exc}"}
-
-
-def _read_deck_via_sidecar(base: str | None, secret: str | None, *, deck_path: str) -> str | None:
-    """Return deck HTML from the Coder sidecar, or None when unavailable."""
-    if not _probe_sidecar(base, secret):
-        return None
-    result = _sidecar_tool_call(base, secret, "read_file", {"path": deck_path}, timeout_s=10.0)
-    if result.get("error") or result.get("binary"):
-        return None
-    content = result.get("content")
-    return content if isinstance(content, str) else None
-
-
-def _write_deck_via_sidecar(
-    base: str | None, secret: str | None, *, deck_path: str, html: str
-) -> bool:
-    """Best-effort write of deck HTML into the Coder workspace via sidecar."""
-    if not base or not secret:
-        return False
-    if not _probe_sidecar(base, secret):
-        return False
-    result = _sidecar_tool_call(
-        base,
-        secret,
-        "write_file",
-        {"path": deck_path, "content": html},
-        timeout_s=20.0,
-    )
-    return bool(result.get("ok")) and not result.get("error")
-
-
-def _is_git_write_race(exc: BaseException | str) -> bool:
-    text = str(exc or "").lower()
-    return any(
-        marker in text
-        for marker in (
-            "pushrejected",
-            "cannot lock ref",
-            "but expected",
-            "sha does not match",
-        )
-    )
-
-
-def _friendly_git_detail(exc: BaseException) -> str:
-    """Human detail for Forgejo failures; never dump raw forge JSON."""
-    if _is_git_write_race(exc):
-        return "Git write raced on the deck branch; retrying is safe"
-    if _is_forgejo_unreachable(exc):
-        return _FORGEJO_UNREACHABLE
-    text = str(exc or "").strip()
-    repo_hint = text.split(":", 1)[0].strip() if text else ""
-    if _is_repo_id_message(text) or (
-        isinstance(exc, RepoNotFoundError) and _is_repo_id_message(repo_hint)
-    ):
-        return _repo_missing_detail(repo_hint or _repo_id())
-    if len(text) > 180 or text.startswith("{") or "forgejo api request failed" in text.lower():
-        return "Git setup temporarily unavailable"
-    return text or "Git setup temporarily unavailable"
-
-
-def _friendly_coding_detail(exc: BaseException) -> str:
-    """Human detail for UX; never dump raw Coder JSON as the primary message."""
-    if _is_git_write_race(exc):
-        return _friendly_git_detail(exc)
-    text = str(exc or "").strip()
-    lowered = text.lower()
-    if (
-        isinstance(exc, WorkspaceNameConflictError)
-        or "already exists" in lowered
-        or ("already in use" in lowered and "unique" in lowered)
-    ):
-        return "Reconnecting to existing runtime…"
-    if "coder api request failed" in lowered and "{" in text:
-        return "Coder runtime temporarily unavailable"
-    if len(text) > 180 or text.startswith("{") or '"validations"' in text:
-        return "Coder runtime temporarily unavailable"
-    return text or "Coder runtime temporarily unavailable"
-
-
-def _git_clone_url(sc: SourceControlService, repo_id: str, *, username: str, token: str) -> str:
-    """Clone URL the slides sidecar should use for this repo.
-
-    The default targets Forgejo over HTTP, which does not exist in the
-    no-Docker runtime. When source control keeps repos on disk it advertises a
-    ``file://`` clone URL; use that so provisioning does not try to reach
-    ``forgejo:3000`` and fail.
-    """
-    owner, _, name = repo_id.partition("/")
-    try:
-        repo = ensure_shared_repo(sc, owner=owner, name=name)
-        clone_url = str(getattr(repo, "clone_url", "") or "").strip()
-    except Exception:
-        clone_url = ""
-    if clone_url.startswith("file://"):
-        return clone_url
-    creds = f"{quote(username, safe='')}:{quote(token, safe='')}"
-    return (
-        f"{settings.coding_git_clone_scheme}://{creds}"
-        f"@{settings.coding_git_clone_host}/{repo_id}.git"
-    )
-
-
-def _adapter_get_parameters(coding: CodingEnvironmentService, workspace_id: str) -> dict[str, str]:
-    adapter = getattr(coding, "_adapter", None)
-    getter = getattr(adapter, "get_parameters", None)
-    if not callable(getter):
-        return {}
-    try:
-        result = getter(workspace_id=workspace_id)
-    except Exception:
-        return {}
-    return result if isinstance(result, dict) else {}
-
-
 class TreeEntryResponse(BaseModel):
     name: str
     path: str
@@ -1320,31 +884,20 @@ class ProjectTreeResponse(BaseModel):
     assets_note: str | None = None
 
 
-def _meta_archived(meta: dict) -> bool:
-    return bool(meta.get("archived"))
-
-
-def _project_from_meta(
-    *,
-    workspace_id: str,
-    slug: str,
-    title: str | None = None,
-    template_id: str = _DEFAULT_TEMPLATE,
-    commit_sha: str | None = None,
-    updated_at: str | None = None,
-    legacy: bool = False,
-    archived: bool = False,
-) -> ProjectResponse:
-    paths = _paths_for(workspace_id, slug, legacy=legacy)
+def _project(deck: Deck) -> ProjectResponse:
+    meta = deck.meta
     return ProjectResponse(
-        slug=slug,
-        title=title or slug.replace("-", " ").title(),
-        branch=paths["branch"],
-        deck_path=paths["deck_path"],
-        template_id=template_id,
-        commit_sha=commit_sha,
-        updated_at=updated_at,
-        archived=bool(archived),
+        slug=deck.slug,
+        title=str(meta.get("title") or deck.slug.replace("-", " ").title()),
+        branch=deck.branch,
+        deck_path=deck.path(DECK_HTML),
+        template_id=str(meta.get("template_id") or _DEFAULT_TEMPLATE),
+        updated_at=meta.get("updated_at"),
+        commit_sha=deck.head,
+        archived=bool(meta.get("archived")),
+        repo_id=deck.repo_id,
+        legacy=deck.legacy,
+        read_only=deck.read_only,
     )
 
 
@@ -1357,60 +910,12 @@ async def list_projects(
     workspace_id: str,
     request: Request,
     current_user: User = Depends(get_current_user_required),
+    db: AsyncSession = Depends(get_db),
 ) -> list[ProjectResponse]:
-    sc, repo_id = _slides_sc(request)
-    ws_seg = _workspace_segment(workspace_id)
-    ns_prefix = f"{_BRANCH_PREFIX}{ws_seg}/"
-
-    def _list() -> list[ProjectResponse]:
-        branches = sc.list_branches(repo_id=repo_id)
-        out: list[ProjectResponse] = []
-        for branch in branches:
-            name = branch.name
-            legacy = False
-            slug = ""
-            if name.startswith(ns_prefix):
-                slug = name[len(ns_prefix) :]
-            elif name.startswith(_BRANCH_PREFIX) and "/" not in name[len(_BRANCH_PREFIX) :]:
-                slug = name[len(_BRANCH_PREFIX) :]
-                legacy = True
-            else:
-                continue
-            if not slug or not _SLUG_RE.match(slug):
-                continue
-            paths = _paths_for(workspace_id, slug, legacy=legacy)
-            meta = _load_project_meta(
-                sc, repo_id=repo_id, path=paths["project_path"], ref=branch.name
-            )
-            if meta is None:
-                continue
-            owner = _meta_workspace_id(meta)
-            if owner is not None and owner != workspace_id:
-                continue
-            if legacy and owner != workspace_id:
-                # Unowned/unscoped legacy decks are not listed or claimable here.
-                continue
-            title = str(meta.get("title") or slug.replace("-", " ").title())
-            template_id = str(meta.get("template_id") or _DEFAULT_TEMPLATE)
-            out.append(
-                _project_from_meta(
-                    workspace_id=workspace_id,
-                    slug=slug,
-                    title=title,
-                    template_id=template_id,
-                    commit_sha=branch.commit_sha,
-                    updated_at=meta.get("updated_at"),
-                    legacy=legacy,
-                    archived=_meta_archived(meta),
-                )
-            )
-        out.sort(key=lambda p: (p.updated_at or "", p.slug), reverse=True)
-        return out
-
-    try:
-        projects = await run_in_threadpool(_list)
-    except SourceControlError as exc:
-        raise _source_control_http_error(exc) from exc
+    decks = await _decks(request, db, workspace_id)
+    listed = await _in_thread(decks.list)
+    projects = [_project(deck) for deck in listed]
+    projects.sort(key=lambda p: (p.updated_at or "", p.slug), reverse=True)
     return await readable_projects(
         projects, kind=_KIND, workspace_id=workspace_id, user=current_user
     )
@@ -1427,6 +932,7 @@ async def create_project(
     current_user: User = Depends(get_current_user_required),
     db: AsyncSession = Depends(get_db),
 ) -> ProjectResponse:
+    """A new deck in the workspace's Code repository, made on the first deck."""
     await authz.require(
         "CreateProject",
         user=current_user,
@@ -1445,111 +951,44 @@ async def create_project(
             status_code=422,
             detail=f"Unknown template_id '{body.template_id}'.",
         )
-    sc, repo_id = _slides_sc(request)
-    paths = _paths_for(body.workspace_id, slug, legacy=False)
-    branch = paths["branch"]
-    username = _forge_username(current_user.name or "", str(current_user.email))
     seed, catalog_assets = _load_seed_bundle(body.template_id)
-    author_name = current_user.name or username
-    author_email = str(current_user.email)
-
-    def _create() -> ProjectResponse:
-        # Authorship only: Nexus writes via the service token. Do not grant the
-        # Forgejo user repo-wide write as a stand-in for per-deck authorization.
-        sc.ensure_user(
-            external_id=current_user.id,
-            email=author_email,
-            username=username,
-        )
-        existing = {b.name for b in sc.list_branches(repo_id=repo_id)}
-        # Only the namespaced branch reserves this slug for this workspace.
-        # Legacy slides/<slug> is ownership-gated separately and must not block
-        # other tenants from creating slides/<workspace_id>/<slug>.
-        default = "main"
-        try:
-            repos = sc.list_repos()
-            for repo in repos:
-                if f"{repo.owner}/{repo.name}" == repo_id and repo.default_branch:
-                    default = repo.default_branch
-                    break
-        except SourceControlError:
-            pass
-        if default not in existing and existing:
-            default = next(iter(existing))
-        adopted_branch = branch in existing
-        if not adopted_branch:
-            try:
-                sc.create_branch(repo_id=repo_id, name=branch, from_ref=default)
-            except BranchNameConflictError:
-                # Concurrent create won the branch; adopt and finish seeding.
-                adopted_branch = True
-                current = {b.name for b in sc.list_branches(repo_id=repo_id)}
-                if branch not in current:
-                    raise
-        embedded = _count_embedded_images(seed)
-        meta = {
-            "slug": slug,
-            "workspace_id": body.workspace_id,
-            "title": body.title,
-            "template_id": body.template_id,
-            "archived": False,
-            "updated_at": None,
-            "embedded_images": embedded,
-            "extracted_images": len(catalog_assets),
-            "assets_note": _assets_note(copied=len(catalog_assets), embedded=embedded),
-        }
-        # Concurrent/prior create already finished: keep 409. If seed is
-        # incomplete (branch exists, deck.html missing), finish seeding.
-        if adopted_branch:
-            try:
-                existing_deck = sc.get_file(repo_id=repo_id, path=paths["deck_path"], ref=branch)
-                if existing_deck.text:
-                    raise BranchNameConflictError(f"Slides project '{slug}' already exists")
-            except RepoNotFoundError:
-                pass
-        commit = sc.upsert_files(
-            repo_id=repo_id,
-            files=_seed_file_writes(
-                paths=paths,
-                seed=seed,
-                assets=catalog_assets,
-                meta=meta,
-            ),
-            message=f"feat(slides): create {slug} from {body.template_id}",
-            branch=branch,
-            author_name=author_name,
-            author_email=author_email,
-        )
-        return _project_from_meta(
-            workspace_id=body.workspace_id,
-            slug=slug,
-            title=body.title,
-            template_id=body.template_id,
-            commit_sha=commit.sha or None,
-        )
-
-    try:
-        project = await run_in_threadpool(_create)
-    except BranchNameConflictError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except SourceControlError as exc:
-        raise _source_control_http_error(exc) from exc
-
-    try:
-        runtime = await _ensure_runtime_impl(
-            request=request,
-            workspace_id=body.workspace_id,
-            slug=slug,
-            current_user=current_user,
-            db=db,
-        )
-        if not runtime.ensured:
-            logger.warning("slides runtime not ensured for %s: %s", slug, runtime.detail)
-    except Exception:
-        logger.exception("slides runtime ensure failed for %s", slug)
-
+    decks = await _decks(request, db, body.workspace_id, create=True)
+    if await _in_thread(decks.find, slug) is not None:
+        raise HTTPException(status_code=409, detail=f"Slides project '{slug}' already exists")
+    # Images first: a refused drive write leaves no half-made deck.
+    await _save_catalog_assets(request, current_user, body.workspace_id, slug, catalog_assets)
+    embedded = _count_embedded_images(seed)
+    meta = {
+        "slug": slug,
+        "workspace_id": body.workspace_id,
+        "title": body.title,
+        "template_id": body.template_id,
+        "archived": False,
+        "updated_at": None,
+        "created_by": str(current_user.id),
+        "embedded_images": embedded,
+        "extracted_images": len(catalog_assets),
+        "assets_note": _assets_note(copied=len(catalog_assets), embedded=embedded),
+    }
+    deck = await _in_thread(
+        decks.create,
+        slug,
+        files={DECK_HTML: seed.encode("utf-8")},
+        meta=meta,
+        message=f"feat(slides): create {slug} from {body.template_id}",
+        author=_author(current_user),
+    )
     await record_activity(body.workspace_id, "created", _KIND, slug, body.title, label=body.title)
-    return project
+    return _project(deck)
+
+
+async def _deck(
+    request: Request, db: AsyncSession | None, workspace_id: str, slug: str
+) -> tuple[SlidesDecks, Deck]:
+    if not _SLUG_RE.match(slug):
+        raise HTTPException(status_code=422, detail="Invalid slug")
+    decks = await _decks(request, db, workspace_id)
+    return decks, await _in_thread(decks.get, slug)
 
 
 @router.get(
@@ -1561,38 +1000,10 @@ async def get_project(
     slug: str,
     workspace_id: str,
     request: Request,
+    db: AsyncSession = Depends(get_db),
 ) -> ProjectResponse:
-    if not _SLUG_RE.match(slug):
-        raise HTTPException(status_code=422, detail="Invalid slug")
-    sc, repo_id = _slides_sc(request)
-
-    def _get() -> ProjectResponse:
-        paths = _resolve_project_paths(sc, repo_id=repo_id, workspace_id=workspace_id, slug=slug)
-        if paths is None:
-            raise RepoNotFoundError(f"slides project {slug}")
-        branches = {b.name: b for b in sc.list_branches(repo_id=repo_id)}
-        meta = _load_project_meta(
-            sc, repo_id=repo_id, path=paths["project_path"], ref=paths["branch"]
-        )
-        if meta is None:
-            raise RepoNotFoundError(f"slides project {slug}")
-        return _project_from_meta(
-            workspace_id=workspace_id,
-            slug=slug,
-            title=str(meta.get("title") or slug.replace("-", " ").title()),
-            template_id=str(meta.get("template_id") or _DEFAULT_TEMPLATE),
-            commit_sha=branches[paths["branch"]].commit_sha,
-            updated_at=meta.get("updated_at"),
-            legacy=paths.get("legacy") == "1",
-            archived=_meta_archived(meta),
-        )
-
-    try:
-        return await run_in_threadpool(_get)
-    except RepoNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except SourceControlError as exc:
-        raise _source_control_http_error(exc) from exc
+    _, deck = await _deck(request, db, workspace_id, slug)
+    return _project(deck)
 
 
 @router.patch(
@@ -1605,6 +1016,7 @@ async def update_project(
     body: ProjectUpdateRequest,
     request: Request,
     current_user: User = Depends(get_current_user_required),
+    db: AsyncSession = Depends(get_db),
 ) -> ProjectResponse:
     """Rename (title) and/or archive a deck. Slug and git folder stay put."""
     await authz.require(
@@ -1618,71 +1030,30 @@ async def update_project(
         raise HTTPException(status_code=422, detail="Invalid slug")
     if body.title is None and body.archived is None:
         raise HTTPException(status_code=422, detail="Provide title and/or archived")
-    sc, repo_id = _slides_sc(request)
-    username = _forge_username(current_user.name or "", str(current_user.email))
-    author_name = current_user.name or username
-    author_email = str(current_user.email)
-
-    def _update() -> ProjectResponse:
-        paths = _resolve_project_paths(
-            sc, repo_id=repo_id, workspace_id=body.workspace_id, slug=slug
-        )
-        if paths is None:
-            raise RepoNotFoundError(f"slides project {slug}")
-        meta = _load_project_meta(
-            sc, repo_id=repo_id, path=paths["project_path"], ref=paths["branch"]
-        )
-        if meta is None:
-            raise RepoNotFoundError(f"slides project {slug}")
-        if body.title is not None:
-            meta["title"] = body.title.strip()
-        if body.archived is not None:
-            meta["archived"] = bool(body.archived)
-        from datetime import UTC, datetime
-
-        meta["workspace_id"] = body.workspace_id
-        meta["slug"] = meta.get("slug") or slug
-        meta["updated_at"] = datetime.now(UTC).isoformat()
-        sc.ensure_user(
-            external_id=current_user.id,
-            email=author_email,
-            username=username,
-        )
-        sc.upsert_file(
-            repo_id=repo_id,
-            path=paths["project_path"],
-            content=json.dumps(meta, indent=2) + "\n",
-            message=f"chore(slides): update {slug} project settings",
-            branch=paths["branch"],
-            author_name=author_name,
-            author_email=author_email,
-        )
-        branches = {b.name: b for b in sc.list_branches(repo_id=repo_id)}
-        return _project_from_meta(
-            workspace_id=body.workspace_id,
-            slug=slug,
-            title=str(meta.get("title") or slug.replace("-", " ").title()),
-            template_id=str(meta.get("template_id") or _DEFAULT_TEMPLATE),
-            commit_sha=branches[paths["branch"]].commit_sha,
-            updated_at=meta.get("updated_at"),
-            legacy=paths.get("legacy") == "1",
-            archived=_meta_archived(meta),
-        )
-
-    try:
-        return await recorded(
-            await run_in_threadpool(_update),
-            body.workspace_id,
-            "updated",
-            _KIND,
-            slug,
-            settings_summary(title=body.title, archived=body.archived),
-            label=body.title or "",
-        )
-    except RepoNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except SourceControlError as exc:
-        raise _source_control_http_error(exc) from exc
+    decks, deck = await _deck(request, db, body.workspace_id, slug)
+    changes: dict[str, Any] = {}
+    if body.title is not None:
+        changes["title"] = body.title.strip()
+    if body.archived is not None:
+        changes["archived"] = bool(body.archived)
+    meta = _deck_meta(deck, body.workspace_id, **changes)
+    await _in_thread(
+        decks.commit,
+        deck,
+        writes={},
+        meta=meta,
+        message=f"chore(slides): update {slug} project settings",
+        author=_author(current_user),
+    )
+    return await recorded(
+        _project(deck),
+        body.workspace_id,
+        "updated",
+        _KIND,
+        slug,
+        settings_summary(title=body.title, archived=body.archived),
+        label=body.title or "",
+    )
 
 
 @router.get(
@@ -1694,73 +1065,14 @@ async def get_deck(
     slug: str,
     workspace_id: str,
     request: Request,
-    current_user: User = Depends(get_current_user_required),
     db: AsyncSession = Depends(get_db),
 ) -> DeckResponse:
-    """Load deck HTML for Preview/Code.
-
-    Prefer the Coder sidecar (live editing SoT) when the slides runtime is
-    bound and healthy. Fall back to Forgejo (version snapshot) otherwise.
-    """
-    if not _SLUG_RE.match(slug):
-        raise HTTPException(status_code=422, detail="Invalid slug")
-    sc, repo_id = _slides_sc(request)
-
-    def _resolve() -> dict[str, str]:
-        paths = _resolve_project_paths(sc, repo_id=repo_id, workspace_id=workspace_id, slug=slug)
-        if paths is None:
-            raise RepoNotFoundError(f"slides project {slug}")
-        # Do not claim here: get_project already claims on open, and parallel
-        # claim+claim was racing Forgejo Contents API (PushRejected / ref lock).
-        return paths
-
-    try:
-        paths = await run_in_threadpool(_resolve)
-    except RepoNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except SourceControlError as exc:
-        raise _source_control_http_error(exc) from exc
-
-    sidecar_base, sidecar_secret = await lookup_slides_sidecar(
-        db,
-        workspace_id=workspace_id,
-        user_id=current_user.id,
-        slug=slug,
+    """The deck's HTML, as saved in its repository."""
+    decks, deck = await _deck(request, db, workspace_id, slug)
+    html = await _in_thread(_read_deck_html, decks, deck)
+    return DeckResponse(
+        slug=slug, path=deck.path(DECK_HTML), html=html, commit_sha=deck.head, source="forgejo"
     )
-
-    def _get_sidecar() -> str | None:
-        return _read_deck_via_sidecar(sidecar_base, sidecar_secret, deck_path=paths["deck_path"])
-
-    try:
-        sidecar_html = await run_in_threadpool(_get_sidecar)
-        if isinstance(sidecar_html, str) and sidecar_html:
-            return DeckResponse(
-                slug=slug,
-                path=paths["deck_path"],
-                html=sidecar_html,
-                commit_sha=None,
-                source="sidecar",
-            )
-
-        def _get_forgejo() -> DeckResponse:
-            file = sc.get_file(repo_id=repo_id, path=paths["deck_path"], ref=paths["branch"])
-            if file.is_binary or file.text is None:
-                raise ValidationError("Deck is not UTF-8 text")
-            return DeckResponse(
-                slug=slug,
-                path=paths["deck_path"],
-                html=file.text,
-                commit_sha=None,
-                source="forgejo",
-            )
-
-        return await run_in_threadpool(_get_forgejo)
-    except RepoNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ValidationError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except SourceControlError as exc:
-        raise _source_control_http_error(exc) from exc
 
 
 @router.get(
@@ -1772,35 +1084,44 @@ async def get_project_asset(
     filename: str,
     workspace_id: str,
     request: Request,
+    current_user: User = Depends(get_current_user_required),
+    db: AsyncSession = Depends(get_db),
 ) -> Response:
-    """Serve a file from the deck ``assets/`` folder (preview / export)."""
-    if not _SLUG_RE.match(slug):
-        raise HTTPException(status_code=422, detail="Invalid slug")
+    """An image of the deck (preview, export): from the workspace drive, or from
+    the legacy deck's ``assets/`` folder in git."""
     if not _ASSET_FILENAME_RE.match(filename) or ".." in filename:
         raise HTTPException(status_code=422, detail="Invalid asset filename")
-    sc, repo_id = _slides_sc(request)
-
-    def _get() -> Response:
-        paths = _resolve_project_paths(sc, repo_id=repo_id, workspace_id=workspace_id, slug=slug)
-        if paths is None:
-            raise RepoNotFoundError(f"slides project {slug}")
-        file = sc.get_file(
-            repo_id=repo_id,
-            path=f"{paths['assets_dir']}/{filename}",
-            ref=paths["branch"],
+    decks, deck = await _deck(request, db, workspace_id, slug)
+    if deck.legacy:
+        payload = await _in_thread(decks.read, deck, f"{ASSETS}/{filename}")
+    else:
+        payload = await drive_assets.read_deck_asset(
+            current_user, workspace_id, slug, filename, _get_files_service(request)
         )
-        payload = _file_bytes(file)
-        if payload is None:
-            raise RepoNotFoundError(f"slides asset {filename}")
-        media = mimetypes.guess_type(filename)[0] or "application/octet-stream"
-        return Response(content=payload, media_type=media)
+    if not payload:
+        raise HTTPException(status_code=404, detail=f"slides asset {filename}")
+    media = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+    return Response(content=payload, media_type=media)
 
-    try:
-        return await run_in_threadpool(_get)
-    except RepoNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except SourceControlError as exc:
-        raise _source_control_http_error(exc) from exc
+
+def _save_html(
+    decks: SlidesDecks,
+    deck: Deck,
+    *,
+    html: str,
+    message: str,
+    workspace_id: str,
+    author: ProjectAuthor,
+    **meta_changes: Any,
+) -> str:
+    """One commit: the deck's HTML and its touched ``project.json``."""
+    return decks.commit(
+        deck,
+        writes={DECK_HTML: html.encode("utf-8")},
+        meta=_deck_meta(deck, workspace_id, **meta_changes),
+        message=message,
+        author=author,
+    )
 
 
 @router.put(
@@ -1815,7 +1136,7 @@ async def put_deck(
     current_user: User = Depends(get_current_user_required),
     db: AsyncSession = Depends(get_db),
 ) -> DeckResponse:
-    """Save deck: commit Forgejo snapshot and dual-write Coder sidecar when ready."""
+    """Save the deck: one commit on its branch."""
     await authz.require(
         "SaveProject",
         user=current_user,
@@ -1823,163 +1144,28 @@ async def put_deck(
         id=(_KIND, slug),
         feature=_KIND,
     )
-    if not _SLUG_RE.match(slug):
-        raise HTTPException(status_code=422, detail="Invalid slug")
-    sc, repo_id = _slides_sc(request)
-    username = _forge_username(current_user.name or "", str(current_user.email))
-    author_name = current_user.name or username
-    author_email = str(current_user.email)
-
-    sidecar_base, sidecar_secret = await lookup_slides_sidecar(
-        db,
+    decks, deck = await _deck(request, db, body.workspace_id, slug)
+    changes = {"template_id": body.template_id} if body.template_id else {}
+    sha = await _in_thread(
+        _save_html,
+        decks,
+        deck,
+        html=body.html,
+        message=_conventional_message(body.message),
         workspace_id=body.workspace_id,
-        user_id=current_user.id,
-        slug=slug,
+        author=_author(current_user),
+        **changes,
     )
-
-    def _put() -> DeckResponse:
-        paths = _resolve_project_paths(
-            sc, repo_id=repo_id, workspace_id=body.workspace_id, slug=slug
-        )
-        if paths is None:
-            raise RepoNotFoundError(f"slides project {slug}")
-        sc.ensure_user(
-            external_id=current_user.id,
-            email=author_email,
-            username=username,
-        )
-        sidecar_ok = _write_deck_via_sidecar(
-            sidecar_base,
-            sidecar_secret,
-            deck_path=paths["deck_path"],
-            html=body.html,
-        )
-        commit = sc.upsert_file(
-            repo_id=repo_id,
-            path=paths["deck_path"],
-            content=body.html,
-            message=_conventional_message(body.message),
-            branch=paths["branch"],
-            author_name=author_name,
-            author_email=author_email,
-        )
-        try:
-            meta_file = sc.get_file(
-                repo_id=repo_id, path=paths["project_path"], ref=paths["branch"]
-            )
-            if meta_file.text:
-                data = _parse_meta(meta_file.text)
-                from datetime import UTC, datetime
-
-                data["workspace_id"] = body.workspace_id
-                data["updated_at"] = datetime.now(UTC).isoformat()
-                if body.template_id:
-                    data["template_id"] = body.template_id
-                sc.upsert_file(
-                    repo_id=repo_id,
-                    path=paths["project_path"],
-                    content=json.dumps(data, indent=2) + "\n",
-                    message=f"chore(slides): touch metadata for {slug}",
-                    branch=paths["branch"],
-                    author_name=author_name,
-                    author_email=author_email,
-                )
-        except SourceControlError:
-            pass
-        return DeckResponse(
-            slug=slug,
-            path=paths["deck_path"],
-            html=body.html,
-            commit_sha=commit.sha or None,
-            source="sidecar" if sidecar_ok else "forgejo",
-        )
-
-    try:
-        return await recorded(
-            await run_in_threadpool(_put), body.workspace_id, "updated", _KIND, slug, "Edited"
-        )
-    except RepoNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except SourceControlError as exc:
-        raise _source_control_http_error(exc) from exc
-
-
-def _read_live_deck_html(
-    sc: SourceControlService,
-    *,
-    repo_id: str,
-    paths: dict[str, str],
-    sidecar_base: str | None,
-    sidecar_secret: str | None,
-) -> str:
-    sidecar_html = _read_deck_via_sidecar(
-        sidecar_base, sidecar_secret, deck_path=paths["deck_path"]
+    return await recorded(
+        DeckResponse(
+            slug=slug, path=deck.path(DECK_HTML), html=body.html, commit_sha=sha, source="forgejo"
+        ),
+        body.workspace_id,
+        "updated",
+        _KIND,
+        slug,
+        "Edited",
     )
-    if isinstance(sidecar_html, str) and sidecar_html:
-        return sidecar_html
-    file = sc.get_file(repo_id=repo_id, path=paths["deck_path"], ref=paths["branch"])
-    if file.is_binary or file.text is None:
-        raise ValidationError("Deck is not UTF-8 text")
-    return file.text
-
-
-def _save_live_deck_html(
-    sc: SourceControlService,
-    *,
-    repo_id: str,
-    paths: dict[str, str],
-    html: str,
-    message: str,
-    workspace_id: str,
-    slug: str,
-    current_user: User,
-    username: str,
-    author_name: str,
-    author_email: str,
-    sidecar_base: str | None,
-    sidecar_secret: str | None,
-) -> tuple[str | None, str]:
-    sc.ensure_user(
-        external_id=current_user.id,
-        email=author_email,
-        username=username,
-    )
-    sidecar_ok = _write_deck_via_sidecar(
-        sidecar_base,
-        sidecar_secret,
-        deck_path=paths["deck_path"],
-        html=html,
-    )
-    commit = sc.upsert_file(
-        repo_id=repo_id,
-        path=paths["deck_path"],
-        content=html,
-        message=message,
-        branch=paths["branch"],
-        author_name=author_name,
-        author_email=author_email,
-    )
-    try:
-        meta_file = sc.get_file(repo_id=repo_id, path=paths["project_path"], ref=paths["branch"])
-        if meta_file.text:
-            data = _parse_meta(meta_file.text)
-            from datetime import UTC, datetime
-
-            data["workspace_id"] = workspace_id
-            data["slug"] = data.get("slug") or slug
-            data["updated_at"] = datetime.now(UTC).isoformat()
-            sc.upsert_file(
-                repo_id=repo_id,
-                path=paths["project_path"],
-                content=json.dumps(data, indent=2) + "\n",
-                message=f"chore(slides): touch metadata for {slug}",
-                branch=paths["branch"],
-                author_name=author_name,
-                author_email=author_email,
-            )
-    except SourceControlError:
-        pass
-    return commit.sha or None, "sidecar" if sidecar_ok else "forgejo"
 
 
 @router.post(
@@ -2008,86 +1194,34 @@ async def apply_template(
             detail=f"Unknown template_id '{body.template_id}'.",
         )
     seed, catalog_assets = _load_seed_bundle(body.template_id)
-    if not _SLUG_RE.match(slug):
-        raise HTTPException(status_code=422, detail="Invalid slug")
-    sc, repo_id = _slides_sc(request)
-    username = _forge_username(current_user.name or "", str(current_user.email))
-    author_name = current_user.name or username
-    author_email = str(current_user.email)
-
-    sidecar_base, sidecar_secret = await lookup_slides_sidecar(
-        db,
+    decks, deck = await _deck(request, db, body.workspace_id, slug)
+    if deck.read_only:
+        raise _deck_http_error(DeckReadOnlyError(slug))
+    await _save_catalog_assets(request, current_user, body.workspace_id, slug, catalog_assets)
+    embedded = _count_embedded_images(seed)
+    sha = await _in_thread(
+        _save_html,
+        decks,
+        deck,
+        html=seed,
+        message=f"feat(slides): apply template {body.template_id}",
         workspace_id=body.workspace_id,
-        user_id=current_user.id,
-        slug=slug,
+        author=_author(current_user),
+        template_id=body.template_id,
+        embedded_images=embedded,
+        extracted_images=len(catalog_assets),
+        assets_note=_assets_note(copied=len(catalog_assets), embedded=embedded),
     )
-
-    def _apply() -> DeckResponse:
-        paths = _resolve_project_paths(
-            sc, repo_id=repo_id, workspace_id=body.workspace_id, slug=slug
-        )
-        if paths is None:
-            raise RepoNotFoundError(f"slides project {slug}")
-        sc.ensure_user(
-            external_id=current_user.id,
-            email=author_email,
-            username=username,
-        )
-        sidecar_ok = _write_deck_via_sidecar(
-            sidecar_base,
-            sidecar_secret,
-            deck_path=paths["deck_path"],
-            html=seed,
-        )
-        from datetime import UTC, datetime
-
-        meta = (
-            _load_project_meta(sc, repo_id=repo_id, path=paths["project_path"], ref=paths["branch"])
-            or {}
-        )
-        meta["workspace_id"] = body.workspace_id
-        meta["template_id"] = body.template_id
-        meta["updated_at"] = datetime.now(UTC).isoformat()
-        meta["embedded_images"] = _count_embedded_images(seed)
-        meta["extracted_images"] = len(catalog_assets)
-        meta["assets_note"] = _assets_note(
-            copied=len(catalog_assets),
-            embedded=int(meta["embedded_images"]),
-        )
-        commit = sc.upsert_files(
-            repo_id=repo_id,
-            files=_seed_file_writes(
-                paths=paths,
-                seed=seed,
-                assets=catalog_assets,
-                meta=meta,
-            ),
-            message=f"feat(slides): apply template {body.template_id}",
-            branch=paths["branch"],
-            author_name=author_name,
-            author_email=author_email,
-        )
-        return DeckResponse(
-            slug=slug,
-            path=paths["deck_path"],
-            html=seed,
-            commit_sha=commit.sha or None,
-            source="sidecar" if sidecar_ok else "forgejo",
-        )
-
-    try:
-        return await recorded(
-            await run_in_threadpool(_apply),
-            body.workspace_id,
-            "updated",
-            _KIND,
-            slug,
-            f"Applied the {body.template_id} template",
-        )
-    except RepoNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except SourceControlError as exc:
-        raise _source_control_http_error(exc) from exc
+    return await recorded(
+        DeckResponse(
+            slug=slug, path=deck.path(DECK_HTML), html=seed, commit_sha=sha, source="forgejo"
+        ),
+        body.workspace_id,
+        "updated",
+        _KIND,
+        slug,
+        f"Applied the {body.template_id} template",
+    )
 
 
 @router.get(
@@ -2100,39 +1234,20 @@ async def list_history(
     workspace_id: str,
     request: Request,
     limit: int = 20,
+    db: AsyncSession = Depends(get_db),
 ) -> list[CommitResponse]:
-    if not _SLUG_RE.match(slug):
-        raise HTTPException(status_code=422, detail="Invalid slug")
-    sc, repo_id = _slides_sc(request)
-
-    def _hist() -> list[CommitResponse]:
-        paths = _resolve_project_paths(sc, repo_id=repo_id, workspace_id=workspace_id, slug=slug)
-        if paths is None:
-            raise RepoNotFoundError(f"slides project {slug}")
-        # Scan the same depth as /version so every returned commit's version
-        # reflects the true running total, not just what's within `limit`.
-        scanned = sc.list_commits(
-            repo_id=repo_id, ref=paths["branch"], limit=_VERSION_COMMIT_SCAN_LIMIT
+    decks, deck = await _deck(request, db, workspace_id, slug)
+    # Scan the same depth as /version so every returned commit's version
+    # reflects the true running total, not just what's within `limit`.
+    scanned = await _in_thread(decks.history, deck, _VERSION_COMMIT_SCAN_LIMIT)
+    versions = _versions_from_commits(scanned)
+    visible = scanned[: max(1, min(limit, 50))]
+    return [
+        CommitResponse(
+            sha=c.sha, message=c.message, author=c.author, date=c.date, version=versions[c.sha]
         )
-        versions = _versions_from_commits(scanned)
-        visible = scanned[: max(1, min(limit, 50))]
-        return [
-            CommitResponse(
-                sha=c.sha,
-                message=c.message,
-                author=c.author,
-                date=c.date,
-                version=versions[c.sha],
-            )
-            for c in visible
-        ]
-
-    try:
-        return await run_in_threadpool(_hist)
-    except RepoNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except SourceControlError as exc:
-        raise _source_control_http_error(exc) from exc
+        for c in visible
+    ]
 
 
 @router.get(
@@ -2146,58 +1261,36 @@ async def get_history_diff(
     base: str,
     request: Request,
     head: str | None = None,
+    db: AsyncSession = Depends(get_db),
 ) -> DeckDiffResponse:
     """Files changed between two commits on the deck branch, for the Files panel.
 
     ``base`` is the commit the caller wants to diff against (its own baseline,
     e.g. the branch head when the chat session opened this deck). ``head``
-    defaults to the current branch tip.
+    defaults to the current branch tip. Only the deck's own files are reported.
     """
-    if not _SLUG_RE.match(slug):
-        raise HTTPException(status_code=422, detail="Invalid slug")
     # Commits by id only: base and head go into the forge's compare URL.
     if not commit_ok(base) or (head and not commit_ok(head)):
         raise HTTPException(status_code=422, detail="base and head are commit ids")
-    sc, repo_id = _slides_sc(request)
-
-    def _diff() -> DeckDiffResponse:
-        paths = _resolve_project_paths(sc, repo_id=repo_id, workspace_id=workspace_id, slug=slug)
-        if paths is None:
-            raise RepoNotFoundError(f"slides project {slug}")
-        resolved_head = head
-        if not resolved_head:
-            commits = sc.list_commits(repo_id=repo_id, ref=paths["branch"], limit=1)
-            if not commits:
-                raise RepoNotFoundError(f"slides project {slug}")
-            resolved_head = commits[0].sha
-        if resolved_head == base:
-            return DeckDiffResponse(base=base, head=resolved_head, files=[])
-        # base and head come from the client and may be any commit of the shared
-        # repository: only this project's own files are reported.
-        project_dir = paths["project_path"].rsplit("/", 1)[0] + "/"
-        diff = sc.get_diff(repo_id=repo_id, base=base, head=resolved_head)
-        return DeckDiffResponse(
-            base=base,
-            head=resolved_head,
-            files=[
-                DeckDiffFileResponse(
-                    path=f.path,
-                    status=f.status,
-                    additions=f.additions,
-                    deletions=f.deletions,
-                    old_path=f.old_path,
-                )
-                for f in diff.files
-                if f.path.startswith(project_dir) or (f.old_path or "").startswith(project_dir)
-            ],
-        )
-
-    try:
-        return await run_in_threadpool(_diff)
-    except RepoNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except SourceControlError as exc:
-        raise _source_control_http_error(exc) from exc
+    decks, deck = await _deck(request, db, workspace_id, slug)
+    resolved_head = head or deck.head
+    if not resolved_head:
+        raise HTTPException(status_code=404, detail=f"slides project {slug}")
+    changes = await _in_thread(decks.diff, deck, base, resolved_head)
+    return DeckDiffResponse(
+        base=base,
+        head=resolved_head,
+        files=[
+            DeckDiffFileResponse(
+                path=c.path,
+                status=c.status,
+                additions=c.additions,
+                deletions=c.deletions,
+                old_path=c.old_path,
+            )
+            for c in changes
+        ],
+    )
 
 
 @router.get(
@@ -2209,529 +1302,12 @@ async def get_deck_version(
     slug: str,
     workspace_id: str,
     request: Request,
+    db: AsyncSession = Depends(get_db),
 ) -> DeckVersionResponse:
     """0.x semver derived from Conventional Commits history; see `_semver_from_commits`."""
-    if not _SLUG_RE.match(slug):
-        raise HTTPException(status_code=422, detail="Invalid slug")
-    sc, repo_id = _slides_sc(request)
-
-    def _version() -> DeckVersionResponse:
-        paths = _resolve_project_paths(sc, repo_id=repo_id, workspace_id=workspace_id, slug=slug)
-        if paths is None:
-            raise RepoNotFoundError(f"slides project {slug}")
-        commits = sc.list_commits(
-            repo_id=repo_id, ref=paths["branch"], limit=_VERSION_COMMIT_SCAN_LIMIT
-        )
-        return DeckVersionResponse(version=_semver_from_commits(commits), commit_count=len(commits))
-
-    try:
-        return await run_in_threadpool(_version)
-    except RepoNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except SourceControlError as exc:
-        raise _source_control_http_error(exc) from exc
-
-
-def _build_sidecar_base(*, coder_username: str | None, name: str) -> str | None:
-    if not coder_username:
-        return None
-    return f"http://coder-{coder_username}-{name.lower()}:{_SIDECAR_PORT}"
-
-
-def _adapter_runtime_binding(
-    coding: CodingEnvironmentService, environment_id: str
-) -> tuple[str, str] | None:
-    """Where the adapter actually started the sidecar, if it says.
-
-    Coder resolves the sidecar by container DNS, so ``_build_sidecar_base``
-    can name it before it exists. LocalDirectoryAdapter instead picks a
-    loopback port and a secret at provision time and reports them here. This
-    is the same call the Code path makes in
-    ``/coding-environments/sandbox/runtime``; without it Slides probes a
-    Coder hostname that does not resolve outside Docker.
-    """
-    getter = getattr(coding, "get_runtime_binding", None)
-    if not callable(getter):
-        return None
-    try:
-        binding = getter(workspace_id=environment_id)
-    except Exception:
-        return None
-    if not binding:
-        return None
-    base, secret = binding
-    if not base or not secret:
-        return None
-    return str(base), str(secret)
-
-
-async def lookup_slides_sidecar(
-    db: AsyncSession,
-    *,
-    workspace_id: str,
-    user_id: str,
-    slug: str,
-) -> tuple[str | None, str | None]:
-    """Return (sidecar_base, sidecar_secret) for an open Slides deck, if bound."""
-    if db is None or not workspace_id or not user_id or not slug or not _SLUG_RE.match(slug):
-        return None, None
-    labels = _runtime_labels(workspace_id, slug)
-    result = await db.execute(
-        select(CodingEnvironmentModel).where(
-            CodingEnvironmentModel.workspace_id == workspace_id,
-            CodingEnvironmentModel.user_id == user_id,
-            CodingEnvironmentModel.label.in_(labels),
-        )
-    )
-    rows = list(result.scalars().all())
-    # Prefer namespaced label over legacy.
-    preferred = _runtime_label(workspace_id, slug)
-    rows.sort(key=lambda row: 0 if row.label == preferred else 1)
-    for row in rows:
-        if row.sidecar_base and row.sidecar_secret:
-            return str(row.sidecar_base), str(row.sidecar_secret)
-    return None, None
-
-
-async def _ensure_runtime_impl(
-    *,
-    request: Request,
-    workspace_id: str,
-    slug: str,
-    current_user: User,
-    db: AsyncSession | None,
-) -> RuntimeResponse:
-    # Ownership gate before provisioning compute.
-    sc_gate, repo_gate = _slides_sc(request)
-
-    def _owned() -> dict[str, str] | None:
-        return _resolve_project_paths(
-            sc_gate, repo_id=repo_gate, workspace_id=workspace_id, slug=slug
-        )
-
-    try:
-        owned_paths = await run_in_threadpool(_owned)
-    except SourceControlError as exc:
-        # Ownership lookup is read-only; if Forgejo blips, do not masquerade
-        # as a Coder outage with a raw PushRejected dump.
-        return RuntimeResponse(
-            ensured=False,
-            detail=_friendly_git_detail(exc),
-            label=_runtime_label(workspace_id, slug),
-            coder_workspace=_coder_workspace_name(workspace_id, slug),
-            branch=_branch_for(workspace_id, slug),
-        )
-    if owned_paths is None:
-        return RuntimeResponse(
-            ensured=False,
-            detail=f"slides project {slug} not found in this workspace",
-            label=_runtime_label(workspace_id, slug),
-            coder_workspace=_coder_workspace_name(workspace_id, slug),
-            branch=_branch_for(workspace_id, slug),
-        )
-
-    label = _runtime_label(workspace_id, slug)
-    branch = owned_paths["branch"]
-    name = _coder_workspace_name(workspace_id, slug)
-    coder_names = _coder_workspace_names(workspace_id, slug)
-    coding = _get_coding_environment(request)
-    if coding is None:
-        return RuntimeResponse(
-            ensured=False,
-            detail="Coding environment service unavailable (Coder down?)",
-            label=label,
-            coder_workspace=name,
-            branch=branch,
-        )
-    sc = sc_gate
-    repo_id = repo_gate
-
-    def _pick_template() -> tuple[str, str] | None:
-        templates = coding.list_templates()
-        by_name = {t.name: t for t in templates}
-        for wanted in _SLIDES_TEMPLATE_NAMES:
-            if wanted in by_name:
-                return by_name[wanted].id, wanted
-        return None
-
-    picked = await run_in_threadpool(_pick_template)
-    if not picked:
-        return RuntimeResponse(
-            ensured=False,
-            detail="No Coder template available (push abi-slides)",
-            label=label,
-            coder_workspace=name,
-            branch=branch,
-        )
-    template_id, template_name = picked
-
-    author_email = str(current_user.email)
-    coder_username = _sanitize_coder_username(current_user.name or "") or _sanitize_coder_username(
-        author_email.split("@", 1)[0]
-    )
-    expected_base = _build_sidecar_base(coder_username=coder_username, name=name)
-
-    # Reuse the dedicated env for this slides/<slug> when already bound.
-    if db is not None:
-        labels = _runtime_labels(workspace_id, slug)
-        result = await db.execute(
-            select(CodingEnvironmentModel).where(
-                CodingEnvironmentModel.workspace_id == workspace_id,
-                CodingEnvironmentModel.user_id == current_user.id,
-                CodingEnvironmentModel.label.in_(labels),
-            )
-        )
-        rows = list(result.scalars().all())
-        rows.sort(key=lambda row: 0 if row.label == label else 1)
-        existing = rows[0] if rows else None
-        if existing is not None:
-            # Without the original sidecar secret we cannot talk to the running
-            # sidecar; fall through to reprovision so Abi gets a fresh binding.
-            if not existing.sidecar_secret:
-                try:
-                    await db.delete(existing)
-                    await db.commit()
-                except Exception:
-                    await db.rollback()
-                existing = None
-        if existing is not None:
-            try:
-                status: WorkspaceStatus = await run_in_threadpool(
-                    coding.get_status, workspace_id=existing.id
-                )
-                start_params = _sidecar_start_params(existing.sidecar_secret)
-                if status.phase in ("stopped", "stopping"):
-                    status = await run_in_threadpool(
-                        coding.start,
-                        workspace_id=existing.id,
-                        params=start_params,
-                    )
-                # The adapter is authoritative: a local runtime moves ports
-                # across restarts, so a stored base can be stale (or a Coder
-                # hostname written before the runtime was known).
-                bound = await run_in_threadpool(_adapter_runtime_binding, coding, existing.id)
-                if bound is not None:
-                    existing.sidecar_base, existing.sidecar_secret = bound
-                elif expected_base and not existing.sidecar_base:
-                    existing.sidecar_base = expected_base
-                if db.dirty:
-                    try:
-                        await db.commit()
-                    except Exception:
-                        await db.rollback()
-                has_creds = bool(existing.sidecar_base and existing.sidecar_secret)
-                sidecar_ready = False
-                detail: str | None = "Sidecar credentials incomplete"
-                if has_creds:
-                    sidecar_ready = await run_in_threadpool(
-                        _wait_for_sidecar,
-                        existing.sidecar_base,
-                        existing.sidecar_secret,
-                    )
-                    # Running but still dark: bounce once with secret reinject
-                    # (adopt without ABI_SIDECAR_* or crashed sidecar process).
-                    if not sidecar_ready and status.phase == "running":
-                        logger.warning(
-                            "slides sidecar unhealthy for %s; restarting workspace %s",
-                            slug,
-                            existing.id,
-                        )
-                        try:
-                            await run_in_threadpool(coding.stop, workspace_id=existing.id)
-                        except CodingEnvironmentError:
-                            pass
-                        status = await run_in_threadpool(
-                            coding.start,
-                            workspace_id=existing.id,
-                            params=start_params,
-                        )
-                        sidecar_ready = await run_in_threadpool(
-                            _wait_for_sidecar,
-                            existing.sidecar_base,
-                            existing.sidecar_secret,
-                        )
-                    detail = (
-                        None
-                        if sidecar_ready
-                        else "Coder sidecar not reachable; Abi falls back to Forgejo"
-                    )
-                return RuntimeResponse(
-                    ensured=True,
-                    phase=status.phase,
-                    environment_id=status.id,
-                    template_name=template_name,
-                    detail=detail,
-                    sidecar_ready=sidecar_ready,
-                    label=label,
-                    coder_workspace=name,
-                    branch=branch,
-                    coder_ui_url=_coder_ui_url(
-                        coding,
-                        environment_id=status.id,
-                        owner=coder_username,
-                        name=name,
-                    ),
-                )
-            except CodingEnvironmentError as exc:
-                logger.warning(
-                    "slides runtime reuse failed for %s (%s); reprovisioning",
-                    slug,
-                    exc,
-                )
-
-    username = _forge_username(current_user.name or "", author_email)
-
-    def _prepare() -> tuple[str, str | None, dict[str, str]]:
-        sc.ensure_user(
-            external_id=current_user.id,
-            email=author_email,
-            username=username,
-        )
-        token = sc.mint_git_token(user_id=username)
-        repo_url = _git_clone_url(sc, repo_id, username=username, token=token)
-        ws_secret = secrets.token_hex(16)
-        ws_base = expected_base
-        # The agent in the workspace holds a key of the user's made for this
-        # environment (``coding_environment.agent_credentials``), never a
-        # session token: bound to the sidecar, narrowed to this workspace.
-        agent_token = agent_credentials.mint_agent_key(
-            user_id=current_user.id,
-            workspace_id=workspace_id,
-            sidecar_base=ws_base,
-            label=label,
-        )
-        params: dict[str, str] = {
-            "repo_url": repo_url,
-            "branch": branch,
-            "git_author_name": current_user.name or "",
-            "git_author_email": author_email,
-            "sidecar_secret": ws_secret,
-            "abi_token": agent_token,
-            "abi_api_base": settings.coding_agent_api_base,
-            "abi_agents": settings.coding_default_agent or "AbiAgent",
-        }
-        if settings.coding_workspace_docker_network:
-            params["docker_network"] = settings.coding_workspace_docker_network
-        return ws_secret, ws_base, params
-
-    adopted = False
-    try:
-        ws_secret, ws_base, params = await run_in_threadpool(_prepare)
-        user_id = await run_in_threadpool(
-            coding.ensure_user,
-            external_id=current_user.id,
-            email=author_email,
-            username=current_user.name,
-        )
-        # Prefer looking up an existing Coder workspace before create, so a
-        # missing Nexus binding does not race into a name-conflict error.
-        existing_envs = await run_in_threadpool(coding.list_environments, user_id=user_id)
-        prior_ws = next(
-            (env for env in existing_envs if env.name in coder_names),
-            None,
-        )
-        if prior_ws is not None:
-            name = prior_ws.name
-        if prior_ws is not None:
-            adopted = True
-            if prior_ws.phase in ("stopped", "stopping"):
-                status = await run_in_threadpool(
-                    coding.start, workspace_id=prior_ws.id, params=params
-                )
-            else:
-                status = await run_in_threadpool(coding.get_status, workspace_id=prior_ws.id)
-                # Prefer the secret already baked into the running sidecar.
-                on_ws = await run_in_threadpool(_adapter_get_parameters, coding, prior_ws.id)
-                baked = (on_ws or {}).get("sidecar_secret") or ""
-                if baked:
-                    ws_secret = baked
-                else:
-                    # No sidecar secret on the build: stop+start once to inject.
-                    try:
-                        await run_in_threadpool(coding.stop, workspace_id=prior_ws.id)
-                    except CodingEnvironmentError:
-                        pass
-                    status = await run_in_threadpool(
-                        coding.start, workspace_id=prior_ws.id, params=params
-                    )
-        else:
-            status = await run_in_threadpool(
-                coding.provision,
-                user_id=user_id,
-                template_id=template_id,
-                name=name,
-                params=params,
-            )
-            # Service-level adopt (race / 400 unique): sync sidecar secret.
-            on_ws = await run_in_threadpool(_adapter_get_parameters, coding, status.id)
-            baked = (on_ws or {}).get("sidecar_secret") or ""
-            if baked and baked != ws_secret:
-                adopted = True
-                ws_secret = baked
-        bound = await run_in_threadpool(_adapter_runtime_binding, coding, status.id)
-        if bound is not None:
-            ws_base, ws_secret = bound
-    except WorkspaceNameConflictError as exc:
-        # Belt-and-suspenders if list missed the workspace.
-        try:
-            user_id = await run_in_threadpool(
-                coding.ensure_user,
-                external_id=current_user.id,
-                email=author_email,
-                username=current_user.name,
-            )
-            envs = await run_in_threadpool(coding.list_environments, user_id=user_id)
-            match = next((env for env in envs if env.name == name), None)
-            if match is None:
-                return RuntimeResponse(
-                    ensured=False,
-                    detail=_friendly_coding_detail(exc),
-                    template_name=template_name,
-                    label=label,
-                    coder_workspace=name,
-                    branch=branch,
-                )
-            adopted = True
-            if match.phase in ("stopped", "stopping"):
-                status = await run_in_threadpool(coding.start, workspace_id=match.id, params=params)
-            else:
-                status = await run_in_threadpool(coding.get_status, workspace_id=match.id)
-                on_ws = await run_in_threadpool(_adapter_get_parameters, coding, match.id)
-                baked = (on_ws or {}).get("sidecar_secret") or ""
-                if baked:
-                    ws_secret = baked
-            bound = await run_in_threadpool(_adapter_runtime_binding, coding, status.id)
-            if bound is not None:
-                ws_base, ws_secret = bound
-        except CodingEnvironmentError as adopt_exc:
-            return RuntimeResponse(
-                ensured=False,
-                detail=_friendly_coding_detail(adopt_exc),
-                template_name=template_name,
-                label=label,
-                coder_workspace=name,
-                branch=branch,
-            )
-    except CodingEnvironmentError as exc:
-        return RuntimeResponse(
-            ensured=False,
-            detail=_friendly_coding_detail(exc),
-            template_name=template_name,
-            label=label,
-            coder_workspace=name,
-            branch=branch,
-        )
-    except SourceControlError as exc:
-        # Mint/token prep failure or a recoverable Contents race must not
-        # surface as "Coder runtime unavailable" with a Forgejo dump.
-        return RuntimeResponse(
-            ensured=False,
-            detail=_friendly_git_detail(exc),
-            template_name=template_name,
-            label=label,
-            coder_workspace=name,
-            branch=branch,
-        )
-    except Exception as exc:
-        # LocalDirectoryAdapter (and similar) can raise OSError/FileNotFoundError
-        # on concurrent checkout cleanup. Preview already uses Forgejo HTML;
-        # never 500 the optional runtime ensure.
-        logger.exception("slides runtime ensure failed for %s", slug)
-        return RuntimeResponse(
-            ensured=False,
-            detail=_friendly_coding_detail(exc),
-            template_name=template_name,
-            label=label,
-            coder_workspace=name,
-            branch=branch,
-        )
-
-    has_creds = bool(ws_base and ws_secret)
-    sidecar_ready = False
-    if has_creds:
-        sidecar_ready = await run_in_threadpool(_wait_for_sidecar, ws_base, ws_secret)
-    if db is not None:
-        try:
-            # Replace any stale row for this label, then upsert on the id.
-            # Re-adopting the same environment keeps status.id, so inserting a
-            # fresh row would collide on the primary key and roll the whole
-            # binding back; merge updates it in place instead.
-            prior = await db.execute(
-                select(CodingEnvironmentModel).where(
-                    CodingEnvironmentModel.workspace_id == workspace_id,
-                    CodingEnvironmentModel.user_id == current_user.id,
-                    CodingEnvironmentModel.label == label,
-                )
-            )
-            for old in prior.scalars().all():
-                if old.id != status.id:
-                    await db.delete(old)
-            await db.merge(
-                CodingEnvironmentModel(
-                    id=status.id,
-                    workspace_id=workspace_id,
-                    user_id=current_user.id,
-                    repo_id=repo_id,
-                    label=label,
-                    sidecar_base=ws_base,
-                    sidecar_secret=ws_secret,
-                )
-            )
-            await db.commit()
-        except Exception:
-            await db.rollback()
-            logger.exception("Failed to persist slides runtime binding for %s", slug)
-
-    detail: str | None
-    if not has_creds:
-        detail = "Sidecar base URL could not be derived"
-    elif not sidecar_ready:
-        detail = "Coder sidecar not reachable; Abi falls back to Forgejo"
-    elif adopted:
-        detail = "Reconnecting to existing runtime…"
-    else:
-        detail = None
-
-    return RuntimeResponse(
-        ensured=True,
-        phase=status.phase,
-        environment_id=status.id,
-        template_name=template_name,
-        sidecar_ready=sidecar_ready,
-        label=label,
-        detail=detail,
-        coder_workspace=name,
-        branch=branch,
-        coder_ui_url=_coder_ui_url(
-            coding,
-            environment_id=status.id,
-            owner=coder_username,
-            name=name,
-        ),
-    )
-
-
-@router.post(
-    "/projects/{slug}/runtime",
-    response_model=RuntimeResponse,
-    dependencies=[project_guard("EnsureProjectRuntime", _KIND)],
-)
-async def ensure_runtime(
-    slug: str,
-    workspace_id: str,
-    request: Request,
-    current_user: User = Depends(get_current_user_required),
-    db: AsyncSession = Depends(get_db),
-) -> RuntimeResponse:
-    if not _SLUG_RE.match(slug):
-        raise HTTPException(status_code=422, detail="Invalid slug")
-    return await _ensure_runtime_impl(
-        request=request,
-        workspace_id=workspace_id,
-        slug=slug,
-        current_user=current_user,
-        db=db,
-    )
+    decks, deck = await _deck(request, db, workspace_id, slug)
+    commits = await _in_thread(decks.history, deck, _VERSION_COMMIT_SCAN_LIMIT)
+    return DeckVersionResponse(version=_semver_from_commits(commits), commit_count=len(commits))
 
 
 @router.get(
@@ -2743,89 +1319,76 @@ async def get_project_tree(
     slug: str,
     workspace_id: str,
     request: Request,
+    current_user: User = Depends(get_current_user_required),
+    db: AsyncSession = Depends(get_db),
 ) -> ProjectTreeResponse:
-    """List the presentation folder (deck.html, assets/, …) for the sidebar tree."""
-    if not _SLUG_RE.match(slug):
-        raise HTTPException(status_code=422, detail="Invalid slug")
-    sc, repo_id = _slides_sc(request)
+    """The deck's folder (``deck.html``, ``project.json``…) for the sidebar tree,
+    and its images (the drive's, or a legacy deck's ``assets/``)."""
+    decks, deck = await _deck(request, db, workspace_id, slug)
 
-    def _tree() -> ProjectTreeResponse:
-        paths = _resolve_project_paths(sc, repo_id=repo_id, workspace_id=workspace_id, slug=slug)
-        if paths is None:
-            raise RepoNotFoundError(f"slides project {slug}")
-        branch = paths["branch"]
-        root = (
-            f"slides/{slug}"
-            if paths.get("legacy") == "1"
-            else f"slides/{_workspace_segment(workspace_id)}/{slug}"
-        )
-        try:
-            entries_raw = sc.list_contents(repo_id=repo_id, path=root, ref=branch)
-        except SourceControlError:
-            entries_raw = []
+    def _entries() -> tuple[list[TreeEntryResponse], list[TreeEntryResponse], int]:
         entries = [
-            TreeEntryResponse(
-                name=e.name, path=e.path, type=e.type, size=getattr(e, "size", 0) or 0
-            )
-            for e in entries_raw
+            TreeEntryResponse(name=e.name, path=deck.path(e.path), type=e.type, size=e.size)
+            for e in decks.list_dir(deck)
         ]
-        names = {e.name for e in entries}
-        if "deck.html" not in names:
+        if DECK_HTML not in {e.name for e in entries}:
             entries.append(
-                TreeEntryResponse(name="deck.html", path=paths["deck_path"], type="file")
+                TreeEntryResponse(name=DECK_HTML, path=deck.path(DECK_HTML), type="file")
             )
-        if "assets" not in names:
-            entries.append(TreeEntryResponse(name="assets", path=paths["assets_dir"], type="dir"))
-        entries.sort(key=lambda e: (0 if e.type == "dir" else 1, e.name))
-
         assets: list[TreeEntryResponse] = []
-        try:
-            assets_raw = sc.list_contents(repo_id=repo_id, path=paths["assets_dir"], ref=branch)
+        if deck.legacy:
             assets = [
-                TreeEntryResponse(
-                    name=e.name,
-                    path=e.path,
-                    type=e.type,
-                    size=getattr(e, "size", 0) or 0,
-                )
-                for e in assets_raw
-                if e.name not in {".gitkeep", "README.md"}
+                TreeEntryResponse(name=e.name, path=deck.path(e.path), type=e.type, size=e.size)
+                for e in decks.list_dir(deck, ASSETS)
+                if e.name not in _SKIP_ASSET_NAMES
             ]
-            assets.sort(key=lambda e: e.name)
-        except SourceControlError:
-            pass
-
         embedded = 0
-        assets_note = None
-        meta = _load_project_meta(sc, repo_id=repo_id, path=paths["project_path"], ref=branch) or {}
         try:
-            embedded = int(meta.get("embedded_images") or 0)
+            embedded = int(deck.meta.get("embedded_images") or 0)
         except (TypeError, ValueError):
             embedded = 0
-        assets_note = meta.get("assets_note")
         if not embedded:
-            try:
-                deck = sc.get_file(repo_id=repo_id, path=paths["deck_path"], ref=branch)
-                if deck.text:
-                    embedded = _count_embedded_images(deck.text)
-            except SourceControlError:
-                pass
+            embedded = _count_embedded_images(decks.read_text(deck, DECK_HTML) or "")
+        return entries, assets, embedded
 
-        return ProjectTreeResponse(
-            slug=slug,
-            root=root,
-            entries=entries,
-            assets=assets,
-            embedded_images=embedded,
-            assets_note=assets_note or _assets_note(copied=len(assets), embedded=embedded),
+    entries, assets, embedded = await _in_thread(_entries)
+    if not deck.legacy:
+        folder = drive_assets.deck_drive_path(slug, ASSETS)
+        try:
+            files = await drive_assets.list_deck_assets(
+                current_user, workspace_id, slug, _get_files_service(request)
+            )
+        except HTTPException as exc:
+            if exc.status_code not in (403, 404, 500):
+                raise
+            files = []
+        assets = [
+            TreeEntryResponse(
+                name=f.name, path=f"{folder}/{f.name}", type="file", size=int(f.size or 0)
+            )
+            for f in files
+        ]
+    if assets and ASSETS not in {e.name for e in entries}:
+        entries.append(
+            TreeEntryResponse(
+                name=ASSETS,
+                path=deck.path(ASSETS)
+                if deck.legacy
+                else drive_assets.deck_drive_path(slug, ASSETS),
+                type="dir",
+            )
         )
-
-    try:
-        return await run_in_threadpool(_tree)
-    except RepoNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except SourceControlError as exc:
-        raise _source_control_http_error(exc) from exc
+    entries.sort(key=lambda e: (0 if e.type == "dir" else 1, e.name))
+    assets.sort(key=lambda e: e.name)
+    return ProjectTreeResponse(
+        slug=slug,
+        root=deck.root,
+        entries=entries,
+        assets=assets,
+        embedded_images=embedded,
+        assets_note=deck.meta.get("assets_note")
+        or _assets_note(copied=len(assets), embedded=embedded),
+    )
 
 
 class SlideOutlineItem(BaseModel):
@@ -2943,48 +1506,23 @@ async def _run_slide_html_mutation(
     mutate,
     message: str,
 ) -> SlideMutationResponse:
-    if not _SLUG_RE.match(slug):
-        raise HTTPException(status_code=422, detail="Invalid slug")
-    sc, repo_id = _slides_sc(request)
-    username = _forge_username(current_user.name or "", str(current_user.email))
-    author_name = current_user.name or username
-    author_email = str(current_user.email)
-    sidecar_base, sidecar_secret = await lookup_slides_sidecar(
-        db,
-        workspace_id=workspace_id,
-        user_id=current_user.id,
-        slug=slug,
-    )
+    decks, deck = await _deck(request, db, workspace_id, slug)
+    if deck.read_only:
+        raise _deck_http_error(DeckReadOnlyError(slug))
 
     def _run() -> SlideMutationResponse:
-        paths = _resolve_project_paths(sc, repo_id=repo_id, workspace_id=workspace_id, slug=slug)
-        if paths is None:
-            raise RepoNotFoundError(f"slides project {slug}")
-        html = _read_live_deck_html(
-            sc,
-            repo_id=repo_id,
-            paths=paths,
-            sidecar_base=sidecar_base,
-            sidecar_secret=sidecar_secret,
-        )
+        html = _read_deck_html(decks, deck)
         mutated = mutate(html)
         if mutated.get("error"):
             raise _mutation_http_error(mutated)
         new_html = str(mutated["html"])
-        commit_sha, source = _save_live_deck_html(
-            sc,
-            repo_id=repo_id,
-            paths=paths,
+        commit_sha = _save_html(
+            decks,
+            deck,
             html=new_html,
             message=message,
             workspace_id=workspace_id,
-            slug=slug,
-            current_user=current_user,
-            username=username,
-            author_name=author_name,
-            author_email=author_email,
-            sidecar_base=sidecar_base,
-            sidecar_secret=sidecar_secret,
+            author=_author(current_user),
         )
         slides = [
             SlideOutlineItem(
@@ -3004,21 +1542,12 @@ async def _run_slide_html_mutation(
             slides=slides,
             html=new_html,
             commit_sha=commit_sha,
-            source=source,
+            source="forgejo",
         )
 
-    try:
-        return await recorded(
-            await run_in_threadpool(_run), workspace_id, "updated", _KIND, slug, "Edited its slides"
-        )
-    except HTTPException:
-        raise
-    except RepoNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ValidationError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except SourceControlError as exc:
-        raise _source_control_http_error(exc) from exc
+    return await recorded(
+        await _in_thread(_run), workspace_id, "updated", _KIND, slug, "Edited its slides"
+    )
 
 
 @router.get(
@@ -3030,48 +1559,19 @@ async def list_slides(
     slug: str,
     workspace_id: str,
     request: Request,
-    current_user: User = Depends(get_current_user_required),
     db: AsyncSession = Depends(get_db),
 ) -> SlidesListResponse:
     """Outline of ``<section>`` slides. No HTML body."""
-    if not _SLUG_RE.match(slug):
-        raise HTTPException(status_code=422, detail="Invalid slug")
-    sc, repo_id = _slides_sc(request)
-    sidecar_base, sidecar_secret = await lookup_slides_sidecar(
-        db,
-        workspace_id=workspace_id,
-        user_id=current_user.id,
+    decks, deck = await _deck(request, db, workspace_id, slug)
+    html = await _in_thread(_read_deck_html, decks, deck)
+    slides, ids = _mutation_outline(html)
+    return SlidesListResponse(
+        ok=True,
         slug=slug,
+        section_count=len(slides),
+        ids=ids,
+        slides=slides,
     )
-
-    def _list() -> SlidesListResponse:
-        paths = _resolve_project_paths(sc, repo_id=repo_id, workspace_id=workspace_id, slug=slug)
-        if paths is None:
-            raise RepoNotFoundError(f"slides project {slug}")
-        html = _read_live_deck_html(
-            sc,
-            repo_id=repo_id,
-            paths=paths,
-            sidecar_base=sidecar_base,
-            sidecar_secret=sidecar_secret,
-        )
-        slides, ids = _mutation_outline(html)
-        return SlidesListResponse(
-            ok=True,
-            slug=slug,
-            section_count=len(slides),
-            ids=ids,
-            slides=slides,
-        )
-
-    try:
-        return await run_in_threadpool(_list)
-    except RepoNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ValidationError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except SourceControlError as exc:
-        raise _source_control_http_error(exc) from exc
 
 
 @router.post(

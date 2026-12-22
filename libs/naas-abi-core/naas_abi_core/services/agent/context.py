@@ -39,7 +39,7 @@ from naas_abi_core.services.event.context import (
 agent_user_id: CallContextField = event_actor_user_id
 # Display identity for the acting user, alongside agent_user_id. Populated at
 # the same request boundary so tools that commit on the user's behalf (e.g.
-# Slides' upsert_file/upsert_files) can attribute the commit's git author to
+# Slides' deck commits) can attribute the commit's git author to
 # the real connected user instead of the service account, without a second
 # lookup back to the auth store.
 agent_user_name: ContextVar[str | None] = ContextVar("agent_user_name", default=None)
@@ -123,7 +123,8 @@ def tool_scope_refused(tool: object) -> tuple[str, str, str] | None:
 # filesystem/terminal tools so a server-side agent acts on the right user's
 # workspace. NOTE: distinct from ``agent_container`` (the container of the
 # call, e.g. a Nexus workspace) — this targets the Coder container
-# ``coder-<user>-<ws>``.
+# ``coder-<user>-<ws>``. Code, Documents and Sheets bind it; a Slides deck has
+# no Coder runtime (#2209).
 coder_workspace_base: ContextVar[str | None] = ContextVar(
     "coder_workspace_base", default=None
 )

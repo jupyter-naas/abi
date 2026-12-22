@@ -2628,7 +2628,6 @@
       "newPresentation": "Nouvelle présentation",
       "subtitle": "Source HTML · le PPTX est une reconstruction en 1280x720 (rendu au plus proche)",
       "agentWriting": "Abi met à jour la présentation…",
-      "sidecarWarming": "Le sidecar de modification en direct démarre ; l’aperçu utilise le HTML enregistré.",
       "liveEditUnavailable": "Modification en direct des présentations indisponible : {detail}",
       "liveEditUnavailableDefault": "L’aperçu utilise toujours le HTML enregistré.",
       "liveEditDegraded": "Modification en direct des présentations dégradée : {detail}",
