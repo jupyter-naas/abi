@@ -56,6 +56,7 @@ class ModelProvider(StrEnum):
     OPENROUTER = "openrouter"
     ALIBABA = "alibaba"
     QWEN = "qwen"
+    SCALEWAY = "scaleway"
 
 
 class CanonicalModelId(StrEnum):
@@ -86,6 +87,10 @@ class CanonicalModelId(StrEnum):
 
     # Embedding — Nomic family
     NOMIC_EMBED_TEXT = "nomic-embed-text"
+
+    # Embedding — BAAI and Qwen families
+    BGE_MULTILINGUAL_GEMMA2 = "bge-multilingual-gemma2"
+    QWEN_3_EMBEDDING_8B = "qwen3-embedding-8b"
 
     # Chat — Amazon family
     NOVA_PRO = "nova-pro"
@@ -129,6 +134,11 @@ class CanonicalModelId(StrEnum):
 
     # Chat — DeepSeek family
     DEEPSEEK_V3_2 = "deepseek-v3.2"
+    DEEPSEEK_V4_FLASH = "deepseek-v4-flash"
+    DEEPSEEK_V4_1_FLASH = "deepseek-v4.1-flash"
+
+    # Chat — Z.ai family
+    GLM_5_3 = "glm-5.3"
 
     # Chat — Mistral family
     MISTRAL_LARGE_2512 = "mistral-large-2512"
@@ -165,6 +175,8 @@ class CanonicalModelId(StrEnum):
     QWEN_3_8 = "qwen-3.8"
     QWEN_3_6 = "qwen-3.6"
     QWEN_2_5_3B = "qwen-2.5-3b"
+    QWEN_3_5_397B_A17B = "qwen-3.5-397b-a17b"
+    QWEN_3_235B_A22B_INSTRUCT_2507 = "qwen-3-235b-a22b-instruct-2507"
 
     # Chat — Anthropic (extended family)
     CLAUDE_FABLE_5 = "claude-fable-5"

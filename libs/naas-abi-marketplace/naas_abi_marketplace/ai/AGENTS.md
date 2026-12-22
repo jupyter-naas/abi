@@ -26,8 +26,9 @@ Each subdirectory is a marketplace module wrapping an LLM provider. Every module
 | [`mistral/`](mistral/) | 3 | `MistralAgent` | Code + math focus |
 | [`perplexity/`](perplexity/) | 6 | `PerplexityAgent` | Web-search-grounded answering |
 | [`qwen/`](qwen/) | 1 | `QwenAgent` | Multilingual, efficient |
+| [`scaleway/`](scaleway/) | 14 | `ScalewayAgent` | Scaleway Generative APIs — open-weight models (Mistral, Qwen, Llama, Gemma, DeepSeek, GLM, gpt-oss) + 2 embedding models, hosted in Europe, OpenAI-compatible |
 
-Total: **11 providers, 42 models**.
+Total: **12 providers, 56 models**.
 
 ## Module shape (recap)
 
