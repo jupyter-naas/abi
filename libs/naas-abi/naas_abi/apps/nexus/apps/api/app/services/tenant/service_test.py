@@ -215,10 +215,9 @@ async def test_the_accent_in_force_passes_unchanged(monkeypatch: pytest.MonkeyPa
 def test_the_platform_has_no_default_language_any_more() -> None:
     """The platform has no default language (#2186): `/api/tenant` does not carry one, and the
     tenant block refuses the key like any unknown one (it was never released)."""
-    from pydantic import ValidationError
-
     from naas_abi import TenantConfig as ModuleTenantConfig
     from naas_abi.apps.nexus.apps.api.app.services.tenant.tenant__schema import TenantResponse
+    from pydantic import ValidationError
 
     assert "default_language" not in TenantResponse.model_fields
     for model in (TenantConfig, ModuleTenantConfig):
