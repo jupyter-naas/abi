@@ -80,10 +80,17 @@ class GitProjectRepository(ProjectFilesPort[K]):
 
     # -- the repository -------------------------------------------------------------
 
+    def _branches(self) -> list[Any]:
+        """The repository's branches; none while the repository does not exist."""
+        try:
+            return list(self.sc.list_branches(repo_id=self.repo_id))
+        except RepoNotFoundError:
+            return []
+
     def list_projects(self, workspace_id: str) -> list[tuple[str, str]]:
         prefix = self._branch_prefix(workspace_id)
         out: list[tuple[str, str]] = []
-        for branch in self.sc.list_branches(repo_id=self.repo_id):
+        for branch in self._branches():
             if not branch.name.startswith(prefix):
                 continue
             slug = branch.name[len(prefix) :]
@@ -130,7 +137,7 @@ class GitProjectRepository(ProjectFilesPort[K]):
         return self._head(key.branch)
 
     def _head(self, branch: str) -> str | None:
-        for found in self.sc.list_branches(repo_id=self.repo_id):
+        for found in self._branches():
             if found.name == branch:
                 return found.commit_sha
         return None
