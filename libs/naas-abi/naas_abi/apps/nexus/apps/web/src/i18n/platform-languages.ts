@@ -15,8 +15,6 @@ import { CATALOG_LANGUAGES, isLanguageCode, type Language } from './config';
  * asks for them.
  */
 export interface PlatformLanguage extends Language {
-  /** Added by an administrator: no catalog of its own, it starts from the English texts. */
-  added: boolean;
   /** Changes with every save of the language's texts; null while none is edited. */
   revision: string | null;
 }
@@ -26,7 +24,6 @@ const backoff: FailureBackoff = { ms: 10_000, failedAt: 0 };
 
 const shipped: readonly PlatformLanguage[] = CATALOG_LANGUAGES.map((language) => ({
   ...language,
-  added: false,
   revision: null,
 }));
 
@@ -40,9 +37,9 @@ export function resetPlatformLanguages(): void {
 }
 
 function parseLanguage(entry: unknown): PlatformLanguage | null {
-  const { code, name, added, revision } = (entry ?? {}) as Record<string, unknown>;
+  const { code, name, revision } = (entry ?? {}) as Record<string, unknown>;
   if (!isLanguageCode(code) || typeof name !== 'string' || !name) return null;
-  return { code, name, added: added === true, revision: typeof revision === 'string' ? revision : null };
+  return { code, name, revision: typeof revision === 'string' ? revision : null };
 }
 
 export async function platformLanguages(stamp: string | null): Promise<readonly PlatformLanguage[]> {

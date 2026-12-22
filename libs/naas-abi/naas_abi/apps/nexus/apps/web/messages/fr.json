@@ -10627,7 +10627,6 @@
         "count": "{count, plural, one {# texte} many {# de textes} other {# textes}}",
         "add": "Ajouter une langue",
         "searchPlaceholder": "Rechercher un texte ou sa clé",
-        "section": "Section",
         "allSections": "Toutes les sections",
         "status": {
           "label": "Textes affichés",
@@ -10658,7 +10657,6 @@
           "description": "Chacun peut la choisir aussitôt. Ses textes sont d’abord en anglais.",
           "code": "Code",
           "codeHint": "Par exemple de, es ou pt-BR",
-          "name": "Nom",
           "nameHint": "Dans la langue elle-même : Deutsch, Español",
           "invalidCode": "Ce n’est pas un code de langue.",
           "exists": "Nexus a déjà cette langue.",

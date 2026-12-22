@@ -54,8 +54,6 @@ class LanguageItem(BaseModel):
     code: str
     # Its own name, the same whatever the interface's language.
     name: str
-    # Added in Platform Settings: no catalog of its own, it starts from the English.
-    added: bool
     # Changes with every save of the language's texts; null while none is edited.
     revision: str | None
 
@@ -92,9 +90,7 @@ class TextsUpdate(BaseModel):
 
 
 def _item(language: Language) -> LanguageItem:
-    return LanguageItem(
-        code=language.code, name=language.name, added=language.added, revision=language.revision
-    )
+    return LanguageItem(code=language.code, name=language.name, revision=language.revision)
 
 
 @router.get("", response_model=LanguagesResponse)
@@ -138,18 +134,18 @@ async def add_language(
     return _item(language)
 
 
-@router.put("/texts", response_model=LanguagesResponse, dependencies=[UPDATE_LANGUAGES])
+@router.put("/texts", status_code=204, dependencies=[UPDATE_LANGUAGES])
 async def save_texts(
     body: TextsUpdate,
     user: User = Depends(get_current_user_required),
     service: LanguagesService = Depends(get_languages_service),
-) -> LanguagesResponse:
+) -> None:
     """Save edited texts, all or none: 422 names the texts that do not keep the variables,
     plural forms or tags of the English ones."""
     changes = [TextChange(c.language, c.key, c.text) for c in body.changes]
     counts = Counter(change.language for change in changes)
     try:
-        languages = await audited_change(
+        await audited_change(
             AUDIT_PREFIX,
             AUDIT_SERVICE,
             "save_platform_texts",
@@ -160,4 +156,3 @@ async def save_texts(
         )
     except InvalidTextsError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return LanguagesResponse(languages=[_item(language) for language in languages])

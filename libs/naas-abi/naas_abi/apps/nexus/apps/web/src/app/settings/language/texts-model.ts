@@ -10,9 +10,6 @@ import { compareMessages, tidyText, type MessageProblem } from '@/i18n/compare';
 import { DEFAULT_LOCALE, type Language } from '@/i18n/config';
 import { matchesSearch } from '../lib/search';
 
-/** Who opens the page and changes the texts (`POST /api/languages`, `PUT /api/languages/texts`). */
-export const UPDATE_PLATFORM_LANGUAGES = 'nexus:UpdatePlatformLanguages';
-
 /** Where the unsaved texts are kept while other pages are visited (`usePageState`). */
 export const PLATFORM_LANGUAGE_DRAFT = { scope: 'platform', page: 'language' };
 
@@ -75,6 +72,7 @@ export function fallbackText(row: TextRow, code: string): string {
 export type Edits = Readonly<Record<string, string>>;
 
 export const editId = (code: string, key: string) => `${code}:${key}`;
+const splitEditId = (id: string) => [id.slice(0, id.indexOf(':')), id.slice(id.indexOf(':') + 1)] as const;
 
 export interface TextChange {
   language: string;
@@ -91,19 +89,17 @@ export function changeOf(row: TextRow, code: string, typed: string): TextChange 
   return next === cell.saved ? null : { language: code, key: row.key, text: next };
 }
 
-/** The edits that change something, in the table's order, and those that cannot be saved. */
-export function pendingChanges(rows: readonly TextRow[], codes: readonly string[], edits: Edits) {
+/** The edits that change something, and how many of them cannot be saved. */
+export function pendingChanges(rows: ReadonlyMap<string, TextRow>, edits: Edits) {
   const changes: TextChange[] = [];
   let invalid = 0;
-  if (Object.keys(edits).length === 0) return { changes, invalid };
-  for (const row of rows) {
-    for (const code of codes) {
-      const typed = edits[editId(code, row.key)];
-      const change = typed === undefined ? null : changeOf(row, code, typed);
-      if (!change) continue;
-      changes.push(change);
-      if (textProblems(row, code, typed).length > 0) invalid += 1;
-    }
+  for (const [id, typed] of Object.entries(edits)) {
+    const [code, key] = splitEditId(id);
+    const row = rows.get(key);
+    const change = row && changeOf(row, code, typed);
+    if (!change) continue;
+    changes.push(change);
+    if (textProblems(row, code, typed).length > 0) invalid += 1;
   }
   return { changes, invalid };
 }

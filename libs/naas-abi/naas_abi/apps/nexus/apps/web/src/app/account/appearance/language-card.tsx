@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { LanguageFieldCard } from '@/components/settings/language-field-card';
 import { toast } from '@/components/ui/toast';
-import { PSEUDO_ENABLED, PSEUDO_LOCALE, isLanguageChoice, isLanguageCode, type RenderLocale } from '@/i18n/config';
+import { PSEUDO_ENABLED, PSEUDO_LOCALE, type RenderLocale } from '@/i18n/config';
 import { writeLanguageChoice } from '@/i18n/locale-cookies';
 import { msg } from '@/i18n/message';
 import { reloadInNewLanguage } from '@/i18n/reload';
@@ -25,13 +25,13 @@ export function LanguageCard({ pseudoEnabled = PSEUDO_ENABLED }: { pseudoEnabled
   // During a view ("View as") the page shows the person: their account is the one that answers.
   const view = useAuthStore((s) => s.view);
   const account = useAuthStore((s) => (s.view ? s.viewer : s.user)?.language);
-  const selected: RenderLocale | null = locale === PSEUDO_LOCALE ? PSEUDO_LOCALE : isLanguageCode(account) ? account : null;
+  const selected: RenderLocale | null = locale === PSEUDO_LOCALE ? PSEUDO_LOCALE : account || null;
 
   const choose = async (code: RenderLocale | null) => {
     if (code === selected || pending) return;
     setPending(true);
     // The pseudo-language is a browser's own, and a view is read-only: neither is saved.
-    if ((code !== null && !isLanguageCode(code)) || view) {
+    if (code === PSEUDO_LOCALE || view) {
       writeLanguageChoice(code);
       reloadInNewLanguage({ scopeChanged: false });
       return;
@@ -58,7 +58,7 @@ export function LanguageCard({ pseudoEnabled = PSEUDO_ENABLED }: { pseudoEnabled
       hint={t('hint')}
       value={selected ?? ''}
       // A choice applies at once (this page has no Save button), then the page reloads.
-      onChange={(value) => void choose(value === '' ? null : isLanguageChoice(value, pseudoEnabled) ? value : null)}
+      onChange={(value) => void choose(value || null)}
       notSetLabel={t('notSet')}
       extraOptions={pseudoEnabled ? [{ value: PSEUDO_LOCALE, name: t('pseudo') }] : []}
       disabled={pending}

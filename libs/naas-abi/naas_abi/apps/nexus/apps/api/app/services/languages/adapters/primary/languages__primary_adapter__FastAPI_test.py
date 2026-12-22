@@ -66,7 +66,7 @@ def client(store: InMemoryLanguagesStore, user: str | None = None) -> TestClient
 def test_anyone_reads_the_languages(store) -> None:
     languages = client(store).get("/api/languages").json()["languages"]
     assert [language["code"] for language in languages] == list(SUPPORTED_LANGUAGES)
-    assert languages[1] == {"code": "fr", "name": "Français", "added": False, "revision": None}
+    assert languages[1] == {"code": "fr", "name": "Français", "revision": None}
     assert client(store).get("/api/languages/fr/texts").json() == {"texts": {}}
     assert client(store).get("/api/languages/xx/texts").json() == {"texts": {}}
 
@@ -75,11 +75,11 @@ def test_the_platform_admin_adds_a_language_and_translates_it(world, store) -> N
     root = client(store, "root")
     added = root.post("/api/languages", json=GERMAN)
     assert added.status_code == 201, added.text
-    assert added.json() == {**GERMAN, "added": True, "revision": None}
+    assert added.json() == {**GERMAN, "revision": None}
 
     saved = root.put("/api/languages/texts", json=change("Design", "de"))
-    assert saved.status_code == 200, saved.text
-    german = saved.json()["languages"][-1]
+    assert saved.status_code == 204, saved.text
+    german = client(store).get("/api/languages").json()["languages"][-1]
     assert german["code"] == "de" and german["revision"]
     assert client(store).get("/api/languages/de/texts").json() == {"texts": {THEME: "Design"}}
     assert root.post("/api/languages", json=GERMAN).status_code == 409

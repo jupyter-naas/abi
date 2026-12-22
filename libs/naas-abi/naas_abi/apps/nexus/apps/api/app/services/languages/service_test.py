@@ -41,10 +41,9 @@ def test_the_english_texts_are_the_catalogs() -> None:
 @pytest.mark.asyncio
 async def test_an_added_language_follows_the_catalogs(service) -> None:
     added = await service.add(" pt-BR ", " Português (Brasil) ", user_id="root")
-    assert (added.code, added.name, added.added) == ("pt-BR", "Português (Brasil)", True)
+    assert (added.code, added.name) == ("pt-BR", "Português (Brasil)")
     languages = await service.languages()
     assert [language.code for language in languages] == [*SUPPORTED_LANGUAGES, "pt-BR"]
-    assert [language.added for language in languages] == [False] * len(SUPPORTED_LANGUAGES) + [True]
     assert "pt-BR" in await service.codes()
 
 
@@ -68,7 +67,7 @@ async def test_a_language_has_a_name_and_is_added_once(service) -> None:
 @pytest.mark.asyncio
 async def test_a_text_is_saved_in_any_language_english_included(service) -> None:
     await service.add("de", "Deutsch", user_id="root")
-    languages = await service.save_texts(
+    await service.save_texts(
         [
             TextChange("en", THEME, "Look"),
             TextChange("de", THEME, "Design"),
@@ -78,7 +77,7 @@ async def test_a_text_is_saved_in_any_language_english_included(service) -> None
     )
     assert await service.texts("en") == {THEME: "Look"}
     assert await service.texts("de") == {THEME: "Design"}
-    assert all(language.revision for language in languages)
+    assert all(language.revision for language in await service.languages())
 
     await service.save_texts([TextChange("en", THEME, None)], user_id="root")
     assert await service.texts("en") == {}
@@ -88,7 +87,7 @@ async def test_a_text_is_saved_in_any_language_english_included(service) -> None
 @pytest.mark.parametrize(
     ("change", "reason"),
     [
-        (TextChange("de", THEME, "Design"), "a language Nexus does not have"),
+        (TextChange("de", THEME, "Design"), "is in a language Nexus does not have"),
         (TextChange("fr", "no.such.key", "x"), "is not a text of Nexus"),
         (TextChange("fr", THEME, " "), "is empty"),
         (TextChange("fr", THEME, "x" * (MAX_TEXT + 1)), "is longer than"),
@@ -98,9 +97,9 @@ async def test_a_text_is_saved_in_any_language_english_included(service) -> None
     ],
 )
 async def test_one_refused_text_saves_nothing(service, store, change, reason) -> None:
-    with pytest.raises(InvalidTextsError, match=reason.replace("{", r"\{")) as refused:
+    with pytest.raises(InvalidTextsError) as refused:
         await service.save_texts([TextChange("fr", THEME, "Style"), change], user_id="root")
-    assert [r.key for r in refused.value.refused] == [change.key]
+    assert str(refused.value).startswith(f"{change.key} ({change.language}) {reason}")
     assert store.saves == 0
 
 
@@ -119,7 +118,5 @@ async def test_an_upgrade_keeps_the_edits(service, monkeypatch) -> None:
 async def test_a_release_that_ships_an_added_language_takes_its_place(service, monkeypatch) -> None:
     await service.add("de", "Mein Deutsch", user_id="root")
     monkeypatch.setattr(module, "CATALOG_LANGUAGES", (("en", "English"), ("de", "Deutsch")))
-    languages = [
-        (language.code, language.name, language.added) for language in await service.languages()
-    ]
-    assert languages == [("en", "English", False), ("de", "Deutsch", False)]
+    languages = [(language.code, language.name) for language in await service.languages()]
+    assert languages == [("en", "English"), ("de", "Deutsch")]

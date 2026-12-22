@@ -21,8 +21,8 @@ interface Signature {
   /** Each variable, with its type (`argument`, `number`, `plural`…). */
   variables: Map<string, Set<string>>;
   tags: Set<string>;
-  plurals: Map<string, Set<string>>;
-  selects: Map<string, Set<string>>;
+  /** The options of each select and plural, by `<type>:<variable>`. */
+  options: Map<string, Set<string>>;
 }
 
 function add(map: Map<string, Set<string>>, name: string, value: string): void {
@@ -46,7 +46,7 @@ function read(elements: MessageFormatElement[], out: Signature): Signature {
       case TYPE.plural:
         add(out.variables, el.value, TYPE[el.type]);
         for (const [option, { value }] of Object.entries(el.options)) {
-          add(el.type === TYPE.plural ? out.plurals : out.selects, el.value, option);
+          add(out.options, `${TYPE[el.type]}:${el.value}`, option);
           read(value, out);
         }
         break;
@@ -62,8 +62,7 @@ function signature(text: string): Signature {
   return read(parse(text, { ignoreTag: false }), {
     variables: new Map(),
     tags: new Set(),
-    plurals: new Map(),
-    selects: new Map(),
+    options: new Map(),
   });
 }
 
@@ -102,18 +101,19 @@ export function compareMessages(source: string, translation: string, locale: str
   }
   problems.push(...changed('tag', before.tags, after.tags));
   // A variable that is lost, added or of another type is named above, once.
-  for (const [name, want] of before.selects) {
-    const got = after.selects.get(name);
-    if (got && !same(want, got)) problems.push({ code: 'options', name, expected: [...want] });
-  }
-  for (const [name, want] of before.plurals) {
-    const got = after.plurals.get(name);
+  for (const [key, want] of before.options) {
+    const got = after.options.get(key);
     if (!got) continue;
-    // A language has its own plural forms: French adds `many`, Japanese has no `one`.
+    const name = key.slice(key.indexOf(':') + 1);
+    // A select keeps its options; a language has its own plural forms (French adds `many`,
+    // Japanese has no `one`).
     const has = (form: string) => form.startsWith('=') || pluralForms(locale).has(form);
-    const expected = [...want].filter(has);
-    const lost = expected.some((form) => form !== 'many' && !got.has(form));
-    if (lost || ![...got].every(has)) problems.push({ code: 'options', name, expected });
+    const plural = key.startsWith(TYPE[TYPE.plural]);
+    const expected = plural ? [...want].filter(has) : [...want];
+    const fits = plural
+      ? expected.every((form) => form === 'many' || got.has(form)) && [...got].every(has)
+      : same(want, got);
+    if (!fits) problems.push({ code: 'options', name, expected });
   }
   return problems;
 }

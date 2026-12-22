@@ -6,11 +6,7 @@ from typing import Any
 from uuid import uuid4
 
 from naas_abi.apps.nexus.apps.api.app.core.configured_slugs import configured_workspace_slugs
-from naas_abi.apps.nexus.apps.api.app.core.languages import (
-    DEFAULT_LANGUAGE,
-    SUPPORTED_LANGUAGES,
-    effective_language,
-)
+from naas_abi.apps.nexus.apps.api.app.core.languages import DEFAULT_LANGUAGE, effective_language
 from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ, Authz
 from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import (
     CONTAINER_DEFAULTS,
@@ -182,9 +178,7 @@ class WorkspaceService:
     async def get_workspace(self, workspace_id: str) -> WorkspaceRecord | None:
         return await self.adapter.get_workspace_by_id(workspace_id=workspace_id)
 
-    async def effective_language(
-        self, workspace: str, known: Collection[str] = SUPPORTED_LANGUAGES
-    ) -> str:
+    async def effective_language(self, workspace: str, known: Collection[str]) -> str:
         """The language the workspace gives the people who chose none: its own, else its
         organization's, else English (``core/languages.py``). ``workspace`` is an id or a
         slug (``/workspace/<slug>`` opens it like its id); unknown: English, so the answer

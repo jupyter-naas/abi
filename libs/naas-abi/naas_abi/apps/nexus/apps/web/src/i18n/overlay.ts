@@ -6,7 +6,7 @@ import { compareMessages } from './compare';
 export type MessageTree = { [key: string]: string | MessageTree };
 
 /** Every message of a catalog, by its dotted key. */
-export function flattenMessages(tree: MessageTree, prefix = ''): Map<string, string> {
+export function flattenMessages(tree: MessageTree): Map<string, string> {
   const out = new Map<string, string>();
   const walk = (node: MessageTree, path: string) => {
     for (const [name, value] of Object.entries(node)) {
@@ -14,7 +14,7 @@ export function flattenMessages(tree: MessageTree, prefix = ''): Map<string, str
       else walk(value, `${path}${name}.`);
     }
   };
-  walk(tree, prefix);
+  walk(tree, '');
   return out;
 }
 

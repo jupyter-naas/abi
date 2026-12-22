@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from functools import cache
@@ -20,7 +21,6 @@ from babel.core import UnknownLocaleError
 from naas_abi.apps.nexus.apps.api.app.core.languages import (
     CATALOG_LANGUAGES,
     ENGLISH_CATALOG_FILE,
-    well_formed_language,
 )
 from naas_abi.apps.nexus.apps.api.app.services.languages.icu import compare_messages
 from naas_abi.apps.nexus.apps.api.app.services.languages.port import (
@@ -32,37 +32,27 @@ from naas_abi.apps.nexus.apps.api.app.services.languages.port import (
 
 logger = logging.getLogger(__name__)
 
+# A language, a script, a region (``de``, ``pt-BR``, ``zh-Hant``), as the web app writes them
+# (``isLanguageCode``); never the pseudo-language of its development (``en-XA``).
+_CODE = re.compile(r"(?!en-XA$)[a-z]{2,3}(-[A-Z][a-z]{3})?(-([A-Z]{2}|[0-9]{3}))?")
 MAX_NAME = 64
 MAX_TEXT = 4000
+# How many refused texts an answer names.
+MAX_REASONS = 5
 
 
 class InvalidLanguageError(ValueError):
     """A code no language has, or a name that is empty or too long."""
 
 
-@dataclass(frozen=True)
-class RefusedText:
-    """A change that was refused, and why, in words."""
-
-    language: str
-    key: str
-    reason: str
-
-
 class InvalidTextsError(ValueError):
-    """Texts that cannot be saved: nothing was."""
-
-    def __init__(self, refused: list[RefusedText]) -> None:
-        self.refused = refused
-        super().__init__("; ".join(f"{r.key} ({r.language}) {r.reason}" for r in refused[:5]))
+    """Texts that cannot be saved, with the reasons: nothing was."""
 
 
 @dataclass(frozen=True)
 class Language:
     code: str
     name: str
-    # Added by an administrator: it has no catalog, and starts from the English texts.
-    added: bool
     # Changes with every save of its texts; None while none is edited.
     revision: str | None
 
@@ -95,8 +85,8 @@ class LanguagesService:
         # edits still go over it.
         added = [a for a in await self._store.added() if a.code not in shipped]
         return [
-            *(Language(code, name, False, revisions.get(code)) for code, name in CATALOG_LANGUAGES),
-            *(Language(a.code, a.name, True, revisions.get(a.code)) for a in added),
+            *(Language(code, name, revisions.get(code)) for code, name in CATALOG_LANGUAGES),
+            *(Language(a.code, a.name, revisions.get(a.code)) for a in added),
         ]
 
     async def codes(self) -> frozenset[str]:
@@ -111,7 +101,7 @@ class LanguagesService:
         """A new language, active at once. ``code`` is one CLDR knows (``de``, ``pt-BR``): the
         dates, numbers and plural forms of its pages follow it."""
         code, name = code.strip(), name.strip()
-        if not well_formed_language(code) or not _known_to_cldr(code):
+        if not _CODE.fullmatch(code) or not _known_to_cldr(code):
             raise InvalidLanguageError(
                 f"{code or 'An empty code'} is not a language code (such as de or pt-BR)"
             )
@@ -121,21 +111,22 @@ class LanguagesService:
             raise LanguageExistsError(code)
         await self._store.add(AddedLanguage(code, name), user_id=user_id)
         logger.info("Language %s (%s) added by %s", code, name, user_id)
-        return Language(code, name, True, None)
+        return Language(code, name, None)
 
-    async def save_texts(
-        self, changes: Collection[TextChange], *, user_id: str | None
-    ) -> list[Language]:
+    async def save_texts(self, changes: Collection[TextChange], *, user_id: str | None) -> None:
         """Save the edits, all or none. Raises ``InvalidTextsError``."""
         codes = await self.codes()
-        refused = [r for change in changes if (r := _refusal(change, codes)) is not None]
+        refused = [
+            f"{change.key} ({change.language}) {reason}"
+            for change in changes
+            if (reason := _refusal(change, codes))
+        ]
         if refused:
-            raise InvalidTextsError(refused)
+            raise InvalidTextsError("; ".join(refused[:MAX_REASONS]))
         # The last word on a text sent twice.
         latest = {(change.language, change.key): change for change in changes}
         await self._store.save(list(latest.values()), user_id=user_id)
         logger.info("%d texts saved by %s", len(latest), user_id)
-        return await self.languages()
 
 
 def _known_to_cldr(code: str) -> bool:
@@ -146,21 +137,19 @@ def _known_to_cldr(code: str) -> bool:
     return True
 
 
-def _refusal(change: TextChange, codes: Collection[str]) -> RefusedText | None:
-    reason: str | None = None
-    english = english_texts().get(change.key)
+def _refusal(change: TextChange, codes: Collection[str]) -> str | None:
+    """Why a change cannot be saved, in words; None when it can."""
     if change.language not in codes:
-        reason = "is in a language Nexus does not have"
-    elif change.text is None:
+        return "is in a language Nexus does not have"
+    if change.text is None:
         # Forgetting an edit is always possible, of a text a later version dropped too.
         return None
-    elif english is None:
-        reason = "is not a text of Nexus"
-    elif not change.text.strip():
-        reason = "is empty"
-    elif len(change.text) > MAX_TEXT:
-        reason = f"is longer than {MAX_TEXT} characters"
-    else:
-        problems = compare_messages(english, change.text, change.language)
-        reason = ", ".join(str(problem) for problem in problems) or None
-    return RefusedText(change.language, change.key, reason) if reason else None
+    english = english_texts().get(change.key)
+    if english is None:
+        return "is not a text of Nexus"
+    if not change.text.strip():
+        return "is empty"
+    if len(change.text) > MAX_TEXT:
+        return f"is longer than {MAX_TEXT} characters"
+    problems = compare_messages(english, change.text, change.language)
+    return ", ".join(str(problem) for problem in problems) or None

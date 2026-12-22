@@ -106,10 +106,10 @@ describe('an edit', () => {
       [editId('de', theme.key)]: '',
       'de:gone.key': 'x',
     };
-    const pending = pendingChanges(rows, codes, edits);
+    const pending = pendingChanges(new Map(rows.map((row) => [row.key, row])), edits);
     expect(pending.changes.map((change) => editId(change.language, change.key))).toEqual([
-      editId('de', count.key),
       editId('fr', theme.key),
+      editId('de', count.key),
     ]);
     expect(pending.invalid).toBe(1);
   });

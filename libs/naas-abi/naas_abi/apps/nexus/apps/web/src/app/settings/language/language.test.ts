@@ -20,7 +20,7 @@ const root: User = { id: 'root', email: 'root@example.invalid', name: 'Root', cr
 const THEME = 'settings.platform.nav.items.theme';
 const COUNT = 'settings.platform.language.count';
 
-let languages: { code: string; name: string; added: boolean; revision: string | null }[];
+let languages: { code: string; name: string; revision: string | null }[];
 let texts: Record<string, Record<string, string>>;
 let refusal: Response | null;
 let writes: { method: string; path: string; body: unknown }[];
@@ -34,8 +34,8 @@ beforeEach(() => {
   clearPageState();
   window.history.replaceState(null, '', '/settings/language');
   languages = [
-    { code: 'en', name: 'English', added: false, revision: null },
-    { code: 'fr', name: 'Français', added: false, revision: '1-a' },
+    { code: 'en', name: 'English', revision: null },
+    { code: 'fr', name: 'Français', revision: '1-a' },
   ];
   texts = { fr: { [THEME]: 'Style' } };
   refusal = null;
@@ -50,7 +50,7 @@ beforeEach(() => {
         const body = JSON.parse(String(init.body)) as { code: string; name: string };
         writes.push({ method: init.method, path, body });
         if (refusal) return refusal;
-        if (init.method === 'POST') languages = [...languages, { ...body, added: true, revision: null }];
+        if (init.method === 'POST') languages = [...languages, { ...body, revision: null }];
         return Response.json({});
       }
       const code = /^\/api\/languages\/([^/]+)\/texts$/.exec(path)?.[1];

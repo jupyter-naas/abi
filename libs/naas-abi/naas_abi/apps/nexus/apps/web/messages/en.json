@@ -10627,7 +10627,6 @@
         "count": "{count, plural, one {# text} other {# texts}}",
         "add": "Add a language",
         "searchPlaceholder": "Search a text or its key",
-        "section": "Section",
         "allSections": "All sections",
         "status": {
           "label": "Texts shown",
@@ -10658,7 +10657,6 @@
           "description": "Everyone can choose it at once. Its texts start in English.",
           "code": "Code",
           "codeHint": "For example de, es or pt-BR",
-          "name": "Name",
           "nameHint": "In the language itself: Deutsch, Español",
           "invalidCode": "This is not a language code.",
           "exists": "Nexus already has this language.",

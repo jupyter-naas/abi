@@ -1,5 +1,5 @@
 import type en from '../../messages/en.json';
-import { DEFAULT_LOCALE, PSEUDO_LOCALE, type RenderLocale } from './config';
+import { DEFAULT_LOCALE, isLocale, PSEUDO_LOCALE, type RenderLocale } from './config';
 import { type MessageTree, overlayTexts } from './overlay';
 import { editedTexts, type PlatformLanguage } from './platform-languages';
 
@@ -31,35 +31,37 @@ export function resetMergedCatalogs(): void {
   merged.clear();
 }
 
+/** A language's file; the English one for a language without (an administrator added it). */
 async function readCatalog(code: string): Promise<CatalogMessages> {
-  return (await import(`../../messages/${code}.json`)).default as CatalogMessages;
+  const file = isLocale(code) ? code : DEFAULT_LOCALE;
+  return (await import(`../../messages/${file}.json`)).default as CatalogMessages;
 }
 
 /**
- * A language's catalog: its file (the English texts, edits included, for a language an
- * administrator added), then the texts edited in Platform settings › Language over it (#2193).
- * Rejects when those cannot be read.
+ * A language's catalog: its file (the English texts, edits included, for a language without one),
+ * then the texts edited in Platform settings › Language over it (#2193). Rejects when those cannot
+ * be read.
  */
 async function editedCatalog(code: string, languages: readonly PlatformLanguage[]): Promise<CatalogMessages> {
-  const find = (wanted: string) => languages.find((language) => language.code === wanted);
-  const language = find(code);
-  const base = language?.added ? await editedCatalog(DEFAULT_LOCALE, languages) : await readCatalog(code);
-  if (!language?.revision) return base;
+  const revisionOf = (wanted: string) => languages.find((language) => language.code === wanted)?.revision;
+  const base = isLocale(code) ? await readCatalog(code) : await editedCatalog(DEFAULT_LOCALE, languages);
+  const revision = revisionOf(code);
+  if (!revision) return base;
 
-  // An added language stands on the English texts: their revision is one of its own too.
-  const key = [code, language.revision, language.added && find(DEFAULT_LOCALE)?.revision].filter(Boolean).join('@');
-  let catalog = merged.get(key);
-  if (!catalog) {
-    catalog = merge(base, code, language.revision);
-    merged.set(key, catalog);
+  // A language without a file stands on the English texts: their revision is one of its own too.
+  const key = [code, revision, !isLocale(code) && revisionOf(DEFAULT_LOCALE)].filter(Boolean).join('@');
+  const catalog = merged.get(key) ?? merge(base, code, revision);
+  // The last one used goes last, and the first one goes when there are too many.
+  merged.delete(key);
+  merged.set(key, catalog);
+  if (merged.size > MERGED_MAX) merged.delete(merged.keys().next().value as string);
+  try {
+    return await catalog;
+  } catch (error) {
     // Not read: the next page asks again.
-    catalog.catch(() => merged.delete(key));
-    for (const old of merged.keys()) {
-      if (merged.size <= MERGED_MAX) break;
-      merged.delete(old);
-    }
+    merged.delete(key);
+    throw error;
   }
-  return catalog;
 }
 
 async function merge(base: CatalogMessages, code: string, revision: string): Promise<CatalogMessages> {
@@ -87,7 +89,7 @@ export async function loadMessages(
   try {
     return await editedCatalog(code, languages);
   } catch {
-    return readCatalog(languages.some((language) => language.code === code && language.added) ? DEFAULT_LOCALE : code);
+    return readCatalog(code);
   }
 }
 

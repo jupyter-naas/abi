@@ -15,9 +15,9 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from functools import cache
 
 from babel import Locale
-from babel.core import UnknownLocaleError
 
 # A name: what stands before a space, punctuation or a symbol (Unicode's Pattern_Syntax).
 _NAME = re.compile(
@@ -92,19 +92,19 @@ class _Parser:
         self.at += len(name)
         return name
 
-    def message(self, depth: int, plural: bool, in_tag: bool) -> None:
+    def message(self, nested: bool, plural: bool, in_tag: bool) -> None:
         """A message, or the part of one inside an option's braces or a tag."""
         while char := self._peek():
             if char == "{":
-                self._argument(depth, in_tag)
-            elif char == "}" and depth > 0:
+                self._argument(nested, in_tag)
+            elif char == "}" and nested:
                 return
             elif char == "<" and self._peek(1) == "/":
                 if in_tag:
                     return
                 raise MessageSyntaxError("a closing tag was never opened")
             elif char == "<" and self._peek(1).isascii() and self._peek(1).isalpha():
-                self._tag(depth, plural)
+                self._tag(nested, plural)
             elif char == "'":
                 self._quote(plural)
             else:
@@ -129,7 +129,7 @@ class _Parser:
                 self.at += 1
                 return
 
-    def _tag(self, depth: int, plural: bool) -> None:
+    def _tag(self, nested: bool, plural: bool) -> None:
         self.at += 1
         name = self._tag_name()
         self._space()
@@ -138,7 +138,7 @@ class _Parser:
         if not self._take(">"):
             raise MessageSyntaxError(f"the tag <{name}> is not closed")
         self.found.tags.add(name)
-        self.message(depth + 1, plural, True)
+        self.message(True, plural, True)
         if not self._take("</") or self._tag_name() != name:
             raise MessageSyntaxError(f"the tag <{name}> is not closed")
         self._space()
@@ -151,7 +151,7 @@ class _Parser:
         self.at += len(name)
         return name
 
-    def _argument(self, depth: int, in_tag: bool) -> None:
+    def _argument(self, nested: bool, in_tag: bool) -> None:
         self.at += 1
         self._space()
         name = self._name()
@@ -171,7 +171,7 @@ class _Parser:
             if self._take(","):
                 self._style(name)
         elif kind == "select" or kind in _PLURAL_TYPES:
-            self._options(name, kind, depth, in_tag)
+            self._options(name, kind, nested, in_tag)
         else:
             raise MessageSyntaxError(f"{{{name}}} has an unknown type")
         if not self._take("}"):
@@ -198,7 +198,7 @@ class _Parser:
         if not self.text[start : self.at].strip():
             raise MessageSyntaxError(f"{{{name}}} has an empty format")
 
-    def _options(self, name: str, kind: str, depth: int, in_tag: bool) -> None:
+    def _options(self, name: str, kind: str, nested: bool, in_tag: bool) -> None:
         plural = kind in _PLURAL_TYPES
         family = "plural" if plural else "select"
         self._variable(name, family)
@@ -220,7 +220,7 @@ class _Parser:
             self._space()
             if not self._take("{"):
                 raise MessageSyntaxError(f"the option {option} of {{{name}}} has no text")
-            self.message(depth + 1, plural, in_tag)
+            self.message(True, plural, in_tag)
             if not self._take("}"):
                 raise MessageSyntaxError(f"the option {option} of {{{name}}} is not closed")
             options.append(option)
@@ -232,15 +232,14 @@ class _Parser:
 
 def _signature(text: str) -> _Signature:
     parser = _Parser(text)
-    parser.message(0, False, False)
+    parser.message(False, False, False)
     return parser.found
 
 
-def _plural_forms(language: str) -> set[str]:
-    try:
-        return {*Locale.parse(language, sep="-").plural_form.tags, "other"}
-    except (UnknownLocaleError, ValueError):
-        return {"one", "other"}
+@cache
+def _plural_forms(language: str) -> frozenset[str]:
+    """The plural forms of a language Nexus has: each is one CLDR knows."""
+    return frozenset({*Locale.parse(language, sep="-").plural_form.tags, "other"})
 
 
 def _changed(kind: str, before: set[str], after: set[str]) -> list[Problem]:

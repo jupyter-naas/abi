@@ -1,10 +1,12 @@
 'use client';
 
-import { Fragment, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
-import { Plus, Save } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { OrgSettingsPageHeader } from '@/app/organizations/[orgId]/settings/components/org-settings-page-header';
+import { BreakableUrl } from '@/components/chat/url-wrap';
+import { FormSaveButton } from '@/components/settings/instance-form';
 import { TablePager, usePagedRows } from '@/components/settings/users-table/table-pager';
 import { Select } from '@/components/ui/input';
 import { LoadError, Notice } from '@/components/ui/notice';
@@ -19,13 +21,11 @@ import { TextCell } from './text-cell';
 import {
   changeOf,
   editId,
-  fallbackText,
   filterQuery,
   filterRows,
   pendingChanges,
   PLATFORM_LANGUAGE_DRAFT,
   readFilters,
-  textProblems,
   textRows,
   TEXT_STATUSES,
   type Edits,
@@ -34,8 +34,6 @@ import {
   type TextSources,
   type TextStatus,
 } from './texts-model';
-import '@/app/organizations/[orgId]/settings/components/org-settings-components.css';
-import '@/app/organizations/[orgId]/settings/general/general.css';
 import '@/app/organizations/[orgId]/settings/users/users.css';
 import './language.css';
 
@@ -78,7 +76,8 @@ export default function PlatformLanguagePage() {
   const rows = useMemo(() => (sources ? textRows(sources) : []), [sources]);
   const codes = useMemo(() => (sources ? sources.languages.map(({ code }) => code) : []), [sources]);
   const sections = useMemo(() => [...new Set(rows.map((row) => row.section))], [rows]);
-  const { changes, invalid } = useMemo(() => pendingChanges(rows, codes, edits), [rows, codes, edits]);
+  const rowsByKey = useMemo(() => new Map(rows.map((row) => [row.key, row])), [rows]);
+  const { changes, invalid } = useMemo(() => pendingChanges(rowsByKey, edits), [rowsByKey, edits]);
 
   // Typing in the search or in a cell stays ahead of the filter over every row.
   const wanted = useDeferredValue(filters);
@@ -93,24 +92,13 @@ export default function PlatformLanguagePage() {
     window.history.replaceState(null, '', query ? `?${query}` : window.location.pathname);
   };
 
-  const rowsByKey = useMemo(() => new Map(rows.map((row) => [row.key, row])), [rows]);
-  const rowsRef = useRef(rowsByKey);
-  rowsRef.current = rowsByKey;
-
   const onEdit = useCallback((id: string, value: string) => setEdits((now) => ({ ...now, [id]: value })), [setEdits]);
   const onUndo = useCallback(
-    (id: string) => setEdits(({ [id]: _, ...rest }) => (Object.keys(rest).length > 0 ? rest : NO_EDITS)),
-    [setEdits],
-  );
-  /** An edit that changes nothing (typed back, or cleared where nothing was saved) is no edit. */
-  const onLeave = useCallback(
     (id: string) =>
       setEdits((now) => {
-        const [code, key] = [id.slice(0, id.indexOf(':')), id.slice(id.indexOf(':') + 1)];
-        const row = rowsRef.current.get(key);
-        if (!(id in now) || !row || changeOf(row, code, now[id])) return now;
+        if (!(id in now)) return now;
         const { [id]: _, ...rest } = now;
-        return Object.keys(rest).length > 0 ? rest : NO_EDITS;
+        return rest;
       }),
     [setEdits],
   );
@@ -166,16 +154,7 @@ export default function PlatformLanguagePage() {
               <Plus size={16} />
               {t('add')}
             </button>
-            <button
-              type="button"
-              className="org-settings-primary-button"
-              data-action="save"
-              onClick={() => void save()}
-              disabled={!dirty || invalid > 0 || saving}
-            >
-              <Save size={16} />
-              {saving ? tc('saving') : tc('saveChanges')}
-            </button>
+            <FormSaveButton dirty={dirty} saving={saving} disabled={invalid > 0} onSave={() => void save()} />
           </>
         }
       />
@@ -215,7 +194,7 @@ export default function PlatformLanguagePage() {
               placeholder={t('searchPlaceholder')}
             />
             <Select
-              aria-label={t('section')}
+              aria-label={tc('section')}
               data-filter="section"
               value={filters.section}
               onChange={(event) => narrow({ section: event.target.value as SectionId | '' })}
@@ -268,38 +247,22 @@ export default function PlatformLanguagePage() {
                   <tr key={row.key} data-key={row.key}>
                     <td>
                       <p className="platform-language-key">
-                        {row.key.split('.').map((part, index) => (
-                          <Fragment key={index}>
-                            {index > 0 ? (
-                              <>
-                                .<wbr />
-                              </>
-                            ) : null}
-                            {part}
-                          </Fragment>
-                        ))}
+                        <BreakableUrl text={row.key} />
                       </p>
                       <p className="platform-language-section">{t(`sections.${row.section}`)}</p>
                     </td>
                     {sources.languages.map(({ code, name }) => {
-                      const id = editId(code, row.key);
-                      const cell = row.cells[code];
-                      const value = edits[id] ?? cell.saved ?? cell.original ?? '';
-                      const changed = id in edits && changeOf(row, code, edits[id]) !== null;
+                      const typed = edits[editId(code, row.key)];
                       return (
                         <TextCell
                           key={code}
-                          id={id}
+                          row={row}
                           language={code}
                           label={t('cell', { language: name, key: row.key })}
-                          value={value}
-                          fallback={fallbackText(row, code)}
-                          changed={changed}
-                          // A saved text an upgrade left behind says why it does not show, too.
-                          problems={changed || cell.saved !== null ? textProblems(row, code, value) : NO_PROBLEMS}
+                          typed={typed}
+                          changed={typed !== undefined && changeOf(row, code, typed) !== null}
                           disabled={saving}
                           onEdit={onEdit}
-                          onLeave={onLeave}
                           onUndo={onUndo}
                         />
                       );
@@ -317,5 +280,3 @@ export default function PlatformLanguagePage() {
     </div>
   );
 }
-
-const NO_PROBLEMS: ReturnType<typeof textProblems> = [];

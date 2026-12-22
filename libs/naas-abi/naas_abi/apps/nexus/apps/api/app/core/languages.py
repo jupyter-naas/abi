@@ -2,9 +2,9 @@
 workspace's ``language`` and an organization's ``default_language`` may name.
 
 They are the catalogs' (below) and those a platform admin added (Platform Settings ›
-Language, #2193), which the database holds (``services/languages``). A request body is
-checked here for the shape of a code, then by its route for a language Nexus has
-(``require_language``).
+Language, #2193), which the database holds (``services/languages``). The types below say
+only whether a request may leave the language empty: a route that stores one asks
+``require_language`` whether Nexus has it.
 
 The catalogs' list is ``languages.json`` at the root of the Nexus app (``apps/nexus/languages.json``),
 read here and by the web app (``apps/web/src/i18n/config.ts``). It ships in the
@@ -20,7 +20,6 @@ then the workspace (Not set or a language), then the organization (always a lang
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Collection
 from pathlib import Path
 from typing import Annotated
@@ -40,20 +39,11 @@ CATALOG_LANGUAGES: tuple[tuple[str, str], ...] = tuple(
 )
 SUPPORTED_LANGUAGES: tuple[str, ...] = tuple(code for code, _ in CATALOG_LANGUAGES)
 
-# A language, a script, a region (``de``, ``pt-BR``, ``zh-Hant``), as the web app writes them;
-# never the pseudo-language of its development (``en-XA``).
-_CODE = re.compile(r"(?!en-XA$)[a-z]{2,3}(-[A-Z][a-z]{3})?(-([A-Z]{2}|[0-9]{3}))?")
-
 # The language of an organization that has none stored (existing ones), and the last fallback.
 DEFAULT_LANGUAGE = "en"
 
 
-def well_formed_language(code: object) -> bool:
-    """Whether ``code`` is written as a language code; Nexus may not have the language."""
-    return isinstance(code, str) and _CODE.fullmatch(code) is not None
-
-
-def language_error(known: Collection[str] = SUPPORTED_LANGUAGES) -> str:
+def language_error(known: Collection[str]) -> str:
     """The validation message of a language that is not one of ``known``."""
     return f"language is one of {', '.join(sorted(known))}"
 
@@ -67,7 +57,7 @@ class LanguageResponse(BaseModel):
 def effective_language(
     workspace: str | None,
     organization: str | None,
-    known: Collection[str] = SUPPORTED_LANGUAGES,
+    known: Collection[str],
 ) -> str:
     """The language a workspace gives the people who chose none: its own, else its
     organization's, else English. A code that is not one of ``known`` (a language removed
@@ -78,25 +68,15 @@ def effective_language(
     return DEFAULT_LANGUAGE
 
 
-def _organization_language(value: str | None) -> str:
-    if not well_formed_language(value):
-        raise ValueError("default_language is a language code (an organization always has one)")
-    return str(value)
-
-
-# An organization's language, a code. It is never empty: null and "" are
-# refused, so the field cannot be cleared (an organization stored without one reads as ``en``).
-OrganizationLanguage = Annotated[str, AfterValidator(_organization_language)]
-
-
-def _workspace_language(value: str | None) -> str:
-    if value is None or value == "":
-        return ""
-    if not well_formed_language(value):
-        raise ValueError("language is a language code, or empty for Not set")
+def _never_empty(value: str | None) -> str:
+    if not value:
+        raise ValueError("default_language is never empty (an organization always has one)")
     return value
 
 
-# A workspace's language on update: a code, or "" (null reads the same) for
-# Not set, which clears it.
-WorkspaceLanguage = Annotated[str | None, AfterValidator(_workspace_language)]
+# An organization's language. It is never empty: null and "" are refused, so the field cannot
+# be cleared (an organization stored without one reads as ``en``).
+OrganizationLanguage = Annotated[str, AfterValidator(_never_empty)]
+
+# A workspace's language on update: "" (null reads the same) is Not set, which clears it.
+WorkspaceLanguage = Annotated[str | None, AfterValidator(lambda value: value or "")]

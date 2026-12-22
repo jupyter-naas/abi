@@ -58,7 +58,7 @@ import {
 import { PLATFORM_WORKFLOWS_PATH } from '../resources/workflows/workflows-path';
 import { PLATFORM_DRIVES_PATH } from '../drives/drives-model';
 import { PLATFORM_GENERAL_PATH } from '../general/general-model';
-import { PLATFORM_LANGUAGE_PATH } from '../language/language-path';
+import { PLATFORM_LANGUAGE_PATH, UPDATE_PLATFORM_LANGUAGES } from '../language/language-path';
 import { PLATFORM_ORGANIZATIONS_PATH } from '../organizations/organizations-model';
 import { PLATFORM_THEME_PATH } from '../theme/theme-model';
 import { PLATFORM_USERS_PATH } from '../users/users-model';
@@ -223,7 +223,7 @@ export const LANGUAGE_ITEM: PlatformSettingsNavItem = {
   labelKey: 'language',
   href: PLATFORM_LANGUAGE_PATH,
   icon: Languages,
-  needs: { action: 'nexus:UpdatePlatformLanguages' },
+  needs: { action: UPDATE_PLATFORM_LANGUAGES },
 };
 
 export const ORGANIZATIONS_ITEM: PlatformSettingsNavItem = {

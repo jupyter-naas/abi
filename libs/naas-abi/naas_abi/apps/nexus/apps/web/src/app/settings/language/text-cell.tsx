@@ -1,8 +1,9 @@
 'use client';
 
-import { memo, useId } from 'react';
+import { memo, useId, useMemo } from 'react';
 import { useFormatter, useTranslations } from 'next-intl';
 import type { MessageProblem } from '@/i18n/compare';
+import { editId, fallbackText, textProblems, type TextRow } from './texts-model';
 
 /** Why a text cannot be saved, in words. */
 function useProblemText(): (problem: MessageProblem) => string {
@@ -29,31 +30,33 @@ function useProblemText(): (problem: MessageProblem) => string {
  * (Shift+Enter breaks the line), Escape gives the edit up.
  */
 export const TextCell = memo(function TextCell({
-  id,
+  row,
   language,
   label,
-  value,
-  fallback,
+  typed,
   changed,
-  problems,
   disabled,
   onEdit,
-  onLeave,
   onUndo,
 }: {
-  id: string;
+  row: TextRow;
   language: string;
   label: string;
-  value: string;
-  fallback: string;
-  /** Edited and not saved. */
+  /** What was typed and not saved, if anything. */
+  typed: string | undefined;
+  /** Whether that changes something. */
   changed: boolean;
-  problems: readonly MessageProblem[];
   disabled: boolean;
   onEdit: (id: string, value: string) => void;
-  onLeave: (id: string) => void;
   onUndo: (id: string) => void;
 }) {
+  const id = editId(language, row.key);
+  const { original, saved } = row.cells[language];
+  const value = typed ?? saved ?? original ?? '';
+  const fallback = fallbackText(row, language);
+  // A saved text an upgrade left behind says why it does not show, too.
+  const checked = changed || saved !== null;
+  const problems = useMemo(() => (checked ? textProblems(row, language, value) : []), [checked, row, language, value]);
   const problemText = useProblemText();
   const reasonId = useId();
   return (
@@ -72,7 +75,10 @@ export const TextCell = memo(function TextCell({
         aria-invalid={problems.length > 0 || undefined}
         aria-describedby={problems.length > 0 ? reasonId : undefined}
         onChange={(event) => onEdit(id, event.target.value)}
-        onBlur={() => onLeave(id)}
+        // An edit that changes nothing (typed back, or cleared where nothing was saved) is no edit.
+        onBlur={() => {
+          if (!changed) onUndo(id);
+        }}
         onKeyDown={(event) => {
           if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
             event.preventDefault();

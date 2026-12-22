@@ -14,7 +14,6 @@ from naas_abi.apps.nexus.apps.api.app.core.languages import (
     SUPPORTED_LANGUAGES,
     effective_language,
     language_error,
-    well_formed_language,
 )
 
 NEXUS = Path(__file__).resolve().parents[4]
@@ -28,20 +27,12 @@ def test_supported_languages_are_the_codes_of_the_shared_file() -> None:
     assert all(entry["name"].strip() for entry in entries)
 
 
-def test_a_code_is_a_language_a_script_and_a_region() -> None:
-    for code in (*SUPPORTED_LANGUAGES, "de", "pt-BR", "zh-Hant", "zh-Hant-TW", "es-419"):
-        assert well_formed_language(code), code
-    for code in (None, "", "FR", "fr_FR", "français", "en-XA", "fr\n"):
-        assert not well_formed_language(code), code
-
-
 def test_the_error_names_the_languages_nexus_has() -> None:
-    assert language_error() == f"language is one of {', '.join(SUPPORTED_LANGUAGES)}"
     assert language_error({"fr", "de"}) == "language is one of de, fr"
 
 
 def test_an_added_language_counts_once_it_is_known() -> None:
-    assert effective_language("de", "fr") == "fr"
+    assert effective_language("de", "fr", SUPPORTED_LANGUAGES) == "fr"
     assert effective_language("de", "fr", {"en", "fr", "de"}) == "de"
 
 
@@ -77,4 +68,4 @@ def test_the_wheel_and_the_web_images_carry_the_file() -> None:
 def test_a_workspace_gives_its_own_language_else_its_organizations_else_english(
     workspace: str | None, organization: str | None, expected: str
 ) -> None:
-    assert effective_language(workspace, organization) == expected
+    assert effective_language(workspace, organization, SUPPORTED_LANGUAGES) == expected

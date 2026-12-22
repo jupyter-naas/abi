@@ -32,7 +32,7 @@ run a platform want to do both from Nexus, and an upgrade must not undo what the
 
 Not chosen: writing the JSON files (lost at the next deploy, one server only); copying the whole
 catalog into the database (an upgrade's new texts would need a merge); checking a text in the browser
-alone (the API would store what breaks every page); a client-side overlay (the first paint would show
+alone (a script's broken text would be stored, never shown, and nobody told); a client-side overlay (the first paint would show
 the old text).
 
 ## Consequences

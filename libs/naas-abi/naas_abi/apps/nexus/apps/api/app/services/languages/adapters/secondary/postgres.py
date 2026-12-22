@@ -4,11 +4,10 @@ PostgreSQL or SQLite."""
 from __future__ import annotations
 
 from collections.abc import Collection, Iterator, Mapping, Sequence
-from datetime import UTC, datetime
 from itertools import islice
 from typing import Any
 
-from naas_abi.apps.nexus.apps.api.app.models import UiLanguageModel, UiTextModel
+from naas_abi.apps.nexus.apps.api.app.models import UiLanguageModel, UiTextModel, _utcnow
 from naas_abi.apps.nexus.apps.api.app.services.languages.port import (
     AddedLanguage,
     LanguageExistsError,
@@ -69,7 +68,7 @@ class PostgresLanguagesStore(LanguagesStorePort):
         return {row.language: f"{row.texts}-{row.saved:%Y%m%d%H%M%S%f}" for row in rows}
 
     async def save(self, changes: Collection[TextChange], *, user_id: str | None) -> None:
-        now = datetime.now(UTC).replace(tzinfo=None)
+        now = _utcnow()
         forgotten: dict[str, list[str]] = {}
         for change in changes:
             if change.text is None:

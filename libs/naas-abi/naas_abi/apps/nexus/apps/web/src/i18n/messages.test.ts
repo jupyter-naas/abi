@@ -13,17 +13,16 @@ const calls: string[] = [];
 const THEME = 'settings.platform.nav.items.theme';
 const theme = (catalog: typeof en) => catalog.settings.platform.nav.items.theme;
 const load = async (code: string, stamp: string | null = null) => loadMessages(code, await platformLanguages(stamp));
-const language = (code: string, name: string, added: boolean, revision: string | null): PlatformLanguage => ({
+const language = (code: string, name: string, revision: string | null): PlatformLanguage => ({
   code,
   name,
-  added,
   revision,
 });
 
 beforeEach(() => {
   down = false;
   calls.length = 0;
-  languages = [language('en', 'English', false, null), language('fr', 'Français', false, null)];
+  languages = [language('en', 'English', null), language('fr', 'Français', null)];
   texts = {};
   resetPlatformLanguages();
   resetMergedCatalogs();
@@ -73,7 +72,7 @@ describe('the catalog of a page, with what an administrator changed (#2193)', ()
   });
 
   it('starts an added language from the English texts, those edited included', async () => {
-    languages.push(language('de', 'Deutsch', true, null));
+    languages.push(language('de', 'Deutsch', null));
     expect(await load('de')).toEqual(en);
 
     languages[0].revision = '1-a';
@@ -114,7 +113,7 @@ describe('the catalog of a page, with what an administrator changed (#2193)', ()
   });
 
   it('shows the file’s texts when the API fails, and keeps the languages it last gave', async () => {
-    languages.push(language('de', 'Deutsch', true, null));
+    languages.push(language('de', 'Deutsch', null));
     await platformLanguages(null);
     down = true;
     expect((await platformLanguages(null)).map(({ code }) => code)).toEqual(['en', 'fr', 'de']);
@@ -124,7 +123,7 @@ describe('the catalog of a page, with what an administrator changed (#2193)', ()
   });
 
   it('keeps the catalogs of this build and drops what is not a language', async () => {
-    languages = [language('de', 'Deutsch', true, null), language('../x', 'Bad', true, null)];
+    languages = [language('de', 'Deutsch', null), language('../x', 'Bad', null)];
     expect((await platformLanguages(null)).map(({ code }) => code)).toEqual(['en', 'fr', 'de']);
   });
 });

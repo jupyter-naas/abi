@@ -12,13 +12,13 @@ import { addLanguage } from './languages-api';
 import { canonicalCode, ownName } from './texts-model';
 
 /** A new language: its code, then its own name, which follows the code until it is typed. */
-export function AddLanguageDialog({ onClose, onAdded }: { onClose: () => void; onAdded: (code: string) => void }) {
+export function AddLanguageDialog({ onClose, onAdded }: { onClose: () => void; onAdded: () => void }) {
   const t = useTranslations('settings.platform.language.dialog');
   const tc = useTranslations('common');
   const text = useText();
   const [code, setCode] = useState('');
   const [typedName, setTypedName] = useState<string | null>(null);
-  const [error, setError] = useState<{ field: 'code' | 'form'; text: Text } | null>(null);
+  const [error, setError] = useState<Text | null>(null);
   const [saving, setSaving] = useState(false);
 
   const canonical = canonicalCode(code);
@@ -28,16 +28,16 @@ export function AddLanguageDialog({ onClose, onAdded }: { onClose: () => void; o
   const add = async () => {
     if (!complete || saving) return;
     if (!canonical || !isLanguageCode(canonical)) {
-      setError({ field: 'code', text: msg('settings.platform.language.dialog.invalidCode') });
+      setError(msg('settings.platform.language.dialog.invalidCode'));
       return;
     }
     setSaving(true);
     setError(null);
     try {
       await addLanguage(canonical, name.trim());
-      onAdded(canonical);
+      onAdded();
     } catch (reason) {
-      setError({ field: 'form', text: failureText(reason, msg('settings.platform.language.dialog.failed')) });
+      setError(failureText(reason, msg('settings.platform.language.dialog.failed')));
       setSaving(false);
     }
   };
@@ -69,7 +69,7 @@ export function AddLanguageDialog({ onClose, onAdded }: { onClose: () => void; o
           void add();
         }}
       >
-        <Field label={t('code')} hint={t('codeHint')} error={error ? text(error.text) : undefined} htmlFor="language-code">
+        <Field label={t('code')} hint={t('codeHint')} error={error ? text(error) : undefined} htmlFor="language-code">
           <Input
             id="language-code"
             data-autofocus=""
@@ -78,14 +78,14 @@ export function AddLanguageDialog({ onClose, onAdded }: { onClose: () => void; o
             autoComplete="off"
             autoCapitalize="none"
             spellCheck={false}
-            aria-invalid={error?.field === 'code' || undefined}
+            aria-invalid={error !== null || undefined}
             onChange={(event) => {
               setCode(event.target.value);
               setError(null);
             }}
           />
         </Field>
-        <Field label={t('name')} hint={t('nameHint')} htmlFor="language-name">
+        <Field label={tc('name')} hint={t('nameHint')} htmlFor="language-name">
           <Input
             id="language-name"
             value={name}
