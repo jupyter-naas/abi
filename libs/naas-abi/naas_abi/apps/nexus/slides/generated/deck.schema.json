@@ -363,9 +363,9 @@
             }
           ],
           "default": null,
-          "description": "subtitle (at most 166 characters, Markdown markup not counted)",
+          "description": "subtitle (at most 112 characters, Markdown markup not counted)",
           "title": "Subtitle",
-          "x-capacity": 166,
+          "x-capacity": 112,
           "x-kind": "subtitle"
         },
         "date": {

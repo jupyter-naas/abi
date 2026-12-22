@@ -12,8 +12,8 @@ slots:
     pptx: {type: ctrTitle, idx: 0}
   subtitle:
     kind: subtitle
-    capacity: 166
-    box: {x: 48, y: 408, w: 681, h: 96}
+    capacity: 112
+    box: {x: 48, y: 408, w: 681, h: 64}
     pptx: {type: subTitle, idx: 1}
   date:
     kind: caption

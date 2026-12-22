@@ -44,6 +44,23 @@ from naas_abi.apps.nexus.slides.spec import (
 SHAPES = (*TEXT_SHAPES, "mixed")
 CAPTURE_WIDTH = 1440
 CONFIDENTIALITY = "Confidential"
+# The contact sheet's order: a deck's, from its cover to its end.
+SHEET_ORDER = (
+    "cover",
+    "agenda",
+    "section",
+    "title-subtitle",
+    "frame",
+    "one-column",
+    "two-columns",
+    "comparison",
+    "three-columns",
+    "four-cells",
+    "text-picture",
+    "key-figures",
+    "closing",
+    "blank",
+)
 
 # A quiet stand-in picture: flat shapes in greys, whatever the theme.
 _PICTURE_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 600" preserveAspectRatio="xMidYMid slice">
@@ -179,7 +196,10 @@ def capture(
             written.append(path)
         sheet = _sheet_html(
             theme_id,
-            [(spec.name, folder / f"{lid}.png") for lid, spec in catalog.items()],
+            [
+                (catalog[lid].name, folder / f"{lid}.png")
+                for lid in _sheet_order(catalog)
+            ],
         )
         page.set_viewport_size({"width": CAPTURE_WIDTH, "height": 1100})
         load(page, sheet)
@@ -187,6 +207,11 @@ def capture(
         page.screenshot(path=str(path), full_page=True)
         written.append(path)
     return written
+
+
+def _sheet_order(catalog: LayoutCatalog) -> list[str]:
+    rank = {lid: i for i, lid in enumerate(SHEET_ORDER)}
+    return sorted(catalog, key=lambda lid: (rank.get(lid, len(rank)), lid))
 
 
 def _sheet_html(theme_id: str, shots: list[tuple[str, Path]]) -> str:

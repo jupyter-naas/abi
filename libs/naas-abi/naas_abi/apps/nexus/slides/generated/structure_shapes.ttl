@@ -209,7 +209,7 @@ shape:layout-cover-subtitle a sh:PropertyShape ;
   sh:node shape:layout-cover-subtitle-value .
 
 shape:layout-cover-subtitle-value a sh:NodeShape ;
-  sh:property [ sh:path pres:text ; sh:maxLength 166 ] .
+  sh:property [ sh:path pres:text ; sh:maxLength 112 ] .
 
 shape:layout-cover-date a sh:PropertyShape ;
   sh:path slot:date ;

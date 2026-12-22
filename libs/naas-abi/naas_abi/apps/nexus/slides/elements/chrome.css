@@ -5,7 +5,7 @@
 }
 .chrome-footer__logo { display: block; height: 100%; }
 .chrome-footer__logo img { display: block; height: 100%; width: auto; }
-.chrome-footer__end { display: flex; gap: 24px; margin-left: auto; }
-.chrome-footer__number { min-width: 2em; text-align: right; font-variant-numeric: tabular-nums; }
+.chrome-footer__end { display: flex; gap: 16px; margin-left: auto; }
+.chrome-footer__number { min-width: 1.5em; text-align: right; font-variant-numeric: tabular-nums; }
 .chrome-logo { position: absolute; }
 .chrome-logo img { display: block; height: 100%; width: auto; max-width: 100%; object-fit: contain; object-position: left top; }

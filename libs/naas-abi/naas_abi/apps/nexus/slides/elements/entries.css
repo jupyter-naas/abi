@@ -1,12 +1,12 @@
 /* Numbered entries, one per row: the agenda. */
 .slide .el-entries { list-style: none; height: 100%; }
 .el-entries__row {
-  display: flex; align-items: baseline; gap: 24px; overflow: hidden;
+  display: flex; align-items: baseline; gap: 16px; overflow: hidden;
   height: calc(100% / var(--el-rows));
   font-size: var(--slide-size-lead); line-height: var(--slide-line-body);
 }
 .el-entries__number {
-  flex: none; width: 2em; font-family: var(--slide-font-heading); font-weight: 700;
+  flex: none; width: 1.6em; font-family: var(--slide-font-heading); font-weight: 700;
   color: var(--slide-accent-text); font-variant-numeric: tabular-nums lining-nums;
 }
 .el-entries__text { flex: 1 1 auto; min-width: 0; color: var(--slide-ink); }

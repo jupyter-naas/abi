@@ -225,11 +225,11 @@ layout:cover a owl:NamedIndividual , pres:Layout ;
   pres:slotPredicate slot:subtitle ;
   pres:readingOrder 1 ;
   pres:required false ;
-  pres:capacity 166 ;
+  pres:capacity 112 ;
   pres:boxX 48 ;
   pres:boxY 408 ;
   pres:boxWidth 681 ;
-  pres:boxHeight 96 ;
+  pres:boxHeight 64 ;
   pres:pptxPlaceholderType "subTitle" ;
   pres:pptxPlaceholderIdx 1 .
 
